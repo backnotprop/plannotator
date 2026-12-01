@@ -1081,7 +1081,8 @@ REM default, so a binary update used to leave an old plugin behind. When the
 REM claude CLI is on PATH and plannotator@plannotator is in Claude Code's plugin
 REM registry (at user scope), :UpdateClaudePlugin runs the two commands this
 REM script used to only print, after the repair above so a repaired clone is
-REM what gets copied. It never installs the plugin, never prompts, and never
+REM what gets copied. It never installs the plugin (only, on Claude Code
+REM 2.1.326 or later, its companion plannotator-run), never prompts, and never
 REM fails the install. Opt out with --skip-claude-plugin,
 REM PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or skipInstall.claudePlugin.
 set "CLAUDE_PLUGIN_STATE=none"
@@ -1222,7 +1223,7 @@ if "!VIBE_AVAILABLE!"=="1" if "!SKIP_VIBE!"=="0" (
     echo 2.25+, so no config.toml flag is needed.
     echo.
     echo The Vibe-specific skills are not installed on Windows. Vibe picks up the
-    echo shared review and annotate skills from %USERPROFILE%\.agents\skills instead;
+    echo shared review, annotate and /diagram skills from %USERPROFILE%\.agents\skills instead;
     echo /plannotator-last is not supported for Vibe on Windows yet.
 )
 
@@ -1513,6 +1514,7 @@ if "!CLONE_OK!"=="1" (
             if exist "!CLAUDE_SKILLS_DIR!\plannotator" rmdir /s /q "!CLAUDE_SKILLS_DIR!\plannotator" >nul 2>&1
             xcopy /s /i /y /q "apps\skills\core\plannotator" "!CLAUDE_SKILLS_DIR!\plannotator\" >nul 2>&1
         )
+        call :InstallDiagramSkill "!CLAUDE_SKILLS_DIR!"
         echo Installed Claude Code skills to !CLAUDE_SKILLS_DIR!\
     )
     if exist "apps\skills\core" (
@@ -1524,6 +1526,7 @@ if "!CLONE_OK!"=="1" (
                 xcopy /s /i /y /q "apps\skills\core\%%S" "!AGENTS_SKILLS_DIR!\%%S\" >nul 2>&1
             )
         )
+        call :InstallDiagramSkill "!AGENTS_SKILLS_DIR!"
         echo Installed shared agent skills to !AGENTS_SKILLS_DIR!\
     ) else (
         echo Tag !TAG! predates the core/extra skill layout - skipping core skill install
@@ -1581,6 +1584,7 @@ if "!CLONE_OK!"=="1" (
             if not exist "!KIRO_AGENTS_DIR!" mkdir "!KIRO_AGENTS_DIR!"
             copy /y "apps\kiro-cli\agents\plannotator.json" "!KIRO_AGENTS_DIR!\plannotator.json" >nul 2>&1
         )
+        call :InstallDiagramSkill "!KIRO_SKILLS_DIR!"
         echo Installed Kiro skills to !KIRO_SKILLS_DIR!\ and agent to !KIRO_AGENTS_DIR!\plannotator.json
     )
 
@@ -1849,7 +1853,7 @@ if "!VIBE_AVAILABLE!"=="1" (
         echo No files under !VIBE_HOME! were written or removed.
     ) else (
         echo Vibe detected. The Windows installer writes nothing under !VIBE_HOME!.
-        echo Vibe uses the shared review and annotate skills from ~/.agents/skills
+        echo Vibe uses the shared review, annotate and /diagram skills from ~/.agents/skills
         echo ^(/plannotator-last is not supported for Vibe on Windows yet^). The
         echo plan-review hook is macOS/Linux-only; see the manual setup instructions
         echo printed above to wire plan review on a macOS/Linux box.
@@ -1994,6 +1998,20 @@ REM of these flags writes an empty set, which is how a manual re-run with no
 REM flags goes back to defaults. Best effort: a failed write never fails the
 REM install.
 REM ======================================================================
+:InstallDiagramSkill
+setlocal EnableDelayedExpansion
+set "SRC=apps\skills\core\diagram"
+set "DEST=%~1\diagram"
+if not exist "!SRC!\SKILL.md" goto :eof
+for %%D in ("!DEST!") do set "ATTR=%%~aD"
+if defined ATTR if not "!ATTR:l=!"=="!ATTR!" goto :eof
+if exist "!DEST!" if not exist "!DEST!\.plannotator-installed" goto :eof
+if not exist "!DEST!\agents" mkdir "!DEST!\agents" >nul 2>&1
+copy /y "!SRC!\agents\openai.yaml" "!DEST!\agents\" >nul
+copy /y "!SRC!\.plannotator-installed" "!DEST!\" >nul
+copy /y "!SRC!\SKILL.md" "!DEST!\" >nul
+goto :eof
+
 :WriteInstallFlags
 set "IFL="
 if "!MINIMAL_FLAG!"=="1" call :AddInstallFlag minimal
@@ -2194,7 +2212,21 @@ REM as its exit code (0 none, 20 no CLI, 21 skipped, 22 updated, 23 current,
 REM 24 failed, 25 marketplace missing). A --version pin (TAG is not the release
 REM auto-update resolved, PLANNOTATOR_UPDATE_VERSION) skips it like an opt-out.
 REM The plugin update always passes --scope user (current Claude Code would
-REM auto-detect a project scope). Inputs travel in PLN_CP_REGISTRY / PLN_CP_SKIP /
+REM auto-detect a project scope). After both commands, the companion plugin
+REM plannotator-run@plannotator ($rid) is installed, or updated when it has a
+REM user-scope record, only when one `claude --version` reads $rmin (2.1.326)
+REM or later: Claude Code before 2.1.326 refuses the companion's hook. An
+REM unknown version does nothing. The companion step is silent: it prints
+REM nothing, whatever happens, and keeps the state above. `--version` has
+REM its own 20 s limit (PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob
+REM for the tests), not the plugin commands' 660 s; the companion's install
+REM or update its own 60 s (PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal
+REM too), silent on a time-out. A missing companion is installed unless the
+REM daily check's record (claude-run-companion.json in PLN_CP_DATA) has this
+REM config folder's entry with the main plugin's installedAt now (the person
+REM removed it); install.ps1's Test-ClaudeRunPluginSeenHere and
+REM Set-ClaudeRunPluginSeen are the readable form. The step has its own try, so
+REM the result line always prints. Inputs travel in PLN_CP_REGISTRY / PLN_CP_SKIP /
 REM PLN_CP_PINNED, never interpolated; the command carries no double quote,
 REM percent sign or exclamation mark for cmd.exe to parse. Called outside any
 REM parenthesized block. Best effort: never fails the install.
@@ -2215,7 +2247,9 @@ set "PLN_CP_FROM_FILE=!TEMP!\plannotator-claude-plugin-from-!RANDOM!!RANDOM!.txt
 if exist "!PLN_CP_FROM_FILE!" del /f /q "!PLN_CP_FROM_FILE!" >nul 2>&1
 set "PLN_CP_PINNED="
 if /i not "!VERSION!"=="latest" if not "!TAG!"=="!PLANNOTATOR_UPDATE_VERSION!" set "PLN_CP_PINNED=!TAG!"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Continue'; $id = 'plannotator@plannotator'; $reg = $env:PLN_CP_REGISTRY; function Rec { if (-not (Test-Path -LiteralPath $reg -PathType Leaf)) { return $null }; try { $j = Get-Content -LiteralPath $reg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return $null }; if ($null -eq $j -or $null -eq $j.plugins) { return $null }; $e = $j.plugins.$id; if ($null -eq $e) { return $null }; return @($e) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq 'user')) } | Select-Object -First 1 }; function Fp($r) { if ($null -eq $r) { return '||' }; return [string]$r.version + '|' + [string]$r.gitCommitSha + '|' + [string]$r.installPath }; function Run($a) { $si = New-Object System.Diagnostics.ProcessStartInfo; $si.FileName = $cl; $si.Arguments = ($a -join ' '); $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true; $si.CreateNoWindow = $true; try { $p = [System.Diagnostics.Process]::Start($si) } catch { return 'could not run claude: ' + $_.Exception.Message }; try { $p.StandardInput.Close() } catch { }; $to = $p.StandardOutput.ReadToEndAsync(); $te = $p.StandardError.ReadToEndAsync(); if (-not $p.WaitForExit($secs * 1000)) { try { $p.Kill($true) } catch { try { $null = & taskkill /T /F /PID $p.Id 2>$null } catch { }; try { $p.Kill() } catch { } }; return 'timed out after ' + $secs + 's' }; $p.WaitForExit(); if ($p.ExitCode -eq 0) { return '' }; $tx = @(); foreach ($t in @($te, $to)) { $v = ''; try { if ($t.Wait(5000)) { $v = [string]$t.Result } } catch { }; $tx += $v }; foreach ($m in @($tx | ForEach-Object { $_ -split '\r?\n' })) { if ($m -match 'marketplace' -and $m -match 'not found|not exist|no such|unknown') { $script:mm = $true } }; $l = $null; foreach ($v in $tx) { $l = @($v -split '\r?\n') | ForEach-Object { ($_ -replace '[^\x20-\x7E]', '').Trim() } | Where-Object { $_ } | Select-Object -Last 1; if ($l) { break } }; if ($l -and $l.Length -gt 200) { $l = $l.Substring(0, 200) }; if ($l) { return 'claude exited ' + $p.ExitCode + ': ' + $l }; return 'claude exited ' + $p.ExitCode }; function Manual { Write-Output '  claude plugin marketplace update plannotator'; Write-Output ('  claude plugin update ' + $id + ' --scope user') }; function Readd { Write-Output '  claude plugin marketplace add backnotprop/plannotator'; Write-Output ('  claude plugin update ' + $id + ' --scope user') }; $r = Rec; if ($null -eq $r) { exit 0 }; if ($env:PLN_CP_FROM_FILE) { try { Set-Content -LiteralPath $env:PLN_CP_FROM_FILE -Value ([string]$r.version) -NoNewline } catch { } }; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; foreach ($d in @(@('.local', 'bin'), @('.claude', 'local'))) { if (-not $c -and $env:USERPROFILE) { $c = Get-Command ([System.IO.Path]::Combine($env:USERPROFILE, $d[0], $d[1], 'claude')) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 } }; if (-not $c) { exit 20 }; $cl = $c.Source; if ($env:PLN_CP_SKIP) { Write-Output ('Claude Code plugin: not updated (' + $env:PLN_CP_SKIP + ').'); exit 21 }; if ($env:PLN_CP_PINNED) { Write-Output ('Claude Code plugin: not updated: pinned to ' + $env:PLN_CP_PINNED + '; updating would install the newest plugin.'); exit 21 }; $secs = 660; if ($env:PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $secs = [int]$env:PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT }; if (-not $env:CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS) { $env:CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS = '600000' }; $b = Fp $r; Remove-Item Env:CLAUDECODE -ErrorAction SilentlyContinue; Write-Output 'Updating the Claude Code plugin...'; $script:mm = $false; $x = Run @('plugin', 'marketplace', 'update', 'plannotator'); if (-not $x) { $x = Run @('plugin', 'update', $id, '--scope', 'user') }; if ($x -and $script:mm) { Write-Output 'Claude Code plugin: could not update it (the plannotator marketplace is not registered). Re-add it, then restart Claude Code:'; Readd; exit 25 }; if ($x) { Write-Output ('Claude Code plugin: could not update it (' + $x + '). Run these, then restart Claude Code:'); Manual; exit 24 }; $r = Rec; $a = Fp $r; $v = ''; if ($r -and $r.version) { $v = [string]$r.version }; if ($a -eq '||' -or $b -ne $a) { if ($v) { $v = ' to ' + $v }; Write-Output ('Claude Code plugin: updated' + $v + ' (restart Claude Code to load it).'); exit 22 }; if ($v) { $v = ' (' + $v + ')' }; Write-Output ('Claude Code plugin: already up to date' + $v + '.'); exit 23"
+REM The data dir, for the daily check's record of the companion (claude-run-companion.json).
+set "PLN_CP_DATA=!_CONFIG_DIR!"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Continue'; $id = 'plannotator@plannotator'; $rid = 'plannotator-run@plannotator'; $rmin = '2.1.326'; $reg = $env:PLN_CP_REGISTRY; $cd = Split-Path -Parent (Split-Path -Parent $reg); function Rec($i = $id) { if (-not (Test-Path -LiteralPath $reg -PathType Leaf)) { return $null }; try { $j = Get-Content -LiteralPath $reg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return $null }; if ($null -eq $j -or $null -eq $j.plugins) { return $null }; $e = $j.plugins.$i; if ($null -eq $e) { return $null }; return @($e) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq 'user')) } | Select-Object -First 1 }; function Fp($r) { if ($null -eq $r) { return '||' }; return [string]$r.version + '|' + [string]$r.gitCommitSha + '|' + [string]$r.installPath }; function Run($a, $k) { $script:out = ''; $si = New-Object System.Diagnostics.ProcessStartInfo; $si.FileName = $cl; $si.Arguments = ($a -join ' '); $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true; $si.CreateNoWindow = $true; try { $p = [System.Diagnostics.Process]::Start($si) } catch { return 'could not run claude: ' + $_.Exception.Message }; try { $p.StandardInput.Close() } catch { }; $to = $p.StandardOutput.ReadToEndAsync(); $te = $p.StandardError.ReadToEndAsync(); if (-not $p.WaitForExit($secs * 1000)) { try { $p.Kill($true) } catch { try { $null = & taskkill /T /F /PID $p.Id 2>$null } catch { }; try { $p.Kill() } catch { } }; return 'timed out after ' + $secs + 's' }; $p.WaitForExit(); if ($p.ExitCode -eq 0) { if ($k) { try { if ($to.Wait(5000)) { $script:out = [string]$to.Result } } catch { } }; return '' }; $tx = @(); foreach ($t in @($te, $to)) { $v = ''; try { if ($t.Wait(5000)) { $v = [string]$t.Result } } catch { }; $tx += $v }; foreach ($m in @($tx | ForEach-Object { $_ -split '\r?\n' })) { if ($m -match 'marketplace' -and $m -match 'not found|not exist|no such|unknown') { $script:mm = $true } }; $l = $null; foreach ($v in $tx) { $l = @($v -split '\r?\n') | ForEach-Object { ($_ -replace '[^\x20-\x7E]', '').Trim() } | Where-Object { $_ } | Select-Object -Last 1; if ($l) { break } }; if ($l -and $l.Length -gt 200) { $l = $l.Substring(0, 200) }; if ($l) { return 'claude exited ' + $p.ExitCode + ': ' + $l }; return 'claude exited ' + $p.ExitCode }; function Manual { Write-Output '  claude plugin marketplace update plannotator'; Write-Output ('  claude plugin update ' + $id + ' --scope user') }; function Readd { Write-Output '  claude plugin marketplace add backnotprop/plannotator'; Write-Output ('  claude plugin update ' + $id + ' --scope user') }; function Off { try { $sp = Join-Path $cd 'settings.json'; if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { return $false }; $s = Get-Content -LiteralPath $sp -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop; return ($null -ne $s -and $null -ne $s.enabledPlugins -and $s.enabledPlugins.$id -eq $false) } catch { return $false } }; function Mk { try { $mp = Join-Path $env:PLN_CP_DATA 'claude-run-companion.json'; if (-not (Test-Path -LiteralPath $mp -PathType Leaf)) { return $null }; return Get-Content -LiteralPath $mp -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return $null } }; function At($v) { if ($v -is [datetime]) { if ($v.Kind -eq 'Unspecified') { $v = [datetime]::SpecifyKind($v, 'Utc') }; return $v.ToUniversalTime().ToString('yyyy-MM-dd\THH:mm:ss.fff\Z', [cultureinfo]::InvariantCulture) }; if ($v -is [string]) { return $v }; return '' }; function Ky { $k = $cd; try { $k = [IO.Path]::GetFullPath($k); $t = Get-Item -LiteralPath $k -Force -ea Stop; $g = @($t.Target)[0]; if ($t.LinkType -and $g) { $k = [IO.Path]::GetFullPath([IO.Path]::Combine((Split-Path -Parent $k), [string]$g)) } } catch { }; $k = $k.TrimEnd('\', '/'); if ([IO.Path]::DirectorySeparatorChar -eq '\') { $k = $k.ToLowerInvariant() }; return $k }; function Seen { $tp = ''; try { if (-not $env:PLN_CP_DATA -or -not $a) { return }; $o = [ordered]@{}; if ($mo.checkedAt -is [ValueType]) { $o.checkedAt = [long]$mo.checkedAt }; $sx = [ordered]@{}; foreach ($p in @($mo.companionSeenIn.PSObject.Properties)) { $x = At $p.Value.mainInstalledAt; if ($p.Name -ne $k -and $p.Value.seen -is [bool] -and $p.Value.seen -and $x) { $sx[$p.Name] = [ordered]@{ seen = $true; mainInstalledAt = $x } } }; $sx[$k] = [ordered]@{ seen = $true; mainInstalledAt = $a }; $o.companionSeenIn = $sx; $null = New-Item -ItemType Directory -Force -Path $env:PLN_CP_DATA -ea Stop; $mp = Join-Path $env:PLN_CP_DATA 'claude-run-companion.json'; $tp = $mp + '.tmp.' + $PID; Set-Content -LiteralPath $tp -Value (ConvertTo-Json -InputObject $o -Compress -Depth 5) -ea Stop; Move-Item -LiteralPath $tp -Destination $mp -Force -ea Stop } catch { if ($tp) { Remove-Item -LiteralPath $tp -Force -ea SilentlyContinue } } }; $r = Rec; if ($null -eq $r) { exit 0 }; if ($env:PLN_CP_FROM_FILE) { try { Set-Content -LiteralPath $env:PLN_CP_FROM_FILE -Value ([string]$r.version) -NoNewline } catch { } }; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; foreach ($d in @(@('.local', 'bin'), @('.claude', 'local'))) { if (-not $c -and $env:USERPROFILE) { $c = Get-Command ([System.IO.Path]::Combine($env:USERPROFILE, $d[0], $d[1], 'claude')) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 } }; if (-not $c) { exit 20 }; $cl = $c.Source; if ($env:PLN_CP_SKIP) { Write-Output ('Claude Code plugin: not updated (' + $env:PLN_CP_SKIP + ').'); exit 21 }; if ($env:PLN_CP_PINNED) { Write-Output ('Claude Code plugin: not updated: pinned to ' + $env:PLN_CP_PINNED + '; updating would install the newest plugin.'); exit 21 }; $secs = 660; if ($env:PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $secs = [int]$env:PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT }; if (-not $env:CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS) { $env:CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS = '600000' }; $b = Fp $r; Remove-Item Env:CLAUDECODE -ErrorAction SilentlyContinue; Write-Output 'Updating the Claude Code plugin...'; $script:mm = $false; $x = Run @('plugin', 'marketplace', 'update', 'plannotator'); if (-not $x) { $x = Run @('plugin', 'update', $id, '--scope', 'user') }; if ($x -and $script:mm) { Write-Output 'Claude Code plugin: could not update it (the plannotator marketplace is not registered). Re-add it, then restart Claude Code:'; Readd; exit 25 }; if ($x) { Write-Output ('Claude Code plugin: could not update it (' + $x + '). Run these, then restart Claude Code:'); Manual; exit 24 }; try { if (-not (Off)) { $cv = $null; $secs = 20; if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $secs = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }; if (-not (Run @('--version') 1)) { foreach ($fl in @([string]$script:out -split '\r?\n')) { if ($fl.Trim() -match '^([0-9]+)\.([0-9]+)\.([0-9]+) \(Claude Code\)') { try { $cv = [version]($Matches[1] + '.' + $Matches[2] + '.' + $Matches[3]) } catch { }; break } } }; $secs = 60; if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $secs = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }; if ($cv -and $cv -ge [version]$rmin) { $a = At (Rec).installedAt; $k = Ky; $mo = Mk; $sn = $false; foreach ($p in @($mo.companionSeenIn.PSObject.Properties)) { if ($a -and $p.Name -ceq $k -and $p.Value.seen -is [bool] -and $p.Value.seen -and (At $p.Value.mainInstalledAt) -ceq $a) { $sn = $true } }; if (Rec $rid) { if (-not $sn) { Seen }; $null = Run @('plugin', 'update', $rid, '--scope', 'user') } elseif (-not $sn) { if (-not (Run @('plugin', 'install', $rid, '--scope', 'user'))) { Seen } } } } } catch { }; $r = Rec; $a = Fp $r; $v = ''; if ($r -and $r.version) { $v = [string]$r.version }; if ($a -eq '||' -or $b -ne $a) { if ($v) { $v = ' to ' + $v }; Write-Output ('Claude Code plugin: updated' + $v + ' (restart Claude Code to load it).'); $rc = 22 } else { if ($v) { $v = ' (' + $v + ')' }; Write-Output ('Claude Code plugin: already up to date' + $v + '.'); $rc = 23 }; exit $rc"
 set "PLN_CP_RC=!ERRORLEVEL!"
 set "CLAUDE_PLUGIN_FROM="
 if exist "!PLN_CP_FROM_FILE!" (
@@ -2233,6 +2267,7 @@ set "PLN_CP_RC="
 set "PLN_CP_REGISTRY="
 set "PLN_CP_SKIP="
 set "PLN_CP_PINNED="
+set "PLN_CP_DATA="
 goto :eof
 
 REM ======================================================================

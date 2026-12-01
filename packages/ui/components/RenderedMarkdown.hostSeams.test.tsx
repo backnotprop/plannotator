@@ -15,6 +15,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { RenderedMarkdown } from './RenderedMarkdown';
 import { BlockRenderer } from './BlockRenderer';
 import { LocalLinkContext } from './LocalLinkContext';
+import { InlineImageTagsContext } from './ImageResolverContext';
 import { computeListIndices, groupBlocks, parseMarkdownToBlocks } from '../utils/parser';
 
 const hasDom = typeof document !== 'undefined';
@@ -181,6 +182,28 @@ describe.if(hasDom)('RenderedMarkdown host seams (DOM)', () => {
     expect(plain.querySelector('img')?.hasAttribute('decoding')).toBe(false);
     const none = await render(<RenderedMarkdown markdown="![shot](img/a.png)" />);
     expect(none.querySelector('img')?.hasAttribute('decoding')).toBe(false);
+  });
+
+  // A host that will never show a picture (the Inbox, for a path a cloud agent named): its words in its place, as
+  // plain text, and no element that could load it.
+  test('an unavailable picture with `plain` is its alt text only: no img, no placeholder, nothing for no alt', async () => {
+    const doc = ['Before ![the chart](img/a.png) after ![](img/blank.png) end.', '', '<p><img src="img/b.png" alt="the table"> <img src="img/c.png"></p>', '', 'Inline <img src="img/d.png" alt="the map"> here.'].join('\n');
+    const resolveImage = () => ({ kind: 'unavailable' as const, title: '', plain: true as const });
+    const host = await render(
+      <InlineImageTagsContext.Provider value>
+        <RenderedMarkdown markdown={doc} resolveImage={resolveImage} />
+      </InlineImageTagsContext.Provider>,
+    );
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('[data-image-unavailable]')).toBeNull();
+    const text = host.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('Before the chart after end.');
+    expect(text).toContain('the table');
+    expect(text).toContain('Inline the map here.');
+    expect(text).not.toContain('Image');
+    // Without `plain`, the same pictures are placeholders, as before.
+    const held = await render(<RenderedMarkdown markdown={doc} resolveImage={() => ({ kind: 'unavailable', title: 'no' })} />);
+    expect(held.querySelectorAll('[data-image-unavailable]').length).toBeGreaterThan(0);
   });
 
   // A `data:` candidate's comma is part of its URL. Split there, the tail

@@ -483,11 +483,20 @@ export interface PlannotatorConfig {
    * (core `INBOX_SIDEBAR_ITEMS`): the order of the top and bottom stacks, and the items hidden. Unset: today's
    * sidebar. Written by the sidebar's right-click menu and its Customize panel through POST /api/inbox/settings
    * `{ sidebar }`. Read leniently (core `inboxSidebarRead`): a name this build does not know is dropped, and an item
-   * the layout does not name takes its default place.
+   * the layout does not name takes its default place. `v: 2` marks a layout stored by a build from 2026-12-01 on
+   * (core `INBOX_SIDEBAR_STORE_VERSION`); one without it in the old default order reads with Drafts under Inbox.
    */
-  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[] };
+  inboxSidebar?: { top?: string[]; bottom?: string[]; hidden?: string[]; v?: number };
   /** How many times `inboxSidebar` was saved: windows take a layout only when it is newer than the last they took. */
   inboxSidebarRev?: number;
+  /**
+   * The Connect agent pill's one switch-off (packages/server/inbox-connect-pill-off.ts): when the server turned the
+   * sidebar's `copy-prompt` item off by itself, a day after the first agent connected. Once set it never runs again,
+   * so a person who turns the pill back on keeps it. `rev`: the `inboxSidebarRev` that switch-off saved (absent when
+   * the item was already hidden); `first`: that save was the first layout ever saved (the Sidebar tip still counts
+   * the sidebar as never customized). Written by the server only, to state.json (MACHINE_STATE_KEYS).
+   */
+  inboxSidebarConnectOff?: { at?: string; rev?: number; first?: boolean };
   /**
    * The Inbox's onboarding tour, per machine (approval "inbox-onboarding-tour"):
    * when it was started, finished or skipped, and whether the first real thread
@@ -609,6 +618,12 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
+   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
+   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   */
+  inboxThreadTicks?: boolean;
+  /**
    * The "Star the repo" ask (approval "star-ask", 2026-11-06), once across
    * every surface (packages/shared/star-ask.ts reads and writes it, nothing
    * else does). `shownAt`: a surface showed it, so none shows it again.
@@ -686,6 +701,12 @@ export interface PlannotatorConfig {
    * `POST /api/inbox/settings` `{ chapter_diagrams: { on } }`, read on every request (`inboxChapterDiagramsOn`).
    */
   inboxChapterDiagrams?: boolean;
+  /**
+   * The canvas in every thread (docs/agent-guides/inbox-canvas.md): on unless `false`; Settings has no row for it.
+   * On: Canvas in the reply box's + menu, and `plannotator inbox canvas` for agents. Off: none of it, and every stored
+   * canvas is kept. Written by `POST /api/inbox/settings` `{ canvas: { on } }` (`plannotator inbox capability canvas`).
+   */
+  inboxCanvas?: boolean;
   /**
    * Plans in the Inbox (packages/shared/plans/switch.ts): the plan library of every plan plan review handled. Off
    * unless the person turns it on (`plannotator plans`, or `POST /api/inbox/settings` `{ plans: { on } }` from the
@@ -801,14 +822,21 @@ export interface PlannotatorConfig {
     theme_chooser?: { shownAt?: string; key?: string };
     /** The Launch tip (approval "launch-tip"; packages/shared/inbox/launch-tip.ts): stamped once when shown, outside the line. */
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
-    /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): stamped once when shown, outside the line. */
-    sidebar_tip?: { shownAt?: string; key?: string };
+    /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
+    sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
+    /**
+     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
+     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     */
+    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
+    /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
+    old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
   /** `enabled` / `volume` are settings (config.json); `dialogDueFor` / `dialogShownFor` are machine state (state.json). */
   inboxSound?: {
@@ -904,7 +932,7 @@ export interface PlannotatorConfig {
    * can run as a thread of T3 Code when T3 Code is open on this computer; anything else (the default) runs it in
    * the background.
    */
-  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" };
+  inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" };
   /**
    * Inject a Plannotator Flavored Markdown reminder into every EnterPlanMode
    * call so the agent is aware it can enrich plans with code-file links,
@@ -1164,7 +1192,7 @@ function getStatePath(): string {
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
   "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
-  "inboxNoteSectionsKept",
+  "inboxNoteSectionsKept", "inboxSidebarConnectOff",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
 /** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`). */
@@ -1280,7 +1308,8 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | inboxReveals                            | stamps: later spacing clocks, earliest `waitingSince`, `shownFor` union |
  * | inboxSnoozeIntro                        | stamps, earliest `firstUseAt`                                           |
  * | inboxBoardIntro, inboxVoiceIntro,       | stamps: shown, skipped, used or not-needed anywhere stays so            |
- * | inboxThemeChooser, inboxPriorityIntro   |                                                                         |
+ * | inboxThemeChooser, inboxPriorityIntro,  |                                                                         |
+ * | inboxSidebarConnectOff                  |                                                                         |
  * | launch                                  | stamps per campaign: shown anywhere stays shown                         |
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
@@ -2106,12 +2135,12 @@ function parseLaunchFlag(value: unknown): boolean | undefined {
  * so as the default. `model` only when it is a plain model name;
  * `settingsFile` (Claude settings file) as typed, read at each start;
  * `scratchDir` only when it is an absolute path other than `/` (null: the default, `<dataDir>/scratch`);
- * `startIn` `rex` or `t3` only when it says exactly that (anything else: `inbox`).
+ * `startIn` `rex`, `t3` or `orca` only when it says exactly that (anything else: `inbox`).
  */
 export function resolveInboxLaunch(
   config: PlannotatorConfig,
   platform: NodeJS.Platform = process.platform,
-): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" } {
+): { enabled: boolean; fullPermissions: boolean | null; model: string | null; settingsFile: string | null; scratchDir: string | null; startIn: "inbox" | "rex" | "t3" | "orca" } {
   const raw: unknown = config.inboxLaunch;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as NonNullable<PlannotatorConfig["inboxLaunch"]>) : {};
   // `"inboxLaunch": false` (or "off") by hand: the whole feature off.
@@ -2123,7 +2152,7 @@ export function resolveInboxLaunch(
     model: typeof value.model === "string" && LAUNCH_MODEL.test(value.model) ? value.model : null,
     settingsFile: typeof value.settingsFile === "string" && value.settingsFile.trim() ? value.settingsFile.trim() : null,
     scratchDir: typeof value.scratchDir === "string" && isAbsolute(value.scratchDir) && resolve(value.scratchDir) !== resolve("/") ? resolve(value.scratchDir) : null,
-    startIn: value.startIn === "rex" || value.startIn === "t3" ? value.startIn : "inbox",
+    startIn: value.startIn === "rex" || value.startIn === "t3" || value.startIn === "orca" ? value.startIn : "inbox",
   };
 }
 
@@ -2264,6 +2293,9 @@ export function resolveAutoUpdate(
  * Env `0` / `false` / `off` / `disabled` turn it off and `1` / `true` / `on`
  * turn it on; an empty or unrecognized value counts as unset.
  */
+/** Whether config.json has the canvas on: on unless `inboxCanvas` is false (the Inbox and the agent's `--help` both ask this). */
+export const inboxCanvasOn = (config: { inboxCanvas?: boolean }): boolean => config.inboxCanvas !== false;
+
 export function resolveUpdateCheck(
   config: PlannotatorConfig,
   env: NodeJS.ProcessEnv = process.env,
@@ -2397,10 +2429,15 @@ export const AUTO_RELOAD_DEFAULT = true;
  * empty or unrecognized value counts as unset.
  */
 export function resolveAutoReload(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseAutoReloadEnv(env) ?? parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+}
+
+/** The PLANNOTATOR_AUTO_RELOAD override, or undefined when it does not decide. */
+export function parseAutoReloadEnv(env: NodeJS.ProcessEnv = process.env): boolean | undefined {
   const v = env.PLANNOTATOR_AUTO_RELOAD?.trim().toLowerCase();
   if (v === "1" || v === "true" || v === "on") return true;
   if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
-  return parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+  return undefined;
 }
 
 /**

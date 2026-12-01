@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { LaunchDialog } = (hasDom ? await import('./LaunchDialog') : {}) as typeof import('./LaunchDialog');
@@ -49,7 +50,7 @@ describe.skipIf(!hasDom)('LaunchDialog', () => {
     expect(title?.textContent).toBe(LAUNCH_DIALOG_WORDS.title);
     expect(document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent).toBe(LAUNCH_DIALOG_WORDS.line);
     // On the panel, not a control: nothing opens with a focus ring.
-    expect(document.activeElement === el).toBe(true);
+    expectFocusOn(el, 'the dialog panel');
     expect(el.tabIndex).toBe(-1);
     // And the panel itself draws no ring (the global :focus-visible outline would otherwise frame the whole dialog).
     expect(el.style.outlineStyle).toBe('none');

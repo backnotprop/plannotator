@@ -179,16 +179,14 @@ describe("a paired cloud agent's turn, through the agent door's route", () => {
     };
     return { seen, handle };
   };
-  const by = { host: "codex-cloud", session: "ses_cloud", name: "Codex Cloud", project: () => "prj_cloud" };
+  const by = { host: "codex-cloud", session: "ses_cloud", name: "Codex Cloud" };
 
-  test("the turn is the pairing's agent's, in its own project: what the agent sent cannot name another", async () => {
+  test("a turn, on or off, is not carried: the Inbox's handler is never asked", async () => {
     const door = handled();
-    await inboxAgentRouteAction(door.handle, by, "route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on: true, thread_id: "msg_1" } });
-    expect(door.seen).toEqual([{ method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on: true, thread_id: "msg_1", by: { host: "codex-cloud", session: "ses_cloud", name: "Codex Cloud" }, project_id: "prj_cloud" } }]);
-    for (const field of ["by", "project_path", "project_id", "computer"]) {
-      await expect(inboxAgentRouteAction(door.handle, by, "route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on: true, [field]: "x" } })).rejects.toThrow(`body: ${field}: not taken here`);
+    for (const on of [true, false]) {
+      await expect(inboxAgentRouteAction(door.handle, by, "route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on, thread_id: "msg_1" } })).rejects.toThrow("method, path:");
     }
-    expect(door.seen).toHaveLength(1);
+    expect(door.seen).toHaveLength(0);
   });
 
   test("a list goes as a read", async () => {

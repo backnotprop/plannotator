@@ -9,7 +9,7 @@
  * `<this CLI> inbox mcp`:
  *
  *  - through the agent's own `mcp add` command where it has one (Codex,
- *    Gemini CLI, Windsurf/Devin, Amp, Cline, Pi without Plannotator's
+ *    Gemini CLI, Devin Desktop and Devin CLI, Amp, Cline, Pi without Plannotator's
  *    extension), so Plannotator never edits TOML or JSONC itself;
  *  - else as one key in a plain-JSON file, after a strict parse (Cursor,
  *    Kiro, the Claude desktop app);
@@ -31,7 +31,7 @@
  * CLIs; the real agent CLIs are never run by a test.
  */
 
-import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawn as spawnChild } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
@@ -40,6 +40,8 @@ import { cutText } from "@plannotator/core/inbox-questions";
 import { killWindowsProcessTree, planAgentJobSpawn } from "@plannotator/ai/providers/command-path";
 import { envPathOf, foldEnvPath } from "./env-path";
 import {
+  CLAUDE_CODE_MOD_MIN_VERSION,
+  claudeCodeTooOldForMod,
   INBOX_AGENT_IDS,
   INBOX_AGENT_LABELS,
   INBOX_ANTIGRAVITY_DATA_DIRS,
@@ -126,8 +128,12 @@ export interface AgentEnvironment {
   /**
    * `cleanEnv`: the child gets `env` alone (PATH folded in), none of this process's. `stdin`: written to the child's
    * stdin, which is then closed (without it, stdin is ignored). `outputCap`: what is kept of each stream, in UTF-16 code units (default 64 Ki, about 64 KiB for ASCII).
+   * `stdoutFile`: stdout goes to this file (made new, 0600; a pipe when it can't be made), read once the CLI exited
+   * and then removed: a CLI that writes a long answer and exits at once can lose its end through a pipe, never a file.
+   * `termFirstMs` (POSIX, with its group): on the limit or `signal`, SIGTERM first, and SIGKILL only if it is still
+   * running this long after; the run answers once it ended. This process exiting still kills at once.
    */
-  run(argv: readonly string[], options: { timeoutMs: number; signal?: AbortSignal; cwd?: string; env?: Readonly<Record<string, string>>; cleanEnv?: boolean; stdin?: string; outputCap?: number; killGroup?: boolean }): Promise<AgentRunResult>;
+  run(argv: readonly string[], options: { timeoutMs: number; signal?: AbortSignal; cwd?: string; env?: Readonly<Record<string, string>>; cleanEnv?: boolean; stdin?: string; outputCap?: number; killGroup?: boolean; stdoutFile?: string; termFirstMs?: number }): Promise<AgentRunResult>;
 }
 
 /** The real boundary: this process's home, environment and PATH. */
@@ -153,7 +159,7 @@ export function createAgentEnvironmentFor(input: {
       const runEnv = options.cleanEnv ? foldEnvPath({ ...options.env }, platform) : options.env ? foldEnvPath({ ...env, ...options.env }, platform) : env;
       const shim = windowsShimOf(argv, platform, which);
       if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap);
+      return spawnRun(shim ? shim.argv : argv, runEnv, options.timeoutMs, options.signal, options.cwd, false, options.killGroup ?? true, shim !== null, options.stdin, options.outputCap, options.stdoutFile, options.termFirstMs);
     },
   };
 }
@@ -247,16 +253,39 @@ function spawnRun(
   viaCmd = false,
   stdin?: string,
   outputCap = 64 * 1024,
+  stdoutFile?: string,
+  /** POSIX group runs: a stop sends SIGTERM, then SIGKILL after this long if it still runs (`AgentEnvironment.run`). */
+  termFirstMs?: number,
 ): Promise<AgentRunResult> {
-  return new Promise((done) => {
+  return new Promise((resolveRun) => {
     if (signal?.aborted) {
-      done({ exitCode: 124, timedOut: true, stdout: "", stderr: "" });
+      resolveRun({ exitCode: 124, timedOut: true, stdout: "", stderr: "" });
       return;
     }
+    // stdout into a file of its own (`stdoutFile`), when it can be made: read once the CLI exited, then removed.
+    let outFd: number | null = null;
+    if (stdoutFile !== undefined) {
+      try {
+        outFd = openSync(stdoutFile, "wx", 0o600);
+      } catch {
+        outFd = null;
+      }
+    }
+    const outFile = outFd === null ? null : stdoutFile!;
+    const done = (result: AgentRunResult) => {
+      if (outFile === null) return resolveRun(result);
+      const text = result.timedOut ? "" : readRunOutputFile(outFile, outputCap);
+      try {
+        unlinkSync(outFile);
+      } catch {
+        // Already gone.
+      }
+      resolveRun({ ...result, stdout: text });
+    };
     let child: ReturnType<typeof spawnChild>;
     try {
       child = spawnChild(argv[0]!, argv.slice(1), {
-        stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", outlivesThisProcess ? "ignore" : "pipe"],
+        stdio: [stdin === undefined ? "ignore" : "pipe", outFd ?? "pipe", outlivesThisProcess ? "ignore" : "pipe"],
         env: { ...env } as NodeJS.ProcessEnv,
         ...(cwd ? { cwd } : {}),
         detached: process.platform !== "win32",
@@ -264,9 +293,12 @@ function spawnRun(
         ...(viaCmd ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
+      if (outFd !== null) closeSync(outFd);
       done({ exitCode: 127, timedOut: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
       return;
     }
+    // The child has its own copy of the file: this one is never written through.
+    if (outFd !== null) closeSync(outFd);
     if (stdin !== undefined && child.stdin) {
       // A child that exits without reading it closes the pipe: that is its answer, not this process's error.
       child.stdin.on("error", () => {});
@@ -301,14 +333,31 @@ function spawnRun(
         }
       }
     };
+    const stopped: AgentRunResult = { exitCode: 124, timedOut: true, stdout: "", stderr: "" };
+    /** `termFirstMs`: SIGTERM sent to the group; this timer kills what is left. */
+    let ending: ReturnType<typeof setTimeout> | undefined;
     const stopRun = () => {
+      if (settled || ending !== undefined) return;
+      if (termFirstMs !== undefined && killGroup && process.platform !== "win32" && child.pid && !exited) {
+        try {
+          process.kill(-child.pid, "SIGTERM");
+          ending = setTimeout(() => {
+            kill();
+            finish(stopped);
+          }, termFirstMs);
+          return;
+        } catch {
+          // Its group is gone: killed as without `termFirstMs`.
+        }
+      }
       kill();
-      finish({ exitCode: 124, timedOut: true, stdout: "", stderr: "" });
+      finish(stopped);
     };
     const finish = (result: AgentRunResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(ending);
       signal?.removeEventListener("abort", stopRun);
       liveRuns.delete(kill);
       child.stdout?.destroy();
@@ -338,9 +387,45 @@ function spawnRun(
     child.on("exit", (code, exitSignal) => {
       exited = true;
       liveRuns.delete(kill);
+      if (ending !== undefined) {
+        // It ended on the SIGTERM: what else of its group ignored it is killed now (a group id names no other
+        // process while one of its members lives; with none left, the kill finds nothing).
+        clearTimeout(ending);
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // Nothing left.
+        }
+        setTimeout(() => finish(stopped), 50);
+        return;
+      }
       setTimeout(() => finish({ exitCode: code ?? (exitSignal ? 128 : 1), timedOut: false, stdout, stderr }), 50);
     });
   });
+}
+
+/**
+ * A run's stdout file, as text: `outputCap` UTF-16 code units at most, read from at most 3 bytes for each (UTF-8 never
+ * takes more for one), so a huge file is never read whole. "" when it can't be read.
+ */
+function readRunOutputFile(file: string, outputCap: number): string {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const buffer = Buffer.alloc(Math.min(fstatSync(fd).size, outputCap * 3));
+    let size = 0;
+    while (size < buffer.length) {
+      const n = readSync(fd, buffer, size, buffer.length - size, size);
+      if (n <= 0) break;
+      size += n;
+    }
+    const text = buffer.subarray(0, size).toString("utf8");
+    return text.length > outputCap ? text.slice(0, outputCap) : text;
+  } catch {
+    return "";
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 /**
@@ -457,6 +542,29 @@ export function geminiDir(e: AgentEnvironment): string {
 export function qwenDir(e: AgentEnvironment): string {
   return qwenHome(e.env, e.homeDir, e.homeDir);
 }
+/**
+ * Devin's settings folder, read by the Devin CLI and by Devin Desktop's Devin Local agent alike:
+ * `$XDG_CONFIG_HOME/devin` (macOS too), `%APPDATA%\devin` on Windows, where XDG is not read.
+ */
+export function devinDir(e: AgentEnvironment): string {
+  if (e.platform === "win32") return join(envDir(e, "APPDATA") ?? join(e.homeDir, "AppData", "Roaming"), "devin");
+  return join(xdgConfigHome(e), "devin");
+}
+
+/**
+ * Devin's `plannotator-inbox`: in `mcp_config.json` from Devin CLI 3000.3 (which moves any entry left in
+ * `config.json` there when it starts), in `config.json`'s `mcpServers` before it. The file that holds it, else
+ * `mcp_config.json`.
+ */
+function devinEntry(e: AgentEnvironment, read?: RawReadOptions): { file: string; raw: RawEntry } {
+  const file = join(devinDir(e), "mcp_config.json");
+  const raw = rawJsonEntry(file, ["mcpServers"], true, read);
+  if (raw.kind !== "absent") return { file, raw };
+  const legacy = join(devinDir(e), "config.json");
+  const old = rawJsonEntry(legacy, ["mcpServers"], true, read);
+  return old.kind === "value" ? { file: legacy, raw: old } : { file, raw };
+}
+
 /** The Claude desktop app's settings folder on this platform. */
 export function claudeAppDir(e: AgentEnvironment): string {
   if (e.platform === "darwin") return join(e.homeDir, "Library", "Application Support", "Claude");
@@ -1335,12 +1443,8 @@ async function versionRefusal(e: AgentEnvironment, bin: string, path: string, ti
 const VERSION_ANSWER_TTL_MS = 60_000;
 const versionAnswers = new Map<string, { at: number; answer: Promise<AgentRunResult> }>();
 
-/**
- * `<path> --version`, answered once per minute for the same program (its
- * path, size and change time) and the same environment, so the connect step
- * and Qwen's trusted-sender check ask once. A run that timed out is not kept.
- */
-export function agentVersionRun(e: AgentEnvironment, path: string, options: { timeoutMs: number; signal?: AbortSignal; cwd?: string }): Promise<AgentRunResult> {
+/** The same program (its path, size, change time and inode), folder and environment: the same `--version` answer. */
+function versionAnswerKey(e: AgentEnvironment, path: string, cwd?: string): string {
   let stamp = "";
   try {
     const stat = statSync(path);
@@ -1348,7 +1452,16 @@ export function agentVersionRun(e: AgentEnvironment, path: string, options: { ti
   } catch {
     // Not there: asked as it is (the run says why).
   }
-  const key = JSON.stringify([path, stamp, options.cwd ?? null, e.platform, e.homeDir, e.env]);
+  return JSON.stringify([path, stamp, cwd ?? null, e.platform, e.homeDir, e.env]);
+}
+
+/**
+ * `<path> --version`, answered once per minute for the same program (its
+ * path, size and change time) and the same environment, so the connect step
+ * and Qwen's trusted-sender check ask once. A run that timed out is not kept.
+ */
+export function agentVersionRun(e: AgentEnvironment, path: string, options: { timeoutMs: number; signal?: AbortSignal; cwd?: string }): Promise<AgentRunResult> {
+  const key = versionAnswerKey(e, path, options.cwd);
   const at = Date.now();
   for (const [old, value] of versionAnswers) if (at - value.at > VERSION_ANSWER_TTL_MS) versionAnswers.delete(old);
   const kept = versionAnswers.get(key);
@@ -1431,8 +1544,8 @@ export const AGENT_SPECS: readonly AgentSpec[] = [
     id: "windsurf",
     detect: (e) => !!e.which("devin"),
     way: (e, probe) => cliWay(e, "devin", (cmd) => ["mcp", "add", "-s", "user", NAME, "--", ...cmd], ["mcp", "remove", "-s", "user", NAME], INBOX_CONNECT_AGENT_TIMEOUT_MS, probe === true),
-    file: (e) => join(xdgConfigHome(e), "devin", "config.json"),
-    raw: (e, read) => rawJsonEntry(join(xdgConfigHome(e), "devin", "config.json"), ["mcpServers"], true, read),
+    file: (e) => devinEntry(e).file,
+    raw: (e, read) => devinEntry(e, read).raw,
     remove: { bin: "devin", args: ["mcp", "remove", "-s", "user", NAME] },
   },
   {
@@ -1779,6 +1892,22 @@ export interface ConnectOptions {
   version?: string;
   /** Internal: the connect step hands an install back (`installing`) to run outside its total limit. */
   installInBackground?: boolean;
+  /**
+   * A Claude Code session has polled this Inbox since it started (live now or not: a laptop that slept, a session
+   * that ended), so the mod loads in the person's Claude Code: its version is then not asked (`claudeCodeTooOld`).
+   */
+  claudeCodeSeen?: boolean;
+  /**
+   * Where `claudeCodeTooOld` looks for `claude` and runs its `--version`: the Inbox's own server passes launch's
+   * environment (its PATH, the login shell's, Claude's install folders), so it judges the `claude` New message would
+   * start. Absent: `environment`.
+   */
+  claudeCodeVersionEnvironment?: () => AgentEnvironment | Promise<AgentEnvironment>;
+  /**
+   * `claudeCodeModRefused`'s answer, asked once for a whole read (inbox-claude-code-floor.ts): every reach and note
+   * step of that read uses it instead of asking again. Absent: asked where needed.
+   */
+  claudeCodeTooOld?: string | null;
 }
 
 function firstLine(text: string): string {
@@ -2497,9 +2626,11 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
   const record = readInboxAgents(options.dataDir).agents[id];
   // Where its recorded entry is (`QWEN_HOME` may name another file now): that is what Settings shows and switches.
   const path = displayPath(recordedFile(spec, e, record), e);
-  // Claude Code connected by hand through MCP, where the plugin gives it no tool (not installed, disabled, or its mod off):
-  // it reaches the Inbox (without the wake). Checked before the agent is called off.
-  if (id === "claude-code" && (way.kind === "manual" || !claudeCodeModOn(e)) && claudeCodeMcpEntry(e, ourCommands(options, record)).kind === "ours") {
+  // Claude Code too old to load the plugin's mod (asked only where the plugin would otherwise give it the tool).
+  const tooOld = id === "claude-code" ? await claudeCodeModRefused(options) : null;
+  // Claude Code connected by hand through MCP, where the plugin gives it no tool (not installed, disabled, its mod off, or
+  // a Claude Code too old for the mod): it reaches the Inbox (without the wake). Checked before the agent is called off.
+  if (id === "claude-code" && (way.kind === "manual" || !claudeCodeModOn(e) || tooOld) && claudeCodeMcpEntry(e, ourCommands(options, record)).kind === "ours") {
     return { kind: "mcp", on: true, state: "connected", path: displayPath(claudeCodeMcpPath(e), e), locked: false, reason: null };
   }
   // Connected in another file than the environment names (`QWEN_HOME` differs): off here, the switch moves it.
@@ -2511,6 +2642,8 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
     const locked = parseInboxToolEnv(e.env as NodeJS.ProcessEnv) !== undefined;
     // Claude Code's tool comes from the plugin's mod: with the mod off it has none, whatever inboxTool says.
     const modOff = way.host === "claude-code" && !claudeCodeModOn(e);
+    // A Claude Code too old to load the mod's module has none either, and nothing here can turn it on: not connected, and why.
+    if (tooOld) return { kind: "tool", on: false, state: "not_connected", path: null, locked, reason: claudeCodeTooOldReason(tooOld) };
     // Oh My Pi without Plannotator's extension (or with one too old to have the tool on): not connected yet; turning
     // it on installs it. One the person turned off by name stays off.
     if (way.then && !way.then.setting && configuredInboxTool(loadConfig(), way.host) !== false && toolWayOn(way, loadConfig(), e.env as NodeJS.ProcessEnv) !== false) {
@@ -2565,6 +2698,61 @@ export function setInboxTool(host: InboxToolHost, on: boolean, e: AgentEnvironme
  */
 /** Why Claude Code has no Inbox tool with its plugin installed. */
 export const CLAUDE_CODE_MOD_OFF_REASON = "Plannotator's Claude Code mod is off (PLANNOTATOR_CLAUDE_MOD or claudeCodeMod), so Claude Code has no Inbox tool";
+
+/** Why Claude Code has no Inbox tool with its plugin installed and the mod on: the `claude` on PATH is too old (Settings → Agents). */
+export function claudeCodeTooOldReason(version: string): string {
+  return `Claude Code ${version} is too old for Plannotator's plugin. Update Claude Code to ${CLAUDE_CODE_MOD_MIN_VERSION} or newer.`;
+}
+
+type ClaudeCodeFloorOptions = Pick<ConnectOptions, "environment" | "claudeCodeSeen" | "claudeCodeVersionEnvironment" | "claudeCodeTooOld">;
+
+/**
+ * `claudeCodeTooOld`'s answers by program and environment (`versionAnswerKey`), each kept a minute whatever it was:
+ * a `claude` that hangs or fails is unknown for that minute, not run again on every read. A changed program (an
+ * update) is a new key, asked at once.
+ */
+const claudeFloorAnswers = new Map<string, { at: number; answer: Promise<string | null> }>();
+
+/**
+ * The version of the `claude` New message would start (`claudeCodeVersionEnvironment`, else `environment`) when it
+ * is older than the mod's floor (CLAUDE_CODE_MOD_MIN_VERSION), which has no hooks modules, so Claude Code has no
+ * Inbox tool and no reply wake; else null: no `claude`, no readable Claude Code version (a timeout, a failure, another
+ * program named `claude`), new enough, or a Claude Code session has polled this Inbox since it started
+ * (`claudeCodeSeen`: the mod loads in the person's Claude Code, so the one found here is not the whole story).
+ */
+export async function claudeCodeTooOld(options: ClaudeCodeFloorOptions): Promise<string | null> {
+  if (options.claudeCodeSeen) return null;
+  const e = (await options.claudeCodeVersionEnvironment?.()) ?? options.environment;
+  const path = e.which("claude");
+  if (!path) return null;
+  const key = versionAnswerKey(e, path);
+  const at = Date.now();
+  for (const [old, value] of claudeFloorAnswers) if (at - value.at > VERSION_ANSWER_TTL_MS) claudeFloorAnswers.delete(old);
+  const kept = claudeFloorAnswers.get(key);
+  if (kept) return kept.answer;
+  const answer = agentVersionRun(e, path, { timeoutMs: 5_000 }).then(
+    (ran) => {
+      if (ran.timedOut || ran.exitCode !== 0) return null;
+      const line = ran.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+      return claudeCodeTooOldForMod(line) ? /^(\d+\.\d+\.\d+)/.exec(line)![1]! : null;
+    },
+    () => null,
+  );
+  claudeFloorAnswers.set(key, { at, answer });
+  return answer;
+}
+
+/**
+ * `claudeCodeTooOld`, asked only where the plugin would otherwise give Claude Code its Inbox tool (the plugin enabled
+ * and its mod on), so reading the agents runs no `claude` otherwise. A read that asked already
+ * (`claudeCodeTooOld` in the options) is answered from that.
+ */
+export async function claudeCodeModRefused(options: ClaudeCodeFloorOptions): Promise<string | null> {
+  if (options.claudeCodeTooOld !== undefined) return options.claudeCodeTooOld;
+  const e = options.environment;
+  if (!claudeCodePluginEnabled(e) || !claudeCodeModOn(e)) return null;
+  return claudeCodeTooOld(options);
+}
 
 /**
  * Remove the MCP entry Plannotator recorded adding for an agent whose own

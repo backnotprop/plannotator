@@ -142,10 +142,10 @@ export interface InboxListProps {
   /** The column's id: the Inbox's own list is `ib-list`, the skip link's target (App.tsx). */
   columnId?: string;
   /**
-   * The live stream is dead (liveStream.ts): one quiet muted line under the list, "Reconnecting…", gone with the
-   * stream's next frame. The live region says it (App.tsx), so the line itself is not live.
+   * The live stream is dead (liveStream.ts): one quiet muted line under the list, "Reconnecting…" with its Reload
+   * (ReconnectingLine.tsx), gone with the stream's next frame. The live region says it (App.tsx), so the line itself is not live.
    */
-  reconnecting?: boolean;
+  reconnecting?: ReactNode;
   /** The project shown (null: every project). A phone opens another project's list at its top, as a mail app opens another mailbox. */
   scope?: string | null;
   /** Opens search: on a phone, the list header's search icon (inbox.css shows it there only). */
@@ -1164,7 +1164,7 @@ export function InboxList(props: InboxListProps) {
             <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
           </HoldViewOnBar>
           {/* The band alone is an empty list with a band under it: nothing else says the list is clear. */}
-          {/* So is a list whose rows are all archived, waiting for the list to settle without them (Archive all). */}
+          {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
           {visible.every((section) => section.id === 'snoozed' || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
@@ -1215,11 +1215,7 @@ export function InboxList(props: InboxListProps) {
         </ThreadRowMenu>
       {pick.sheet}
       <HeldNoticeSaid words={bar.words} place={`${props.scope ?? ''}\n${props.title}`} />
-      {props.reconnecting && (
-        <p className="ib-relink" data-inbox-reconnecting="">
-          Reconnecting…
-        </p>
-      )}
+      {props.reconnecting}
       {resizable && <ListColumnEdge controls={columnId} onCollapse={props.onHide} />}
     </section>
   );

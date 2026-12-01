@@ -1,10 +1,12 @@
 import type { Annotation } from '@plannotator/ui/types';
-import type { InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { actionForBlock } from '../actions';
 import { ActionChecklist } from '../components/ActionChecklist';
 import { hasRunBlocks, runBlockFor } from './RunBlocks/RunBlock';
 import { ReplacedQuestionCard, ReplacesLine, type Replacement } from '../components/ReplacedQuestion';
+import { AnsweredInReplyCard } from '../components/AnsweredInReplyCard';
+import { reopenAnswered, reopensAnswered } from '../data/answeredApi';
 import type { ActionRow } from '../components/ReplyAnswers';
 import type { SentAnswerGroup } from '../sentReply';
 import { MessageBody } from './MessageBody/MessageBody';
@@ -28,6 +30,8 @@ export type MessageBodyData = {
   files: readonly InboxAttachmentState[] | null;
   personMessageIds: ReadonlySet<string> | null;
   root: string;
+  /** The files the thread's messages attached, newest send each, what the message's links may open (links.ts `threadLinkAttachments`). */
+  threadAttachments: readonly InboxAttachment[];
   repo: InboxProjectRepo | null;
   codeReview: boolean;
   notes: boolean | null;
@@ -69,6 +73,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         replyFiles={d.files && d.personMessageIds ? { files: d.files, personMessageIds: d.personMessageIds, onOpen: (file, version) => acts.current.openFromReply(file, version) } : undefined}
         onJumpQuestion={(target) => acts.current.jumpTo(target)}
         projectRoot={d.root}
+        threadAttachments={d.threadAttachments}
         openInFiles={d.codeReview}
         {...(d.notes === null ? {} : { contextNotes: d.notes ? { onOpen: (note) => acts.current.noteChips(id).onOpen?.(note) } : {} })}
         repo={d.repo}
@@ -88,6 +93,9 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           const i = at(key);
           const q = questions[i];
           const shown = d.replaced[i];
+          if (q?.state === 'answered_in_reply' && q.answered_in_reply) {
+            return <AnsweredInReplyCard question={q} number={number} total={questions.length} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
+          }
           if (!q || !shown?.[0]) return undefined;
           return <ReplacedQuestionCard question={q} number={number} total={questions.length} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
         }}
@@ -108,6 +116,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           d.comments
             ? {
                 annotations: d.comments,
+                onDelete: acts.current.deleteMessageComment,
                 onSave: (annotation) => acts.current.saveMessageComment(id, annotation),
                 onUnanchored: (report) => acts.current.noteUnanchored(report),
                 onPainted: () => acts.current.repaintHits(id),

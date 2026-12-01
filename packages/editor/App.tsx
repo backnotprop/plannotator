@@ -55,6 +55,7 @@ import { ExportModal } from '@plannotator/ui/components/ExportModal';
 import { ImportModal } from '@plannotator/ui/components/ImportModal';
 import { ConfirmDialog } from '@plannotator/ui/components/ConfirmDialog';
 import { Annotation, AnnotationType, Block, EditorMode, type CodeAnnotation, type DocumentRenderAs, type InputMethod, type ImageAttachment, type ActionsLabelMode } from '@plannotator/ui/types';
+import { NativeDiagramProvider } from '@plannotator/ui/components/diagram/NativeDiagramProvider';
 import { ThemeProvider } from '@plannotator/ui/components/ThemeProvider';
 import { RefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/utils/refCard';
@@ -92,7 +93,8 @@ import { getDefaultNotesApp } from '@plannotator/ui/utils/defaultNotesApp';
 import { agentSwitchTargetLabel, getAgentSwitchDefaults, getAgentSwitchSettings, getEffectiveAgentName } from '@plannotator/ui/utils/agentSwitch';
 import { adoptServerSession, currentServerSession, noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '@plannotator/ui/utils/serverSession';
 import { aiChatStorageKey } from '@plannotator/ui/utils/aiChatPersistence';
-import { assertSendOk, PLAN_REVISED_CODE, refusalCode, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { assertSendOk, decisionSendSignal, PLAN_REVISED_CODE, refusalCode, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { SharedEventSource } from '@plannotator/ui/utils/sharedEventSource';
 import { dismissSendFailureToast, sendSettled, sendStarted, showSendFailureToast } from '@plannotator/ui/components/SendFailureToast';
 import { ServerSessionReplacedBanner } from '@plannotator/ui/components/ServerSessionReplacedBanner';
 import { getPlanSaveSettings } from '@plannotator/ui/utils/planSave';
@@ -3890,7 +3892,7 @@ const App: React.FC = () => {
 
     const dirs = sourceWatchSubscription.dirs;
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
-    const source = new EventSource(`/api/reference/files/stream?${sourceWatchSubscription.query}`);
+    const source = new SharedEventSource(`/api/reference/files/stream?${sourceWatchSubscription.query}`);
 
     const schedule = (dir?: string) => {
       const key = dir ?? '*';
@@ -4259,7 +4261,7 @@ const App: React.FC = () => {
     if (typeof EventSource === 'undefined') return;
     if (!shouldConnectAnnotateClientLease({ annotateMode, isSharedSession, submitted, clientLease })) return;
 
-    const stream = openAnnotateClientLeaseStream(EventSource);
+    const stream = openAnnotateClientLeaseStream(SharedEventSource);
     return () => stream.close();
   }, [annotateMode, isSharedSession, submitted, clientLease]);
 
@@ -4724,6 +4726,7 @@ const App: React.FC = () => {
 
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(body)),
       }).catch(throwUnreachable);
@@ -4769,6 +4772,7 @@ const App: React.FC = () => {
       sentPayload = payload;
       const res = await fetch(withDraftClient('/api/deny'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession({
           draftGeneration: getDraftGeneration(),
@@ -4890,6 +4894,7 @@ const App: React.FC = () => {
       };
       const res = await fetch(withDraftClient('/api/feedback'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(body)),
       }).catch(throwUnreachable);
@@ -4954,6 +4959,7 @@ const App: React.FC = () => {
       sentFeedback = feedback;
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(buildAnnotateApprovalBody({
           supported: approvalNotesSupported,
@@ -7622,6 +7628,7 @@ const App: React.FC = () => {
 
   return (
     <ThemeProvider defaultTheme="dark" manageFavicon>
+      <NativeDiagramProvider>
       <TooltipProvider disableHoverableContent>
       <div
         ref={refCardRootRef}
@@ -8229,6 +8236,11 @@ const App: React.FC = () => {
                     maxWidth={annotateReaderMaxWidth}
                     onOpenLinkedDoc={handleOpenLinkedDoc}
                     onOpenCodeFile={codeFilePopout.open}
+                    onOpenDiagramFile={!projectRoot || !isApiMode ? undefined : (ref) => {
+                      const path = `${projectRoot.replace(/[\\/]$/, '')}/${ref.path}`;
+                      if (/\.(?:mdx?|adoc|asciidoc|html?|diagram\.json)$/i.test(ref.path)) handleOpenLinkedDoc(path);
+                      else codeFilePopout.open(path + (ref.start ? `:${ref.start}${ref.end ? `-${ref.end}` : ''}` : ''));
+                    }}
                     linkedDocInfo={
                       linkedDocHook.isActive
                         ? {
@@ -8640,6 +8652,7 @@ const App: React.FC = () => {
         />
       </div>
       </TooltipProvider>
+      </NativeDiagramProvider>
     </ThemeProvider>
   );
 };

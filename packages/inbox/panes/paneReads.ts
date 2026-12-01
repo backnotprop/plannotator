@@ -12,6 +12,8 @@ import { perfThreadOpenDropped, perfThreadOpenStart, perfThreadReadLanded } from
 import { latestAgentSeq } from '../seenOnSight';
 import type { KeyedSignal } from '../signal';
 import { joinThreadRead, type ThreadFlight } from '../threadFlights';
+import { linkFailed } from '../linkRetry';
+import { errorText, INBOX_UNREACHABLE } from '../toastError';
 import { paneOf, paneThread, type PaneId, type PaneSet } from './model';
 
 /**
@@ -157,6 +159,8 @@ export function createPaneReads(deps: PaneReadsDeps) {
       perfThreadOpenDropped(threadId);
       // Given up: the person moved on to another thread. Nothing to say or retry.
       if (reading?.controller.signal.aborted) return null;
+      // No answer at all (a phone's link failing fast): the window's one retry loop reads the list again (linkRetry.ts).
+      linkFailed(cause);
       failures.set(threadId, (failures.get(threadId) ?? 0) + 1);
       // Not on this Inbox, asked before the list named each id's machine: once the first list is read (it may have landed
       // while this read was out; else wait a few seconds at most), read the thread on the machine it names.
@@ -195,7 +199,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
         // Two linked machines claim it: it opens on neither, and says so (no retry would change that).
         const refused = cause instanceof InboxApiError && cause.code === 'machine_conflict';
         if (missing) dropThread(client, threadId);
-        setLoad(pane, { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: cause instanceof Error ? cause.message : String(cause), waiting, ...(gone ? { gone: true as const } : {}) });
+        setLoad(pane, { threadId, state: refused ? 'refused' : missing ? 'missing' : 'failed', error: errorText(cause, INBOX_UNREACHABLE), waiting, ...(gone ? { gone: true as const } : {}) });
         // The thread is on screen already (the open retries a first read itself): this re-read is tried again, or
         // what it would have brought (an agent's new message) waits until some other record re-reads the thread.
         const r = record(pane);

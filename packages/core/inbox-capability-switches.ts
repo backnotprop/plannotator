@@ -14,6 +14,7 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "system", name: "System", agent: "system" },
   { key: "bro", name: "Bro mode", agent: "bro_mode" },
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
+  { key: "canvas", name: "Canvas", agent: "canvas" },
   // An experimental one: the settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`.
   { key: "swarm", name: "Swarm", agent: "swarm" },
 ] as const;
@@ -62,6 +63,7 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "float_drafts",
   "decision_mode",
   "grid",
+  "canvas",
   "swarm",
 ] as const;
 

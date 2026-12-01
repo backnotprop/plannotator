@@ -1,7 +1,7 @@
 /**
  * Reviews' "On this computer" (approval "inbox-reviews-compact-list", part 2), in a real browser against the compiled
  * binary: this computer's work in no pull request sits in a folded group at the foot of the Reviews list, for every
- * project, and a click opens its diff beside the list with no agent involved.
+ * project, and a click opens its diff in the review page (in the list's place, as a PR's) with no agent involved.
  *
  * What regresses if these fail:
  *  1. The group missing at the foot of the list, open at first, or its count wrong (01).
@@ -282,7 +282,7 @@ test.describe('desktop at 1440', () => {
     for (let i = 0; i < 3; i++) expect((await rows.nth(i).boundingBox())!.height).toBeLessThan(46);
   });
 
-  test("a branch row opens that branch's whole diff beside the list; nothing is sent, the folder is untouched", async () => {
+  test("a branch row opens that branch's whole diff in the review page; nothing is sent, the folder is untouched", async () => {
     const { page } = world;
     const writes: string[] = [];
     const watch = (request: { method: () => string; url: () => string }) => {
@@ -291,7 +291,8 @@ test.describe('desktop at 1440', () => {
     page.on('request', watch);
     const status = world.git(['status', '--porcelain']);
     await row(page, `${world.plannotatorId}:${BRANCH}`).click();
-    const pane = page.locator('[data-local-diff="branch"]');
+    // The review page a PR's Open the diff opens (LocalReview.tsx), in the list's place; reading it writes nothing.
+    const pane = page.locator('[data-local-page="branch"]');
     await expect(pane.locator('[data-guide-file-shell="src/comments.ts"]')).toBeVisible({ timeout: 30_000 });
     await expect(changedRow(pane, 'src/comments.ts', 'export const words = "kept";')).toBeVisible();
     await shot(page, '03-branch-diff');
@@ -300,27 +301,34 @@ test.describe('desktop at 1440', () => {
     await expect(pane.locator('[data-local-facts]')).toContainText('1 commit not on main');
     // The branch's work only: the folder's own changes are not in it.
     await expect(pane.locator('[data-guide-file-shell="NOTES.md"]')).toHaveCount(0);
-    await expect(row(page, `${world.plannotatorId}:${BRANCH}`)).toHaveAttribute('aria-current', 'true');
-    await readableDiff(pane, 'src/comments.ts', 'export const words = "kept";', 300);
+    // In the list's place, as a PR's review page is.
+    await expect(group(page).locator('[data-local-row]')).toHaveCount(0);
+    // Readable in the page's body, beside its file rail.
+    await readableDiff(pane.locator('.ib-gbody'), 'src/comments.ts', 'export const words = "kept";', 300);
     page.off('request', watch);
     expect(writes).toEqual([]);
     // Read by ref: still on main, its own changes as they were.
     expect(world.git(['symbolic-ref', '--short', 'HEAD'])).toBe('main');
     expect(world.git(['status', '--porcelain'])).toBe(status);
+    // The page stands in the list's place: Close brings the list back with the group open, for the next row's click.
+    await pane.locator('[data-local-close]').click();
+    await expect(page.locator('[data-local-page]')).toHaveCount(0);
+    await expect(group(page).locator('[data-reviews-fold="local"]')).toHaveAttribute('aria-expanded', 'true');
+    await expect(group(page).locator('[data-local-row]')).toHaveCount(3);
   });
 
   test("the Uncommitted row opens the folder's own changes; Close returns to the list with the group open", async () => {
     const { page } = world;
     const fold = group(page).locator('[data-reviews-fold="local"]');
     await row(page, `${world.plannotatorId}:`).click();
-    const pane = page.locator('[data-local-diff="uncommitted"]');
+    const pane = page.locator('[data-local-page="uncommitted"]');
     await expect(pane.locator('[data-guide-file-shell="NOTES.md"]')).toBeVisible({ timeout: 30_000 });
     await expect(changedRow(pane, 'src/comments.ts', 'export const draft = "Ada Novak";')).toBeVisible();
     await shot(page, '04-uncommitted-diff');
     await expect(pane.locator('[data-local-title]')).toHaveText('Uncommitted on main');
-    await readableDiff(pane, 'src/comments.ts', 'export const draft = "Ada Novak";', 300);
+    await readableDiff(pane.locator('.ib-gbody'), 'src/comments.ts', 'export const draft = "Ada Novak";', 300);
     await pane.locator('[data-local-close]').click();
-    await expect(page.locator('[data-local-diff]')).toHaveCount(0);
+    await expect(page.locator('[data-local-page]')).toHaveCount(0);
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect(group(page).locator('[data-local-row]')).toHaveCount(3);
   });
@@ -384,16 +392,18 @@ test.describe('phone at 390', () => {
       }
       await expect(toggle).toHaveText('On this computer 3');
       await row(page, `${world.plannotatorId}:${BRANCH}`).click();
-      const pane = page.locator('[data-local-diff="branch"]');
+      const pane = page.locator('[data-local-page="branch"]');
       await expect(pane.locator('[data-guide-file-shell="src/comments.ts"]')).toBeVisible({ timeout: 30_000 });
       await expect(changedRow(pane, 'src/comments.ts', 'export const words = "kept";')).toBeVisible();
       await shot(page, '06-phone-branch-diff');
-      // A phone's row has no room for the commits beside a readable name: its diff's facts say them.
+      // A phone's row and its page's one bar have no room for the commits beside a readable name: the page's first
+      // line says them, above the first file.
       await expect(pane.locator('[data-local-facts] [data-local-ahead]')).toHaveText('1 commit not on main');
+      await expect(pane.locator('.ib-vhead [data-local-facts]')).toHaveCount(0);
       await shot(page, '11-phone-commit-count');
       // In the list's place: the pane is the screen's width.
       expect((await pane.boundingBox())!.width).toBeGreaterThan(380);
-      await readableDiff(pane, 'src/comments.ts', 'export const words = "kept";', 300);
+      await readableDiff(pane.locator('.ib-gbody'), 'src/comments.ts', 'export const words = "kept";', 300);
     } finally {
       await context.close();
     }
@@ -419,7 +429,7 @@ test.describe('phone at 390', () => {
       const id = projects.projects?.find((p) => p.root === project.path)?.id ?? '';
       expect(id).toBeTruthy();
       await page.goto(`${world.url}#reviews&local=${encodeURIComponent(id)}&branch=${encodeURIComponent(branch)}`);
-      const pane = page.locator('[data-local-diff="branch"]');
+      const pane = page.locator('[data-local-page="branch"]');
       await expect(pane.locator('[data-guide-file-shell="share.ts"]')).toBeVisible({ timeout: 30_000 });
       await shot(page, '07-phone-long-branch');
       await page.setViewportSize({ width: 320, height: 700 });
@@ -441,28 +451,29 @@ test.describe('phone at 390', () => {
           };
           const facts = [...root.querySelectorAll('[data-local-facts] > *')].map((el) => el.getBoundingClientRect().right);
           const own = root.getBoundingClientRect();
-          return { bar: box('.ib-pr-bar'), back: box('[data-phone-back]'), name: box('[data-local-title]'), review: box('[data-local-review]'), pane: { right: own.right }, facts };
+          return { bar: box('.ib-vhead'), back: box('[data-local-close]'), name: box('[data-local-title]'), review: box('[data-local-send]'), pane: { right: own.right }, facts };
         });
         const { bar, back, name: title2, review, pane: paneBox, facts } = boxes;
-        // The name has room to be read (two lines at most, more than a few letters wide), and nothing overlaps.
-        expect(title2!.width, `${width}`).toBeGreaterThan(120);
+        // The facts on the page's first line (the long project's name first) stay inside the pane.
+        await expect(pane.locator('[data-local-facts]')).toContainText(name);
+        for (const right of facts) expect(right).toBeLessThanOrEqual(paneBox!.right + 0.5);
+        // The name has room to be read (one line, cut with "…", more than a few letters wide), and nothing overlaps. The
+        // review page's one bar also holds the Comments button (as the PR page's), so at 320 the name is about 112 px.
+        expect(title2!.width, `${width}`).toBeGreaterThan(100);
         expect(title2!.height).toBeLessThan(44);
         expect(back!.right).toBeLessThanOrEqual(title2!.left + 0.5);
         expect(title2!.right).toBeLessThanOrEqual(review!.left + 0.5);
-        expect(review!.right).toBeLessThanOrEqual(bar!.right + 0.5);
+        expect(review!.right).toBeLessThanOrEqual(Math.min(bar!.right, paneBox!.right) + 0.5);
         expect(title2!.top).toBeGreaterThanOrEqual(bar!.top - 0.5);
         expect(title2!.bottom).toBeLessThanOrEqual(bar!.bottom + 0.5);
-        // Review with an agent: its words shown (not a bare "+", New review's own glyph in the list's bar), a 44 px
-        // target, the same name for a screen reader.
+        // Send to an agent: its words shown on two short lines (no glyph of its own), a 44 px target, the same name for
+        // a screen reader.
         expect(review!.width).toBeGreaterThanOrEqual(44);
         expect(review!.height).toBeGreaterThanOrEqual(44);
-        const reviewButton = pane.locator('[data-local-review]');
-        await expect(reviewButton).toHaveAccessibleName('Review with an agent');
-        expect((await reviewButton.evaluate((el) => (el as HTMLElement).innerText)).replace(/\s+/g, ' ').trim()).toBe('Review with an agent');
-        await expect(reviewButton.locator('svg')).toHaveCount(0);
-        // The facts under it (the long project's name first) stay inside the pane.
-        await expect(pane.locator('[data-local-facts]')).toContainText(name);
-        for (const right of facts) expect(right).toBeLessThanOrEqual(paneBox!.right + 0.5);
+        const sendButton = pane.locator('[data-local-send]');
+        await expect(sendButton).toHaveAccessibleName('Send to an agent');
+        expect((await sendButton.evaluate((el) => (el as HTMLElement).innerText)).replace(/\s+/g, ' ').trim()).toBe('Send to an agent');
+        await expect(sendButton.locator('svg')).toHaveCount(0);
       }
     } finally {
       await context.close();

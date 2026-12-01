@@ -44,6 +44,7 @@
 
 import { runInboxRowsCommand } from "./inbox-rows-command";
 import { runInboxIconCommand } from "./inbox-icon-command";
+import { INBOX_HELP_TOPIC_NAMES, inboxHelpText } from "./inbox-help-text";
 import { ANNOTATION_HIGHLIGHT_CSS, BRIDGE_SCRIPT, LIVE_BRIDGE_BOOTSTRAP } from "@plannotator/ui/components/html-viewer/bridge-script";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, utimesSync } from "node:fs";
@@ -53,7 +54,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { isAskAiChild } from "@plannotator/shared/child-env";
 import { isNewerStableVersion } from "@plannotator/shared/update-check";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { INBOX_OFF_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_OFF_LINE, INBOX_START_ENV, inboxOffArgument, inboxStartsOff } from "@plannotator/shared/inbox/connection";
 import { isInboxTurnedOn, markInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import {
   acquireInboxStartLock,
@@ -82,6 +83,7 @@ import { isRemoteSession } from "@plannotator/server/remote";
 import { assertTestHome } from "@plannotator/server/test-home-guard";
 import { agentSpec, createAgentEnvironment, formatConnectReport, inboxConnectDisabled } from "@plannotator/server/inbox-agents";
 import { withoutRexPane } from "@plannotator/server/inbox-launch-env";
+import { applyLoginItemPathAtStart } from "@plannotator/server/inbox-login-item-path";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
@@ -89,6 +91,7 @@ import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
+import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
@@ -449,6 +452,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.stderr.write(`${unreachable.error.message}\n`);
       process.exit(1);
     }
+    // Started by the login item: the login shell's PATH, before anything looks up gh, codex or claude (#4176).
+    await applyLoginItemPathAtStart();
     inbox = await startInboxServer({
       dataDir,
       version: getCliVersion() ?? "dev",
@@ -457,6 +462,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       liveBridge: { bridgeScript: BRIDGE_SCRIPT, bridgeBootstrap: LIVE_BRIDGE_BOOTSTRAP, annotationCss: ANNOTATION_HIGHLIGHT_CSS },
       semDiff: loadEmbeddedSemDiff,
       selfCommand: selfCommand(),
+      // The MCP `inbox_help` tool: what `plannotator inbox --help` prints, from the same function (inbox-help-text.ts).
+      inboxHelp: { text: (topic) => inboxHelpText(selfCommand(), topic, { quiet: true }), topics: INBOX_HELP_TOPIC_NAMES },
       publishTailnet: tailscale,
       // Testing knob: how long a reply waits on a busy agent before it goes in by itself (default 5 minutes).
       ...autoSendAfterMsFromEnv(),
@@ -778,6 +785,16 @@ export interface InboxCommandAssets {
   json?: boolean;
 }
 
+const OPEN_FLAGS = new Set(["--background", "--no-open", "--tailscale", "--notes"]);
+
+export function inboxOpenTarget(words: readonly string[]): { off: "off" | "on" } | { thread: string } | null {
+  const first = words.join(" ").trim().split(/\s+/)[0] ?? "";
+  const off = inboxOffArgument(first);
+  if (off) return { off };
+  const thread = first ? inboxThreadRef(first) : null;
+  return thread?.startsWith("msg_") ? { thread } : null;
+}
+
 export async function runInboxCommand(args: readonly string[], assets: InboxCommandAssets = {}): Promise<never> {
   const dataDir = getPlannotatorDataDir();
   // A launched Claude Code session's PermissionRequest hook (inbox-permission-hook.ts): never starts or connects anything.
@@ -811,6 +828,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
+      startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
+      agyPrint: () => agyPrintRunAbove(process.ppid),
     });
     process.exit(0);
   }
@@ -915,12 +934,16 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     else if (arg === "--no-open") noOpen = true;
     else if (arg === "--open") {
       open = true;
-      const next = args[i + 1];
-      if (next !== undefined && !next.startsWith("--")) {
-        thread = inboxThreadRef(next);
-        if (!thread) usageError(`--open takes a thread id, a message id or a #thread= link, not ${next}`);
-        i++;
+      const words: string[] = [];
+      if (args[i + 1] !== undefined && !args[i + 1]!.startsWith("--")) {
+        while (args[i + 1] !== undefined && !OPEN_FLAGS.has(args[i + 1]!)) words.push(args[++i]!);
       }
+      const target = inboxOpenTarget(words);
+      if (target && "off" in target) {
+        const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+        process.exit(await runInboxOffCommand(target.off, [], inboxOffDeps()));
+      }
+      if (target) thread = target.thread;
     }
     else if (arg === "--tailscale") tailscale = true;
     else if (arg === "--notes") usageError("--notes goes first and alone: plannotator inbox --notes codex,gemini");

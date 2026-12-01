@@ -237,6 +237,30 @@ describe('Plannotator Inbox launch switch', () => {
     expect(svg).toContain(`x1="${g.x1}" y1="${g.y1}" x2="${g.x2}" y2="${g.y2}"`);
   });
 
+  // Antigravity's mark is the app's own artwork, and its page draws it
+  // instead of the initial every agent without a mark gets.
+  test('the Antigravity mark is the Inbox app\'s and its pages show it', async () => {
+    const { APP_ICON_DATA } = await import('../../packages/ui/components/icons/AppIcon');
+    const file = await readFile(join(marketingRoot, 'public/assets/icon-antigravity.svg'));
+    expect(file.toString('base64')).toBe(APP_ICON_DATA.antigravity.split(',')[1]);
+    for (const page of [agentsPath, 'inbox/agents/antigravity/index.html']) {
+      expect(await read(dist.on, page), page).toContain('src="/assets/icon-antigravity.svg"');
+    }
+  });
+
+  // OpenClaw's mascot and Cline's bot are the vendors' own files on the site
+  // and the same artwork in the app.
+  test('the OpenClaw and Cline marks are the Inbox app\'s', async () => {
+    const assets = join(marketingRoot, 'public/assets');
+    const { OPENCLAW_MARK_DATA_URI } = await import('../../packages/ui/components/icons/openclawMark');
+    expect((await readFile(join(assets, 'icon-openclaw-mascot.svg'))).toString('base64')).toBe(OPENCLAW_MARK_DATA_URI.split(',')[1]);
+    const { CLINE_BOT_PATHS } = await import('../../packages/ui/components/icons/clineMark');
+    for (const file of ['icon-cline-bot-light.svg', 'icon-cline-bot-dark.svg']) {
+      const svg = await readFile(join(assets, file), 'utf8');
+      for (const d of CLINE_BOT_PATHS) expect(svg, file).toContain(`d="${d}"`);
+    }
+  });
+
   // Each tier's line on the overview says what every agent in it has. The
   // keys behind it must be exactly the columns where none of the tier's
   // agents answers no, so the words can't claim what one of them lacks.

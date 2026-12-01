@@ -26,6 +26,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
+import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
 
 // --- Exported state types ---
@@ -333,6 +334,26 @@ const carriesTextFromOutside = (container: HTMLElement, range: Range): boolean =
   if (!container.contains(inside.startContainer)) inside.setStart(container, 0);
   if (!container.contains(inside.endContainer)) inside.setEnd(container, container.childNodes.length);
   return compactText(inside.toString()) !== compactText(range.toString());
+};
+
+/**
+ * A triple-click on the LAST block ends the range at offset 0 of the element
+ * after the document. When that element is empty (the Inbox's picture-button
+ * layer after every message), the end is a boundary the library cannot
+ * serialize, so the selection was dropped and a triple-click selected nothing.
+ * A range that starts in `container`, ends past it and carries no words from
+ * outside ends instead at the end of the last text it covers inside. Returns
+ * whether the range moved.
+ */
+const endRangeInsideContainer = (container: HTMLElement, range: Range): boolean => {
+  if (container.contains(range.endContainer) || !container.contains(range.startContainer)) return false;
+  if (carriesTextFromOutside(container, range)) return false;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let last = walker.lastChild();
+  while (last && !range.intersectsNode(last)) last = walker.previousNode();
+  if (!last) return false;
+  range.setEnd(last, (last as Text).length);
+  return true;
 };
 
 /**
@@ -2080,6 +2101,11 @@ export function useAnnotationHighlighter({
         sitOutThisRelease();
         return;
       }
+      // A triple-click on the last block: its range runs past the document (endRangeInsideContainer).
+      if (endRangeInsideContainer(container, range)) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
       if (isBlankQuote(selection.toString()) || !isSerializableRange(range)) {
         pendingRangeRunsRef.current = null;
         selection.removeAllRanges();
@@ -2957,6 +2983,18 @@ export function useAnnotationHighlighter({
     }
     setCommentDrafts((list) => list.filter((d) => !twins.includes(d)));
   }, [commentPopover]);
+
+  // `resetCommentDrafts()` (a host's change of person): every draft mark and its badge go from the page.
+  useEffect(() => onCommentDraftsReset(() => {
+    if (commentDraftsRef.current.length === 0) return;
+    for (const draft of commentDraftsRef.current) {
+      if (!draft.source?.id) continue;
+      try { highlighterRef.current?.remove(draft.source.id); } catch (error) {
+        warnHighlighterFailure('removal of a draft mark on reset', error);
+      }
+    }
+    setCommentDrafts([]);
+  }), []);
 
   paintShelvedDraftsRef.current = () => {
     const shelf = commentDraftShelfRef.current;

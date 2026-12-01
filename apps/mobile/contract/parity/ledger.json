@@ -1846,7 +1846,7 @@
     },
     {
       "id": "window-137",
-      "title": "Soft look: rounded floating panes, 8 px gutters, tinted badges, quiet buttons; corner scale",
+      "title": "Soft look: rounded floating panes, 4 px gutters, tinted badges, quiet buttons; corner scale",
       "surface": [],
       "flows": [],
       "mobile": "rethink",
@@ -2630,7 +2630,7 @@
     },
     {
       "id": "window-198",
-      "title": "An open file covers its thread, full screen, under 920 px (944 with gutters); its toolbar leads with \"Back to the thread\"",
+      "title": "An open file covers its thread, full screen, under 920 px (932 with gutters); its toolbar leads with \"Back to the thread\"",
       "surface": [],
       "flows": [],
       "mobile": "later",
@@ -17781,6 +17781,7 @@
         "window:/api/inbox/control/machines/link",
         "window:/api/inbox/control/machines/offer",
         "window:/api/inbox/control/machines/unlink",
+        "window:/api/inbox/control/session-off",
         "window:/api/inbox/control/stop"
       ],
       "flows": [],
@@ -20028,7 +20029,8 @@
         "setting:code_review",
         "setting:scheduled_threads",
         "setting:steps",
-        "setting:system"
+        "setting:system",
+        "setting:canvas"
       ],
       "flows": [],
       "mobile": "later",
@@ -20082,6 +20084,7 @@
       "title": "Settings keys for managing the computer or not in the phone yet",
       "surface": [
         "setting:auto_update",
+        "setting:auto_reload",
         "setting:update_check",
         "setting:inbox_tool",
         "setting:tailscale",
@@ -23492,6 +23495,43 @@
       }
     },
     {
+      "id": "canvas",
+      "title": "A thread's canvas: the Excalidraw drawing the person and agents share, its pens, its mark and a reply sent from it (a capability, off by default)",
+      "surface": [
+        "door:GET canvases",
+        "door:GET threads/:id/canvas",
+        "door:GET threads/:id/canvas/files/:id",
+        "door:POST canvas/jobs/:id",
+        "door:POST threads/:id/canvas",
+        "door:POST threads/:id/canvas/files",
+        "door:POST threads/:id/canvas/picture",
+        "door:POST threads/:id/canvas/undo",
+        "frame:canvas",
+        "window:/api/inbox/threads/:id/canvas/files",
+        "window:/api/inbox/canvas/agent",
+        "window:/api/inbox/canvas/jobs/:id",
+        "window:/api/inbox/canvases",
+        "window:/api/inbox/threads/:id/canvas",
+        "window:/api/inbox/threads/:id/canvas/files/:id",
+        "window:/api/inbox/threads/:id/canvas/picture",
+        "window:/api/inbox/threads/:id/canvas/undo",
+        "enum:InboxReplySketch.kind.selection",
+        "enum:InboxReplySketch.kind.sketch",
+        "field:InboxMessageWire.sketch",
+        "field:InboxReplySketch.kind",
+        "field:InboxReplySketch.reading",
+        "field:InboxReplySketch.rev",
+        "field:InboxReplySketch.things"
+      ],
+      "flows": [],
+      "mobile": "later",
+      "why": "L-off: off by default and the computer's window only for now; the phone relay for the canvas is not built. A reply sent from it reaches the phone as its words and its picture file.",
+      "reason": "L-off",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-setting-decision-mode",
       "title": "setting:decision_mode",
       "surface": [
@@ -24095,6 +24135,692 @@
       }
     },
     {
+      "id": "undecided-door-post-messages-id-resume",
+      "title": "door:POST messages/:id/resume",
+      "surface": [
+        "door:POST messages/:id/resume"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-messages-id-resume",
+      "title": "window:/api/inbox/messages/:id/resume",
+      "surface": [
+        "window:/api/inbox/messages/:id/resume"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrecord-adopted-session",
+      "title": "field:InboxLaunchRecord.adopted_session",
+      "surface": [
+        "field:InboxLaunchRecord.adopted_session"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-28",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-door-post-messages-id-reopen",
+      "title": "door:POST messages/:id/reopen",
+      "surface": [
+        "door:POST messages/:id/reopen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-messages-id-reopen",
+      "title": "window:/api/inbox/messages/:id/reopen",
+      "surface": [
+        "window:/api/inbox/messages/:id/reopen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxquestionstate-answered-in-reply",
+      "title": "enum:InboxQuestionState.answered_in_reply",
+      "surface": [
+        "enum:InboxQuestionState.answered_in_reply"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreply-at",
+      "title": "field:InboxAnsweredInReply.at",
+      "surface": [
+        "field:InboxAnsweredInReply.at"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreply-message-id",
+      "title": "field:InboxAnsweredInReply.message_id",
+      "surface": [
+        "field:InboxAnsweredInReply.message_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreply-quote",
+      "title": "field:InboxAnsweredInReply.quote",
+      "surface": [
+        "field:InboxAnsweredInReply.quote"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreply-reply-id",
+      "title": "field:InboxAnsweredInReply.reply_id",
+      "surface": [
+        "field:InboxAnsweredInReply.reply_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreplyrequest-question",
+      "title": "field:InboxAnsweredInReplyRequest.question",
+      "surface": [
+        "field:InboxAnsweredInReplyRequest.question"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreplyrequest-quote",
+      "title": "field:InboxAnsweredInReplyRequest.quote",
+      "surface": [
+        "field:InboxAnsweredInReplyRequest.quote"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxansweredinreplyrequest-reply",
+      "title": "field:InboxAnsweredInReplyRequest.reply",
+      "surface": [
+        "field:InboxAnsweredInReplyRequest.reply"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxmessagewire-answered-in-reply",
+      "title": "field:InboxMessageWire.answered_in_reply",
+      "surface": [
+        "field:InboxMessageWire.answered_in_reply"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxmessagewire-not-marked",
+      "title": "field:InboxMessageWire.not_marked",
+      "surface": [
+        "field:InboxMessageWire.not_marked"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxquestion-answered-in-reply",
+      "title": "field:InboxQuestion.answered_in_reply",
+      "surface": [
+        "field:InboxQuestion.answered_in_reply"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdeliveryreason-inbox-off",
+      "title": "enum:InboxDeliveryReason.inbox_off",
+      "surface": [
+        "enum:InboxDeliveryReason.inbox_off"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxagent-inbox-off",
+      "title": "field:InboxAgent.inbox_off",
+      "surface": [
+        "field:InboxAgent.inbox_off"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxcomposesession-inbox-off",
+      "title": "field:InboxComposeSession.inbox_off",
+      "surface": [
+        "field:InboxComposeSession.inbox_off"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdeliveryreason-link",
+      "title": "enum:InboxDeliveryReason.link",
+      "surface": [
+        "enum:InboxDeliveryReason.link"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-door-post-grid-hidden",
+      "title": "door:POST grid/hidden",
+      "surface": [
+        "door:POST grid/hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-grid-hidden",
+      "title": "window:/api/inbox/grid/hidden",
+      "surface": [
+        "window:/api/inbox/grid/hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlistrow-grid-hidden",
+      "title": "field:InboxListRow.grid_hidden",
+      "surface": [
+        "field:InboxListRow.grid_hidden"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-29",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-missing",
+      "title": "field:InboxLaunchOrca.missing",
+      "surface": [
+        "field:InboxLaunchOrca.missing"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-refused",
+      "title": "field:InboxLaunchOrca.refused",
+      "surface": [
+        "field:InboxLaunchOrca.refused"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchorca-unavailable",
+      "title": "field:InboxLaunchOrca.unavailable",
+      "surface": [
+        "field:InboxLaunchOrca.unavailable"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrecord-orca",
+      "title": "field:InboxLaunchRecord.orca",
+      "surface": [
+        "field:InboxLaunchRecord.orca"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrun-orca",
+      "title": "field:InboxRun.orca",
+      "surface": [
+        "field:InboxRun.orca"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-outbox-id",
+      "title": "window:/api/inbox/outbox/:id",
+      "surface": [
+        "window:/api/inbox/outbox/:id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxattachmentkind-plannotator-diagram",
+      "title": "enum:InboxAttachmentKind.plannotator-diagram",
+      "surface": [
+        "enum:InboxAttachmentKind.plannotator-diagram"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachment-diagram-file-id",
+      "title": "field:InboxAttachment.diagram_file_id",
+      "surface": [
+        "field:InboxAttachment.diagram_file_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachment-diagram-id",
+      "title": "field:InboxAttachment.diagram_id",
+      "surface": [
+        "field:InboxAttachment.diagram_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachmentstate-diagram-file-id",
+      "title": "field:InboxAttachmentState.diagram_file_id",
+      "surface": [
+        "field:InboxAttachmentState.diagram_file_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxattachmentstate-diagram-id",
+      "title": "field:InboxAttachmentState.diagram_id",
+      "surface": [
+        "field:InboxAttachmentState.diagram_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxinlineimage-diagram-file-id",
+      "title": "field:InboxInlineImage.diagram_file_id",
+      "surface": [
+        "field:InboxInlineImage.diagram_file_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxinlineimage-diagram-id",
+      "title": "field:InboxInlineImage.diagram_id",
+      "surface": [
+        "field:InboxInlineImage.diagram_id"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-door-post-threads-id-name",
+      "title": "door:POST threads/:id/name",
+      "surface": [
+        "door:POST threads/:id/name"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-threads-id-name",
+      "title": "window:/api/inbox/threads/:id/name",
+      "surface": [
+        "window:/api/inbox/threads/:id/name"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-reviews-local-comments",
+      "title": "window:/api/inbox/reviews/local/comments",
+      "surface": [
+        "window:/api/inbox/reviews/local/comments"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-setting-thread-ticks",
+      "title": "setting:thread_ticks",
+      "surface": [
+        "setting:thread_ticks"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-11-30",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxlistrow-guide-unanswered",
+      "title": "field:InboxListRow.guide_unanswered",
+      "surface": [
+        "field:InboxListRow.guide_unanswered"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-whats-new-seen",
+      "title": "window:/api/inbox/whats-new/seen",
+      "surface": [
+        "window:/api/inbox/whats-new/seen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-listmodel-whats-new-seen",
+      "title": "field:ListModel.whats_new_seen",
+      "surface": [
+        "field:ListModel.whats_new_seen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-door-post-scheduled-id-seen",
+      "title": "door:POST scheduled/:id/seen",
+      "surface": [
+        "door:POST scheduled/:id/seen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-inbox",
+      "title": "enum:InboxDraft.start_in.inbox",
+      "surface": [
+        "enum:InboxDraft.start_in.inbox"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-orca",
+      "title": "enum:InboxDraft.start_in.orca",
+      "surface": [
+        "enum:InboxDraft.start_in.orca"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-rex",
+      "title": "enum:InboxDraft.start_in.rex",
+      "surface": [
+        "enum:InboxDraft.start_in.rex"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxdraft-start-in-t3",
+      "title": "enum:InboxDraft.start_in.t3",
+      "surface": [
+        "enum:InboxDraft.start_in.t3"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxdraft-start-in",
+      "title": "field:InboxDraft.start_in",
+      "surface": [
+        "field:InboxDraft.start_in"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-door-get-threads-id-swarm",
       "title": "door:GET threads/:id/swarm",
       "surface": [
@@ -24103,7 +24829,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24117,7 +24843,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24131,7 +24857,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24145,7 +24871,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24159,7 +24885,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24173,7 +24899,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24187,7 +24913,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24201,7 +24927,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24215,7 +24941,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24229,7 +24955,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24243,7 +24969,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24257,7 +24983,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24271,7 +24997,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24285,7 +25011,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24299,7 +25025,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24313,7 +25039,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24327,7 +25053,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24341,7 +25067,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24355,7 +25081,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24369,7 +25095,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24383,7 +25109,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24397,7 +25123,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24411,7 +25137,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24425,7 +25151,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24439,7 +25165,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24453,7 +25179,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24467,7 +25193,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24481,7 +25207,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24495,7 +25221,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24509,7 +25235,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24523,7 +25249,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24537,7 +25263,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24551,7 +25277,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24565,7 +25291,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24579,7 +25305,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24593,7 +25319,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }
@@ -24607,7 +25333,7 @@
       "flows": [],
       "mobile": "undecided",
       "why": "",
-      "since": "2026-11-28",
+      "since": "2026-12-01",
       "ios": {
         "state": "not-started"
       }

@@ -71,7 +71,7 @@ export function mainWidthOf(root: HTMLElement): number {
 
 /**
  * The room the floating panes' gutters take: one on each side of `.ib-main` and one between each two of its panes
- * (the list and `threads` thread panes), read from inbox.css's `--ib-gutter`, 8 px while the Soft look's panes
+ * (the list and `threads` thread panes), read from inbox.css's `--ib-gutter`, 4 px while the Soft look's panes
  * switch (`--ib-soft-panes`) is on and 0 while it is off (today's flat window). Measured rooms leave them out, so
  * panes stack rather than draw narrower than their readable widths.
  */

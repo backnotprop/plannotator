@@ -79,6 +79,8 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await expect(d).toBeVisible();
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="claude-code"]').click();
+  // Beside Send, where it starts: the setting (approval "new-message-starts-in"); nothing picked, so the Send names no place.
+  await expect(d.getByRole('button', { name: 'Starts in T3 Code, change where it runs' })).toHaveText('Starts in T3 Code');
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
   const answer = await nextPostAnswer<{ thread_id: string; launch: { id: string; state: string } }>(page, '/api/inbox/messages');
   await d.locator('[data-compose-send]').click();

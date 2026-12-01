@@ -29,7 +29,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject
 import { flushSync } from 'react-dom';
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
-import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { INBOX_RECENT_ACTIVITY_HOURS, type InboxListRow } from '@plannotator/core/inbox-types';
 import { HostMark, Icon } from '../icons';
 import { Tip } from './Tip';
 import { RefMarkIcon } from '../board/RefMark';
@@ -69,7 +69,7 @@ import {
 } from '../listFilter';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
-function FilterGlyph({ size }: { size: number }) {
+export function FilterGlyph({ size }: { size: number }) {
   return (
     <svg className="ib-ic" viewBox="0 0 24 24" style={{ width: size, height: size }} aria-hidden="true" focusable="false">
       <path d="M3 6h18M7 12h10M10 18h4" />
@@ -524,7 +524,7 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
 export function RecentViewEmpty() {
   return (
     <div className="ib-empty-list" data-recent-view-empty="">
-      Nothing you acted in during the last 3 hours.
+      Nothing you acted in during the last {INBOX_RECENT_ACTIVITY_HOURS} hours.
     </div>
   );
 }

@@ -59,6 +59,15 @@
  *   unindented lines, an indented paragraph after a blank line), and a bold
  *   name set off by punctuation (`- **Name:** prose`, `**` only) is its
  *   label, unless two bullets would then share a label.
+ * - Numbered choices (#4132): with no task-list items, when the
+ *   `Recommended:` line names by its label an item of exactly one numbered
+ *   list at the block's indent (two items or more, `1.` or `1)`, only blank
+ *   lines between items), that list's items are the choices, read as plain
+ *   bullets are (`1. **Name**: prose`); each item's indented lines are its
+ *   text, and the plain bullets stay context. When a bullet also has that
+ *   label, the list wins only if every bullet's label is one of the list's
+ *   labels (a glossary of the choices); otherwise the bullets are the
+ *   choices. Every other block parses as if this rule did not exist.
  * - Recommendation: `Recommended: <text>` (aliases `Recommendation:`,
  *   `➡️`, `->`, `=>`, `→`). Text that names a choice label (normalized,
  *   case-insensitive; a `label — reason` tail is allowed) marks that choice
@@ -361,6 +370,13 @@ export const MAX_QUESTION_TEXT_CHARS = 4000;
 /** @deprecated No longer applied; see MAX_QUESTION_OTHER_CHARS. */
 export const MAX_QUESTION_NOTE_CHARS = 2000;
 
+/**
+ * U+2028 and U+2029, read as a space before any line is matched: `.` stops at
+ * them, so a choice, bullet or recommendation line holding one failed its
+ * `(.*)$` pattern and was lost to the context. Nobody means a line break
+ * inside a line of a question; real `\n` lines are unchanged.
+ */
+const UNICODE_LINE_SEPARATORS_RE = new RegExp(`[${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
 const CHOICE_RE = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\[([ xX])\]\s+(.*)$/;
 const PLAIN_BULLET_RE = /^\s*[-*+]\s+(.*)$/;
 const RECOMMENDED_RE = /^\s*(?:[*_]{1,2})?(?:recommended|recommendation)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*)$/i;
@@ -1200,13 +1216,73 @@ export const parseQuestionBlock = (
   body: string,
   options?: ParseQuestionBlockOptions,
 ): ParsedQuestion | null => {
+  const found = { numberedLists: 0, taskChoices: 0 };
+  const parsed = parseQuestionBlockWith(directiveKind, body, options, -1, found);
+  // Numbered choices (issue #4132): a pick block with no task-list choices
+  // whose `Recommended:` line names by its label an item of exactly one
+  // numbered list (`1. **Jobs queue**: …`) takes that list's items as its
+  // choices. When a plain bullet also holds that label, the list wins only
+  // if every bullet's label is one of the list's labels (the bullets are a
+  // glossary of the choices); otherwise the bullets are the choices (a list
+  // of steps that repeats one of them). Every other block is the parse
+  // above, unchanged.
+  if (!parsed || directiveKind === 'question-text' || found.taskChoices > 0 || found.numberedLists === 0) return parsed;
+  if (!parsed.recommendation) return parsed;
+  let numbered: ParsedQuestion | null = null;
+  for (let list = 0; list < found.numberedLists; list++) {
+    const candidate = parseQuestionBlockWith(directiveKind, body, options, list);
+    if (!candidate || !recommendationNamesByLabel(candidate)) continue;
+    if (numbered) return parsed;
+    numbered = candidate;
+  }
+  if (!numbered) return parsed;
+  if (recommendationNamesByLabel(parsed) && !bulletsAreGlossaryOf(parsed, numbered)) return parsed;
+  return numbered;
+};
+
+/** Whether every plain-bullet choice of `bullets` has the label (normalized)
+ *  of one of `numbered`'s choices: the bullets then define the choices. */
+const bulletsAreGlossaryOf = (bullets: ParsedQuestion, numbered: ParsedQuestion): boolean => {
+  const labels = new Set(numbered.choices.map((c) => normalizeQuestionText(c.label)));
+  return bullets.choices.every((c) => labels.has(normalizeQuestionText(c.label)));
+};
+
+/** Whether a question's recommendation names its recommended choices by a
+ *  whole label or name (normalized): the line, its part before a dash, its
+ *  bold lead, or on pick any one of its `,` / `;` / `and` parts. Not when it
+ *  names a choice only by the start of its label, or names none. */
+const recommendationNamesByLabel = (q: ParsedQuestion): boolean => {
+  const text = q.recommendation;
+  const recommended = q.choices.filter((c) => c.recommended);
+  if (!text || q.suggestedText !== undefined || recommended.length === 0) return false;
+  const parts = [text, ...(q.kind === 'multi' ? text.split(/\s*[;,]\s*|\s+(?:and|&|\+)\s+/i) : [])];
+  const names = new Set(
+    parts.flatMap((p) => [p, splitLabel(p).label, splitBoldLead(p)?.label ?? '']).map(normalizeQuestionText).filter(Boolean),
+  );
+  return recommended.every((c) => [c.label, ...(c.aliases ?? [])].some((name) => names.has(normalizeQuestionText(name))));
+};
+
+/** A numbered list item at the block's own indent (`1. text`, `2) text`). */
+const NUMBERED_ITEM_RE = /^\s*\d{1,9}([.)])\s+(.*)$/;
+
+/** `parseQuestionBlock`, with the numbered list (by its index in the block)
+ *  that stands in for the plain bullets as the choices (-1: none, the
+ *  default parse). `found` gets how many numbered lists the block has and
+ *  how many task-list choices. */
+const parseQuestionBlockWith = (
+  directiveKind: string | undefined,
+  body: string,
+  options: ParseQuestionBlockOptions | undefined,
+  numberedList: number,
+  found?: { numberedLists: number; taskChoices: number },
+): ParsedQuestion | null => {
   if (!isQuestionDirectiveKind(directiveKind)) return null;
   const readDecisionLines = options?.decisionLines !== false;
   const readContractLines = options?.contractLines !== false;
   const readOptionLines = options?.optionLines === true;
   const readChangeLines = options?.changeLines === true;
   if (typeof body !== 'string') return null;
-  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const lines = body.replace(/\r\n?/g, '\n').replace(UNICODE_LINE_SEPARATORS_RE, ' ').split('\n');
 
   let prompt = '';
   let promptLine = -1;
@@ -1262,7 +1338,14 @@ export const parseQuestionBlock = (
     else if (marker[0] === bodyFence[0] && marker.length >= bodyFence.length && line.trim() === marker) bodyFence = null;
   };
 
+  // Each body line's index in the context, when it went there, and the
+  // numbered items written at the block's indent: read only after the loop
+  // (`numberedLists`), they change nothing the loop does.
+  const lineContext = new Map<number, number>();
+  let currentLine = -1;
+  const numberedStarts: { line: number; delimiter: string; column: number; text: string }[] = [];
   const pushContext = (line: string) => {
+    lineContext.set(currentLine, contextLines.length);
     contextLines.push(line);
   };
   // The code fence open in the current choice's or bullet's continuation
@@ -1306,6 +1389,7 @@ export const parseQuestionBlock = (
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    currentLine = i;
     if (line.trim() === '') {
       lastChoice = -1;
       if (openBullet) openBullet.afterBlank = true;
@@ -1385,6 +1469,15 @@ export const parseQuestionBlock = (
     const fenceBefore = bodyFence;
     trackBodyFence(line);
     const atBlockIndent = indentWidth(line) <= indentWidth(lines[promptLine] ?? '');
+    const numberedItem = fenceBefore || bodyFence || !atBlockIndent ? null : line.match(NUMBERED_ITEM_RE);
+    if (numberedItem && numberedItem[2].trim()) {
+      numberedStarts.push({
+        line: i,
+        delimiter: numberedItem[1],
+        column: indentWidth(line) + (line.trimStart().length - numberedItem[2].length),
+        text: numberedItem[2].trim(),
+      });
+    }
     const contractLine =
       fenceBefore || bodyFence || continuationFence || !atBlockIndent
         ? null
@@ -1590,10 +1683,56 @@ export const parseQuestionBlock = (
   }
   if (!prompt) return null;
 
-  // A pick question written with plain bullets: the bullets are the choices.
-  const choicesArePlainBullets = choices.length === 0 && directiveKind !== 'question-text' && plainBullets.length > 0;
+  // The numbered lists at the block's indent, two items or more: an item is
+  // its line and the lines indented to its text under it (blank lines
+  // between allowed); items one after another, only blank lines between and
+  // the same `.` or `)`, are one list. A line the loop did not put in the
+  // context (a recommendation, a contract line) ends the item.
+  const numberedLists: { text: string; first: string; contextIndices: number[] }[][] = [];
+  {
+    const starts = new Set(numberedStarts.map((s) => s.line));
+    let list: { text: string; first: string; contextIndices: number[] }[] = [];
+    let delimiter = '';
+    let lastLine = -1;
+    const close = () => {
+      if (list.length >= 2) numberedLists.push(list);
+      list = [];
+    };
+    for (const start of numberedStarts) {
+      const at = lineContext.get(start.line);
+      if (at === undefined) {
+        close();
+        continue;
+      }
+      const item = { text: start.text, first: start.text, contextIndices: [at] };
+      let end = start.line;
+      for (let j = start.line + 1; j < lines.length && !starts.has(j); j++) {
+        if (lines[j].trim() === '') continue;
+        const ctx = lineContext.get(j);
+        if (ctx === undefined || indentWidth(lines[j]) < start.column) break;
+        item.text = `${item.text} ${lines[j].trim()}`;
+        item.contextIndices.push(ctx);
+        end = j;
+      }
+      const sameList = list.length > 0 && start.delimiter === delimiter && lines.slice(lastLine + 1, start.line).every((l) => l.trim() === '');
+      if (!sameList) close();
+      list.push(item);
+      delimiter = start.delimiter;
+      lastLine = end;
+    }
+    close();
+  }
+  if (found) {
+    found.numberedLists = numberedLists.length;
+    found.taskChoices = choices.length;
+  }
+
+  // A pick question written with plain bullets: the bullets are the choices
+  // (or the numbered list `parseQuestionBlock` picked, see there).
+  const bulletChoices = numberedLists[numberedList] ?? plainBullets;
+  const choicesArePlainBullets = choices.length === 0 && directiveKind !== 'question-text' && bulletChoices.length > 0;
   if (choicesArePlainBullets) {
-    const bullets = plainBullets;
+    const bullets: { text: string; first: string; contextIndices: number[]; legacyText?: string }[] = bulletChoices;
     const { splits, names } = plainBulletSplits(bullets);
     bullets.forEach((bullet, i) => {
       const { label, description } = splits[i];
@@ -2505,5 +2644,5 @@ Recommended: Local only, purged after 30 days
 - \`- [x]\` marks a settled choice. On resubmit, check the chosen answer, or drop the block and state the decision in prose.
 - Leave blank lines between the parts so the block reads well on GitHub.
 - Each answer comes back under its question (\`### Q2. <question> (line N)\`) as \`Answer: <choice>\`, marked \`(your recommendation)\` when the reviewer took yours, or as \`Other: …\`, free text in a quote, or \`Skipped\`, plus any \`Note:\`. A question you marked \`- [x]\` is settled and only comes back if the reviewer changed it or added a note.
-- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, or the person's reply settled them in words, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
+- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
 `;

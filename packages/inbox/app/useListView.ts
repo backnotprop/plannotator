@@ -27,6 +27,7 @@ import { useThreadTagsHost } from '../useThreadTagsHost';
 import { projectsWithReadable, shownProjects } from '../projectMenu';
 import { projectActivity } from '../projectSort';
 import { heldLines } from '../heldLines';
+import { noticeLatest } from '../archiveLeave';
 import { listProjectOf, type Route } from './route';
 import type { RowWrites } from '../data/actions/rows';
 import type { ListModel, ProjectFolder } from '../api';
@@ -44,6 +45,8 @@ export interface ListViewInputs {
   pinPatches: RowWrites['pins'];
   looking: ReadonlySet<string>;
   shown: InboxListSection[] | null;
+  /** Rows archived here still leaving (archiveLeave.ts): gone from the screen, not yet from the list read. */
+  leaving?: ReadonlySet<string>;
   machines: MachinesModel;
   hideAway: boolean;
   openedHere: { readonly current: Set<string> };
@@ -54,7 +57,7 @@ export interface ListViewInputs {
   tags: Omit<Parameters<typeof useThreadTagsHost>[0], 'routeTag' | 'machines' | 'windowRows' | 'openRow' | 'latestSections' | 'tagColours' | 'projects'>;
 }
 
-export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
+export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
   // What this window tells the server for Recent activity: the person's opens and films (recentActs.ts).
   useRecentActs();
   const latestSections = latest?.sections ?? [];
@@ -171,17 +174,19 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const recentEmpty = recentView && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   // The list's name: Inbox, or the project's window name (or the machine's, or the agent's); its back buttons read the same.
   const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
-  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterShown(latestGroups), openedHere.current, heldOpen(), projectNames) : null;
+  // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
+  const noticeGroups = noticeLatest(latestGroups, leaving);
+  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterShown(noticeGroups), openedHere.current, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
   const scoped = listProject !== null || !!filterMachine || !!filterAgent || !!shownTagId;
-  const lines = shown && latest ? heldLines({ shown, latest: latestGroups, view: filterShown, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
+  const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
   // Show opens the groups the rows it brings in land in (held.ts showLandsIn), so they are on screen.
   const notice =
     shown && ((heldNews?.text && lines?.here) || lines?.elsewhere)
       ? {
           count: heldNews?.text ? heldNews.count : 0,
           project: heldNews?.project ?? null,
-          lands: showLandsIn(filterShown(shown), filterShown(latestGroups)),
+          lands: showLandsIn(filterShown(shown), filterShown(noticeGroups)),
           here: heldNews?.text ? (lines?.here ?? null) : null,
           elsewhere: lines?.elsewhere ?? null,
         }

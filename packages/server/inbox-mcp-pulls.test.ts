@@ -64,7 +64,11 @@ describe("thread_pulls", () => {
     const text = textOf(result);
     expect(text.split("\n")[0]).toBe(`Thread ${w.thread}: Added o/r#1, acme/api!7. Nothing was sent to the person.`);
     expect(text).toContain("- o/r#1 open · checks failing · added by you");
-    expect(w.refreshed).toEqual([["github.com/o/r#1", "gitlab.com/acme/api#7:pull"]]);
+    // The PRs just added are read before the answer; the answer's own read of the thread's PRs starts behind it.
+    expect(w.refreshed).toEqual([
+      ["github.com/o/r#1", "gitlab.com/acme/api#7:pull"],
+      ["github.com/o/r#1", "gitlab.com/acme/api#7:pull"],
+    ]);
   });
 
   test("a Bitbucket Cloud PR is added by its URL and read back as that URL, never as a GitHub short ref", async () => {
@@ -73,7 +77,8 @@ describe("thread_pulls", () => {
     const result = await w.call({ thread_id: w.thread, add: [`${url}/diff`], ...FILLED });
     expect(result.isError).toBeUndefined();
     expect(textOf(result).split("\n")[0]).toBe(`Thread ${w.thread}: Added ${url} . Nothing was sent to the person.`);
-    expect(w.refreshed).toEqual([["bitbucket.org/acme/api#3:pull"]]);
+    // Read once for the add, once behind the answer: no more.
+    expect(w.refreshed).toEqual([["bitbucket.org/acme/api#3:pull"], ["bitbucket.org/acme/api#3:pull"]]);
     expect(threadPullsText(w.context, w.thread, "ses_a")[1]).toStartWith(`- ${url} `);
   });
 

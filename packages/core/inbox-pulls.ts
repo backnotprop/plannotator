@@ -711,6 +711,8 @@ export const INBOX_PULL_ASKS: readonly InboxPullAsk[] = ["guide", "custom", "thr
 export const isInboxPullAsk = (value: unknown): value is InboxPullAsk => INBOX_PULL_ASKS.includes(value as InboxPullAsk);
 
 export const PULL_DETAILS_START = "You're being asked to help me review and understand a ";
+/** How the opening message of one review thread for several PRs begins (the window's `pullsHandoffMessage`). */
+export const PULLS_DETAILS_START = "You're being asked to help me review and discuss ";
 /** Only a Start a thread's details have this step (`pullHandoffMessage`'s `thread` kind). */
 export const PULL_THREAD_STEP = "We discuss it in this thread.";
 

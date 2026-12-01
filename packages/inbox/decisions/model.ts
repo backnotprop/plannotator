@@ -280,8 +280,11 @@ export type GroupSend =
   | { kind: 'sending' }
   /** `held`: the outbox keys of its replies held for the linked computer the thread lives on (until they land there). */
   | { kind: 'sent'; at: string; held?: readonly string[] }
-  /** `sent` of `of`: a group whose replies (one per message) went in part, the rest not. */
-  | { kind: 'failed'; error: string; sent?: number; of?: number };
+  /**
+   * `sent` of `of`: a group whose replies (one per message) went in part, the rest not. `changed`: refused because a
+   * question changed after the window read it; its Try again shows that question again (questionChanged.ts).
+   */
+  | { kind: 'failed'; error: string; sent?: number; of?: number; changed?: boolean };
 
 /**
  * Whether a batch of records can have changed the decisions a window draws: it touched a thread whose decisions are

@@ -273,6 +273,7 @@ export function createInboxQwenWake(options: {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   now?: () => number;
   sendTimeoutMs?: number;
   receiptTimeoutMs?: number;
@@ -770,6 +771,10 @@ export function createInboxQwenWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = keyOf(store.deliveryIdOf(item, session), session);
         pendingKeys.add(key);
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
         if (claims.has(key) || refused.has(session)) continue;
         const record = ended.has(session) ? null : recordOf(session);
         if (!record) {

@@ -293,15 +293,20 @@ public enum RowOffers {
     drawn == .new && row.section == .quiet && row.resolvedAt == nil && row.readAt == nil
   }
 
-  /// `offersRowMarkRead` (`inboxRowOffersMarkRead` or a seen update held in New).
+  /// `guideHeldInNew`: a guided review the person has not answered keeps the thread in New, not bold; Mark read takes it.
+  public static func guideHeldInNew(_ row: InboxListRow) -> Bool {
+    row.guideUnanswered == true && row.section == .new && row.unseen == 0 && row.resolvedAt == nil && row.readAt == nil
+  }
+
+  /// `offersRowMarkRead` (`inboxRowOffersMarkRead`, a seen update held in New, or a guided review not answered).
   public static func offersMarkRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
-    ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn)
+    ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
   }
 
   /// `canToggleRead`.
   public static func canToggleRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
     if row.resolvedAt != nil, row.agentAfterArchive != true { return false }
-    return row.readAt != nil || waitsOnPerson(row) || seenHeldInNew(row, drawn: drawn)
+    return row.readAt != nil || waitsOnPerson(row) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
   }
 
   /// `canMarkUnread`: read (not bold, its latest agent message seen), not archived, and an agent wrote after the

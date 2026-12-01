@@ -1785,6 +1785,14 @@
             "t3": {
               "type": "boolean",
               "const": true
+            },
+            "orca": {
+              "type": "boolean",
+              "const": true
+            },
+            "adopted": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -1871,6 +1879,10 @@
             "working"
           ],
           "x-open": true
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         },
         "waiting": {
           "type": "number"
@@ -2180,6 +2192,50 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
     },
+    "InboxAnsweredInReply": {
+      "type": "object",
+      "properties": {
+        "reply_id": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply_id",
+        "quote",
+        "message_id",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxAnsweredInReplyRequest": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxAttachment": {
       "type": "object",
       "properties": {
@@ -2204,6 +2260,12 @@
         },
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
+        },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
         },
         "sent_sha256": {
           "type": "string"
@@ -2256,6 +2318,7 @@
         "markdown",
         "mermaid",
         "pdf",
+        "plannotator-diagram",
         "text",
         "video"
       ],
@@ -2373,6 +2436,12 @@
         },
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
+        },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
         },
         "sent_sha256": {
           "type": "string"
@@ -2705,6 +2774,10 @@
         },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
+        },
+        "inbox_off": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2767,6 +2840,8 @@
         "ended",
         "handed",
         "idle",
+        "inbox_off",
+        "link",
         "next_turn",
         "reads",
         "sending_now",
@@ -2995,6 +3070,16 @@
         },
         "start": {
           "$ref": "#/$defs/InboxDraftStart"
+        },
+        "start_in": {
+          "type": "string",
+          "enum": [
+            "inbox",
+            "orca",
+            "rex",
+            "t3"
+          ],
+          "x-open": true
         }
       },
       "required": [
@@ -3482,6 +3567,12 @@
         "kind": {
           "$ref": "#/$defs/InboxAttachmentKind"
         },
+        "diagram_id": {
+          "type": "string"
+        },
+        "diagram_file_id": {
+          "type": "string"
+        },
         "sent_sha256": {
           "type": "string"
         },
@@ -3658,6 +3749,25 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLaunchOrca": {
+      "type": "object",
+      "properties": {
+        "unavailable": {
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "type": "boolean",
+          "const": true
+        },
+        "missing": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxLaunchRecord": {
       "type": "object",
       "properties": {
@@ -3726,6 +3836,9 @@
         "primary_agent": {
           "type": "string"
         },
+        "adopted_session": {
+          "type": "string"
+        },
         "error": {
           "anyOf": [
             {
@@ -3747,6 +3860,9 @@
         },
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
+        },
+        "orca": {
+          "$ref": "#/$defs/InboxLaunchOrca"
         }
       },
       "required": [
@@ -3984,6 +4100,10 @@
           ],
           "additionalProperties": true
         },
+        "grid_hidden": {
+          "type": "boolean",
+          "const": true
+        },
         "steps_progress": {
           "type": "object",
           "properties": {
@@ -4116,6 +4236,10 @@
         },
         "guide_walkthrough": {
           "type": "boolean"
+        },
+        "guide_unanswered": {
+          "type": "boolean",
+          "const": true
         },
         "addressee": {
           "anyOf": [
@@ -4588,6 +4712,12 @@
             "type": "string"
           }
         },
+        "not_marked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "ack_of": {
           "type": "string"
         },
@@ -4907,6 +5037,12 @@
             "type": "string"
           }
         },
+        "answered_in_reply": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAnsweredInReplyRequest"
+          }
+        },
         "action_report": {
           "type": "array",
           "items": {
@@ -4941,6 +5077,9 @@
         },
         "viewing": {
           "$ref": "#/$defs/InboxReplyViewing"
+        },
+        "sketch": {
+          "$ref": "#/$defs/InboxReplySketch"
         },
         "sent_from": {
           "anyOf": [
@@ -5575,6 +5714,16 @@
             }
           ]
         },
+        "answered_in_reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxAnsweredInReply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "set_aside_at": {
           "anyOf": [
             {
@@ -5889,6 +6038,7 @@
     "InboxQuestionState": {
       "type": "string",
       "enum": [
+        "answered_in_reply",
         "closed",
         "open",
         "picked",
@@ -6118,6 +6268,39 @@
       },
       "required": [
         "of"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxReplySketch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "selection",
+            "sketch"
+          ],
+          "x-open": true
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "things": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reading": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "rev",
+        "things",
+        "reading"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -6953,6 +7136,28 @@
             },
             "declined_effort": {
               "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "orca": {
+          "type": "object",
+          "properties": {
+            "started": {
+              "type": "boolean",
+              "const": true
+            },
+            "unavailable": {
+              "type": "boolean",
+              "const": true
+            },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
+            "missing": {
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": true
@@ -8202,6 +8407,16 @@
           ]
         },
         "updated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "whats_new_seen": {
           "anyOf": [
             {
               "type": "string"

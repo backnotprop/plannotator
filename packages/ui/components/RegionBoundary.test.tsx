@@ -18,6 +18,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 import { catchRenderErrorsInTests, onCaughtRenderError, RegionBoundary, renderErrorReport, stripAddressQueries } from './RegionBoundary';
 
 const hasDom = typeof document !== 'undefined';
@@ -223,7 +224,7 @@ describe('RegionBoundary', () => {
     await act(async () => {
       el.querySelector<HTMLButtonElement>('[data-testid="break"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(document.activeElement).toBe(el.querySelector('[data-region-try-again]'));
+    expectFocusOn(el.querySelector('[data-region-try-again]'), 'Try again');
 
     // Focus in the list beside the region: the region failing again leaves it there.
     broken.on = false;
@@ -235,7 +236,7 @@ describe('RegionBoundary', () => {
       el.querySelector<HTMLButtonElement>('[data-testid="break"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(el.querySelector('[data-region-failed]')).not.toBeNull();
-    expect(document.activeElement).toBe(reply);
+    expectFocusOn(reply, 'the reply box beside the region');
   });
 
   test.skipIf(!hasDom)('the notice is said once; only the Copy button\'s word is said when it changes', async () => {

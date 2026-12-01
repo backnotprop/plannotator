@@ -44,6 +44,8 @@ export function SendToAnotherSession({
   live,
   onReload,
   onMoved,
+  disabled = false,
+  onBusy,
 }: {
   messageId: string;
   /** That session's connection took it and stopped while delivering it: a resumed session does not get it either. */
@@ -55,6 +57,10 @@ export function SendToAnotherSession({
   live: LiveSessionsModel | null;
   onReload: () => Promise<unknown>;
   onMoved: () => Promise<void>;
+  /** Another write for this message is on its way (the saved line's Resume starting): busy, as during its own move. */
+  disabled?: boolean;
+  /** Told whether a move is on its way (the saved line keeps Resume busy meanwhile). */
+  onBusy?: (busy: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -65,6 +71,7 @@ export function SendToAnotherSession({
   const formRef = useRef<HTMLFormElement>(null);
   const name = `ib-readdress-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const running = (live?.sessions ?? []).filter((s) => s.session !== ended.session);
+  const endedOff = (live?.sessions ?? []).some((s: { session: string; inbox_off?: true }) => s.session === ended.session && s.inbox_off === true) || (live?.asker?.session === ended.session && live.asker.connection?.inbox_off === true);
   const others = running.filter((s) => !taken.includes(s.session));
   // The selection stays on its session across re-reads; one that left falls back to the first.
   const chosen = others.find((s) => s.session === selected) ?? others[0] ?? null;
@@ -91,6 +98,10 @@ export function SendToAnotherSession({
     (form?.querySelector<HTMLElement>('input[type=radio]:checked') ?? form?.querySelector<HTMLElement>('button'))?.focus();
   }, [open, others.length > 0]);
 
+  const moving = busy || held.waiting;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => onBusy?.(moving), [moving]);
+
   const close = () => {
     setOpen(false);
     // A move still on its way keeps its status for the next open (Send stays busy there until it lands).
@@ -100,7 +111,7 @@ export function SendToAnotherSession({
 
   const move = async () => {
     // Enter on a session's radio presses it too: never a second move while one is busy or on its way.
-    if (!chosen || busy || held.waiting) return;
+    if (!chosen || busy || held.waiting || disabled) return;
     setBusy(true);
     setError(null);
     try {
@@ -131,7 +142,7 @@ export function SendToAnotherSession({
   return (
     <div className="ib-readdress" data-readdress="">
       {!open && (
-        <button type="button" ref={openRef} className="ib-btn ib-sm" aria-expanded={false} onClick={() => setOpen(true)} data-readdress-open="">
+        <button type="button" ref={openRef} className="ib-btn ib-sm" aria-expanded={false} disabled={disabled} onClick={() => setOpen(true)} data-readdress-open="">
           <Icon name="forward" size={14} />
           Send to another session
         </button>
@@ -158,7 +169,9 @@ export function SendToAnotherSession({
               <p className="ib-why">
                 {stuck
                   ? `No other session is running in ${project}. It waits here until you send it to one.`
-                  : `No other session is running in ${project}. It waits here; a resumed session still gets it.`}
+                  : endedOff
+                    ? `No other session is running in ${project}. It waits here and goes in when the Inbox is turned back on in that session.`
+                    : `No other session is running in ${project}. It waits here; a resumed session still gets it.`}
               </p>
             ) : (
               <div className="ib-gl">Live sessions in {project}</div>
@@ -208,7 +221,7 @@ export function SendToAnotherSession({
           ))}
           <div className="ib-acts ib-route-acts">
             {chosen && (
-              <button type="submit" className="ib-btn ib-pri" disabled={busy || held.waiting} data-readdress-send="">
+              <button type="submit" className="ib-btn ib-pri" disabled={busy || held.waiting || disabled} data-readdress-send="">
                 <Icon name="send" size={15} />
                 {chosen.label ? (
                   // One flex item, so the button's gap does not open between "Send to" and the label.

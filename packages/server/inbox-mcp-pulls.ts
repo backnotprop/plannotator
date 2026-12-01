@@ -53,10 +53,12 @@ export const INBOX_NOT_IN_THREAD_TEXT = "Only the person or an agent in this thr
 /** send_message's `pulls` field (the approved words). */
 export const PULLS_FIELD = z.array(z.string()).describe(INBOX_PULLS_FIELD_DESCRIPTION);
 
-/** What the tools need of the state reader: what it knows now (checks), and a read of the PRs just added. */
+/** What the tools need of the state reader: what it knows now (checks), and a read of the PRs just added or read. */
 export interface InboxPullsMcpLive {
   live(key: string): { checks: InboxThreadPullChecks | null; review: InboxThreadPullReview | null } | undefined;
-  refresh(pulls: readonly InboxThreadPull[]): Promise<void>;
+  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean }): Promise<void>;
+  /** What another thread knows of these PRs, written now (no read): the records as they now are. */
+  borrow?(pulls: readonly InboxThreadPull[]): InboxThreadPull[];
 }
 
 export interface InboxPullsMcpContext {
@@ -117,16 +119,27 @@ function stateWords(pull: InboxThreadPull, live: InboxPullsMcpContext["pulls"]):
  * one line per PR (its ref, state and who added it), then each PR removed in
  * the last 7 days that is not back, with who removed it. Empty for a thread
  * that never had one.
+ *
+ * Then, behind the answer, the PRs still in play are read as the window's
+ * thread list reads them (never read or older than 5 min, merged never, a
+ * failure held 1 min), so a PR no window looks at still gets read, and an
+ * agent polling many threads adds no reads a list would not. Never waited
+ * on: the text says what is stored now.
  */
 export function threadPullsText(context: InboxPullsMcpContext, threadId: string, reader: string | null): string[] {
   const { store } = context;
   const now = context.now?.() ?? Date.now();
-  const live = store.threadPulls(threadId);
+  // A state another thread knows (merged there) is written before the text is built, so the first answer says it.
+  const stored = store.threadPulls(threadId);
+  const live = stored.length > 0 && context.pulls?.borrow ? context.pulls.borrow(stored) : stored;
   const removed = store.threadPullsRemoved(threadId, new Date(now - INBOX_THREAD_PULLS_REMOVED_MS).toISOString());
   if (live.length === 0 && removed.length === 0) return [];
   const out = [live.length > 0 ? `PRs (${live.length}):` : "PRs: none on this thread now."];
   for (const pull of live) out.push(`- ${inboxThreadPullText(pull)} ${stateWords(pull, context.pulls)} · added by ${who(pull.added_by, reader, pull.added_at, false, context.sessionName)}`);
   for (const pull of removed) out.push(`Removed by ${who(pull.removed_by!, reader, pull.removed_at!, false, context.sessionName)}: ${inboxThreadPullText(pull)}`);
+  // After the caller's answer is built (a sandbox's stand-in states land at once): the structured list says the same.
+  const pulls = context.pulls;
+  if (live.length > 0 && pulls) void Promise.resolve().then(() => pulls.refresh(live)).catch(() => undefined);
   return out;
 }
 

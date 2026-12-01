@@ -23,13 +23,14 @@ import { Button } from './ui/button';
 import { cn } from '../lib/utils';
 import { HostTitle } from './HostTitle';
 import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
+import { hasUnsavedCommentContent } from '../utils/commentContent';
 import { useConfigValue } from '../config/useConfig';
 import { RegionCardInfo, RegionNumber, regionOf } from './ImageRegions';
 import {
   ANNOTATION_QUOTE_CLASS,
   ANNOTATION_TEXT_CLASS,
   ANNOTATION_TYPE_COLOR,
-  ANNOTATION_TYPE_LABEL,
+  annotationTypeLabel,
   AnnotationCardByline,
 } from './AnnotationCardParts';
 import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
@@ -107,7 +108,9 @@ const AnnotationEditComposer: React.FC<{
   mentionSource?: MentionSource;
   /** Words put back (`reopenEdit`): the caret after them instead of selecting them all. */
   caretAtEnd?: boolean;
-}> = ({ value, onChange, onSave, onCancel, mentionSource, caretAtEnd = false }) => {
+  /** The comment's pictures: with one, Save takes the comment with no words. */
+  images?: Annotation['images'];
+}> = ({ value, onChange, onSave, onCancel, mentionSource, caretAtEnd = false, images }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionAutocomplete({ text: value, setText: onChange, textareaRef, source: mentionSource });
   const listboxId = `annotation-card-mentions-${useId().replace(/:/g, '')}`;
@@ -159,7 +162,7 @@ const AnnotationEditComposer: React.FC<{
       />
       <div className="mt-1.5 flex justify-end gap-1.5">
         <Button variant="ghost" size="xxs" onClick={onCancel}>Cancel</Button>
-        <Button size="xxs" disabled={!value.trim()} onClick={() => onSave(mention.mentionIds)}>Save</Button>
+        <Button size="xxs" disabled={!hasUnsavedCommentContent(value, images)} onClick={() => onSave(mention.mentionIds)}>Save</Button>
       </div>
       <MentionAutocompleteMenu id={listboxId} menu={mention.menu} onSelect={mention.select} />
     </div>
@@ -193,6 +196,9 @@ export interface AnnotationCardProps {
   /** The host's own part of the header row, after "author · time" and before the edit and delete buttons
    *  (`[data-annotation-card-header]`). A click or key inside it does not select the card. */
   header?: React.ReactNode;
+  /** A small mark before the author's name in "author · time" (`AnnotationCardByline`'s `lead`): 12 px, hidden from
+   *  screen readers. Wins over `configurePlannotatorUI({ commentCard: { bylineMark } })`. Not drawn without an author. */
+  bylineLead?: React.ReactNode;
   /** The host's own body, drawn where the comment's words go, inside the card (a click on it selects the card).
    *  Not drawn on a Global comment, whose words are drawn instead, unless `bodyOnGlobal`. */
   body?: React.ReactNode;
@@ -234,6 +240,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
     readOnly = false,
     footer,
     header,
+    bylineLead,
     mentionSource,
     unanchored = false,
     parts,
@@ -301,7 +308,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
   };
 
   const typeColor = ANNOTATION_TYPE_COLOR[annotation.type] ?? 'text-muted-foreground';
-  const typeLabel = ANNOTATION_TYPE_LABEL[annotation.type] ?? 'Note';
+  const typeLabel = annotationTypeLabel(annotation.type) ?? 'Note';
   const isGlobal = annotation.type === AnnotationType.GLOBAL_COMMENT;
 
   // The edit box, mounted only while editing (see AnnotationEditComposer).
@@ -313,6 +320,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
       onCancel={handleCancelEdit}
       mentionSource={mentionSource}
       caretAtEnd={caretAtEnd}
+      images={annotation.images}
     />
   );
 
@@ -363,7 +371,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
             </span>
           </HostTitle>
         )}
-        <AnnotationCardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdA} />
+        <AnnotationCardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdA} annotation={annotation} lead={bylineLead} />
         {/* Host header slot (a status stamp etc.) — interactions inside it
             must not toggle card selection, exactly like the footer slot.
             Rendered under readOnly too: its contents are host-owned. */}
@@ -439,7 +447,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
           )}
           {/* Quote — the annotated text */}
           {!region && parts?.quote !== false && (
-            <p className={ANNOTATION_QUOTE_CLASS}>
+            <p data-annotation-quote="true" className={ANNOTATION_QUOTE_CLASS}>
               "{annotation.originalText}"
             </p>
           )}

@@ -44,8 +44,9 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
   const owe = (which: (threadId: string) => boolean) => {
     if (split()) for (const threadId of reads.parkedThreads()) if (which(threadId)) reads.owe(threadId);
   };
-  // A launched thread's run line, and a swarm's members' states (swarm/), come from the live sessions with the read.
-  const isLaunched = (id: string) => reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages[0]?.launch || !!reads.readOf(id).loaded?.swarm);
+  // Started from the Inbox by its root, or by a reply (a new session, or a resumed one): either has a run line. A
+  // swarm's members' states (swarm/) come from the live sessions with the read too.
+  const isLaunched = (id: string) => reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages.some((m) => m.launch) || !!reads.readOf(id).loaded?.swarm);
   const onMachine = (machines: ReadonlySet<string>) => (id: string) => {
     const owner = machineOf(id);
     return owner !== null && machines.has(owner);

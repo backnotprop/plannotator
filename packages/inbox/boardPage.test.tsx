@@ -19,6 +19,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxListRow, InboxStepStatus, InboxStepsWire } from '@plannotator/core/inbox-types';
 import type { BoardMove, BoardPageProps } from './board/BoardPage';
 import { sized, tooltipOf, unhover } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -456,8 +457,7 @@ test.if(hasDom)('a phone: one stacked list, Done and Cancelled folded at the end
   act(() => ($('[data-board-done-all]') as HTMLButtonElement).click());
   expect(shown()).toBe('shown');
   expect($('[data-board-done-all]')).toBeNull();
-  // Compared with ===: toBe on DOM nodes did not fail here with focus on <body> (review of #2524, D4).
-  expect(document.activeElement === cardEl('crd_tab')!.querySelector('[data-card-open]')).toBe(true);
+  expectFocusOn(cardEl('crd_tab')!.querySelector('[data-card-open]'), 'the card All done showed');
 });
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -690,4 +690,80 @@ test.if(hasDom)("a linked machine's card: its project names the machine, bold by
   await settle();
   expect(drawn.moves).toEqual([{ id: 'crd_far', move: { op: 'move', column: 'done' } }]);
   expect($('.ib-bfail')).toBeNull();
+});
+
+/**
+ * New card's tries (issue #4153): the Inbox answers each create in turn from `answers` (a status and its error; then
+ * the card). A refusal made nothing, so the next Add sends what the dialog says now; a try whose answer may have
+ * made the card is replayed under its key.
+ */
+async function newCardTries(answers: { status: number; error: string }[]) {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://127.0.0.1:1');
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+    calls.push({ method, path: url.pathname, body });
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/ada', projects: [] });
+    if (url.pathname === '/api/inbox/board/intro') return json({ show: false });
+    if (url.pathname === '/api/inbox/cards' && method === 'POST') {
+      const refused = answers.shift();
+      if (refused) return json({ code: 'validation_error', error: refused.error }, refused.status);
+      return json({ card: card('crd_new', { title: String(body?.title), agent: null, notes: null, refs: [] }) });
+    }
+    if (url.pathname === '/api/inbox/cards/crd_new' && method === 'POST') return json({ card: card('crd_new', { title: String(body?.title), agent: null, notes: null }) });
+    return json({ error: 'not scripted' }, 404);
+  }) as typeof fetch;
+  restorers.push(() => {
+    globalThis.fetch = original;
+  });
+  const drawn = draw();
+  await settle();
+  act(() => $('[data-board-new]')!.click());
+  await settle();
+  const type = async (selector: string, value: string) => {
+    const field = $(selector) as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const add = async () => {
+    await act(async () => $$('[data-new-card-add]').at(-1)!.click());
+    await settle();
+  };
+  const creates = () => calls.filter((c) => c.path === '/api/inbox/cards' && c.method === 'POST').map((c) => c.body!);
+  return { drawn, type, add, creates };
+}
+
+const BAD_LINK = 'Not a link to an issue or PR: "harbor#".';
+
+test.if(hasDom)('New card refused for a bad link: with the link taken out, Add makes the card without it', async () => {
+  const { drawn, type, add, creates } = await newCardTries([{ status: 400, error: BAD_LINK }]);
+  await type('[data-new-card-title]', 'Check refs');
+  await type('[data-new-card-links]', 'harbor#');
+  await add();
+  expect($('[data-new-card-error]')!.textContent).toBe(BAD_LINK);
+  await type('[data-new-card-links]', '');
+  await add();
+  expect(creates().map((c) => [c.title, c.refs])).toEqual([['Check refs', ['harbor#']], ['Check refs', []]]);
+  expect($('[data-new-card-error]')).toBeNull();
+  expect(drawn.changed).toBe(1);
+  expect($('[data-board-live]')!.textContent).toBe('Added “Check refs” to Backlog.');
+});
+
+test.if(hasDom)('New card: a lost answer (a 503) is replayed under its key; that replay refused, the fixed link goes next', async () => {
+  const { drawn, type, add, creates } = await newCardTries([{ status: 503, error: 'The Inbox is busy.' }, { status: 400, error: BAD_LINK }]);
+  await type('[data-new-card-title]', 'Check refs');
+  await type('[data-new-card-links]', 'harbor#');
+  await add();
+  // The first try may have made the card: the next Add replays it as it was, even with the link taken out.
+  await type('[data-new-card-links]', '');
+  await add();
+  expect($('[data-new-card-error]')!.textContent).toBe(BAD_LINK);
+  await add();
+  const [first, replay, fixed] = creates();
+  expect(replay).toEqual(first!);
+  expect(fixed).toMatchObject({ title: 'Check refs', refs: [] });
+  expect(drawn.changed).toBe(1);
 });

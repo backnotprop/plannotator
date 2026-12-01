@@ -727,3 +727,44 @@ export function normalizeInboxCardText(value: unknown, field: string, max: numbe
   if ([...text].length > max) return { error: `${field}: at most ${max} characters (one line).` };
   return { text };
 }
+
+/**
+ * What a card sent to an agent says (owner's amendment: its notes are the
+ * agent's message; the title when there are none), with one line naming the
+ * card so the agent finds it in `card list` and moves it as the work goes.
+ */
+export function inboxCardMessageBody(title: string, notes: string | null, cardId: string | null): string {
+  const text = notes?.trim() ? notes.trim() : title;
+  const which = cardId ? `, card ${cardId}` : "";
+  return `${text}\n\n(This is “${title}” on my Board${which}. It is yours now: move it there as the work goes.)`;
+}
+
+/** "Where is this?": the message "Ask for an update" sends to the card's agent. */
+export function inboxCardAskBody(card: { id: string; title: string }): string {
+  return `Where is “${card.title}”? (Board card ${card.id}) Move the card, or say where it stands with the card action.`;
+}
+
+/** Start (a Backlog or Todo card that has an agent): the short message telling it to begin, with the card's title and notes. */
+export function inboxCardStartBody(card: { id: string; title: string; notes: string | null }): string {
+  const notes = card.notes?.trim() ? `\n\n${card.notes.trim()}` : "";
+  return `Please start on “${card.title}” (Board card ${card.id}).${notes}\n\nMove the card as the work goes.`;
+}
+
+// A card's title is one line (normalizeInboxCardText), so each shape's title ends where its line does.
+const CARD_SENT = /^([\s\S]*)\n\n\(This is “([^\n]*)” on my Board(?:, card [A-Za-z0-9_-]+)?\. It is yours now: move it there as the work goes\.\)$/;
+const CARD_ASK = /^Where is “[^\n]*”\? \(Board card [A-Za-z0-9_-]+\) Move the card, or say where it stands with the card action\.$/;
+const CARD_START = /^Please start on “[^\n]*” \(Board card [A-Za-z0-9_-]+\)\.(?:\n\n([\s\S]*))?\n\nMove the card as the work goes\.$/;
+
+/**
+ * Of a person's message the Board wrote from a card (the three above), the card's notes in it: the person's own words
+ * (only the person writes a card's notes), '' when it carries none. The title, which an agent may have set, is never
+ * among them. Null for any other message.
+ */
+export function inboxCardMessageNotes(body: string): string | null {
+  const text = body.trim();
+  const sent = CARD_SENT.exec(text);
+  if (sent) return sent[1] === sent[2] ? "" : sent[1]!;
+  if (CARD_ASK.test(text)) return "";
+  const start = CARD_START.exec(text);
+  return start ? (start[1] ?? "") : null;
+}

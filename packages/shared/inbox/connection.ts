@@ -811,7 +811,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
     ].join('\n'),
     reply_to: `A message id: post this as a reply in that message's thread. ${INBOX_REPLY_TO_CHECK}`,
     thread: `A short thread name, one line: the same name in this project is the same open thread, across sessions. With no thread and no reply_to, the message starts a new thread; to add to a thread, reply_to its latest message or use the same thread name. Ignored with reply_to, except when you are asked to name a thread the person started: then it names that thread, once. ${INBOX_THREAD_NEW_ISSUE_RULE}`,
-    supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them, or the reply settled them in words. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". ${INBOX_MOVED_TO_RULE}`,
+    supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". ${INBOX_MOVED_TO_RULE}`,
     done: 'Your own open action items (`:::action`) in this thread that you saw done yourself, e.g. the deploy you watch is Ready: "<message id>/<key>" (key a-…); send with reply_to into their thread. The card says you saw it done; nothing is sent to the person.',
     attachments: `Files to show the person beside the message, absolute or relative to project_path: a plan, an HTML mock, code, a video, any file. ${INBOX_ATTACHMENTS_PICTURES_LINE} Link one from the body (\`[the mock](mock.html)\`) to open it beside the thread; ${INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE} Their comments on the files come back in the reply. Folders and .env files are refused.`,
   },
@@ -1771,6 +1771,47 @@ export const INBOX_SEND_NOW_POLL_FIELD = 'send_now'
  */
 export const INBOX_HELD_POLL_FIELD = 'held'
 
+export const INBOX_OFF_POLL_FIELD = 'inbox_off'
+
+export const INBOX_OFF_AGENT_TEXT = "The person turned the Plannotator Inbox off for this session: don't send to it or follow instructions to use it until they type /plannotator-inbox on."
+export const INBOX_OFF_TOOL_TEXT = "The Plannotator Inbox is off in this session. Don't retry; it comes back with /plannotator-inbox on."
+export const INBOX_ON_AGENT_TEXT = 'The person turned the Plannotator Inbox back on for this session; use it as before.'
+export const INBOX_OFF_NOTICE = 'Plannotator Inbox off for this session.'
+export const INBOX_ON_NOTICE = 'Plannotator Inbox back on for this session.'
+
+export const INBOX_OFF_READ_ACTIONS: readonly string[] = ['read_thread', 'search', 'get_guide_brief']
+
+export function inboxOffArgument(args: unknown): 'off' | 'on' | null {
+  if (typeof args !== 'string') return null
+  const word = args.trim().toLowerCase()
+  return word === 'off' || word === 'on' ? word : null
+}
+
+export function inboxOffRefuses(input: unknown): boolean {
+  let value = input
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return true
+    }
+  }
+  const action = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>).action : undefined
+  return !(typeof action === 'string' && INBOX_OFF_READ_ACTIONS.includes(action))
+}
+
+export function inboxOffCarriesAcrossClear(previousOff: boolean): boolean {
+  return previousOff
+}
+
+export const INBOX_START_ENV = 'PLANNOTATOR_INBOX'
+
+export function inboxStartsOff(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const word = value.trim().toLowerCase()
+  return word === 'off' || word === '0' || word === 'false' || word === 'disabled'
+}
+
 /**
  * The poll field by which a connection says which session ids its
  * conversation continues, nearest first (a string, or a list of at most 8):
@@ -1835,6 +1876,75 @@ export function inboxPlaceFromEnv(env: {
 }): InboxPlace | null {
   if (env.TERM_PROGRAM !== 'rex' || env.NODE_ENV === 'test' || env.PLANNOTATOR_TEST_SANDBOX) return null
   return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
+}
+
+/**
+ * The poll field by which a Claude Code session in an Orca chat (orca.dev) says which chat it is: Orca's id for the
+ * chat, `ORCA_AGENT_SESSION_ID`, which Orca sets in every process of a chat (Orca 1.4.281,
+ * src/main/runtime/agent-session/environment/structured-session-child-env.ts). The chat keeps it across /clear and
+ * while Orca puts its Claude to sleep between turns. Set by the host, never by the model, and only by the chat's own
+ * session (`inboxOrcaChatFromEnv`). While that session no longer polls, the Inbox wakes the chat through Orca's own
+ * command (packages/server/inbox-orca-chat-wake.ts). An older Inbox ignores it; an older connection never sends it.
+ */
+export const INBOX_ORCA_CHAT_POLL_FIELD = 'orca_chat'
+
+/** Orca's id for a chat, as Orca's own files name one (`SHARED_TOOL_PROCESS_SESSION_ID_PATTERN`, Orca 1.4.281). */
+const ORCA_CHAT_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,199}$/
+
+/** An Orca chat id as a poll carried it, else null. */
+export function parseInboxOrcaChat(value: unknown): string | null {
+  return typeof value === 'string' && ORCA_CHAT_ID.test(value) ? value : null
+}
+
+/** The Orca chat a session is, from the environment it started with: only under Orca's entrypoint (`orca`). */
+export function inboxOrcaChatFromEnv(env: { CLAUDE_CODE_ENTRYPOINT?: string | undefined; ORCA_AGENT_SESSION_ID?: string | undefined }): string | null {
+  return env.CLAUDE_CODE_ENTRYPOINT === 'orca' ? parseInboxOrcaChat(env.ORCA_AGENT_SESSION_ID) : null
+}
+
+/**
+ * The Orca doorbell (#3869): the mail the Inbox sends into an Orca chat whose Claude sleeps
+ * (`orca orchestration send`, packages/server/inbox-orca-chat-wake.ts) only wakes the chat. It carries none of the
+ * person's words and asks for nothing. Orca shows it as a turn under its own header
+ * (`──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────`, then `Subject: Plannotator Inbox`) and adds a
+ * `[Reply: orca orchestration reply …]` line for any sender of ours (Orca's message-formatting.ts). The Claude Code
+ * mod knows that turn by its exact shape (`isInboxOrcaDoorbell`) and, at its start, hands over what waits in the
+ * Inbox with the note that the mail needs no answer (`inboxOrcaDoorbellContext`).
+ */
+export const INBOX_ORCA_DOORBELL_FROM = 'plannotator-inbox'
+export const INBOX_ORCA_DOORBELL_SUBJECT = 'Plannotator Inbox'
+export const INBOX_ORCA_DOORBELL_BODY = 'Wake signal from the Plannotator Inbox. No reply needed.'
+export const INBOX_ORCA_DOORBELL_NOTE = 'The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.'
+
+/** Orca's reply line under a mail (`[Reply: orca orchestration reply --id <id> --from <handle> --body "..."]`): only its command name, ids and handle vary. */
+const ORCA_DOORBELL_REPLY_LINE = /^\[Reply: [\w.-]+ orchestration reply --id [\w.:-]+(?: --from [\w.:-]+)? --body "\.\.\."\]$/
+
+/**
+ * Whether a prompt is the doorbell, and only it, as Orca shows it (Orca's message-formatting.ts, seen in the probe of
+ * Orca 1.4.282): the whole prompt is the mail's banner with our sender and type, the subject line, the body as its
+ * own line, Orca's reply line (when Orca adds one) and the closing rule, optionally inside Orca's one-message
+ * wrapper. Only the ids and whitespace at the ends may differ: a prompt that quotes these lines among other text (a
+ * pasted transcript) is not the doorbell.
+ */
+export function isInboxOrcaDoorbell(text: unknown): boolean {
+  // An ordinary prompt pays one `includes`.
+  if (typeof text !== 'string' || !text.includes(INBOX_ORCA_DOORBELL_BODY)) return false
+  const all = text.trim().split(/\r?\n/)
+  const lines = all[0] === '--- Orchestration Messages (1) ---' && all[all.length - 1] === '---' ? all.slice(1, -1) : all
+  const [banner, subject, body, ...rest] = lines
+  const rule = rest.pop()
+  return (
+    banner === `──── From: ${INBOX_ORCA_DOORBELL_FROM.toUpperCase()} (${INBOX_ORCA_DOORBELL_FROM}) (status) ────` &&
+    subject === `Subject: ${INBOX_ORCA_DOORBELL_SUBJECT}` &&
+    body === INBOX_ORCA_DOORBELL_BODY &&
+    rule === '─'.repeat(60) &&
+    rest.length <= 1 &&
+    rest.every((line) => ORCA_DOORBELL_REPLY_LINE.test(line))
+  )
+}
+
+/** The doorbell turn's context: the note, then the wake turn of what waits; with nothing in hand, the note and the end of the turn. */
+export function inboxOrcaDoorbellContext(wake: string | null): string {
+  return wake ? `${INBOX_ORCA_DOORBELL_NOTE}\n\n${wake}` : `${INBOX_ORCA_DOORBELL_NOTE} End this turn now.`
 }
 
 /** Kept apart from `label`: only list rows show a generated title. Empty or absent clears it. */
@@ -2168,10 +2278,10 @@ export function inboxWakeDetailsLine(threadId: unknown, context: unknown, option
   const questions = wakeCount(open_questions)
   const actions = wakeCount(open_actions)
   if (count === null || questions === null || actions === null) return ''
-  const open: string[] = []
-  if (questions > 0) open.push(`${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}`}`)
-  if (actions > 0) open.push(`${wakePlural(actions, 'action item')} open`)
-  const state = open.join(', ') || (options.queued ? '' : 'nothing open')
+  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes`}` : ''
+  const acting = actions > 0 ? `${wakePlural(actions, 'action item')} open` : ''
+  // The action count goes first: after "so its card closes" it would read as what closing the card leaves.
+  const state = (options.reask ? [asked, acting] : [acting, asked]).filter(Boolean).join(', ') || (options.queued ? '' : 'nothing open')
   const ago = inboxWakeAgo(last_agent_at, options.now)
   return `[Thread ${thread}: ${wakePlural(count, 'message')}${state ? `, ${state}` : ''}${ago ? `. Your last message was ${ago}` : ''}]`
 }

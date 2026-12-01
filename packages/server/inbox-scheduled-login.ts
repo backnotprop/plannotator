@@ -6,6 +6,9 @@
  * nothing now). Linux: a systemd user unit, `~/.config/systemd/user/plannotator-inbox.service`, enabled for
  * `default.target`, only when `systemctl --user` answers; otherwise there is no login item and the Settings row says
  * so. Windows: none (routines are not offered there). Tests pass their own `home` and `run`.
+ *
+ * Both set `PLANNOTATOR_INBOX_LOGIN_ITEM=1`, so the Inbox they start knows it has launchd's or systemd's short PATH
+ * and reads the login shell's once (inbox-login-item-path.ts, #4176).
  */
 import { execFile } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -13,12 +16,19 @@ import { join } from "node:path";
 
 export const INBOX_LOGIN_LABEL = "ai.plannotator.inbox";
 export const INBOX_LOGIN_UNIT = "plannotator-inbox.service";
+/** Set by the login item only; the Inbox it starts drops it at once (inbox-login-item-path.ts). */
+export const INBOX_LOGIN_ITEM_ENV = "PLANNOTATOR_INBOX_LOGIN_ITEM";
 
 export type LoginRunner = (argv: string[]) => Promise<{ code: number; stdout?: string }>;
 
-/** The real runner: `systemctl` or `plutil`, its exit code and output, bounded so a hung one never holds Settings. */
-export const execLoginCommand: LoginRunner = ([file, ...args]) =>
-  new Promise((resolve) => execFile(file!, args, { timeout: 10_000, windowsHide: true }, (error, stdout) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: String(stdout ?? "") })));
+/** A runner for `systemctl` or `plutil`: its exit code and output, the command killed after `timeoutMs`. */
+export const loginCommandWithin =
+  (timeoutMs: number): LoginRunner =>
+  ([file, ...args]) =>
+    new Promise((resolve) => execFile(file!, args, { timeout: timeoutMs, windowsHide: true }, (error, stdout) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout: String(stdout ?? "") })));
+
+/** The real runner, bounded so a hung command never holds Settings. */
+export const execLoginCommand: LoginRunner = loginCommandWithin(10_000);
 
 export type InboxLoginItem = {
   /** Where it would be written, or null where there is none (Windows). */
@@ -63,10 +73,16 @@ async function existingEnvOf(path: string, run: LoginRunner): Promise<Record<str
 /** One argument of a systemd ExecStart line: quoted, with `%` doubled (systemd's specifiers). */
 const unitArg = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
 
-/** The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. Person-added env entries are carried over; the generated data dir stays authoritative. */
+/**
+ * The plist launchd reads at login: the Inbox, no window, its output in the Inbox's own log. Person-added env entries
+ * are carried over; the generated data dir and login-item marker stay authoritative. `ProcessType` is `Interactive`: the Inbox is a server a
+ * person's window waits on, and `Background` (or `Standard`, the same as none) has launchd throttle its CPU and disk,
+ * so a busy Mac made every thread open slowly (#4257). It is written on every Inbox start while routines are on, so an
+ * older `Background` file is replaced and launchd uses the new one from the next login.
+ */
 export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; log: string }, env: Record<string, string> = {}): string {
   const string = (s: string) => `<string>${xml(s)}</string>`;
-  const merged: Record<string, string> = { ...env, PLANNOTATOR_DATA_DIR: o.dataDir };
+  const merged: Record<string, string> = { ...env, PLANNOTATOR_DATA_DIR: o.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" };
   const envEntries = Object.keys(merged).sort().map((k) => `    <key>${xml(k)}</key>${string(merged[k]!)}`);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -83,7 +99,7 @@ export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; l
     ...envEntries,
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
-    "  <key>ProcessType</key><string>Background</string>",
+    "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key>${string(o.log)}`,
     `  <key>StandardErrorPath</key>${string(o.log)}`,
     "</dict>",
@@ -100,6 +116,7 @@ export function inboxLoginUnit(o: { argv: readonly string[]; dataDir: string }):
     "[Service]",
     `ExecStart=${[...o.argv, "inbox", "--no-open"].map(unitArg).join(" ")}`,
     `Environment=${unitArg(`PLANNOTATOR_DATA_DIR=${o.dataDir}`)}`,
+    `Environment=${unitArg(`${INBOX_LOGIN_ITEM_ENV}=1`)}`,
     "",
     "[Install]",
     "WantedBy=default.target",

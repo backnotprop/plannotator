@@ -12,6 +12,12 @@ export interface InboxLaunchChoice {
  */
 export type InboxLaunchChoicesUnread = "timeout" | "exit" | "unreadable" | "missing" | "not_started" | "empty";
 
+/**
+ * How long each of OpenCode's list reads (its models, its agents, its default) may take, one after another: each is a
+ * whole OpenCode start with the person's plugins. `timeout` is past this; the window's words name it.
+ */
+export const OPENCODE_LIST_RUN_MS = 30_000;
+
 export interface InboxLaunchChoices {
   models: string[];
   efforts: string[];
@@ -299,3 +305,7 @@ export function launchChoiceLine(choice: InboxLaunchChoice | null | undefined, s
   if (!choice?.model && !choice?.effort && !choice?.primary_agent) return null;
   return [choice.model ? shortModel(choice.model) : null, choice.effort ?? null, choice.primary_agent ?? null].filter(Boolean).join(" · ");
 }
+
+// Orca as a place new agents start (inbox-orca.ts), through this subpath: core 0.25.37 is published, and a new
+// subpath would need a core release (packages/ui smoke:package).
+export * from "./inbox-orca";

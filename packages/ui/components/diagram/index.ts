@@ -13,6 +13,8 @@ export { isDiagramControlEvent, DIAGRAM_CONTROL_SELECTOR } from './diagramContro
 export { svgContentSize } from './svgContentSize';
 export { DiagramCanvas, KEY_PAN_PX, type DiagramCanvasHandle, type DiagramEscapeOutcome, type DiagramWheelZoom } from './DiagramCanvas';
 export { DiagramOverlay } from './DiagramOverlay';
+export { diagramMarksInContainer, nativeDiagramPinInContainer } from './diagramMarks';
+export { nativeDiagramSpecId, type NativeDiagramFence } from './nativeDiagramSpecId';
 export { DiagramComposer } from './DiagramComposer';
 export { DiagramSourcePane } from './DiagramSourcePane';
 export {
@@ -25,7 +27,6 @@ export {
 } from './useDiagramComments';
 export { useDiagramRender, type DiagramRenderState } from './useDiagramRender';
 export { DiagramSvgAcceptContext } from '../diagramSvgAccept';
-export { DiagramSourceAcceptContext, type DiagramSourceAccept } from '../diagramSourceAccept';
 export { useDiagramSourceDraft, PREVIEW_DEBOUNCE_MS, type DiagramSourceDraft, type SaveResult } from './useDiagramSourceDraft';
 export {
   useDiagramViewport,

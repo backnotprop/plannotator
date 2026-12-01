@@ -8,7 +8,7 @@
  * the Inbox runs `codex queue`). Pure.
  */
 import { INBOX_CLAUDE_PLUGIN_INSTALL } from '@plannotator/core/inbox-launch-ready';
-import { INBOX_AGENT_IDS, INBOX_HOST_NAMES, INBOX_MCP_WAKE_MIN_VERSIONS, INBOX_MCP_WAKING_HOSTS, INBOX_WAKING_HOSTS, OMP_LOCAL_BUILD_REASON, inboxToolCostText, type InboxAgentId, type InboxAgentRow, type InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, INBOX_AGENT_IDS, INBOX_HOST_NAMES, INBOX_MCP_WAKE_MIN_VERSIONS, INBOX_MCP_WAKING_HOSTS, INBOX_WAKING_HOSTS, OMP_LOCAL_BUILD_REASON, inboxToolCostText, type InboxAgentId, type InboxAgentRow, type InboxAgentsModel } from '@plannotator/core/inbox-types';
 import type { HarnessId } from './harnesses';
 
 /** Plannotator's own connections, in the order the screen offers them. */
@@ -73,7 +73,14 @@ export function connectRowOf(row: InboxAgentRow, live = false): ConnectRow | nul
     // choice, never a step. An MCP entry the person added by hand still reaches the Inbox, so it counts as connected.
     if (row.plugin?.disabled || row.tool?.mod_off) {
       if (row.reach.kind === 'mcp' && row.reach.on) return { ...base, state: 'mcp' };
-      const offNote = row.plugin?.disabled ? (row.plugin.managed ? 'plugin turned off by managed settings' : 'plugin turned off') : 'Plannotator mod turned off';
+      // A mod that does not run while not turned off: the Claude Code on PATH is too old to load it (the server's reach).
+      const offNote = row.plugin?.disabled
+        ? row.plugin.managed
+          ? 'plugin turned off by managed settings'
+          : 'plugin turned off'
+        : row.reach.state === 'not_connected'
+          ? CLAUDE_CODE_OLD_NOTE
+          : 'Plannotator mod turned off';
       return { ...base, state: 'tool-off', locked: row.reach.locked, chosenOff: true, offNote };
     }
     // The plugin is installed exactly when the agent reaches the Inbox through its tool (`plugin` says so too, on a newer Inbox).
@@ -102,6 +109,8 @@ export function connectRowOf(row: InboxAgentRow, live = false): ConnectRow | nul
   return null;
 }
 
+/** "Left to do" for Claude Code when the one on PATH is too old to load Plannotator's mod. */
+export const CLAUDE_CODE_OLD_NOTE = `needs Claude Code ${CLAUDE_CODE_MOD_MIN_VERSION} or newer`;
 /** "Left to do" for Oh My Pi when its extension is pinned to a version without the Inbox tool on there. */
 export const OMP_PINNED_NOTE = 'extension pinned to an older version';
 /** "Left to do" for Oh My Pi when its extension is a local build without the Inbox tool on there. */
@@ -249,6 +258,7 @@ export function blockedText(plan: ConnectPlan, opts: { skipped: readonly string[
     if (row.offNote === 'plugin turned off') parts.push(`Plannotator's plugin is turned off in ${row.label} (claude plugin enable plannotator@plannotator turns it back on).`);
     else if (row.offNote === 'plugin turned off by managed settings') parts.push(`Your organization's managed settings turn Plannotator's plugin off in ${row.label}.`);
     else if (row.offNote === OMP_LOCAL_NOTE) parts.push(`${row.label} has a local build of Plannotator's extension, left as is; its Inbox tool is off there.`);
+    else if (row.offNote === CLAUDE_CODE_OLD_NOTE) parts.push(row.reason ?? `${row.label} ${CLAUDE_CODE_OLD_NOTE}.`);
     else if (row.offNote === OMP_PINNED_NOTE) parts.push(`${row.label} has Plannotator's extension pinned to a version without the Inbox tool there (omp plugin install @plannotator/pi-extension moves it to the newest).`);
     else if (row.offNote) parts.push(`Plannotator's ${row.label} mod is turned off (PLANNOTATOR_CLAUDE_MOD or claudeCodeMod), so ${row.label} has no Inbox tool.`);
   }
