@@ -109,7 +109,7 @@ function ListRow({
       }}
       onDragEnd={onDragEnd}
     >
-      <StatusMark column={card.column} named />
+      <StatusMark column={card.column} />
       <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">

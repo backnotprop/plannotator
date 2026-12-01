@@ -7668,7 +7668,6 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-bpage .ib-bcard.ib-brow[data-open] { background: color-mix(in oklab, var(--primary) 13%, transparent); box-shadow: none; }
 .ib-bpage .ib-brow.ib-bcard .ib-bc-main { display: block; flex: 0 1 auto; min-width: 4em; max-height: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.4; -webkit-line-clamp: none; line-clamp: none; }
 .ib-bpage .ib-brow.ib-bcard .ib-bc-t { white-space: nowrap; overflow-wrap: normal; }
-.ib-bpage .ib-brow > .ib-lane-dot { flex: none; }
 .ib-brow-state { flex: 0 1000 auto; min-width: 3em; display: flex; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-brow-state .ib-bc-line { flex: 0 1 auto; }
 .ib-brow-sp { flex: 1 1 0; min-width: 0; }

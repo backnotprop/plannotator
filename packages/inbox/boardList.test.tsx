@@ -145,7 +145,8 @@ test.if(hasDom)('List shows the lanes’ cards by status, Done folded to its wee
   expect(row('crd_review')!.querySelector('.ib-brow-state')!.textContent).toBe('You: Read the copy, then say go');
   expect(row('crd_review')!.querySelector('[data-row-project]')).toBeNull();
   expect(row('crd_todo')!.hasAttribute('data-unread')).toBe(true);
-  expect(row('crd_review')!.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe('In review');
+  expect(row('crd_review')!.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('In review');
+  expect(row('crd_review')!.querySelector('.ib-smark')!.getAttribute('aria-hidden')).toBe('true');
   expect(row('crd_hero')!.hasAttribute('data-unread')).toBe(false);
   act(() => row('crd_hero')!.querySelector<HTMLElement>('[data-card-open]')!.click());
   expect(first.opened).toEqual(['crd_hero']);
