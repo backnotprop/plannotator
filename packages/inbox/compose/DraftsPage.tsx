@@ -101,7 +101,7 @@ export function DraftsPage({
           const files = draft.files.length;
           return (
             <div className="ib-draft" role="listitem" key={draft.id} data-draft-id={draft.id} data-draft-status={draft.status}>
-              <button type="button" className="ib-draft-open" onClick={(event) => onOpen(draft, event.currentTarget)} aria-label={`Open draft: ${subject}. ${draftChip(draft)}. Saved ${whenTime(draft.updated_at)}`}>
+              <button type="button" className="ib-draft-open" onClick={(event) => onOpen(draft, event.currentTarget)} aria-label={`Open draft: ${subject}.${draft.to && draft.status === 'ended' ? ` ${draftChip(draft)}.` : ''} Saved ${whenTime(draft.updated_at)}`}>
                 <DraftLines
                   mark={draft.to ? <HostMark host={draft.to.host} agent={draft.to.session} /> : <Icon name="doc" size={13} />}
                   to={<DraftTo draft={draft} />}
@@ -166,8 +166,8 @@ function DraftTo({ draft }: { draft: DraftView }) {
 
 /**
  * The session a draft is addressed to, only once it has ended: the list's ring and "That session ended" in the quiet
- * grey. A live session says nothing (the owner, 2026-12-01: only an ended session is worth showing); the row's
- * name still says it for a screen reader. A draft with no agent has none: line 1 says "No agent" already.
+ * grey. A live session says nothing (the owner, 2026-12-01: only an ended session is worth showing), and the row's
+ * name says what is shown, no more. A draft with no agent has none: line 1 says "No agent" already.
  */
 function SessionState({ draft }: { draft: DraftView }) {
   if (!draft.to || draft.status !== 'ended') return null;

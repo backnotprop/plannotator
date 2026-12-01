@@ -41,7 +41,7 @@ function draftRules(): string {
   const css = readFileSync(join(import.meta.dir, '..', 'inbox.css'), 'utf8');
   const rows = css
     .split('\n')
-    .filter((line) => /^(\.pn-inbox )?\.ib-draft[-\s.:[>{]/.test(line) && !line.includes(':has('))
+    .filter((line) => /^(\.pn-inbox |\.ib-drafts )?\.ib-draft[-\s.:[>{]/.test(line) && !line.includes(':has('))
     .join('\n');
   return `.pn-inbox { --foreground: rgb(20, 20, 20); --muted-foreground: rgb(120, 120, 120); --success: rgb(0, 128, 0); }\n${rows}`;
 }
@@ -92,6 +92,16 @@ test.skipIf(!hasDom)('only a session that has ended is shown, once; a live sessi
   const live = rowOf(el, LIVE);
   expect(live.querySelector('[data-draft-chip]')).toBeNull();
   expect(live.querySelector('.ib-draft-meta')!.textContent).not.toContain('is live');
+  // The row's name says what is shown, no more: "That session ended" when it is drawn, never "is live" or
+  // "No agent chosen".
+  const name = (d: DraftView) => rowOf(el, d).querySelector('.ib-draft-open')!.getAttribute('aria-label')!;
+  expect(name(LIVE)).toStartWith('Open draft: Harbor deploy notes. Saved ');
+  expect(name(ENDED)).toStartWith('Open draft: Re-run the ledger export. That session ended. Saved ');
+  expect(name(NONE)).toStartWith('Open draft: Ask Bob Tully about the staging certificate. Saved ');
+  for (const d of [LIVE, ENDED, NONE]) {
+    expect(name(d)).not.toContain('is live');
+    expect(name(d)).not.toContain('No agent chosen');
+  }
   // Whom it is for stays on line 1, in its words, the start time included.
   expect(live.querySelector('.ib-draft-to')!.textContent).toStartWith('To Claude Code in harbor · started ');
   const ended = rowOf(el, ENDED);
@@ -111,15 +121,28 @@ test.skipIf(!hasDom)('Delete is the same control: named for its draft, in the ta
   expect(del.getAttribute('aria-label')).toBe('Delete draft: Ask Bob Tully about the staging certificate');
   expect(del.tabIndex).toBe(0);
   expect(del.disabled).toBe(false);
+  // Always shown: never hidden, never faded out until hover.
   const look = getComputedStyle(del);
   expect(look.display).not.toBe('none');
   expect(look.visibility).not.toBe('hidden');
+  expect(look.opacity).not.toBe('0');
   act(() => del.click());
   expect(deleted).toEqual([NONE.id]);
   // Deleting never opens the draft; the row's own button does.
   expect(opened).toEqual([]);
   act(() => rowOf(el, LIVE).querySelector<HTMLButtonElement>('.ib-draft-open')!.click());
   expect(opened).toEqual([LIVE.id]);
+});
+
+test.skipIf(!hasDom)("the row's rules stay on the Drafts page: the video rail's draft dot, also `.ib-draft`, is left alone", () => {
+  const el = render([NONE]);
+  expect(getComputedStyle(rowOf(el, NONE)).position).toBe('relative');
+  const dot = document.createElement('span');
+  dot.className = 'ib-vdot ib-draft';
+  el.querySelector('.pn-inbox')!.append(dot);
+  const look = getComputedStyle(dot);
+  expect(look.position).not.toBe('relative');
+  expect(look.display).not.toBe('flex');
 });
 
 test.skipIf(!hasDom)('a draft with no words yet reads quieter than a written one: the grey, at the text weight, never a bold title', () => {
@@ -134,7 +157,7 @@ test.skipIf(!hasDom)('a draft with no words yet reads quieter than a written one
   expect(getComputedStyle(written).color).toBe('rgb(20, 20, 20)');
 });
 
-test.skipIf(!hasDom)("the title is the row's bold line, and the start of the words is a line of its own under it, only when there are words past the title", () => {
+test.skipIf(!hasDom)("the title is the row's bold line, and the start of the text after the first line is a line of its own under it, only when there is such text", () => {
   const el = render([LIVE, NONE]);
   const live = rowOf(el, LIVE);
   const title = live.querySelector<HTMLElement>('.ib-draft-s')!;

@@ -5309,11 +5309,12 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
    list's pill (3 px in, radius 8) across the row. Nothing written yet sits where the title goes, in the grey at
    weight 400. */
 .ib-drafts-empty { margin: 8px 12px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
-.ib-draft { position: relative; isolation: isolate; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
-.ib-draft::before { content: ""; position: absolute; inset: 3px 0; border-radius: 8px; z-index: -1; pointer-events: none; }
+/* The row is `.ib-draft` inside the page (`.ib-drafts`): the video rail's draft dot is `.ib-vdot.ib-draft` too. */
+.ib-drafts .ib-draft { position: relative; isolation: isolate; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-drafts .ib-draft::before { content: ""; position: absolute; inset: 3px 0; border-radius: 8px; z-index: -1; pointer-events: none; }
 .pn-inbox .ib-draft-open { flex: 1; min-width: 0; display: grid; grid-template-columns: var(--ib-mark-20) minmax(0, 1fr) max-content; align-items: start; column-gap: 10px; padding: 10px 4px 10px 12px; border: 0; background: none; text-align: left; color: var(--foreground); }
 .pn-inbox .ib-draft-open:focus-visible { outline: 2px solid transparent; }
-.ib-draft:has(> .ib-draft-open:focus-visible)::before { box-shadow: inset 0 0 0 2px var(--ring); }
+.ib-drafts .ib-draft:has(> .ib-draft-open:focus-visible)::before { box-shadow: inset 0 0 0 2px var(--ring); }
 .ib-draft-tile { margin-top: -1.5px; color: var(--muted-foreground); }
 .ib-draft-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ib-draft-to { font-size: var(--ib-fs-13, 13px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -5333,8 +5334,9 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-draft-del:hover { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 8%, transparent); }
 @media (hover: hover) {
   /* The list's hover fill on the pill, and its tile's step toward the border's grey so the tile holds on it. */
-  .ib-draft:hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent); }
-  .ib-draft:hover .ib-draft-tile { background: color-mix(in oklch, var(--muted) 50%, var(--border)); }
+  .ib-drafts .ib-draft:hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent); }
+  /* `:where` keeps this at its weight, under agents.css's own and project faces, which clear the tile. */
+  :where(.ib-drafts) .ib-draft:hover .ib-draft-tile { background: color-mix(in oklch, var(--muted) 50%, var(--border)); }
 }
 
 /* A phone (PHONE_QUERY): compose is a full-screen sheet with Cancel · title (Save draft at the right only when nothing can be sent) and Send on the foot's row (approval inbox-phone-compose-send); the picker a second sheet. */
