@@ -274,6 +274,12 @@ export interface InboxStoreOpenOptions {
    * store's drafts and comment pictures name before a send. Default: this store's own folder.
    */
   uploadsDir?: string;
+  /**
+   * Multiple Inboxes: the folder whose `claims/` (and the Claude Code mod's `../claude-code-mod/`) the agent
+   * connections write their claims in: the first Inbox's, whichever Inbox holds the item (they know no other).
+   * Default: this store's own folder.
+   */
+  claimsDir?: string;
 }
 
 /** The local person, the only picker on a local Inbox. */
@@ -1140,9 +1146,13 @@ export class InboxStore {
   /** Where the person's pending uploads are (`InboxStoreOpenOptions.uploadsDir`): this store's folder, or the first Inbox's. */
   private uploadsDir: string;
 
+  /** Where the agent connections' claims are (`InboxStoreOpenOptions.claimsDir`): this store's folder, or the first Inbox's. */
+  claimsDir: string;
+
   private constructor(dir: string, now: () => Date, log: InboxLogFactory, clock: SeqClock) {
     this.dir = dir;
     this.uploadsDir = dir;
+    this.claimsDir = dir;
     this.now = now;
     this.clock = clock;
     this.log = log(this.dir);
@@ -1161,6 +1171,7 @@ export class InboxStore {
   static openAt(dir: string, options: InboxStoreOpenOptions = {}): InboxStore {
     const store = new InboxStore(dir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.clock ?? ownSeqClock());
     if (options.uploadsDir) store.uploadsDir = options.uploadsDir;
+    if (options.claimsDir) store.claimsDir = options.claimsDir;
     store.load();
     return store;
   }
@@ -8540,7 +8551,7 @@ export class InboxStore {
     // old one, so it neither goes in at once nor stays blocked from going in by itself; its wait starts again.
     const moved = (m: InboxMessage): InboxMessage => {
       // No old claim on it stands, the Claude Code mod's included (its claims are per session, under its own folder).
-      for (const claim of inboxClaimDirs(this.dir, m.id, to.session)) {
+      for (const claim of inboxClaimDirs(this.claimsDir, m.id, to.session)) {
         try {
           rmSync(claim, { recursive: true, force: true });
         } catch {
@@ -8594,7 +8605,7 @@ export class InboxStore {
     if (!message || message.author.kind !== "person" || isInboxNote(message) || message.delivery?.session !== session) {
       throw new InboxError("message_not_found", `No message ${messageId} that session took.`);
     }
-    for (const claim of inboxClaimDirs(this.dir, message.id, session)) {
+    for (const claim of inboxClaimDirs(this.claimsDir, message.id, session)) {
       try {
         rmSync(claim, { recursive: true, force: true });
       } catch {

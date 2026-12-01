@@ -262,6 +262,9 @@ export class InboxStores implements InboxRouter {
       // The person's uploads are received in the first Inbox's folder (the window's upload names no thread): a draft
       // or a comment here names them there until a send writes them into this Inbox's folder.
       uploadsDir: this.first.dir,
+      // The agent connections write their claims under the first Inbox's folder (they know no other): a hand here,
+      // a move or a send-again reads and clears them there.
+      claimsDir: this.first.dir,
     });
     this.byBox.set(box, store);
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));
