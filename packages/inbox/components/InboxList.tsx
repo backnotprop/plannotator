@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows,BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -302,8 +302,8 @@ export function ThreadChip({ name }: { name: string | null }) {
 }
 
 /** A three-line row's grey preview (`previewOf`), cut with "…" (its tooltip shows it whole), or nothing. */
-function Preview({ row }: { row: InboxListRow }) {
-  const preview = previewOf(row);
+function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
+  const preview = useListPreview(row) ?? (off ? null : previewOf(row));
   return preview ? <ClipText className="ib-pv" text={preview} /> : null;
 }
 
@@ -329,7 +329,7 @@ function GuideMark({ row }: { row: InboxListRow }) {
  * tooltip. The mark drops its label to its icon.
  */
 function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow; pill?: boolean; noPreview?: boolean }) {
-  const preview = noPreview ? null : previewOf(row);
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   return (
     <>
       <RowTitle row={row} className="ib-title" pill={pill} tip />
@@ -544,7 +544,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
           and the count (inbox-row-byline's line 2 without the marks). Nothing to show: no line. */}
       {!twoLines && (
         <div className="ib-l3">
-          {!noPreview && <Preview row={row} />}
+          <Preview row={row} off={noPreview} />
           <GuideMark row={row} />
           {!timeBelow && end}
         </div>
@@ -576,7 +576,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
   const wordsId = useId();
   // A phone: the marks only, no card (the thread shows the details).
   const guide = row.guide && row.section !== 'sent';
-  const preview = noPreview ? null : previewOf(row);
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   // A pin with nothing else for line 3 (no preview, book, badge or count) stays on line 1, before the time, so the
   // row never grows a line for the pin alone.
   const avatarRow = useAvatarRow();

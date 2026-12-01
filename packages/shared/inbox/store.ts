@@ -47,6 +47,7 @@ import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twi
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
 import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import {
   checkInboxActionResult,
   composeInboxActionsReply,
@@ -8778,6 +8779,20 @@ export class InboxStore {
    */
   personActedAt(threadId: string): string | null {
     return this.personActs.get(threadId) ?? null;
+  }
+
+  /**
+   * The person's latest send in the thread (core inbox-last-sent.ts), or null. Read from the newest message back, so
+   * it costs only the messages after that send. Only the list the window and the phone read carries it (`last_sent`):
+   * never anything an agent reads.
+   */
+  personLastSent(threadId: string): InboxRowLastSent | null {
+    const ids = this.threadMembers.get(threadId) ?? [];
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (message && !message.taken_back_at && isInboxPersonSend(message)) return inboxLastSent([message]);
+    }
+    return null;
   }
 
   /** A message first applied at `seq`: its session's latest, when it is an agent's and the newest of that session's. */

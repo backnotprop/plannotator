@@ -24749,6 +24749,48 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxlistrow-last-sent",
+      "title": "field:InboxListRow.last_sent",
+      "surface": [
+        "field:InboxListRow.last_sent"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrowlastsent-at",
+      "title": "field:InboxRowLastSent.at",
+      "surface": [
+        "field:InboxRowLastSent.at"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxrowlastsent-text",
+      "title": "field:InboxRowLastSent.text",
+      "surface": [
+        "field:InboxRowLastSent.text"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

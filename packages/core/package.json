@@ -74,6 +74,7 @@
     "./inbox-run-guide": "./inbox-run-guide.ts",
     "./inbox-search": "./inbox-search.ts",
     "./inbox-folding": "./inbox-folding.ts",
+    "./inbox-last-sent": "./inbox-last-sent.ts",
     "./inbox-reply-quote": "./inbox-reply-quote.ts",
     "./inbox-thread-mention": "./inbox-thread-mention.ts",
     "./inbox-delivery-line": "./inbox-delivery-line.ts",
