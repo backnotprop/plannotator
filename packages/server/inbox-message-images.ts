@@ -159,7 +159,7 @@ async function messagePictureFromContent(inboxDirPath: string, message: InboxMes
  * `messagePictureFromContent`'s.
  */
 export async function readInboxMessagePicture(inboxDirPath: string, message: InboxMessage, root: string, src: string, uploadDirs: string | readonly string[] = inboxDirPath): Promise<InboxMessageImageResult> {
-  return (await messagePictureFromContent(inboxDirPath, message, src, uploadDirs)) ??readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
+  return (await messagePictureFromContent(inboxDirPath, message, src, uploadDirs)) ?? readInboxMessageImageAsync({ body: inboxMessagePictureBody(message), root, base: message.base_path ?? null, path: src, anywhere: message.author.kind === "agent" });
 }
 
 /** A picture the capture at send took from bytes sent with the message, read from its blob. */
