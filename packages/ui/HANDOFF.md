@@ -3389,6 +3389,17 @@ Pinned by `components/ImageLightbox.single.test.tsx`.
 
 Pinned by `reply/recipients/ReplyBoxRecipients.test.tsx` (no `rename`: the row is name, Remove, circle; with it: the ⋯, its one item, the host's field, Escape, focus back) and the Inbox's `renameInToList.test.tsx`.
 
+## Default event streams: one connection per URL across tabs (unreleased; every host on the defaults, no opt-in, no API change)
+
+Two tabs of one Plannotator review held two connections per event stream, and a browser allows six per host, so a second tab's Approve POST could wait in the browser's queue forever (#4218). The defaults now open their stream through `utils/sharedEventSource.ts` (`SharedEventSource`, a drop-in for `new EventSource(url)`): the tabs of one origin that open the same URL elect a leader with a Web Lock, the leader holds the one real stream and passes every frame on over a `BroadcastChannel`, and a tab that joins later makes the leader connect again, so it gets the stream's first frames (snapshot, `ready`).
+
+- **Which streams.** The default transport of `useExternalAnnotations` (`/api/external-annotations/stream`), `useAgentJobs` (`/api/agents/jobs/stream`, no seam) and the default `FileTreeBackend` watch of `useFileBrowser` (`/api/reference/files/stream`). Handlers see the same events as before: `onmessage`, named events, `onerror`.
+- **A host that supplies its own transport is unaffected.** With `setExternalAnnotationTransport` or `setFileTreeBackend` installed, the shared module only builds an object at import and makes no lock, channel or connection. A host that uses `useAgentJobs` on its own origin gets the sharing among its own tabs.
+- **Fallbacks: each tab opens its own stream, as before,** where Web Locks or `BroadcastChannel` is missing (an older browser, an insecure context such as plain http to a remote address), where the browser refuses the lock request (for example a site that may not store data), or where the channel cannot be made (an opaque origin).
+- **A suspended leader.** A leader tab the browser freezes keeps its lock and sends nothing. Followers ping it every 5 s over the channel; after 15 s with no answer one follower (a second lock, `ifAvailable`, never `steal`) opens its own stream and relays it until the leader is heard again, then steps down and asks for fresh first frames. A stand-in role granted after a relayer was heard is let go at once. If the stand-in is suspended too (30 s with no answer and the role refused), a tab opens its own stream and relays it to no one until a relayer is heard. Each relayed connection has an id announced before its frames, and a tab takes frames of the connection it follows only, so a woken leader's queued frames are not applied twice. A tab holds at most one connection per URL.
+
+Pinned by `utils/sharedEventSource.test.ts` and the e2e `tests/e2e/annotate-two-tabs-approve.spec.ts`.
+
 ## The comment card stays inside a host's column: `commentCard: { bounds }` (next ui release after 0.69.0; additive, opt-in, no core change)
 
 Only for a host that turned the card on (`configurePlannotatorUI({ commentCard })`). A card under or over the words was kept inside the window less 16 px and nothing else; `pane` bounds only the docked card (and a `placement: 'side'` card with `keepAbove`). In a host whose text column sits inset from the window's left edge, words at the column's left put the card at the window's edge, outside the column.
