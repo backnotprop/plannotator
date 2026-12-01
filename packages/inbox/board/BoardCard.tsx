@@ -10,7 +10,8 @@ import { OnceButton } from './OnceButton';
 import { PickMark } from '../components/PickBar';
 import { useBoardSelection } from './select/useBoardSelect';
 import { dragGhost } from './select/dragGhost';
-import { RefMark, markLabel } from './RefMark';
+import { RefMark, RefMarkIcon, markLabel } from './RefMark';
+import { cardTicket, titleWithoutNumber } from './cardTicket';
 import { cardAge, cardLabel, cardLine, cardOwnerName, boardLookOf, cardShowsUnread, sentTo, youLinkLabel, youThread, waitingLinkLabel, waitingThread } from './model';
 
 
@@ -94,10 +95,44 @@ export function BoardCard({
   // ("Sent to …"); the agent's last word is left off the lane card and stays in the opened card. Never an empty second line.
   const oneLine = !sent && !line?.you && !waiting;
   const owner = cardOwnerName(card);
-  const meta = (
-    <span className="ib-bc-meta">
-      {mark && <RefMark mark={mark} />}
-      <BoardProjectMark projectId={card.project_id} />
+  const ticket = cardTicket(card);
+  const ticketState = ticket?.ref && mark && mark.url === ticket.ref.url ? mark.state : 'unknown';
+  // The card's top row: its ticket (a link to the issue or pull request), the project's name when the Board spans projects,
+  // and at the right the marks and, in Select mode, the checkbox. The row has the same height whatever it holds.
+  // The ticket carries the link's state (the mark's own attributes) when it is the link the card's mark reads.
+  const markAttrs = ticket?.ref && mark && mark.url === ticket.ref.url ? { 'data-card-mark': mark.state, 'data-card-mark-kind': mark.kind } : {};
+  const ticketIcon = ticket ? <RefMarkIcon kind={ticket.kind} state={ticketState} size={13} /> : null;
+  const ticketNode = !ticket ? (
+    <span className="ib-bc-ticket ib-bc-ticket-none" aria-hidden="true" />
+  ) : ticket.url ? (
+    <Tip content={`Open ${ticket.label} in the browser`}>
+      <a className="ib-bc-ticket" href={ticket.url} target="_blank" rel="noopener noreferrer" data-card-ticket={ticket.label} aria-label={`Open ${ticket.label} in a new tab`} draggable={false} {...markAttrs}>
+        {ticketIcon}
+        <span>{ticket.label}</span>
+      </a>
+    </Tip>
+  ) : (
+    <span className="ib-bc-ticket" data-card-ticket={ticket.label} {...markAttrs}>
+      {ticketIcon}
+      <span>{ticket.label}</span>
+    </span>
+  );
+  const shownTitle = ticket?.stripTitle ? titleWithoutNumber(card.title) : card.title;
+  const row1 = (
+    <span className="ib-bc-row1">
+      {ticketNode}
+      {cardProject && (
+        <Tip content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
+          <bdi className="ib-bc-proj" data-card-project="">
+            {cardProject.name}
+          </bdi>
+        </Tip>
+      )}
+      <span className="ib-bc-meta">
+        {mark && !(ticket?.ref && ticket.ref.url === mark.url) && <RefMark mark={mark} />}
+        <BoardProjectMark projectId={card.project_id} />
+      </span>
+      {selecting && <PickMark on={selected} />}
     </span>
   );
   // The card's foot: who has the card (the agent's mark and name, or you) on the left, when it was last heard on the right.
@@ -152,24 +187,13 @@ export function BoardCard({
       }}
       onDragEnd={onDragEnd}
     >
-      {selecting && <PickMark on={selected} />}
-      {cardProject && (
-        <span className="ib-bc-head">
-          <Tip content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
-            <bdi className="ib-bc-proj" data-card-project="">
-              {cardProject.name}
-            </bdi>
-          </Tip>
-          {meta}
-        </span>
-      )}
+      {row1}
       <span className="ib-bc-top">
         <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-pressed={selecting ? selected : undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
-          {!cardProject && meta}
-          {/* The clamp (three lines) is on the button, not on the inline title: measure the button. */}
+          {/* The clamp (two lines) is on the button, not on the inline title: measure the button. */}
           <Tip content={card.title} when={titleCut}>
             <span className="ib-bc-t" dir="auto">
-              {card.title}
+              {shownTitle}
             </span>
           </Tip>
         </button>

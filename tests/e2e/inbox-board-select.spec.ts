@@ -80,6 +80,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await make('build', 'Build the importer', { column: 'in_progress', say: 'half way' });
   await make('build2', 'Build the exporter', { column: 'in_progress', say: 'started' });
   await make('review', 'Check the PR', { column: 'in_review', you: 'approve or comment' });
+  // Tickets and long titles: every card is still the same height.
+  await make('t73', '#73 Redesign the stop details screen: premium hierarchy and a soft fade bar once scrolled past', { column: 'todo', ref: 'https://github.com/acme/widgets/issues/73' });
+  await make('t75', '#75 Make sure existing liners will continue toward within the next release', { column: 'in_progress', ref: 'https://github.com/acme/widgets/issues/75', say: 'working' });
+  await make('t81', '#81 Staging badge', { column: 'in_review', you: 'Merge the pull request when the checks are green and the copy is final', ref: 'https://github.com/acme/widgets/issues/81' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -134,7 +138,7 @@ test('a column checkbox, Clear and a destination that holds every selected card'
   await expect(page.locator('[data-select-count]')).toHaveText('Select cards');
   const all = lane(page, 'in_progress').locator('[data-lane-select-all]');
   await all.check();
-  await expect(page.locator('[data-select-count]')).toHaveText('2 selected');
+  await expect(page.locator('[data-select-count]')).toHaveText('3 selected');
   await press(page, ids.build!);
   expect(await all.evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true);
   await page.locator('[data-select-clear]').click();
