@@ -3,16 +3,19 @@
  * scripts/site-deploy.ts, .github/workflows/deploy.yml). Fails when:
  *  - the lane can start on anything but a push to main of this repository, or
  *    gets a secret, an environment or a write permission;
- *  - a range that is not site-only takes the lane: a shared package or another
- *    input the site is built from, a site file the product fetches at runtime,
- *    code, a base it cannot read, or the switch off; or a site-only one does not;
+ *  - a range that is not site-only takes the lane: a file the site's build
+ *    reads outside its folder (a shared package or skill it imports), what
+ *    installs or publishes it, a site file the product fetches at runtime, a
+ *    base it cannot read, or the switch off; or a site-only one does not, app
+ *    code the site does not read included (Test checks that on its own run);
  *  - the lane publishes without its checks (the build, every site test,
- *    security-build.test.ts) or past a plan that would run everything;
+ *    security-build.test.ts) or past a plan that is not website-only;
  *  - the marketing site is published by more than one job, outside the one
  *    concurrency group, with other permissions, or without the guard first;
  *  - the guard lets an older commit, the live one again, or one with no site
  *    change publish, or publishes on a record or an answer it cannot read;
- *  - the site imports a file outside apps/marketing that SITE_INPUTS misses;
+ *  - the site imports a file outside apps/marketing that siteReads or
+ *    SITE_INPUTS misses;
  *  - a publish cut short after its sync lets an older tree publish next, or a
  *    moved site file reads as no site change;
  *  - the lane's command line fails (or says publish) on an error instead of
@@ -21,10 +24,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
-import { PASSED_MAIN_RUNS, buildGraph, plan, repoRoot, testFiles, type Change, type Plan, type RepoApi } from './ci-affected';
+import { dirname, join } from 'node:path';
+import { CORE_GUARDS, PASSED_MAIN_RUNS, buildGraph, plan, repoRoot, testFiles, type Change, type Plan, type RepoApi } from './ci-affected';
 import { LIVE_FILE, LIVE_PREFIX, SITE_INPUTS, guard, isManual, liveCommits, runGuard, siteChangedSince, siteInput, staleKeys } from './site-deploy';
-import { ciTests, cli, decideRange, laneRange, laneTests, offLane } from './site-lane';
+import { ciTests, cli, decideRange, lanePart, laneRange, laneTests, offLane, siteReads } from './site-lane';
 
 type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, string> };
 type Job = {
@@ -41,6 +44,8 @@ let realGraph: ReturnType<typeof buildGraph> | undefined;
 /** The graph of this checkout (needs `bun install` and vendor.sh, as the unit lanes have), built once. */
 const graph = () => (realGraph ??= buildGraph());
 const ch = (path: string, status = 'M', added: string[] = [], removed: string[] = []): Change => ({ status, path, added, removed });
+/** What the site's build reads outside its folder, as siteReads would say for these tests. */
+const READS: ReadonlySet<string> = new Set(['packages/ui/shortcuts.ts', 'packages/ui/shortcuts/index.ts', 'apps/skills/core/plannotator/SKILL.md']);
 
 describe('the lane starts only on a push to main of this repository', () => {
   test('deploy.yml has no PR trigger, and its push is main only, for site paths', () => {
@@ -68,16 +73,22 @@ describe('the lane starts only on a push to main of this repository', () => {
 
 describe('what the lane takes', () => {
   test('(a) a stylesheet-only range, alone or with docs the site is not built from', () => {
-    expect(laneRange([ch('apps/marketing/src/styles/spaces/page.css')])).toEqual({ eligible: true });
-    expect(laneRange([ch('apps/marketing/src/pages/index.astro'), ch('docs/agent-guides/inbox.md'), ch('README.md')])).toEqual({ eligible: true });
+    expect(laneRange([ch('apps/marketing/src/styles/spaces/page.css')], READS)).toEqual({ eligible: true });
+    expect(laneRange([ch('apps/marketing/src/pages/index.astro'), ch('docs/agent-guides/inbox.md'), ch('README.md')], READS)).toEqual({ eligible: true });
   });
 
-  test('(b) a shared package, a skill the site imports, the lockfile, a manifest or patches: deploy after Test', () => {
-    for (const p of ['packages/ui/shortcuts.ts', 'packages/server/inbox.ts', 'apps/skills/core/plannotator/SKILL.md', 'bun.lock', 'package.json', 'bunfig.toml', 'patches/x.patch', '.github/workflows/deploy.yml']) {
-      const r = laneRange([ch('apps/marketing/src/styles/spaces/page.css'), ch(p)]);
+  test('(b) a shared package or skill the site reads, the lockfile, a manifest, patches or the publish itself: deploy after Test', () => {
+    for (const p of ['packages/ui/shortcuts.ts', 'apps/skills/core/plannotator/SKILL.md', 'bun.lock', 'package.json', 'packages/server/package.json', 'bunfig.toml', 'patches/x.patch', '.github/workflows/deploy.yml', 'scripts/site-deploy.ts']) {
+      const r = laneRange([ch('apps/marketing/src/styles/spaces/page.css'), ch(p)], READS);
       expect(r.eligible, p).toBe(false);
       expect(!r.eligible && r.why, p).toContain(p);
     }
+  });
+
+  test("(e) app code the site does not read is Test's to check: the site does not wait for it, and the lane does not plan it", () => {
+    const app = ['packages/server/inbox.ts', 'packages/inbox/components/Settings.tsx', 'apps/hook/server/index.ts', 'scripts/site-lane.ts', '.github/workflows/test.yml', 'tests/dom-test-list.txt'];
+    for (const p of app) expect(laneRange([ch('apps/marketing/src/styles/spaces/page.css'), ch(p)], READS), p).toEqual({ eligible: true });
+    expect(lanePart([ch('apps/marketing/src/x.css'), ch('docs/a.md'), ...app.map((p) => ch(p))]).map((c) => c.path)).toEqual(['apps/marketing/src/x.css', 'docs/a.md']);
   });
 
   test('(c) a site file the product fetches at runtime waits for Test', () => {
@@ -85,49 +96,43 @@ describe('what the lane takes', () => {
       'apps/marketing/public/assets/icon-sets/v1/index.json', 'apps/marketing/public/assets/decisions/v1/banner-dark.png',
       'apps/marketing/public/assets/inbox-film-poster.jpg', 'apps/marketing/src/lib/inbox-cloud-agent.md', 'apps/marketing/src/pages/[inbox]/muse.md.ts',
     ]) {
-      const r = laneRange([ch(p)]);
+      const r = laneRange([ch(p)], READS);
       expect(!r.eligible && r.why, p).toContain('PUSH_RUNTIME_SITE');
     }
   });
 
-  test('code, the CI itself, docs alone or nothing are not the lane', () => {
-    for (const p of ['apps/hook/server/index.ts', 'scripts/site-lane.ts', '.github/workflows/test.yml', 'apps/portal/index.html']) expect(laneRange([ch('apps/marketing/x.css'), ch(p)]).eligible, p).toBe(false);
-    expect(laneRange([ch('docs/agent-guides/inbox.md')])).toEqual({ eligible: false, why: 'no site file changed' });
-    expect(laneRange([]).eligible).toBe(false);
+  test('docs alone, app code alone or nothing are not the lane', () => {
+    expect(laneRange([ch('docs/agent-guides/inbox.md')], READS)).toEqual({ eligible: false, why: 'no site file changed' });
+    expect(laneRange([ch('packages/server/inbox.ts')], READS)).toEqual({ eligible: false, why: 'no site file changed' });
+    expect(laneRange([], READS).eligible).toBe(false);
   });
 
   test('a file the site is built from stays off the lane even if PUSH_LIGHT is widened to it', () => {
     const everything = () => true;
-    for (const p of ['apps/skills/core/plannotator/SKILL.md', 'packages/ui/shortcuts/index.ts', 'bun.lock']) expect(offLane(p, everything), p).toContain('SITE_INPUTS');
-    expect(offLane('apps/marketing/src/x.css', () => false)).toBe('a site file that is not light');
-    expect(offLane('apps/marketing/src/lib/inbox-muse.md', everything)).toContain('PUSH_RUNTIME_SITE');
+    for (const p of ['apps/skills/core/plannotator/SKILL.md', 'packages/ui/shortcuts/index.ts']) expect(offLane(p, READS, everything), p).toContain('siteReads');
+    expect(offLane('bun.lock', READS, everything)).toContain('installs or publishes');
+    expect(offLane('apps/marketing/src/x.css', READS, () => false)).toBe('a site file that is not light');
+    expect(offLane('apps/marketing/src/lib/inbox-muse.md', READS, everything)).toContain('PUSH_RUNTIME_SITE');
   });
 
   test('a path the lane takes outside apps/marketing is never one the site is built from', () => {
     for (const p of ['docs/a.md', 'adr/0001.md', 'README.md', 'AGENTS.md', 'LICENSE-MIT', '.github/assets/x.png']) {
-      expect(offLane(p), p).toBeNull();
+      expect(offLane(p, READS), p).toBeNull();
       expect(siteInput(p), p).toBe(false);
     }
   });
 
-  test("every file outside apps/marketing the site's sources import, and what those import, is an input the lane refuses", () => {
-    const g = graph();
-    const tracked = g.files;
-    const sources = tracked.filter((f) => f.startsWith('apps/marketing/') && /\.(astro|ts|tsx|mjs|js|css)$/.test(f) && !/\.test\.|\/test\//.test(f));
-    const outside = new Set<string>();
-    for (const f of sources) {
-      const src = readFileSync(join(repoRoot, f), 'utf8');
-      for (const m of src.matchAll(/(?:from\s+|import\s*\(?\s*|@import\s+|src=)(['"])(\.\.?\/[^'"]+)\1/g)) {
-        const base = relative(repoRoot, resolve(repoRoot, dirname(f), m[2]!.replace(/\?.*$/, '')));
-        const hit = ['', '.ts', '.tsx', '.js', '/index.ts', '/index.tsx'].map((e) => base + e).find((c) => tracked.includes(c));
-        if (hit && !hit.startsWith('apps/marketing/')) outside.add(hit);
-      }
-    }
-    expect([...outside]).toEqual(expect.arrayContaining(['packages/ui/shortcuts/index.ts', 'packages/ui/theme.css', 'apps/skills/core/plannotator/SKILL.md', 'packages/core/question-block.ts']));
-    const seen = new Set(outside);
-    const stack = [...outside];
-    while (stack.length) for (const d of g.graph[stack.pop()!]?.imports ?? []) if (!seen.has(d)) { seen.add(d); stack.push(d); }
-    expect([...seen].filter((f) => !siteInput(f) || offLane(f) === null)).toEqual([]);
+  test("siteReads: every file outside apps/marketing the site's sources import, and what those import (CSS @import included), is one the lane refuses", () => {
+    const reads = siteReads(graph());
+    expect([...reads]).toEqual(expect.arrayContaining([
+      'packages/ui/shortcuts/index.ts', 'packages/ui/theme.css', 'packages/ui/themes/plannotator.css', 'apps/skills/core/plannotator/SKILL.md',
+      'packages/core/question-block.ts', 'packages/shared/inbox/connection.ts', 'packages/ui/components/icons/AgentIcons.tsx',
+    ]));
+    // Every one is a SITE_INPUTS path (so detect-changes deploys after Test for it) and keeps a range off the lane.
+    expect([...reads].filter((f) => !siteInput(f) || offLane(f, reads) === null)).toEqual([]);
+    // The app code it does not read is most of packages/: the Inbox's server, for one.
+    expect(reads.has('packages/server/inbox.ts')).toBe(false);
+    expect(reads.size).toBeLessThan(graph().files.filter((f) => f.startsWith('packages/')).length / 5);
   }, 60_000);
 });
 
@@ -154,6 +159,8 @@ describe("the push's range is every commit since the last passed Test run", () =
   const code = commit('packages/ui/shortcuts.ts');
   const site2 = commit('apps/marketing/src/styles/spaces/page.css', 'docs/a.md');
   const icons = commit('apps/marketing/public/assets/icon-sets/v1/index.json');
+  commit('packages/server/inbox.ts');
+  const site3 = commit('apps/marketing/src/styles/spaces/page.css');
   const RUN = 900;
 
   const decide = (head: string, passed: string | null, opts: { env?: Record<string, string>; fails?: boolean } = {}) => {
@@ -164,7 +171,7 @@ describe("the push's range is every commit since the last passed Test run", () =
       const [from, to] = p.replace(/^compare\//, '').split('...');
       return { status: from === to ? 'identical' : Bun.spawnSync(['git', 'merge-base', '--is-ancestor', from!, to!], { cwd: dir }).exitCode === 0 ? 'ahead' : 'behind' };
     };
-    return decideRange({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ID: String(RUN), ...opts.env } as NodeJS.ProcessEnv, api, dir);
+    return decideRange({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ID: String(RUN), ...opts.env } as NodeJS.ProcessEnv, api, dir, READS);
   };
   const why = async (...a: Parameters<typeof decide>) => { const r = await decide(...a); return r.eligible ? 'eligible' : r.why; };
 
@@ -173,9 +180,14 @@ describe("the push's range is every commit since the last passed Test run", () =
     expect(await decide(site2, code)).toMatchObject({ eligible: true, base: code, head: site2 });
   });
 
-  test('a code commit Test has not passed yet keeps a later site-only push off the lane', async () => {
+  test('a commit Test has not passed yet to a file the site reads keeps a later site-only push off the lane', async () => {
     expect(await why(site2, site)).toContain('packages/ui/shortcuts.ts');
     expect(await why(site2, base)).toContain('packages/ui/shortcuts.ts');
+  });
+
+  test('a commit Test has not passed yet to app code the site does not read does not hold the site', async () => {
+    expect(await decide(site3, icons)).toMatchObject({ eligible: true, base: icons, head: site3 });
+    expect((await decide(site3, icons)).changes?.map((c) => c.path).sort()).toEqual(['apps/marketing/src/styles/spaces/page.css', 'packages/server/inbox.ts']);
   });
 
   test('(c) a runtime site file in the range waits for Test', async () => {
@@ -202,54 +214,57 @@ describe("the lane's checks", () => {
   const SITE_TESTS = ['apps/marketing/llms.test.ts', 'apps/marketing/security-build.test.ts'];
   const fake = (over: Partial<Plan>): Plan => ({
     mode: 'subset', reasons: [], changed: [], tests: [], total: 100, notes: [],
-    unit: { lanes: ['unit-1'], files: [], shards: 1 }, dom: { lanes: [], files: [], shards: 0 }, gates: [], semgrep: { mode: 'skip', files: [] } as unknown as Plan['semgrep'],
+    unit: { lanes: ['unit-1'], files: [], shards: 1 }, dom: { lanes: [], files: [], shards: 0 }, site: { unit: [], dom: [] },
+    gates: [], semgrep: { mode: 'skip', files: [] } as unknown as Plan['semgrep'],
     ...over,
   });
 
-  test('every site test, and the tests the change reaches; the tree-scanning ones are left to Test', () => {
+  test("the website plan's tests (every site test, and the tests the change reaches); the core guards are left to Test", () => {
     const p = fake({
-      tests: [{ path: 'packages/shared/html-assets.test.ts', why: 'reached' }, { path: 'scripts/x.test.ts', why: 'scanner' }, { path: 'packages/ui/A.test.tsx', why: 'reached' }],
-      unit: { lanes: ['unit-1'], files: ['packages/shared/html-assets.test.ts', 'scripts/x.test.ts', 'packages/ui/A.test.tsx'], shards: 1 },
-      dom: { lanes: ['dom-1'], files: ['packages/ui/A.test.tsx'], shards: 1 },
+      mode: 'site', unit: { lanes: [], files: [], shards: 0 },
+      site: { unit: [...SITE_TESTS, 'packages/shared/html-assets.test.ts', 'packages/ui/A.test.tsx', ...CORE_GUARDS], dom: ['packages/ui/A.test.tsx'] },
     });
-    expect(laneTests(p, SITE_TESTS, new Set(['packages/ui/A.test.tsx']))).toEqual({
+    expect(laneTests(p)).toEqual({
       eligible: true,
       unit: ['apps/marketing/llms.test.ts', 'apps/marketing/security-build.test.ts', 'packages/shared/html-assets.test.ts', 'packages/ui/A.test.tsx'],
       dom: ['packages/ui/A.test.tsx'],
     });
   });
 
-  test('a change a PR would test in full, or one reaching a heavy lane, is not the lane', () => {
+  test('a change a PR would test in full, or would not plan as website-only (a heavy lane, a gated job), is not the lane', () => {
     for (const p of ['apps/marketing/package.json', 'apps/marketing/tsconfig.json', 'apps/marketing/bunfig.toml']) {
-      const r = laneTests(plan({ files: [], graph: {} }, { changes: [ch(p, 'M', ['"x": "1"'], [])], docsOnly: false }), SITE_TESTS);
+      const r = laneTests(plan({ files: [], graph: {} }, { changes: [ch(p, 'M', ['"x": "1"'], [])], docsOnly: false }));
       expect(!r.eligible && r.why, p).toContain('would run everything');
     }
-    expect(laneTests(plan({ files: [], graph: {} }, { changes: [ch('apps/marketing/src/lib/x.ts', 'D')], docsOnly: false }), SITE_TESTS).eligible).toBe(false);
-    expect(laneTests(fake({ unit: { lanes: ['heavy-mod', 'unit-1'], files: [], shards: 1 } }), SITE_TESTS)).toMatchObject({ eligible: false });
+    expect(laneTests(plan({ files: [], graph: {} }, { changes: [ch('apps/marketing/src/lib/x.ts', 'D')], docsOnly: false })).eligible).toBe(false);
+    const heavy = laneTests(fake({ unit: { lanes: ['heavy-mod', 'unit-1'], files: [], shards: 1 }, notes: ['a website-only change, but it reaches x.test.ts: the ordinary plan runs'] }));
+    expect(!heavy.eligible && heavy.why).toContain('would not plan it as website-only (a website-only change, but it reaches x.test.ts');
   });
 
-  test('the real stylesheet change runs security-build.test.ts and every other site test', () => {
+  test('the real stylesheet change, beside app code the site does not read, runs security-build.test.ts and every other site test', () => {
     const g = graph();
     const site = testFiles(g).filter((f) => f.startsWith('apps/marketing/'));
     expect(site).toContain('apps/marketing/security-build.test.ts');
-    const r = laneTests(plan(g, { changes: [ch('apps/marketing/src/styles/spaces/page.css')], docsOnly: false }), site);
+    const r = laneTests(plan(g, { changes: lanePart([ch('apps/marketing/src/styles/spaces/page.css'), ch('packages/server/inbox.ts')]), docsOnly: false }));
     expect(r.eligible).toBe(true);
     if (r.eligible) {
       expect(r.unit).toEqual(expect.arrayContaining(site));
       expect(r.unit.length).toBeLessThan(40);
+      expect(r.unit.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
     }
   }, 60_000);
 
-  test('the job decides before it installs, then picks, builds and tests before it says publish', () => {
+  test('the job installs, decides (it reads the import graph), then picks, builds and tests before it says publish', () => {
     const at = (pred: (s: Step) => boolean) => stepIndex(lane, pred);
-    const range = at((s) => s.run === 'bun run scripts/site-lane.ts range');
     const install = at((s) => s.run === 'bun install --frozen-lockfile');
+    const vendor = at((s) => s.run === 'bash apps/pi-extension/vendor.sh');
+    const range = at((s) => s.run === 'bun run scripts/site-lane.ts range');
     const pick = at((s) => s.run === 'bun run scripts/site-lane.ts tests');
     const build = at((s) => s.run === 'bun run build:marketing');
     const tests = at((s) => s.run === 'bun run scripts/ci-test-lane.ts unit-1');
     const ready = at((s) => s.id === 'ready');
-    expect([range, install, pick, build, tests, ready].every((i) => i >= 0)).toBe(true);
-    expect(range < install && install < pick && pick < build && build < tests && tests < ready).toBe(true);
+    expect([install, vendor, range, pick, build, tests, ready].every((i) => i >= 0)).toBe(true);
+    expect(install < vendor && vendor < range && range < pick && pick < build && build < tests && tests < ready).toBe(true);
     expect(ready).toBe(lane.steps!.length - 1);
     expect(lane.steps![tests]!.env).toEqual({ CI_AFFECTED_TESTS: '${{ steps.tests.outputs.unit_tests }}', CI_AFFECTED_SHARDS: '1' });
     for (const s of lane.steps!.slice(pick + 1)) expect(s.if, s.name).toStartWith("steps.tests.outputs.eligible == 'true'");
