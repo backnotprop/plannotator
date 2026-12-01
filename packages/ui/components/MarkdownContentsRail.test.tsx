@@ -19,6 +19,7 @@
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusNotOn, expectFocusOn } from '../../../tests/helpers/focus';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 
 const hasDom = typeof document !== 'undefined';
@@ -433,7 +434,7 @@ describe.if(hasDom)('Markdown Contents rail', () => {
 
     act(() => markers[0].focus());
     key(markers[0], { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(markers[1]);
+    expectFocusOn(markers[1], 'the second marker');
 
     key(markers[1], { key: 'Enter' });
     expect(nav?.dataset.revealed).toBe('');
@@ -507,7 +508,7 @@ describe.if(hasDom)('Markdown Contents rail', () => {
     act(() => markers[1].focus());
     key(markers[1], { key: 'Escape' });
     expect(nav?.dataset.revealed).toBeUndefined();
-    expect(document.activeElement).not.toBe(markers[1]);
+    expectFocusNotOn(markers[1], 'the marker Escape was pressed on');
     act(() => fixture.root.unmount());
   });
 

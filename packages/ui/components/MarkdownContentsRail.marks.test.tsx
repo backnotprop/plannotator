@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { AnnotationType, type Annotation } from '../types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { MarkdownContentsRail, buildMarkdownContentsModel } = (hasDom
@@ -307,13 +308,13 @@ describe.if(hasDom)('contents rail annotation marks', () => {
       'Comment, "risk four": Fourth risk.',
     ]);
     key(document.activeElement!, { key: 'Home' });
-    expect(document.activeElement).toBe(ticks()[0]!);
+    expectFocusOn(ticks()[0], 'the first tick');
     key(document.activeElement!, { key: 'End' });
-    expect(document.activeElement).toBe(ticks()[4]!);
+    expectFocusOn(ticks()[4], 'the last tick');
     key(document.activeElement!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(ticks()[3]!);
+    expectFocusOn(ticks()[3], 'the Review tick');
     key(document.activeElement!, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(marks(2)[3]!);
+    expectFocusOn(marks(2)[3], "the Risks row's fourth mark");
     act(() => fixture.root.unmount());
   });
 

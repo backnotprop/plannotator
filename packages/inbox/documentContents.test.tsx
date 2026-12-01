@@ -18,6 +18,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { CONTENTS_COOKIE } from './contents';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // The pane pulls in the Viewer, which reads `window` at module-eval time.
@@ -418,20 +419,20 @@ test.skipIf(!hasDom)('the sheet holds focus: Tab wraps inside it, Escape closes 
   expect(sheet.getAttribute('aria-modal')).toBe('true');
   const close = sheet.querySelector<HTMLElement>('[aria-label="Close contents"]')!;
   const last = [...sheet.querySelectorAll<HTMLElement>('nav button')].at(-1)!;
-  expect(document.activeElement).toBe(close);
+  expectFocusOn(close);
 
   // Tab past the last entry comes back to Close; Shift+Tab from Close goes to the last entry.
   act(() => last.focus());
   key(last, { key: 'Tab' });
-  expect(document.activeElement).toBe(close);
+  expectFocusOn(close);
   key(close, { key: 'Tab', shiftKey: true });
-  expect(document.activeElement).toBe(last);
+  expectFocusOn(last, 'the last contents entry');
 
   // Focus off the sheet (a click on the page's chrome behind it): Escape still closes the sheet, not full screen.
   act(() => last.blur());
   key(document.body, { key: 'Escape' });
   expect(document.querySelector('[data-contents="sheet"]')).toBeNull();
-  expect(document.activeElement).toBe(opener);
+  expectFocusOn(opener, 'the contents button');
   expect(left).toBe(0);
   // The next Escape is full screen's again (its ladder's last rung leaves it).
   key(document.body, { key: 'Escape' });
@@ -507,9 +508,9 @@ test.skipIf(!hasDom)('Hide and Show move focus to the control that takes their p
   act(() => hide.focus());
   click(hide);
   expect(railOf()).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('[data-contents-show]'));
+  expectFocusOn(host!.querySelector('[data-contents-show]'), 'Show contents');
   click(host!.querySelector('[data-contents-show]'));
   // The rail's current tick (its one tab stop).
-  expect(document.activeElement).toBe(ticks()[0]!);
+  expectFocusOn(ticks()[0], 'the current tick');
   expect(ticks()[0]!.getAttribute('aria-current')).toBe('location');
 });

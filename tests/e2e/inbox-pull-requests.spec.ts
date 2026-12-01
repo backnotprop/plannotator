@@ -3573,7 +3573,9 @@ test('New review, local changes: the + opens the box, the summary follows the ch
     const box = page.locator('[data-review-box]');
     await expect(box.locator('[data-review-choice="local"]')).toBeChecked();
     await expect(box.locator('[data-review-choice="uncommitted"]')).toBeChecked();
-    // To is filled in, and the summary is that project's.
+    // Local asks first (Folder, Changes, Open the diff or Review with an agent); then To, and the summary is its project's.
+    await expect(box.locator('[data-review-open-diff]')).toBeVisible();
+    await box.locator('[data-review-with-agent]').click();
     await box.locator('[data-compose-to]').click();
     await box.locator('[data-compose-session="ses-web-claude"]').click();
     await expect(box.locator('[data-review-size]')).toContainText('1 file');
@@ -3603,6 +3605,8 @@ test('New review, local changes: the + opens the box, the summary follows the ch
     await page.keyboard.press('Escape');
     await expect(box).toBeVisible();
     await box.locator('[data-review-choice="local"]').check({ force: true });
+    // Back on Local it asks first again.
+    await box.locator('[data-review-with-agent]').click();
     await box.locator('[data-compose-to]').click();
     await box.locator('[data-compose-session="ses-web-claude"]').click();
     await expect(box.locator('[data-review-size]')).toContainText('+2');
@@ -3667,6 +3671,7 @@ test('New review: Code review turned off with the box open: it closes and says s
   await page.locator('[data-reviews-new]').first().click();
   const box = page.locator('[data-review-box]');
   await expect(box).toBeVisible();
+  await box.locator('[data-review-with-agent]').click();
   await box.locator('[data-compose-text] textarea').fill('Words for later.');
   const sends: string[] = [];
   page.on('request', (request) => {

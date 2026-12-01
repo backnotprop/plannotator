@@ -27,6 +27,7 @@ import { drawnMessages } from '../thread/drawnMessages';
 import { TICK_BAND, TICK_REST, TICK_TEXT_GAP, tickEndIn } from '../thread/tickBand';
 import { carriedWords, mergeTicks, mergedWords, railLayout, threadTickEntries, tickLength, type Tick } from '../thread/tickEntries';
 import { CarriedLine, MarkIcon } from './TickCardMarks';
+import { useTickRailLayer } from './TickRailLayer';
 
 /** The reading line, under the thread's top: an entry whose top passed it is where the person is. */
 const READ_LINE = 80;
@@ -51,7 +52,9 @@ function measure(body: HTMLElement): Box | null {
   return { height: body.clientHeight, padTop: parseFloat(style.paddingTop) || 0, strip, shift: band - strip };
 }
 
-export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hidden }: {
+export function ThreadTickRail({ threadId, messages, bodyRef, onJump, launchOn = false, hidden }: {
+  /** The thread's ⋯ menu offers Hide or Show while its rail has ticks to show (TickRailMenu.tsx). */
+  threadId?: string;
   messages: readonly InboxMessageWire[];
   bodyRef: RefObject<HTMLDivElement | null>;
   onJump: (target: JumpTarget) => void;
@@ -73,6 +76,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
   const navRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const uid = useId();
+  const extras = useTickRailLayer(threadId, !!box && ticks.length >= 2, navRef);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -183,7 +187,8 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
     if (button && button !== active) button.focus({ preventScroll: true });
   }, [ticks, tickOf, entries.length]);
 
-  if (!box || ticks.length < 2) return null;
+  // Hidden by the person (thread/tickRailPref.ts): nothing drawn, in every thread.
+  if (!box || ticks.length < 2 || !extras.shown) return null;
   const describe = (tick: Tick) => {
     const first = tick.entries[0]!;
     // In full words: the mark's state, the muted words, what the message carried, how many more the tick stands for.
@@ -254,6 +259,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
         style={{ top: box.height / 2, left: `calc(100% + ${box.shift + TICK_TEXT_GAP}px)`, width: tickEnd + HIT_PAST - TICK_TEXT_GAP }}
         onPointerLeave={() => setPointer(null)}
         onKeyDown={onKeyDown}
+        {...extras.trigger}
       >
         {ticks.map((tick, index) => (
           <button
@@ -287,6 +293,7 @@ export function ThreadTickRail({ messages, bodyRef, onJump, launchOn = false, hi
           {(first.carried || shownTick.entries.length > 1) && <CarriedLine carried={first.carried} merged={shownTick.entries.length} />}
         </div>
       )}
+      {extras.layer(box)}
     </div>
   );
 }

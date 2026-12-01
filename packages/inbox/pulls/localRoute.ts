@@ -12,6 +12,8 @@ export interface LocalOpen {
   branch: string | null;
   /** A worktree folder, or a folder picked through "Another folder…" (`~/…`). */
   folder?: string | null;
+  /** `last`: the checked-out commit's own diff (`&changes=last`, no branch): the review page's Last commit. */
+  changes?: 'last' | null;
 }
 
 export interface LocalRoutePart {
@@ -22,17 +24,22 @@ export function localRouteOf(params: URLSearchParams): Required<LocalRoutePart> 
   const project = params.get('local') || null;
   const folder = params.has('local') ? params.get('folder') || null : null;
   if (folder) return { local: { project: project ?? '', branch: null, folder } };
-  return { local: project ? { project, branch: params.get('branch') || null } : null };
+  const branch = params.get('branch') || null;
+  return { local: project ? { project, branch, ...(!branch && params.get('changes') === 'last' ? { changes: 'last' as const } : {}) } : null };
 }
 
+/**
+ * The address of a piece of local work: `#reviews` + this. Stage 2's New review > Local > Open the diff writes it for
+ * the work picked (uncommitted: no `branch`; whole branch: `branch`; last commit: `changes: 'last'`).
+ */
 export function localHashOf(route: LocalRoutePart): string {
   if (!route.local) return '';
   if (route.local.folder) return `&local=${encodeURIComponent(route.local.project)}&folder=${encodeURIComponent(route.local.folder)}`;
-  return `&local=${encodeURIComponent(route.local.project)}` + (route.local.branch ? `&branch=${encodeURIComponent(route.local.branch)}` : '');
+  return `&local=${encodeURIComponent(route.local.project)}` + (route.local.branch ? `&branch=${encodeURIComponent(route.local.branch)}` : route.local.changes === 'last' ? '&changes=last' : '');
 }
 
-/** The open row's key, as the list keys its rows (`inboxLocalWorkKey`). */
-export const localOpenKey = (open: LocalOpen | null | undefined): string | null => (open ? (open.folder ? `${open.project}::${open.folder}` : `${open.project}:${open.branch ?? ''}`) : null);
+/** The open row's key, as the list keys its rows (`inboxLocalWorkKey`); the last commit is no row of its own. */
+export const localOpenKey = (open: LocalOpen | null | undefined): string | null => (open ? (open.folder ? `${open.project}::${open.folder}` : `${open.project}:${open.branch ?? ''}${open.changes === 'last' ? '#last' : ''}`) : null);
 
 /**
  * What PullsPage takes from the address (App's Reviews list): the open stack, the layer its row shows selected (the open

@@ -1000,9 +1000,11 @@ export interface InboxMessage {
    * it in compose; otherwise the first reply from a session that may name it
    * (`InboxStore.canNameThread`) carrying a valid `thread` names it, once, and
    * the root is written again with the name and this field. Absent while the
-   * thread has no name, and on every other message. A name set here is never
-   * replaced, except compose's suggestion (`kind: "auto"`), which the first
-   * agent that may name the thread replaces.
+   * thread has no name, and on every other message. An agent never replaces a
+   * name set here, except compose's suggestion (`kind: "auto"`), which the first
+   * agent that may name the thread replaces. The person's "Rename thread…" writes the
+   * root again with their name and `kind: "person"`, on any thread, an
+   * agent's own too (`InboxStore.renameThread`).
    */
   named_by?: InboxThreadNamedBy;
   /**
@@ -3292,7 +3294,9 @@ export interface InboxAgentRow {
   /**
    * Claude Code, Pi and OpenCode only: their `plannotator_inbox` tool switch (`inboxTool`), shown whether or not the agent was found.
    * `chosen_off`: config.json turns it off by name (not the host's default), so the first-run screen never offers turning it on.
-   * `mod_off` (Claude Code): Plannotator's Claude Code mod is off (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod), so there is no tool whatever inboxTool says.
+   * `mod_off` (Claude Code): Plannotator's Claude Code mod does not run, so there is no tool whatever inboxTool says: turned off
+   * (PLANNOTATOR_CLAUDE_MOD / claudeCodeMod; `reach.state` "off"), or the `claude` on PATH is older than CLAUDE_CODE_MOD_MIN_VERSION,
+   * which has no hooks modules (`reach.state` "not_connected", `reach.reason` says so). Absent from an older Inbox for the second.
    */
   tool?: { on: boolean; locked: boolean; chosen_off?: boolean; mod_off?: boolean } | null;
   /** Claude Code, Pi and OpenCode only. `needs_tool`: the tool is off, so there is no reminder. */
@@ -3439,6 +3443,15 @@ export interface InboxAgentsModel {
   sessions?: Partial<Record<InboxToolHostId, InboxHostSessions>>;
   /** T3 Code when it is on this computer, else null. Absent from an Inbox older than the field: no T3 Code group. */
   t3?: InboxT3Status | null;
+  /**
+   * The one-time "Update Claude Code to use the Inbox" dialog (packages/shared/inbox/old-claude-code.ts): the version
+   * of the `claude` this read found too old for Plannotator's mod (Claude Code's `reach.state` "not_connected"), while
+   * the dialog was never shown on this computer and the Inbox has run its start grace (OLD_CLAUDE_CODE_GRACE_MS); else
+   * null, and always null for a window on another device. Absent from an older Inbox.
+   */
+  old_claude_code?: { version: string } | null;
+  /** While only the start grace keeps `old_claude_code` null: the ms until it ends (the page reads the agents again then); else null. */
+  old_claude_code_in_ms?: number | null;
 }
 
 /** The hosts that connect through Plannotator's own plugin or extension. */
@@ -4006,8 +4019,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * Inbox's comment draft, named by that machine (no door route). A machine without it is never asked: its threads offer no "Decide these N".
  * `canvas`: its door answers a linked machine's reads of its threads' canvases (`threads/:id/canvas`, its files,
  * `canvases`; inbox-canvas.ts in the server). Not yet its writes: a window offers no pen on its threads until then.
+ * `thread-name`: its threads are renamed from a linked machine's window (`threads/:id/name`), so that window offers
+ * Rename… on them.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4351,6 +4366,19 @@ export interface InboxLaunchUntrusted {
 export type InboxLaunchNotReady = "missing" | "too_old" | "plugin_off" | "tool_off" | "signed_out" | "unknown";
 
 /**
+ * Additive, on a `too_old` entry of `not_ready` (approval "new-message-holds-old-claude-code", 2026-11-30): the agent's
+ * CLI is too old for the plugin that carries its messages, so a session started now would never answer. New message
+ * still offers it in To, and holds Start with these facts: `version`, what its `--version` said; `needs`, the version
+ * that makes Start work (the higher of CLAUDE_CODE_MOD_MIN_VERSION and launch's own floor); `plannotator`, the release this Inbox runs. Only Claude Code, with
+ * Plannotator's plugin, its mod and its Inbox tool on; an older window says the entry's `too_old` words.
+ */
+export interface InboxLaunchHeld {
+  version: string;
+  needs: string;
+  plannotator: string;
+}
+
+/**
  * Compose's launch block (`GET /api/inbox/sessions` `launch`, only while
  * `inboxLaunch.enabled`, on unless false): the agents To offers to start (only those
  * available: no grey rows), and the projects the folder menu lists, the most
@@ -4371,7 +4399,7 @@ export interface InboxComposeLaunch {
    * machine's window can say so with this machine's name (`inboxLaunchNotReadyWords`). `over_ssh`: this Inbox was
    * started over SSH, which is why Claude Code reads as signed out (macOS keeps its login locked for SSH).
    */
-  not_ready?: { agent: InboxLaunchAgent; name: string; code: InboxLaunchNotReady; over_ssh?: true }[];
+  not_ready?: { agent: InboxLaunchAgent; name: string; code: InboxLaunchNotReady; over_ssh?: true; held?: InboxLaunchHeld }[];
   /** The folder menu's "New scratch folder": the root new scratch folders go in (Settings → Agents). Absent from an older Inbox. */
   scratch?: { root: string };
   /**
@@ -4435,6 +4463,36 @@ export function inboxEngineTooOldForSendNow(version: string | null | undefined):
   const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(typeof version === "string" ? version.trim() : "");
   if (!parts) return false;
   const min = INBOX_SEND_NOW_MIN_ENGINE.split(".").map(Number);
+  const have = parts.slice(1, 4).map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (have[i]! !== min[i]!) return have[i]! < min[i]!;
+  }
+  return false;
+}
+
+/**
+ * The oldest Claude Code that loads Plannotator's mod, and so has the
+ * `plannotator_inbox` tool and the reply wake: the first with hooks modules
+ * (below it there are none). The mod's one `tool.run` hook, which
+ * 2.1.287-2.1.325 refuse a whole module for (#3915), lives in the companion
+ * plugin `plannotator-run`, so the main module loads from here; see "Version
+ * skew" in docs/agent-guides/claude-code-mod.md. Lower than launch's own floor
+ * (CLAUDE_LAUNCH_MIN_VERSION, 2.1.314). The one copy in code: Settings →
+ * Agents and the first-run screen read it.
+ */
+export const CLAUDE_CODE_MOD_MIN_VERSION = "2.1.287";
+
+/**
+ * Whether a Claude Code version (a `claude --version` line such as
+ * `2.1.280 (Claude Code)`) is older than CLAUDE_CODE_MOD_MIN_VERSION; false
+ * when it is unknown or unreadable, so only a version known to be too old counts.
+ * The version must be followed by ` (Claude Code)`, as every Claude Code prints it: another
+ * program named `claude` printing a bare `0.4.2` is unknown, not an old Claude Code.
+ */
+export function claudeCodeTooOldForMod(version: string | null | undefined): boolean {
+  const parts = /^(\d+)\.(\d+)\.(\d+)\S*\s+\(Claude Code\)/.exec(typeof version === "string" ? version.trim() : "");
+  if (!parts) return false;
+  const min = CLAUDE_CODE_MOD_MIN_VERSION.split(".").map(Number);
   const have = parts.slice(1, 4).map(Number);
   for (let i = 0; i < 3; i++) {
     if (have[i]! !== min[i]!) return have[i]! < min[i]!;

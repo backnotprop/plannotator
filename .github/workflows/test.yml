@@ -260,7 +260,7 @@ jobs:
           scripts/ci-affected-map.test.ts
 
   # The plain `bun test` sweep, split across jobs (scripts/ci-test-lane.ts).
-  # Each full lane takes about 10-13 min. Few lanes on purpose: every job of a
+  # Each full unit-k lane takes about 8-11 min. Few lanes on purpose: every job of a
   # run asks for a runner at once, and the account has about 40 concurrent
   # runners for every workflow and PR.
   # heavy-*: the files that drive real agent processes, one process each.
@@ -274,14 +274,14 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.unit_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
-    # A backstop, not a budget: full lanes take about 10-13 min. Some tests run on
+    # A backstop, not a budget: full lanes take about 8-11 min. Some tests run on
     # fake timers, where bun's per-test timeout cannot fire, so a stuck await
     # would otherwise idle until GitHub's 6-hour default.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5"]') }}
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -360,7 +360,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.dom_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
-    # A backstop, not a budget: full lanes take about 6-10 min. Some DOM tests run on
+    # A backstop, not a budget: full lanes take about 7-14 min. Some DOM tests run on
     # fake timers, where bun's per-test timeout cannot fire.
     timeout-minutes: 20
     strategy:
@@ -509,13 +509,17 @@ jobs:
   # they import 'claude-code/testing'. `claude plugin test` runs every hook
   # against mocks in the test file, so it needs no login, API key or model call.
   # It runs for a minute or less, so it stays on ubuntu-24.04 like guides-show.
-  # On a PR it runs when apps/hook/hooks/, apps/hook/tests/ or its script change.
-  # Four engines. The mod hooks tool.run by name, which Claude Code raises for
-  # no glob from 2.1.329 (#3915), so it needs 2.1.326 or later: 2.1.327
-  # (tool.run and the guard's early-run rule, hooks/mod/early-run.ts) and
-  # 2.1.330 run the full suite. 2.1.287 (the first with hooks modules) and
-  # 2.1.325 have no tool.run and refuse the module: there the script checks
-  # that the run fails with that refusal and no module is refused for another reason.
+  # On a PR it runs when apps/hook/hooks/, apps/hook/tests/, apps/hook-run/,
+  # the marketplace file or its script change.
+  # Two plugins: the mod (apps/hook) names no tool.run, so it loads and its
+  # suite passes on every engine here; the companion plannotator-run
+  # (apps/hook-run) hooks tool.run by name. 2.1.287 (the first with hooks
+  # modules) and 2.1.325: no tool.run, the companion refused, the mod
+  # unaffected. 2.1.326-2.1.328: the guard's early-run rule
+  # (hooks/mod/early-run.ts) and both the mod's tool.* hook and the companion
+  # hear tool.run, so a held call must open exactly once. 2.1.329 (the first
+  # whose glob no longer hears tool.run, #3915) and 2.1.330: the companion
+  # opens it, and the mod alone does not (the control).
   claude-code-mod:
     name: Claude Code mod (engine harness, ${{ matrix.claude-code }})
     needs: plan
@@ -525,7 +529,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude-code: ['2.1.287', '2.1.325', '2.1.327', '2.1.330']
+        claude-code: ['2.1.287', '2.1.325', '2.1.326', '2.1.327', '2.1.328', '2.1.329', '2.1.330']
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

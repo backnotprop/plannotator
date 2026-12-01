@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentsGroup } from './model';
 
+/** A group's key, one per group the section draws: its machine's id, else the cloud agents' or the one flat list. */
+export const agentsGroupKey = (group: AgentsGroup): string => (group.cloud ? 'cloud' : (group.machine?.id ?? 'flat'));
+
 /**
  * With "Show agent status" on, the Agents list puts waiting agents first (model.ts `sortAgentEntries`). While the
  * pointer is on the list, a row never moves: an agent that starts waiting would otherwise slide another row under a
@@ -9,9 +12,9 @@ import type { AgentsGroup } from './model';
  */
 export function holdAgentOrder(drawn: readonly AgentsGroup[] | null, next: readonly AgentsGroup[]): AgentsGroup[] {
   if (!drawn) return [...next];
-  const before = new Map(drawn.map((group) => [group.machine?.id ?? 'flat', group.agents.map((entry) => entry.agent.id)] as const));
+  const before = new Map(drawn.map((group) => [agentsGroupKey(group), group.agents.map((entry) => entry.agent.id)] as const));
   return next.map((group) => {
-    const order = before.get(group.machine?.id ?? 'flat');
+    const order = before.get(agentsGroupKey(group));
     if (!order) return group;
     const place = new Map(order.map((id, index) => [id, index] as const));
     const kept = group.agents.filter((entry) => place.has(entry.agent.id)).sort((a, b) => place.get(a.agent.id)! - place.get(b.agent.id)!);

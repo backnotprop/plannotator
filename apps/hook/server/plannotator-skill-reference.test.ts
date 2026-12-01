@@ -347,9 +347,14 @@ test("no shipped skill teaches thread steps, which are off by default", () => {
   const skills = [...new Bun.Glob("**/SKILL.md").scanSync({ cwd: root })];
   expect(skills).toContain(join("core", "plannotator", "SKILL.md"));
   const feature = /`steps`|inbox steps|thread steps|steps action|steps_off|steps field|\bsteps\s*:\s*\[/i;
+  // A diagram has a legend field named `steps` too. In the diagram skill the bare field name is that one, not this
+  // feature; every other wording still counts there.
+  const diagramSkill = join("core", "diagram", "SKILL.md");
+  const diagramFeature = /inbox steps|thread steps|steps action|steps_off|\bsteps\s*:\s*\[/i;
   for (const skill of skills) {
     const text = readFileSync(join(root, skill), "utf-8");
-    expect({ skill, mentions: text.match(feature)?.[0] ?? null }).toEqual({ skill, mentions: null });
+    const pattern = skill === diagramSkill ? diagramFeature : feature;
+    expect({ skill, mentions: text.match(pattern)?.[0] ?? null }).toEqual({ skill, mentions: null });
   }
 });
 

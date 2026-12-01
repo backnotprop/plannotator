@@ -488,7 +488,9 @@ export function gridExact(length: number): string {
 
 /** A length as a screen reader says it: the line's words with the units in full ("2 hours", "32 minutes"). */
 export function gridSpoken(length: string): string {
-  return length.replace(/(\d) h\b/g, (_, n) => `${n} ${n === "1" ? "hour" : "hours"}`).replace(/(\d) min\b/g, "$1 minutes").replace(/(\d) d\b/g, (_, n) => `${n} ${n === "1" ? "day" : "days"}`);
+  const units: Record<string, string> = { h: "hour", min: "minute", d: "day" };
+  // The whole number, so "11 h" is "11 hours"; singular only for exactly 1 ("1.5 h" is "1.5 hours").
+  return length.replace(/(\d+(?:\.\d+)?) (h|min|d)\b/g, (_, n: string, unit: string) => `${n} ${units[unit]}${n === "1" ? "" : "s"}`);
 }
 
 /** How long a line has been where it is: its word, the length, and whether that is "ago" (a landing, a drop, a plan). */

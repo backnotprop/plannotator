@@ -153,6 +153,13 @@ const unsavedOf = (threadId: string): string | null => (isRemoteThread(threadId)
 const baseKnown = new Map<string, string | null>();
 /** Per thread: the words of a Keep mine on its way: kept in the browser until a save lands (replyWordsKept.ts). */
 const keepingMine = new Map<string, string>();
+/**
+ * Per thread: the box's newest save, queued or on its way, that the Inbox has not answered yet. Its words are kept in
+ * the browser from the moment it is queued until it is answered (saved, or kept as not saved or a conflict's) or the
+ * thread is sent or discarded: a connection that hangs holds a save for up to WRITE_IDLE_MS (apiWrite.ts), and a page
+ * that goes meanwhile (Reload anyway, a tab ended) would otherwise lose them.
+ */
+const onTheirWay = new Map<string, QueuedSave>();
 /** Per thread: what this page keeps in the browser for it now (replyWordsKept.ts). */
 const keptHere = new Map<string, KeptWords>();
 /** Threads whose words an earlier page kept in the browser were looked for (once per thread, as it first opens). */
@@ -169,6 +176,9 @@ function syncKept(): void {
   // A remote thread's words are kept beside its other words (their own entry), never written over by them.
   for (const [id, words] of remoteWords) if (isRemoteThread(id)) want.set(`${id}\n`, { kind: 'remote', words, base: baseKnown.get(id) ?? null });
   for (const [id, words] of failedWords) want.set(id, { kind: 'failed', words, base: failedOver.get(id)?.base ?? null });
+  // Words on their way not answered yet are newer than any that did not land: kept as not saved, on the draft the save
+  // goes over, until the Inbox answers. A page that takes them back saves them only on that draft (else the conflict).
+  for (const [id, save] of onTheirWay) if (save.text.trim() !== '') want.set(id, { kind: 'failed', words: save.text, base: save.over ? save.over.base : (baseKnown.get(id) ?? null) });
   // The box's newer words on their way win over older ones that did not land (those come back once these end).
   for (const [id, words] of keepingMine) want.set(id, { kind: 'failed', words, base: failedOver.has(id) ? failedOver.get(id)!.base : (baseKnown.get(id) ?? null) });
   for (const [id, words] of conflictWords) want.set(id, { kind: 'conflict', words, base: baseKnown.get(id) ?? null });
@@ -237,7 +247,7 @@ function replyDraftUnsaved(): boolean {
  * on their way are left to end (their counts are theirs); this page's localStorage is the test's to keep or clear.
  */
 function resetReplyDraftPageForTests(): void {
-  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, discards, heldVoice, remoteWords, sendsOut, baseKnown, keepingMine, keptHere]) kept.clear();
+  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, discards, heldVoice, remoteWords, sendsOut, baseKnown, keepingMine, onTheirWay, keptHere]) kept.clear();
   tooLongThreads.clear();
   refusedThreads.clear();
   lookedForKept.clear();
@@ -676,10 +686,12 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
    */
   const write = useCallback((target: string, text: string, given: ReplyDraftFileOps = NO_FILE_OPS, over?: QueuedSave['over']) => {
     unsaved += 1;
-    unsavedChanged();
     const generation = generationOf(target);
     const save: QueuedSave = { text, ops: composeReplyDraftFileOps(takeCarried(target), given), generation, ...(over ? { over } : {}) };
     queuedOf(target).push(save);
+    // Kept in the browser now (`syncKept`), before any answer: a save that hangs may outlive the page.
+    onTheirWay.set(target, save);
+    unsavedChanged();
     /** No longer on its way. */
     const leave = () => {
       const list = queuedOf(target);
@@ -862,6 +874,8 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
       } finally {
         unsaved -= 1;
         lastSaveEnded = Date.now();
+        // Answered: its words are saved, or kept above as not saved or a conflict's. A newer save keeps its own.
+        if (onTheirWay.get(target) === save) onTheirWay.delete(target);
         unsavedChanged();
       }
     });
@@ -1173,6 +1187,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     dropFailed(target);
     remoteWords.delete(target);
     keepingMine.delete(target);
+    onTheirWay.delete(target);
     unsavedChanged();
     setState({ loadedFor: target, draft: null, conflict: null, tooLong: false, failed: false });
     if (!keeps(target) && !shown) return;
@@ -1243,6 +1258,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     dropFailed(target);
     remoteWords.delete(target);
     keepingMine.delete(target);
+    onTheirWay.delete(target);
     unsavedChanged();
     if (!open) {
       if (conflicts.current.has(target) || offeredSends.current.delete(target)) setConflict(target, null);

@@ -21,11 +21,14 @@ import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
+import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
 import type { MessageReactApi } from '../thread/messageReact';
 import { MenuEmojiRow, offeredCells } from '../thread/ReactStrip';
 import { useSavedReactions } from '../reactions';
+import { canRenameThread } from '../data/actions/renameThread';
+import { startThreadRename, useThreadRenameHost } from '../thread/threadRename';
 
 /**
  * Copy a message, copy a thread (design record "inbox-copy-message", option
@@ -306,7 +309,9 @@ export interface ThreadMoreLaunch {
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
  * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
- * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it.
+ * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
+ * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
+ * computer, only on a thread whose rail has ticks to show.
  */
 export function ThreadMore(
   props: CopyMenuHost & {
@@ -555,11 +560,20 @@ export function ThreadMore(
   );
   // Whether anything leads the menu (the divider before Copy thread).
   const leads = leadItems || !!pin || !!priority || tagging;
+  // Rename… (thread/ThreadNameField.tsx): the bar's title becomes a field, which takes focus as the menu closes.
+  const toField = useRef(false);
+  const rename = () => {
+    toField.current = true;
+    startThreadRename(thread.thread_id);
+  };
+  // A refused save's toast and the read after a save are this pane's, whichever menu asked (the row's too).
+  useThreadRenameHost(thread.thread_id, { onToast: props.onToast, onSaved: () => void props.onChanged?.() });
   return (
     <Menu.Root
       modal={false}
       open={open}
       onOpenChange={(next) => {
+        if (next) toField.current = false;
         setOpen(next);
         if (!next) {
           setView(null);
@@ -576,7 +590,7 @@ export function ThreadMore(
       <Menu.Portal container={portal ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
-          <Menu.Popup ref={popup} className="ib-pm" aria-label={thread.subject ?? 'Thread'} data-thread-menu="" data-thread-snooze-menu={view ? '' : undefined}>
+          <Menu.Popup ref={popup} className="ib-pm" aria-label={thread.subject ?? 'Thread'} data-thread-menu="" data-thread-snooze-menu={view ? '' : undefined} finalFocus={() => !toField.current}>
             {view && snooze ? (
               <>
                 {/* A phone's sheet keeps its title over the times (the approved phone sheet). */}
@@ -665,6 +679,12 @@ export function ThreadMore(
                 <PaneMenuItems />
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
+                {canRenameThread(thread.thread_id) && (
+                  <Menu.Item className="ib-pmi" label="Rename thread…" onClick={rename} data-thread-rename-item="">
+                    <Icon name="pen" size={15} />
+                    Rename thread…
+                  </Menu.Item>
+                )}
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
                   <Icon name="stack" size={15} />
                   Copy thread
@@ -699,6 +719,7 @@ export function ThreadMore(
                     </Menu.Item>
                   </>
                 )}
+                {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />

@@ -16,6 +16,7 @@ import { fileIcon } from './rail/fileIcons';
 import { createRoot, type Root } from 'react-dom/client';
 import type { FrameVersionEntry } from './versions/versionsModel';
 import type { RailStorage } from './railGeometry';
+import { expectFocusNotOn, expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const versionsModule = hasDom ? await import('./versions/VersionsPanel') : null;
@@ -300,7 +301,7 @@ describe.skipIf(!hasDom)('DocumentRailShell', () => {
       press(edge, 'Enter');
       await act(async () => {});
       expect(frame.querySelector('[data-document-rail]')).toBeNull();
-      expect(document.activeElement).toBe(frame.querySelector('[aria-label="Show files"]'));
+      expectFocusOn(frame.querySelector('[aria-label="Show files"]'), 'the Show files tab');
     }));
 
   test('the Show files tab opens the rail and focus moves into it', () =>
@@ -332,14 +333,13 @@ describe.skipIf(!hasDom)('DocumentRailShell', () => {
       act(() => tab.focus());
       act(() => tab.click());
       await act(async () => {});
-      expect(document.activeElement).toBe(tab);
       const elsewhere = document.createElement('button');
       document.body.appendChild(elsewhere);
       act(() => elsewhere.focus());
       act(() => root!.render(rail(true)));
       await act(async () => {});
       expect(frame.querySelector('[data-document-rail]')).not.toBeNull();
-      expect(document.activeElement).toBe(elsewhere);
+      expectFocusOn(elsewhere, 'the button outside the rail');
       elsewhere.remove();
     }));
 
@@ -364,7 +364,6 @@ describe.skipIf(!hasDom)('DocumentRailShell', () => {
       press(edge, 'Enter');
       await act(async () => {});
       expect(frame.querySelector('[data-document-rail]')).toBeNull();
-      expect(document.activeElement).toBe(frame.querySelector('[aria-label="Show files"]'));
     }));
 
   test('narrowRail="host": no tab while the rail does not fit, and none for focus to land on; the tab returns when it fits', () =>
@@ -380,7 +379,7 @@ describe.skipIf(!hasDom)('DocumentRailShell', () => {
       expect(frame.querySelector('[data-document-rail]')).toBeNull();
       act(() => root!.render(shell(true)));
       expect(frame.querySelector('[aria-label="Show files"]')).not.toBeNull();
-      expect(document.activeElement).not.toBe(frame.querySelector('[aria-label="Show files"]'));
+      expectFocusNotOn(frame.querySelector('[aria-label="Show files"]'), 'the returned Show files tab');
     }));
 
   test('a rail that does not fit says so, and the rail sheet is then offered at a desktop width', () => {

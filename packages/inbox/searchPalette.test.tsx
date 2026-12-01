@@ -40,6 +40,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxSearchAnswer, InboxSearchRow, InboxSearchThreadRow } from '@plannotator/core/inbox-search';
 import { tooltipOf } from './testing/tooltip';
 import type { SearchPaletteProps } from './search/SearchPalette';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { default: SearchPalette } = (hasDom ? await import('./search/SearchPalette') : {}) as typeof import('./search/SearchPalette');
@@ -288,7 +289,7 @@ test.skipIf(!hasDom)('focus stays in the input: a mouse press in the list takes 
     options().at(-1)!.click();
   });
   await waitFor(() => options().length === 13);
-  expect(document.activeElement).toBe(input());
+  expectFocusOn(input(), 'the search input');
   const before = input().getAttribute('aria-activedescendant');
   await key(input(), { key: 'ArrowDown' });
   expect(input().getAttribute('aria-activedescendant')).not.toBe(before);
@@ -708,7 +709,8 @@ test.skipIf(!hasDom)('a picked project: the chip says Only in, the results say w
   expect(last.get('project')).toBeNull();
   expect(host!.querySelector('[data-chip="project"]')!.textContent).toBe('All projects');
   expect(host!.querySelector('[data-search-live]')!.textContent).toBe('13 results in 2 groups');
-  expect(document.activeElement).toBe(input());
+  // Search everywhere is gone once pressed: focus waits in the input, not on the page.
+  expectFocusOn(input(), 'the search input');
 });
 
 test.skipIf(!hasDom)('the subject chip is left out only when the first line is, begins with or starts the subject; never for a word met inside the text', async () => {

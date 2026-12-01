@@ -121,6 +121,8 @@ import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
+/** The longest a thread read waits for a host read when it has no last answer to draw from (`runOf`); otherwise it never waits. */
+export const RUN_FIRST_READ_WAIT_MS = 250;
 
 /**
  * Compose's `to.launch`: a project's folder, or a new scratch folder. `trust`: the person pressed Trust and start on
@@ -308,6 +310,8 @@ export function createInboxLaunch(options: {
   orcaSessionsOf?: (chat: string) => readonly string[];
   /** This computer's name as linked machines know it: a launch another machine sends is refused in words that name it. */
   machineName?: () => string | null;
+  /** The release this Inbox runs: New message's held start names it (`InboxLaunchHeld.plannotator`). Absent: "dev". */
+  version?: string;
   /** The machine's system and drive folders (`folderPlacesFor`; tests name their own). */
   folderPlaces?: FolderPlaces;
   /** How long a read of a folder outside home may take (`FOLDER_READ_TIMEOUT_MS`; tests shorten it). */
@@ -2394,6 +2398,8 @@ ${result.text}`);
     },
     /** The last login shell's PATH folders (empty until it was read, and on Windows): the installer's extra PATH on Update now. */
     loginPath: (): string[] => [...loginPath],
+    /** The plain env launch finds and asks its agents in (the Inbox's PATH, the last login PATH, the install folders): Settings → Agents asks Claude Code's version there. */
+    environment,
     /** The home folder the folder opener reads `~/…` from. */
     home: options.homeDir,
     /**
@@ -2801,7 +2807,9 @@ ${result.text}`);
         const last = stateOf(host).lastAvailable;
         if (!last || last.ok) return [];
         const code = last.code ?? "unknown";
-        return [{ agent: host.agent, name: host.name, code, ...(code === "signed_out" && options.startedOverSsh ? { over_ssh: true as const } : {}) }];
+        // Too old for the plugin that carries its messages: New message offers it and holds Start, with these facts.
+        const held = last.held ? { held: { ...last.held, plannotator: options.version ?? "dev" } } : {};
+        return [{ agent: host.agent, name: host.name, code, ...(code === "signed_out" && options.startedOverSsh ? { over_ssh: true as const } : {}), ...held }];
       });
       return {
         agents: offered.flat(),
@@ -2815,8 +2823,14 @@ ${result.text}`);
     },
 
     /**
-     * The thread route's `run`: waits for a host read when one is due. Null (no line) for an agent with no host here.
-     * `owner`: the machine's owner reads it, so a line refused for trust carries the host's offer.
+     * The thread route's `run`. Null (no line) for an agent with no host here. `owner`: the machine's owner reads it, so
+     * a line refused for trust carries the host's offer.
+     *
+     * Opening a thread never waits on the agent's CLI (#4207: Claude Code's `agents --json --all` can use its whole
+     * 15 s): a read that is due starts in the background and the line is drawn from the host's last answer. When the
+     * read lands, `onChange` and the delivery watch (its run-line signature) send `event: deliveries`, and the window
+     * reads the open launched thread again. Only a host with no last answer to draw from (not read yet, or read before
+     * an answer settled) is waited on, and at most `RUN_FIRST_READ_WAIT_MS`.
      */
     async runOf(threadId: string, owner: boolean = false): Promise<InboxRun | null | undefined> {
       const root = store.message(threadId)?.thread_id === threadId ? threadLaunch(threadId) : undefined;
@@ -2824,8 +2838,17 @@ ${result.text}`);
       const host = hostOf(root.launch);
       if (!host) return null;
       const state = stateOf(host);
-      if (state.lastAvailable === null) state.lastAvailable = await available(host);
-      if (hostStale(host) && needsHost(host, root)) await refreshHost(host);
+      // No last answer to draw from: none yet, or one from before an answer in the window settled (the line leaves such
+      // a read out, so the session would read as working while its own dialog may wait in Terminal).
+      const noLastAnswer = !state.view || state.permissions.readDue?.(state.view.at) === true;
+      const reads: Promise<unknown>[] = [];
+      if (state.lastAvailable === null) reads.push(available(host).then((value) => (state.lastAvailable ??= value)));
+      if (hostStale(host) && needsHost(host, root)) reads.push(refreshHost(host));
+      if (noLastAnswer && reads.length > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.all(reads), new Promise<void>((done) => (timer = setTimeout(done, RUN_FIRST_READ_WAIT_MS)))]);
+        clearTimeout(timer);
+      }
       const runLine = runOfRoot(store.message(root.id)!);
       // Trust that would cover home, or `/`: the how-to says to start in a project with its own repository.
       // The home folder is never trusted: the how-to says to start in a folder inside it. Home in a repository rooted

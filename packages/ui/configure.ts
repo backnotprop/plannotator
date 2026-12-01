@@ -29,6 +29,7 @@ import { setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, type CrossRepoRefsWi
 import { setRefCardBitbucket, setRefCardTransport, type RefCardTransport } from './utils/refCard';
 import { setRefCardAction, type RefCardAction } from './utils/refCardAction';
 import { setRefCardClick } from './utils/refCardClick';
+import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft } from './utils/commentDraftStore';
 
 // One-stop type barrel: every seam contract a host implements is importable
 // from this module, next to configurePlannotatorUI itself.
@@ -59,6 +60,8 @@ export type {
   RefCardTransport,
   RefCardAction,
   CodeHighlightWorker,
+  CommentDraftStore,
+  StoredCommentDraft,
 };
 
 type ExternalAnnotationBase = { id: string; source?: string };
@@ -173,8 +176,9 @@ export interface PlannotatorUIConfig {
    * blurred page behind, a chevron that closes and keeps the words, a solid
    * "Comment" button at the row's right end). Import
    * `@plannotator/ui/comment-card.css` with it. An object turns it on and
-   * names, as CSS selectors, the host's pane (where a docked card spans) and
-   * the things at its foot the card never covers. Default: false, the popover
+   * names, as CSS selectors, the host's pane (where a docked card spans),
+   * the things at its foot the card never covers, and the column a card by
+   * the words stays inside (`bounds`). Default: false, the popover
    * exactly as before. The Plannotator Inbox turns it on
    * (`utils/commentCardPolicy`).
    */
@@ -186,6 +190,15 @@ export interface PlannotatorUIConfig {
    * mark, as before. The Plannotator Inbox passes true.
    */
   visibleCommentDrafts?: boolean;
+  /**
+   * Keep every comment box's unsent words in the host's own synchronous
+   * store (`utils/commentDraftStore`): a box on words, a picture region, a
+   * code line, an HTML page, a global comment, a diagram part's card. Keys
+   * are `comment:<hash>` / `diagram:<hash>` and hold no document text.
+   * `resetCommentDrafts()` calls its `reset()`. Default: none, the words wait
+   * in this window's memory exactly as before. Pass null to remove it.
+   */
+  commentDraftStore?: CommentDraftStore | null;
   /**
    * On a touch screen (main pointer a finger), put the selection toolbar
    * (`AnnotationToolbar`) below the selection, where iOS Safari's own edit
@@ -306,6 +319,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.richCopy !== undefined) setRichCopyEnabled(config.richCopy);
   if (config.commentCard !== undefined) setCommentCardEnabled(config.commentCard);
   if (config.visibleCommentDrafts !== undefined) setVisibleCommentDrafts(config.visibleCommentDrafts);
+  if (config.commentDraftStore !== undefined) setCommentDraftStore(config.commentDraftStore);
   if (config.touchSelectionToolbar !== undefined) setTouchSelectionToolbar(config.touchSelectionToolbar);
   if (config.pageMarks !== undefined) setPageMarks(config.pageMarks);
   if (config.clickAWord !== undefined) setClickAWord(config.clickAWord);

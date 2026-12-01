@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { default: SearchPalette } = (hasDom ? await import('./search/SearchPalette') : {}) as typeof import('./search/SearchPalette');
@@ -161,7 +162,7 @@ test.skipIf(!hasDom)('shows at the open, claimed once, focus stays in the box; n
   expect(shown()).toBe(true);
   expect(card()!.textContent).toContain(tipModule.SEARCH_TIP_WORDS.line);
   expect(claims).toEqual(['search_tip']);
-  expect(document.activeElement === input()).toBe(true);
+  expectFocusOn(input(), 'the search box');
   expect(input().getAttribute('aria-describedby')).toBe(card()!.querySelector('p')!.id);
   expect(host!.querySelector('[data-search-live]')!.textContent).toBe(tipModule.SEARCH_TIP_SAID);
   // Closing the palette after it was seen ends it.
@@ -256,7 +257,7 @@ test.skipIf(!hasDom)('a pointer press on Got it never takes focus from the box; 
   await settle();
   expect(shown()).toBe(false);
   expect(closed).toEqual([]);
-  expect(document.activeElement === input()).toBe(true);
+  expectFocusOn(input(), 'the search box');
 });
 
 test.skipIf(!hasDom)('the first Escape closes only the tip; the next closes the palette', async () => {

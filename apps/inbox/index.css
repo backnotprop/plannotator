@@ -67,6 +67,10 @@
 @import "../../packages/inbox/pulls/pullThread.css";
 /* Reviews' "On this computer" +: its heading's control and picker (packages/inbox/pulls/OpenLocalPicker.tsx). */
 @import "../../packages/inbox/pulls/openLocal.css";
+/* A piece of local work in the review page (packages/inbox/pulls/LocalReview.tsx). */
+@import "../../packages/inbox/pulls/localReview.css";
+/* New review asks what first: Local's Folder row and its two ways forward (packages/inbox/compose/ReviewFirst.tsx). */
+@import "../../packages/inbox/compose/reviewFirst.css";
 /* Ship: a Reviews row's ship mode, its menu and its log (packages/inbox/pulls/ShipRow.tsx, ShipMenu.tsx, ShipLog.tsx). */
 @import "../../packages/inbox/pulls/ship.css";
 /* Plans (packages/inbox/plans/). */
@@ -96,6 +100,8 @@
 @import "../../packages/inbox/picks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
 @import "../../packages/inbox/recentView.css";
+/* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */
+@import "../../packages/inbox/helpMenu.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
