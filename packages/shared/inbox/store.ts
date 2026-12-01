@@ -178,6 +178,7 @@ import type { InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
 import { inboxBlobPath, inboxBlobSizes, removeUnusedInboxBlobs } from "./attachments";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
+import { dropExpiredMovedFiles, movedFilesKept } from "./move-keep";
 import { INBOX_VIEWING_TIME, inboxStorePath, inboxViewingText, pendingInboxUploadBlobs, readInboxUpload, removeUnusedInboxUploadFiles } from "./uploads";
 import { DECISION_LINES_FILE, decisionLinesOf, type DecisionDataInput } from "./decision-data";
 import type { DecisionExportInput } from "./decision-export";
@@ -7571,12 +7572,29 @@ export class InboxStore {
     if (!project) return;
     this.log.deleteThread(project, threadId, messageIds, this.seq, also);
     this.reload(new Set(), true);
-    if (!source) return;
-    for (const card of [...this.cards.values()]) {
-      if (!card.threads.includes(threadId)) continue;
-      const at = this.stamp();
-      this.appendCard({ ...card, threads: card.threads.filter((id) => id !== threadId) }, at);
+    if (source) {
+      for (const card of [...this.cards.values()]) {
+        if (!card.threads.includes(threadId)) continue;
+        const at = this.stamp();
+        this.appendCard({ ...card, threads: card.threads.filter((id) => id !== threadId) }, at);
+      }
     }
+    this.dropEmptyProject(projectId);
+  }
+
+  /**
+   * A project instance a move left with nothing in it goes (its folder removed, quietly): no message, no card, no
+   * routine (deleted ones too, which Undo brings back) works in it, and no other project is combined into it.
+   */
+  private dropEmptyProject(projectId: string): void {
+    const project = this.projectsById.get(projectId);
+    if (!project) return;
+    for (const message of this.messages.values()) if (message.project_id === projectId) return;
+    for (const card of this.cards.values()) if (card.project_id === projectId) return;
+    for (const record of this.scheduledById.values()) if ("project_id" in record.folder && record.folder.project_id === projectId) return;
+    for (const other of this.projectsById.values()) if (other.merged_into === projectId) return;
+    this.log.deleteProject(project, this.seq);
+    this.reload(new Set(), true);
   }
 
   /** The seq of record `kind:id`'s newest line here, or null (a move's recovery compares two Inboxes' copies). */
@@ -7679,11 +7697,54 @@ export class InboxStore {
     };
   }
 
-  /** The marked-up images the annotations matching `which` name. */
+  /** The marked-up images the annotations matching `which` name (markups are in `uploadsDir`: the first Inbox's folder). */
   private markupsOf(which: (record: InboxAnnotationRecord) => boolean): Set<string> {
     const names = new Set<string>();
-    for (const record of this.annotations.values()) if (which(record)) for (const name of inboxMarkupNamesOf(this.dir, record.annotation)) names.add(name);
+    for (const record of this.annotations.values()) if (which(record)) for (const name of inboxMarkupNamesOf(this.uploadsDir, record.annotation)) names.add(name);
     return names;
+  }
+
+  /** Every marked-up image this store's comments name (another Inbox's sweep keeps them). */
+  namedMarkups(): Set<string> {
+    return this.markupsOf(() => true);
+  }
+
+  /**
+   * Multiple Inboxes: the markups every other Inbox's comments name (set by the router on every store; markups are
+   * shared in the first Inbox's folder). None: one Inbox, and a re-read removes markups as it always did.
+   */
+  markupsNamedElsewhere: (() => ReadonlySet<string>) | null = null;
+
+  /**
+   * The sent files this store's messages name (blobs by sha, upload folders by attachment id), the person's pending
+   * uploads' blobs, and the files a moved thread left here, kept for a day (move-keep.ts).
+   */
+  private sentFilesInUse(): { used: Set<string>; attachmentIds: Set<string> } {
+    const used = pendingInboxUploadBlobs(this.dir);
+    const attachmentIds = new Set<string>();
+    for (const message of this.messages.values()) {
+      for (const attachment of message.attachments ?? []) {
+        used.add(attachment.sent_sha256);
+        attachmentIds.add(attachment.id);
+      }
+      for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
+      if (message.guide) used.add(message.guide.sha256);
+    }
+    const kept = movedFilesKept(this.dir, this.now());
+    for (const sha of kept.blobs) used.add(sha);
+    for (const id of kept.uploads) attachmentIds.add(id);
+    return { used, attachmentIds };
+  }
+
+  /**
+   * Multiple Inboxes: the sent files a moved thread left here whose day is up are removed (unless a message here
+   * names them). Run at start and on every move; nothing to do (no file) costs one failed read.
+   */
+  sweepMovedFiles(): void {
+    if (!dropExpiredMovedFiles(this.dir, this.now())) return;
+    const { used, attachmentIds } = this.sentFilesInUse();
+    removeUnusedInboxBlobs(this.dir, used);
+    removeUnusedInboxUploadFiles(this.dir, attachmentIds);
   }
 
   /**
@@ -7736,16 +7797,7 @@ export class InboxStore {
     this.personTagsByMessage.clear();
     this.personTagMessages.clear();
     this.load();
-    const used = pendingInboxUploadBlobs(this.dir);
-    const attachmentIds = new Set<string>();
-    for (const message of this.messages.values()) {
-      for (const attachment of message.attachments ?? []) {
-        used.add(attachment.sent_sha256);
-        attachmentIds.add(attachment.id);
-      }
-      for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
-      if (message.guide) used.add(message.guide.sha256);
-    }
+    const { used, attachmentIds } = this.sentFilesInUse();
     removeUnusedInboxBlobs(this.dir, used);
     // A deleted thread's reply draft goes with it.
     for (const threadId of [...this.replyDrafts.keys()]) {
@@ -7761,8 +7813,10 @@ export class InboxStore {
     pruneInboxAsks(this.dir, elsewhere ? (threadId) => this.messages.get(threadId)?.thread_id === threadId || elsewhere(threadId) : (threadId) => this.messages.get(threadId)?.thread_id === threadId);
     // A person's sent uploads are files under inbox/uploads/<att_id>/: they go with their message.
     removeUnusedInboxUploadFiles(this.dir, attachmentIds);
+    // Markups are in the first Inbox's folder (`uploadsDir`), named by any Inbox's comments: one still named anywhere stays.
     const stillNamed = this.markupsOf(() => true);
-    removeInboxMarkups(this.dir, [...deletedMarkups].filter((name) => !stillNamed.has(name)));
+    const elsewhereNamed = this.markupsNamedElsewhere?.() ?? null;
+    removeInboxMarkups(this.uploadsDir, [...deletedMarkups].filter((name) => !stillNamed.has(name) && !elsewhereNamed?.has(name)));
     if (quiet) return;
     for (const listener of this.deletionListeners) {
       try {

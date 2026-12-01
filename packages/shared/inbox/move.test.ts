@@ -189,7 +189,7 @@ describe("moving a thread to another Inbox", () => {
     expect(linesOf(again.opened(holders(again, thread)[0]!)!, thread)).toEqual(before);
   });
 
-  test("a sent file moves with its message: the record keeps its bytes, the file is read in the new Inbox, the old copy goes", async () => {
+  test("a sent file moves with its message: the record keeps its bytes, the file is read in the new Inbox, the old copy stays for now", async () => {
     const { stores } = world();
     const first = stores.first;
     const project = first.ensureProject({ name: "repo", root: "/work/repo" });
@@ -201,11 +201,11 @@ describe("moving a thread to another Inbox", () => {
     const work = stores.opened(WORK)!;
     // The stored record is the same bytes: its path still names where it was sent.
     expect(work.message(message.id)?.attachments?.[0]?.path).toBe(recorded);
-    // Read here, it names this Inbox's copy, which is there; the first Inbox's copy went with the thread.
+    // Read here, it names this Inbox's copy, which is there; the first Inbox's copy is kept for a day (move-keep.test.ts).
     const shown = work.messageWire(message.id)!.attachments![0]!.path;
     expect(shown.startsWith(work.dir)).toBe(true);
     expect(readFileSync(shown, "utf8")).toBe("the notes");
-    expect(existsSync(recorded)).toBe(false);
+    expect(existsSync(recorded)).toBe(true);
     expect(existsSync(inboxBlobPath(work.dir, sent.sha256))).toBe(true);
     // Moved back, it reads its first-Inbox path as recorded.
     stores.moveThread(message.thread_id, INBOX_FIRST_ID);

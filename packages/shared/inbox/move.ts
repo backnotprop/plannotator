@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { inboxId } from "@plannotator/core/inbox-types";
 import { inboxBlobPath } from "./attachments";
 import { INBOX_REPLY_DRAFTS_DIR } from "./reply-drafts";
+import { INBOX_MOVED_FILES_KEEP_MS, keepMovedFiles } from "./move-keep";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
 import type { InboxMoveAlso } from "./store-log/log";
@@ -100,6 +101,8 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   stage("files", () => copySentFiles(source.dir, target.dir, threadId, thread.attachments, thread.blobs));
   stage("lines", () => target.takeMovedThread(thread.project, thread.lines, { threadId, side: thread.side }));
   stage("copied", () => {
+    // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
+    keepMovedFiles(source.dir, { thread: threadId, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
     journal("copied");
     stores.pinThread(threadId, target);
   });
@@ -108,6 +111,9 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
     journal("done");
     stores.pinThread(threadId, null);
   });
+  // Files an earlier move left whose day is up go now (each store's own sweep).
+  source.sweepMovedFiles();
+  target.sweepMovedFiles();
   return { thread_id: threadId, from, to };
 }
 

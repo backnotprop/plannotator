@@ -162,6 +162,8 @@ export class InboxStores implements InboxRouter {
     // A move a crash cut short is finished or undone before anything is served (move.ts). Only with another Inbox on
     // disk: a move is made only into or out of one.
     recoverInboxMoves(this);
+    // Each Inbox's sweep of the sent files a moved thread left a day ago or more (move-keep.ts).
+    for (const store of this.byBox.values()) store.sweepMovedFiles();
   }
 
   /** Move thread `threadId` into Inbox `to` (move.ts): its lines keep their bytes; a crash at any point is settled at the next start. */
@@ -313,6 +315,10 @@ export class InboxStores implements InboxRouter {
     this.byBox.set(box, store);
     // The first Inbox's folder keeps every thread's Ask AI conversation: its re-read keeps one another Inbox holds.
     this.first.heldElsewhere = (threadId) => [...this.byBox.values()].some((open) => open !== this.first && open.isThreadRoot(threadId));
+    // Markups are in the first Inbox's folder for every Inbox: a re-read anywhere keeps one any other Inbox names.
+    for (const one of this.byBox.values()) {
+      one.markupsNamedElsewhere = () => new Set([...this.byBox.values()].filter((open) => open !== one).flatMap((open) => [...open.namedMarkups()]));
+    }
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));
     for (const [setUp, offs] of this.setUps) {
       const off = setUp(store, box);
