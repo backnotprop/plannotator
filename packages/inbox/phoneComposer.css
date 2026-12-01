@@ -99,8 +99,9 @@
    over one row of quiet agent buttons (it scrolls sideways when they don't fit), the one To names filled. */
 [data-compose-to-sheet] .ib-sheet-list { flex: 1 1 auto; }
 .ib-to-foot { flex: none; padding: 4px 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--ib-line); }
-.ib-to-agents { display: flex; gap: 4px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
-.ib-to-agent { display: inline-flex; align-items: center; gap: 8px; flex: none; height: 44px; padding: 0 10px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-15, 15px); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* Four agents fit one row on a 390 px phone (still a scroller for more). */
+.ib-to-agents { display: flex; gap: 2px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ib-to-agent { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 44px; padding: 0 6px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ib-to-agent.ib-hl, .ib-to-agent[data-current] { background: var(--ib-sel); }
 .ib-to-agent:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-to-agent > .ib-agent-mark, .ib-to-agent > svg { flex: none; }

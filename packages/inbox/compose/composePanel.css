@@ -48,9 +48,16 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 
 /* The who panel (WhoPanel.tsx): the dot between an agent and its session's name is muted; an agent that can't start
    there wraps core's words in the narrow column. */
-.ib-pnl-dot { color: var(--muted-foreground); }
+.ib-pnl-dot { color: var(--muted-foreground); margin-inline: 3px; }
 .ib-pnl-row.ib-pnl-wrap .ib-pnl-title, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { white-space: normal; overflow: visible; }
 .ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
+/* Its words in a size that fits the narrow column, its mark faded (it can't be picked), and no check slot: never chosen. */
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-title { font-size: var(--ib-fs-13, 13px); color: var(--foreground); }
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { font-size: var(--ib-fs-12, 12px); line-height: 1.35; }
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-mark { opacity: 0.55; margin-top: 1px; }
+.ib-pnl-row.ib-pnl-wrap .ib-cp-check { display: none; }
+/* A computer in the rail is never checked: its row gives the check's room to "this computer". */
+.ib-pnl-rail .ib-pnl-row .ib-cp-check { display: none; }
 [data-compose-panel="who"] .ib-pnl-side { width: 212px; }
 [data-compose-panel="who"] .ib-pnl-rail { width: 150px; }
 [data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { width: 196px; }
