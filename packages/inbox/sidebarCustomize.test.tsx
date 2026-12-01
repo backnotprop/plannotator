@@ -23,7 +23,7 @@ const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { SidebarCustomizer } = (hasDom ? await import('./components/SidebarCustomizer') : {}) as typeof import('./components/SidebarCustomizer');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { drawnSidebarItems } = await import('./sidebarItems');
+const { customizerDrawnItems, drawnSidebarItems } = await import('./sidebarItems');
 const { hearSidebarEvent, openSidebarCustomizer, resetSidebarLayoutForTests, SIDEBAR_LAYOUT_COOKIE } = await import('./sidebarLayout');
 const { INBOX_SIDEBAR_DEFAULT } = await import('@plannotator/core/inbox-sidebar');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
@@ -190,6 +190,18 @@ test.skipIf(!hasDom)('"Customize sidebar…" opens the panel, its focus on the t
   expect(panel()).not.toBeNull();
   expect(panel()!.getAttribute('role')).toBe('dialog');
   expect(document.activeElement?.id).toBe('ib-sbc-title');
+});
+
+test.skipIf(!hasDom)('Routines on: the window\'s panel lists the Routines row the sidebar draws, with its switch; off, neither has it', async () => {
+  const panelItems = (scheduled: boolean) => customizerDrawnItems({ board: true, plans: false, grid: false, scheduled, reviews: false, usage: false, phone: false });
+  draw({ onScheduled: noop }, panelItems(true));
+  await act(async () => openSidebarCustomizer(null));
+  expect(item('scheduled')).not.toBeNull();
+  expect(panel()!.querySelector('[data-sbc-zone="top"] [data-sbc-row="scheduled"]')).not.toBeNull();
+  expect(panel()!.querySelector('[data-sidebar-switch="scheduled"]')!.getAttribute('aria-checked')).toBe('true');
+  draw({}, panelItems(false));
+  expect(item('scheduled')).toBeNull();
+  expect(panel()!.querySelector('[data-sbc-row="scheduled"]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the panel: Top and Bottom in the sidebar\'s order, a switch per item that hides, a lock on Inbox and Settings', async () => {

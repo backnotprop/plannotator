@@ -15,6 +15,7 @@ import {
   inboxSidebarMove,
   inboxSidebarPreset,
   inboxSidebarRead,
+  inboxSidebarReadStored,
   inboxSidebarSetShown,
   inboxSidebarShown,
   inboxSidebarStep,
@@ -128,6 +129,49 @@ describe('Drafts moved under Inbox in the default (2026-12-01): saved layouts ke
     expect(inboxSidebarRead({})).toEqual(D);
     expect(INBOX_SIDEBAR_PRESETS.default.layout).toEqual(D);
     expect(inboxSidebarPreset(D)).toBe('default');
+  });
+  describe('config.json read by the server: an unmarked layout in the old default order was never arranged', () => {
+    const stored = (top: string[], extra: Record<string, unknown> = {}) => ({ top, bottom: [...D.bottom], hidden: ['copy-prompt'], ...extra });
+    const moved = (top: string[]) => inboxSidebarReadStored(stored(top))!.top;
+    test('the old default order (what the Connect agent switch-off stored) reads with Drafts under Inbox, and as Default', () => {
+      expect(moved(before)).toEqual([...D.top]);
+      expect(inboxSidebarPreset(inboxSidebarReadStored({ top: [...before], bottom: [...D.bottom], hidden: [] })!)).toBe('default');
+    });
+    test('counting only the items it names: Grid and Spaces off (not written), or Reviews absent, still moves', () => {
+      expect(moved(before.filter((id) => id !== 'grid' && id !== 'plans'))).toEqual([...D.top]);
+      expect(moved(before.filter((id) => id !== 'reviews'))).toEqual([...D.top]);
+    });
+    test('any other order is read exactly as saved', () => {
+      const swapped = ['search', 'new-message', 'inbox', 'grid', 'plans', 'scheduled', 'board', 'artifacts', 'reviews', 'drafts'];
+      expect(moved(swapped)).toEqual(swapped);
+      expect(moved([...D.top])).toEqual([...D.top]);
+      // Drafts last on purpose, Search moved below Inbox.
+      const arranged = ['new-message', 'inbox', 'search', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
+      expect(moved(arranged)).toEqual(arranged);
+      // Drafts in the bottom stack: the top is the old default without it, and nothing moves.
+      expect(inboxSidebarReadStored({ top: before.filter((id) => id !== 'drafts'), bottom: ['drafts', ...D.bottom], hidden: [] })!.bottom[0]).toBe('drafts');
+    });
+    test('a marked layout (stored by this build) is read as saved: Drafts put back last stays last', () => {
+      expect(inboxSidebarReadStored(stored(before, { v: 2 }))!.top).toEqual(before);
+      const back = inboxSidebarMove(inboxSidebarReadStored(stored(before))!, 'drafts', 'top', 99);
+      expect(back.top).toEqual(before);
+      expect(inboxSidebarReadStored(JSON.parse(JSON.stringify(inboxSidebarForStore(back))))!.top).toEqual(before);
+    });
+    test('once: the moved layout stored again is marked and reads the same; hidden and bottom are kept', () => {
+      const once = inboxSidebarReadStored(stored(before))!;
+      const again = inboxSidebarReadStored(JSON.parse(JSON.stringify(inboxSidebarForStore(once))))!;
+      expect(again).toEqual(once);
+      expect(once.hidden).toEqual(['copy-prompt']);
+      expect(once.bottom).toEqual([...D.bottom]);
+    });
+    test('the windows\' read never moves anything (they read what the server already read)', () => {
+      expect(inboxSidebarRead(stored(before))!.top).toEqual(before);
+    });
+    test('an older build reading a marked layout: it reads top, bottom and hidden, and the mark is only an extra key', () => {
+      const file = JSON.parse(JSON.stringify(inboxSidebarForStore(inboxSidebarSetShown(D, 'usage', false))));
+      expect(Object.keys(file).sort()).toEqual(['bottom', 'hidden', 'top', 'v']);
+      expect(inboxSidebarRead(file)).toEqual(inboxSidebarSetShown(D, 'usage', false));
+    });
   });
   test('the order of hidden in a saved layout means nothing: an older or newer build reads the same items hidden', () => {
     const a = inboxSidebarRead({ top: [...D.top], bottom: [...D.bottom], hidden: ['board', 'drafts', 'usage'] })!;

@@ -123,11 +123,43 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 export const FOLDED_INTO_HELP = ['feedback', 'shortcuts'] as const;
 const foldedIntoHelp = (name: string) => (FOLDED_INTO_HELP as readonly string[]).includes(name);
 
-/** The layout as config.json keeps it: with Help hidden, Feedback and Keyboard shortcuts named hidden as well (see `FOLDED_INTO_HELP`). */
-export function inboxSidebarForStore(layout: InboxSidebarLayout): { top: string[]; bottom: string[]; hidden: string[] } {
+/**
+ * The mark a layout this build stores carries (`v: 2`): the person's order as they left it, read as saved. A layout
+ * without it was stored by a build from before Drafts moved under Inbox (2026-12-01), and may be that build's default
+ * written by the server itself (the Connect agent switch-off) rather than an order anyone chose
+ * (`inboxSidebarReadStored`). An older build ignores the key it does not know (it reads `top`, `bottom` and `hidden`
+ * only) and stores its own layouts without it.
+ */
+export const INBOX_SIDEBAR_STORE_VERSION = 2;
+
+/** The layout as config.json keeps it: marked (`INBOX_SIDEBAR_STORE_VERSION`), and with Help hidden, Feedback and Keyboard shortcuts named hidden as well (see `FOLDED_INTO_HELP`). */
+export function inboxSidebarForStore(layout: InboxSidebarLayout): { top: string[]; bottom: string[]; hidden: string[]; v: typeof INBOX_SIDEBAR_STORE_VERSION } {
   const hidden: string[] = [...layout.hidden];
   if (hidden.includes('help')) hidden.push(...FOLDED_INTO_HELP);
-  return { top: [...layout.top], bottom: [...layout.bottom], hidden };
+  return { top: [...layout.top], bottom: [...layout.bottom], hidden, v: INBOX_SIDEBAR_STORE_VERSION };
+}
+
+/** The default top stack until 2026-12-01, Drafts last: what a build from before then stored for a person who never arranged it. */
+const OLD_DEFAULT_TOP: readonly string[] = ['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
+
+/**
+ * config.json's layout, read (`inboxSidebarRead`) with one rule more, for the server only (the windows read what it
+ * sends, already read this way): a layout stored without the mark whose top stack is exactly the old default's order,
+ * counting only the items it names (a row that was off or did not exist yet is not written), was never arranged, so
+ * Drafts takes its new default place under Inbox (the owner, 2026-12-01: the default changes for people who never
+ * arranged their sidebar). Any other order is read as saved. The next save stores it marked, so this happens once:
+ * a person who then puts Drafts last again keeps it there.
+ */
+export function inboxSidebarReadStored(value: unknown): InboxSidebarLayout | null {
+  const layout = inboxSidebarRead(value);
+  if (!layout || (value as Record<string, unknown>).v === INBOX_SIDEBAR_STORE_VERSION) return layout;
+  const seen = new Set<string>();
+  const named = strings((value as Record<string, unknown>).top).filter((id) => isStackItem(id) && !seen.has(id) && Boolean(seen.add(id)));
+  const old = OLD_DEFAULT_TOP.filter((id) => seen.has(id));
+  if (!seen.has('inbox') || !seen.has('drafts') || named.length !== old.length || named.some((id, i) => id !== old[i])) return layout;
+  const top: InboxSidebarItem[] = layout.top.filter((id) => id !== 'drafts');
+  top.splice(top.indexOf('inbox') + 1, 0, 'drafts');
+  return { ...layout, top };
 }
 
 /**
