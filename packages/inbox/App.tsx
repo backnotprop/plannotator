@@ -2742,7 +2742,7 @@ function Inbox() {
     }
     if (!before) return;
     const { warn, ...copy } = markReadToast(before, place);
-    // A Mark read that stood (its look taken back) only got its look back: Undo takes the look alone (takeLookBack).
+    // A Mark read that stood (its look taken back) only got its look back: Undo takes the look alone (takeLookBack), said as Mark unread's toast.
     const stood = (before.read_at ?? null) !== null;
     showToast({
       ...copy,
@@ -2752,7 +2752,7 @@ function Inbox() {
         const restoring = restoreSnooze(threadId, before.snoozed);
         if (!stood) return void restoring.then(() => markRead(threadId, false, listAtPress));
         dismissToast();
-        void restoring.then(() => takeLookBack(threadId)).then(() => afterWrite([threadId]).then(() => say('Moved back.')), showError);
+        void restoring.then(() => takeLookBack(threadId)).then(() => afterWrite([threadId]).then(() => say(toastSpeech(markUnreadToast(before, false), isTouchPhone()))), showError);
       },
       ...(warn
         ? {

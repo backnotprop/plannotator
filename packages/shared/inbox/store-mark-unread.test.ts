@@ -157,6 +157,86 @@ describe("Mark unread", () => {
     expect(questionStates(store, asked.id)).toEqual(["closed"]);
   });
 
+  describe("the held reopened note", () => {
+    const TWO = [QUESTION, "", ":::question", "Ship it today?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
+    /** The agent asked (two questions with `two`), the thread was marked read and the agent told; then Mark unread. */
+    const toldThenUnread = (two = false, dir?: string) => {
+      const opened = setup(dir);
+      const asked = opened.store.sendMessage({ project_id: opened.project.id, author: { ...AGENT, session: "ses_b" }, body: two ? TWO : QUESTION }).message;
+      opened.store.markRead(asked.id, true);
+      opened.store.tellSetAside(asked.id, 0);
+      opened.store.markUnread(asked.id);
+      return { ...opened, asked };
+    };
+    const answer = (store: InboxStore, askedId: string, index: number, key: string) => {
+      const q = store.questionsOf(askedId)[index]!;
+      store.sendReply(askedId, { idempotency_key: key, questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [index === 0 ? "Cards" : "Yes"] } }] });
+    };
+
+    test("the person answers and sends inside the window: the answer goes, and no reopened note ever follows it", () => {
+      const { store, asked, clock } = toldThenUnread();
+      clock.now += 3_000;
+      answer(store, asked.id, 0, "r1");
+      expect(questionStates(store, asked.id)).toEqual(["sent"]);
+      clock.now += 10_000;
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      expect(reopenedNotes(store, asked.id)).toHaveLength(0);
+      // The hold is dropped: nothing is owed later either.
+      expect(store.message(asked.id)!.reopen_held_at).toBeUndefined();
+      expect(store.setAsideDue(10_000)).not.toContain(asked.id);
+    });
+
+    test("one of two questions answered inside the window: the reopened note names only the other", () => {
+      const { store, asked, clock } = toldThenUnread(true);
+      answer(store, asked.id, 0, "r1");
+      clock.now += 10_000;
+      const notes = store.tellSetAside(asked.id, 10_000);
+      expect(notes).toHaveLength(1);
+      expect(notes[0]!.reopened).toEqual([`${asked.id}/${store.questionsOf(asked.id)[1]!.key}`]);
+    });
+
+    test("a stop inside the window: the next start still sends it after the window, and nothing after an Undo or an answer", () => {
+      const restart = (dir: string, at: number) => InboxStore.open(dir, { now: () => new Date(at) });
+      const plain = toldThenUnread();
+      plain.clock.now += 3_000;
+      const later = restart(plain.dir, plain.clock.now);
+      expect(later.setAsideDue(10_000)).not.toContain(plain.asked.id);
+      // The server's start-up sweep: due ones now, the rest once their window passes.
+      expect(later.setAsideDue(0)).toContain(plain.asked.id);
+      const afterWindow = restart(plain.dir, plain.clock.now + 10_000);
+      expect(afterWindow.setAsideDue(10_000)).toContain(plain.asked.id);
+      expect(afterWindow.tellSetAside(plain.asked.id, 10_000)).toHaveLength(1);
+      expect(reopenedNotes(afterWindow, plain.asked.id)).toHaveLength(1);
+
+      const undone = toldThenUnread();
+      expect(undone.store.undoMarkUnread(undone.asked.id).wrote).toBe(true);
+      const undoneLater = restart(undone.dir, undone.clock.now + 20_000);
+      expect(undoneLater.setAsideDue(0)).not.toContain(undone.asked.id);
+      expect(undoneLater.tellSetAside(undone.asked.id, 10_000)).toHaveLength(0);
+
+      const answered = toldThenUnread();
+      answer(answered.store, answered.asked.id, 0, "r1");
+      const answeredLater = restart(answered.dir, answered.clock.now + 20_000);
+      expect(answeredLater.tellSetAside(answered.asked.id, 10_000)).toHaveLength(0);
+      expect(reopenedNotes(answeredLater, answered.asked.id)).toHaveLength(0);
+    });
+
+    test("archived inside the window: nothing while archived; Unarchive sends what is still owed", () => {
+      const { store, asked, clock } = toldThenUnread();
+      clock.now += 3_000;
+      store.resolveThread(asked.id, true);
+      clock.now += 20_000;
+      expect(store.setAsideDue(10_000)).not.toContain(asked.id);
+      expect(store.tellSetAside(asked.id, 10_000)).toHaveLength(0);
+      store.resolveThread(asked.id, false);
+      expect(store.setAsideDue(10_000)).toContain(asked.id);
+      const notes = store.tellSetAside(asked.id, 10_000);
+      expect(notes).toHaveLength(1);
+      expect(notes[0]!.reopened).toEqual([`${asked.id}/${store.questionsOf(asked.id)[0]!.key}`]);
+      expect(questionStates(store, asked.id)).toEqual(["open"]);
+    });
+  });
+
   test("Mark unread's Undo puts back the same Mark read exactly: its seq and time, the look, what it closed, a 👍 tied to it, a snooze", () => {
     const { store, dir, asked, clock } = markedRead();
     const root = store.message(asked.id)!;

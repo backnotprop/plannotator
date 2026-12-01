@@ -4709,6 +4709,9 @@
             "type": "string"
           }
         },
+        "reopen_held_at": {
+          "type": "string"
+        },
         "not_marked": {
           "type": "array",
           "items": {

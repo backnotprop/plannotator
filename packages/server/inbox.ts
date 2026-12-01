@@ -8697,6 +8697,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // `undo`: Mark unread's own Undo, exact on a thread it took out of Mark read (store.undoMarkUnread).
         // `look_only`: the look alone, a standing Mark read left as it is (store.takeLookBack: Mark read's Undo on a
         // row whose look was taken back). An older Inbox ignores both and does its look-only Mark unread.
+        for (const field of ["undo", "look_only"] as const) {
+          if (body[field] !== undefined && typeof body[field] !== "boolean") throw new InboxError("validation_error", `${field}: must be a boolean.`, { field });
+        }
         if (body.undo === true) return json(store.undoMarkUnread(threadId));
         if (body.look_only === true) return json(store.takeLookBack(threadId));
         const result = store.markUnread(threadId);

@@ -717,6 +717,12 @@ export interface InboxMessage {
    */
   reopened?: string[];
   /**
+   * On a root: when Mark unread reopened questions the agent was told were set aside. Their reopened note is held
+   * until the Undo window has passed (store `tellSetAside`), then names only those still open or picked; saved here
+   * so a stop or an archive inside the window does not lose it. Dropped once nothing is owed. Absent otherwise.
+   */
+  reopen_held_at?: string;
+  /**
    * On a person's note: the questions a linked computer's held message asked to mark answered in the
    * person's reply that could no longer be marked when it arrived. Absent on every other message.
    */

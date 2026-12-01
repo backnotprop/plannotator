@@ -378,7 +378,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
     }
   });
 
-  test('Undo of Mark all as read: a thread read before (a read stamp, then Mark unread) goes back by Mark unread; one never read, by a move back', async () => {
+  test('Undo of Mark all as read: a thread read before (a read stamp, then Mark unread) goes back by the look alone; one never read, by a move back', async () => {
     const looked = full('looked', { read_at: T1 } as Partial<InboxListRow>);
     const rows = [full('fresh'), looked];
     const shown: InboxListSection[] = [{ id: 'new', label: 'New since you looked', threads: rows }];
@@ -388,14 +388,23 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
     const realUnread = inboxApi.markUnread;
     inboxApi.markRead = (async (id: string, on: boolean) => void calls.push(`${on ? 'read' : 'unread'} ${id}`)) as unknown as typeof inboxApi.markRead;
     inboxApi.markUnread = (async (id: string) => void calls.push(`mark-unread ${id}`)) as unknown as typeof inboxApi.markUnread;
+    // The look alone (undoMarkUnread.ts `takeLookBack`) posts `/mark-unread` with `look_only` itself.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const look = /\/threads\/([^/]+)\/mark-unread$/.exec(String(url));
+      if (look && (JSON.parse(String(init.body)) as { look_only?: unknown }).look_only === true) calls.push(`look-only ${look[1]}`);
+      return Response.json({ thread: { thread_id: look?.[1] }, wrote: true, through_seq: 1 });
+    }) as unknown as typeof fetch;
     try {
       await bulk.markAllRead(rows);
       expect(calls.sort()).toEqual(['read fresh', 'read looked']);
       calls.length = 0;
       (state.toasts[0]!.onUndo as () => void)();
       await new Promise((done) => setTimeout(done, 10));
-      expect(calls.sort()).toEqual(['mark-unread looked', 'unread fresh']);
+      // Read before: the look alone, never a Mark unread that would end that Mark read.
+      expect(calls.sort()).toEqual(['look-only looked', 'unread fresh']);
     } finally {
+      globalThis.fetch = realFetch;
       inboxApi.markRead = realRead;
       inboxApi.markUnread = realUnread;
     }

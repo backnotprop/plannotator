@@ -402,6 +402,8 @@ test.skipIf(!hasDom)('Mark read on a row whose Mark read stands gives the look b
   await until(async () => (await serverSection(id)) === 'new', 'the row back in New');
   expect(posted.at(-1)).toMatchObject({ path: `/api/inbox/threads/${id}/mark-unread`, body: { look_only: true } });
   expect(posted.some((p) => p.path === `/api/inbox/threads/${id}/unread`)).toBe(false);
+  // Said as Mark unread's toast says it (nothing moved back), without that toast's Undo.
+  await until(() => document.querySelector('[data-inbox-live]')?.textContent?.startsWith('Marked unread. ') === true, 'the live region');
   const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
   expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)?.read_at).not.toBeNull();
   expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['closed']);

@@ -353,6 +353,12 @@ describe("POST /api/inbox/threads/:id/mark-unread", () => {
     expect((await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: "an-older-inbox" })).status).toBe(409);
     expect((await fetch(url(server, `/api/inbox/threads/${threadId}/mark-unread`))).status).toBe(405);
     expect((await post(server, "/api/inbox/threads/msg_00000000000000000000000000/mark-unread", {})).status).toBe(404);
+    // `undo` and `look_only` are booleans: anything else is refused, not taken as a plain Mark unread.
+    for (const bad of [{ undo: "yes" }, { look_only: 1 }]) {
+      const refused = await post(server, `/api/inbox/threads/${threadId}/mark-unread`, bad);
+      expect(refused.status).toBe(422);
+      expect(((await refused.json()) as { code: string }).code).toBe("validation_error");
+    }
     // Nothing above changed the look.
     expect((await rowOf(server, threadId)).unseen).toBe(0);
     await post(server, `/api/inbox/messages/${messageId}/resolve`, { resolved: true });

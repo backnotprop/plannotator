@@ -1546,10 +1546,11 @@ class ThreadStateModel {
           this.addPerson(thread, tick, "set_aside");
           for (const q of qs) thread.told.add(q.id);
         }
-        if (thread.heldReopen) {
+        // Held reopened notes name only what still waits on the person (not answered since); an archive keeps them held.
+        if (thread.heldReopen && !thread.resolved) {
           for (const m of thread.messages) {
-            if (m.author !== "agent" || this.closedByArchive(thread, m)) continue;
-            const qs = m.questions.filter((q) => thread.told.has(q.id) && !q.setAside && !q.superseded);
+            if (m.author !== "agent") continue;
+            const qs = m.questions.filter((q) => thread.told.has(q.id) && (this.recordState(q) === "open" || this.recordState(q) === "picked"));
             if (qs.length === 0) continue;
             this.addPerson(thread, tick, "reopened");
             for (const q of qs) thread.told.delete(q.id);

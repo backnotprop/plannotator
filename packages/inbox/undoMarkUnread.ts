@@ -1,5 +1,5 @@
 import type { InboxListRow } from '@plannotator/core/inbox-types';
-import { apiPost, inboxApi } from './api';
+import { apiPost, InboxHeldError, inboxApi } from './api';
 import { hasMachineMark, machineOf, threadUrl } from './inboxUrl';
 
 /** Mark unread's exact Undo on a thread it took out of Mark read (`wrote: false`: nothing to put back exactly). Only to an Inbox with `unread-ends-read`. */
@@ -18,12 +18,21 @@ const endsRead = (threadId: string): boolean => hasMachineMark(machineOf(threadI
  * Mark unread's write (App.tsx `markUnread`, the picks' bulkWrites.ts). On a thread marked read whose Inbox is an
  * older linked one (no `unread-ends-read`), whose Mark unread only takes the look back, the Mark read is ended first
  * (`unread`, as Move back did: that Inbox also withdraws a 👍 not yet sent), so the whole job is done there too and
- * the row never keeps offering a Mark unread that answers "Already unread."
+ * the row never keeps offering a Mark unread that answers "Already unread." With that computer asleep the first write
+ * is held: the look still goes, into the outbox right behind it (one queue per machine, in order), so both apply there
+ * in order when it wakes, and the window says it waits. A refused first write sends nothing more.
  */
 export async function markUnreadWrite(threadId: string, wasRead: boolean): Promise<Awaited<ReturnType<typeof inboxApi.markUnread>>> {
   if (wasRead && !endsRead(threadId)) {
-    await inboxApi.markRead(threadId, false);
+    const held = await inboxApi.markRead(threadId, false).then(
+      () => null,
+      (cause: unknown) => {
+        if (cause instanceof InboxHeldError) return cause;
+        throw cause;
+      },
+    );
     const written = await inboxApi.markUnread(threadId);
+    if (held) throw held;
     return { ...written, wrote: true };
   }
   return inboxApi.markUnread(threadId);
