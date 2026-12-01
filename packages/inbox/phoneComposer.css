@@ -105,6 +105,12 @@
 .ib-to-agent:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-to-agent > .ib-agent-mark, .ib-to-agent > svg { flex: none; }
 .ib-to-notready { padding: 4px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+/* The project sheet (FolderMenu on a phone, heading "Start in"; shot v3-project-390): a project row is two lines, its
+   name over its folder, as the where panel's rows; after the line, New scratch folder and Another folder… stay one line. */
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt[data-compose-folder-option]:not(.ib-cp-scratch) { grid-template-areas: "mark agent agent check" "mark path path check"; min-height: 58px; }
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt[data-compose-folder-option]:not(.ib-cp-scratch) .ib-cp-of { display: flex; grid-area: path; font-size: var(--ib-fs-14, 14px); }
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt.ib-cp-scratch { grid-template-areas: "mark agent path check"; }
+.ib-cp-picker.ib-cp-folders[data-phone] .ib-cp-fopt.ib-cp-scratch .ib-cp-of { display: flex; grid-area: path; font-size: var(--ib-fs-14, 14px); }
 .ib-sheet-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; flex: none; min-height: 56px; padding: 8px 10px; border-radius: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ib-sheet-row[aria-disabled] { opacity: 0.5; cursor: default; }
 /* The chosen row is a fill, never a border. */
