@@ -10,6 +10,7 @@ const { inboxApi } = (hasDom ? await import('../api') : {}) as typeof import('..
 const { PullsPage } = (hasDom ? await import('./PullsPage') : {}) as typeof import('./PullsPage');
 const { InboxApiError } = (hasDom ? await import('../apiError') : {}) as typeof import('../apiError');
 const { RISK_ASK_TIMING } = (hasDom ? await import('./riskAskGate') : {}) as typeof import('./riskAskGate');
+const { RISK_ASKED } = (hasDom ? await import('./RiskWaitingDialog') : {}) as typeof import('./RiskWaitingDialog');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 
 const key = (n: number) => `github.com/n/b#${n}`;
@@ -73,6 +74,8 @@ let focused = true;
 const hadFocus = hasDom ? document.hasFocus : null;
 beforeEach(() => {
   Object.assign(RISK_ASK_TIMING, { settleMs: 40, guardMs: 40, tickMs: 5 });
+  // The window's asked PRs: each test is a new window.
+  RISK_ASKED.clear();
   focused = true;
   document.hasFocus = () => focused;
 });
@@ -158,6 +161,7 @@ afterEach(async () => {
   root = null;
   document.body.innerHTML = '';
   for (const restore of restores.splice(0)) restore();
+  RISK_ASKED.clear();
   Object.assign(RISK_ASK_TIMING, TIMING);
   if (hadFocus) document.hasFocus = hadFocus;
 });
@@ -192,7 +196,7 @@ test.skipIf(!hasDom)('after a calm moment on Reviews it asks with the count and 
   expect(asking()!.querySelector('p')!.textContent).toBe('You turned on guided reviews for High. Make one now?');
 });
 
-test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says why and Not now still asks the server; a failed Not now says so once and the next Escape lets the person out without the server; it does not come back that visit', async () => {
+test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says why and Not now still asks the server; a failed Not now closes at once all the same, and the page drawn again never brings it back', async () => {
   spy('pullRisk', async () => ANSWER);
   const sent: unknown[] = [];
   let down = false;
@@ -214,21 +218,29 @@ test.skipIf(!hasDom)('a held Escape does nothing; a refused Make them now says w
   expect(sent.at(-1)).toEqual({ not_now: true, keys: [key(1), key(2)] });
   expect(asking()).toBeNull();
 
+  // The page drawn again (a diff closed back to Reviews) never asks about the same PRs again.
   if (root) await act(async () => root!.unmount());
   document.body.innerHTML = '';
+  await mount();
+  await wait(SETTLED * 3);
+  expect(asking()).toBeNull();
+
+  // A new window's question: Not now while the server is down closes at once, says nothing, and stays closed.
+  if (root) await act(async () => root!.unmount());
+  document.body.innerHTML = '';
+  RISK_ASKED.clear();
   down = true;
   await mount();
   await opened();
   await armed();
-  await press(asking()!);
-  expect(sent.at(-1)).toEqual({ not_now: true, keys: [key(1), key(2)] });
-  expect(asking()!.querySelector('[role="alert"]')!.textContent).toBe('That could not be saved.');
   const before = sent.length;
-  await keyOn(asking()!, 'Escape');
+  await press(asking()!);
   expect(asking()).toBeNull();
-  expect(sent).toHaveLength(before);
-  await wait(SETTLED * 2);
+  expect(sent).toHaveLength(before + 1);
+  expect(sent.at(-1)).toEqual({ not_now: true, keys: [key(1), key(2)] });
+  await wait(SETTLED * 3);
   expect(asking()).toBeNull();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('an answer that briefly names no agent keeps an open dialog; one with the pick off closes it', async () => {
@@ -352,6 +364,8 @@ test.skipIf(!hasDom)('never over a thread, nor for what was put off; never besid
   });
   const posted: unknown[] = [];
   sentTo(posted);
+  // A new window: nothing asked in it yet.
+  RISK_ASKED.clear();
   await mount();
   await opened();
   off = true;

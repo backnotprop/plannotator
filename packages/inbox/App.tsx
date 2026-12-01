@@ -34,7 +34,7 @@ import { applyStreamRecord } from './data/apply/stream';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
-import { leaveRecentViewOnEscape, useListShown } from './app/useListView';
+import { useListShown } from './app/useListView'; import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
@@ -301,7 +301,7 @@ import { hashOf, writeRoute } from './app/writeRoute';
 import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
-import { closeByPerson, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
+import { closeByPerson, closeInPlace, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
 import './configureUI';
@@ -2035,8 +2035,8 @@ function Inbox() {
         closeTo(systemBack);
         return;
       }
-      // An open file owns Escape (the HTML viewer's ladder, the composers). With no thread open, the list's last rung: Recent activity's view goes.
-      if (event.key !== 'Escape' || !routeRef.current.thread || routeRef.current.file) return leaveRecentViewOnEscape(event, routeRef.current);
+      // An open file owns Escape (the HTML viewer's ladder, the composers). No thread open: Reviews' diff or PR pane closes (reviewsEscape.ts), else Recent activity's view goes.
+      if (event.key !== 'Escape' || !routeRef.current.thread || routeRef.current.file) return escapeOnPage(event, routeRef.current);
       // Something inside the thread already used this Escape (the reply's choice at Send goes back to the reply).
       if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
@@ -4877,7 +4877,7 @@ function Inbox() {
       // A window too narrow for the list and the PR's pane: the pane covers the list, as a thread does (stack.ts).
       stacked={stack.thread}
       onNew={() => openCompose({ review: {} })}
-      onOpenStack={(id) => (id ? writeRoute({ page: 'reviews', project, view, thread: null, stack: id, layer: null, ...drawingKept }, { replace: !!route.stack && !phone }) : close({ page: 'reviews', project, view, thread: null, stack: null, layer: null, ...drawingKept }))}
+      onOpenStack={(id) => (id ? writeRoute({ page: 'reviews', project, view, thread: null, stack: id, layer: null, ...drawingKept }, { replace: !!route.stack && !phone }) : closeInPlace({ page: 'reviews', project, view, thread: null, stack: null, layer: null, ...drawingKept }))}
       onScope={({ filter, project: next }) => go(threadId ? { ...route, reviews: { project: next, view: filter } } : { page: 'reviews', project: next, view: filter, thread: null, stack: null, ...drawingKept })}
       onReview={(stack, layer, scope) => go({ page: 'reviews', project, view, thread: null, stack, layer, scope, ...drawingKept })}
       system={
@@ -5229,10 +5229,10 @@ function Inbox() {
         layerKey={route.layer}
         scope={route.scope ?? 'layer'}
         onLayer={(layer, scope) => writeRoute({ ...route, layer, scope }, { replace: true })}
-        onBack={() => close(layerClosed(route))}
+        onBack={() => closeInPlace(layerClosed(route))}
         onPosted={pullsReloadRows}
         onSent={() => {
-          close(layerClosed(route));
+          closeInPlace(layerClosed(route));
           showToast({ icon: 'check', lead: 'Verdict sent', detail: 'in the agent’s thread', speech: 'Your verdict was sent into the agent’s thread.' }, 5000);
         }}
       />

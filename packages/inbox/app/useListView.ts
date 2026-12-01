@@ -231,7 +231,7 @@ function layerShows(layer: Element): boolean {
  * Something else may own this Escape: a field, a layer showing anywhere (some listen on the window after App, so they
  * never get to mark the key used first), or a popup open from where focus is (a tooltip).
  */
-function escapeOwnedElsewhere(from: Element | null): boolean {
+export function escapeOwnedElsewhere(from: Element | null): boolean {
   if (modalOpen()) return true;
   if (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[aria-expanded="true"], [data-popup-open]'))) return true;
   return [...document.querySelectorAll(LAYERS)].some(layerShows);
