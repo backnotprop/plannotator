@@ -8,7 +8,7 @@
  * half done after a crash.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
@@ -194,6 +194,28 @@ describe("a move undone leaves no tag it made", () => {
     const again = openInboxStores(taken.dataDir).opened(WORK)!;
     expect(urgentIn(again)).toHaveLength(1);
     expect(again.threadTags(mine)).toEqual([urgentIn(again)[0]!.id]);
+  });
+
+  // The new Inbox had no tags.json before the move: undone, it has none again (no empty file left behind).
+  test("undone after a crash, or at once after a stage that threw: the new Inbox has no tags.json, as before the move", () => {
+    const crashed = world();
+    const tagsFile = (w: World) => join(w.stores.opened(WORK)!.dir, "tags.json");
+    expect(existsSync(tagsFile(crashed))).toBe(false);
+    crashAfterLines(crashed);
+    expect(existsSync(tagsFile(crashed))).toBe(true);
+    openInboxStores(crashed.dataDir);
+    expect(existsSync(tagsFile(crashed))).toBe(false);
+
+    const threw = world();
+    const work = threw.stores.of(WORK);
+    const real = work.takeMovedThreads.bind(work);
+    work.takeMovedThreads = (...args: Parameters<typeof real>) => {
+      real(...args);
+      throw new Error("disk full");
+    };
+    expect(() => threw.stores.moveThread(threw.thread, WORK)).toThrow("disk full");
+    work.takeMovedThreads = real;
+    expect(existsSync(tagsFile(threw))).toBe(false);
   });
 });
 

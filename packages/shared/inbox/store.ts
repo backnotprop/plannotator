@@ -194,7 +194,7 @@ import { readInboxProjectTags } from "./project-tags";
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
 import { checkInboxPriorityRestore, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
-import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
+import { readInboxTagColours, readInboxThreadTags, removeEmptyInboxTagsFile, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
 import { INBOX_CARD_PR_HINT } from "./cards";
 import { INBOX_CARD_REF_HINT, parseInboxCardRef } from "./card-refs";
@@ -7672,6 +7672,8 @@ export class InboxStore {
     this.reload(new Set(), true);
     const looks = new Map([...this.tagColourState.looks].filter(([id]) => !drop.has(id)));
     if (looks.size !== this.tagColourState.looks.size) this.commitTagColours({ ...this.tagColourState, looks });
+    // Nothing left in tags.json: no file, as before the move made it.
+    removeEmptyInboxTagsFile(this.dir);
   }
 
   /**

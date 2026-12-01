@@ -147,6 +147,20 @@ export function writeInboxTagColours(inboxDirPath: string, colours: InboxTagColo
 }
 
 /**
+ * Multiple Inboxes, a move undone: a tags.json left holding nothing (no mark, no colour, no switch, nothing else) goes,
+ * so the Inbox it was undone from reads as before the move. Any other file is left as it is.
+ */
+export function removeEmptyInboxTagsFile(inboxDirPath: string): void {
+  const { state, rest } = fileState(inboxDirPath);
+  if (state !== "ok" || Object.keys(rest).length > 0 || readInboxThreadTags(inboxDirPath).length > 0) return;
+  try {
+    unlinkSync(fileOf(inboxDirPath));
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
  * Write the marks whole (owner-only). None removes the file. A file a newer
  * Plannotator wrote is refused; one that cannot be read is moved aside first
  * (`tags.json.unreadable-<time>`), as pins.json is.
