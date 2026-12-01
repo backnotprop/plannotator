@@ -165,6 +165,19 @@ import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDi
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
 import { createInboxReplyCommand, inboxHostAgentName, inboxThreadPageUrl } from "./inbox-reply-command";
+import {
+  askedWhereHeld,
+  autoSendDueEverywhere,
+  bridgeClearDeliverNow,
+  bridgeHeldMessage,
+  bridgeRecordDelivery,
+  createInboxTidyWithdraw,
+  deliveryIdWhereHeld,
+  handedToAnywhere,
+  launchedRootsEverywhere,
+  scheduledEverMadeAnywhere,
+  scheduledRunLaunchesEverywhere,
+} from "./inbox-bridge-stores";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
@@ -179,7 +192,6 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
-import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyIsStepsOnly, inboxTidyStepsOnlyWakes } from "@plannotator/shared/inbox/tidy";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { archiveProject, markProjectRead, unarchiveProject, unmarkProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotator/shared/inbox/reask-all";
@@ -3570,30 +3582,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * kept are never deleted by it.
    */
   const stepsOn = () => options.steps ?? loadConfig().inboxSteps === true;
-  /**
-   * A Tidy wake that listed only steps, not yet delivered, once steps are off: withdrawn, so no turn goes out
-   * (amendment 2: turning the switch off stops a Tidy that is already running). Recorded delivered by the Inbox
-   * itself (`INBOX_TIDY_WITHDRAWN_HOST`): no connection, wake or next call hands it, and the run reads "nothing".
-   * Every such wake when the switch turns off; and one at a time (`withdrawnTidy`) as a poll or an MCP next call is
-   * about to hand it (a switch turned off in config.json by hand), so the off state scans nothing more per poll.
-   */
-  const withdraw = (note: InboxMessage) => {
-    try {
-      // Never `recordDelivery`: that would settle the person's earlier replies in the thread as read.
-      store.recordTidyWithdrawn(note.id, INBOX_TIDY_WITHDRAWN_HOST);
-    } catch {
-      // Gone or no longer this session's: nothing to withdraw.
-    }
-  };
-  const withdrawStepsOnlyTidies = () => {
-    if (!stepsOn()) for (const note of inboxTidyStepsOnlyWakes(store)) withdraw(note);
-  };
-  /** Whether a pending item is a steps-only Tidy wake with steps off; if so, it is withdrawn now. */
-  const withdrawnTidy = (item: InboxMessage): boolean => {
-    if (!item.tidy?.wake || !inboxTidyIsStepsOnly(item.body) || stepsOn()) return false;
-    withdraw(item);
-    return true;
-  };
+  // A steps-only Tidy wake, once steps are off: withdrawn, in the Inbox holding it (inbox-bridge-stores.ts).
+  const { withdrawStepsOnlyTidies, withdrawnTidy } = createInboxTidyWithdraw({ stores, stepsOn });
   const saveSteps = (input: unknown, validateOnly = false) => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
       throw new InboxError("validation_error", "steps: { on: boolean }.", { field: "steps" });
@@ -4134,7 +4124,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (kept) saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, launch_tip: kept } });
   };
   const launchTipState = (): LaunchTipState => {
-    const launched = store.launchedRoots().length > 0;
+    const launched = launchedRootsEverywhere(stores).length > 0;
     // One started before this Inbox kept the mark (an upgrade): kept now, while its thread is still here.
     if (launched) keepLaunchedOnce();
     return { launched, saved: loadConfig().inboxReveals?.launch_tip };
@@ -4911,7 +4901,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
     const t3Thread = bridgeHost(body) === INBOX_T3_HOST;
     const handedOut = () => {
-      const t3Handed = t3Thread ? new Set(store.handover.handedTo(session)) : null;
+      const t3Handed = t3Thread ? new Set(handedToAnywhere(stores, session)) : null;
       // Nor anything the T3 wake works on now or holds a `t3 thread send` claim for (on disk: across restarts too).
       return live.pendingOf(session, { tags }).filter((item) => !withdrawnTidy(item.message) && !t3Handed?.has(item.message.id) && !(t3Thread && t3Wake.holds(item.as, item.message)));
     };
@@ -4929,7 +4919,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const reloadOffer = () => live.reloadAnswerFor(session, body);
     const items = handedOut();
     const now = commands(items);
-    if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
+    if (requested === 0) askedWhereHeld(stores, items.map((item) => item.message), session);
     if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
       answered();
       return json({ commands: now, ...askWaits(), ...reloadOffer() });
@@ -4982,7 +4972,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Send now could not go into the running turn: the reply reads as queued again and waits for idle.
     if (body.type === "send_now_failed" && typeof body.id === "string") {
       live.steerDone(session);
-      store.clearDeliverNow(body.id, acting);
+      bridgeClearDeliverNow(stores, body.id, acting);
       return json({ ok: true });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
@@ -4991,20 +4981,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     live.steerDone(session);
     live.tookItem(session);
     // A wake a linked computer handed it (inbox-far-wakes.ts): marked here, and that computer is told through the outbox.
-    const far = store.message(body.id) ? null : farWakes.delivered(session, body.id);
+    const far = bridgeHeldMessage(stores, body.id) ? null : farWakes.delivered(session, body.id);
     if (far) {
       tellFarDelivered(far, session);
       return json({ ok: true });
     }
     // An item the Inbox marked to go in by itself: whether it went into the running turn, or waited for the
     // turn to end (the session was seen idle after the mark: its own Ask question held the turn).
-    const marked = store.message(body.id);
+    const marked = bridgeHeldMessage(stores, body.id);
     const markedAt = marked
       ? marked.tags?.find((tag) => tag.session === acting && tag.deliver_now_by === "auto")?.deliver_now_at ??
         (marked.deliver_now_by === "auto" ? marked.deliver_now_at : null)
       : null;
     const intoTurn = markedAt ? live.deliveredIntoTurn(session, markedAt) : undefined;
-    const reply = store.recordDelivery(body.id, { host, session: acting, ...(intoTurn !== undefined ? { intoTurn } : {}) });
+    const reply = bridgeRecordDelivery(stores, body.id, { host, session: acting, ...(intoTurn !== undefined ? { intoTurn } : {}) });
     // The Claude Code mod in a T3 thread's Claude put it in.
     if (host === INBOX_T3_HOST) noteT3Route({ route: "mod", agent: "claude", thread: reply.thread_id, reply: reply.id });
     return json({ ok: true, delivery: reply.delivery });
@@ -5176,7 +5166,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let launchReady = false;
   /** A Codex thread a launch of this Inbox started (not deleted): only its host takes the thread's items. */
   const launchedCodex = (session: string) =>
-    [...store.launchedRoots(), ...store.scheduledRunLaunches()].some(
+    [...launchedRootsEverywhere(stores), ...scheduledRunLaunchesEverywhere(stores)].some(
       (m) => m.launch?.agent === INBOX_CODEX_HOST && !m.launch.deleted_at && m.to?.host === INBOX_CODEX_HOST && m.to.session === session,
     );
   // T3 Code on this machine: both T3 wakes send through its `t3` command first, with no sign-in (inbox-t3-local.ts).
@@ -5241,7 +5231,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     local: t3Local,
     holdsPoll: (session) => live.holdsPollNow(INBOX_T3_HOST, session),
     polledLately: (session) => live.pollsNow(INBOX_T3_HOST, session),
-    claimed: (item, session) => inboxClaimDirs(store.dir, store.deliveryIdOf(item, session), session).some((dir) => existsSync(dir)),
+    claimed: (item, session) => inboxClaimDirs(store.dir, deliveryIdWhereHeld(stores, item, session), session).some((dir) => existsSync(dir)),
     resweep: (ms) => {
       if (t3Resweeps.has(ms)) return;
       const timer = setTimeout(() => {
@@ -5326,7 +5316,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     try {
       // Its own items, and those of the sessions its conversation continues: their clocks run under this session.
       for (const owed of [session, ...live.inheritedBy(session)]) {
-        store.autoSendDue(owed, { afterMs: live.autoSendAfterMs, tags, clockOf: (id) => live.waitClockOf(session, id) });
+        autoSendDueEverywhere(stores, owed, { afterMs: live.autoSendAfterMs, tags, clockOf: (id) => live.waitClockOf(session, id) });
       }
     } catch (error) {
       process.stderr.write(`Inbox: a reply did not go in by itself: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -5677,7 +5667,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     routinesIntroOpen({
       supported: scheduledCap.wire().scheduled_threads !== undefined,
       saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
-      routineMade: () => store.scheduledEverMade(),
+      routineMade: () => scheduledEverMadeAnywhere(stores),
       launchOn: () => launch.enabled(),
       waits,
       goodDays: routinesGoodDays,
