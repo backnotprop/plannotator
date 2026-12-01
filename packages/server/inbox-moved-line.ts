@@ -26,7 +26,7 @@ export function movedThreadSentence(stores: InboxRouter | undefined, holder: Inb
   const saw = sessionLastSawThread(holder, who, threadId, exclude);
   if (saw === null) return null;
   const since = Date.parse(saw);
-  const moves = readMoveLines(stores.first.dir).filter((entry) => entry.thread === threadId && entry.phase === "done" && Date.parse(entry.at) > since);
+  const moves = readMoveLines(stores.first.dir).filter((entry) => entry.thread === threadId && entry.phase === "done" && !entry.placed && Date.parse(entry.at) > since);
   if (moves.length === 0) return null;
   const to = moves.at(-1)!.to;
   if (moves[0]!.from === to) return null;

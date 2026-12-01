@@ -15,6 +15,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxListSections } from "@plannotator/shared/inbox/list";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { readMoveLines } from "@plannotator/shared/inbox/move";
 import { INBOX_SESSION_INBOXES_FILE, INBOX_THREAD_INBOXES_FILE } from "@plannotator/shared/inbox/inboxes";
 import { archiveProject, markProjectRead } from "@plannotator/shared/inbox/project-batch";
 import { createInboxInboxes } from "./inbox-inboxes";
@@ -45,7 +46,7 @@ function setup(dir?: string, routed = false) {
     store,
     ...(stores
       ? {
-          moveThread: (threadId: string, to: string) => stores.moveThread(threadId, to),
+          moveThread: (threadId: string, to: string, placed?: boolean) => stores.moveThread(threadId, to, placed ? { placed: true } : {}),
           holderOf: (threadId: string) => stores.forThread(threadId),
           heldIn: (threadId: string) => {
             const held = stores.ofThread(threadId);
@@ -176,10 +177,24 @@ describe("the Inboxes' routes", () => {
     expect(again.store.isThreadRoot(a.id)).toBe(false);
     expect(again.inboxes.inboxOfThread(a.id)).toBe(lab.id);
     expect(again.store.inboxes.placedThreads()).toEqual([]);
+    // The person did not move it now: the move is marked so no agent is told it moved.
+    expect(readMoveLines(again.store.dir).filter((entry) => entry.thread === a.id).every((entry) => entry.placed === true)).toBe(true);
     // Another start moves nothing again.
     const third = setup(t.root, true);
     expect(third.stores!.opened(lab.id)?.isThreadRoot(a.id)).toBe(true);
     expect(third.inboxes.inboxOfThread(a.id)).toBe(lab.id);
+  });
+
+  test("with the stores wired, Move to Inbox… into an Inbox this computer does not have (unknown or deleted) is refused and makes no store", async () => {
+    const t = setup(undefined, true);
+    const a = t.send("ses_a", "Rollback notes", "Rollback");
+    const unknown = "box_01KZZZZZZZZZZZZZZZZZZZZZZZ";
+    await expect(t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: unknown })).rejects.toMatchObject({ code: "inbox_not_found" });
+    expect(existsSync(join(t.root, "inboxes", unknown))).toBe(false);
+    const gone = (await t.call("POST", "/api/inbox/inboxes", { name: "Old", colour: "teal" })).body.inbox;
+    await t.call("POST", `/api/inbox/inboxes/${gone.id}`, { deleted: true });
+    await expect(t.call("POST", `/api/inbox/threads/${a.id}/inbox`, { inbox: gone.id })).rejects.toMatchObject({ code: "inbox_not_found" });
+    expect(t.store.isThreadRoot(a.id)).toBe(true);
   });
 
   test("Move to Inbox… checks the id's form only: a well-formed id not known here is kept (a forwarded write must not get a 4xx)", async () => {

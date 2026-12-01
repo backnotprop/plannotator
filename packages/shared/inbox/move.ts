@@ -39,6 +39,8 @@ export interface InboxMoveEntry {
   /** The cards whose only thread it is and the routines posting to it: they go with it (absent: none). */
   cards?: string[];
   routines?: string[];
+  /** A placement the start-up fold carried out (the person did not move it now): no agent is told it moved. */
+  placed?: true;
 }
 
 /** What a move needs of the router (stores.ts `InboxStores`). */
@@ -57,6 +59,8 @@ export interface InboxMoveOptions {
   now?: () => Date;
   /** Tests: called after each stage; a throw there is a crash (nothing after it runs, no clean-up). */
   fault?: (stage: InboxMoveStage) => void;
+  /** The start-up fold of an older placement (`InboxMoveEntry.placed`). */
+  placed?: boolean;
 }
 
 /** The move's answer: where the thread was and is. `from === to`: nothing moved. */
@@ -92,7 +96,7 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   // The destination already has lines of this thread (two copies a lost journal kept): copying again would say them twice.
   if (target.threadMessageIds(threadId).length > 0) throw new InboxError("validation_error", "This thread is still moving. Try again.");
   const now = options.now ?? (() => new Date());
-  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also) };
+  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also), ...(options.placed ? { placed: true as const } : {}) };
   const journal = (phase: InboxMovePhase) => appendMoveLine(stores.first.dir, { ...entry, phase, at: now().toISOString() });
   // The tests' crash: a throw from `fault`, inside a stage or after one, runs nothing more (no settle, no clean-up).
   let crashed = false;

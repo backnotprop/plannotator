@@ -107,6 +107,16 @@ test("a move undone before it settled says nothing, and moves that end where the
   expect(count(await w.read(), "The person moved")).toBe(0);
 });
 
+test("a placement the start-up fold carried out (the person did not move it now) is never told", async () => {
+  const w = world();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+  await tick();
+  w.stores.moveThread(w.asked.id, WORK, { placed: true });
+  await tick();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+  expect(count(await w.send("Hello."), "The person moved")).toBe(0);
+});
+
 test("with one Inbox nothing is ever told, whatever the journal says", async () => {
   const w = world(false);
   await w.read();

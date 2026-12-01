@@ -1423,7 +1423,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const inboxes = createInboxInboxes({
     on: inboxesOn,
     store,
-    moveThread: (threadId, to) => stores.moveThread(threadId, to),
+    moveThread: (threadId, to, placed) => stores.moveThread(threadId, to, placed ? { placed: true } : {}),
     holderOf: (threadId) => stores.forThread(threadId),
     heldIn: (threadId) => {
       const held = stores.ofThread(threadId);

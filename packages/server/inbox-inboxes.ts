@@ -55,7 +55,7 @@ export function createInboxInboxes(options: {
    */
   on?: () => boolean;
   /** Multiple Inboxes' stores (`InboxStores.moveThread`): Move to Inbox… moves the thread's records. None: the side file only. */
-  moveThread?: (threadId: string, to: string) => unknown;
+  moveThread?: (threadId: string, to: string, placed?: boolean) => unknown;
   /** The store holding a thread (`InboxStores.forThread`); none: `store`. */
   holderOf?: (threadId: string) => Pick<InboxesStore, "message">;
   /** The Inbox whose store holds a thread, or null (`InboxStores`); with `moveThread`, the one source of a moved thread's Inbox. */
@@ -77,7 +77,8 @@ export function createInboxInboxes(options: {
         try {
           // The Inbox the windows showed it in (its entry): after the fold its store says the same, so no change is told.
           const shown = state.inboxOf(threadId, live);
-          if ((options.heldIn(threadId) ?? INBOX_FIRST_ID) === INBOX_FIRST_ID) options.moveThread(threadId, inbox);
+          // `placed`: the person did not move it now, so no agent is told it moved (inbox-moved-line.ts).
+          if ((options.heldIn(threadId) ?? INBOX_FIRST_ID) === INBOX_FIRST_ID) options.moveThread(threadId, inbox, true);
           state.threadMoved(threadId, shown);
         } catch (error) {
           process.stderr.write(`plannotator inbox: thread ${threadId} stays where it is for now: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -194,6 +195,8 @@ export function createInboxInboxes(options: {
       // By form only: an id not known here yet is kept (see the head of this file).
       if (!isInboxBoxId(to)) throw new InboxError("validation_error", "inbox: the id of an Inbox.", { field: "inbox" });
       if (options.moveThread && options.heldIn) {
+        // Only into an Inbox this computer has: a store is never made from an id it does not know.
+        if (to !== INBOX_FIRST_ID && !state.live().has(to)) throw new InboxError("inbox_not_found", "No such Inbox.", { field: "inbox" });
         // The thread's records move into that Inbox's store (shared/inbox/move.ts; `thread_not_found` when none holds
         // it): its store is then where its Inbox is read. The change tells the windows (`event: inboxes`).
         const from = inboxOfThread(threadId);
