@@ -33,8 +33,8 @@ function cardButtonOf(target: EventTarget | null): HTMLElement | null {
 }
 
 /** The list a card sits in (a lane, the Done or Cancelled list, a phone's group) and its heading. */
-const LIST = '[data-lane], .ib-blist';
-const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button';
+const LIST = '[data-lane], .ib-blist, [data-board-list]';
+const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button, .ib-blgroup-h button';
 
 /**
  * A Board card's right-click menu (approval "inbox-board-card-menu", layout
