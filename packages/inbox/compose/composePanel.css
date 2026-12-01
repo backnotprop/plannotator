@@ -1,7 +1,8 @@
 /* New message's panels (approval .product/approved/new-message-launcher-v3/, V3 · Panel; ComposePanel.tsx). A chip on
    the To line turns the dialog body into a picker in place: the body steps aside (its words, files and name stay
    mounted, hidden), the panel takes its room. Theme tokens only. */
-dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !important; }
+/* A tooltip portaled into the dialog (a who row's place logo: "Starts in Orca") is not body: it stays shown. */
+dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl, :has([data-pn-tooltip])) { display: none !important; }
 .ib-pnl { display: flex; flex-direction: column; flex: 1 1 auto; min-height: min(372px, calc(100vh - max(16px, 12vh) - 72px)); }
 .ib-pnl-filter { height: 40px; }
 .ib-pnl-cols { display: flex; flex: 1 1 auto; min-height: 0; }
