@@ -310,6 +310,18 @@ div.sfd-r8 .sfd .cfl.id {
     align-self: flex-start;
   }
 }
+/* Below 360px the sentence beside the logo broke into three or four short lines: put the logo
+   on its own row and the sentence under it, at the row's 16px inset. */
+@media (max-width: 359px) {
+  div.sfd-r8 .sfd .cf {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  div.sfd-r8 .sfd .cfl.id {
+    margin: 0 0 12px;
+    transform: none;
+  }
+}
 
 /* The hero ground's name tags hold the agent's mark as <i class="mk"><img></i> (front-r11.js).
    The page's general .mk rule paints the box in currentColor through the mask in --m, which a
