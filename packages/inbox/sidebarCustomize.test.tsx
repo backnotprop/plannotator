@@ -132,7 +132,7 @@ test.skipIf(!hasDom)('the right-click menu: a checkbox per item that hides and i
   await rightClick(document.querySelector('[data-board-nav]')!);
   expect(menu()).not.toBeNull();
   // No Inbox or Settings (they never hide), no Usage (not drawn here); Reviews, unticked: Code review is off here (sidebarShow.ts).
-  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'board', 'reviews', 'drafts', 'starred', 'projects', 'copy-prompt', 'help', 'theme']);
+  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'drafts', 'board', 'reviews', 'starred', 'projects', 'copy-prompt', 'help', 'theme']);
   const boxes = [...document.querySelectorAll('[data-sidebar-toggle]')];
   expect(boxes.every((box) => box.getAttribute('role') === 'menuitemcheckbox' && box.getAttribute('aria-checked') === String(box.getAttribute('data-sidebar-toggle') !== 'reviews'))).toBe(true);
   expect(menu()!.textContent).toContain('Customize sidebar…');
@@ -197,7 +197,7 @@ test.skipIf(!hasDom)('the panel: Top and Bottom in the sidebar\'s order, a switc
   await act(async () => openSidebarCustomizer(null));
   const rows = (stack: string) => [...panel()!.querySelectorAll(`[data-sbc-zone="${stack}"] [data-sbc-row]`)].map((el) => el.getAttribute('data-sbc-row'));
   // Reviews is listed with Code review off, its switch off (sidebarShow.ts).
-  expect(rows('top')).toEqual(['search', 'new-message', 'inbox', 'board', 'artifacts', 'reviews', 'drafts']);
+  expect(rows('top')).toEqual(['search', 'new-message', 'inbox', 'drafts', 'board', 'artifacts', 'reviews']);
   expect(rows('bottom')).toEqual(['copy-prompt', 'settings']);
   // The logo heads Top; the Settings row's buttons sit under Settings: they hide, they have no grip.
   expect(panel()!.querySelector('[data-sbc-fixed="logo"] .ib-sbc-grip')).toBeNull();
@@ -353,7 +353,7 @@ test.skipIf(!hasDom)('Agents is listed in the menu and the panel only while the 
   expect(panel()!.querySelector('[data-sbc-zone="top"]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(panel()!.querySelector('[data-sbc-zone="bottom"]')!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   await rightClick(agentsHeading()!);
-  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'board', 'reviews', 'drafts', 'starred', 'agents', 'projects', 'copy-prompt', 'help', 'theme']);
+  expect(toggles()).toEqual(['logo', 'search', 'new-message', 'drafts', 'board', 'reviews', 'starred', 'agents', 'projects', 'copy-prompt', 'help', 'theme']);
 });
 
 test.skipIf(!hasDom)('hiding Agents takes the whole section away, saves it, and a reload keeps it; showing puts it back', async () => {
