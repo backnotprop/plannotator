@@ -647,4 +647,16 @@ describe("computePlanDiff — reference-link definition edits (PR #1168)", () =>
     expect(removedText).toContain("old");
     expect(addedText).toContain("new");
   });
+
+  test("Unicode snake_case identifiers keep intraword underscores intact during inline diff", () => {
+    const res = computeInlineDiff(
+      "تحديث ملف_البيانات_القديم الآن",
+      "تحديث ملف_البيانات_الجديد الآن",
+    );
+    expect(res).not.toBeNull();
+    const joined = res!.tokens.map((t) => t.value).join("");
+    expect(joined).toContain("ملف_البيانات_القديم");
+    expect(joined).toContain("ملف_البيانات_الجديد");
+    expect(joined).not.toContain("PLDIFFEMPH");
+  });
 });

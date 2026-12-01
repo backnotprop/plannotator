@@ -10,9 +10,16 @@
  * inner, same shape as `git diff --word-diff`.
  */
 
-import { diffLines, diffWordsWithSpace, type Change } from "diff";
+import { Diff, diffLines, type Change } from "diff";
 import { parseMarkdownToBlocks } from "./parser";
 import type { Block } from "../types";
+
+const UNICODE_WORD_TOKEN_RE =
+  /(\r?\n)|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]\p{M}*|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{M}\p{N}_])+|[^\S\n\r]+|[\s\S]/gu;
+const unicodeWordsWithSpaceDiff = new Diff();
+unicodeWordsWithSpaceDiff.tokenize = (value: string) => value.match(UNICODE_WORD_TOKEN_RE) || [];
+const diffUnicodeWordsWithSpace = (oldStr: string, newStr: string): Change[] =>
+  unicodeWordsWithSpaceDiff.diff(oldStr, newStr) as Change[];
 
 const normalizeLineEndings = (text: string): string => text.replace(/\r\n?/g, "\n");
 
@@ -321,23 +328,23 @@ const PAIR_SENTINEL_PATTERN = /PLDIFFEMPH\d+ZZ/g;
 const PAIR_PATTERNS: Array<{ delim: string; regex: RegExp }> = [
   // Triples first so `***foo***` (bold+italic) atomizes as one token
   // instead of being split into `**` pair plus a leftover `*`.
-  { delim: "***", regex: /(?<!\w)\*\*\*(\S(?:[\s\S]*?\S)?)\*\*\*(?!\w)/g },
+  { delim: "***", regex: /(?<![\p{L}\p{M}\p{N}_])\*\*\*(\S(?:[\s\S]*?\S)?)\*\*\*(?![\p{L}\p{M}\p{N}_])/gu },
   {
     delim: "___",
-    regex: /(?<![A-Za-z0-9])___(\S(?:[\s\S]*?\S)?)___(?![A-Za-z0-9])/g,
+    regex: /(?<![\p{L}\p{M}\p{N}])___(\S(?:[\s\S]*?\S)?)___(?![\p{L}\p{M}\p{N}])/gu,
   },
-  { delim: "**", regex: /(?<!\w)\*\*(\S(?:[\s\S]*?\S)?)\*\*(?!\w)/g },
+  { delim: "**", regex: /(?<![\p{L}\p{M}\p{N}_])\*\*(\S(?:[\s\S]*?\S)?)\*\*(?![\p{L}\p{M}\p{N}_])/gu },
   // `__` with word-boundary guard to protect intraword underscores
-  // (e.g., `my__var__name`). Same for `_` below.
+  // (e.g., `my__var__name`, `ملف__البيانات`). Same for `_` below.
   {
     delim: "__",
-    regex: /(?<![A-Za-z0-9])__(\S(?:[\s\S]*?\S)?)__(?![A-Za-z0-9])/g,
+    regex: /(?<![\p{L}\p{M}\p{N}])__(\S(?:[\s\S]*?\S)?)__(?![\p{L}\p{M}\p{N}])/gu,
   },
-  { delim: "~~", regex: /(?<!\w)~~(\S(?:[\s\S]*?\S)?)~~(?!\w)/g },
-  { delim: "*", regex: /(?<!\w)\*(\S(?:[^*]*?\S)?)\*(?!\w)/g },
+  { delim: "~~", regex: /(?<![\p{L}\p{M}\p{N}_])~~(\S(?:[\s\S]*?\S)?)~~(?![\p{L}\p{M}\p{N}_])/gu },
+  { delim: "*", regex: /(?<![\p{L}\p{M}\p{N}_])\*(\S(?:[^*]*?\S)?)\*(?![\p{L}\p{M}\p{N}_])/gu },
   {
     delim: "_",
-    regex: /(?<![A-Za-z0-9])_(\S(?:[^_]*?\S)?)_(?![A-Za-z0-9])/g,
+    regex: /(?<![\p{L}\p{M}\p{N}])_(\S(?:[^_]*?\S)?)_(?![\p{L}\p{M}\p{N}])/gu,
   },
 ];
 
@@ -389,7 +396,7 @@ function restoreEmphasisPairs(
 // are already hidden and not re-processed here.
 const HYPHEN_SENTINEL = "PLDIFFHYZZ";
 const HYPHEN_SENTINEL_PATTERN = /PLDIFFHYZZ/g;
-const HYPHEN_INFIX_PATTERN = /(?<=\w)-(?=\w)/g;
+const HYPHEN_INFIX_PATTERN = /(?<=[\p{L}\p{M}\p{N}_])-(?=[\p{L}\p{M}\p{N}_])/gu;
 
 function substituteHyphens(text: string): string {
   return text.replace(HYPHEN_INFIX_PATTERN, HYPHEN_SENTINEL);
@@ -416,7 +423,7 @@ function restoreHyphens(value: string): string {
 // Single-site dirty runs pass through so isolated swaps keep word-level
 // highlighting.
 const THIN_UNCHANGED_RE =
-  /^[\s,.;:—–"'‘’“”]+$/;
+  /^[\s,.;:،؛؟—–"'‘’“”]+$/;
 
 function isChangeToken(t: InlineDiffToken): boolean {
   return t.type !== "unchanged";
@@ -557,7 +564,7 @@ export function computeInlineDiff(
   substA = substituteHyphens(substA);
   substB = substituteHyphens(substB);
 
-  const changes = diffWordsWithSpace(substA, substB);
+  const changes = diffUnicodeWordsWithSpace(substA, substB);
   const rawTokens: InlineDiffToken[] = changes.map((c) => ({
     type: c.added ? "added" : c.removed ? "removed" : "unchanged",
     value: restoreCodeSpans(
@@ -602,7 +609,7 @@ export function computeCodeInlineDiff(oldText: string, newText: string): InlineD
   // A chunk ends with its line's newline; diffing without it keeps a token from
   // straddling the end of the block.
   const strip = (text: string) => text.replace(/\n$/, "");
-  return diffWordsWithSpace(strip(oldText), strip(newText)).map((c) => ({
+  return diffUnicodeWordsWithSpace(strip(oldText), strip(newText)).map((c) => ({
     type: c.added ? "added" : c.removed ? "removed" : "unchanged",
     value: c.value,
   }));

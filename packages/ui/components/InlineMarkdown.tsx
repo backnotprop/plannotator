@@ -1120,7 +1120,7 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    match = !/\w/.test(previousChar)
+    match = !/[\p{L}\p{M}\p{N}_]/u.test(previousChar)
       ? scan.underscoreEmphasis(at)
       : null;
     if (match) {
