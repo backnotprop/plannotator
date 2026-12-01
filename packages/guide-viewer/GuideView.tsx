@@ -47,6 +47,8 @@ interface GuideViewProps {
   fitFileHeights?: boolean;
   /** Given the guide's root element, for a host's own listeners on it (the Inbox's link hover cards). */
   rootRef?: React.RefObject<HTMLDivElement | null>;
+  /** Filled with "go to the next (1) / previous (-1) chapter", for a host's keys (the review app's J / K). */
+  chapterStepRef?: React.MutableRefObject<((step: 1 | -1) => void) | null>;
 }
 
 export interface ResolvedGuideSections {
@@ -103,6 +105,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
   threadHeading = false,
   fitFileHeights,
   rootRef,
+  chapterStepRef,
 }) => {
   const fit = fitFileHeights ?? bare;
   const host = useGuideHost();
@@ -167,16 +170,19 @@ export const GuideView: React.FC<GuideViewProps> = ({
     [resolved],
   );
   const viewRef = useRef<HTMLDivElement>(null);
+  // The chapter last jumped to opens even when folded (reviewed, or `collapsed` in the guide).
+  const [openRequest, setOpenRequest] = useState<{ index: number; token: number } | null>(null);
   const jumpToChapter = useCallback(
     (index: number) => {
-      const first = resolved.sectionFiles[index]?.[0];
+      setOpenRequest((previous) => ({ index, token: (previous?.token ?? 0) + 1 }));
+      const first = (index < guide.sections.length ? resolved.sectionFiles[index] : resolved.unplacedFiles)?.[0];
       if (first) {
         handleRequestReveal(first.path);
         return;
       }
       viewRef.current?.querySelector(`[data-guide-section="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     },
-    [resolved, handleRequestReveal],
+    [guide.sections.length, resolved, handleRequestReveal],
   );
   const renderLink = useCallback<GuideLinkRenderer>(
     (href, label, key) => {
@@ -214,6 +220,33 @@ export const GuideView: React.FC<GuideViewProps> = ({
         : null,
     [guide.unplacedFiles, hasUnplaced],
   );
+
+  // Stepping starts from the chapter last stepped to while the focused file is still the one that step left, else
+  // from the focused file's chapter (the reader scrolled or clicked since). "Everything else" is the last stop.
+  const chapterCount = guide.sections.length + (unplacedSection ? 1 : 0);
+  const lastStepRef = useRef<{ index: number; file: string | null } | null>(null);
+  const stepChapter = useCallback(
+    (step: 1 | -1) => {
+      if (chapterCount === 0) return;
+      const last = lastStepRef.current;
+      const focusedIndex = effectiveFocusedFile === null
+        ? -1
+        : [...resolved.sectionFiles, resolved.unplacedFiles].findIndex((files) => files.some((file) => file.path === effectiveFocusedFile));
+      const current = last && last.file === effectiveFocusedFile ? last.index : focusedIndex;
+      const next = Math.min(Math.max(current + step, 0), chapterCount - 1);
+      const first = (next < guide.sections.length ? resolved.sectionFiles[next] : resolved.unplacedFiles)?.[0];
+      lastStepRef.current = { index: next, file: first?.path ?? effectiveFocusedFile };
+      jumpToChapter(next);
+    },
+    [chapterCount, effectiveFocusedFile, resolved, guide.sections.length, jumpToChapter],
+  );
+  useEffect(() => {
+    if (!chapterStepRef) return;
+    chapterStepRef.current = stepChapter;
+    return () => {
+      chapterStepRef.current = null;
+    };
+  }, [chapterStepRef, stepChapter]);
 
   // The thread's heading holds the actions itself, on its title's line.
   const actions = !threadHeading && (headerActions || addGlobalComment) ? (
@@ -323,6 +356,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             renderLink={renderLink}
             fitFileHeights={fit}
             {...(actionsOnTab && index === 0 ? { tabLead: actions } : {})}
+            {...(openRequest?.index === index ? { openToken: openRequest.token } : {})}
           />
         ))}
 
@@ -340,6 +374,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             onRequestReveal={handleRequestReveal}
             fitFileHeights={fit}
             {...(actionsOnTab && firstCardIndex === guide.sections.length ? { tabLead: actions } : {})}
+            {...(openRequest?.index === guide.sections.length ? { openToken: openRequest.token } : {})}
           />
         )}
       </div>

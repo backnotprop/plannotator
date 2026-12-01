@@ -428,7 +428,8 @@ export function sanitizeGuideSection(raw: unknown): GuideSection | null {
   // Keeping the section (titled) beats dropping it: its files were PLACED by
   // the model, so they're not in unplacedFiles and dropping would silently
   // orphan them from the guide's coverage story.
-  return { title: title.trim() ? title : "Untitled section", overview, diffs };
+  // `collapsed: true` (draw the chapter folded) survives; anything else is dropped like any stray field.
+  return { title: title.trim() ? title : "Untitled section", overview, diffs, ...(s.collapsed === true && { collapsed: true }) };
 }
 
 /** Sanitizes a raw sections array (see `sanitizeGuideSection`). Shared by the

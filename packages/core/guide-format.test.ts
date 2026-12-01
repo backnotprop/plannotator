@@ -69,7 +69,7 @@ describe("parseGuideSnapshot rejects what it must", () => {
     ["unknown top-level field", (s) => (s.annotations = []), "$"],
     ["unknown guide field", (s) => (s.guide.saved = true), "$.guide"],
     ["unknown section field", (s) => (s.guide.sections[0].order = 1), "$.guide.sections[0]"],
-    ["unknown version", (s) => (s.version = 6), "$.version"],
+    ["unknown version", (s) => (s.version = 7), "$.version"],
     // Version 1 has no overview: a v1 reader never sees one.
     ["overview on a version-1 snapshot", (s) => (s.guide.overview = { text: "x" }), "$.guide"],
     ["empty overview text", (s) => { s.version = 2; s.guide.overview = { text: "  " }; }, "$.guide.overview.text"],
@@ -451,4 +451,49 @@ describe("format version 5: a chapter's diagram", () => {
       if (!parsed.ok) expect(parsed.error.path.startsWith("$.guide.sections[0].diagram")).toBe(true);
     });
   }
+});
+
+describe("format version 6: a chapter folded by default", () => {
+  const pieces = {
+    reviewed: [false, false],
+    review: { rawPatch: FIXTURE_PATCH_TS_JSON, gitRef: "origin/main..HEAD", diffType: "since-base", base: "origin/main", source: FIXTURE_V1_LOCAL.source },
+    generator: FIXTURE_V1_LOCAL.generator,
+    exportedAt: FIXTURE_V1_LOCAL.exportedAt,
+  };
+  const { reviewed: _r, ...base } = FIXTURE_V1_LOCAL.guide;
+  const folded = (collapsed: unknown, diagram?: unknown) => ({
+    ...base,
+    sections: base.sections.map((section, i) => (i === 0 ? { ...section, collapsed, ...(diagram ? { diagram } : {}) } : section)),
+  });
+  const build = (collapsed: unknown, diagram?: unknown) => buildGuideSnapshot({ ...pieces, guide: folded(collapsed, diagram) as typeof base });
+
+  test("a folded chapter builds version 6 and reads back folded, on that chapter only", () => {
+    const built = build(true);
+    expect(built.version).toBe(6);
+    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(built)));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.guide.sections[0]!.collapsed).toBe(true);
+    expect("collapsed" in parsed.value.guide.sections[1]!).toBe(false);
+  });
+
+  test("version 6 keeps a chapter's diagram", () => {
+    const mermaid = { kind: "mermaid" as const, source: "flowchart LR\n  a --> b" };
+    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(build(true, mermaid))));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.guide.sections[0]!.diagram).toEqual(mermaid);
+  });
+
+  test("collapsed: false writes no key and keeps the old version", () => {
+    const built = build(false);
+    expect(built.version).toBe(1);
+    expect("collapsed" in built.guide.sections[0]!).toBe(false);
+  });
+
+  test("a folded chapter is refused below version 6, and a non-boolean is refused", () => {
+    const doc = JSON.parse(JSON.stringify(build(true)));
+    for (const version of [1, 2, 3, 4, 5]) expect(parseGuideSnapshot({ ...doc, version }).ok).toBe(false);
+    doc.guide.sections[0].collapsed = "yes";
+    expect(parseGuideSnapshot(doc).ok).toBe(false);
+  });
 });

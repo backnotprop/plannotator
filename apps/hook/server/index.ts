@@ -1851,6 +1851,7 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -2938,6 +2939,7 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,

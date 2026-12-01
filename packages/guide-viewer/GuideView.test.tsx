@@ -116,6 +116,7 @@ async function renderView(
     engineLabel?: string;
     fitFileHeights?: boolean;
     showReviewed?: boolean;
+    chapterStepRef?: React.MutableRefObject<((step: 1 | -1) => void) | null>;
   } = {},
 ) {
   const Harness = () => {
@@ -140,6 +141,7 @@ async function renderView(
           engineLabel={options.engineLabel}
           fitFileHeights={options.fitFileHeights}
           {...(options.showReviewed === undefined ? {} : { showReviewed: options.showReviewed })}
+          {...(options.chapterStepRef ? { chapterStepRef: options.chapterStepRef } : {})}
         />
       </GuideHostProvider>
     );
@@ -1018,5 +1020,59 @@ describe('GuideView bare (the Inbox PR page)', () => {
     } finally {
       strip.remove();
     }
+  });
+});
+
+describe('GuideView chapters folded by default and stepped through', () => {
+  const chapterOpen = (index: number) => host!.querySelector(`[data-guide-section="${index}"] [data-guide-section-grid]`) !== null;
+  const guide = () => makeGuide({
+    sections: [
+      { title: 'First', overview: '', diffs: [{ file: 'a.ts' }] },
+      { title: 'Second', overview: 'See [the first](chapter:1).', diffs: [{ file: 'b.ts' }], collapsed: true },
+      { title: 'Third', overview: '', diffs: [{ file: 'c.ts' }], collapsed: false },
+    ],
+    reviewed: [false, false, false],
+  });
+  const files = [makeFile('a.ts'), makeFile('b.ts'), makeFile('c.ts')];
+
+  test.skipIf(!hasDom)('a chapter marked collapsed is drawn folded; absent or false is drawn open', async () => {
+    await renderView(guide(), { state: makeState({ files }) });
+    expect([chapterOpen(0), chapterOpen(1), chapterOpen(2)]).toEqual([true, false, true]);
+  });
+
+  test.skipIf(!hasDom)('a step goes to the next / previous chapter, revealing its first file and opening it when folded', async () => {
+    const revealed: string[] = [];
+    const chapterStepRef: React.MutableRefObject<((step: 1 | -1) => void) | null> = { current: null };
+    await renderView(guide(), { state: makeState({ files, onGuideRevealFile: (path) => revealed.push(path) }), chapterStepRef });
+    expect(chapterStepRef.current).not.toBeNull();
+
+    await act(async () => chapterStepRef.current!(1));
+    expect(revealed).toEqual(['b.ts']);
+    expect(chapterOpen(1)).toBe(true);
+
+    await act(async () => chapterStepRef.current!(1));
+    await act(async () => chapterStepRef.current!(1));
+    // The last chapter is the end: a further step stays there.
+    expect(revealed).toEqual(['b.ts', 'c.ts', 'c.ts']);
+
+    await act(async () => chapterStepRef.current!(-1));
+    await act(async () => chapterStepRef.current!(-1));
+    expect(revealed).toEqual(['b.ts', 'c.ts', 'c.ts', 'b.ts', 'a.ts']);
+  });
+
+  test.skipIf(!hasDom)('a chapter link opens a folded chapter', async () => {
+    const folded = makeGuide({
+      sections: [
+        { title: 'First', overview: '', diffs: [{ file: 'a.ts' }], collapsed: true },
+        { title: 'Second', overview: 'Back to [the first](chapter:1).', diffs: [{ file: 'b.ts' }] },
+      ],
+      reviewed: [false, false],
+    });
+    await renderView(folded, { state: makeState({ files: [makeFile('a.ts'), makeFile('b.ts')] }) });
+    expect(chapterOpen(0)).toBe(false);
+    const link = [...host!.querySelectorAll('[data-guide-section="1"] a, [data-guide-section="1"] button')].find((el) => el.textContent === 'the first');
+    expect(link).toBeDefined();
+    await act(async () => (link as HTMLElement).click());
+    expect(chapterOpen(0)).toBe(true);
   });
 });

@@ -50,6 +50,9 @@ export interface GuideSection {
    *  shape as an overview's (snapshot format version 5, written only when a
    *  chapter has one). Readers that cannot draw it show the chapter as before. */
   diagram?: GuideOverviewDiagram;
+  /** Optional: true draws the chapter folded until the reader opens it or jumps to it (a chapter that needs no
+   *  attention). Snapshot format version 6, written only when true. Absent or false: drawn open as before. */
+  collapsed?: boolean;
 }
 
 /** The kinds of picture a guide overview or chapter can carry. Mermaid renders through

@@ -149,6 +149,8 @@ type CodeReviewOptions = {
 	 * `config.gitRemoteCheck`.
 	 */
 	gitRemoteCheck?: boolean;
+	/** Saved guide id (`--guide`): the page opens on that guide. */
+	guide?: string;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
 };
@@ -854,6 +856,7 @@ async function createCodeReviewBrowserSession(
 		initialBaseExplicit,
 		openStatePinned: openStateFromFlags,
 		gitRemoteCheck: options.gitRemoteCheck,
+		guide: options.guide,
 		initialFingerprint,
 		initialFileIdentities,
 		prMetadata,

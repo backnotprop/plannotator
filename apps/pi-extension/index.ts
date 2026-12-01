@@ -1095,6 +1095,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				// `--no-git-remote-check` (#1553): session-only, and only ever a
 				// disable — undefined leaves the env var / config deciding.
 				gitRemoteCheck: reviewArgs.gitRemoteCheck,
+				guide: reviewArgs.guide,
 				announcedInTurn: true,
 			});
 			ctx.ui.notify(sessionOpenedMessage("Code review opened", session.url), "info");

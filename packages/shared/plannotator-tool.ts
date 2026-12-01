@@ -82,7 +82,8 @@ export interface PlannotatorToolInput {
    */
   target?: string | string[]
   gate?: boolean
-  options?: { base?: string; markdown?: boolean }
+  /** guide (review only): a saved guide's id; the page opens on that guide (`review --guide <id>`). */
+  options?: { base?: string; markdown?: boolean; guide?: string }
   /**
    * annotate, review, last: serve the page over the user's tailnet (the CLI's
    * `--tailscale`). Only from a host that parses with `{ tailscale: true }`.
@@ -96,7 +97,7 @@ export interface PlannotatorToolInput {
 export const PLANNOTATOR_TOOL_DESCRIPTION = [
   'Open Plannotator, the browser review UI, for the user, and return at once. Also lists and closes the reviews opened in this conversation (by this tool or the user\'s /plannotator-* commands).',
   '- action "annotate": annotate a file (markdown, text, config, HTML), a folder, or a URL; `target` is required. Pass a list as `target` to review several files together, in the order you want them read. `gate: true` adds an Approve button for an explicit sign-off. `options.markdown: true` converts HTML or a URL to markdown first.',
-  '- action "review": review code changes; `target` is an optional repository directory or a GitHub/GitLab/Bitbucket/Forgejo pull request URL (default: the current repository). `options.base` sets the compare branch or ref (git only). `gate: true` when you wait for the sign-off: a bare Approve reaches you too.',
+  '- action "review": review code changes; `target` is an optional repository directory or a GitHub/GitLab/Bitbucket/Forgejo pull request URL (default: the current repository). `options.base` sets the compare branch or ref (git only). `options.guide` opens the page on a saved guided review (its id). `gate: true` when you wait for the sign-off: a bare Approve reaches you too.',
   '- action "last": annotate your own last assistant message; no target.',
   '- action "list": the reviews opened in this conversation that are still open, one line each: session id, what it shows, url, age, state, and how many comments the reviewer has not sent yet.',
   '- action "close": close a review opened in this conversation that is no longer needed; `session` is its id (pn-...) or "all". Nothing is sent to you, and the reviewer\'s unsent comments stay saved as a draft. Plan reviews are not closed this way: they end with the reviewer\'s decision.',
@@ -127,6 +128,7 @@ export const PLANNOTATOR_TOOL_INPUT_SCHEMA = {
       properties: {
         base: { type: 'string', description: 'review only: the branch or ref to compare against (git).' },
         markdown: { type: 'boolean', description: 'annotate only: convert an HTML file or URL to markdown before annotating.' },
+        guide: { type: 'string', description: 'review only: the id of a saved guided review of these changes (its file name in ~/.plannotator/guides/<repo>/ without .json); the page opens on that guide.' },
       },
       additionalProperties: false,
     },
@@ -227,7 +229,7 @@ export function plannotatorSessionId(hex6: string): string {
 }
 
 const TOOL_KEYS = ['action', 'target', 'gate', 'options', 'session']
-const OPTION_KEYS = ['base', 'markdown']
+const OPTION_KEYS = ['base', 'markdown', 'guide']
 const ACTIONS: readonly PlannotatorToolAction[] = ['annotate', 'review', 'last', 'list', 'close']
 
 export type PlannotatorToolParse = { ok: true; input: PlannotatorToolInput } | { ok: false; error: string }
@@ -359,6 +361,12 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
       if (options.markdown && action !== 'annotate') return fail('options.markdown is for action "annotate" only')
       if (options.markdown) parsed.markdown = true
     }
+    if (options.guide !== undefined) {
+      if (action !== 'review') return fail('options.guide is for action "review" only')
+      // The id rule of guide-store.ts isValidGuideId, repeated: this file imports nothing.
+      if (typeof options.guide !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(options.guide.trim())) return fail('options.guide must be a saved guide id (letters, digits, ".", "_", "-")')
+      parsed.guide = options.guide.trim()
+    }
     if (Object.keys(parsed).length > 0) input.options = parsed
   }
 
@@ -413,6 +421,7 @@ export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
       // CLI older than `review --gate` refuses the flag.
       return [
         ...(input.options?.base ? ['--base', input.options.base] : []),
+        ...(input.options?.guide ? ['--guide', input.options.guide] : []),
         ...(input.tailscale ? ['--tailscale'] : []),
         ...(input.cloudflareAccess ? ['--cloudflare-access'] : []),
         ...plannotatorToolTargets(input),

@@ -79,6 +79,7 @@ import { useResizablePanel } from '@plannotator/ui/hooks/useResizablePanel';
 import { useCodeAnnotationDraft, type CodeDraftMergeItems, type CodeDraftTargetState } from '@plannotator/ui/hooks/useCodeAnnotationDraft';
 import { useGitAdd } from './hooks/useGitAdd';
 import { useHasSavedGuides } from './hooks/guide/useHasSavedGuides';
+import { useGuideDeepLink } from './hooks/guide/useGuideDeepLink';
 import { generateId } from './utils/generateId';
 import { parseDiagramEngineUrls } from './utils/diagramEngine';
 import { parseSemDiffAdvert } from './semDiff/protocol';
@@ -1978,6 +1979,7 @@ const ReviewApp: React.FC = () => {
     setActiveGuideJobId(jobId);
     setGuideOpen(true);
   }, []);
+  useGuideDeepLink(window.location.search, handleOpenGuide);
 
   // Derive worktree path and base diff type from the composite diffType
   // string. Hand-parsed rather than via shared/review-core's

@@ -307,6 +307,8 @@ export interface ReviewServerOptions {
    * deliberately not persisted.
    */
   openStatePinned?: boolean;
+  /** Saved guide id (`review --guide`): the URL this server opens and returns carries `?guide=<id>`, so the page opens on that guide. */
+  guide?: string;
   /** Freshness token captured atomically with the initial provider patch. */
   initialFingerprint?: string;
   initialFileIdentities?: Record<string, string>;
@@ -4650,13 +4652,21 @@ export async function startReviewServer(
     prewarmAppHtml(app.page(), likelyAppHtmlEncoding(options.tailnetPublished === true));
   }
 
+  // The page reads `?guide=` once on load (App.tsx); serverUrl itself stays bare for the agent API.
+  let pageUrl = serverUrl;
+  if (options.guide) {
+    const url = new URL(serverUrl);
+    url.searchParams.set("guide", options.guide);
+    pageUrl = url.href;
+  }
+
   // Notify caller that server is ready. An async ready handler that rejects
   // (e.g. --tailscale publishing failed) must stop the server and propagate:
   // firing-and-forgetting it would leave an unhandled rejection while the
   // loopback server keeps listening and the session hangs forever.
   if (onReady) {
     try {
-      await onReady(serverUrl, isRemote, port);
+      await onReady(pageUrl, isRemote, port);
     } catch (error) {
       stop();
       throw error;
@@ -4665,7 +4675,7 @@ export async function startReviewServer(
 
   return {
     port,
-    url: serverUrl,
+    url: pageUrl,
     isRemote,
     waitForDecision: () => decisionPromise,
     stop,

@@ -397,6 +397,8 @@ export async function startReviewServer(options: {
 	 * diff on mount, and must not self-heal the persisted panel-view pair.
 	 */
 	openStatePinned?: boolean;
+	/** Saved guide id (`review --guide`): the URL this server opens and returns carries `?guide=<id>`, so the page opens on that guide. */
+	guide?: string;
 	/** Freshness token captured atomically with the initial provider patch. */
 	initialFingerprint?: string;
 	initialFileIdentities?: Record<string, string>;
@@ -4316,14 +4318,22 @@ export async function startReviewServer(options: {
 	const exitHandler = () => agentJobs.killAll();
 	process.once("exit", exitHandler);
 
+	// The page reads `?guide=` once on load (App.tsx); serverUrl itself stays bare for the agent API.
+	let pageUrl = serverUrl;
+	if (options.guide) {
+		const url = new URL(serverUrl);
+		url.searchParams.set("guide", options.guide);
+		pageUrl = url.href;
+	}
+
 	if (options.onReady) {
-		options.onReady(serverUrl, isRemote, port);
+		options.onReady(pageUrl, isRemote, port);
 	}
 
 	return {
 		port,
 		portSource,
-		url: serverUrl,
+		url: pageUrl,
 		isRemote,
 		waitForDecision: () => decisionPromise,
 		hostControl,

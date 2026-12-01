@@ -77,6 +77,14 @@ describe("parseReviewArgs", () => {
     expect("gitRemoteCheck" in parseReviewArgs("--git")).toBe(false);
   });
 
+  test("--guide takes a saved guide id, once, and is absent otherwise", () => {
+    expect(parseReviewArgs("--guide 1796127932478-brief ../wt")).toMatchObject({ guide: "1796127932478-brief", words: ["../wt"], errors: [] });
+    expect("guide" in parseReviewArgs("")).toBe(false);
+    expect(parseReviewArgs("--guide").errors).toEqual(["Missing value for --guide"]);
+    expect(parseReviewArgs("--guide ../x").errors).toEqual(["Invalid guide id: ../x"]);
+    expect(parseReviewArgs("--guide a --guide b").errors).toEqual(["--guide may only be specified once"]);
+  });
+
   test("--no-git-remote-check composes with the other review selectors", () => {
     const parsed = parseReviewArgs("--git --base develop --no-git-remote-check");
     expect(parsed).toEqual({

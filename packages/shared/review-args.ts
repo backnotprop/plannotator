@@ -3,6 +3,7 @@ import type { DiffType } from "./review-core";
 import { readdirSync, statSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { isAbsoluteUserPath, resolveUserPath, stripWrappingQuotes } from "./resolve-file";
+import { isValidGuideId } from "./guide-store";
 
 /**
  * The flat git diff ids `review --diff-type` accepts — exactly GIT_DIFF_TYPES
@@ -41,6 +42,8 @@ export interface ParsedReviewArgs {
   base?: string;
   /** Diff mode the session opens in (`--diff-type <id>`). */
   diffType?: DiffType;
+  /** Saved guide the page opens on (`--guide <id>`): the review server adds `?guide=<id>` to the URL it opens. */
+  guide?: string;
   /**
    * `false` when the invocation carried `--no-git-remote-check` (issue #1553):
    * this session must make no `git ls-remote` call at all. Undefined means
@@ -77,6 +80,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
   let base: string | undefined;
   let diffType: DiffType | undefined;
   let gitRemoteCheck: boolean | undefined;
+  let guide: string | undefined;
   let gate = false;
   const errors: string[] = [];
   const positional: string[] = [];
@@ -168,6 +172,24 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
         diffType = value as DiffType;
         break;
       }
+      case "--guide": {
+        const value = tokens[i + 1];
+        if (value === undefined || value.startsWith("-")) {
+          errors.push("Missing value for --guide");
+          break;
+        }
+        i++;
+        if (guide !== undefined) {
+          errors.push("--guide may only be specified once");
+          break;
+        }
+        if (!isValidGuideId(value)) {
+          errors.push(`Invalid guide id: ${value}`);
+          break;
+        }
+        guide = value;
+        break;
+      }
       default:
         if (token.startsWith("-")) {
           // Unknown dash-prefixed tokens error loudly, matching the annotate
@@ -210,6 +232,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
     base,
     diffType,
     ...(gitRemoteCheck === undefined ? {} : { gitRemoteCheck }),
+    ...(guide === undefined ? {} : { guide }),
     ...(gate ? { gate } : {}),
     errors,
   };

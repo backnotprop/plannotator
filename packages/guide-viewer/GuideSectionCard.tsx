@@ -266,6 +266,8 @@ interface GuideSectionCardProps {
   fitFileHeights?: boolean;
   /** Drawn on the tab's row, left of the tab, when this card has one (GuideView `bare`: the header's actions). */
   tabLead?: React.ReactNode;
+  /** Changes each time the reader jumps to this chapter (a `chapter:` link, a key): the chapter opens. */
+  openToken?: number;
 }
 
 /**
@@ -289,12 +291,14 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   renderLink,
   fitFileHeights = false,
   tabLead,
+  openToken,
 }) => {
   const [collapsedOverride, setCollapsedOverride] = useState<boolean | null>(null);
   const host = useGuideHost();
   const cardRef = useRef<HTMLDivElement>(null);
   const position = numbered ? `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}` : null;
-  const isCollapsed = showReviewed ? collapsedOverride ?? reviewed : collapsedOverride === true;
+  // Folded by default when reviewed (with the Reviewed tick on) or when the guide marks the chapter `collapsed`.
+  const isCollapsed = collapsedOverride ?? ((showReviewed && reviewed) || section.collapsed === true);
   // A chapter's diagram (format version 5), drawn by the host at the top of the chapter's code pane; a host that
   // cannot draw it leaves the chapter exactly as it is without one.
   const chapterDiagram = section.diagram && !isCollapsed ? (host.renderChapterDiagram?.(section.diagram, index) ?? null) : null;
@@ -334,6 +338,10 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
     // Token identifies the reveal event; callback identity must not replay it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetBelongsHere?.token]);
+
+  useEffect(() => {
+    if (openToken !== undefined) setCollapsedOverride(false);
+  }, [openToken]);
 
   const handleToggleReviewed = () => {
     setCollapsedOverride(null);

@@ -117,6 +117,32 @@ describe('GuideSectionCard', () => {
     expect(host.textContent).toContain('Summary for src/file-0.ts');
   });
 
+  test.skipIf(!hasDom)('a chapter marked collapsed is drawn folded; a new openToken opens it', async () => {
+    const file = makeFile();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(renderCard(makeState({ files: [file] }), { section: { ...section, collapsed: true } }));
+    });
+    expect(host.querySelector('[data-guide-file-shell]')).toBeNull();
+
+    await act(async () => {
+      root!.render(renderCard(makeState({ files: [file] }), { section: { ...section, collapsed: true }, openToken: 1 }));
+    });
+    expect(host.querySelector('[data-guide-file-shell]')).not.toBeNull();
+  });
+
+  test.skipIf(!hasDom)('collapsed: false draws the chapter open', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(renderCard(makeState({ files: [makeFile()] }), { section: { ...section, collapsed: false } }));
+    });
+    expect(host.querySelector('[data-guide-file-shell]')).not.toBeNull();
+  });
+
   test.skipIf(!hasDom)('a reveal expands a reviewed chapter and force-targets its file CodeView', async () => {
     const file = makeFile();
     host = document.createElement('div');

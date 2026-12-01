@@ -132,6 +132,15 @@ describe("parseGuideStreamOutput", () => {
   });
 });
 
+describe("sanitizeGuideSection: collapsed", () => {
+  it("keeps collapsed: true and drops false or a non-boolean", () => {
+    const section = (collapsed: unknown) => coreGuidePrompt.sanitizeGuideSection({ title: "S", overview: "o", diffs: [{ file: "f" }], collapsed });
+    expect(section(true)?.collapsed).toBe(true);
+    expect(section(false)).not.toHaveProperty("collapsed");
+    expect(section("yes")).not.toHaveProperty("collapsed");
+  });
+});
+
 describe("guide extra instructions (#1265)", () => {
   it("absent or blank instructions return the organizer prompt byte-identical", () => {
     expect(composeGuideMethodology()).toBe(GUIDE_REVIEW_PROMPT);
