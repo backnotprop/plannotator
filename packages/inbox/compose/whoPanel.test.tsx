@@ -182,6 +182,16 @@ test.skipIf(!hasDom)("beside running sessions, an agent that can't start says wh
   expect([...fix.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['codex login', 'plannotator inbox restart']);
   expect(fix.textContent).not.toContain('`');
   expect(missing[0]!.querySelector('.ib-pnl-nrfix')).toBeNull();
+  // A screen reader hears why from the new-session list: the strip describes it (they were options in it before).
+  const describedBy = side.getAttribute('aria-describedby');
+  expect(describedBy).toBeTruthy();
+  const strip = document.getElementById(describedBy!)!;
+  expect(strip.contains(codex) && strip.contains(missing[0]!)).toBe(true);
+  // On Studio, where every agent can start, there is no strip and the list points at nothing.
+  act(() => host!.querySelector<HTMLElement>(`[data-compose-rail="${HERE}"]`)!.click());
+  expect(host!.querySelector('[data-compose-not-ready]')).toBeNull();
+  expect(host!.querySelector('.ib-pnl-side')!.hasAttribute('aria-describedby')).toBe(false);
+  act(() => host!.querySelector<HTMLElement>(`[data-compose-rail="${LAPTOP}"]`)!.click());
   act(() => codex.click());
   // The keys walk the new-session column and never land on them: → then ↓ ↓ then Enter starts the one agent there.
   key('ArrowRight');

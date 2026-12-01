@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPermissionCodeSpans } from '@plannotator/core/inbox-permission';
 import { HostMark, Icon } from '../icons';
 import { shortTime, tildePath, whenTime } from '../format';
@@ -66,6 +66,8 @@ export function WhoPanel({
   const currentOf = (keys: readonly string[]) => keys.find((key) => isOn(key, byKey.get(key)!)) ?? null;
   const twins = useMemo(() => whoTwins(items.sessions), [items.sessions]);
   const many = machines.length > 1;
+  // The not-ready strip describes the new-session list, so a screen reader hears why an agent isn't there.
+  const notReadyId = `ib-who-nr-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`;
   const unpickable = (key: string) => {
     const item = byKey.get(key);
     return !item || ('type' in item ? item.type !== 'start' : item.machine.asleep);
@@ -143,7 +145,7 @@ export function WhoPanel({
       onClose={onClose}
       opener="[data-compose-to]"
       attrs={{ 'data-compose-picker': '' }}
-      foot={notReady.length > 0 ? <NotReadyRows rows={notReady} /> : undefined}
+      foot={notReady.length > 0 ? <NotReadyRows id={notReadyId} rows={notReady} /> : undefined}
     >
       {(api) => {
         const on = (col: string, key: string) => cursor.col === col && cursor.key === key;
@@ -215,7 +217,7 @@ export function WhoPanel({
         };
         const groupName = (g: WhoStartGroup | undefined) => `${captionWords(g)}${items.named && g ? ` on ${g.machine.name}` : ''}`;
         const startList = (col: string) => (
-          <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : startGroups.length > 1 ? 'New session' : groupName(startGroups[0])}>
+          <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : startGroups.length > 1 ? 'New session' : groupName(startGroups[0])} aria-describedby={notReady.length > 0 ? notReadyId : undefined}>
             {one ? (
               <PanelCaption>
                 <span className="ib-pnl-cut">Nothing running</span>
@@ -322,9 +324,9 @@ export function NotReadyFix({ fix }: { fix: string }) {
  * The agents that can't start, under the who panel's columns: the agent's faded mark, what is wrong, how to fix it under
  * it. Words to read, never a row to pick, so not options of a list.
  */
-function NotReadyRows({ rows }: { rows: readonly Extract<WhoStart, { type: 'notReady' }>[] }) {
+function NotReadyRows({ id, rows }: { id: string; rows: readonly Extract<WhoStart, { type: 'notReady' }>[] }) {
   return (
-    <div className="ib-pnl-nrs" data-compose-not-ready="">
+    <div className="ib-pnl-nrs" id={id} data-compose-not-ready="">
       {rows.map((n) => (
         <div key={n.key} className="ib-pnl-nr" data-compose-start-missing={n.agent}>
           <span className="ib-pnl-mark" aria-hidden="true">
