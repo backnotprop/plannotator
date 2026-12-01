@@ -178,6 +178,7 @@ import {
   scheduledRunLaunchesEverywhere,
 } from "./inbox-bridge-stores";
 import { couplePullsWhereHeld, createShipInstruction, shipThreadReads, tellShipWhereHeld } from "./inbox-ship-stores";
+import { createCapabilityTell, listRowWhereHeld, threadOfRef } from "./inbox-thread-lookups";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
@@ -2022,14 +2023,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return inboxCapabilitySwitchesOf(settingsModel("local", false, null, false));
     },
     // `project`: the agent's own project, by the lookup of the door it came through (a paired agent's is the door's).
-    tell: async (by, threadId, project, body) => {
-      const author = { kind: "agent" as const, host: by.host, session: by.session, name: by.name };
-      const thread = threadId ? store.message(threadId) : null;
-      // The Inbox's own kind of note: no sound (`launch_note`).
-      if (thread) return store.sendMessage({ author, body, launch_note: true, project_id: thread.project_id, reply_to: store.threadMessageIds(thread.thread_id).at(-1) ?? thread.thread_id }).message.thread_id;
-      const projectId = await project();
-      return projectId && store.project(projectId) ? store.sendMessage({ author, body, launch_note: true, project_id: projectId, subject: body }).message.thread_id : null;
-    },
+    // In the thread's own Inbox; a new thread in the first (inbox-thread-lookups.ts).
+    tell: createCapabilityTell(stores),
   };
   const mcp = createMcpHandler(() => createInboxMcpServer(mcpContext), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
   // An initialize request gets a server built for its client: the person's rules are sized to what that client keeps.
@@ -6557,8 +6552,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         const ref = typeof body?.thread === "string" ? body.thread.trim() : "";
         // A thread id, or any message's id (its thread).
-        const threadId = ref ? (store.message(ref)?.thread_id ?? null) : null;
-        if (!threadId || !store.thread(threadId)) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
+        const threadId = ref ? threadOfRef(stores, ref) : null;
+        if (!threadId) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
         const target = windows.lastUsed();
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });
@@ -7097,7 +7092,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!pull) return json({ serverSession, ok: false, reason: "unreadable", cli, host: ref.host });
         const { projectsByRepo } = await pullProjects();
         const owner = pullOwners.get(ref.key);
-        const row = owner ? store.listRow(owner.thread_id) : null;
+        const row = owner ? listRowWhereHeld(stores, owner.thread_id) : null;
         const inReview = owner && row && !inboxRowArchived(row) && threadAgent(pullLinkStore, owner.thread_id)?.ended !== true;
         return json({ serverSession, ok: true, cli, pull, projects: projectsByRepo.get(`${ref.host}/${ref.repo}`.toLowerCase()) ?? [], thread_id: inReview ? owner.thread_id : null });
       }
