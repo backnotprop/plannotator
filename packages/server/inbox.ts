@@ -1432,6 +1432,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: inboxesOn,
     store,
     moveThread: (threadId, to, placed) => moveThreadTelling(stores, threadId, to, placed ? { placed: true } : {}),
+    placeThreads: (threadIds, to) => stores.moveThreads(threadIds, to, { placed: true }).refused,
     holderOf: (threadId) => stores.forThread(threadId),
     heldIn: (threadId) => {
       const held = stores.ofThread(threadId);

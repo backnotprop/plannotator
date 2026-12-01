@@ -56,6 +56,11 @@ export function createInboxInboxes(options: {
   on?: () => boolean;
   /** Multiple Inboxes' stores (`InboxStores.moveThread`): Move to Inbox… moves the thread's records. None: the side file only. */
   moveThread?: (threadId: string, to: string, placed?: boolean) => unknown;
+  /**
+   * The start-up fold's moves (`InboxStores.moveThreads` with `placed`): threads into Inbox `to` together, each store
+   * re-read once; answers the threads that stay where they are, with why. None: no fold.
+   */
+  placeThreads?: (threadIds: readonly string[], to: string) => readonly { thread_id: string; error: unknown }[];
   /** The store holding a thread (`InboxStores.forThread`); none: `store`. */
   holderOf?: (threadId: string) => Pick<InboxesStore, "message">;
   /** The Inbox whose store holds a thread, or null (`InboxStores`); with `moveThread`, the one source of a moved thread's Inbox. */
@@ -70,19 +75,29 @@ export function createInboxInboxes(options: {
     // Once at start: a thread the side file places in another Inbox while the first store holds it (a tester's data from
     // before the move, or a new thread placed since the last start) moves into that Inbox's store, so its store says
     // where it is. An Inbox not known here yet keeps its entry (it reads as the first until that Inbox arrives).
-    if (on()) {
+    // Each Inbox's threads move together (S15: each store re-read once, not once per thread).
+    if (on() && options.placeThreads) {
       const live = state.live();
+      // The Inbox the windows showed each in (its entry): after the fold its store says the same, so no change is told.
+      const shown = new Map<string, string>();
+      const into = new Map<string, string[]>();
       for (const [threadId, inbox] of state.placedThreads()) {
         if (inbox === INBOX_FIRST_ID || !live.has(inbox)) continue;
+        shown.set(threadId, state.inboxOf(threadId, live));
+        if ((options.heldIn(threadId) ?? INBOX_FIRST_ID) === INBOX_FIRST_ID) (into.get(inbox) ?? into.set(inbox, []).get(inbox)!).push(threadId);
+      }
+      const stays = new Map<string, unknown>();
+      for (const [inbox, threadIds] of into) {
         try {
-          // The Inbox the windows showed it in (its entry): after the fold its store says the same, so no change is told.
-          const shown = state.inboxOf(threadId, live);
-          // `placed`: the person did not move it now, so no agent is told it moved (inbox-moved-line.ts).
-          if ((options.heldIn(threadId) ?? INBOX_FIRST_ID) === INBOX_FIRST_ID) options.moveThread(threadId, inbox, true);
-          state.threadMoved(threadId, shown);
+          for (const { thread_id, error } of options.placeThreads(threadIds, inbox)) stays.set(thread_id, error);
         } catch (error) {
-          process.stderr.write(`plannotator inbox: thread ${threadId} stays where it is for now: ${error instanceof Error ? error.message : String(error)}\n`);
+          for (const threadId of threadIds) stays.set(threadId, error);
         }
+      }
+      for (const [threadId, inbox] of shown) {
+        const error = stays.get(threadId);
+        if (stays.has(threadId)) process.stderr.write(`plannotator inbox: thread ${threadId} stays where it is for now: ${error instanceof Error ? error.message : String(error)}\n`);
+        else state.threadMoved(threadId, inbox);
       }
     }
   }

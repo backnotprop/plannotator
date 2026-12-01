@@ -7523,7 +7523,7 @@ export class InboxStore {
   }
 
   /**
-   * A moved thread's side entries land here after its lines (`takeMovedThread`): its snooze, Priority, artifact pins
+   * A moved thread's side entries land here after its lines (`takeMovedThreads`): its snooze, Priority, artifact pins
    * (in pin-time order among this Inbox's), its tags by name (an `on` mark makes the tag here when none has that name,
    * in the source's colour; an `off` mark goes only where the name is), and each moved card's tag by name.
    */
@@ -7573,33 +7573,41 @@ export class InboxStore {
   }
 
   /**
-   * A move's copy lands here: the project instance (same id, root and name; a key free here; a fresh seq) when this
-   * store has none, then the thread's lines exactly as stored in the other Inbox, then a quiet re-read (no listener
-   * hears a copied line: the feed already said each one). Refused when this store holds another project for that root.
+   * A move's copies land here (one thread, or the start-up fold's several): for each, the project instance (same id,
+   * root and name; a key free here; a fresh seq) when this store has none, then the thread's lines exactly as stored in
+   * the other Inbox; then one quiet re-read (no listener hears a copied line: the feed already said each one), then
+   * their side entries. Refused when this store holds another project for that root.
    */
-  takeMovedThread(project: InboxProject, lines: readonly InboxRawLine[], moved?: { threadId: string; side: InboxMovedSide }): void {
+  takeMovedThreads(copies: readonly { project: InboxProject; lines: readonly InboxRawLine[]; moved?: { threadId: string; side: InboxMovedSide } }[]): void {
     // A store that already has lines of the thread never gets them again (they would be said twice).
-    if (moved && this.threadMessageIds(moved.threadId).length > 0) throw new InboxError("validation_error", "This Inbox already has lines of that thread.");
-    let own = this.projectsById.get(project.id);
-    if (!own) {
-      const other = this.projectsByRoot.get(project.root);
-      if (other) throw new InboxError("validation_error", `This Inbox holds another project for ${project.root}.`);
-      const taken = new Set([...this.projectsById.values()].map((p) => p.key));
-      let key = project.key;
-      if (taken.has(key) || this.log.keyTaken(key)) key = `${project.key}-${inboxId("prj").slice(-6).toLowerCase()}`;
-      own = { ...project, key };
-      const at = this.stamp();
-      const line: InboxLine = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "project", id: own.id, record: own };
-      this.log.createProject(own, line);
-      this.seq = line.seq;
-    }
+    for (const { moved } of copies) if (moved && this.threadMessageIds(moved.threadId).length > 0) throw new InboxError("validation_error", "This Inbox already has lines of that thread.");
+    // The project instances made here by this call (read into the maps only at the re-read).
+    const made = new Map<string, InboxProject>();
+    let landed = false;
     try {
-      this.log.appendRaw(own, lines);
+      for (const { project, lines } of copies) {
+        let own = this.projectsById.get(project.id) ?? made.get(project.id);
+        if (!own) {
+          const other = this.projectsByRoot.get(project.root) ?? [...made.values()].find((p) => p.root === project.root);
+          if (other) throw new InboxError("validation_error", `This Inbox holds another project for ${project.root}.`);
+          const taken = new Set([...this.projectsById.values(), ...made.values()].map((p) => p.key));
+          let key = project.key;
+          if (taken.has(key) || this.log.keyTaken(key)) key = `${project.key}-${inboxId("prj").slice(-6).toLowerCase()}`;
+          own = { ...project, key };
+          const at = this.stamp();
+          const line: InboxLine = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "project", id: own.id, record: own };
+          this.log.createProject(own, line);
+          this.seq = line.seq;
+          made.set(own.id, own);
+        }
+        landed = true;
+        this.log.appendRaw(own, lines);
+      }
     } finally {
       // Also after a failed append: what is on disk (the project, part of the lines) is what the settle reads and evicts.
-      this.reload(new Set(), true);
+      if (landed) this.reload(new Set(), true);
     }
-    if (moved) this.takeMovedSide(moved.threadId, moved.side);
+    for (const { moved } of copies) if (moved) this.takeMovedSide(moved.threadId, moved.side);
   }
 
   /**
@@ -7613,22 +7621,31 @@ export class InboxStore {
    * files a move undone before its lines copied here.
    */
   evictMovedThread(threadId: string, projectId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso, source = false): void {
-    const project = this.projectsById.get(projectId);
-    if (!project) {
-      // A move undone before its lines: the sent files and drafts it copied here go at a quiet re-read (none is used here).
-      this.reload(new Set(), true);
-      return;
+    this.evictMovedThreads([{ threadId, projectId, messageIds, also }], source);
+  }
+
+  /** `evictMovedThread` for several threads (the start-up fold): every thread's lines leave, then one quiet re-read. */
+  evictMovedThreads(threads: readonly { threadId: string; projectId: string; messageIds: ReadonlySet<string>; also?: InboxMoveAlso }[], source = false): void {
+    // A thread whose project has no instance here (a move undone before its lines) only needs the re-read: the sent
+    // files and drafts it copied here go then (none is used here).
+    const evicted = new Set<string>();
+    const projects = new Set<string>();
+    for (const { threadId, projectId, messageIds, also } of threads) {
+      const project = this.projectsById.get(projectId);
+      if (!project) continue;
+      this.log.deleteThread(project, threadId, messageIds, this.seq, also);
+      evicted.add(threadId);
+      projects.add(projectId);
     }
-    this.log.deleteThread(project, threadId, messageIds, this.seq, also);
     this.reload(new Set(), true);
-    if (source) {
+    if (source && evicted.size > 0) {
       for (const card of [...this.cards.values()]) {
-        if (!card.threads.includes(threadId)) continue;
+        if (!card.threads.some((id) => evicted.has(id))) continue;
         const at = this.stamp();
-        this.appendCard({ ...card, threads: card.threads.filter((id) => id !== threadId) }, at);
+        this.appendCard({ ...card, threads: card.threads.filter((id) => !evicted.has(id)) }, at);
       }
     }
-    this.dropEmptyProject(projectId);
+    for (const projectId of projects) this.dropEmptyProject(projectId);
   }
 
   /**

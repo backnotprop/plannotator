@@ -47,6 +47,7 @@ function setup(dir?: string, routed = false) {
     ...(stores
       ? {
           moveThread: (threadId: string, to: string, placed?: boolean) => stores.moveThread(threadId, to, placed ? { placed: true } : {}),
+          placeThreads: (threadIds: readonly string[], to: string) => stores.moveThreads(threadIds, to, { placed: true }).refused,
           holderOf: (threadId: string) => stores.forThread(threadId),
           heldIn: (threadId: string) => {
             const held = stores.ofThread(threadId);
@@ -183,6 +184,36 @@ describe("the Inboxes' routes", () => {
     const third = setup(t.root, true);
     expect(third.stores!.opened(lab.id)?.isThreadRoot(a.id)).toBe(true);
     expect(third.inboxes.inboxOfThread(a.id)).toBe(lab.id);
+  });
+
+  test("at start, the fold re-reads each store as often for eight placed threads as for one (S15), and every one lands", async () => {
+    /** A start with `count` threads the side file placed in another Inbox: the re-reads of each store while it runs. */
+    const start = async (count: number) => {
+      const t = setup(undefined, true);
+      const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+      const placed = Array.from({ length: count }, (_, i) => t.send(`ses_${i}`, `Note ${i}`, `Thread ${i}`).id);
+      for (const id of placed) t.store.inboxes.setThread(id, lab.id);
+      const proto = InboxStore.prototype as unknown as { reload: (...args: unknown[]) => unknown };
+      const real = proto.reload;
+      const reads = new Map<string, number>();
+      proto.reload = function (this: InboxStore, ...args: unknown[]) {
+        reads.set(this.dir, (reads.get(this.dir) ?? 0) + 1);
+        return real.apply(this, args);
+      };
+      let again: ReturnType<typeof setup>;
+      try {
+        again = setup(t.root, true);
+      } finally {
+        proto.reload = real;
+      }
+      const box = again.stores!.opened(lab.id)!;
+      expect(placed.every((id) => box.isThreadRoot(id) && !again.store.isThreadRoot(id))).toBe(true);
+      expect(again.store.inboxes.placedThreads()).toEqual([]);
+      return { first: reads.get(again.store.dir) ?? 0, box: reads.get(box.dir) ?? 0 };
+    };
+    const one = await start(1);
+    expect(one.first).toBeGreaterThan(0);
+    expect(await start(8)).toEqual(one);
   });
 
   test("with the stores wired, Move to Inbox… into an Inbox this computer does not have (unknown or deleted) is refused and makes no store", async () => {

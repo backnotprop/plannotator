@@ -166,14 +166,14 @@ describe("a move undone leaves no tag it made", () => {
   test("a stage that throws after its lines landed (not a crash): undone at once, the tag it made gone", () => {
     const w = world();
     const work = w.stores.of(WORK);
-    const real = work.takeMovedThread.bind(work);
+    const real = work.takeMovedThreads.bind(work);
     // The copy lands whole (lines, tags), then the stage fails (a full disk): the move is undone in place.
-    work.takeMovedThread = (...args: Parameters<typeof real>) => {
+    work.takeMovedThreads = (...args: Parameters<typeof real>) => {
       real(...args);
       throw new Error("disk full");
     };
     expect(() => w.stores.moveThread(w.thread, WORK)).toThrow("disk full");
-    work.takeMovedThread = real;
+    work.takeMovedThreads = real;
     expect(urgentIn(work)).toEqual([]);
     expect(withThread(w.stores.first, w)).toEqual(moved(w));
     expect(withThread(work, w)).toEqual(none);

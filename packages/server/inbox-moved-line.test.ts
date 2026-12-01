@@ -127,12 +127,12 @@ test("a move undone before it settled says nothing, and moves that end where the
   await tick();
   // The copy's stage throws (a full disk): the move is undone at once (the journal says `aborted`).
   const work = w.stores.opened(WORK)!;
-  const take = work.takeMovedThread.bind(work);
-  work.takeMovedThread = () => {
+  const take = work.takeMovedThreads.bind(work);
+  work.takeMovedThreads = () => {
     throw new Error("disk full");
   };
   expect(() => moveThreadTelling(w.stores,w.asked.id, WORK)).toThrow("disk full");
-  work.takeMovedThread = take;
+  work.takeMovedThreads = take;
   expect(w.stores.ofThread(w.asked.id)).toBe(w.stores.first);
   await tick();
   expect(count(await w.read(), "The person moved")).toBe(0);

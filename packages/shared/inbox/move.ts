@@ -78,9 +78,120 @@ export interface InboxMoveResult {
 
 /** Move thread `threadId` into Inbox `to`. Throws `thread_not_found` when no Inbox holds it. */
 export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: string, options: InboxMoveOptions = {}): InboxMoveResult {
+  return moveInboxThreads(stores, [threadId], to, options, true).moved[0]!;
+}
+
+/** `moveInboxThreads`' answer: the threads moved (or already there), and those that stay where they are, with why. */
+export interface InboxMovesResult {
+  moved: InboxMoveResult[];
+  refused: { thread_id: string; error: unknown }[];
+}
+
+/** One thread of a move: the store it leaves, what it takes, its journal entry. */
+interface MoveItem {
+  id: string;
+  source: InboxStore;
+  thread: NonNullable<ReturnType<InboxStore["threadForMove"]>>;
+  entry: InboxMoveEntry;
+}
+
+/**
+ * Move threads `threadIds` into Inbox `to` together (the start-up fold): each is its own move in the journal, settled
+ * on its own after a crash, but each stage runs once for all, so each store is re-read once per stage instead of once
+ * per thread. A thread that cannot go now is left where it is and named in `refused` (`strict`: thrown instead).
+ */
+export function moveInboxThreads(stores: InboxMoveRouter, threadIds: readonly string[], to: string, options: InboxMoveOptions = {}, strict = false): InboxMovesResult {
+  const out: InboxMovesResult = { moved: [], refused: [] };
+  const now = options.now ?? (() => new Date());
+  const journaled = readMoveLines(stores.first.dir);
+  const items: MoveItem[] = [];
+  for (const threadId of new Set(threadIds)) {
+    try {
+      const item = moveItem(stores, threadId, to, options, now, journaled);
+      if (item) items.push(item);
+      else out.moved.push({ thread_id: threadId, from: to, to });
+    } catch (error) {
+      if (strict) throw error;
+      out.refused.push({ thread_id: threadId, error });
+    }
+  }
+  if (items.length === 0) return out;
+  const target = stores.of(to);
+  const sources = [...new Set(items.map((item) => item.source))];
+  const journal = (phase: InboxMovePhase) => appendMoveLines(stores.first.dir, items.map((item) => ({ ...item.entry, phase, at: now().toISOString() })));
+  // The tests' crash: a throw from `fault`, inside a stage or after one, runs nothing more (no settle, no clean-up).
+  let crashed = false;
+  const fault = (at: InboxMoveStage) => {
+    try {
+      options.fault?.(at);
+    } catch (error) {
+      crashed = true;
+      throw error;
+    }
+  };
+  // A stage that throws (not a crash: a full disk) settles these moves at once, as the next start would, then rethrows.
+  // A settle that throws too leaves the pin where the thread is whole (the source before `copied`, then the
+  // destination), so reads and writes stay on that copy until the next move or start settles it.
+  const stage = (name: InboxMoveStage, run: () => void) => {
+    try {
+      run();
+    } catch (error) {
+      if (crashed) throw error;
+      const last = new Map(readMoveLines(stores.first.dir).map((line) => [line.move, line]));
+      for (const { entry } of items) {
+        try {
+          settleInboxMove(stores, last.get(entry.move) ?? entry);
+        } catch {
+          // The next move of this thread, or the next start, settles it.
+        }
+      }
+      throw error;
+    }
+    fault(name);
+  };
+  journal("begin");
+  for (const { id, source } of items) stores.pinThread(id, source);
+  fault("begin");
+  stage("files", () => {
+    for (const { id, source, thread } of items) copySentFiles(source.dir, target.dir, id, thread.attachments, thread.blobs, () => fault("file"));
+  });
+  stage("lines", () => target.takeMovedThreads(items.map(({ id, thread }) => ({ project: thread.project, lines: thread.lines, moved: { threadId: id, side: thread.side } }))));
+  stage("copied", () => {
+    // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
+    for (const { id, source, thread } of items) keepMovedFiles(source.dir, { thread: id, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
+    journal("copied");
+    for (const { id, source, thread } of items) {
+      stores.pinThread(id, target);
+      // The hand-offs in flight (kept in memory) go where its messages are now read, so none is offered twice.
+      target.handover.adopt(source.handover.carry(thread.messageIds));
+    }
+  });
+  stage("evicted", () => {
+    for (const source of sources) {
+      const leaving = items.filter((item) => item.source === source);
+      source.evictMovedThreads(leaving.map(({ id, thread }) => ({ threadId: id, projectId: thread.project.id, messageIds: thread.messageIds, also: thread.also })), true);
+      for (const { id } of leaving) dropCommentDrafts(source.dir, id);
+    }
+  });
+  stage("done", () => {
+    journal("done");
+    for (const { id } of items) stores.pinThread(id, null);
+  });
+  // Files an earlier move left whose day is up go now (each store's own sweep).
+  for (const source of sources) source.sweepMovedFiles();
+  target.sweepMovedFiles();
+  for (const { entry } of items) out.moved.push({ thread_id: entry.thread, from: entry.from, to });
+  return out;
+}
+
+/**
+ * Thread `threadId`'s move into `to`, checked before anything is written; null when it is there already. `journaled`:
+ * the journal as read before the batch (this thread's lines in it change only through its own settle below).
+ */
+function moveItem(stores: InboxMoveRouter, threadId: string, to: string, options: InboxMoveOptions, now: () => Date, journaled: readonly InboxMoveEntry[]): MoveItem | null {
   // An earlier move of this thread left unsettled (a stage and its settle both threw) is settled first; one that
   // cannot be settled now refuses this move before anything is written: two moves of one thread never overlap.
-  for (const open of unsettledMoves(stores.first.dir, threadId)) {
+  for (const open of unsettledMoves(journaled, threadId)) {
     let settled = false;
     try {
       settled = settleInboxMove(stores, open);
@@ -92,7 +203,7 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   const source = stores.ofThread(threadId);
   if (!source) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
   const from = stores.boxOf(source);
-  if (from === to) return { thread_id: threadId, from, to };
+  if (from === to) return null;
   const thread = source.threadForMove(threadId);
   if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
   const target = stores.of(to);
@@ -101,62 +212,9 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   if (other && other.id !== thread.project.id) throw new InboxError("validation_error", "That Inbox keeps this folder as another project.");
   // The destination already has lines of this thread (two copies a lost journal kept): copying again would say them twice.
   if (target.threadMessageIds(threadId).length > 0) throw new InboxError("validation_error", "This thread is still moving. Try again.");
-  const now = options.now ?? (() => new Date());
   const madeTags = tagsMadeBy(thread.side, target);
   const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also), ...(madeTags.length > 0 ? { made_tags: madeTags } : {}), ...(options.placed ? { placed: true as const } : {}), ...(options.seenBy?.length ? { seen_by: [...options.seenBy] } : {}) };
-  const journal = (phase: InboxMovePhase) => appendMoveLine(stores.first.dir, { ...entry, phase, at: now().toISOString() });
-  // The tests' crash: a throw from `fault`, inside a stage or after one, runs nothing more (no settle, no clean-up).
-  let crashed = false;
-  const fault = (at: InboxMoveStage) => {
-    try {
-      options.fault?.(at);
-    } catch (error) {
-      crashed = true;
-      throw error;
-    }
-  };
-  // A stage that throws (not a crash: a full disk) settles this move at once, as the next start would, then rethrows.
-  // A settle that throws too leaves the pin where the thread is whole (the source before `copied`, then the
-  // destination), so reads and writes stay on that copy until the next move or start settles it.
-  const stage = (name: InboxMoveStage, run: () => void) => {
-    try {
-      run();
-    } catch (error) {
-      if (crashed) throw error;
-      try {
-        settleInboxMove(stores, lastPhaseOf(stores.first.dir, entry.move) ?? entry);
-      } catch {
-        // The next move of this thread, or the next start, settles it.
-      }
-      throw error;
-    }
-    fault(name);
-  };
-  journal("begin");
-  stores.pinThread(threadId, source);
-  fault("begin");
-  stage("files", () => copySentFiles(source.dir, target.dir, threadId, thread.attachments, thread.blobs, () => fault("file")));
-  stage("lines", () => target.takeMovedThread(thread.project, thread.lines, { threadId, side: thread.side }));
-  stage("copied", () => {
-    // The source keeps its copies of the sent files for a day: an agent that read their old path still opens them.
-    keepMovedFiles(source.dir, { thread: threadId, until: new Date(now().getTime() + INBOX_MOVED_FILES_KEEP_MS).toISOString(), blobs: [...thread.blobs], uploads: [...thread.attachments] });
-    journal("copied");
-    stores.pinThread(threadId, target);
-    // The hand-offs in flight (kept in memory) go where its messages are now read, so none is offered twice.
-    target.handover.adopt(source.handover.carry(thread.messageIds));
-  });
-  stage("evicted", () => {
-    source.evictMovedThread(threadId, thread.project.id, thread.messageIds, thread.also, true);
-    dropCommentDrafts(source.dir, threadId);
-  });
-  stage("done", () => {
-    journal("done");
-    stores.pinThread(threadId, null);
-  });
-  // Files an earlier move left whose day is up go now (each store's own sweep).
-  source.sweepMovedFiles();
-  target.sweepMovedFiles();
-  return { thread_id: threadId, from, to };
+  return { id: threadId, source, thread, entry };
 }
 
 /**
@@ -310,18 +368,19 @@ export function sweepMoveTemps(storeDir: string): void {
   }
 }
 
-/** Thread `threadId`'s moves whose last journal line is not `done` or `aborted`, each as its last line. */
-function unsettledMoves(firstDir: string, threadId: string): InboxMoveEntry[] {
+/** Of journal lines `lines`, thread `threadId`'s moves whose last line is not `done` or `aborted`, each as its last line. */
+function unsettledMoves(lines: readonly InboxMoveEntry[], threadId: string): InboxMoveEntry[] {
   const last = new Map<string, InboxMoveEntry>();
-  for (const entry of readMoveLines(firstDir)) if (entry.thread === threadId) last.set(entry.move, entry);
+  for (const entry of lines) if (entry.thread === threadId) last.set(entry.move, entry);
   return [...last.values()].filter((entry) => entry.phase !== "done" && entry.phase !== "aborted");
 }
 
-function lastPhaseOf(firstDir: string, move: string): InboxMoveEntry | null {
-  return readMoveLines(firstDir).filter((entry) => entry.move === move).at(-1) ?? null;
+function appendMoveLine(firstDir: string, entry: InboxMoveEntry): void {
+  appendMoveLines(firstDir, [entry]);
 }
 
-function appendMoveLine(firstDir: string, entry: InboxMoveEntry): void {
+/** Journal lines `entries`, in one append. */
+function appendMoveLines(firstDir: string, entries: readonly InboxMoveEntry[]): void {
   const file = join(firstDir, INBOX_MOVES_FILE);
   let prefix = "";
   try {
@@ -330,7 +389,7 @@ function appendMoveLine(firstDir: string, entry: InboxMoveEntry): void {
   } catch {
     // No journal yet.
   }
-  appendFileSync(file, `${prefix}${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  appendFileSync(file, `${prefix}${entries.map((entry) => `${JSON.stringify(entry)}\n`).join("")}`, { mode: 0o600 });
 }
 
 /** The sent files a thread names, from one store's folder to another's: each skipped when there, each landed by rename. */

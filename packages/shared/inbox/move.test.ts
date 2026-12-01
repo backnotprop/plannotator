@@ -136,13 +136,43 @@ describe("moving a thread to another Inbox", () => {
     });
   }
 
+  for (const [stage, keeps] of stages) {
+    test(`two threads moved together (the start-up fold): a crash after "${stage}" leaves each whole in exactly one Inbox after the next start`, () => {
+      const { dataDir, stores, thread, stays } = world();
+      const before = [linesOf(stores.first, thread), linesOf(stores.first, stays)];
+      expect(() =>
+        stores.moveThreads([thread, stays], WORK, {
+          placed: true,
+          fault: (at) => {
+            if (at === stage) throw new Error("crash");
+          },
+        }),
+      ).toThrow("crash");
+      const again = openInboxStores(dataDir);
+      expect([holders(again, thread), holders(again, stays)]).toEqual([[keeps], [keeps]]);
+      expect([linesOf(again.opened(keeps)!, thread), linesOf(again.opened(keeps)!, stays)]).toEqual(before);
+    });
+  }
+
+  test("two threads moved together land as two moves, each journaled; one that cannot go stays and is named, the other goes", () => {
+    const { stores, thread, stays } = world();
+    const before = linesOf(stores.first, thread);
+    const result = stores.moveThreads([thread, "msg_01KZZZZZZZZZZZZZZZZZZZZZZZ", stays], WORK, { placed: true });
+    expect(result.moved.map((moved) => moved.thread_id)).toEqual([thread, stays]);
+    expect(result.refused.map((stay) => stay.thread_id)).toEqual(["msg_01KZZZZZZZZZZZZZZZZZZZZZZZ"]);
+    expect([holders(stores, thread), holders(stores, stays)]).toEqual([[WORK], [WORK]]);
+    expect(linesOf(stores.opened(WORK)!, thread)).toEqual(before);
+    const journal = readMoveLines(stores.first.dir);
+    for (const id of [thread, stays]) expect(journal.filter((entry) => entry.thread === id).map((entry) => entry.phase)).toEqual(["begin", "copied", "done"]);
+  });
+
   test("a stage that throws (a full disk) is settled at once: the thread stays where it was, nothing in the other Inbox", () => {
     const { stores, thread } = world();
     const before = linesOf(stores.first, thread);
     const work = stores.opened(WORK)!;
-    const take = work.takeMovedThread.bind(work);
-    work.takeMovedThread = (project, lines) => {
-      take(project, lines.slice(0, 1));
+    const take = work.takeMovedThreads.bind(work);
+    work.takeMovedThreads = ([copy]) => {
+      take([{ project: copy!.project, lines: copy!.lines.slice(0, 1) }]);
       throw new Error("ENOSPC");
     };
     expect(() => stores.moveThread(thread, WORK)).toThrow("ENOSPC");

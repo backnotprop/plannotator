@@ -72,6 +72,7 @@ function wired(stores: InboxStores) {
     on: () => true,
     store: stores.first,
     moveThread: (threadId, to, placed) => stores.moveThread(threadId, to, placed ? { placed: true } : {}),
+    placeThreads: (threadIds, to) => stores.moveThreads(threadIds, to, { placed: true }).refused,
     holderOf: (threadId) => stores.forThread(threadId),
     heldIn: (threadId) => {
       const held = stores.ofThread(threadId);

@@ -18,7 +18,7 @@ import type { InboxLine } from "@plannotator/core/inbox-types";
 import { ownSeqClock, type SeqClock } from "./clock";
 import { inboxDir } from "./schema";
 import { InboxStore, type InboxListener } from "./store";
-import { moveInboxThread, recoverInboxMoves, sweepMoveTemps, type InboxMoveOptions, type InboxMoveResult } from "./move";
+import { moveInboxThread, moveInboxThreads, recoverInboxMoves, sweepMoveTemps, type InboxMoveOptions, type InboxMoveResult, type InboxMovesResult } from "./move";
 import { flooringFirstInbox } from "./store-log/first-floor";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import type { InboxLogFactory } from "./store-log/log";
@@ -193,6 +193,11 @@ export class InboxStores implements InboxRouter {
   /** Move thread `threadId` into Inbox `to` (move.ts): its lines keep their bytes; a crash at any point is settled at the next start. */
   moveThread(threadId: string, to: string, options: InboxMoveOptions = {}): InboxMoveResult {
     return moveInboxThread(this, threadId, to, { ...(this.options.now ? { now: this.options.now } : {}), ...options });
+  }
+
+  /** Several threads into Inbox `to` together (the start-up fold, move.ts `moveInboxThreads`): each store re-read once. */
+  moveThreads(threadIds: readonly string[], to: string, options: InboxMoveOptions = {}): InboxMovesResult {
+    return moveInboxThreads(this, threadIds, to, { ...(this.options.now ? { now: this.options.now } : {}), ...options });
   }
 
   /** Mid-move (move.ts): the store that holds thread `threadId` whatever other store still has a copy; null drops it. */
