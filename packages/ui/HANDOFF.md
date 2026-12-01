@@ -3475,3 +3475,17 @@ imageRegionCreate?: boolean // default true
 - **Default:** absent or true, exactly as before.
 
 Pinned by `components/Viewer.imageRegionsReadOnly.test.tsx` (`imageRegionCreate={false}` with comments on words on: a word comment is made and marked, Copy is there, the picture view has boxes and a pickable list and no Region tool; `readOnly`; the default keeps the tool).
+
+## A mark before the author's name: `commentCard: { bylineMark }`, `AnnotationCardByline` `lead`, `AnnotationCard` `bylineLead` (next ui release after 0.70.0; additive, opt-in, no core change)
+
+A host could not tell, on a card's "author · time" line, who wrote a comment beyond the name (an agent's icon beside an agent's comment, say).
+
+- **New `CommentCardLayout.bylineMark?: (who: BylineWho) => React.ReactNode`**, beside `pane`, `foot` and `bounds`: `configurePlannotatorUI({ commentCard: { bylineMark: (who) => who.annotation?.source === 'my-agent' ? <AgentIcon /> : null } })`. Like the other layout fields it lives in the `commentCard` object, so passing it turns the comment card on too.
+- **`BylineWho`** (exported from `@plannotator/ui/configure`): `{ author?, isMe, annotation?: Annotation, codeAnnotation?: CodeAnnotation }`. A reply is an `Annotation` whose `inReplyTo` is set, so there is no separate reply field; `annotation` is on every comment and reply card (`AnnotationCard`, so the panel's threads and the cards beside the words, and the contents rail's card), `codeAnnotation` on the panel's code card, neither on a line a host draws itself.
+- **New `lead?: React.ReactNode` on `AnnotationCardByline`** (import it from `@plannotator/ui/components/AnnotationCardParts`; `@plannotator/ui/components/AnnotationPanel` re-exports it), for reply rows a host draws itself, and **`bylineLead?: React.ReactNode` on `AnnotationCard`**, passed to its header line. Precedence: the prop, then `bylineMark`, then nothing.
+- **What draws:** the node, first in the line, in `[data-annotation-byline-mark]`: a 12 x 12 px box (`size-3`), `flex-none`, centred, 4 px (`mr-1`) to the name, `aria-hidden` (the name says who it is), with `-my-1` so it never makes the 10 px line taller; the words, their classes and the line's own classes are unchanged.
+- **Nothing drawn, no box at all:** a null, undefined, false or empty result; a function that throws (caught); and a line without an author (the time alone; the function is not asked).
+- **Read when a line renders:** a host that sets it after cards are drawn sees it on their next render.
+- **A host that passes nothing sees no change.** Plannotator's apps and Inbox pass none of these.
+
+Pinned by `components/AnnotationCardByline.mark.dom.test.tsx` (no option: no box; the option on a first comment, a threaded reply and a code card, before the name, in the box, the line's words and classes unchanged; null, undefined, false and a throw: the same markup as with none; `lead` absent, present, without an author, and over the option; `AnnotationCard`'s `bylineLead`). happy-dom lays nothing out, so the line's height is pinned by its classes, not measured in pixels.

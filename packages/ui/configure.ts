@@ -33,7 +33,7 @@ import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft }
 
 // One-stop type barrel: every seam contract a host implements is importable
 // from this module, next to configurePlannotatorUI itself.
-export type { CommentCardLayout } from './utils/commentCardPolicy';
+export type { BylineWho, CommentCardLayout } from './utils/commentCardPolicy';
 export type {
   ImageSrcResolver,
   DocPreviewFetcher,
@@ -178,7 +178,9 @@ export interface PlannotatorUIConfig {
    * `@plannotator/ui/comment-card.css` with it. An object turns it on and
    * names, as CSS selectors, the host's pane (where a docked card spans),
    * the things at its foot the card never covers, and the column a card by
-   * the words stays inside (`bounds`). Default: false, the popover
+   * the words stays inside (`bounds`), and may hold `bylineMark`, a small
+   * mark (12 px) before the author's name on every card's "author · time"
+   * line, first comments and replies alike. Default: false, the popover
    * exactly as before. The Plannotator Inbox turns it on
    * (`utils/commentCardPolicy`).
    */

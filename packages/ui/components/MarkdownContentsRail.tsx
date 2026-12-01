@@ -1461,6 +1461,7 @@ export function MarkdownContentsRail({
               author={cardAnnotation.author}
               isMe={isCurrentUser(cardAnnotation.author)}
               timestamp={cardAnnotation.createdA}
+              annotation={cardAnnotation}
             />
           </div>
           {cardAnnotation.type !== AnnotationType.GLOBAL_COMMENT && cardAnnotation.originalText.trim() !== '' && (
