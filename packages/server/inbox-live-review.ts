@@ -7,6 +7,7 @@ import { checkReviewAnchor, checkReviewLive, ReviewAnchorError, type InboxReview
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { createInboxLiveSessions } from "./inbox-sessions";
 
 export const REVIEW_THREADS_PATH = "/api/inbox/review-threads";
@@ -45,6 +46,11 @@ function commentsOf(value: unknown): Comment[] {
 
 export function createInboxLiveReview(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): a review's open, a comment's take back and its resolved
+   * mark run in the Inbox holding it. Finding or starting a review's thread stays on `store` (step 5). Absent: `store`.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -55,6 +61,8 @@ export function createInboxLiveReview(options: {
   reviewCommand?: () => string[];
 }) {
   const { store, serverSession, live, json } = options;
+  /** The Inbox holding message `id`; one Inbox: `store`. */
+  const storeOf = (id: string): InboxStore => (options.stores ? options.stores.forMessage(id) : store);
 
   const threadOf = async (projectPath: string, key: string): Promise<InboxMessage | null> => {
     const { projects } = await options.findProjects(projectPath);
@@ -147,9 +155,10 @@ export function createInboxLiveReview(options: {
 
   const opening = new Map<string, Promise<{ url: string }>>();
   const openReview = (threadId: string): Promise<{ url: string }> => {
-    const root = store.message(threadId);
+    const own = storeOf(threadId);
+    const root = own.message(threadId);
     if (!root || root.thread_id !== threadId || !root.review_live) throw new InboxError("message_not_found", `No live review ${threadId}.`);
-    const project = store.project(root.project_id);
+    const project = own.project(root.project_id);
     if (!project || !existsSync(project.root)) throw new InboxError("project_not_found", "That review's folder is gone from this computer.");
     const command = options.reviewCommand?.();
     if (!command || command.length === 0) throw new InboxError("review_unavailable", "This Inbox can't start a review.");
@@ -195,20 +204,21 @@ export function createInboxLiveReview(options: {
   };
 
   const takeBackComment = (messageId: string): string[] => {
-    const message = store.message(messageId);
+    const own = storeOf(messageId);
+    const message = own.message(messageId);
     if (!message || message.author.kind !== "person") throw new InboxError("message_not_found", `No message ${messageId}.`);
     const batch = message.review_batch;
     if (!batch) {
-      store.takeBack(messageId);
+      own.takeBack(messageId);
       return [messageId];
     }
-    const members = store.thread(message.thread_id)?.messages.filter((m) => m.review_batch?.id === batch.id) ?? [];
+    const members = own.thread(message.thread_id)?.messages.filter((m) => m.review_batch?.id === batch.id) ?? [];
     const lead = members.find((m) => m.review_batch?.lead) ?? message;
-    store.takeBack(lead.id);
+    own.takeBack(lead.id);
     const taken = [lead.id];
     for (const member of members) {
       if (member.id === lead.id) continue;
-      store.takeBack(member.id);
+      own.takeBack(member.id);
       taken.push(member.id);
     }
     return taken;
@@ -251,7 +261,7 @@ export function createInboxLiveReview(options: {
       const body = await options.readBody(req);
       if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       if (typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: true or false.", { field: "resolved" });
-      return json({ message: store.setReviewResolved(resolve[1]!, body.resolved) });
+      return json({ message: storeOf(resolve[1]!).setReviewResolved(resolve[1]!, body.resolved) });
     }
     return null;
   };

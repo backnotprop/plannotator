@@ -5859,6 +5859,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   compose.sweep();
   const liveReview = createInboxLiveReview({
     store,
+    stores,
     serverSession,
     live,
     resolveProject,
