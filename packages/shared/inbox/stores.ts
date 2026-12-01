@@ -250,6 +250,9 @@ export class InboxStores implements InboxRouter {
       ...this.storeOptions(),
       clock: this.clock,
       log: flooringFirstInbox(this.options.log ?? jsonlInboxLog, inboxDir(this.dataDir)),
+      // The person's uploads are received in the first Inbox's folder (the window's upload names no thread): a draft
+      // or a comment here names them there until a send writes them into this Inbox's folder.
+      uploadsDir: this.first.dir,
     });
     this.byBox.set(box, store);
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));

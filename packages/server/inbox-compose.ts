@@ -44,6 +44,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { deleteInboxDraft, inboxDraftUploadIds, listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import {
   assertInboxUploadsPending,
   inboxUploadAttachments,
@@ -82,6 +83,11 @@ export interface InboxComposeDoor {
 
 export function createInboxCompose(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): uploads are received in the first Inbox's folder (`store`), and the sweep keeps
+   * every file a draft or a comment of any Inbox names. Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
   /** A folder to its project (realpath, git toplevel), created on first use: send_message's resolver. */
@@ -444,11 +450,12 @@ export function createInboxCompose(options: {
   const sweep = () => {
     try {
       const keep = inboxDraftUploadIds(store.dir);
-      // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
-      for (const id of store.replyDraftUploadIds()) keep.add(id);
-      for (const id of store.commentPictureUploadIds()) keep.add(id);
+      // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age; in every Inbox.
+      const every = options.stores?.everywhere("gc") ?? [store];
+      for (const one of every) for (const id of one.replyDraftUploadIds()) keep.add(id);
+      for (const one of every) for (const id of one.commentPictureUploadIds()) keep.add(id);
       for (const id of options.keepUploads?.() ?? []) keep.add(id);
-      for (const id of inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null)) keep.add(id);
+      for (const one of every) for (const id of inboxCommentDraftUploadIds(one.dir, (threadId: string) => one.thread(threadId) !== null)) keep.add(id);
       sweepInboxUploads(store.dir, { keep, usedBlobs: store.usedBlobs(), now: now().getTime() });
     } catch {
       // Best effort: the next sweep tries again.

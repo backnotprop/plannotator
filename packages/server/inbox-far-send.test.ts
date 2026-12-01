@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { farSendMessage } from "./inbox-far-send";
 import type { FarReplyInput } from "./inbox-far-tags";
@@ -74,6 +75,21 @@ describe("a far agent's send_message on the thread's computer", () => {
     const again = await w.send({ body: "Keep the order: the consumer depends on it.", reply_to: w.asked.id, idempotency_key: "far-1", attachments: [upload.upload_id], priority: true });
     expect(again.structured.message_id).toBe(id);
     expect(w.store.thread(w.asked.thread_id)!.messages).toHaveLength(2);
+  });
+
+  test("multiple Inboxes: a far reply's uploaded file to a thread in a second Inbox is kept in that Inbox's folder", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-send-")));
+    roots.push(root);
+    const stores = openInboxStores(join(root, "data"));
+    const box = stores.of("box_01M8PV5Z31XYPWTBAVWNMJYG2W");
+    const project = box.ensureProject({ name: "api", root: join(root, "api") });
+    const asked = box.sendMessage({ project_id: project.id, author: OWNER, body: "Should the retry queue keep its order?", wakes: true }).message;
+    const base = { store: stores.first, stores, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
+    const upload = await receiveInboxUpload(stores.first.dir, "trace.txt", new Response("retry trace").body, { at: new Date().toISOString() });
+    const sent = await farSendMessage(base, { machine: LAPTOP, machine_name: "Laptop", session: FAR, host: "claude-code", name: "Builder", args: { body: "Keep the order.", reply_to: asked.id, attachments: [upload.upload_id] } });
+    const message = box.message(String(sent.structured.message_id))!;
+    expect(message.thread_id).toBe(asked.thread_id);
+    expect(message.attachments![0]!.path.startsWith(box.dir)).toBe(true);
   });
 
   test("the session and computer are the ones its computer's token named, whatever its arguments say", async () => {

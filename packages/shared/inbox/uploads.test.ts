@@ -115,4 +115,17 @@ describe("uploads", () => {
     expect(existsSync(inboxBlobPath(box.dir, received.sha256))).toBe(true);
     expect(box.usedBlobs().has(received.sha256)).toBe(true);
   });
+
+  test("multiple Inboxes: a reply draft in another Inbox keeps a file received in the first Inbox's folder", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-uploads-"));
+    roots.push(dataDir);
+    const stores = openInboxStores(dataDir);
+    const box = stores.of("box_01M8PV5Z31XYPWTBAVWNMJYG2W");
+    const project = box.ensureProject({ name: "repo", root: "/work/repo" });
+    const { message } = box.startPersonThread({ project_id: project.id, body: "files", to: { host: "pi", session: "s" }, idempotency_key: "k" });
+    const received = await receiveInboxUpload(stores.first.dir, "plan.txt", stream("the plan"), { at: at(Date.now()) });
+    const draft = box.saveReplyDraft(message.thread_id, { body: "see the file", files: [received.upload_id] });
+    expect(draft?.files?.map((file) => file.upload_id)).toEqual([received.upload_id]);
+    expect(box.replyDraftUploadIds().has(received.upload_id)).toBe(true);
+  });
 });

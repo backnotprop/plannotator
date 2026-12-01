@@ -137,7 +137,9 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
                 throw new InboxError(error.code, place(error.message), { ...error.details, ...(field === undefined ? {} : { field }) });
               })
             : [];
-        const fromBytes = ids.length > 0 ? await inboxUploadAttachments(store.dir, ids, new Date(local.now?.() ?? Date.now()).toISOString()) : [];
+        // Received in the first Inbox's folder; written, blob and all, in the folder of the Inbox the message lands in
+        // (`dir`), so the first Inbox's upload sweep never removes another Inbox's attachment.
+        const fromBytes = ids.length > 0 ? await inboxUploadAttachments(store.dir, ids, new Date(local.now?.() ?? Date.now()).toISOString(), dir ?? store.dir) : [];
         let disk = 0;
         let bytes = 0;
         return items.map((item) => (typeof item === "string" && sent.has(item) ? fromBytes[bytes++]! : fromDisk[disk++]!));

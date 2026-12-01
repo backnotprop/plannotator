@@ -64,6 +64,15 @@ test("fetch_file reads a file on a message held in a second Inbox", async () => 
   expect(fetched.structuredContent?.size).toBe("# Notes\n\nRetry with backoff.\n".length);
 });
 
+test("a file the agent sends as bytes in a reply to a second Inbox's thread is kept in that Inbox's folder", async () => {
+  const w = await world();
+  const sent = await w.call("send_message", { reply_to: w.asked.id, body: "The plan, attached.", attachments: [{ name: "plan.txt", data: Buffer.from("step one").toString("base64") }] });
+  expect(sent.isError).toBeFalsy();
+  const reply = w.work.message(w.work.threadMessageIds(w.asked.thread_id).at(-1)!)!;
+  expect(reply.attachments?.map((file) => file.name)).toEqual(["plan.txt"]);
+  expect(reply.attachments![0]!.path.startsWith(w.work.dir)).toBe(true);
+});
+
 test("the door counts a second Inbox's thread in scope for the agent that wrote in it", async () => {
   const w = await world();
   expect(w.door.inScopeOf(w.asked.thread_id, "dev_1")).toBe(true);

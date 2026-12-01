@@ -6070,6 +6070,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir)],
     store,
+    stores,
     serverSession,
     live,
     resolveProject,
@@ -6113,6 +6114,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Reply drafts: the words typed in a thread's reply box, kept per thread (packages/server/inbox-reply-drafts.ts).
   const replyDrafts = createInboxReplyDrafts({
     store,
+    stores,
     serverSession,
     // A page an earlier run of this data folder served keeps saving reply drafts (a compare-and-set): typing is never lost.
     follows,
@@ -6124,7 +6126,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A draft changed or dropped is the person's doing in the thread ("Recent activity", acted.ts); a save of the same draft is not.
     onEdited: (threadId) => acted.note(threadId),
   });
-  const commentDrafts = createInboxCommentDrafts({ store, serverSession, readBody: (req) => readBody(req), json, onSaved: (threadId) => acted.note(threadId), linked: (machine) => machines.nameOf(machine) !== null });
+  const commentDrafts = createInboxCommentDrafts({ store, stores, serverSession, readBody: (req) => readBody(req), json, onSaved: (threadId) => acted.note(threadId), linked: (machine) => machines.nameOf(machine) !== null });
   // A film played: "Recent activity"'s one write of its own (inbox-acted.ts).
   const actedRoute = createInboxActedRoute({ acted, serverSession, readBody: (req) => readBody(req), json });
   const takeBack = createInboxTakeBack({ store, serverSession, readBody: (req) => readBody(req), json });

@@ -1,5 +1,6 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { deleteInboxCommentDraft, readInboxCommentDraft, saveInboxCommentDraft } from "@plannotator/shared/inbox/comment-drafts";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 
@@ -17,8 +18,11 @@ export function createInboxCommentDrafts(options: {
   onSaved?: (threadId: string) => void;
   /** Whether `machine` is a linked computer here (its decision reasons are kept on this Inbox). */
   linked?: (machine: string) => boolean;
+  /** Every Inbox (multiple Inboxes): a thread's drafts are kept in its own Inbox's folder. Absent: `store` alone. */
+  stores?: InboxRouter;
 }) {
-  const { store, serverSession, json } = options;
+  const { serverSession, json } = options;
+  const stores = options.stores ?? oneInbox(options.store);
 
   /**
    * A decision reason typed here for a linked computer's thread (`machine` names it, the key starts `decision-reason:`):
@@ -32,6 +36,8 @@ export function createInboxCommentDrafts(options: {
     const match = INBOX_COMMENT_DRAFT_PATH.exec(url.pathname);
     if (!match) return null;
     const threadId = match[1]!;
+    // A thread's own Inbox; a linked computer's thread (no Inbox here holds it): the first, as before.
+    const store = stores.forThread(threadId);
     const here = !!store.thread(threadId);
     if (!match[2] && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);

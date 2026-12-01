@@ -269,6 +269,11 @@ export interface InboxStoreOpenOptions {
   now?: () => Date;
   log?: InboxLogFactory;
   clock?: SeqClock;
+  /**
+   * Multiple Inboxes: the folder the person's uploads are received in (the first Inbox's, `stores.ts`), which this
+   * store's drafts and comment pictures name before a send. Default: this store's own folder.
+   */
+  uploadsDir?: string;
 }
 
 /** The local person, the only picker on a local Inbox. */
@@ -1132,8 +1137,12 @@ export class InboxStore {
   /** Multiple Inboxes (inboxes.ts): the person's Inboxes and which Inbox each thread is in, in side files. */
   readonly inboxes: InboxInboxes;
 
+  /** Where the person's pending uploads are (`InboxStoreOpenOptions.uploadsDir`): this store's folder, or the first Inbox's. */
+  private uploadsDir: string;
+
   private constructor(dir: string, now: () => Date, log: InboxLogFactory, clock: SeqClock) {
     this.dir = dir;
+    this.uploadsDir = dir;
     this.now = now;
     this.clock = clock;
     this.log = log(this.dir);
@@ -1151,6 +1160,7 @@ export class InboxStore {
    */
   static openAt(dir: string, options: InboxStoreOpenOptions = {}): InboxStore {
     const store = new InboxStore(dir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.clock ?? ownSeqClock());
+    if (options.uploadsDir) store.uploadsDir = options.uploadsDir;
     store.load();
     return store;
   }
@@ -7174,13 +7184,13 @@ export class InboxStore {
     // The same save again (its answer was lost): the draft it made, as it is. Nothing is written, nothing is told.
     const replayed = this.replyDraftSavedBy(threadId, input);
     if (replayed) return replayed;
-    const { body, base, baseBody, files: incoming, baseFiles, allFiles, ops, recipients: given, quote, mentions } = checkInboxReplyDraftInput(this.dir, input);
+    const { body, base, baseBody, files: incoming, baseFiles, allFiles, ops, recipients: given, quote, mentions } = checkInboxReplyDraftInput(this.uploadsDir, input);
     const existing = this.replyDrafts.get(threadId) ?? null;
     // The compare-and-set (@plannotator/core/inbox-reply-draft, one set of rules with a linked machine's held draft).
     // A page's file changes: only the words are compared, a file change elsewhere never refuses this save. A whole
     // list (`base_files`): the draft must hold those files too; a file a Send carried since is no upload any more and
     // left every draft (`dropSentUploadsFromReplyDrafts`), so the window that still names it is not told apart by it.
-    const conflict = checkReplyDraftConflict(existing, { base, baseBody, baseFiles, allFiles, ops: ops !== null }, (id) => readInboxUpload(this.dir, id) !== null);
+    const conflict = checkReplyDraftConflict(existing, { base, baseBody, baseFiles, allFiles, ops: ops !== null }, (id) => readInboxUpload(this.uploadsDir, id) !== null);
     if (conflict) throw new InboxError("draft_conflict", conflict, { draft: existing });
     // A save a step behind (its own words, `base_body`) adds no file the draft lost since the version it names:
     // another window took it out after this page's earlier save of it landed (its answer lost), so the add is
@@ -7340,7 +7350,7 @@ export class InboxStore {
       if (!picture || typeof name !== "string" || name.trim() === "" || name.length > 200) {
         throw new InboxError("validation_error", `${field}[${index}]: { path: "<upload id>/<file name>", name } of a picture you uploaded.`, { field });
       }
-      const upload = readInboxUpload(this.dir, picture.upload_id);
+      const upload = readInboxUpload(this.uploadsDir, picture.upload_id);
       if (!upload || (!file && upload.kind !== "image")) throw new InboxError("upload_not_found", `${field}[${index}]: that ${file ? "file" : "picture"} is no longer here; add it again.`, { field });
       return { path: path as string, name: inboxViewingText(name, 200) || (file ? upload.name : "image"), ...(file ? { kind: "file" as const } : {}) };
     });
