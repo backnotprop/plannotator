@@ -119,6 +119,38 @@ test.skipIf(!hasDom)('a question card\'s pictures with no alt text: the Shows li
   expect(fieldset.textContent!.split('Drawer Beta')).toHaveLength(2);
 });
 
+const showsQuestion = (shows: string) => [':::question', 'Which drawer should ship?', '', `Shows: ${shows}`, '', '- [ ] Alpha', '- [ ] Beta', ':::'].join('\n');
+
+test.skipIf(!hasDom)('a cloud agent\'s Shows picture with no alt text: no Shows label at all', async () => {
+  const el = await renderMessage(CLOUD, showsQuestion('![](/tmp/fern-api/shows.png)'));
+  expect(el.querySelector('[data-question-shows]')).toBeNull();
+  expect(el.querySelector('fieldset[data-question-key]')!.textContent).not.toContain('Shows');
+});
+
+test.skipIf(!hasDom)('a cloud agent\'s Shows picture with alt text: the Shows label and its words', async () => {
+  const el = await renderMessage(CLOUD, showsQuestion('![The drawer today](/tmp/fern-api/shows.png)'));
+  const row = el.querySelector('[data-question-shows]');
+  expect(row).not.toBeNull();
+  expect(row!.textContent).toBe('ShowsThe drawer today');
+  expect(row!.querySelector('img')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a sent Shows picture draws as before', async () => {
+  const el = await renderMessage(CLOUD, showsQuestion('![Sent along](sent.png)'));
+  const row = el.querySelector('[data-question-shows]');
+  expect(row).not.toBeNull();
+  expect(row!.textContent).toBe('ShowsSent along');
+  expect(row!.querySelector('[data-image-unavailable]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a cloud agent\'s Before/After pictures with no alt text say "Picture", not an empty tile', async () => {
+  const body = [':::question', 'Ship the new toolbar?', '', 'Before: ![](/tmp/fern-api/before.png)', 'After: ![](/tmp/fern-api/after.png)', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n');
+  const el = await renderMessage(CLOUD, body);
+  const tiles = [...el.querySelectorAll('.qc-pic-missing')].map((tile) => tile.textContent);
+  expect(tiles).toEqual(['Picture', 'Picture']);
+  expect(el.textContent).not.toContain('/tmp/fern-api');
+});
+
 test.skipIf(!hasDom)('a local agent\'s pictures by path draw as before', async () => {
   const el = await renderMessage(LOCAL);
   const srcs = imageSrcs(el);
