@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Menu } from '@base-ui/react/menu';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { ClaudeIcon, CodexIcon, OpenCodeIcon, PiIcon } from '@plannotator/ui/components/icons/AgentIcons';
 import { connectPrompt } from '../connectPrompt';
@@ -20,7 +21,8 @@ export const CONNECT_COPY_FAILED_ANNOUNCEMENT = "Couldn't copy the connect promp
  * computer needs to connect itself (connectPrompt.ts). The sidebar's foot
  * draws it above the Update button (or "What's new in X") and Settings, and
  * Settings → Agents draws the same pill by its title, always, so it can be
- * found again once the sidebar's has been turned off. Only a copy button: no
+ * found again once the sidebar's has been turned off; the Help menu has it too
+ * (`ConnectAgentMenuItem`, below), phone included. Only a copy button: no
  * preview, no tooltip, no shortcut. The label says "Copied" for 2 s (or
  * "Couldn't copy"), the marks stay, focus stays on it, and a polite live
  * region says the same. Its name reads "Connect agent by copying a prompt":
@@ -31,7 +33,83 @@ export const CONNECT_COPY_FAILED_ANNOUNCEMENT = "Couldn't copy the connect promp
  * page on a desktop shows it. The Agents page's pill shows on a phone too.
  */
 export function ConnectAgentPill({ mcpCommand }: { mcpCommand: readonly string[] | null }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const { state, announcement, copy } = useConnectCopy(mcpCommand);
+  return (
+    <>
+      <button
+        type="button"
+        className="ib-cpill"
+        data-connect-prompt={state}
+        onClick={() => void copy()}
+      >
+        <PillFace state={state} />
+      </button>
+      <ConnectLive announcement={announcement} />
+    </>
+  );
+}
+
+/**
+ * The same pill as a row of the Help menu (components/HelpMenu.tsx; the owner, 2026-12-01: the sidebar's pill turns
+ * itself off, so the Help menu always has it). A Base UI item, so the arrows, Home/End and type-ahead reach it like
+ * the menu's other rows (it is a `menuitem`, named by the same words as the sidebar's button). A press copies and the
+ * menu stays open (`closeOnClick={false}`), as the phone sheet stays open for the sidebar's pill: "Copied" is the only
+ * answer, so it has to be seen; focus stays on it. Escape, Tab or a click outside close the menu as usual.
+ */
+export function ConnectAgentMenuItem({ mcpCommand }: { mcpCommand: readonly string[] | null }) {
+  const { state, announcement, copy } = useConnectCopy(mcpCommand);
+  return (
+    <>
+      <Menu.Item
+        className="ib-cpill ib-help-cpill"
+        label="Connect agent"
+        closeOnClick={false}
+        onClick={() => void copy()}
+        data-connect-prompt={state}
+        data-help-item="connect"
+      >
+        <PillFace state={state} />
+      </Menu.Item>
+      <ConnectLive announcement={announcement} />
+    </>
+  );
+}
+
+function PillFace({ state }: { state: ConnectCopyState }) {
+  return (
+    <>
+      <span className="ib-cpill-ags" aria-hidden="true">
+        <ClaudeIcon className="ib-cpill-ag" />
+        <CodexIcon className="ib-cpill-ag" />
+        <PiIcon className="ib-cpill-ag" />
+        <OpenCodeIcon className="ib-cpill-ag" />
+      </span>
+      {state === 'idle' ? (
+        <span className="ib-cpill-l">
+          Connect agent<span className="ib-sr"> by copying a prompt</span>
+        </span>
+      ) : (
+        <>
+          <Icon name={state === 'copied' ? 'check' : 'warn'} />
+          <span className="ib-cpill-l">{state === 'copied' ? 'Copied' : "Couldn't copy"}</span>
+        </>
+      )}
+    </>
+  );
+}
+
+function ConnectLive({ announcement }: { announcement: string }) {
+  return (
+    <div className="ib-sr" role="status" aria-live="polite" data-connect-prompt-live="">
+      {announcement}
+    </div>
+  );
+}
+
+type ConnectCopyState = 'idle' | 'copied' | 'failed';
+
+function useConnectCopy(mcpCommand: readonly string[] | null) {
+  const [state, setState] = useState<ConnectCopyState>('idle');
   const [announcement, setAnnouncement] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attempt = useRef(0);
@@ -49,34 +127,5 @@ export function ConnectAgentPill({ mcpCommand }: { mcpCommand: readonly string[]
     setAnnouncement((last) => (last === words ? `${words}\u00a0` : words));
     timer.current = setTimeout(() => setState('idle'), ok ? CONNECT_COPIED_MS : CONNECT_COPY_FAILED_MS);
   };
-  return (
-    <>
-      <button
-        type="button"
-        className="ib-cpill"
-        data-connect-prompt={state}
-        onClick={() => void copy()}
-      >
-        <span className="ib-cpill-ags" aria-hidden="true">
-          <ClaudeIcon className="ib-cpill-ag" />
-          <CodexIcon className="ib-cpill-ag" />
-          <PiIcon className="ib-cpill-ag" />
-          <OpenCodeIcon className="ib-cpill-ag" />
-        </span>
-        {state === 'idle' ? (
-          <span className="ib-cpill-l">
-            Connect agent<span className="ib-sr"> by copying a prompt</span>
-          </span>
-        ) : (
-          <>
-            <Icon name={state === 'copied' ? 'check' : 'warn'} />
-            <span className="ib-cpill-l">{state === 'copied' ? 'Copied' : "Couldn't copy"}</span>
-          </>
-        )}
-      </button>
-      <div className="ib-sr" role="status" aria-live="polite" data-connect-prompt-live="">
-        {announcement}
-      </div>
-    </>
-  );
+  return { state, announcement, copy };
 }

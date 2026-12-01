@@ -4,6 +4,7 @@
  * then light/dark, so light/dark stays one click away. The menu, in this order:
  *   What's new (the release at the right) · Keyboard shortcuts (its key) · Take the tour · Docs
  *   ── Feedback · Common questions
+ *   ── the sidebar's Connect agent pill (always: the sidebar's turns itself off; not in code review only)
  *   ── Plannotator <version>
  * Each row opens what it opened before it moved here: the What's new page, the shortcut map, the onboarding tour, the
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
@@ -24,6 +25,7 @@ import { Tip } from './Tip';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { INBOX_DOCS_URL } from '../docsLink';
+import { ConnectAgentMenuItem } from '../parts/ConnectAgentPill';
 
 export type HelpFeedbackTab = 'message' | 'questions';
 
@@ -58,9 +60,15 @@ export interface HelpMenuProps {
   /** The onboarding tour. Absent (no tour on this Inbox, or the tour is on now): no row. */
   onTour?: () => void;
   onFeedback: (tab: HelpFeedbackTab) => void;
+  /**
+   * The sidebar's Connect agent pill, in its own section after Common questions: always, the sidebar's shown or turned
+   * off, phone included. `mcpCommand` is `GET /api/inbox/settings` `mcp_command` (null until the settings load).
+   * Absent: no section (code review only and the tour's sidebar, which never draw the pill).
+   */
+  connect?: { mcpCommand: readonly string[] | null };
 }
 
-export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShortcuts, onTour, onFeedback }: HelpMenuProps) {
+export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShortcuts, onTour, onFeedback, connect }: HelpMenuProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   // Drawn inside the window's root, so its styles and theme reach the menu.
@@ -152,6 +160,12 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
               <Icon name="question" />
               <span className="ib-pmi-l">Common questions</span>
             </Menu.Item>
+            {connect && (
+              <>
+                <Menu.Separator className="ib-pm-sep" />
+                <ConnectAgentMenuItem mcpCommand={connect.mcpCommand} />
+              </>
+            )}
             <Menu.Separator className="ib-pm-sep" />
             <div className="ib-help-ver" data-help-version="">
               Plannotator {version}
