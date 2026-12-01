@@ -41,6 +41,8 @@ export interface InboxMoveEntry {
   routines?: string[];
   /** A placement the start-up fold carried out (the person did not move it now): no agent is told it moved. */
   placed?: true;
+  /** The agent sessions that had seen the thread when it moved: each is told once (absent: none). */
+  seen_by?: string[];
 }
 
 /** What a move needs of the router (stores.ts `InboxStores`). */
@@ -61,6 +63,8 @@ export interface InboxMoveOptions {
   fault?: (stage: InboxMoveStage) => void;
   /** The start-up fold of an older placement (`InboxMoveEntry.placed`). */
   placed?: boolean;
+  /** The agent sessions that had seen the thread (`InboxMoveEntry.seen_by`). */
+  seenBy?: readonly string[];
 }
 
 /** The move's answer: where the thread was and is. `from === to`: nothing moved. */
@@ -96,7 +100,7 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   // The destination already has lines of this thread (two copies a lost journal kept): copying again would say them twice.
   if (target.threadMessageIds(threadId).length > 0) throw new InboxError("validation_error", "This thread is still moving. Try again.");
   const now = options.now ?? (() => new Date());
-  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also), ...(options.placed ? { placed: true as const } : {}) };
+  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also), ...(options.placed ? { placed: true as const } : {}), ...(options.seenBy?.length ? { seen_by: [...options.seenBy] } : {}) };
   const journal = (phase: InboxMovePhase) => appendMoveLine(stores.first.dir, { ...entry, phase, at: now().toISOString() });
   // The tests' crash: a throw from `fault`, inside a stage or after one, runs nothing more (no settle, no clean-up).
   let crashed = false;

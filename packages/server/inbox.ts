@@ -418,6 +418,7 @@ import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOp
 import { createInboxPullStates, readInboxReviewLink } from "./inbox-reviews";
 import { createInboxReviewIndexes, inboxKeepsProject, reviewRowsIn } from "./inbox-reviews-stores";
 import { boardCards, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
+import { moveThreadTelling } from "./inbox-moved-line";
 import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
 import { inboxThreadPullsSummary, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { readInboxReviewChanges } from "./inbox-review-changes";
@@ -1429,7 +1430,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const inboxes = createInboxInboxes({
     on: inboxesOn,
     store,
-    moveThread: (threadId, to, placed) => stores.moveThread(threadId, to, placed ? { placed: true } : {}),
+    moveThread: (threadId, to, placed) => moveThreadTelling(stores, threadId, to, placed ? { placed: true } : {}),
     holderOf: (threadId) => stores.forThread(threadId),
     heldIn: (threadId) => {
       const held = stores.ofThread(threadId);

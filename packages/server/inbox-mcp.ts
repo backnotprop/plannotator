@@ -1206,12 +1206,11 @@ export function removedFromThreadText(store: InboxStore, structured: Record<stri
 
 /**
  * The moved line (inbox-moved-line.ts), on a line of its own, on a send into a thread the person moved to another
- * Inbox since this session last saw it; "" otherwise (always with one Inbox).
+ * Inbox after this session saw it, the first time it is told; "" otherwise (always with one Inbox).
  */
 function movedThreadText(context: InboxMcpContext, structured: Record<string, unknown>, session: string | undefined): string {
   if (!context.stores || structured.new_thread === true || structured.replayed === true) return "";
-  const messageId = String(structured.message_id);
-  const line = movedThreadSentence(context.stores, context.stores.forMessage(messageId), session, String(structured.thread_id), messageId);
+  const line = movedThreadSentence(context.stores, session, String(structured.thread_id));
   return line ? `\n${line}` : "";
 }
 
@@ -1645,8 +1644,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
           const guest = store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
-          // Before this read counts as the session's contact: whether the person moved the thread since its last one.
-          const moved = movedThreadSentence(context.stores, store, reader, threadId);
+          // Whether the person moved the thread after this session saw it, told once per move.
+          const moved = movedThreadSentence(context.stores, reader, threadId);
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);

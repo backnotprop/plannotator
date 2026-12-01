@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { INBOX_MOVES_FILE } from "@plannotator/shared/inbox/move";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { moveThreadTelling } from "./inbox-moved-line";
 
 type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, any> };
 type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result> };
@@ -35,7 +36,8 @@ function world(boxes = true) {
   roots.push(root);
   const projectRoot = join(root, "harbor");
   mkdirSync(projectRoot, { recursive: true });
-  const stores = openInboxStores(join(root, "data"));
+  const dataDir = join(root, "data");
+  const stores = openInboxStores(dataDir);
   const project = stores.first.ensureProject({ name: "harbor", root: projectRoot });
   // The Inboxes are named either way; without `boxes` none was ever written to, so only the first store exists.
   stores.first.inboxes.create("Work", "green", WORK);
@@ -44,20 +46,56 @@ function world(boxes = true) {
     stores.of(WORK);
     stores.of(HOME);
   }
-  const context = { store: stores.first, stores, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
-  const tools = () => (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
   const asked = stores.first.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: SESSION, name: "Builder" }, subject: "Retry order", body: "Backoff or fixed?" }).message;
   stores.first.sendReply(asked.id, { words: "Backoff.", idempotency_key: "r1" });
-  const read = async () => (await tools().read_thread!.handler({ thread_id: asked.id, agent_session: SESSION }, {})).content[0]!.text;
-  const send = async (body: string) => (await tools().send_message!.handler({ reply_to: asked.id, body, project_path: projectRoot, agent_session: SESSION, agent_host: "claude-code" }, {})).content[0]!.text;
-  return { stores, asked, read, send };
+  const agentOn = (on: typeof stores) => {
+    const context = { store: on.first, stores: on, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
+    const tools = () => (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
+    return {
+      read: async (session = SESSION) => (await tools().read_thread!.handler({ thread_id: asked.id, agent_session: session }, {})).content[0]!.text,
+      send: async (body: string) => (await tools().send_message!.handler({ reply_to: asked.id, body, project_path: projectRoot, agent_session: SESSION, agent_host: "claude-code" }, {})).content[0]!.text,
+      /** The agent's thread list of its project (no id): it shows the row. */
+      list: async (session = SESSION) => (await tools().read_thread!.handler({ project_path: projectRoot, agent_session: session }, {})).content[0]!.text,
+    };
+  };
+  /** The Inbox started again on the same folder: nothing kept in memory survives. */
+  const restart = () => agentOn(openInboxStores(dataDir));
+  return { stores, asked, ...agentOn(stores), restart };
 }
+
+test("the sentence is said once per move, also across a restart", async () => {
+  const w = world();
+  await w.read();
+  await tick();
+  moveThreadTelling(w.stores, w.asked.id, WORK);
+  await tick();
+  expect(count(await w.read(), told("Work"))).toBe(1);
+  await tick();
+  const again = w.restart();
+  expect(count(await again.read(), "The person moved")).toBe(0);
+  expect(count(await again.send("After the restart."), "The person moved")).toBe(0);
+});
+
+test("a thread list read after the move does not stand in for being told; a session that first saw it after the move is not told", async () => {
+  const w = world();
+  await w.read();
+  await tick();
+  moveThreadTelling(w.stores, w.asked.id, WORK);
+  await tick();
+  expect(await w.list()).toContain("Retry order");
+  await tick();
+  expect(count(await w.read(), told("Work"))).toBe(1);
+  const late = "ses_late";
+  await w.list(late);
+  await tick();
+  expect(count(await w.read(late), "The person moved")).toBe(0);
+});
 
 test("after a move the agent's next read says the sentence once; its later reads and sends do not", async () => {
   const w = world();
   expect(count(await w.read(), "The person moved")).toBe(0);
   await tick();
-  w.stores.moveThread(w.asked.id, WORK);
+  moveThreadTelling(w.stores,w.asked.id, WORK);
   await tick();
   const first = await w.read();
   expect(count(first, told("Work"))).toBe(1);
@@ -71,14 +109,14 @@ test("after a move the agent's next send says the sentence once, the destination
   const w = world();
   await w.send("Starting.");
   await tick();
-  w.stores.moveThread(w.asked.id, WORK);
+  moveThreadTelling(w.stores,w.asked.id, WORK);
   await tick();
   const sent = await w.send("Still here?");
   expect(count(sent, told("Work"))).toBe(1);
   await tick();
   expect(count(await w.send("And again."), "The person moved")).toBe(0);
   await tick();
-  w.stores.moveThread(w.asked.id, HOME);
+  moveThreadTelling(w.stores,w.asked.id, HOME);
   await tick();
   expect(count(await w.read(), told("Home"))).toBe(1);
 });
@@ -93,16 +131,16 @@ test("a move undone before it settled says nothing, and moves that end where the
   work.takeMovedThread = () => {
     throw new Error("disk full");
   };
-  expect(() => w.stores.moveThread(w.asked.id, WORK)).toThrow("disk full");
+  expect(() => moveThreadTelling(w.stores,w.asked.id, WORK)).toThrow("disk full");
   work.takeMovedThread = take;
   expect(w.stores.ofThread(w.asked.id)).toBe(w.stores.first);
   await tick();
   expect(count(await w.read(), "The person moved")).toBe(0);
   await tick();
-  w.stores.moveThread(w.asked.id, WORK);
-  w.stores.moveThread(w.asked.id, HOME);
-  w.stores.moveThread(w.asked.id, WORK);
-  w.stores.moveThread(w.asked.id, w.stores.boxes()[0]!);
+  moveThreadTelling(w.stores,w.asked.id, WORK);
+  moveThreadTelling(w.stores,w.asked.id, HOME);
+  moveThreadTelling(w.stores,w.asked.id, WORK);
+  moveThreadTelling(w.stores,w.asked.id, w.stores.boxes()[0]!);
   await tick();
   expect(count(await w.read(), "The person moved")).toBe(0);
 });
@@ -111,7 +149,7 @@ test("a placement the start-up fold carried out (the person did not move it now)
   const w = world();
   expect(count(await w.read(), "The person moved")).toBe(0);
   await tick();
-  w.stores.moveThread(w.asked.id, WORK, { placed: true });
+  moveThreadTelling(w.stores,w.asked.id, WORK, { placed: true });
   await tick();
   expect(count(await w.read(), "The person moved")).toBe(0);
   expect(count(await w.send("Hello."), "The person moved")).toBe(0);

@@ -147,6 +147,24 @@ export function staleThreadText(stale: StaleThread, time: (iso: string) => strin
 }
 
 /**
+ * Multiple Inboxes: every agent session that has seen thread `threadId` (held in `holder`): a read of it in any of
+ * `stores` (kept in memory), a delivery of the person's words to it, or its own message there. Taken when the person
+ * moves the thread, so each of them is told the move once (inbox-moved-line.ts), whatever it reads afterwards.
+ */
+export function sessionsThatSawThread(stores: readonly InboxStore[], holder: InboxStore, threadId: string): string[] {
+  const out = new Set<string>();
+  for (const message of holder.thread(threadId)?.messages ?? []) {
+    if (message.author.kind === "agent" && message.author.session) out.add(message.author.session);
+    if (message.author.kind !== "person") continue;
+    if (message.delivery?.session) out.add(message.delivery.session);
+    for (const tag of message.tags ?? []) if (tag.session && tag.delivery) out.add(tag.session);
+  }
+  const suffix = `\u0000${threadId}`;
+  for (const store of stores) for (const key of readsByStore.get(store)?.keys() ?? []) if (key.endsWith(suffix)) out.add(key.slice(0, -suffix.length));
+  return [...out];
+}
+
+/**
  * When `session` last saw the thread's state, as ISO (approval
  * "inbox-pr-binding": the wake says what the person changed in the thread's
  * PRs since then): a read of it, a delivery of the person's words to it, or
