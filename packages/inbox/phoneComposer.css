@@ -258,9 +258,21 @@
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic, .ib-pchip)::after { content: ''; position: absolute; inset: -4px -3px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn, :root[data-ib-keyboard] .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn { margin-left: -4px; }
-  /* "✓ Saved" gives way before the agent's name: the time, then the word wrap out of sight (its name stays for a screen
-     reader) down to the check alone; only then does To's pill shorten. */
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline { flex-shrink: 100000; margin-left: 0; }
+  /* When the row runs short, it gives way in this order before the agent's name is cut (shot 06-phone-rest-voice: the
+     mic beside "Trust and start" on a 390 px phone). Each step is a flex priority, so it happens only when the room is
+     short, for any name and any Send words: the saved mark, then Send's side padding, then To's chevron.
+     1. "✓ Saved": the time, then the word, then the check wrap out of sight whole (its name stays for a screen reader).
+        The ::before keeps the check 6 px from the pill, so with the check gone the gap goes too. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline { flex-shrink: 100000000; min-width: 1px; margin-left: -6px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline::before { content: ''; flex: none; width: 6px; margin-right: -5px; }
+  /* 3. To's chevron (the pill stays a button with the same name): the name and the chevron wrap, the chevron first, onto
+        a line above the pill that is clipped away (the touch area, 4 px around, stays). The mark sits out of the flow, so
+        it never wraps from its name; once the chevron is gone the name is cut last, with "…". The chevron's -2 px margin
+        (taken back by the padding) lets the pill lose a rounding's worth before the chevron goes. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) { flex-wrap: wrap-reverse; align-content: flex-start; row-gap: 12px; padding: 0 12px 0 33px; clip-path: inset(-4px); }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) > .ib-apill-m { position: absolute; inset-block: 0; left: 7px; align-items: center; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) > .ib-apill-n { line-height: 36px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-apill:has(> .ib-apill-m) > .ib-apill-c { margin-right: -2px; }
   /* A Send that says more than "Send" keeps its words, so Skills gives its room to them. */
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-cp-send[data-send-words]) > [data-compose-skills] { display: none; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send { position: relative; flex: none; height: 36px; min-width: 36px; padding: 0 14px; margin-left: 0; gap: 6px; border: 0; border-radius: 999px; font-weight: 600; justify-content: center; }
@@ -270,6 +282,12 @@
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-sendi { flex: none; stroke-width: 2.2; }
   @media (min-width: 360px) {
     .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendi { display: none; }
+    /* 2. Send's side padding, 14 px down to 8 (after the saved mark, before the chevron): 8 px is the button's own, 6 px
+          a side is the words' and gives way. The words never shrink, so they are never cut. */
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] { flex: 0 10000 auto; padding: 0 8px; }
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl { display: inline-flex; flex: 0 1 auto; }
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::before,
+    .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send[data-send-words] .ib-cp-sendl::after { content: ''; flex: 0 1 6px; min-width: 0; }
   }
   /* The narrowest phones: always the bare arrow, its words kept as its name (inbox.css hides them there). A session
      that ended has no room for a struck name beside "ended": the mark says who, the button's name the rest. */

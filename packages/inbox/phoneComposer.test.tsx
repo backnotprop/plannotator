@@ -369,6 +369,55 @@ test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line ove
   expect(folder.getAttribute('aria-expanded')).toBe('true');
 });
 
+test.skipIf(!hasDom)('a phone, New message\'s row: what gives way when the row runs short is built to go in order, the saved check, then Send\'s sides, then To\'s chevron, and each keeps its name', async () => {
+  // phoneComposer.css's flex priorities act on these parts, so this is the structure they need (the widths are the
+  // arithmetic test's): the saved mark is a row item of its own whose check leads; Send's words are one span with no
+  // parts, so only its sides shrink; To's mark leads the pill (taken out of the flow) and the chevron ends it, after
+  // the name, so the chevron wraps away before the name is cut.
+  const launch = COMPOSE_SESSIONS.launch;
+  COMPOSE_SESSIONS.launch = { ...CAN_START, agents: [{ ...CAN_START.agents[0]!, untrusted: { prj_web: { folder: '/Users/me/code/web-app' } } }] };
+  try {
+    const at = '2026-11-01T10:50:00.000Z';
+    mount(<ComposeDialog request={{ draft: { v: 1, id: 'drf_1', created_at: at, updated_at: at, body: 'Tidy the notes.', to: null, project: null, files: [], status: 'none' } }} phone current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+    await until(() => q('dialog[data-compose] [data-compose-to]:not([data-loading])') !== null, 'To');
+    const foot = to().closest<HTMLElement>('.ib-cp-foot')!;
+    const saved = q('[data-compose-saved]')!;
+    expect(saved.parentElement).toBe(foot);
+    expect(saved.firstElementChild!.getAttribute('data-icon')).toBe('check');
+    // Out of sight it still says it: a named image, not removed.
+    expect(saved.getAttribute('role')).toBe('img');
+    expect(saved.getAttribute('aria-label')).toMatch(/^Saved as a draft /);
+    const items: Element[] = [...foot.children];
+    expect(items.indexOf(to())).toBeLessThan(items.indexOf(saved));
+    expect(items.indexOf(saved)).toBeLessThan(items.indexOf(foot.querySelector(':scope > .ib-sp')!));
+
+    await click(to());
+    await until(() => q('[data-compose-start="claude-code"]') !== null, 'the start row');
+    await click(q('[data-compose-start="claude-code"]'));
+    const send = q<HTMLButtonElement>('[data-compose-send]')!;
+    expect(send.textContent).toBe('Trust and start');
+    expect(send.hasAttribute('data-send-words')).toBe(true);
+    const words = send.querySelector('.ib-cp-sendl')!;
+    expect(words.parentElement).toBe(send);
+    expect(words.children.length).toBe(0);
+    expect(words.textContent).toBe('Trust and start');
+    expect(foot.lastElementChild).toBe(send);
+
+    const pill = to();
+    expect(pill.tagName).toBe('BUTTON');
+    const parts = [...pill.children];
+    expect(parts[0]!.className).toBe('ib-apill-m');
+    expect(parts.at(-2)!.className).toBe('ib-apill-n');
+    expect(parts.at(-2)!.textContent).toBe('Claude Code');
+    expect(parts.at(-1)!.getAttribute('class')).toBe('ib-apill-c');
+    expect(parts.at(-1)!.getAttribute('aria-hidden')).toBe('true');
+    // Its name is its own label, so the chevron out of sight leaves it the same.
+    expect(pill.getAttribute('aria-label')).toContain('Claude Code');
+  } finally {
+    COMPOSE_SESSIONS.launch = launch;
+  }
+});
+
 test.skipIf(!hasDom)('a computer\'s New message keeps the To line at the top, its list the who panel in the dialog: no pill, no card, no sheet', async () => {
   await openCompose(false);
   expect(to().className).toBe('ib-cp-tobtn');
@@ -496,22 +545,58 @@ test('New message\'s row on a 390 px phone leaves To\'s pill the room for "Claud
   const [gap] = px(foot, 'gap');
   const [, footRight, , footLeft = footRight] = px(foot, 'padding');
   const [spacer] = px(ruleIn(phone, `${P} > .ib-sp`), 'margin-left');
-  const [savedMargin] = px(ruleIn(phone, `${P} > .ib-cp-savedline`), 'margin-left');
-  const [savedMin] = px(ruleIn(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8'), '.ib-cp-foot > .ib-cp-savedline'), 'min-width');
+  const savedRule = ruleIn(phone, `${P} > .ib-cp-savedline`);
+  const [savedMargin] = px(savedRule, 'margin-left');
+  const [savedLead] = px(ruleIn(phone, `${P} > .ib-cp-savedline::before`), 'width');
+  const [savedLeadBack] = px(ruleIn(phone, `${P} > .ib-cp-savedline::before`), 'margin-right');
+  const shared = ruleIn(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8'), '.ib-cp-foot > .ib-cp-savedline');
+  const [savedGap] = px(shared, 'column-gap');
+  const CHECK = 14; // ComposeDialog's check icon
+  // The saved mark with its check showing (the check wraps out of sight whole below this), and with it gone.
+  const savedShown = savedMargin! + savedLead! + savedLeadBack! + savedGap! + CHECK;
+  const savedGone = savedMargin! + px(savedRule, 'min-width')[0]!;
   const [, sendX] = px(ruleIn(phone, `${P} .ib-cp-send`), 'padding');
   const [clip] = px(ruleIn(phone, `${P} :is(.ib-cp-clip, .ib-vmic)`), 'width');
   const pill = ruleIn(CSS, '.ib-apill');
-  const [, pillRight, , pillLeft] = px(pill, 'padding');
   const [pillGap] = px(pill, 'gap');
   const [mark] = px(ruleIn(CSS, '.ib-apill-m .ib-mk, .ib-apill-m .ib-mk > :is(svg, img)'), 'width');
+  // The row's pill: the mark out of the flow in the left padding, the name, the chevron (its margin taken back by the padding).
+  const rowPill = `${P} .ib-apill:has(> .ib-apill-m)`;
+  const [, pillRight, , pillLeft] = px(ruleIn(phone, rowPill), 'padding');
+  const [markLeft] = px(ruleIn(phone, `${rowPill} > .ib-apill-m`), 'left');
+  expect(markLeft! + mark! + pillGap!).toBeLessThanOrEqual(pillLeft!);
+  const [chevronBack] = px(ruleIn(phone, `${rowPill} > .ib-apill-c`), 'margin-right');
   const inner = 390 - 2 * (cardSide! + border!) - footLeft! - footRight!;
-  const needs = pillLeft! + mark! + pillGap! + NAME + pillGap! + CHEVRON + pillRight!;
+  const needs = pillLeft! + NAME + pillGap! + CHEVRON + chevronBack! + pillRight!;
+  const needsNoChevron = pillLeft! + NAME + pillRight!;
   // Trust and start: the paperclip, To, the saved check, the spacer, Send with its words (Skills gives its room to them).
-  const besideTrust = inner - clip! - (savedMin! + savedMargin!) - (2 * sendX! + TRUST) - 4 * gap! - spacer!;
+  const besideTrust = inner - clip! - savedShown - (2 * sendX! + TRUST) - 4 * gap! - spacer!;
   expect(besideTrust).toBeGreaterThanOrEqual(needs);
   // Plain Send: the round arrow, Skills back in the row.
-  const besideSend = inner - clip! - clip! - (savedMin! + savedMargin!) - clip! - 5 * gap! - spacer!;
+  const besideSend = inner - clip! - clip! - savedShown - clip! - 5 * gap! - spacer!;
   expect(besideSend).toBeGreaterThanOrEqual(needs);
+  // The mic too (voice on), beside "Trust and start": short of the whole name with the check and the chevron. It gives
+  // way in order: the saved check, Send's side padding (by the words' two shrinking 6 px sides, 8 px kept), the chevron.
+  const sendRule = ruleIn(phone, `${P} .ib-cp-send[data-send-words]`);
+  const [, sendMinX] = px(sendRule, 'padding');
+  const sendSide = Number(/flex: 0 1 (\d+)px/.exec(ruleIn(phone, `${P} .ib-cp-send[data-send-words] .ib-cp-sendl::after`))?.[1]);
+  expect(sendMinX! + sendSide).toBe(sendX!);
+  expect(sendX! - sendMinX!).toBeLessThanOrEqual(6);
+  const withMic = besideTrust - clip! - gap!;
+  expect(withMic).toBeLessThan(needs);
+  const afterSaved = withMic + savedShown - savedGone;
+  const afterSend = afterSaved + 2 * (sendX! - sendMinX!);
+  expect(afterSend).toBeGreaterThanOrEqual(needsNoChevron);
+  // The order is the shrink factors': the saved mark far above Send, Send far above the pill (1), so a step is taken
+  // only once the one before it is used up.
+  const shrink = (rule: string) => Number(/flex(?:-shrink)?: (?:\d+ )?(\d+)/.exec(rule)?.[1]);
+  const savedShrink = shrink(savedRule);
+  const sendShrink = shrink(sendRule);
+  expect(savedShrink / sendShrink).toBeGreaterThanOrEqual(1000);
+  expect(sendShrink).toBeGreaterThanOrEqual(1000);
+  expect(ruleIn(CSS, '.ib-apill')).toMatch(/flex: 0 1 auto/);
+  // Send stays 36 px tall (44 px to the touch, below) and its words never shrink: only the sides do.
+  expect(ruleIn(phone, `${P} .ib-cp-send[data-send-words] .ib-cp-sendl`)).toContain('flex: 0 1 auto');
   // The touch areas stay 44 px tall (36 px controls, 4 px more each way), and side by side they meet without
   // overlapping (clip and Skills, the mic and Send): each reaches at most half the gap toward its neighbour.
   expect(px(ruleIn(phone, `${P} .ib-cp-send`), 'height')[0]).toBe(36);
