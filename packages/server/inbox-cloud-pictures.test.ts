@@ -62,6 +62,14 @@ describe("a picture by its path", () => {
     expect(w.store.message(local.id)!.inline_images!.map((image) => [image.ref, image.path])).toEqual([[w.scan, w.scan]]);
     expect(w.store.message(cloud.id)!.inline_images ?? []).toEqual([]);
   });
+
+  test("a cloud agent's thread is named by the picture's alt text, never its path; an agent here keeps its subject", () => {
+    const w = world();
+    const body = "![The scan](/tmp/desk/scan.png)\n\nScanned this morning.";
+    expect(w.send(CLOUD, body, { subject: undefined }).subject).toBe("The scan");
+    expect(w.send(CLOUD, "![](/tmp/desk/scan.png)\n\nScanned this morning.", { subject: undefined }).subject).toBe("Scanned this morning.");
+    expect(w.send(LOCAL, body, { subject: undefined }).subject).toBe("![The scan](/tmp/desk/scan.png)");
+  });
 });
 
 describe("a picture sent as bytes", () => {
