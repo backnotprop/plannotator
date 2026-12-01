@@ -17,6 +17,7 @@ import { inboxBlobPath } from "./attachments";
 import { INBOX_REPLY_DRAFTS_DIR } from "./reply-drafts";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
+import type { InboxMoveAlso } from "./store-log/log";
 import { INBOX_UPLOADS_DIR } from "./uploads";
 
 export const INBOX_MOVES_FILE = "moves.jsonl";
@@ -34,6 +35,9 @@ export interface InboxMoveEntry {
   project: string;
   at: string;
   phase: InboxMovePhase;
+  /** The cards whose only thread it is and the routines posting to it: they go with it (absent: none). */
+  cards?: string[];
+  routines?: string[];
 }
 
 /** What a move needs of the router (stores.ts `InboxStores`). */
@@ -74,7 +78,7 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   const other = target.projectByRoot(thread.project.root);
   if (other && other.id !== thread.project.id) throw new InboxError("validation_error", "That Inbox keeps this folder as another project.");
   const now = options.now ?? (() => new Date());
-  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin" };
+  const entry: InboxMoveEntry = { v: 1, move: `mov_${inboxId("box").slice(4)}`, thread: threadId, from, to, project: thread.project.id, at: now().toISOString(), phase: "begin", ...alsoFields(thread.also) };
   const journal = (phase: InboxMovePhase) => appendMoveLine(stores.first.dir, { ...entry, phase, at: now().toISOString() });
   const fault = options.fault ?? (() => {});
   // A stage that throws (not a crash: a full disk) settles this move at once, as the next start would, then rethrows.
@@ -94,12 +98,12 @@ export function moveInboxThread(stores: InboxMoveRouter, threadId: string, to: s
   journal("begin");
   fault("begin");
   stage("files", () => copySentFiles(source.dir, target.dir, threadId, thread.attachments, thread.blobs));
-  stage("lines", () => target.takeMovedThread(thread.project, thread.lines));
+  stage("lines", () => target.takeMovedThread(thread.project, thread.lines, { threadId, side: thread.side }));
   stage("copied", () => {
     journal("copied");
     stores.pinThread(threadId, target);
   });
-  stage("evicted", () => source.evictMovedThread(threadId, thread.project.id, thread.messageIds));
+  stage("evicted", () => source.evictMovedThread(threadId, thread.project.id, thread.messageIds, thread.also, true));
   stage("done", () => {
     journal("done");
     stores.pinThread(threadId, null);
@@ -118,11 +122,12 @@ export function settleInboxMove(stores: InboxMoveRouter, entry: InboxMoveEntry):
   const target = stores.opened(entry.to);
   const idsOf = (...holders: (InboxStore | null)[]) => new Set(holders.flatMap((store) => (store ? [...store.threadMessageIds(entry.thread)] : [])));
   const keepTarget = entry.phase === "copied" || (source !== null && !source.isThreadRoot(entry.thread) && target?.isThreadRoot(entry.thread) === true);
+  const also = { cards: new Set(entry.cards ?? []), routines: new Set(entry.routines ?? []) };
   if (keepTarget) {
-    if (source && target) source.evictMovedThread(entry.thread, entry.project, idsOf(target, source));
+    if (source && target) source.evictMovedThread(entry.thread, entry.project, idsOf(target, source), also, true);
     appendMoveLine(stores.first.dir, { ...entry, phase: "done", at: new Date().toISOString() });
   } else {
-    if (source && target) target.evictMovedThread(entry.thread, entry.project, idsOf(source, target));
+    if (source && target) target.evictMovedThread(entry.thread, entry.project, idsOf(source, target), also);
     appendMoveLine(stores.first.dir, { ...entry, phase: "aborted", at: new Date().toISOString() });
   }
   stores.pinThread(entry.thread, null);
@@ -153,11 +158,16 @@ export function recoverInboxMoves(stores: InboxMoveRouter & { everywhere(why: "g
         // `box` is never the first Inbox, so a tie keeps it.
         const keepBox = (box.lineSeqOf("message", threadId) ?? 0) >= (other.lineSeqOf("message", threadId) ?? 0);
         const [keep, drop] = keepBox ? [box, other] : [other, box];
-        drop.evictMovedThread(threadId, drop.message(threadId)?.project_id ?? project, new Set([...keep.threadMessageIds(threadId), ...drop.threadMessageIds(threadId)]));
+        // With no journal line the cards and routines that went are the ones the kept copy has with it.
+        drop.evictMovedThread(threadId, drop.message(threadId)?.project_id ?? project, new Set([...keep.threadMessageIds(threadId), ...drop.threadMessageIds(threadId)]), keep.movesWith(threadId));
         break;
       }
     }
   }
+}
+
+function alsoFields(also: InboxMoveAlso): Pick<InboxMoveEntry, "cards" | "routines"> {
+  return { ...(also.cards.size > 0 ? { cards: [...also.cards] } : {}), ...(also.routines.size > 0 ? { routines: [...also.routines] } : {}) };
 }
 
 /** Every journal line (a torn one skipped). */

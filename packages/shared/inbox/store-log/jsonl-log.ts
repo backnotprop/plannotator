@@ -25,7 +25,7 @@ import {
   SEQ_FLOOR_FILE,
   STEPS_FILE,
 } from "../schema";
-import type { InboxLog, InboxLogContents, InboxLogUsage, InboxRawLine } from "./log";
+import type { InboxLog, InboxLogContents, InboxLogUsage, InboxMoveAlso, InboxRawLine } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
   project: PROJECT_FILE,
@@ -109,11 +109,10 @@ class JsonlInboxLog implements InboxLog {
     renameSync(temp, path);
   }
 
-  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void {
+  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number, also?: InboxMoveAlso): void {
     this.keepSeqFloor(seq);
-    const folder = this.folder(project);
-    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE]) {
-      const path = join(folder, name);
+    for (const name of also ? MOVE_FILES : THREAD_FILES) {
+      const path = this.moveFile(project, name);
       let text: string;
       try {
         text = readFileSync(path, "utf8");
@@ -123,7 +122,7 @@ class JsonlInboxLog implements InboxLog {
       const kept = text.split("\n").filter((raw) => {
         const line = parseInboxLine(raw);
         if (!line) return false;
-        return !ofThread(line, threadId, messageIds);
+        return !ofThread(line, threadId, messageIds, also);
       });
       const temp = `${path}.${process.pid}.tmp`;
       writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
@@ -131,30 +130,33 @@ class JsonlInboxLog implements InboxLog {
     }
   }
 
-  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>): InboxRawLine[] {
-    const folder = this.folder(project);
+  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso): InboxRawLine[] {
     const out: InboxRawLine[] = [];
-    for (const name of THREAD_FILES) {
+    for (const name of also ? MOVE_FILES : THREAD_FILES) {
       let text: string;
       try {
-        text = readFileSync(join(folder, name), "utf8");
+        text = readFileSync(this.moveFile(project, name), "utf8");
       } catch {
         continue;
       }
       for (const raw of text.split("\n")) {
         const line = parseInboxLine(raw);
-        if (line && ofThread(line, threadId, messageIds)) out.push({ file: name, seq: line.seq, raw });
+        if (line && ofThread(line, threadId, messageIds, also)) out.push({ file: name, seq: line.seq, raw });
       }
     }
     return out;
   }
 
+  /** A file a move reads or writes: the routines' file is the store's own, the rest the project's. */
+  private moveFile(project: InboxProject, name: string): string {
+    return name === SCHEDULED_FILE ? join(this.dir, name) : join(this.folder(project), name);
+  }
+
   appendRaw(project: InboxProject, lines: readonly InboxRawLine[]): void {
-    const folder = this.folder(project);
-    for (const name of THREAD_FILES) {
+    for (const name of MOVE_FILES) {
       const raws = lines.filter((line) => line.file === name).map((line) => line.raw);
       if (raws.length === 0) continue;
-      const file = join(folder, name);
+      const file = this.moveFile(project, name);
       // A torn last line (read at start) stays its own line, as for one append.
       let prefix = this.tornFiles.has(file) ? "\n" : "";
       if (!prefix) {
@@ -253,14 +255,21 @@ export function readInboxSeqFloor(dir: string): number {
 
 /** A thread's project files, in the order a delete rewrites them and a move copies them. */
 const THREAD_FILES = [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE];
+/** A move's files: the thread's, then its cards' and its routines'. */
+const MOVE_FILES = [...THREAD_FILES, CARDS_FILE, SCHEDULED_FILE];
 
-/** Whether a stored line belongs to thread `threadId` (`messageIds`: its messages, for their questions). */
-function ofThread(line: InboxLine, threadId: string, messageIds: ReadonlySet<string>): boolean {
+/**
+ * Whether a stored line belongs to thread `threadId` (`messageIds`: its messages, for their questions); with `also`
+ * (a move), the lines of the cards and routines that go with it too.
+ */
+function ofThread(line: InboxLine, threadId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso): boolean {
   if (line.kind === "message") return line.record.thread_id === threadId;
   if (line.kind === "question") return messageIds.has(line.record.message_id);
   if (line.kind === "annotation") return line.record.thread_id === threadId;
   if (line.kind === "steps") return line.record.thread_id === threadId;
   if (line.kind === "thread_pull") return line.record.thread_id === threadId;
+  if (line.kind === "card") return also?.cards.has(line.id) === true;
+  if (line.kind === "scheduled") return also?.routines.has(line.id) === true;
   return false;
 }
 

@@ -32,11 +32,11 @@ export function flooringFirstInbox(inner: InboxLogFactory, firstDir: string): In
         floor(line.seq);
         log.createProject(project, line);
       },
-      deleteThread: (project, threadId, messageIds, seq) => {
+      deleteThread: (project, threadId, messageIds, seq, also) => {
         floor(seq);
-        log.deleteThread(project, threadId, messageIds, seq);
+        log.deleteThread(project, threadId, messageIds, seq, also);
       },
-      threadRaw: (project, threadId, messageIds) => log.threadRaw(project, threadId, messageIds),
+      threadRaw: (project, threadId, messageIds, also) => log.threadRaw(project, threadId, messageIds, also),
       appendRaw(project, lines) {
         // A move's copy keeps its seqs (floored when first written). The floor is only ever raised: never lowered to them.
         const high = lines.reduce((max, line) => Math.max(max, line.seq), 0);

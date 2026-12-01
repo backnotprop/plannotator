@@ -38,6 +38,12 @@ export interface InboxRawLine {
   raw: string;
 }
 
+/** A move's extra records (Multiple Inboxes): the cards whose only thread it is and the routines that post to it, every line of each. */
+export interface InboxMoveAlso {
+  cards: ReadonlySet<string>;
+  routines: ReadonlySet<string>;
+}
+
 export interface InboxLog {
   /** Everything stored, read whole at start and after a deletion. */
   read(): InboxLogContents;
@@ -48,9 +54,9 @@ export interface InboxLog {
   /** A new project: its first line, written whole. */
   createProject(project: InboxProject, line: InboxLine): void;
   /** Remove a thread's messages, questions, annotations, steps and PRs (`messageIds`: the thread's messages); keep `seq` as the floor. */
-  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void;
+  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number, also?: InboxMoveAlso): void;
   /** Every stored line of a thread (its messages, questions, annotations, steps and PRs), exactly as stored: a move copies them. */
-  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>): InboxRawLine[];
+  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso): InboxRawLine[];
   /** Append lines exactly as given (a move's copy, `threadRaw` of another Inbox) to the project's files. Throws when not written. */
   appendRaw(project: InboxProject, lines: readonly InboxRawLine[]): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */

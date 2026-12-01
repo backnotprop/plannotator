@@ -259,7 +259,7 @@ import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
 import { InboxError, inboxDir } from "./schema";
-import type { InboxLog, InboxLogFactory, InboxRawLine } from "./store-log/log";
+import type { InboxLog, InboxLogFactory, InboxMoveAlso, InboxRawLine } from "./store-log/log";
 import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { ownSeqClock, type SeqClock } from "./clock";
@@ -273,6 +273,19 @@ export interface InboxThreadForMove {
   /** Its messages' attachment ids (folders `uploads/<id>/`) and the blobs they name (attachments, inline images, guides). */
   attachments: ReadonlySet<string>;
   blobs: ReadonlySet<string>;
+  /** The cards whose only thread it is and the routines that post to it: their lines are in `lines` and go with it. */
+  also: InboxMoveAlso;
+  side: InboxMovedSide;
+}
+
+/** A moved thread's entries in its Inbox's side files (no store line): they go with it, tags by name (decision 1). */
+export interface InboxMovedSide {
+  snooze: InboxSnooze | null;
+  priority: InboxPriorityBefore;
+  artifactPins: InboxArtifactPin[];
+  tags: { name: string; on: boolean; seq: number; at: string; look: InboxTagLook | null }[];
+  /** Each moved card's tag by name (null: none). */
+  cardTags: Record<string, { name: string; look: InboxTagLook | null } | null>;
 }
 
 /** How a store is opened: its clock for stamps (`now`), where its records are kept (`log`), its seq clock (`clock`). */
@@ -7447,7 +7460,77 @@ export class InboxStore {
       for (const image of message?.inline_images ?? []) blobs.add(image.sent_sha256);
       if (message?.guide) blobs.add(message.guide.sha256);
     }
-    return { project, messageIds, lines: this.log.threadRaw(project, threadId, messageIds), attachments, blobs };
+    const also = this.movesWith(threadId);
+    const lookOf = (tagId: string) => this.tagColourState.looks.get(tagId) ?? null;
+    const tags = [...(this.threadTagMarks.get(threadId)?.values() ?? [])].flatMap((mark) => {
+      const tag = this.initiativesById.get(mark.tag);
+      return tag ? [{ name: tag.name, on: mark.on, seq: mark.seq, at: mark.at, look: lookOf(tag.id) }] : [];
+    });
+    const cardTags: InboxMovedSide["cardTags"] = {};
+    for (const id of also.cards) {
+      const tagId = this.cards.get(id)?.initiative;
+      const tag = tagId ? this.initiativesById.get(tagId) : undefined;
+      cardTags[id] = tag && tag.deleted_at === null ? { name: tag.name, look: lookOf(tag.id) } : null;
+    }
+    const side: InboxMovedSide = {
+      snooze: this.snoozeList.find((entry) => entry.thread_id === threadId) ?? null,
+      priority: this.priorityBefore(threadId),
+      artifactPins: this.artifactPinList.filter((pin) => pin.thread_id === threadId),
+      tags,
+      cardTags,
+    };
+    return { project, messageIds, lines: this.log.threadRaw(project, threadId, messageIds, also), attachments, blobs, also, side };
+  }
+
+  /** What goes with thread `threadId` on a move: the cards here whose only thread it is, and the routines posting to it. */
+  movesWith(threadId: string): InboxMoveAlso {
+    const projectId = this.messages.get(threadId)?.project_id;
+    const cards = new Set([...this.cards.values()].filter((card) => card.project_id === projectId && card.threads.length > 0 && card.threads.every((id) => id === threadId)).map((card) => card.id));
+    const routines = new Set([...this.scheduledById.values()].filter((record) => record.thread_id === threadId).map((record) => record.id));
+    return { cards, routines };
+  }
+
+  /**
+   * A moved thread's side entries land here after its lines (`takeMovedThread`): its snooze, Priority, artifact pins
+   * (in pin-time order among this Inbox's), its tags by name (an `on` mark makes the tag here when none has that name,
+   * in the source's colour; an `off` mark goes only where the name is), and each moved card's tag by name.
+   */
+  private takeMovedSide(threadId: string, side: InboxMovedSide): void {
+    if (side.snooze) this.commitSnoozes([...this.snoozeList.filter((entry) => entry.thread_id !== threadId), side.snooze]);
+    this.commitPriority(threadId, side.priority);
+    if (side.artifactPins.length > 0) {
+      const next = this.artifactPinList.filter((pin) => pin.thread_id !== threadId);
+      for (const pin of side.artifactPins) {
+        if (next.some((kept) => kept.key === pin.key)) continue;
+        const at = next.findIndex((kept) => kept.pinned_at > pin.pinned_at);
+        next.splice(at < 0 ? next.length : at, 0, pin);
+      }
+      writeInboxArtifactPins(this.dir, next);
+      this.artifactPinList = next;
+      this.artifactPinsChanged();
+    }
+    const tagNamed = (name: string, look: InboxTagLook | null, make: boolean): string | null => {
+      const key = inboxInitiativeNameKey(name);
+      const found = [...this.initiativesById.values()].find((tag) => tag.deleted_at === null && inboxInitiativeNameKey(tag.name) === key);
+      if (found || !make) return found?.id ?? null;
+      const made = this.appendNewInitiative(name, { kind: "person" });
+      if (look) this.commitTagColours({ ...this.tagColourState, looks: new Map(this.tagColourState.looks).set(made.id, look) });
+      return made.id;
+    };
+    const marks = side.tags.flatMap((mark) => {
+      const tag = tagNamed(mark.name, mark.look, mark.on);
+      return tag ? [{ thread_id: threadId, tag, on: mark.on, seq: mark.seq, at: mark.at }] : [];
+    });
+    this.commitThreadTagMarks(marks);
+    for (const [id, named] of Object.entries(side.cardTags)) {
+      const card = this.cards.get(id);
+      if (!card || !named) continue;
+      const tag = tagNamed(named.name, named.look, true);
+      if (tag && card.initiative !== tag) {
+        const at = this.stamp();
+        this.appendCard({ ...card, initiative: tag }, at);
+      }
+    }
   }
 
   /**
@@ -7455,7 +7538,7 @@ export class InboxStore {
    * store has none, then the thread's lines exactly as stored in the other Inbox, then a quiet re-read (no listener
    * hears a copied line: the feed already said each one). Refused when this store holds another project for that root.
    */
-  takeMovedThread(project: InboxProject, lines: readonly InboxRawLine[]): void {
+  takeMovedThread(project: InboxProject, lines: readonly InboxRawLine[], moved?: { threadId: string; side: InboxMovedSide }): void {
     let own = this.projectsById.get(project.id);
     if (!own) {
       const other = this.projectsByRoot.get(project.root);
@@ -7471,19 +7554,29 @@ export class InboxStore {
     }
     this.log.appendRaw(own, lines);
     this.reload(new Set(), true);
+    if (moved) this.takeMovedSide(moved.threadId, moved.side);
   }
 
   /**
    * A move's eviction: thread `threadId`'s lines leave this store's files (the delete's rewrite), then a quiet re-read.
    * Unlike Delete it keeps no decision lines, lets no routine go, removes no markup and tells no deletion listener: the
    * thread lives on in another Inbox. `messageIds`: the thread's messages (from the Inbox that keeps it, when this
-   * store's copy is partial). A store that no longer holds any of it changes nothing on disk.
+   * store's copy is partial). `also`: the cards and routines that went with it (their lines leave too). Its side
+   * entries here go at the re-read (a load keeps only a held thread's). `source`: this is the Inbox the thread left,
+   * so a card here that links it among other threads gets one new line without it (no card links across Inboxes).
+   * A store that no longer holds any of it changes nothing on disk.
    */
-  evictMovedThread(threadId: string, projectId: string, messageIds: ReadonlySet<string>): void {
+  evictMovedThread(threadId: string, projectId: string, messageIds: ReadonlySet<string>, also?: InboxMoveAlso, source = false): void {
     const project = this.projectsById.get(projectId);
     if (!project) return;
-    this.log.deleteThread(project, threadId, messageIds, this.seq);
+    this.log.deleteThread(project, threadId, messageIds, this.seq, also);
     this.reload(new Set(), true);
+    if (!source) return;
+    for (const card of [...this.cards.values()]) {
+      if (!card.threads.includes(threadId)) continue;
+      const at = this.stamp();
+      this.appendCard({ ...card, threads: card.threads.filter((id) => id !== threadId) }, at);
+    }
   }
 
   /** The seq of record `kind:id`'s newest line here, or null (a move's recovery compares two Inboxes' copies). */
