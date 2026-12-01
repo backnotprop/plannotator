@@ -227,6 +227,12 @@ test.skipIf(!hasDom)('the menu offers the default place and one Choose row, and 
   expect(options.map((o) => o.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
   expect(inDialog(FIND)!.getAttribute('aria-activedescendant')).toBe(options[0]!.id);
   expect(options[0]!.getAttribute('aria-selected')).toBe('true');
+  // A menu owns only menu items: with the list open the whole is a group, and Runs in beside it is its own menu.
+  expect(inDialog(MENU)!.getAttribute('role')).toBe('group');
+  expect(inDialog('[data-compose-starts-in-runs]')!.getAttribute('role')).toBe('menu');
+  expect(listbox.closest('[role="menu"]')).toBeNull();
+  key(inDialog(FIND)!, { key: 'Escape' });
+  expect(inDialog(MENU)!.getAttribute('role')).toBe('menu');
 });
 
 test.skipIf(!hasDom)('arrows and Enter pick a workspace for this message: the button names it, the Send and the draft carry it', async () => {
@@ -298,6 +304,14 @@ test.skipIf(!hasDom)('T3 Code: a new worktree from a branch; another runtime pic
   expect(text('[data-compose-starts-in-list] .ib-cp-sincap2')).toBe('New worktree from');
   expect(inDialog(FIND)!.getAttribute('placeholder')).toBe('Find a branch');
   expect(placeRows()).toEqual(['harbor ~/harbor', 'main', 'fix-deploy', 'release/2.4']);
+  // One listbox, named by the field: the folder's row in it, the branches' rows below the field owned by it, in order.
+  const controls = inDialog(FIND)!.getAttribute('aria-controls')!;
+  expect(controls.split(' ')).toHaveLength(1);
+  expect(dialog().querySelectorAll('[data-compose-starts-in-list] [role="listbox"]')).toHaveLength(1);
+  const listbox = dialog().querySelector(`#${CSS.escape(controls)}`)!;
+  const owned = [...listbox.querySelectorAll('[role="option"]'), ...listbox.getAttribute('aria-owns')!.split(' ').map((id) => document.getElementById(id)!)];
+  expect(owned.map((o) => (o.textContent ?? '').replace(/\s+/g, ' ').trim())).toEqual(['harbor ~/harbor', 'main', 'fix-deploy', 'release/2.4']);
+  expect(owned.every((o) => o.getAttribute('role') === 'option')).toBe(true);
   key(inDialog(FIND)!, { key: 'ArrowDown' });
   key(inDialog(FIND)!, { key: 'Enter' });
   expect(text(BUTTON)).toBe('Starts in T3 Code · new worktree from main');
@@ -389,6 +403,22 @@ test.skipIf(!hasDom)('a draft’s place for a computer whose Inbox lists no plac
   expect(sends[0]).not.toHaveProperty('place');
 });
 
+test.skipIf(!hasDom)('a reopened draft’s place holds for the draft’s own project only: To naming another drops it before Send', async () => {
+  const kept = { v: 1, id: 'drf_01ARZ3NDEKTSV4RRFFQ69G5FTC', created_at: NOW, updated_at: NOW, body: 'Match the bank lines first.', to: null, project: { id: 'p1', root: ROOT, name: 'harbor' }, files: [], status: 'none', start_in: 'rex', start_place: { place: { rex_session: LEDGER }, name: 'ledger-ops' } } as unknown as DraftView;
+  await open({ draft: kept }, { noStart: true });
+  act(() => inDialog('button[data-compose-to]')!.click());
+  await until(() => inDialog('input[placeholder="Find an agent or project"]') !== null, 'To’s search');
+  type('ledger', inDialog<HTMLInputElement>('input[placeholder="Find an agent or project"]')!);
+  await until(() => inDialog('[data-compose-start="claude-code"][data-compose-start-project="ledger"]') !== null, 'the ledger start row');
+  act(() => inDialog('[data-compose-start="claude-code"][data-compose-start-project="ledger"]')!.click());
+  await until(() => inDialog('[data-compose-folder="p2"]') !== null && inDialog(BUTTON) !== null, 'To in ledger');
+  expect(text(BUTTON)).toBe('Starts in Rex');
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 1, 'the Send');
+  expect(sends[0]).toMatchObject({ project_id: 'p2', start_in: 'rex' });
+  expect(sends[0]).not.toHaveProperty('place');
+});
+
 test.skipIf(!hasDom)('a place picked for one project is dropped when To goes to a running session and then to another project', async () => {
   settingDefault = 'rex';
   await open(newSession('claude-code'));
@@ -431,4 +461,21 @@ test.skipIf(!hasDom)('a Send refused because the place is gone: the pick goes ba
   act(() => inDialog(SEND)!.click());
   await until(() => sends.length === 2, 'the second Send');
   expect(sends[1]).not.toHaveProperty('place');
+});
+
+test.skipIf(!hasDom)('a Send refused because the runtime couldn’t list in time: the pick stays, the sentence shows, and the next Send carries it', async () => {
+  settingDefault = 'rex';
+  await open(newSession('claude-code'));
+  await openMenu();
+  await openList();
+  act(() => [...dialog().querySelectorAll<HTMLElement>('[data-compose-starts-in-place-row]')].find((row) => row.textContent?.includes('ledger-ops'))!.click());
+  type('Keep the Thursday window.');
+  refusal = new InboxApiError(409, 'place_unread', "Rex didn't list its sessions. Nothing was sent.");
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 1 && dialog().textContent!.includes("Rex didn't list its sessions. Nothing was sent."), 'the sentence');
+  expect(text(BUTTON)).toBe('Starts in Rex · ledger-ops');
+  refusal = null;
+  act(() => inDialog(SEND)!.click());
+  await until(() => sends.length === 2, 'the second Send');
+  expect(sends[1]).toMatchObject({ start_in: 'rex', place: { rex_session: LEDGER } });
 });

@@ -26,7 +26,7 @@ async function readStartPlaces(id: InboxStartInPlace, projectId: string, machine
  */
 export function useStartsIn(
   start: { agent: string; block: InboxComposeStartIn | undefined; machineName: string | null; project: { id: string; name: string; root: string }; home: string | null; machine?: string | null; listable?: boolean } | null,
-  draft: Pick<InboxDraft, 'start_in' | 'start_place'> | null | undefined,
+  draft: (Pick<InboxDraft, 'start_in' | 'start_place'> & Partial<Pick<InboxDraft, 'project'>>) | null | undefined,
   phone: boolean,
   running = false,
 ) {
@@ -45,14 +45,20 @@ export function useStartsIn(
   }, [start?.agent, start?.block, picked, running, !start]);
   const chosen: InboxStartIn = start && usable ? picked! : start ? startInDefault(start.block, start.agent) : 'inbox';
   // A place is that runtime's, in that project on that computer: To moved anywhere else, by any path (a running
-  // session between included), or another runtime chosen, it is dropped. A draft's place is bound to the first
-  // project To names (the draft's own).
+  // session between included), or another runtime chosen, it is dropped. A draft's place holds only for the draft's
+  // own project (its id is that computer's own): To naming another first drops it.
   const where = start ? `${start.machine ?? ''}\u0000${start.project.id}` : null;
   const placedFor = useRef<string | null>(null);
+  const draftProject = useRef<string | null>(draft?.start_place ? (draft.project?.id ?? '') : null);
   useEffect(() => {
-    if (!place) placedFor.current = null;
-    else if (placedFor.current === null) placedFor.current = where;
-    else if (placedFor.current !== where) setPlace(null);
+    if (!place) placedFor.current = draftProject.current = null;
+    else if (placedFor.current !== null) {
+      if (placedFor.current !== where) setPlace(null);
+    } else if (where !== null || draftProject.current === null) {
+      if (draftProject.current !== null && start?.project.id !== draftProject.current) setPlace(null);
+      else placedFor.current = where;
+      draftProject.current = null;
+    }
   }, [where, place]);
   useEffect(() => {
     if (place && start?.block && !startPlaceFor(place, chosen)) setPlace(null);
@@ -119,7 +125,10 @@ export function useStartsIn(
           onClose={close}
         />
       ) : null,
-    /** A Send refused: a place that runtime no longer has goes back to the default (the server's sentence stays shown). */
+    /**
+     * A Send refused: a place that runtime no longer has goes back to the default (the server's sentence stays shown).
+     * One it couldn't list in time (`place_unread`) stays picked: the next Send asks again.
+     */
     refused: (code: string | undefined) => {
       if (code === 'place_unavailable') setPlace(null);
     },

@@ -136,7 +136,7 @@ export function PlaceList({ id, place, read, picked, phone, onPick, onBack }: { 
         role="combobox"
         aria-expanded="true"
         aria-autocomplete="list"
-        aria-controls={id === 't3' ? `${uid}-rows ${uid}-rows2` : `${uid}-rows`}
+        aria-controls={`${uid}-rows`}
         aria-activedescendant={rows.length > 0 && hl >= 0 ? `${uid}-${hl}` : undefined}
         aria-label={words.find}
         placeholder={words.find}
@@ -158,15 +158,16 @@ export function PlaceList({ id, place, read, picked, phone, onPick, onBack }: { 
   return (
     <div ref={list} className="ib-cp-sinplaces" data-compose-starts-in-list={id} data-reading={read === 'reading' ? '' : undefined}>
       {id !== 't3' && filter}
-      {/* T3 Code: the folder's row, then the heading and field outside both listboxes, then the branches' listbox. */}
-      <div id={`${uid}-rows`} className="ib-cp-lchrows" role="listbox" aria-label={place.cap}>
+      {/* T3 Code: the folder's row, then the heading and field outside the listbox, then the branches: one listbox,
+          which owns the branches' rows below the field (`aria-owns`, in their order after the folder's). */}
+      <div id={`${uid}-rows`} className="ib-cp-lchrows" role="listbox" aria-label={place.cap} aria-owns={id === 't3' && rows.length > split ? rows.slice(split).map((_, i) => `${uid}-${i + split}`).join(' ') : undefined}>
         {(id === 't3' ? rows.slice(0, split) : rows).map((row, i) => rowOf(row, i))}
       </div>
       {id === 't3' && (
         <>
           <div className="ib-cp-cap ib-cp-sincap2">{START_PLACE_T3_CAP}</div>
           {filter}
-          <div id={`${uid}-rows2`} className="ib-cp-lchrows" role="listbox" aria-label={START_PLACE_T3_CAP}>
+          <div className="ib-cp-lchrows" role="none">
             {rows.slice(split).map((row, i) => rowOf(row, i + split))}
           </div>
         </>

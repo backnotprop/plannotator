@@ -135,7 +135,9 @@ export function StartsInMenu({
   // A phone shows one level at a time: the list of places is its own sheet, with Back to the first.
   const phoneList = phone && listOpen;
   return (
-    <div className="ib-cp-picker ib-cp-lch ib-cp-sin" ref={ref} role="menu" aria-label="Starts in" data-compose-starts-in-menu="" data-phone={phone ? '' : undefined} data-up={up ? '' : undefined} data-level={listOpen ? 'places' : undefined} onKeyDown={onKey}>
+    // A menu owns only menu items: with the list of places open (a field and a listbox), the whole is a group, and the
+    // Runs in column beside it is its own menu.
+    <div className="ib-cp-picker ib-cp-lch ib-cp-sin" ref={ref} role={listOpen ? 'group' : 'menu'} aria-label="Starts in" data-compose-starts-in-menu="" data-phone={phone ? '' : undefined} data-up={up ? '' : undefined} data-level={listOpen ? 'places' : undefined} onKeyDown={onKey}>
       {phone && (
         <div className="ib-cp-pickhead">
           <button type="button" className="ib-cp-back" onClick={phoneList ? places.back : back}>
@@ -147,7 +149,7 @@ export function StartsInMenu({
       )}
       <div className="ib-cp-lchcols">
         {!phoneList && (
-        <div className="ib-cp-list ib-cp-lchcol ib-cp-sincol" role="group" aria-label="Runs in" data-compose-starts-in-runs="">
+        <div className="ib-cp-list ib-cp-lchcol ib-cp-sincol" role={listOpen ? 'menu' : 'group'} aria-label="Runs in" data-compose-starts-in-runs="">
           <div className="ib-cp-cap">Runs in</div>
           {rows.map((row) => (
             <button
