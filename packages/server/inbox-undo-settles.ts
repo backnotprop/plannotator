@@ -6,7 +6,8 @@
  *  - A hand-off (approval "inbox-tag-handoff", A2): to the new owner and the former one.
  *  - An action item's Done or Can't do it (approval "inbox-next-actions").
  * Multiple Inboxes: a thread's note is written in its own Inbox, and a settle runs in every Inbox, so an ack or a
- * Done in another Inbox is sent too. With one Inbox each call is the first store's, as before.
+ * Done in another Inbox is sent too, once: mid-move by the thread's holder. With one Inbox each call is the first
+ * store's, as before.
  */
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
@@ -59,9 +60,11 @@ export function createInboxUndoSettles(options: { stores: InboxRouter; delayMs: 
       log(`Inbox: the set-aside note for ${threadId} was not written: ${error instanceof Error ? error.message : String(error)}\n`);
     }
   };
-  const settleAcks = tried((store) => store.settleAcks(delayMs), "an acknowledgment was not settled");
-  const settleHandoffs = tried((store) => store.settleHandoffs(delayMs), "a hand-off was not settled");
-  const settleActions = tried((store) => store.settleActions(delayMs), "an action item's Done was not sent");
+  // A thread caught in two stores mid-move is settled by its holder alone; one Inbox: every thread, no lookup.
+  const held = (store: InboxStore) => (every().length === 1 ? undefined : (threadId: string) => stores.holds(store, threadId));
+  const settleAcks = tried((store) => store.settleAcks(delayMs, held(store)), "an acknowledgment was not settled");
+  const settleHandoffs = tried((store) => store.settleHandoffs(delayMs, held(store)), "a hand-off was not settled");
+  const settleActions = tried((store) => store.settleActions(delayMs, held(store)), "an action item's Done was not sent");
   const pending = (count: (store: InboxStore) => number) => every().reduce((sum, store) => sum + count(store), 0);
   const scheduleAckSettle = () => later(settleAcks);
   const scheduleHandoffSettle = () => later(settleHandoffs);

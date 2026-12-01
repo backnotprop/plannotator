@@ -3759,13 +3759,15 @@ export class InboxStore {
    * (`replied` / `wrote_again`) and no note, and no agent ever sees it. A
    * reaction on its own (`standalone`) is sent unless a question waits in
    * the thread by then (`wrote_again`). Returns the messages settled.
+   * `held` (multiple Inboxes): only threads it says this store holds; a thread caught in two stores mid-move is
+   * settled by its holder alone.
    */
-  settleAcks(afterMs: number): InboxMessage[] {
+  settleAcks(afterMs: number, held: (threadId: string) => boolean = () => true): InboxMessage[] {
     const now = this.now().getTime();
     const out: InboxMessage[] = [];
     for (const message of [...this.messages.values()]) {
       const ack = message.ack;
-      if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now) continue;
+      if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now || !held(message.thread_id)) continue;
       // A reaction on its own is sent, unless the agent asked a question inside its window (as a 👍 on the latest
       // message is not sent once the agent wrote again): no "go" reaches an agent whose question is open.
       const notSent = ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message);
@@ -3976,11 +3978,12 @@ export class InboxStore {
    * asking message ("Did 1 action item." and the "Action items you asked for"
    * section), the person's reply like any Send's (delivered by the reply
    * machinery: the wake, Send now), the action items marked sent
-   * with it first. Returns the replies written.
+   * with it first. Returns the replies written. `held`: as `settleAcks`'s.
    */
-  settleActions(afterMs: number): InboxMessage[] {
+  settleActions(afterMs: number, held: (threadId: string) => boolean = () => true): InboxMessage[] {
     const out: InboxMessage[] = [];
     for (const { message, records } of this.actionsDue(afterMs)) {
+      if (!held(message.thread_id)) continue;
       const replyId = inboxId("msg");
       const at = this.stamp();
       const sent = records.map((record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord);
@@ -4229,13 +4232,13 @@ export class InboxStore {
 
   /**
    * Hand-offs whose Undo window passed: each gets `settled_at` (a new
-   * snapshot), so the new owner and the former one are handed it.
+   * snapshot), so the new owner and the former one are handed it. `held`: as `settleAcks`'s.
    */
-  settleHandoffs(afterMs: number): InboxMessage[] {
+  settleHandoffs(afterMs: number, held: (threadId: string) => boolean = () => true): InboxMessage[] {
     const now = this.now().getTime();
     const out: InboxMessage[] = [];
     for (const message of [...this.messages.values()]) {
-      if (!handoffHeld(message) || Date.parse(message.handoff!.at) + afterMs > now) continue;
+      if (!handoffHeld(message) || Date.parse(message.handoff!.at) + afterMs > now || !held(message.thread_id)) continue;
       const at = this.stamp();
       const settled: InboxMessage = { ...message, handoff: { ...message.handoff!, settled_at: at } };
       this.appendMessage(settled, at);

@@ -59,3 +59,63 @@ describe("the Undo window's sends in another Inbox", () => {
     expect(w.stores.first.threadIds()).toEqual([]);
   });
 });
+
+describe("a thread caught in two Inboxes mid-move (a crash after the copy)", () => {
+  const caught = (w: ReturnType<typeof world>, threadId: string) =>
+    expect(() =>
+      w.stores.moveThread(threadId, BOX, {
+        fault: (stage) => {
+          if (stage === "copied") throw new Error("crash");
+        },
+      }),
+    ).toThrow("crash");
+  const notes = (store: { threadMessages(id: string): { author: { kind: string }; ack_of?: string }[] }, threadId: string) =>
+    store.threadMessages(threadId).filter((m) => m.author.kind === "person").length;
+
+  test("its 👍 is sent once, by the Inbox holding it", () => {
+    const w = world();
+    const ledger = w.stores.first.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const sent = w.stores.first.sendMessage({ project_id: ledger.id, author: AGENT, body: "Merged the fix. CI is green." }).message;
+    w.stores.first.ackMessage(sent.id, true);
+    caught(w, sent.thread_id);
+    w.clock.now += 10_000;
+    w.settles.settleAcks();
+    const holder = w.stores.forThread(sent.thread_id);
+    const other = holder === w.box ? w.stores.first : w.box;
+    expect(notes(holder, sent.thread_id)).toBe(1);
+    expect(notes(other, sent.thread_id)).toBe(0);
+  });
+
+  test("its marked action item's Done is sent once, by the Inbox holding it", () => {
+    const w = world();
+    const ledger = w.stores.first.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const asked = w.stores.first.sendMessage({ project_id: ledger.id, author: AGENT, body: "One thing.\n\n:::action\nRotate the ledger key\n:::" }).message;
+    const action = w.stores.first.questionsOf(asked.id)[0]!;
+    w.stores.first.markAction(asked.id, action.key, { outcome: "done" });
+    caught(w, asked.thread_id);
+    w.clock.now += 10_000;
+    w.settles.settleActions();
+    const holder = w.stores.forThread(asked.thread_id);
+    const other = holder === w.box ? w.stores.first : w.box;
+    expect(notes(holder, asked.thread_id)).toBe(1);
+    expect(notes(other, asked.thread_id)).toBe(0);
+  });
+
+  test("its hand-off is settled by the Inbox holding it, and the other copy is left as it was", () => {
+    const w = world();
+    const ledger = w.stores.first.ensureProject({ name: "ledger", root: "/work/ledger" });
+    const asked = w.stores.first.sendMessage({ project_id: ledger.id, author: AGENT, body: "Should the retry queue keep its order?", wakes: true }).message;
+    const reply = w.stores.first.sendReply(asked.id, {
+      idempotency_key: "h1",
+      words: "@Codex this is yours now.",
+      handoff: { to: { host: "codex", session: "ses_c" }, label: "Codex", from: { host: AGENT.host, session: AGENT.session, wakes: true, label: "Claude Code" } },
+    }).reply;
+    caught(w, asked.thread_id);
+    w.clock.now += 10_000;
+    w.settles.settleHandoffs();
+    const holder = w.stores.forThread(asked.thread_id);
+    const other = holder === w.box ? w.stores.first : w.box;
+    expect(holder.message(reply.id)!.handoff!.settled_at).toBeTruthy();
+    expect(other.message(reply.id)!.handoff!.settled_at ?? null).toBeNull();
+  });
+});
