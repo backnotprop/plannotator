@@ -23,7 +23,9 @@ import {
   INBOX_DRAFT_BODY_MAX,
   INBOX_DRAFT_PASTED_LEAD_MAX,
   INBOX_DRAFT_PASTED_PREVIEW_MAX,
+  INBOX_START_IN_PLACES,
   isInboxId,
+  isInboxStartIn,
   type InboxDraft,
   type InboxDraftFile,
   type InboxDraftPasted,
@@ -293,7 +295,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; start?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; start?: unknown; start_in?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -312,6 +314,9 @@ export function saveInboxDraft(
   const card = checkCard(input.card);
   const pulls = checkPulls(input.pulls);
   const start = checkStart(input.start);
+  // New message's "Starts in" for this message: one of the places, or none (Settings decides).
+  const startIn = input.start_in === undefined || input.start_in === null ? null : input.start_in;
+  if (startIn !== null && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
   const existing = readInboxDraft(inboxDirPath, id);
@@ -340,6 +345,7 @@ export function saveInboxDraft(
     // Compose's Board chip, kept as it was left (approval "inbox-compose-board-chip").
     ...(input.board_request === true ? { board_request: true as const } : {}),
     ...(start ? { start } : {}),
+    ...(startIn ? { start_in: startIn } : {}),
   };
   const dir = draftsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

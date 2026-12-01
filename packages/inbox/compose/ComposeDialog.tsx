@@ -41,6 +41,7 @@ import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
+import { useStartsIn } from './useStartsIn';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -63,7 +64,7 @@ import { VoiceFoot } from '../components/VoiceMic';
 import { useVoiceSession } from '../voice';
 import { Tip } from '../components/Tip';
 import { AgentPill } from '../components/AgentPill';
-import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
+import { usePhoneSkills } from './usePhoneSkills';
 import { useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
@@ -458,6 +459,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const [folderMenu, setFolderMenu] = useState(!!request.clone);
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
   const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
+  // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome } : null, request.draft?.start_in, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -696,9 +699,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
   const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
   const saved = draftSnapshot(draft);
-  const dirty = !untouched && (isDirty({ body, session: chosen, files: uploadIds, threadName, board: boardRequest }, saved, draft !== null) || files.uploading);
+  const dirty = !untouched && (isDirty({ body, session: chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept }, saved, draft !== null) || files.uploading);
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), chosen ?? '', boardRequest].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), chosen ?? '', boardRequest, startsIn.kept ?? ''].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -730,8 +733,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (document.activeElement !== textRef.current) trustCircleRef.current?.focus();
       return;
     }
-    if (picker || folderMenu || reviewMenu || launchChoice.open) {
+    if (picker || folderMenu || reviewMenu || launchChoice.open || startsIn.open) {
       launchChoice.close();
+      startsIn.close();
       setPicker(false);
       setFolderMenu(false);
       setReviewMenu(false);
@@ -854,6 +858,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 // The press is the consent, to what it was offered: the server refuses a folder that changed since.
                 ...(trust ? { trust: { folder: trust.folder, facts: trustFacts } } : {}),
                 ...launchChoice.send,
+                ...startsIn.send,
               },
             }
           : { host: target!.host, session: target!.session },
@@ -999,7 +1004,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
           }
         : null;
-    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...(keptStart ? { start: keptStart } : {}) };
+    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...(keptStart ? { start: keptStart } : {}), ...(startsIn.kept ? { start_in: startsIn.kept } : {}) };
   };
   const save = async (base?: string | null): Promise<DraftView | null> => {
     if (empty) return null;
@@ -1311,27 +1316,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
       <StartNameField start={start} value={startName} onChange={setStartName} onDone={() => textRef.current?.focus()} phone />
       {folderButton('ib-cp-startlineb', 13)}
       {launchChoice.button('ib-cp-startlineb')}
+      {startsIn.button('ib-cp-startlineb')}
     </div>
   );
   // A phone's Skills button, as the reply box has it: it types the `/` the skill list opens on.
-  const [noSkills, setNoSkills] = useState(false);
-  const openSkills = () => {
-    const field = textRef.current;
-    if (!field) return;
-    const slash = () => {
-      if (textRef.current !== field) return;
-      field.focus();
-      const at = field.selectionStart ?? field.value.length;
-      document.execCommand('insertText', false, at === 0 || /\s$/.test(field.value.slice(0, at)) ? '/' : ' /');
-    };
-    const none = () => {
-      setNoSkills(true);
-      say('No skills are installed to pick from.');
-      setTimeout(() => setNoSkills(false), 2600);
-    };
-    if (getCachedSkillCatalog().length > 0) return slash();
-    void fetchSkillCatalog().then((catalog) => (catalog.length > 0 ? slash() : none()));
-  };
+  const { noSkills, openSkills } = usePhoneSkills(textRef, say);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;
   const pickStart = (picked: ComposeStart) => {
@@ -1575,6 +1564,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             </button>
           )}
         </VoiceFoot>
+        {!phone && (start ? startsIn.button('ib-cp-sinfoot') : startsIn.runsIn(target?.place?.line))}
         {trustFacts.length > 0 && (
           <button
             type="button"
@@ -1693,6 +1683,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
       )}
       {launchChoice.menu()}
+      {startsIn.menu()}
       {folderMenu && start && launch && (
         <FolderMenu
           projects={launch.projects}

@@ -226,15 +226,18 @@ export interface ComposeSnapshot {
   threadName?: string;
   /** The Board chip is on (approval "inbox-compose-board-chip"); absent counts as off. */
   board?: boolean;
+  /** "Starts in" changed for this message (approval "new-message-starts-in"); absent counts as not changed. */
+  startIn?: string | null;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
     files: (draft?.files ?? []).map((file) => file.upload_id),
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
+    startIn: draft?.start_in ?? null,
   };
 }
 
@@ -274,7 +277,8 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     now.session !== saved.session ||
     now.files.join('\n') !== saved.files.join('\n') ||
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
-    (now.board === true) !== (saved.board === true)
+    (now.board === true) !== (saved.board === true) ||
+    (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }
 
