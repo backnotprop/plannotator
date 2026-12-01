@@ -47,8 +47,9 @@ const pressKey = (what: string) => `behind-${what}-${Date.now().toString(36)}-${
 
 /**
  * Fallen behind (owner-approved 2026-11-30, design M1 "One screen, one switch"): one sheet of aligned rows (signal,
- * agent, thread, age, action). Nudge shows on a row's hover or focus (always on a phone); a session that ended sits
- * last, on two lines, with "Resume <agent>" always shown. The foot: "Nudge on its own" and, while it is off, "Nudge all N".
+ * agent, thread, age, action). Nudge shows on every row, quiet until the row is hovered or focused; about nine rows
+ * show, then the list scrolls under the title row and the foot. A session that ended sits last, on two lines, with
+ * "Resume <agent>" always shown. The foot: "Nudge on its own" and, while it is off, "Nudge all N".
  * A row's name opens its thread and closes the dialog.
  */
 export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answer: BehindAnswer; onAnswer: (next: BehindAnswer) => void; onClose: () => void; onOpenThread: (thread: string) => void }) {
@@ -198,7 +199,7 @@ export function BehindDialog({ answer, onAnswer, onClose, onOpenThread }: { answ
         {BEHIND_WORDS.nudge}
       </button>
     );
-    // Nudged 3 times with no change: says so at rest; the person's own Nudge still shows on hover or focus.
+    // Nudged 3 times with no change: says so, beside the person's own Nudge.
     if (row.action === 'stuck')
       return (
         <>
