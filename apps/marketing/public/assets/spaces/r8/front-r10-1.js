@@ -951,7 +951,12 @@ let SpacesSurface;
     function place() {
       hero.style.height = ''; hi.style.paddingTop = ''; c.style.marginTop = ''; if (lede) lede.style.marginTop = '';
       k.className = 'hsk'; k.style.setProperty('--sks', 1);
-      if (innerWidth < 900) { f.__avoid = null; f.classList.remove('sk-on'); return; }
+      if (innerWidth < 900) {
+        /* phones: no name tag on the logo row block or on the two hand-written lines (tags only) */
+        const s = f.getBoundingClientRect(), m = hi.querySelector('.hnm');
+        f.__avoid = [lr, m].filter(Boolean).map(e => { const r = e.getBoundingClientRect(); return [r.left - s.left, r.top - s.top, r.right - s.left, r.bottom - s.top]; });
+        f.classList.remove('sk-on'); return;
+      }
       /* short windows: the full sketch always shows. Room comes first from the space above the headline, then from a tighter sketch,
          then from the gaps around the buttons, then from the hand size (never under 85%); after that the hero grows. */
       const pad0 = parseFloat(getComputedStyle(hi).paddingTop), navB = nav ? nav.getBoundingClientRect().height : 64;
