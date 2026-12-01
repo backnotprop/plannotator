@@ -51,8 +51,9 @@ export function ConnectAgentPill({ mcpCommand }: { mcpCommand: readonly string[]
 
 /**
  * The pill's copy as a plain row of the Help menu (components/HelpMenu.tsx; the owner, 2026-12-01: the sidebar's pill
- * turns itself off, so the Help menu always has it, and as its own row it "no longer needs the pill look"): the rows'
- * link icon and "Connect agent", then the check and "Copied" for 2 s (or the warning and "Couldn't copy"). A Base UI
+ * turns itself off, so the Help menu always has it, and as its own row it "no longer needs the pill look"; 2026-12-01
+ * again: "keep the damn agent icons"): the pill's four agent marks at their size from the rows' icon column, and
+ * "Connect agent"; then the marks stay with the check and "Copied" for 2 s (or the warning and "Couldn't copy"). A Base UI
  * item, so the arrows, Home/End, type-ahead, Enter and Space reach it like the other rows (a `menuitem`, named by the
  * sidebar button's words). A press copies and the menu stays open (`closeOnClick={false}`), as the phone sheet stays
  * open for the sidebar's pill: "Copied" is the only answer, so it has to be seen; focus stays on it. The state and the
@@ -61,27 +62,37 @@ export function ConnectAgentPill({ mcpCommand }: { mcpCommand: readonly string[]
 export function ConnectAgentMenuItem({ state, onCopy }: { state: ConnectCopyState; onCopy: () => void }) {
   return (
     <Menu.Item className="ib-pmi" label="Connect agent" closeOnClick={false} onClick={onCopy} data-connect-prompt={state} data-help-item="connect">
-      <Icon name={state === 'idle' ? 'link' : state === 'copied' ? 'check' : 'warn'} />
+      <AgentMarks />
       {state === 'idle' ? (
         <span className="ib-pmi-l">
           Connect agent<span className="ib-sr"> by copying a prompt</span>
         </span>
       ) : (
-        <span className="ib-pmi-l">{state === 'copied' ? 'Copied' : "Couldn't copy"}</span>
+        <>
+          <Icon name={state === 'copied' ? 'check' : 'warn'} />
+          <span className="ib-pmi-l">{state === 'copied' ? 'Copied' : "Couldn't copy"}</span>
+        </>
       )}
     </Menu.Item>
+  );
+}
+
+/** The four agent marks the pill and the Help menu's row lead with, in this order, decorative. */
+function AgentMarks() {
+  return (
+    <span className="ib-cpill-ags" aria-hidden="true">
+      <ClaudeIcon className="ib-cpill-ag" />
+      <CodexIcon className="ib-cpill-ag" />
+      <PiIcon className="ib-cpill-ag" />
+      <OpenCodeIcon className="ib-cpill-ag" />
+    </span>
   );
 }
 
 function PillFace({ state }: { state: ConnectCopyState }) {
   return (
     <>
-      <span className="ib-cpill-ags" aria-hidden="true">
-        <ClaudeIcon className="ib-cpill-ag" />
-        <CodexIcon className="ib-cpill-ag" />
-        <PiIcon className="ib-cpill-ag" />
-        <OpenCodeIcon className="ib-cpill-ag" />
-      </span>
+      <AgentMarks />
       {state === 'idle' ? (
         <span className="ib-cpill-l">
           Connect agent<span className="ib-sr"> by copying a prompt</span>

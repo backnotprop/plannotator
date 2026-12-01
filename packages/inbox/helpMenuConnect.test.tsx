@@ -146,6 +146,13 @@ test.skipIf(!hasDom)("with the sidebar's pill off, the Help menu has it in its o
   // A plain row like the others (the owner: as its own row it "no longer needs the pill look"), not the pill.
   expect(pill.classList.contains('ib-pmi')).toBe(true);
   expect(menu()!.querySelector('.ib-cpill')).toBeNull();
+  // The pill's four agent marks lead it (the owner: "keep the damn agent icons"), decorative, and no single icon.
+  const marks = pill.querySelector<HTMLElement>('.ib-cpill-ags')!;
+  expect(marks).not.toBeNull();
+  expect(marks.getAttribute('aria-hidden')).toBe('true');
+  expect(marks.querySelectorAll('.ib-cpill-ag').length).toBe(4);
+  expect(pill.firstElementChild).toBe(marks);
+  expect(pill.querySelector('.ib-ic')).toBeNull();
   // Its own section: a line after Common questions, the row, a line, then the version.
   const kids = [...menu()!.children]
     .map((el) => el.getAttribute('data-help-item') ?? (el.getAttribute('role') === 'separator' ? '—' : el.hasAttribute('data-help-version') ? 'version' : null))
@@ -158,6 +165,9 @@ test.skipIf(!hasDom)("with the sidebar's pill off, the Help menu has it in its o
   expect(menu()).not.toBeNull();
   expect(menuPill()!.textContent).toBe('Copied');
   expect(menuPill()!.dataset.connectPrompt).toBe('copied');
+  // The marks stay, the check follows them.
+  expect(menuPill()!.querySelectorAll('.ib-cpill-ags .ib-cpill-ag').length).toBe(4);
+  expect(menuPill()!.querySelector('.ib-cpill-ags + .ib-ic')).not.toBeNull();
   // The live region speaks, and sits beside the menu, not in it (ARIA allows no status inside a `menu`).
   expect(live()!.textContent).toBe('Connect prompt copied.');
   expect(live()!.closest('[role="menu"]')).toBeNull();
