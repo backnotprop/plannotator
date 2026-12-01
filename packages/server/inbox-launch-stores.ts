@@ -55,6 +55,9 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
   const all = () => stores.everywhere("clock");
   /** A delivery id's store: a stop notice's id is its reply's. */
   const deliveryStore = (id: string) => stores.forMessage(inboxStopNoticeReply(id) ?? id);
+  /** A merged list's items from one store: mid-move a thread is in two stores and said by its holder only. */
+  const held = <T>(one: InboxStore, items: T[], threadOf: (item: T) => string): T[] => heldOnly(stores, one, items, threadOf);
+  const ofMessage = (item: InboxMessage) => item.thread_id;
 
   const handover: InboxStore["handover"] = {
     hand: (item, session, way) => stores.forMessage(item.id).handover.hand(item, session, way),
@@ -69,7 +72,7 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
     },
     giveBack: (id, session) => stores.forMessage(id).handover.giveBack(id, session),
     holder: (message) => stores.forMessage(message.id).handover.holder(message),
-    handedTo: (session) => all().flatMap((one) => one.handover.handedTo(session)),
+    handedTo: (session) => all().flatMap((one) => held(one, one.handover.handedTo(session), (id) => one.message(id)?.thread_id ?? id)),
   };
 
   const overrides: Partial<Record<keyof InboxStore, unknown>> = {
@@ -123,11 +126,11 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
     // Every Inbox's launches, the first's first.
     launchedRoots: () => {
       const every = all();
-      return every.length === 1 ? first.launchedRoots() : every.flatMap((one) => one.launchedRoots());
+      return every.length === 1 ? first.launchedRoots() : every.flatMap((one) => held(one, one.launchedRoots(), ofMessage));
     },
     scheduledRunLaunches: () => {
       const every = all();
-      return every.length === 1 ? first.scheduledRunLaunches() : every.flatMap((one) => one.scheduledRunLaunches());
+      return every.length === 1 ? first.scheduledRunLaunches() : every.flatMap((one) => held(one, one.scheduledRunLaunches(), ofMessage));
     },
     // A session's first thread: the earliest of every Inbox's (the first Inbox's on a tie).
     firstThreadsBySession: () => {
@@ -145,7 +148,7 @@ export function launchStoreOf(stores: InboxRouter): InboxStore {
       const every = all();
       if (every.length === 1) return first.pendingReplies(session, options);
       const seqOf = (item: InboxMessage) => stores.forMessage(item.id).messageCursor(item.id) ?? 0;
-      return every.flatMap((one) => one.pendingReplies(session, options)).sort((a, b) => seqOf(a) - seqOf(b));
+      return every.flatMap((one) => held(one, one.pendingReplies(session, options), ofMessage)).sort((a, b) => seqOf(a) - seqOf(b));
     },
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => pendingRepliesEverywhere(stores, sessions, options),
     handover,

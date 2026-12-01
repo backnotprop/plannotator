@@ -21,7 +21,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxTag } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
@@ -283,7 +283,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       let owed: InboxMessage[];
       try {
         // What the session is owed in every Inbox (one Inbox: this store's own list).
-        owed = every().flatMap((one) => one.pendingReplies(session, { tags: true }));
+        owed = every().flatMap((one) => heldOnly(stores, one, one.pendingReplies(session, { tags: true }), (item) => item.thread_id));
       } catch {
         continue;
       }

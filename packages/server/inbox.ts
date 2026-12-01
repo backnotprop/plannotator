@@ -190,7 +190,7 @@ import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { inboxRulesFitError } from "./inbox-rules";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { heldOnly, openInboxStores } from "@plannotator/shared/inbox/stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
@@ -2089,7 +2089,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return at ? { ...row, acted_at: at } : row;
   };
   // Every Inbox's snoozes: a row of any Inbox reads its own.
-  const snoozesById = () => new Map(stores.everywhere("badge").flatMap((one) => one.snoozes()).map((snooze) => [snooze.thread_id, snooze]));
+  const snoozesById = () => new Map(stores.everywhere("badge").flatMap((one) => heldOnly(stores, one, [...one.snoozes()], (snooze) => snooze.thread_id)).map((snooze) => [snooze.thread_id, snooze]));
   /**
    * A row as the window and the phone read it (approval "inbox-snooze"): its
    * `snoozed`, and a return drawn by the clock now (core inbox-snooze.ts). Only

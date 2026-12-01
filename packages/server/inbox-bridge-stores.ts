@@ -97,7 +97,8 @@ export function createInboxTidyWithdraw(deps: { stores: InboxRouter; stepsOn: ()
     }
   };
   const withdrawStepsOnlyTidies = () => {
-    if (!stepsOn()) for (const one of stores.everywhere("wake")) for (const note of inboxTidyStepsOnlyWakes(one)) withdraw(note);
+    // Mid-move a thread is in two stores: its note is withdrawn once, in its holder.
+    if (!stepsOn()) for (const one of stores.everywhere("wake")) for (const note of heldOnly(stores, one, [...inboxTidyStepsOnlyWakes(one)], (item) => item.thread_id)) withdraw(note);
   };
   /** Whether a pending item is a steps-only Tidy wake with steps off; if so, it is withdrawn now. */
   const withdrawnTidy = (item: InboxMessage): boolean => {

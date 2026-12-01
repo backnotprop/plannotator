@@ -45,7 +45,7 @@ import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly 
 import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
-import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { agentStores, firstInboxDir, newestFirst, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
@@ -723,7 +723,9 @@ async function projectsInside(context: InboxMcpContext, path: string, own: Inbox
       const group = one.canonicalProjectId(candidate.id);
       if (counted.has(group)) continue;
       counted.add(group);
-      const rows = one.rowsIn({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
+      const listed = one.rowsIn({ inbox: "all", projectId: candidate.id }).filter((row) => includeResolved || row.resolved_at === null || row.agent_after_archive === true);
+      // Mid-move a thread is in two stores: counted in its holder only.
+      const rows = context.stores ? heldOnly(context.stores, one, listed, (row) => row.thread_id) : listed;
       if (rows.length === 0) continue;
       const same = every.length > 1 ? found.find((line) => line.root === candidate.root) : undefined;
       if (same) same.threads += rows.length;
@@ -1686,7 +1688,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // Every Inbox's threads (multiple Inboxes: an agent never loses sight of a thread); one Inbox: the first's rows.
         const every = agentStores(context);
         const rowStore = (threadId: string) => outer.stores?.forThread(threadId) ?? store;
-        let threads = newestFirst(every.map((one) => listScopedRows(one, projectIdsIn(one, store, projectIds), askedBy === "me" ? session : null)));
+        // Mid-move a thread is in two stores: its row is read from its holder only.
+        const router = outer.stores;
+        let threads = newestFirst(every.map((one) => {
+          const rows = listScopedRows(one, projectIdsIn(one, store, projectIds), askedBy === "me" ? session : null);
+          return router ? heldOnly(router, one, rows, (row) => row.thread_id) : rows;
+        }));
         // Threads the person tagged this session in (approval "inbox-tag-agents") or addressed to it, in any
         // project, first: this list is the only way an agent no wake reached finds them, so `limit` never cuts them.
         const tagged = session ? new Set(every.flatMap((one) => one.taggedThreadsOf(session))) : new Set<string>();

@@ -11,7 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { pendingRepliesEverywhere } from "./inbox-launch-stores";
+import { farWakeStore } from "./inbox-far-host-wakes";
+import { createInboxFarWakes } from "./inbox-far-wakes";
+import { launchStoreOf, pendingRepliesEverywhere } from "./inbox-launch-stores";
+import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { everyInboxRows } from "./inbox-window-route";
 
 const roots: string[] = [];
@@ -41,8 +44,10 @@ function midMove() {
   ).toThrow("crash");
   // Both stores have the thread now.
   expect(first.isThreadRoot(asked.id) && stores.opened(WORK)!.isThreadRoot(asked.id)).toBe(true);
-  return { stores, thread: asked.id, other: other.id };
+  return { dataDir, stores, thread: asked.id, other: other.id, project: fern };
 }
+
+type Tool = { handler: (input: Record<string, unknown>, extra: unknown) => Promise<{ isError?: boolean; structuredContent?: Record<string, unknown> }> };
 
 describe("a thread caught mid-move", () => {
   test("the badge's rows list it once", () => {
@@ -56,5 +61,22 @@ describe("a thread caught mid-move", () => {
     const { stores, thread } = midMove();
     const pending = pendingRepliesEverywhere(stores, new Set([SESSION])).get(SESSION) ?? [];
     expect(pending.filter((item) => item.thread_id === thread)).toHaveLength(1);
+  });
+
+  test("the launch store's and the far-wake store's merged waiting replies say it once", () => {
+    const { dataDir, stores, thread } = midMove();
+    expect(launchStoreOf(stores).pendingReplies(SESSION).filter((item) => item.thread_id === thread)).toHaveLength(1);
+    const far = farWakeStore(stores.first, createInboxFarWakes({ dataDir }), () => {}, stores);
+    expect((far.store.pendingRepliesFor(new Set([SESSION])).get(SESSION) ?? []).filter((item) => item.thread_id === thread)).toHaveLength(1);
+  });
+
+  test("an agent's read_thread list and a folder's projects inside count it once", async () => {
+    const { stores, thread, project } = midMove();
+    const context = { store: stores.first, stores, baseUrl: () => "http://localhost:1/", findProjects: async (path: string) => ({ projects: path === project.root ? [project] : [], unresolved: false }), resolveProject: async () => project } as unknown as InboxMcpContext;
+    const tools = (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
+    const listed = await tools.read_thread!.handler({ project_path: project.root, agent_session: SESSION, asked_by: "anyone" }, {});
+    expect((listed.structuredContent!.threads as { thread_id: string }[]).filter((row) => row.thread_id === thread)).toHaveLength(1);
+    const inside = await tools.read_thread!.handler({ project_path: "/work", agent_session: SESSION, asked_by: "anyone" }, {});
+    expect(inside.structuredContent!.projects_inside).toEqual([{ name: "fern-api", root: project.root, threads: 2 }]);
   });
 });

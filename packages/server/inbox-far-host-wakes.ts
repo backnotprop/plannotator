@@ -15,7 +15,7 @@ import { isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbo
 import { INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, type InboxLine, type InboxMessage, type InboxThread } from "@plannotator/core/inbox-types";
 import { inboxStopNoticeReply, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { heldOnly, oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { FarWake, InboxFarWakes } from "./inbox-far-wakes";
 
 /** The hosts whose sessions this Inbox wakes itself, each through a wake that reads the store given here. */
@@ -96,8 +96,10 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     const [one, ...more] = all();
     const out = one!.pendingRepliesFor(sessions, options);
     if (more.length === 0) return out;
+    // Mid-move a thread is in two stores: its items are handed from its holder only.
+    for (const [session, items] of out) out.set(session, heldOnly(stores, one!, items, (item) => item.thread_id));
     for (const other of more) {
-      for (const [session, items] of other.pendingRepliesFor(sessions, options)) out.set(session, [...(out.get(session) ?? []), ...items]);
+      for (const [session, items] of other.pendingRepliesFor(sessions, options)) out.set(session, [...(out.get(session) ?? []), ...heldOnly(stores, other, items, (item) => item.thread_id)]);
     }
     const seqOf = (item: InboxMessage) => stores.forMessage(item.id).messageCursor(item.id) ?? 0;
     for (const [session, items] of out) out.set(session, [...items].sort((a, b) => seqOf(a) - seqOf(b)));
