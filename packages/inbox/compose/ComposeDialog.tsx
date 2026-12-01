@@ -1255,7 +1255,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
         <span className="ib-cp-startin">
           <span className="ib-cp-in">in</span>
           {folderButton('ib-cp-tobtn', 15)}
-          {launchChoice.button('ib-cp-tobtn')}
         </span>
       )}
       {(boxPull || (linkOnly && !linkScratch)) && (target || start) && !phone && <span className="ib-cp-rvfrompull">· from the pull request</span>}
@@ -1561,6 +1560,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             </button>
           )}
         </VoiceFoot>
+        {!phone && launchChoice.button('')}
         {trustFacts.length > 0 && (
           <button
             type="button"

@@ -166,7 +166,7 @@ const providerOf = (model: string) => (model.indexOf('/') > 0 ? model.slice(0, m
 const idOf = (model: string) => (model.indexOf('/') > 0 ? model.slice(model.indexOf('/') + 1) : model);
 
 /** The model menu's Default row: "Default (big-pickle)" with its provider muted after it (under it in a narrow column). */
-function DefaultName({ choices }: { choices: InboxLaunchChoices }) {
+export function DefaultName({ choices }: { choices: InboxLaunchChoices }) {
   const row = launchDefaultRow(choices);
   if (!row.provider && row.name === 'Default') return <span className="ib-cp-op">Default</span>;
   return (
@@ -177,7 +177,8 @@ function DefaultName({ choices }: { choices: InboxLaunchChoices }) {
   );
 }
 
-function ModelFilterColumn({ models, picked, choices, onPick }: { models: string[]; picked: string | null; choices: InboxLaunchChoices; onPick: (value: string | null) => void }) {
+/** A long model list: "Find a model" over the rows. `caption`: the phone's column caption "Model" (the desktop menu's list has none). */
+export function ModelFilterColumn({ models, picked, choices, onPick, caption = true }: { models: string[]; picked: string | null; choices: InboxLaunchChoices; onPick: (value: string | null) => void; caption?: boolean }) {
   const uid = useId();
   const [query, setQuery] = useState('');
   const [typing, setTyping] = useState(false);
@@ -216,7 +217,7 @@ function ModelFilterColumn({ models, picked, choices, onPick }: { models: string
   };
   return (
     <div ref={list} className="ib-cp-list ib-cp-lchcol" role="group" aria-label="Model" data-compose-choice-menu="model" data-filterable="" data-typing={typing ? '' : undefined}>
-      <div className="ib-cp-cap">Model</div>
+      {caption && <div className="ib-cp-cap">Model</div>}
       <div className="ib-cp-filter ib-cp-lchfilter">
         <Icon name="search" size={14} />
         <input

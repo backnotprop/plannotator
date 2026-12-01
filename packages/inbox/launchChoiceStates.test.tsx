@@ -63,7 +63,7 @@ test.skipIf(!hasDom)('a known default is named on the button and on the Default 
   expect(t.button()!.dataset.composeChoice).toBe('Default (big-pickle)');
   // Only the name may give way: the brackets are their own parts.
   expect(t.button()!.querySelector('.ib-cp-lchdn')!.textContent).toBe('big-pickle');
-  expect(t.button()!.querySelector('.ib-cp-lchw')!.textContent).toBe('Default (big-pickle)');
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default (big-pickle)');
   t.open();
   const row = t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!;
   expect(row.getAttribute('aria-checked')).toBe('true');
@@ -72,7 +72,7 @@ test.skipIf(!hasDom)('a known default is named on the button and on the Default 
   expect(t.notice()).toBeNull();
   act(() => t.menu()!.querySelector<HTMLButtonElement>('[data-compose-choice-value="ollama/qwen2.5-coder:32b"]')!.click());
   expect(t.button()!.dataset.composeChoice).toBe('qwen2.5-coder:32b');
-  expect(t.button()!.querySelector('.ib-cp-lchw')).toBeNull();
+  expect(t.button()!.querySelector('.ib-cp-lchdn')).toBeNull();
   expect(sent).toEqual({ model: 'ollama/qwen2.5-coder:32b' });
 });
 
@@ -107,7 +107,8 @@ test.skipIf(!hasDom)("a list that can't be read keeps the button; the menu is Mo
     const rows = [...t.menu()!.querySelectorAll<HTMLElement>('[data-compose-choice-value]')];
     expect(rows.map((row) => [row.dataset.composeChoiceValue, row.getAttribute('aria-checked')])).toEqual([['default', 'true']]);
     expect(t.notice()!.textContent).toBe(words);
-    expect(t.notice()!.classList.contains('ib-cp-fnotice')).toBe(true);
+    // A line, not a row to pick.
+    expect(t.notice()!.matches('button')).toBe(false);
     expect(t.notice()!.querySelector('.ib-spin')).toBeNull();
     // Default sends nothing: OpenCode decides, as with no menu at all.
     expect(sent).toEqual({});
@@ -181,4 +182,94 @@ test.skipIf(!hasDom)('the notice is a menu item named by its line, and the Defau
   t.rerender(listed);
   expect(said.at(-1)).toBe('Model, variant and agent');
   expect(t.menu()!.querySelector('[data-compose-choice-value="default"]')!.hasAttribute('aria-describedby')).toBe(false);
+});
+
+// ── The model button by Send and its menu on a computer (approval "new-message-launcher-v3", V3 · Panel; shot v3-how) ──
+
+const claude: InboxLaunchChoices = { models: ['fable', 'opus', 'sonnet'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], effort_word: 'Effort' };
+const sideRows = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-compose-choice-side]')].map((row) => `${row.dataset.composeChoiceSide}=${row.textContent}`);
+const values = (host: HTMLElement, menu: string) => [...host.querySelectorAll<HTMLElement>(`[data-compose-choice-menu="${menu}"] [data-compose-choice-value]`)].map((row) => row.dataset.composeChoiceValue);
+
+test.skipIf(!hasDom)('the button reads "opus max": the model, then the effort muted after it, no separator; with nothing picked "Default model"', () => {
+  let t = mount({ ...claude, last: { model: 'opus', effort: 'max' } });
+  expect(t.button()!.querySelector('.ib-mm-lead')!.textContent).toBe('opus');
+  expect(t.button()!.querySelector('.ib-mm-quiet')!.textContent).toBe('max');
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('opusmax');
+  // Its name keeps today's words.
+  expect(t.button()!.getAttribute('aria-label')).toBe('Model and effort: opus · max. Change');
+  act(() => root?.unmount());
+  host?.remove();
+  t = mount(claude);
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default model');
+  expect(t.button()!.querySelector('.ib-mm-quiet')).toBeNull();
+});
+
+test.skipIf(!hasDom)('models are a list and Effort a row opening a short list beside it: a model pick keeps the menu, an effort pick closes it and focus goes back to the button', async () => {
+  const t = mount({ ...claude, last: { model: 'opus', effort: 'max' } });
+  t.open();
+  expect(t.columns()).toEqual(['model']);
+  expect(values(host!, 'model')).toEqual(['default', 'fable', 'opus', 'sonnet']);
+  expect(sideRows(host!)).toEqual(['effort=Effortmax']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-value="sonnet"]')!.click());
+  expect(sent).toEqual({ model: 'sonnet', effort: 'max' });
+  expect(t.menu()).not.toBeNull();
+  const effortRow = host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!;
+  act(() => effortRow.click());
+  expect(effortRow.getAttribute('aria-expanded')).toBe('true');
+  expect(values(host!, 'effort')).toEqual(['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-menu="effort"] [data-compose-choice-value="high"]')!.click());
+  expect(sent).toEqual({ model: 'sonnet', effort: 'high' });
+  expect(t.menu()).toBeNull();
+  expectFocusOn(t.button()!, 'the model button');
+});
+
+test.skipIf(!hasDom)('keys: ↓ walks the list, → opens the row\'s side list, Escape steps back out of it, then closes the menu, never the dialog', async () => {
+  const t = mount({ ...claude, last: { model: 'opus' } });
+  t.open();
+  const opus = host!.querySelector<HTMLElement>('[data-compose-choice-value="opus"]')!;
+  expectFocusOn(opus, 'the checked model');
+  const key = (k: string) => act(() => void (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })));
+  key('ArrowDown');
+  key('ArrowDown');
+  const effortRow = host!.querySelector<HTMLElement>('[data-compose-choice-side="effort"]')!;
+  expectFocusOn(effortRow, 'the Effort row');
+  key('ArrowRight');
+  await act(async () => await new Promise((r) => setTimeout(r, 30)));
+  expectFocusOn(host!.querySelector<HTMLElement>('[data-compose-choice-menu="effort"] [data-compose-choice-value="default"]')!, "the side list's checked row");
+  key('Escape');
+  expect(host!.querySelector('[data-compose-choice-menu="effort"]')).toBeNull();
+  expect(t.menu()).not.toBeNull();
+  expectFocusOn(effortRow, 'the Effort row');
+  key('Escape');
+  expect(t.menu()).toBeNull();
+  expect(dialogEscapes).toBe(0);
+});
+
+test.skipIf(!hasDom)("OpenCode keeps every option: its long list with Find a model, a Variant row and an Agent row; Pi's thinking list is the menu", () => {
+  let t = mount(listed);
+  t.open();
+  expect(host!.querySelector('[data-compose-choice-filter]')).not.toBeNull();
+  expect(values(host!, 'model')).toEqual(['default', ...many]);
+  expect(sideRows(host!)).toEqual(['effort=VariantDefault', 'primary_agent=AgentDefault']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-side="primary_agent"]')!.click());
+  expect(values(host!, 'primary_agent')).toEqual(['default', 'build', 'plan']);
+  act(() => host!.querySelector<HTMLButtonElement>('[data-compose-choice-menu="primary_agent"] [data-compose-choice-value="plan"]')!.click());
+  expect(sent).toEqual({ primary_agent: 'plan' });
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default modelplan');
+  act(() => root?.unmount());
+  host?.remove();
+  t = mount({ models: [], efforts: ['low', 'medium', 'high'], effort_word: 'Thinking' });
+  expect(t.button()!.querySelector('.ib-mm-face')!.textContent).toBe('Default thinking');
+  t.open();
+  expect(t.columns()).toEqual(['effort']);
+  expect(sideRows(host!)).toEqual([]);
+  expect(values(host!, 'effort')).toEqual(['default', 'low', 'medium', 'high']);
+});
+
+test.skipIf(!hasDom)('the menu opens upward from the foot while it fits (or above has the more room); else downward; never taller than that room', async () => {
+  const { modelMenuPlace } = await import('./compose/launchChoice');
+  expect(modelMenuPlace({ above: 500, below: 40, height: 300 })).toEqual({ dir: 'up', max: 500 });
+  expect(modelMenuPlace({ above: 200, below: 600, height: 300 })).toEqual({ dir: 'down', max: 600 });
+  expect(modelMenuPlace({ above: 260, below: 200, height: 300 })).toEqual({ dir: 'up', max: 260 });
+  expect(modelMenuPlace({ above: 90, below: 100, height: 300 })).toEqual({ dir: 'down', max: 160 });
 });

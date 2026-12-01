@@ -42,3 +42,37 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-act-hint { font-size: var(--ib-fs-12, 12px); line-height: 1.35; color: var(--muted-foreground); white-space: normal; max-width: 52ch; }
 .ib-pnl-act.ib-hl .ib-pnl-act-hint { color: var(--muted-foreground); }
 .ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }
+
+/* What a new session runs (ModelMenu.tsx): one quiet button by Send, "opus max" (the effort muted), and its menu, opening
+   upward from the foot; the models as a list, each other setting a row opening a short list beside it. */
+.ib-mm-at { position: relative; display: inline-flex; flex: 0 1 auto; min-width: 0; }
+.pn-inbox .ib-mm-btn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 260px; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); cursor: pointer; }
+.pn-inbox .ib-mm-btn:hover, .pn-inbox .ib-mm-btn[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.pn-inbox .ib-mm-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-mm-btn > svg { flex: none; color: var(--muted-foreground); }
+.ib-mm-face { display: inline-flex; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ib-mm-face > span { flex: none; }
+.ib-mm-face > .ib-cp-lchdn { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; }
+.ib-mm-quiet { margin-left: 0.4em; color: var(--muted-foreground); }
+.ib-mm { position: absolute; right: 0; z-index: 45; display: flex; width: 240px; max-height: var(--ib-mm-max, 480px); background: var(--popover); color: var(--popover-foreground, var(--foreground)); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--ib-float-s, 0 18px 50px -12px oklch(0 0 0 / 0.35)); text-align: left; }
+.ib-mm[data-dir="up"] { bottom: calc(100% + 6px); }
+.ib-mm[data-dir="down"] { top: calc(100% + 6px); }
+.ib-mm[data-filterable] { width: 320px; }
+.ib-mm-main { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.ib-mm-list { display: flex; flex-direction: column; flex: none; }
+.ib-mm-main > .ib-cp-list { padding: 0; overflow: visible; }
+.ib-mm-main > .ib-cp-list .ib-cp-lchfilter { margin: 0; top: -4px; }
+.pn-inbox .ib-mm-opt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); text-align: left; cursor: pointer; flex: none; }
+.pn-inbox .ib-mm-opt:hover, .pn-inbox .ib-mm-opt:focus-visible, .pn-inbox .ib-mm-opt.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); outline: none; }
+.ib-mm-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-mm-name > .ib-cp-lchdef { display: flex; }
+.ib-mm-check { flex: none; width: 16px; display: inline-flex; color: var(--primary); }
+.ib-mm-val { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-mm-row > svg { flex: none; color: var(--muted-foreground); }
+.ib-mm-line { height: 1px; margin: 4px 6px; background: var(--ib-line); flex: none; }
+.ib-mm-notice { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-mm-notice > svg, .ib-mm-notice > .ib-spin { flex: none; margin-top: 2px; }
+.ib-mm-side { position: absolute; left: calc(100% + 6px); width: 168px; max-height: var(--ib-mm-max, 480px); display: flex; flex-direction: column; padding: 4px; overflow-y: auto; overscroll-behavior: contain; background: var(--popover); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--ib-float-s, 0 18px 50px -12px oklch(0 0 0 / 0.35)); }
+.ib-mm[data-dir="up"] .ib-mm-side { bottom: -1px; }
+.ib-mm[data-dir="down"] .ib-mm-side { top: -1px; }
+.ib-mm[data-side="left"] .ib-mm-side { left: auto; right: calc(100% + 6px); }

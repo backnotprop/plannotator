@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxLaunchChoice, InboxLaunchChoices } from '@plannotator/core/inbox-launch-choice';
 import { initialLaunchChoice, launchChoiceHasModels, launchChoiceMenuName, launchChoiceNotice, launchChoiceSend } from './launchChoice';
 import { LaunchChoiceButton, LaunchChoiceMenu } from './LaunchChoiceMenu';
+import { ModelChoice } from './ModelMenu';
 
 /**
  * `key` is the machine and agent: a pick holds only while that same one is in To. `defaultFor`: the folder To names
@@ -42,10 +43,15 @@ export function useLaunchChoice(
     open: offered && open,
     close,
     send: offered ? launchChoiceSend(choice) : {},
-    button: (className: string) =>
-      offered ? <LaunchChoiceButton choice={choice} choices={choices!} open={open} className={className} onToggle={() => (open ? setOpen(false) : (onOpen?.(), setOpen(true)))} /> : null,
+    // A computer: the button by Send with its menu (ModelMenu.tsx). A phone: the button on the start line, its sheet from `menu()`.
+    button: (className: string) => {
+      if (!offered) return null;
+      const toggle = () => (open ? setOpen(false) : (onOpen?.(), setOpen(true)));
+      if (!phone) return <ModelChoice choice={choice} choices={choices!} open={open} onToggle={toggle} onClose={close} onChoice={(next) => setPicked({ key: key!, choice: next })} />;
+      return <LaunchChoiceButton choice={choice} choices={choices!} open={open} className={className} onToggle={toggle} />;
+    },
     menu: () =>
-      offered && open ? (
+      offered && open && phone ? (
         <LaunchChoiceMenu choice={choice} choices={choices!} phone={phone} onClose={close} onChoice={(next) => setPicked({ key: key!, choice: next })} />
       ) : null,
   };

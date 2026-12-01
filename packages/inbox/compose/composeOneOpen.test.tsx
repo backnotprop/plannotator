@@ -86,6 +86,19 @@ const toOpen = () => inDialog('button[data-compose-to]')!.getAttribute('aria-exp
 const whereOpen = () => inDialog('[data-compose-panel="where"]') !== null;
 const modelOpen = () => inDialog('[data-compose-choices]') !== null;
 
+test.skipIf(!hasDom)('the model button sits in the foot just before Send, not on the To line; its menu opens from there', async () => {
+  await openStarted();
+  expect(inDialog('.ib-cp-to .ib-cp-lchbtn')).toBeNull();
+  const foot = inDialog('.ib-cp-foot')!;
+  const button = foot.querySelector<HTMLElement>('.ib-mm-btn')!;
+  const send = foot.querySelector<HTMLElement>('[data-compose-send]')!;
+  const items = [...foot.querySelectorAll<HTMLElement>('.ib-mm-btn, [data-compose-send]')];
+  expect(items).toEqual([button, send]);
+  expect(button.textContent).toBe('Default model');
+  press('.ib-mm-btn');
+  expect(button.parentElement!.querySelector('[data-compose-choices]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('one at a time: the where panel closes the model menu, To closes the where panel, the model menu closes To', async () => {
   await openStarted();
   press('.ib-cp-lchbtn');

@@ -531,12 +531,14 @@ test('model and effort: picked on To\'s line, they go on --bg and show in the he
   expect(first.start.argv).not.toContain('--model');
   expect(first.start.argv).not.toContain('--effort');
   const picked = await send('Plan the migration.', async (d) => {
+    // The model button by Send (V3 · Panel): a model keeps the menu open; Effort is a row opening its own list, and a pick there closes the menu.
     await d.locator('[data-compose-choice]').click();
     await d.locator('[data-compose-choice-menu="model"] [data-compose-choice-value="opus"]').click();
+    await d.locator('[data-compose-choice-side="effort"]').click();
     await d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value="high"]').click();
-    await page.keyboard.press('Escape');
     await expect(d.locator('[data-compose-choices]')).toHaveCount(0);
-    await expect(d.locator('[data-compose-choice]')).toHaveText('opus · high');
+    await expect(d.locator('[data-compose-choice]')).toHaveAttribute('data-compose-choice', 'opus · high');
+    await expect(d.locator('[data-compose-choice]')).toHaveText('opushigh');
   });
   const at = picked.start.argv.indexOf('--model');
   expect(picked.start.argv.slice(at, at + 4)).toEqual(['--model', 'opus', '--effort', 'high']);
@@ -545,11 +547,12 @@ test('model and effort: picked on To\'s line, they go on --bg and show in the he
   await expect(pane(page).locator('[data-launched] [data-launch-choice]')).toHaveText('opus · high');
   await page.goto(world.url);
   const back = await send('One more pass.', async (d) => {
-    await expect(d.locator('[data-compose-choice]')).toHaveText('opus · high');
+    await expect(d.locator('[data-compose-choice]')).toHaveAttribute('data-compose-choice', 'opus · high');
     await d.locator('[data-compose-choice]').click();
     await d.locator('[data-compose-choice-menu="model"] [data-compose-choice-value="default"]').click();
+    await d.locator('[data-compose-choice-side="effort"]').click();
     await d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value="default"]').click();
-    await page.keyboard.press('Escape');
+    await expect(d.locator('[data-compose-choices]')).toHaveCount(0);
   });
   expect(back.start.argv).not.toContain('--model');
   expect(back.start.argv).not.toContain('--effort');
@@ -889,14 +892,18 @@ test('Codex: its own models with each one\'s levels; the pick goes on thread/sta
     await d.locator('[data-compose-to]').click();
     await d.locator('[data-compose-start="codex"]').first().click({ timeout: 20_000 });
     await expect(d.locator('[data-compose-choice]')).toHaveText('Default model', { timeout: 10_000 });
+    // Effort is a row by Send's model menu (V3 · Panel); a pick in its list closes the menu.
     await d.locator('[data-compose-choice]').click();
+    await d.locator('[data-compose-choice-side="effort"]').click();
     await d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value="ultra"]').click();
+    await d.locator('[data-compose-choice]').click();
     await d.locator('[data-compose-choice-menu="model"] [data-compose-choice-value="gpt-5.5"]').click();
-    await expect(d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value]')).toHaveText(['Default', 'low', 'medium', 'high', 'xhigh']);
     await expect(d.locator('[data-compose-choice]')).toHaveText('gpt-5.5');
+    await d.locator('[data-compose-choice-side="effort"]').click();
+    await expect(d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value]')).toHaveText(['Default', 'low', 'medium', 'high', 'xhigh']);
     await d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value="high"]').click();
-    await page.keyboard.press('Escape');
-    await expect(d.locator('[data-compose-choice]')).toHaveText('gpt-5.5 · high');
+    await expect(d.locator('[data-compose-choices]')).toHaveCount(0);
+    await expect(d.locator('[data-compose-choice]')).toHaveAttribute('data-compose-choice', 'gpt-5.5 · high');
     await d.getByRole('textbox', { name: 'Message' }).fill('Bump the parser.');
     const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
     await d.locator('[data-compose-send]').click();
@@ -968,11 +975,13 @@ test('OpenCode: the picked model and variant go on the new session, its plugin t
     await d.locator('[data-compose-start="opencode"]').first().click({ timeout: 20_000 });
     await expect(d.locator('[data-compose-choice]')).toHaveText('Default model', { timeout: 10_000 });
     await d.locator('[data-compose-choice]').click();
-    await expect(d.locator('[data-compose-choices] .ib-cp-cap')).toHaveText(['Model', 'Variant']);
+    // The models as a list, the variant as a row opening its own list (V3 · Panel).
+    await expect(d.locator('[data-compose-choices] [data-compose-choice-side]')).toHaveText([/^Variant/]);
     await d.locator('[data-compose-choice-menu="model"] [data-compose-choice-value="opencode/flint-40b-free"]').click();
+    await d.locator('[data-compose-choice-side="effort"]').click();
     await d.locator('[data-compose-choice-menu="effort"] [data-compose-choice-value="high"]').click();
-    await page.keyboard.press('Escape');
-    await expect(d.locator('[data-compose-choice]')).toHaveText('flint-40b-free · high');
+    await expect(d.locator('[data-compose-choices]')).toHaveCount(0);
+    await expect(d.locator('[data-compose-choice]')).toHaveAttribute('data-compose-choice', 'flint-40b-free · high');
     await d.getByRole('textbox', { name: 'Message' }).fill('Bump the parser.');
     const answer = await nextPostAnswer<{ thread_id: string }>(page, '/api/inbox/messages');
     await d.locator('[data-compose-send]').click();
