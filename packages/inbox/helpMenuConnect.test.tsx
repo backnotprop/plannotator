@@ -230,6 +230,24 @@ test.skipIf(!hasDom)("a failed copy says Couldn't copy in the row, announces it,
   expect(menuPill()!.textContent).toBe(NAME);
 });
 
+test.skipIf(!hasDom)('closing the menu ends a Copied: copy, Escape, reopen at once, and the row reads Connect agent with the live region empty', async () => {
+  phoneAt(false);
+  override(navigator, 'clipboard', { writeText: async () => {} });
+  jest.useFakeTimers();
+  draw();
+  await openMenu();
+  menuPill()!.focus();
+  await act(async () => menuPill()!.click());
+  expect(menuPill()!.textContent).toBe('Copied');
+  await key('Escape');
+  act(() => jest.advanceTimersByTime(50));
+  expect(menu()).toBeNull();
+  await openMenu();
+  expect(menuPill()!.textContent).toBe(NAME);
+  expect(menuPill()!.dataset.connectPrompt).toBe('idle');
+  expect(live()!.textContent).toBe('');
+});
+
 test.skipIf(!hasDom)("on a phone, whose sidebar never draws the pill, the Help sheet has it", async () => {
   phoneAt(true);
   draw();

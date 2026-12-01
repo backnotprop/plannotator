@@ -75,9 +75,6 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
   useLayoutEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   const mapKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'openMap' });
   const dot = unread && whatsNew !== null;
-  // The Connect agent row's copy, kept here so its live region can sit outside the menu's items (ARIA allows no status
-  // inside a `menu`).
-  const connectCopy = useConnectCopy(connect?.mcpCommand ?? null);
   // A dialog (Feedback, the shortcut map: Updates.tsx `Modal`) gives focus back to what had it when it opened. Opened
   // from the row at once, that is the row, gone when the menu closes. So on a computer the dialog opens once the menu
   // has finished closing, with focus put on "?" first (the menu, still open, would take it back), and closing the
@@ -125,59 +122,95 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
           collisionPadding={8}
           data-phone={phone ? '' : undefined}
         >
-          <Menu.Popup className="ib-pm ib-help-menu" aria-label="Help" data-help-menu="">
-            <div className="ib-pm-title" aria-hidden="true">
-              Help
-            </div>
-            {whatsNew !== null && (
-              <Menu.Item className="ib-pmi" label="What's new" aria-label={`What's new in ${whatsNew}`} onClick={() => onWhatsNew(whatsNew)} data-help-item="whats-new">
-                <Icon name="book" />
-                <span className="ib-pmi-l">What&apos;s new</span>
-                <span className="ib-pmi-n">{whatsNew}</span>
-                {dot && <span className="ib-help-rowdot" aria-hidden="true" />}
-              </Menu.Item>
-            )}
-            {shortcuts && (
-              <Menu.Item className="ib-pmi" label="Keyboard shortcuts" aria-keyshortcuts={mapKeys} onClick={fromHelp(shortcuts)} data-help-item="shortcuts">
-                <Icon name="keyboard" />
-                <span className="ib-pmi-l">Keyboard shortcuts</span>
-                <ShortcutHint scope={inboxAppShortcuts} action="openMap" className="ib-kbd ib-pmi-kbd" />
-              </Menu.Item>
-            )}
-            {onTour && (
-              <Menu.Item className="ib-pmi" label="Take the tour" onClick={onTour} data-help-item="tour">
-                <Icon name="play" />
-                <span className="ib-pmi-l">Take the tour</span>
-              </Menu.Item>
-            )}
-            <Menu.LinkItem className="ib-pmi" label="Docs" href={INBOX_DOCS_URL} target="_blank" rel="noopener noreferrer" closeOnClick data-help-item="docs">
-              <Icon name="external" />
-              <span className="ib-pmi-l">Docs</span>
-            </Menu.LinkItem>
-            <Menu.Separator className="ib-pm-sep" />
-            <Menu.Item className="ib-pmi" label="Feedback" onClick={fromHelp(() => onFeedback('message'))} data-help-item="feedback">
-              <Icon name="comment" />
-              <span className="ib-pmi-l">Feedback</span>
-            </Menu.Item>
-            <Menu.Item className="ib-pmi" label="Common questions" onClick={fromHelp(() => onFeedback('questions'))} data-help-item="questions">
-              <Icon name="question" />
-              <span className="ib-pmi-l">Common questions</span>
-            </Menu.Item>
-            {connect && (
-              <>
-                <Menu.Separator className="ib-pm-sep" />
-                <ConnectAgentMenuItem state={connectCopy.state} onCopy={() => void connectCopy.copy()} />
-              </>
-            )}
-            <Menu.Separator className="ib-pm-sep" />
-            <div className="ib-help-ver" data-help-version="">
-              Plannotator {version}
-            </div>
-          </Menu.Popup>
-          {/* Beside the menu, not in it: the positioner is `presentation`, so the status is allowed here. */}
-          {connect && <ConnectLive announcement={connectCopy.announcement} />}
+          <HelpMenuPopup
+            version={version}
+            whatsNew={whatsNew}
+            dot={dot}
+            mapKeys={mapKeys}
+            onWhatsNew={onWhatsNew}
+            onShortcuts={shortcuts ? fromHelp(shortcuts) : undefined}
+            onTour={onTour}
+            onFeedback={(tab) => fromHelp(() => onFeedback(tab))()}
+            connect={connect}
+          />
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+interface HelpMenuPopupProps {
+  version: string;
+  whatsNew: string | null;
+  dot: boolean;
+  mapKeys: string | undefined;
+  onWhatsNew: (version: string) => void;
+  onShortcuts?: () => void;
+  onTour?: () => void;
+  onFeedback: (tab: HelpFeedbackTab) => void;
+  connect?: { mcpCommand: readonly string[] | null };
+}
+
+/**
+ * The menu and the Connect agent row's live region, beside it (ARIA allows no status inside a `menu`). The row's copy
+ * lives here, not in `HelpMenu` (which stays mounted while the menu is closed): this unmounts with the menu, so closing
+ * it ends a "Copied" or "Couldn't copy" and its words, and the menu always reopens on "Connect agent".
+ */
+function HelpMenuPopup({ version, whatsNew, dot, mapKeys, onWhatsNew, onShortcuts, onTour, onFeedback, connect }: HelpMenuPopupProps) {
+  const connectCopy = useConnectCopy(connect?.mcpCommand ?? null);
+  return (
+    <>
+      <Menu.Popup className="ib-pm ib-help-menu" aria-label="Help" data-help-menu="">
+        <div className="ib-pm-title" aria-hidden="true">
+          Help
+        </div>
+        {whatsNew !== null && (
+          <Menu.Item className="ib-pmi" label="What's new" aria-label={`What's new in ${whatsNew}`} onClick={() => onWhatsNew(whatsNew)} data-help-item="whats-new">
+            <Icon name="book" />
+            <span className="ib-pmi-l">What&apos;s new</span>
+            <span className="ib-pmi-n">{whatsNew}</span>
+            {dot && <span className="ib-help-rowdot" aria-hidden="true" />}
+          </Menu.Item>
+        )}
+        {onShortcuts && (
+          <Menu.Item className="ib-pmi" label="Keyboard shortcuts" aria-keyshortcuts={mapKeys} onClick={onShortcuts} data-help-item="shortcuts">
+            <Icon name="keyboard" />
+            <span className="ib-pmi-l">Keyboard shortcuts</span>
+            <ShortcutHint scope={inboxAppShortcuts} action="openMap" className="ib-kbd ib-pmi-kbd" />
+          </Menu.Item>
+        )}
+        {onTour && (
+          <Menu.Item className="ib-pmi" label="Take the tour" onClick={onTour} data-help-item="tour">
+            <Icon name="play" />
+            <span className="ib-pmi-l">Take the tour</span>
+          </Menu.Item>
+        )}
+        <Menu.LinkItem className="ib-pmi" label="Docs" href={INBOX_DOCS_URL} target="_blank" rel="noopener noreferrer" closeOnClick data-help-item="docs">
+          <Icon name="external" />
+          <span className="ib-pmi-l">Docs</span>
+        </Menu.LinkItem>
+        <Menu.Separator className="ib-pm-sep" />
+        <Menu.Item className="ib-pmi" label="Feedback" onClick={() => onFeedback('message')} data-help-item="feedback">
+          <Icon name="comment" />
+          <span className="ib-pmi-l">Feedback</span>
+        </Menu.Item>
+        <Menu.Item className="ib-pmi" label="Common questions" onClick={() => onFeedback('questions')} data-help-item="questions">
+          <Icon name="question" />
+          <span className="ib-pmi-l">Common questions</span>
+        </Menu.Item>
+        {connect && (
+          <>
+            <Menu.Separator className="ib-pm-sep" />
+            <ConnectAgentMenuItem state={connectCopy.state} onCopy={() => void connectCopy.copy()} />
+          </>
+        )}
+        <Menu.Separator className="ib-pm-sep" />
+        <div className="ib-help-ver" data-help-version="">
+          Plannotator {version}
+        </div>
+      </Menu.Popup>
+      {/* Beside the menu, not in it: the positioner is `presentation`, so the status is allowed here. */}
+      {connect && <ConnectLive announcement={connectCopy.announcement} />}
+    </>
   );
 }
