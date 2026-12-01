@@ -6080,6 +6080,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ask AI: the conversation a thread keeps with its agent (packages/server/inbox-ask.ts).
   const ask = createInboxAsk({
     store,
+    stores,
     serverSession,
     readBody: (req) => readBody(req),
     json,
@@ -6093,7 +6094,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.askTimes ? { times: options.askTimes } : {}),
   });
   // Pins: threads pinned to the window's sidebar (packages/server/inbox-pins.ts). A deletion's prune tells the windows too.
-  const pins = createInboxPins({ store, serverSession, readBody: (req) => readBody(req), json });
+  const pins = createInboxPins({ store, stores, serverSession, readBody: (req) => readBody(req), json });
   // The person's Add to Priority and Remove from Priority (packages/server/inbox-priority.ts).
   const priority = createInboxPriority({ store, serverSession, readBody: (req) => readBody(req), json });
   // Tags on threads (packages/server/inbox-thread-tags.ts).
@@ -6102,7 +6103,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
   const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
-  const artifactPins = createInboxArtifactPins({ store, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts });
+  const artifactPins = createInboxArtifactPins({ store, stores, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts });
   // Icon sets for agents' icons ("Sets": built in, or fetched into the data folder on one click; inbox-icon-sets.ts).
   const builtInIconSets = createBuiltInIconSets();
   const iconSetFetcher = createIconSetFetcher({ dir: join(inboxDir(dataDir), INBOX_ICON_SETS_DIR), pointer: iconSetsPointer(), builtIn: builtInIconSets.ids });
@@ -6133,6 +6134,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Snoozes: threads out of the list until a time (packages/server/inbox-snooze.ts).
   const snoozes = createInboxSnoozes({
     store,
+    stores,
     serverSession,
     readBody: (req) => readBody(req),
     json,
@@ -6229,6 +6231,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** A thread's canvas (inbox-canvas.ts): its routes, the agent's `plannotator inbox canvas` and its frames, all only while the canvas is on. */
   const canvas = createInboxCanvas({
     store,
+    stores,
     serverSession,
     json,
     readBody,

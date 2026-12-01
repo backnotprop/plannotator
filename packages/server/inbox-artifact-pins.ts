@@ -33,6 +33,7 @@ import { displayInboxSubject, inboxRowArchived, type InboxListRow, type InboxMes
 import { inboxAttachmentState } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { artifactPinsWire, farWallSearch, mergeArtifactPins, mergeWall, readWallCursor, type FarWall } from "./inbox-artifacts-merged";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
 
@@ -164,12 +165,19 @@ async function mergedArtifactsPage(store: InboxStore, url: URL, machines: Artifa
 
 export function createInboxArtifactPins(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): an artifact is pinned in the Inbox holding its thread, and that answer is every
+   * Inbox's pins, the first's first. The Wall and the pin list read the first (the window's views are step 7).
+   * Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   machines?: ArtifactPinMachines;
 }) {
   const { store, serverSession, json, machines } = options;
+  const stores = options.stores ?? oneInbox(store);
   const wire = artifactPinsWire;
   const merged = (url: URL) => machines !== undefined && url.searchParams.get("machines") === "1";
 
@@ -190,7 +198,9 @@ export function createInboxArtifactPins(options: {
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (typeof body.pinned !== "boolean") throw new InboxError("validation_error", "pinned: a boolean.", { field: "pinned" });
     if (typeof body.thread_id !== "string") throw new InboxError("validation_error", "thread_id: the thread's id (msg_).", { field: "thread_id" });
-    return json({ pins: wire(store.setArtifactPinned(body.thread_id, body.key, body.pinned)) });
+    const pinned = stores.forThread(body.thread_id).setArtifactPinned(body.thread_id, body.key, body.pinned);
+    const every = stores.everywhere("feed");
+    return json({ pins: wire(every.length === 1 ? pinned : every.flatMap((one) => one.artifactPins())) });
   };
 
   return { route };

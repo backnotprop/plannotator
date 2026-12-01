@@ -33,18 +33,31 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import type { InboxPin } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 
 export const INBOX_PIN_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/pin$/;
 export const INBOX_PINS_PATH = "/api/inbox/pins";
 
 export function createInboxPins(options: {
   store: InboxStore;
+  /**
+   * Every Inbox (multiple Inboxes): a thread is pinned in the Inbox holding it (each keeps its own pins.json), an
+   * order is put to each, and the answer is every Inbox's pins, the first's first. Absent: `store` alone.
+   */
+  stores?: InboxRouter;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
 }) {
-  const { store, serverSession, json } = options;
+  const { serverSession, json } = options;
+  const stores = options.stores ?? oneInbox(options.store);
   const wire = (pins: readonly InboxPin[]) => pins.map((pin) => ({ thread_id: pin.thread_id, pinned_at: pin.pinned_at }));
+  /** One store's answer as it is; with several, every store's pins. */
+  const everyPin = (answer: readonly InboxPin[]): readonly InboxPin[] => {
+    const every = stores.everywhere("feed");
+    return every.length === 1 ? answer : every.flatMap((one) => one.pins());
+  };
+  const threadIdOf = (value: unknown): string | null => (value && typeof value === "object" && typeof (value as { thread_id?: unknown }).thread_id === "string" ? (value as { thread_id: string }).thread_id : null);
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {
     const match = INBOX_PIN_PATH.exec(url.pathname);
@@ -54,12 +67,20 @@ export function createInboxPins(options: {
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (match) {
       if (typeof body.pinned !== "boolean") throw new InboxError("validation_error", "pinned: a boolean.", { field: "pinned" });
-      return json({ pins: wire(store.setPinned(match[1]!, body.pinned)) });
+      return json({ pins: wire(everyPin(stores.forThread(match[1]!).setPinned(match[1]!, body.pinned))) });
     }
     const hasOrder = body.order !== undefined;
     const hasRestore = body.restore !== undefined;
     if (hasOrder === hasRestore) throw new InboxError("validation_error", "Send one of order or restore.", { field: hasOrder ? "restore" : "order" });
-    return json({ pins: wire(hasRestore ? store.restorePin(body.restore) : store.orderPins(body.order)) });
+    if (hasRestore) {
+      const threadId = threadIdOf(body.restore);
+      return json({ pins: wire(everyPin((threadId ? stores.forThread(threadId) : stores.first).restorePin(body.restore))) });
+    }
+    // Each Inbox orders its own pins by the names it holds (a name it does not pin is skipped there).
+    const [first, ...more] = stores.everywhere("feed");
+    const answer = first!.orderPins(body.order);
+    for (const other of more) other.orderPins(body.order);
+    return json({ pins: wire(everyPin(answer)) });
   };
 
   return { route };

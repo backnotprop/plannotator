@@ -55,6 +55,7 @@ import {
 } from "@plannotator/shared/inbox/canvas/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { decodePng, encodePng } from "./inbox-icon-trim";
 
 /** What `plannotator inbox canvas` asks (inbox-canvas-agent.ts checks it). `by`: the agent, as its shell names it. */
@@ -115,7 +116,10 @@ export interface InboxCanvas {
 }
 
 export function createInboxCanvas(options: {
+  /** The first Inbox's store: every thread's canvas is kept in its folder, whichever Inbox holds the thread. */
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a thread or message is looked up in the Inbox holding it. Absent: `store` alone. */
+  stores?: InboxRouter;
   serverSession: string;
   json: Json;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -124,8 +128,12 @@ export function createInboxCanvas(options: {
   /** The canvas switch (inbox-canvas-switch.ts). Off: stored canvases are left exactly as they are, deleted threads' too. Absent: on. */
   on?: () => boolean;
 }): InboxCanvas {
-  const { store, json } = options;
-  const dir = store.dir;
+  const { json } = options;
+  const stores = options.stores ?? oneInbox(options.store);
+  /** A message (or thread root) by id, in the Inbox holding it. */
+  const messageOf = (id: string) => stores.forMessage(id).message(id);
+  // Every canvas lives in the first Inbox's folder (multiple Inboxes: like pending uploads and markups).
+  const dir = options.store.dir;
   const now = options.now ?? Date.now;
   const windows = new Set<(event: string, data: unknown) => void>();
   const jobs = new Map<string, Job>();
@@ -133,16 +141,18 @@ export function createInboxCanvas(options: {
     for (const send of windows) send(event, data);
   };
   // A deleted thread's canvas goes with it (moved aside, store.ts `retireCanvas`). Only while the canvas is on.
+  // A deletion in any Inbox: a canvas goes once no Inbox holds its thread.
   const on = options.on ?? (() => true);
-  store.onDeletion(() => {
+  const sweep = () => {
     if (!on()) return;
-    for (const id of canvasThreads(dir)) if (!store.message(id)) retireCanvas(dir, id, now());
+    for (const id of canvasThreads(dir)) if (!messageOf(id)) retireCanvas(dir, id, now());
     sweepGoneCanvases(dir, now());
-  });
+  };
+  stores.eachStore((one) => one.onDeletion(sweep));
   if (on()) sweepGoneCanvases(dir, now());
 
   const threadOf = (id: string): string => {
-    const root = store.message(id.trim())?.thread_id;
+    const root = messageOf(id.trim())?.thread_id;
     if (!root) throw new InboxError("thread_not_found", `No thread or message ${id}.`, { field: "thread_id" });
     return root;
   };
@@ -643,13 +653,13 @@ export function createInboxCanvas(options: {
       if (fileMatch) {
         // One picture's file, for a window that holds the element but not its bytes (an agent's change or an Undo brought it back).
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-        const root = store.message(fileMatch[1]!)?.thread_id;
+        const root = messageOf(fileMatch[1]!)?.thread_id;
         const file = root ? readCanvasFile(dir, root, fileMatch[2]!) : null;
         return file ? json({ file }) : json({ error: "No such file.", code: "not_found" }, 404);
       }
       const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/canvas(\/picture|\/undo|\/files)?$/.exec(path);
       if (!match) return null;
-      const message = store.message(match[1]!);
+      const message = messageOf(match[1]!);
       if (!message) return json({ error: `No thread ${match[1]}.`, code: "thread_not_found" }, 404);
       const threadId = message.thread_id;
       if (match[2] === "/files") {
