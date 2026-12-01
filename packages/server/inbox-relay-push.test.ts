@@ -42,7 +42,7 @@ const SECOND_INBOX = `box_01KWRK${"0".repeat(20)}`;
  * `topic`: the phone's app registered its topic through relay 1.1 (the new app), as the relay's `hello` says;
  * false is a phone in use before (the app in the field today, which names none).
  */
-async function world(options: { topic?: boolean; now?: () => Date; secondInbox?: boolean } = {}) {
+async function world(options: { topic?: boolean; now?: () => Date; secondInbox?: boolean; ownRows?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-relay-push-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const pushes: { collapse_id: string; ciphertext: string }[] = [];
@@ -90,10 +90,20 @@ async function world(options: { topic?: boolean; now?: () => Date; secondInbox?:
     apply: async () => new Response(null, { status: 404 }),
     url: `http://127.0.0.1:${relay.port}`,
     log: (line: string) => void logged.push(line),
-    rows: () => {
-      rowsRead++;
-      return store.listRows();
-    },
+    // `ownRows`: the relay reads the rows itself (every Inbox's), as the server has it do; the window's placing counted.
+    ...(options.ownRows
+      ? {
+          decorate: () => {
+            rowsRead++;
+            return (row) => row;
+          },
+        }
+      : {
+          rows: () => {
+            rowsRead++;
+            return store.listRows();
+          },
+        }),
   });
   expect(await client.paired(device)).not.toBeNull();
   client.start();
@@ -132,7 +142,7 @@ async function world(options: { topic?: boolean; now?: () => Date; secondInbox?:
     await Bun.sleep(150);
     return pushes.length;
   };
-  return { store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
+  return { stores, store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
 }
 
 const PERM_AUTHOR = { kind: "agent" as const, host: "claude-code", session: "perm:ses_a", name: null };
@@ -233,6 +243,18 @@ test("multiple Inboxes: an agent's question in a second Inbox pushes once, and i
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Still retry a 409?"), reply_to: first.id });
   expect((await w.nextPush(1)).summary.question.prompt).toBe("Still retry a 409?");
   expect(w.pushes.length).toBe(2);
+});
+
+test("multiple Inboxes: the badge counts the rows waiting on the person in every Inbox", async () => {
+  const w = await world({ secondInbox: true, ownRows: true });
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") });
+  expect((await w.nextPush(0)).summary.badge).toBe(1);
+  // A question in the first Inbox as well: one badge for both.
+  const first = w.stores!.first;
+  const here = first.ensureProject({ name: "ledger", root: "/work/ledger" });
+  first.sendMessage({ project_id: here.id, author: AGENT, body: QUESTION("Bump the SDK?") });
+  expect((await w.nextPush(1)).summary.badge).toBe(2);
+  expect(w.rowsRead()).toBe(2);
 });
 
 const LADDER_BASE: InboxPushPlaintext = {

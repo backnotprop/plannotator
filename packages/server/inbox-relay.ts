@@ -52,6 +52,7 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
+import { everyInboxRows } from "./inbox-window-route";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
@@ -284,8 +285,10 @@ export interface InboxRelayContext {
   agents?: InboxRelayAgents;
   /** Timing override for the loopback relay test. */
   heartbeat?: Partial<typeof RELAY_HEARTBEAT>;
-  /** The list's rows as the window places them (launched sessions decorated): the push's badge and `time_sensitive`. Default: the store's rows. */
+  /** The list's rows as the window places them (launched sessions decorated): the push's badge and `time_sensitive`. Default: every Inbox's rows, each through `decorate`. */
   rows?: () => readonly InboxListRow[];
+  /** How the window places a row (inbox.ts: `launch.rowDecorator()`), read once per push; the default `rows` runs every Inbox's rows through it. */
+  decorate?: () => (row: InboxListRow) => InboxListRow;
   /** The clock `not_after` is read against (tests). */
   now?: () => number;
 }
@@ -294,6 +297,11 @@ export function createInboxRelay(context: InboxRelayContext) {
   const log = context.log ?? ((line: string) => process.stderr.write(`relay: ${line}\n`));
   const { store, devices } = context;
   const feed = context.stores ?? oneInbox(store);
+  // The badge counts every Inbox's rows (a phone shows one count for the person, whichever Inbox a thread is in).
+  const badgeRows = (): InboxListRow[] => {
+    const rows = everyInboxRows(feed, "badge");
+    return context.decorate ? rows.map(context.decorate()) : rows;
+  };
   const phonesOn = context.phones !== false;
   const isAgent = (deviceId: string) => devices.get(deviceId)?.platform === AGENT_PLATFORM;
   const applied = context.agents ? createInboxAgentRelayApplied(context.dataDir) : null;
@@ -716,7 +724,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     if (phones.length === 0) return;
     // A kind push 2 added goes only to a phone whose app registered its topic through relay 1.1 (a phone in use before keeps its pushes as they were).
     const takes = (deviceId: string, kind: InboxPushKind | undefined) => !kind || !INBOX_PUSH_KINDS_FOR_NEW_APPS.has(kind) || topics.has(deviceId);
-    const summary = inboxPushSummary(own, messageId, context.rows ?? (() => store.listRows()), (kind) => phones.some((device) => takes(device.id, kind)));
+    const summary = inboxPushSummary(own, messageId, context.rows ?? badgeRows, (kind) => phones.some((device) => takes(device.id, kind)));
     if (!summary) return;
     for (const device of phones) {
       if (!takes(device.id, summary.kind)) continue;
