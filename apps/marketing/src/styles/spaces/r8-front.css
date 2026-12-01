@@ -289,13 +289,11 @@ div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
   }
 }
 
-/* The hero sentence's column on desktop: wider than the page's 440px. Change the width here only.
-   Phones (below 900px, the page's own breakpoint) keep the page's column. */
-@media (min-width: 900px) {
-  div.sfd-r8 .hero .lede {
-    --hero-lede-max: 560px;
-    max-width: var(--hero-lede-max);
-  }
+/* The hero sentence's column at every width: wider than the page's 440px. Change the width here only.
+   On narrow windows the column is simply as wide as the window allows. */
+div.sfd-r8 .hero .lede {
+  --hero-lede-max: 560px;
+  max-width: var(--hero-lede-max);
 }
 
 /* "Spaces is built on Cloudflare Artifacts.": the row centres the sentence on the logo's whole
