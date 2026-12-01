@@ -86,6 +86,7 @@ import type { DiagramReopenRequest } from './diagram/reopen';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { NativeDiagramBlockContext } from './diagram/nativeDiagramEnabled';
 import type { NativeDiagramFileReference } from './diagram/nativeDiagramDrawing';
+import { nativeDiagramSpecId, type NativeDiagramFence } from './diagram/nativeDiagramSpecId';
 import { isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
@@ -227,6 +228,42 @@ export interface ViewerProps {
   expandedDiagramEdition?: React.ReactNode;
   renderExpandedDiagramFile?: (ref: NativeDiagramFileReference, close: () => void) => React.ReactNode;
   onOpenDiagramFile?: (ref: NativeDiagramFileReference) => void;
+  /**
+   * Opt-in, native diagram review (`NativeDiagramProvider`): who shows comments on a `plannotator-diagram` fence.
+   * `'frame'` (absent): a saved comment's note, with Edit, and the comment editor open inside the drawing.
+   * `'host'`: no note and no comment editor ever opens in the drawing. A pin press selects the comment
+   * (`onSelectAnnotation(id)`), and a `selectedAnnotationId` lights its pin and part and pans to it. A new
+   * comment goes to `onHostDraft` (a part's Comment; without `onHostDraft` there is no Comment); the part stays
+   * lit until the host calls the draft's `cancel` or the drafted annotation arrives in `annotations`.
+   */
+  nativeDiagramNotes?: 'frame' | 'host';
+  /**
+   * Opt-in, native diagram review: called at most once an animation frame after a fence's comment pins move
+   * (pan, zoom, a fit, the drawing laid out again, a resize, a pin added or gone), with the fence's block id and
+   * which drawing: `'inline'` on the page, `'popout'` opened large. Also `'inline'` when the pop-out closes.
+   * Find a comment's pin with `nativeDiagramPinInContainer`.
+   */
+  onNativeDiagramPinsMove?: (blockId: string, view: 'inline' | 'popout') => void;
+  /**
+   * Opt-in, native diagram review: which fence a native diagram comment belongs to. Called once per comment whose
+   * `diagramAnchor.family` is `'plannotator-diagram'`, with the comment, its stored anchor and `blockId`, and the
+   * page's native fences in document order (`specId`: the JSON's `id`, undefined when it does not parse). Return
+   * a `blockId` from that list, or undefined for none: such a comment is drawn nowhere and reported unanchored
+   * through `onRestoreReport`. One answer per comment, so a comment is never on two fences. Absent: the fence
+   * whose id is the comment's `blockId`.
+   */
+  nativeDiagramMatch?: (
+    comment: { annotation: Annotation; anchor: DiagramAnchor; blockId: string },
+    blocks: readonly NativeDiagramFence[],
+  ) => string | undefined;
+  /** Opt-in, native diagram review: where a fence's pop-out portals (a host theme scoped to an ancestor). Absent: `document.body`. */
+  nativeDiagramPopoutContainer?: HTMLElement | null;
+  /**
+   * Opt-in, native diagram review: the host's own column beside the drawing in a fence's pop-out (right of the
+   * canvas, under it in a narrow window, with its own scroll), for example its comment cards with
+   * `nativeDiagramNotes: 'host'`. `close` closes the pop-out. Absent, or null returned: the pop-out as before.
+   */
+  renderNativeDiagramAside?: (ctx: { blockId: string; specId?: string; close: () => void }) => React.ReactNode;
   /**
    * Opt-in host capability: decide what a link to a local path does
    * (`[the mock](mock.html)`, markdown and raw-HTML `<a href>` alike; never
@@ -961,6 +998,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onOpenLinkedDoc,
   onOpenCodeFile,
   onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramScrollOnSelect,
+  nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
   resolveLocalLink,
   linkedDocInfo,
   imageBaseDir,
@@ -1985,6 +2023,34 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     () => new DiagramAnchorClaims(diagramBlockKey === '' ? [] : diagramBlockKey.split('\n')),
     [diagramBlockKey],
   );
+  // `nativeDiagramMatch` (opt-in): each native diagram comment's one fence,
+  // as the host's function names it. Absent → null, and a comment belongs to
+  // the fence whose id is its `blockId`, as before. The fence list (each spec
+  // parsed once) is made only when the blocks change.
+  const matchesNativeFences = nativeDiagramMatch !== undefined && NativeDiagramBlock !== null;
+  const nativeFences = useMemo((): readonly NativeDiagramFence[] | null => {
+    if (!matchesNativeFences) return null;
+    return blocks
+      .filter((b) => b.type === 'code' && isNativeDiagramLanguage(b.language))
+      .map((b) => ({ blockId: b.id, specId: nativeDiagramSpecId(b.content) }));
+  }, [blocks, matchesNativeFences]);
+  const nativeFenceOf = useMemo(() => {
+    if (!nativeDiagramMatch || !nativeFences) return null;
+    const ids = new Set(nativeFences.map((f) => f.blockId));
+    const owner = new Map<string, string>();
+    for (const ann of annotations) {
+      const anchor = ann.diagramAnchor;
+      if (anchor?.family !== 'plannotator-diagram') continue;
+      const blockId = nativeDiagramMatch({ annotation: ann, anchor, blockId: ann.blockId }, nativeFences);
+      if (blockId !== undefined && ids.has(blockId)) owner.set(ann.id, blockId);
+    }
+    return owner;
+  }, [annotations, nativeFences, nativeDiagramMatch]);
+  const nativeFenceMatch = useMemo(
+    () => nativeFenceOf && ((ann: Annotation, block: Block) => nativeFenceOf.get(ann.id) === block.id),
+    [nativeFenceOf],
+  );
+
   // With no diagram in the document nobody can resolve a diagram comment:
   // it is unanchored, and the highlighter (which skips it) will not say so.
   // The host's callback through the ref above, for the same reason.
@@ -1996,10 +2062,12 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     // here as a diagram comment nothing could resolve.
     const nativeBlocks = new Set(blocks.filter((b) => NativeDiagramBlock && b.type === 'code' && isNativeDiagramLanguage(b.language)).map((b) => b.id));
     const ids = annotations.filter((ann) => ann.diagramAnchor != null && (
-      ann.diagramAnchor.family === 'plannotator-diagram' ? !nativeBlocks.has(ann.blockId) : diagramBlockKey === ''
+      ann.diagramAnchor.family === 'plannotator-diagram'
+        ? nativeFenceOf ? !nativeFenceOf.has(ann.id) : !nativeBlocks.has(ann.blockId)
+        : diagramBlockKey === ''
     )).map((ann) => ann.id);
     if (ids.length > 0) onRestoreReport({ attempted: ids, unanchored: ids });
-  }, [annotations, blocks, diagramBlockKey, NativeDiagramBlock, reportsRestore]);
+  }, [annotations, blocks, diagramBlockKey, NativeDiagramBlock, reportsRestore, nativeFenceOf]);
 
   // The host's `belowTitle` slot (see the prop). Absent → the block list is
   // returned as is, so the DOM is the one without the prop. The wrapper's
@@ -2175,7 +2243,12 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
                   onHostDraft={hostComposes ? onHostDraft : undefined}
-                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo} />
+                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                  match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
+                  onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
+                  renderExpandedAside={renderNativeDiagramAside && ((close) => renderNativeDiagramAside({
+                    blockId: group.block.id, specId: nativeDiagramSpecId(group.block.content), close,
+                  }))} />
               </Suspense>
             </LazyBlockBoundary>
           ) : group.block.type === 'code' && isMermaidLanguage(group.block.language) ? (
