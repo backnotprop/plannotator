@@ -8,8 +8,8 @@ import { join } from 'node:path';
 const here = import.meta.dir;
 const R8 = '/assets/spaces/r8/';
 const markup = readFileSync(join(here, 'src/components/spaces/r8/front.html'), 'utf8');
-const css = readFileSync(join(here, 'public/assets/spaces/r8/front-r10-3.css'), 'utf8');
-const script = readFileSync(join(here, 'public/assets/spaces/r8/front-r10-2.js'), 'utf8');
+const css = readFileSync(join(here, 'public/assets/spaces/r8/front-r11.css'), 'utf8');
+const script = readFileSync(join(here, 'public/assets/spaces/r8/front-r11.js'), 'utf8');
 // Every stylesheet and script still served from the folder, the older ones kept for cached pages.
 const served = [
   'front.css',
@@ -21,6 +21,8 @@ const served = [
   'front-r10-2.css',
   'front-r10-2.js',
   'front-r10-3.css',
+  'front-r11.css',
+  'front-r11.js',
 ].map((name) =>
   readFileSync(join(here, 'public/assets/spaces/r8', name), 'utf8'),
 );
