@@ -972,7 +972,8 @@ let SpacesSurface;
       const box = r => [r.left - s.left, r.top - s.top, r.right - s.left, r.bottom - s.top];
       const bl = c.firstElementChild.getBoundingClientRect(), br = c.lastElementChild.getBoundingClientRect(), bb = [bl.left - s.left, bl.top - s.top, br.right - s.left, br.bottom - s.top];
       f.__avoid = [box(a), bb]; let u = bb;
-      if (lede) { const l = box(lede.getBoundingClientRect()); f.__avoid.push(l); u = [Math.min(u[0], l[0]), Math.min(u[1], l[1]), Math.max(u[2], l[2]), Math.max(u[3], l[3])]; }
+      /* the fade uses the lede at most 440px wide, so a wider lede column does not grow it; name tags still avoid the real box */
+      if (lede) { const l = box(lede.getBoundingClientRect()); f.__avoid.push(l); u = [Math.min(u[0], l[0]), Math.min(u[1], l[1]), Math.max(u[2], Math.min(l[2], l[0] + 440)), Math.max(u[3], l[3])]; }
       /* r10.1: no name tag on the headline either (tags only; the surface stays behind it) */
       hi.querySelectorAll('h1 .l').forEach(e => { const r = document.createRange(); r.selectNodeContents(e); f.__avoid.push(box(r.getBoundingClientRect())); });
       /* r10.1: the surface is also dimmed behind the lede and the buttons, more as the window narrows */
