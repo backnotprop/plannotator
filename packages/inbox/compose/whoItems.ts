@@ -14,7 +14,7 @@
  *   caption, per computer and project; the caption names the computer when there are several, since the rail steps
  *   aside). Words that match nothing to start keep the chosen computer's column whole.
  * - Nothing running on the chosen computer (and no words): the panel is one column, "Nothing running", the start rows.
- *   Nothing to start either: "No live session matches." (`empty`).
+ *   Nothing to start either: "No live session matches."
  */
 import { inboxLaunchNotReadyWords } from '@plannotator/core/inbox-launch-ready';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
@@ -52,8 +52,12 @@ export interface WhoItems {
   project: string | null;
   /** Nothing running there and no words typed: one column of "New <agent> session" rows. */
   none: boolean;
-  /** Nothing running, nothing to start, nothing to say and no words: "No live session matches." */
-  empty: boolean;
+  /**
+   * Words typed and they matched new-session rows (`groups` are theirs). False without words, and when they matched
+   * none: `groups` is then the chosen computer's column, shown whole but never highlighted by itself, so a typo then
+   * Enter starts nothing.
+   */
+  matched: boolean;
   /** Words typed with more than one computer: the rail (a phone's chips) steps aside, so each group names its computer. */
   named: boolean;
 }
@@ -142,7 +146,7 @@ export function whoItems(input: {
   const many = machines.length > 1;
   const typed = words(query);
   const m = machines.find((x) => x.key === input.chosen) ?? machines[0];
-  if (!m) return { sessions: [], starts: [], groups: [], notice: null, project: null, none: false, empty: typed.length === 0, named: false };
+  if (!m) return { sessions: [], starts: [], groups: [], notice: null, project: null, none: false, matched: false, named: false };
 
   // Typing looks across every computer; browsing, the chosen one.
   const sessions = (typed.length ? machines : [m])
@@ -161,7 +165,7 @@ export function whoItems(input: {
     notice: m.notice,
     project: shown[0]?.project ?? null,
     none: quiet && (starts.length > 0 || !!m.notice),
-    empty: quiet && starts.length === 0 && !m.notice,
+    matched: groups.length > 0,
     named: typed.length > 0 && many,
   };
 }

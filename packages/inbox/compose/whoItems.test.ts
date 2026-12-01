@@ -171,11 +171,17 @@ test('words naming several projects offer new sessions in each of them, as To\'s
   expect(whoItems({ machines: [m], chosen: HERE, query: 'codex fern', current: null }).starts.map((s) => s.type === 'start' && `${s.start.agent} ${s.start.project.id}`)).toEqual(['codex prj_fern']);
 });
 
-test('nothing running, nothing to start and nothing to say: the panel is empty, and says so', () => {
+test('nothing running, nothing to start and nothing to say: not the one-column panel, so "Running sessions" says it is empty', () => {
   const bare = whoItems({ machines: [studio({ groups: [], launch: null })], chosen: HERE, query: '', current: null });
-  expect(bare.empty).toBe(true);
   expect(bare.none).toBe(false);
-  expect(whoItems({ machines: [studio({ groups: [] })], chosen: HERE, query: '', current: null }).empty).toBe(false);
+  expect(whoItems({ machines: [studio({ groups: [] })], chosen: HERE, query: '', current: null }).none).toBe(true);
+});
+
+test('words that match no new-session row still show the chosen computer\'s column, marked unmatched', () => {
+  const typo = whoItems({ machines: [studio()], chosen: HERE, query: 'biling', current: null });
+  expect(typo.starts.length).toBeGreaterThan(0);
+  expect(typo.matched).toBe(false);
+  expect(whoItems({ machines: [studio()], chosen: HERE, query: 'codex', current: null }).matched).toBe(true);
 });
 
 test('two running sessions that would read the same (agent, name, project) are told apart by their folder, else by their computer', () => {

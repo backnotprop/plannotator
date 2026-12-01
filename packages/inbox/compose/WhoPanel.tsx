@@ -69,14 +69,15 @@ export function WhoPanel({
     ...(startKeys.length ? [{ id: one ? 'main' : 'side', keys: startKeys, current: currentOf(startKeys), skip: unpickable }] : []),
   ];
   // Without words: To's current row (filled and checked), else none. With words: the first row that can be picked, so
-  // typing then Enter picks it (main's To picker did; "codex" then Enter).
+  // typing then Enter picks it (main's To picker did; "codex" then Enter). Words that matched no new-session row leave
+  // the chosen computer's column on show, never highlighted by itself: a typo then Enter starts nothing.
   const restCursor = (): PanelCursor => {
     const at = columns.find((c) => c.id !== 'rail' && c.current);
     return at ? { col: at.id, key: at.current! } : { col: 'main', key: null };
   };
   const firstCursor = (): PanelCursor => {
     for (const c of columns) {
-      const key = c.id === 'rail' ? undefined : c.keys.find((k) => !c.skip?.(k));
+      const key = c.id === 'rail' || (c.id === 'side' && !items.matched) ? undefined : c.keys.find((k) => !c.skip?.(k));
       if (key) return { col: c.id, key };
     }
     return { col: 'main', key: null };
@@ -98,7 +99,8 @@ export function WhoPanel({
       return;
     }
     const settled = panelSettle(columns, cursor);
-    if (settled.key !== cursor.key || settled.col !== cursor.col) setCursor(typing ? settled : { col: cursor.col, key: null });
+    // With words, a row that went with none left in its column moves the highlight to the first row (as typing does).
+    if (settled.key !== cursor.key || settled.col !== cursor.col) setCursor(typing ? (settled.key === null ? firstCursor() : settled) : { col: cursor.col, key: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listKeys, query]);
 
@@ -177,7 +179,12 @@ export function WhoPanel({
             ) : (
               caption(items.groups[0])
             )}
-            {items.notice && <div className="ib-pnl-note" data-compose-start-notice="">{items.notice}</div>}
+            {/* The rail computer's words: with words typed the captions can be another computer's, so not there. */}
+            {items.notice && (!typing || items.groups.length === 0) && (
+              <div className="ib-pnl-note" data-compose-start-notice="">
+                {items.notice}
+              </div>
+            )}
             {items.groups.map((g, i) => (
               <Fragment key={g.key}>
                 {i > 0 && !one && caption(g)}

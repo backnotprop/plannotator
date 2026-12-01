@@ -69,7 +69,13 @@ function mount(machines: ToMachine[], selected: string | null, current: { id: st
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(
+  });
+  draw(machines, selected, current);
+}
+/** The panel again with new data (the list is read again while it is open). */
+function draw(machines: ToMachine[], selected: string | null, current: { id: string | null; root: string | null } | null = null) {
+  act(() => {
+    root!.render(
       <div onKeyDown={(event) => event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && sends++}>
         <WhoPanel
           machines={machines}
@@ -194,6 +200,36 @@ test.skipIf(!hasDom)('type, then Enter: words highlight the first row that can b
   // No words: back to To's own row (To empty: none).
   type('');
   expect(filled()).toEqual([]);
+});
+
+test.skipIf(!hasDom)('words that match nothing highlight nothing, and Enter starts nothing; the rows shown stay a click away', () => {
+  mount([studio], null);
+  type('biling');
+  expect(startRows().length).toBeGreaterThan(0);
+  expect(filled()).toEqual([]);
+  key('Enter');
+  expect(did).toEqual([]);
+  act(() => startRows()[0]!.click());
+  expect(did).toEqual(['start:claude-code']);
+});
+
+test.skipIf(!hasDom)('the highlighted session ends and no other running row matches: the highlight moves to the first new-session row', () => {
+  mount([studio], null);
+  type('claude');
+  expect([...host!.querySelectorAll('.ib-pnl-row.ib-hl')].map((r) => r.getAttribute('data-compose-session'))).toEqual(['ses_a']);
+  draw([{ ...studio, groups: composeGroups([{ project: { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor' }, sessions: [s('codex', 'ses_b', '', '2026-12-01T10:00:00.000Z')] }] as never, null) }], null);
+  expect(filled()).toEqual(['New Claude Code session in harbor']);
+  key('Enter');
+  expect(did).toEqual(['start:claude-code']);
+});
+
+test.skipIf(!hasDom)("words typed: the rail computer's notice never shows under another computer's caption", () => {
+  const off: ToMachine = { ...studio, launch: null, notice: 'Starting agents is off on Studio' };
+  mount([off, laptop], null);
+  expect(host!.querySelector('[data-compose-start-notice]')?.textContent).toBe('Starting agents is off on Studio');
+  type('laptop');
+  expect(caps()).toEqual(['Running sessions', 'New session in ledger on Laptop']);
+  expect(host!.querySelector('[data-compose-start-notice]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('⌘↵ or Ctrl+Enter in the panel is its Enter: it picks the highlighted row and never reaches Send', () => {

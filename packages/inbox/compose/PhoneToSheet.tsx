@@ -80,11 +80,14 @@ export function PhoneToSheet({
   const options = useMemo<(WhoSession | WhoStart)[]>(() => [...items.sessions.filter((s) => !s.machine.asleep), ...starts], [items]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
   const [hlKey, setHlKey] = useState<string | null>(null);
+  // Where the highlight lands by itself: the first option. Words that matched no agent leave the chosen computer's
+  // agents on show, never highlighted by themselves (a typo then Enter starts nothing): the first session, else none.
+  const first = typing && !items.matched ? options.findIndex((o) => !('type' in o)) : options.length ? 0 : -1;
   const found = options.findIndex((o) => o.key === hlKey);
-  const hl = hlKey === null ? -1 : found >= 0 ? found : 0;
+  const hl = hlKey === null ? -1 : found >= 0 ? found : first;
   const setHl = (index: number) => setHlKey(options[index]?.key ?? null);
   useLayoutEffect(() => {
-    setHlKey(query === '' ? null : (options[0]?.key ?? null));
+    setHlKey(query === '' ? null : (options[first]?.key ?? null));
     // Only the filter, the chips and an opening move it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, open, chosen]);
@@ -110,6 +113,11 @@ export function PhoneToSheet({
       if (options.length === 0) return;
       setHl(hl < 0 ? 0 : (hl + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
     } else if (event.key === 'Enter') {
+      // A focused row or agent button takes its own Enter; ⌘↵ there still never sends.
+      if (!(event.target instanceof HTMLInputElement)) {
+        if (event.metaKey || event.ctrlKey) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       pick(hl >= 0 ? options[hl] : undefined);
     }
@@ -189,7 +197,8 @@ export function PhoneToSheet({
                       {caption}
                     </div>
                   )}
-                  {i === 0 && items.notice && (
+                  {/* The chosen computer's words: with words typed the captions can be another computer's. */}
+                  {i === 0 && items.notice && !typing && (
                     <div className="ib-sheet-none" data-compose-start-notice="">
                       {items.notice}
                     </div>

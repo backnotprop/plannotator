@@ -13,6 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeSession } from '@plannotator/core/inbox-types';
 import { composeGroups, type MachineLaunchProject } from './model';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { PhoneToSheet } = (hasDom ? await import('./PhoneToSheet') : {}) as typeof import('./PhoneToSheet');
@@ -129,6 +130,55 @@ test.skipIf(!hasDom)("words typed: an agent in another project is not To's choic
   expect(claude.getAttribute('aria-selected')).toBe('false');
   act(() => claude.click());
   expect(did).toEqual(['start:claude-code:prj_bill']);
+});
+
+const press = (el: Element, init: KeyboardEventInit = {}) => {
+  let went = true;
+  act(() => void (went = el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }))));
+  return went;
+};
+/** The names of the rows that wear the highlight (To is empty in these tests, so no row is filled for being To's). */
+const lit = () => [...document.querySelectorAll('[data-compose-to-sheet] [data-on], [data-compose-to-sheet] .ib-hl')].map((r) => r.getAttribute('aria-label'));
+
+test.skipIf(!hasDom)('words that match nothing highlight nothing, and Enter starts nothing; the agents shown stay a tap away', () => {
+  mount([studio], null);
+  type('biling');
+  expect(agents().length).toBeGreaterThan(0);
+  expect(lit()).toEqual([]);
+  expect(input().hasAttribute('aria-activedescendant')).toBe(false);
+  press(input());
+  expect(did).toEqual([]);
+  act(() => agents()[0]!.click());
+  expect(did).toEqual(['start:claude-code:prj_harbor']);
+});
+
+test.skipIf(!hasDom)('Enter on a focused session row or agent button is that row\'s, not the highlighted one\'s; ⌘↵ there picks nothing', () => {
+  mount([studio], null);
+  type('harbor');
+  const older = document.querySelector<HTMLElement>('[data-compose-to-sheet] [data-compose-session="ses_a"]')!;
+  act(() => older.focus());
+  expectFocusOn(older, 'the older session row');
+  press(older);
+  expect(did).toEqual(['pick:ses_a']);
+  did = [];
+  const codex = agents().find((a) => a.getAttribute('data-compose-start') === 'codex')!;
+  act(() => codex.focus());
+  expectFocusOn(codex, 'the Codex agent button');
+  // A plain Enter is left to the button (the browser clicks it); the highlighted row is not picked.
+  expect(press(codex)).toBe(true);
+  expect(did).toEqual([]);
+  expect(press(codex, { metaKey: true })).toBe(false);
+  expect(press(codex, { ctrlKey: true })).toBe(false);
+  expect(did).toEqual([]);
+});
+
+test.skipIf(!hasDom)("words typed: the chosen computer's notice never shows under another computer's caption", () => {
+  const off: ToMachine = { ...studio, launch: null, notice: 'Starting agents is off on Studio' };
+  mount([off, laptop], null);
+  expect(document.querySelector('[data-compose-to-foot] [data-compose-start-notice]')?.textContent).toBe('Starting agents is off on Studio');
+  type('laptop');
+  expect(footCaps()).toEqual(['New session in ledger on Laptop']);
+  expect(document.querySelector('[data-compose-to-foot] [data-compose-start-notice]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('nothing running and nothing to start: the sheet says "No live session matches."', () => {
