@@ -48,7 +48,7 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 
 /* The who panel (WhoPanel.tsx): the dot between an agent and its session's name is muted; an agent that can't start
    there wraps core's words in the narrow column. */
-.ib-pnl-dot { color: var(--muted-foreground); margin-inline: 3px; }
+.ib-pnl-dot { color: var(--muted-foreground); }
 .ib-pnl-row.ib-pnl-wrap .ib-pnl-title, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { white-space: normal; overflow: visible; }
 .ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
 /* Its words in a size that fits the narrow column, its mark faded (it can't be picked), and no check slot: never chosen. */
@@ -66,7 +66,9 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
    the To line, at the end of a who panel's new-session row. Orca's is its app icon's form, a light stroke on a dark tile
    (the bare stroke reads as a squiggle at this size). */
 .ib-cp-place { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 30px; color: var(--foreground); }
-.ib-pnl-end > .ib-cp-place { width: 20px; height: 20px; }
+.ib-pnl-end > .ib-cp-place { width: 16px; height: 20px; }
+/* The check sits closer to what ends the row, so a new-session row with a place's logo keeps "Claude Code" whole. */
+.ib-pnl-end + .ib-cp-check { margin-left: -4px; }
 .ib-cp-plogo { flex: none; width: 16px; height: 16px; }
 .ib-cp-plogo[data-mark="orca"] { box-sizing: border-box; padding: 2px; border-radius: 4px; background: var(--foreground); color: var(--background); }
 .ib-cp-placetip { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 3; padding: 4px 8px; border-radius: 4px; background: var(--popover); color: var(--popover-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; white-space: nowrap; box-shadow: var(--float-shadow, 0 6px 18px -6px oklch(0 0 0 / 0.35)); }
