@@ -201,6 +201,8 @@ export function BoardCard({
           </span>
         </span>
       )}
+      {/* Columns draw every card the same height: a card with no second line keeps the room for one (CSS, .ib-blanes). */}
+      {oneLine && <span className="ib-bc-gap" aria-hidden="true" />}
       {foot}
     </li>
   );

@@ -13438,3 +13438,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-bc-foot { container-type: inline-size; }
 .ib-bc-age { white-space: nowrap; }
 @container (max-width: 200px) { .ib-bc-upd { display: none; } }
+
+/* Board columns (not the phone's stacked list): every card is the same height, as on a kanban board. The title always has room
+   for two lines (a longer one is cut; its tooltip has it all), the line under it keeps its room when empty, and the foot is last. */
+.ib-bc-gap { display: none; }
+.ib-blanes .ib-bc-gap { display: block; min-height: calc(var(--ib-fs-13, 13px) * 1.4); }
+.ib-blanes .ib-bc-bot { min-height: calc(var(--ib-fs-13, 13px) * 1.4); }
+.ib-bpage .ib-blanes .ib-bcard .ib-bc-main { -webkit-line-clamp: 2; line-clamp: 2; flex: 1 1 auto; min-width: 0; height: calc(var(--ib-fs-14, 14px) * 1.4 * 2); max-height: none; }
