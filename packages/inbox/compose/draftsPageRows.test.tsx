@@ -1,11 +1,11 @@
 /**
- * The Drafts page's rows on the Inbox list's design (the owner, 2026-12-01: "condense and compact down"):
+ * The Drafts page's rows (the owner, 2026-12-01: lighter and sized as the rest of the Inbox, but keep the bold title):
  *
- *  - A draft addressed to a session says once whether that session is live or has ended, at the row's end; a draft
+ *  - A draft addressed to a session says once whether that session is live or has ended, at the row's right; a draft
  *    with no agent says nothing there (its line 1 says "No agent"), so "No agent chosen" is never drawn.
- *  - Delete is the same control: named "Delete draft: <subject>", in the tab order, and it deletes. Its look waits
- *    for hover or focus on a computer, so the page's rules may fade it but never take it out of the page.
- *  - A draft with no words yet reads quieter than a written one: the preview's grey, never a heavy title.
+ *  - Delete is the same control: named "Delete draft: <subject>", in the tab order, always shown, and it deletes.
+ *  - The title is the row's bold line; the start of the words is a line of its own under it, never on the title's.
+ *  - A draft with no words yet reads quieter than a written one: the grey at the text weight, never a bold title.
  *
  * The page's real `.ib-draft…` rules are loaded (single-line rules; happy-dom has no layout and no hover).
  *
@@ -122,15 +122,39 @@ test.skipIf(!hasDom)('Delete is the same control: named for its draft, in the ta
   expect(opened).toEqual([LIVE.id]);
 });
 
-test.skipIf(!hasDom)('a draft with no words yet reads quieter than a written one: the grey, at the text weight, never a heavy title', () => {
+test.skipIf(!hasDom)('a draft with no words yet reads quieter than a written one: the grey, at the text weight, never a bold title', () => {
   const el = render([NONE, EMPTY]);
   const written = rowOf(el, NONE).querySelector<HTMLElement>('.ib-draft-s')!;
   const empty = rowOf(el, EMPTY).querySelector<HTMLElement>('.ib-draft-s')!;
   expect(empty.textContent).toBe('(no words yet)');
   expect(empty.tagName).not.toMatch(/^H\d$/);
-  const weight = Number(getComputedStyle(empty).fontWeight);
-  expect(weight).toBeLessThan(600);
-  expect(Number(getComputedStyle(written).fontWeight)).toBeLessThan(600);
+  expect(Number(getComputedStyle(empty).fontWeight)).toBeLessThan(600);
+  expect(Number(getComputedStyle(written).fontWeight)).toBe(600);
   expect(getComputedStyle(empty).color).toBe('rgb(120, 120, 120)');
   expect(getComputedStyle(written).color).toBe('rgb(20, 20, 20)');
+});
+
+test.skipIf(!hasDom)("the title is the row's bold line, and the start of the words is a line of its own under it, only when there are words past the title", () => {
+  const el = render([LIVE, NONE]);
+  const live = rowOf(el, LIVE);
+  const title = live.querySelector<HTMLElement>('.ib-draft-s')!;
+  const words = live.querySelector<HTMLElement>('.ib-draft-sn')!;
+  expect(title.textContent).toBe('Harbor deploy notes');
+  // The wide list row's unread title: 14.5 px at 600.
+  expect(Number(getComputedStyle(title).fontWeight)).toBe(600);
+  expect(getComputedStyle(title).fontSize).toBe('14.5px');
+  expect(words.textContent).toBe('Keep the Friday window.');
+  // A line of its own: the title's sibling in a column, not inside the title's line, one line cut with "…".
+  const lines = title.parentElement!;
+  expect(words.parentElement).toBe(lines);
+  expect(title.contains(words)).toBe(false);
+  expect(getComputedStyle(lines).display).toBe('flex');
+  expect(getComputedStyle(lines).flexDirection).toBe('column');
+  expect(getComputedStyle(words).whiteSpace).toBe('nowrap');
+  expect(getComputedStyle(words).textOverflow).toBe('ellipsis');
+  // Only the saved time shares the title's height, at the right, outside the lines.
+  expect(lines.textContent).not.toContain('Saved');
+  expect(live.querySelector('.ib-draft-when')!.textContent).toStartWith('Saved ');
+  // Words that are only the title draw no grey line.
+  expect(rowOf(el, NONE).querySelector('.ib-draft-sn')).toBeNull();
 });

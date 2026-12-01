@@ -14,12 +14,13 @@ import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
  * saved first, and a delete with Undo (the window's one toast). A row reopens
  * its draft in compose. A draft never sends itself.
  *
- * The rows are the Inbox list's (the owner, 2026-12-01: "condense and compact
- * down"): its header, its three-line row's shell and line 1 (the agent's tile,
- * whom it is for, the saved time at the right), the title and the grey preview
- * on one line under it as a wide row draws them; on a phone the phone row's
- * lines. A draft addressed to a session says whether that session is live or
- * has ended, quietly, at the line's end; one with no agent says nothing more.
+ * A row (the owner, 2026-12-01: lighter than before, sized as the rest of the
+ * Inbox, but the bold title kept): the list's 20 px agent tile, then three
+ * lines (whom it is for, the title in the list's unread weight, the grey start
+ * of the words on a line of its own), and at the right the saved time over
+ * the session's state. A draft addressed to a session says once whether that
+ * session is live or has ended; one with no agent says nothing more. Delete
+ * is always there, at the row's end.
  */
 export function DraftsPage({
   drafts,
@@ -68,22 +69,21 @@ export function DraftsPage({
                 <div className="ib-draft" role="listitem" key={row.thread_id} data-reply-draft={row.thread_id}>
                   <button
                     type="button"
-                    className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-draft-open`}
+                    className="ib-draft-open"
                     onClick={() => onOpenReply(row)}
                     aria-label={`Open thread: ${subject}. Draft: ${unsentWords(rowUnsent(unsent), false)}.${unsent.reply_at ? ` Saved ${whenTime(unsent.reply_at)}` : ''}`}
                   >
                     <DraftLines
-                      phone={phone}
                       mark={<AuthorMark author={rowWho(row, row.author)} />}
                       to={
                         <>
                           Reply to <b>{rowAgentName(row, row.author)}</b> in <bdi>{row.project.name}</bdi>
                         </>
                       }
-                      when={unsent.reply_at ? `Saved ${shortTime(unsent.reply_at)}` : null}
+                      when={unsent.reply_at ? <>Saved {shortTime(unsent.reply_at)}</> : null}
                       subject={subject}
                       snippet={row.reply_preview || null}
-                      end={<DraftLabel unsent={unsent} />}
+                      state={<DraftLabel unsent={unsent} />}
                     />
                   </button>
                 </div>
@@ -101,35 +101,30 @@ export function DraftsPage({
           const files = draft.files.length;
           return (
             <div className="ib-draft" role="listitem" key={draft.id} data-draft-id={draft.id} data-draft-status={draft.status}>
-              <button
-                type="button"
-                className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-draft-open`}
-                onClick={(event) => onOpen(draft, event.currentTarget)}
-                aria-label={`Open draft: ${subject}. ${draftChip(draft)}. Saved ${whenTime(draft.updated_at)}`}
-              >
+              <button type="button" className="ib-draft-open" onClick={(event) => onOpen(draft, event.currentTarget)} aria-label={`Open draft: ${subject}. ${draftChip(draft)}. Saved ${whenTime(draft.updated_at)}`}>
                 <DraftLines
-                  phone={phone}
                   mark={draft.to ? <HostMark host={draft.to.host} agent={draft.to.session} /> : <Icon name="doc" size={13} />}
                   to={<DraftTo draft={draft} />}
-                  when={`Saved ${shortTime(draft.updated_at)}`}
-                  subject={subject}
-                  empty={written === null}
-                  snippet={draftSnippet(draft.body) || null}
-                  end={
+                  when={
                     <>
-                      <SessionState draft={draft} />
+                      Saved {shortTime(draft.updated_at)}
                       {files > 0 && (
                         <span className="ib-draft-files" data-draft-files={files}>
+                          {' · '}
                           <Icon name="clip" size={12} /> {files}
                         </span>
                       )}
                     </>
                   }
+                  subject={subject}
+                  empty={written === null}
+                  snippet={draftSnippet(draft.body) || null}
+                  state={<SessionState draft={draft} />}
                 />
               </button>
               <Tip content="Delete draft">
                 <button type="button" className="ib-draft-del" aria-label={`Delete draft: ${subject}`} onClick={() => onDelete(draft)} data-draft-delete="">
-                  <Icon name="trash" size={phone ? 17 : 15} />
+                  <Icon name="trash" size={17} />
                 </button>
               </Tip>
             </div>
@@ -183,57 +178,30 @@ function SessionState({ draft }: { draft: DraftView }) {
 }
 
 /**
- * A row's lines, inside its button. A computer: the list's three-line row's line 1 (`.ib-l1`: the 20 px tile, the
- * words, the time), then the title and the grey preview on one line with the row's end after them. A phone: the
- * phone row's lines (`.ib-m1`, `.ib-m2`, `.ib-m3`), the end beside the title when there is no preview.
+ * A row's words, inside its button: the agent's tile, then the three lines (whom it is for; the title; the grey start
+ * of the words, only when there are words past the title), then at the right the saved time over the session's state.
+ * A phone keeps the lines and moves the right side under them, as one quiet line.
  */
-function DraftLines({ phone, mark, to, when, subject, empty = false, snippet, end }: { phone: boolean; mark: ReactNode; to: ReactNode; when: string | null; subject: string; empty?: boolean; snippet: string | null; end: ReactNode }) {
-  const lead = (
-    <span className="ib-from ib-lead">
-      <span className="ib-p ib-draft-to" dir="auto">
-        {to}
-      </span>
-      <span className="ib-atiles" aria-hidden="true">
-        <span className="ib-atile">{mark}</span>
-      </span>
-    </span>
-  );
-  const time = when ? <span className="ib-t ib-draft-when">{when}</span> : null;
-  const title = (
-    <span className={`${phone ? 'ib-m2 ' : ''}ib-draft-s`} dir="auto" data-draft-empty={empty ? '' : undefined}>
-      {subject}
-    </span>
-  );
-  const preview = snippet ? (
-    <span className="ib-pv ib-draft-sn" dir="auto">
-      {snippet}
-    </span>
-  ) : null;
-  if (phone) {
-    return (
-      <>
-        <span className="ib-m1">
-          {lead}
-          {time}
-        </span>
-        {title}
-        <span className="ib-m3">
-          {preview}
-          {end}
-        </span>
-      </>
-    );
-  }
+function DraftLines({ mark, to, when, subject, empty = false, snippet, state }: { mark: ReactNode; to: ReactNode; when: ReactNode; subject: string; empty?: boolean; snippet: string | null; state: ReactNode }) {
   return (
     <>
-      <span className="ib-l1">
-        {lead}
-        {time}
+      <span className="ib-atile ib-draft-tile">{mark}</span>
+      <span className="ib-draft-t">
+        <span className="ib-draft-to" dir="auto">
+          {to}
+        </span>
+        <span className="ib-draft-s" dir="auto" data-draft-empty={empty ? '' : undefined}>
+          {subject}
+        </span>
+        {snippet && (
+          <span className="ib-draft-sn" dir="auto">
+            {snippet}
+          </span>
+        )}
       </span>
-      <span className="ib-draft-l2">
-        {title}
-        {preview}
-        <span className="ib-draft-end">{end}</span>
+      <span className="ib-draft-meta">
+        {when && <span className="ib-draft-when">{when}</span>}
+        {state}
       </span>
     </>
   );
