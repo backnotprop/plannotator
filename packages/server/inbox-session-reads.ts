@@ -152,11 +152,12 @@ export function staleThreadText(stale: StaleThread, time: (iso: string) => strin
  * PRs since then): a read of it, a delivery of the person's words to it, or
  * its own message there. Null for never.
  */
-export function sessionLastSawThread(store: InboxStore, session: string, threadId: string): string | null {
+export function sessionLastSawThread(store: InboxStore, session: string, threadId: string, exclude?: string): string | null {
   const messages = store.thread(threadId)?.messages ?? [];
   let seen = lastRead(store, session, messages, threadId);
   for (const message of messages) {
-    if (message.author.kind === "agent" && message.author.session === session) seen = later(seen, msOf(message.created_at));
+    // `exclude`: the message being answered for (its own send is not an earlier contact).
+    if (message.author.kind === "agent" && message.author.session === session && message.id !== exclude) seen = later(seen, msOf(message.created_at));
   }
   return seen === null ? null : new Date(seen).toISOString();
 }

@@ -53,6 +53,7 @@ import { inboxAgentFilesOf } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
+import { movedThreadSentence } from "./inbox-moved-line";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
@@ -1196,6 +1197,17 @@ export function removedFromThreadText(store: InboxStore, structured: Record<stri
 }
 
 /**
+ * The moved line (inbox-moved-line.ts), on a line of its own, on a send into a thread the person moved to another
+ * Inbox since this session last saw it; "" otherwise (always with one Inbox).
+ */
+function movedThreadText(context: InboxMcpContext, structured: Record<string, unknown>, session: string | undefined): string {
+  if (!context.stores || structured.new_thread === true || structured.replayed === true) return "";
+  const messageId = String(structured.message_id);
+  const line = movedThreadSentence(context.stores, context.stores.forMessage(messageId), session, String(structured.thread_id), messageId);
+  return line ? `\n${line}` : "";
+}
+
+/**
  * ", superseding 1 earlier question", ", superseding 1 earlier action item", or
  * ", superseding 2 earlier questions and 1 action item", from the superseded ids
  * (`<message id>/<key>`; an action item's key starts with `a-`). "" for none.
@@ -1519,6 +1531,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),
           answeredSkippedText(sent.structured.answered_in_reply_skipped as { question: string; reason: string }[] | undefined),
           removedFromThreadText(store, sent.structured, input.agent_session),
+          movedThreadText(context, sent.structured, input.agent_session),
         ];
         if (stale) hints.push(`\n${staleThreadText(stale, shortTime)}`);
         hints.push(askedRefsText(String(sent.structured.message_id), sent.asked));
@@ -1617,6 +1630,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
           const guest = store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          // Before this read counts as the session's contact: whether the person moved the thread since its last one.
+          const moved = movedThreadSentence(context.stores, store, reader, threadId);
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1635,7 +1650,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             const thread = { ...records, messages: records.messages.map(inboxFullReadLines) };
             const replies = thread.messages.filter((m) => m.author.kind === "person").length;
             return ok(
-              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
+              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}${moved ? `\n${moved}` : ""}`,
               { thread, url, ...(naming?.structured ?? {}) },
             );
           }
@@ -1659,7 +1674,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
-          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
+          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...pulls, ...steps], moved), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");

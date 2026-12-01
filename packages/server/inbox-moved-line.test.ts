@@ -1,0 +1,119 @@
+/**
+ * Multiple Inboxes: the one sentence an agent is told when the person moved its thread to another Inbox, on the
+ * real read_thread and send_message handlers over two stores (no Inbox running).
+ *
+ * The failures this guards: the agent never told (it would wonder why the thread changed, or think its words are
+ * lost), told on every read or send (noise in every answer), told about a move that was undone, not told again after a
+ * second move to another Inbox, told with words other than the approved sentence, or anything told with one Inbox.
+ */
+import { afterAll, expect, test } from "bun:test";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_MOVES_FILE } from "@plannotator/shared/inbox/move";
+import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+
+type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: Record<string, any> };
+type Tool = { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<Result> };
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const WORK = `box_01KWRM${"0".repeat(20)}`;
+const HOME = `box_01KWRM${"1".repeat(20)}`;
+const SESSION = "ses_moved";
+const told = (name: string) => `The person moved this thread to their "${name}" Inbox. Nothing changes for you: keep replying here.`;
+const count = (text: string, part: string) => text.split(part).length - 1;
+/** Every answer's words: the move's time and the agent's contact never fall in one millisecond. */
+const tick = () => Bun.sleep(3);
+
+function world(boxes = true) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-moved-line-")));
+  roots.push(root);
+  const projectRoot = join(root, "harbor");
+  mkdirSync(projectRoot, { recursive: true });
+  const stores = openInboxStores(join(root, "data"));
+  const project = stores.first.ensureProject({ name: "harbor", root: projectRoot });
+  // The Inboxes are named either way; without `boxes` none was ever written to, so only the first store exists.
+  stores.first.inboxes.create("Work", "green", WORK);
+  stores.first.inboxes.create("Home", "blue", HOME);
+  if (boxes) {
+    stores.of(WORK);
+    stores.of(HOME);
+  }
+  const context = { store: stores.first, stores, baseUrl: () => "http://localhost:1/", resolveProject: async () => project } as unknown as InboxMcpContext;
+  const tools = () => (createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, Tool> })._registeredTools;
+  const asked = stores.first.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: SESSION, name: "Builder" }, subject: "Retry order", body: "Backoff or fixed?" }).message;
+  stores.first.sendReply(asked.id, { words: "Backoff.", idempotency_key: "r1" });
+  const read = async () => (await tools().read_thread!.handler({ thread_id: asked.id, agent_session: SESSION }, {})).content[0]!.text;
+  const send = async (body: string) => (await tools().send_message!.handler({ reply_to: asked.id, body, project_path: projectRoot, agent_session: SESSION, agent_host: "claude-code" }, {})).content[0]!.text;
+  return { stores, asked, read, send };
+}
+
+test("after a move the agent's next read says the sentence once; its later reads and sends do not", async () => {
+  const w = world();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+  await tick();
+  w.stores.moveThread(w.asked.id, WORK);
+  await tick();
+  const first = await w.read();
+  expect(count(first, told("Work"))).toBe(1);
+  expect(count(first, "The person moved")).toBe(1);
+  await tick();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+  expect(count(await w.send("Going with backoff."), "The person moved")).toBe(0);
+});
+
+test("after a move the agent's next send says the sentence once, the destination's name; a later move to another Inbox says it again", async () => {
+  const w = world();
+  await w.send("Starting.");
+  await tick();
+  w.stores.moveThread(w.asked.id, WORK);
+  await tick();
+  const sent = await w.send("Still here?");
+  expect(count(sent, told("Work"))).toBe(1);
+  await tick();
+  expect(count(await w.send("And again."), "The person moved")).toBe(0);
+  await tick();
+  w.stores.moveThread(w.asked.id, HOME);
+  await tick();
+  expect(count(await w.read(), told("Home"))).toBe(1);
+});
+
+test("a move undone before it settled says nothing, and moves that end where the agent last saw the thread say nothing", async () => {
+  const w = world();
+  await w.read();
+  await tick();
+  // The copy's stage throws (a full disk): the move is undone at once (the journal says `aborted`).
+  const work = w.stores.opened(WORK)!;
+  const take = work.takeMovedThread.bind(work);
+  work.takeMovedThread = () => {
+    throw new Error("disk full");
+  };
+  expect(() => w.stores.moveThread(w.asked.id, WORK)).toThrow("disk full");
+  work.takeMovedThread = take;
+  expect(w.stores.ofThread(w.asked.id)).toBe(w.stores.first);
+  await tick();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+  await tick();
+  w.stores.moveThread(w.asked.id, WORK);
+  w.stores.moveThread(w.asked.id, HOME);
+  w.stores.moveThread(w.asked.id, WORK);
+  w.stores.moveThread(w.asked.id, w.stores.boxes()[0]!);
+  await tick();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+});
+
+test("with one Inbox nothing is ever told, whatever the journal says", async () => {
+  const w = world(false);
+  await w.read();
+  await tick();
+  const at = new Date().toISOString();
+  appendFileSync(join(w.stores.first.dir, INBOX_MOVES_FILE), `${JSON.stringify({ v: 1, move: "mov_x", thread: w.asked.id, from: "inbox", to: WORK, project: w.asked.project_id, at, phase: "done" })}\n`);
+  await tick();
+  expect(count(await w.read(), "The person moved")).toBe(0);
+  expect(count(await w.send("Hello."), "The person moved")).toBe(0);
+});
