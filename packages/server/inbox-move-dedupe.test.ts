@@ -79,4 +79,21 @@ describe("a thread caught mid-move", () => {
     const inside = await tools.read_thread!.handler({ project_path: "/work", agent_session: SESSION, asked_by: "anyone" }, {});
     expect(inside.structuredContent!.projects_inside).toEqual([{ name: "fern-api", root: project.root, threads: 2 }]);
   });
+
+  test("the launch store's launched roots say a launched thread caught mid-move once", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-move-dedupe-launch-"));
+    roots.push(dataDir);
+    const stores = openInboxStores(dataDir);
+    const project = stores.first.ensureProject({ name: "fern-api", root: "/work/fern-api" });
+    const started = stores.first.startPersonThread({ project_id: project.id, body: "Fix the build.", to: { host: "codex", session: "launch:k1" }, idempotency_key: "k1", launch: { id: "k1", agent: "codex", session_ref: null, folder: "/work/fern-api", scratch: false, started_at: new Date().toISOString() } }).message;
+    expect(() =>
+      stores.moveThread(started.thread_id, WORK, {
+        fault: (stage) => {
+          if (stage === "copied") throw new Error("crash");
+        },
+      }),
+    ).toThrow("crash");
+    expect(stores.opened(WORK)!.launchedRoots().map((m) => m.id)).toEqual([started.id]);
+    expect(launchStoreOf(stores).launchedRoots().filter((m) => m.id === started.id)).toHaveLength(1);
+  });
 });
