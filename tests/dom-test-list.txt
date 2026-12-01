@@ -470,6 +470,7 @@ packages/review-editor/App.agentTool.test.tsx
 packages/review-editor/App.agentGone.test.tsx
 packages/review-editor/App.guideViewed.test.tsx
 packages/review-editor/App.semanticSwitch.test.tsx
+packages/review-editor/App.fileContentOnce.test.tsx
 packages/review-editor/components/ReviewPanelToggle.test.tsx
 packages/review-editor/App.commitsJj.test.tsx
 packages/review-editor/App.emptyDiffSwitch.test.tsx
