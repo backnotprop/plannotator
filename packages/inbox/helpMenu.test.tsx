@@ -174,7 +174,7 @@ test.skipIf(!hasDom)('the dot: on "?" and on What\'s new while the "What\'s new 
   expect(one('[data-help-button]')!.getAttribute('aria-label')).toBe("Help, what's new in 0.29.8");
   await openMenu();
   expect(one('[data-help-item="whats-new"] .ib-help-rowdot')).not.toBeNull();
-  // The row's name never says the notes are unread: the notice (and its dot) stays the whole run, notes opened or not.
+  // The row's name never says the notes are unread (the dot goes once they are looked at: helpMenuDotSeen.test.tsx).
   expect(one('[data-help-item="whats-new"]')!.getAttribute('aria-label')).toBe("What's new in 0.29.8");
   // A newer update known: the notice gives way to the Update button, and the dot goes with it.
   draw({ updated: '0.29.8', update: { state: 'available', version: '0.29.9' } as SidebarProps['update'] });

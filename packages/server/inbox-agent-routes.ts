@@ -6,7 +6,7 @@
  * use are carried; a rows change is said to be the pairing's agent's, as a local agent's names its own session.
  */
 
-import { INBOX_AGENT_ROUTE } from "@plannotator/shared/inbox/agent-pairing";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER, INBOX_AGENT_ROUTE } from "@plannotator/shared/inbox/agent-pairing";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { CANVAS_AGENT_FIELDS, INBOX_CANVAS_AGENT_ROUTE } from "./inbox-canvas-agent";
 import { ok, type ToolResult } from "./inbox-mcp-result";
@@ -69,8 +69,8 @@ export async function inboxAgentRouteAction(
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}), away: true };
     }
   }
-  // As the command's own request on this computer: loopback, no browser origin.
-  const headers = { Host: "127.0.0.1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) };
+  // As the command's own request on this computer: loopback, no browser origin, an agent's (agent-pairing.ts).
+  const headers = { Host: "127.0.0.1", [INBOX_AGENT_READER_HEADER]: INBOX_AGENT_READER, ...(method === "POST" ? { "Content-Type": "application/json" } : {}) };
   const response = await handle(new Request(`http://127.0.0.1${path}`, method === "POST" ? { method, headers, body: JSON.stringify(body) } : { method, headers }));
   const text = await response.text();
   return ok(`${method} ${path.split("?")[0]}: ${response.status}.`, { status: response.status, content_type: response.headers.get("content-type") ?? "", body: text });

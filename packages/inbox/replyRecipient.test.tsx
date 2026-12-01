@@ -21,6 +21,7 @@ import { setSessionLabels } from './sessionLabels';
 import { setAgentNames } from './agents/agentNames';
 import { firstLineRtl } from './components/FieldLead';
 import { chipDropsTo, saysWords } from './components/ReplyRecipient';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -293,7 +294,7 @@ test.skipIf(!hasDom)('the chip opens the list the pill opened, over the words, a
   await only(el, 'ses_claude');
   expect(el.querySelector('[data-recipient-list]')).toBeNull();
   expect(pillName(el)).toBe('Claude Code');
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
 });
 
 test.skipIf(!hasDom)('words that start right to left move the chip to the right end of the first line, where the browser indents them', async () => {
@@ -846,7 +847,7 @@ test.skipIf(!hasDom)('a phone, several agents: who gets the reply is a pill in t
   expect(sheet.getAttribute('aria-label')).toBe('Who gets this reply');
   expect(sheetOpen(el)).toBe(true);
   // The sheet has focus (the keyboard goes down); it is not a computer's list and holds no page mark.
-  expect(document.activeElement === sheet).toBe(true);
+  expectFocusOn(sheet, 'the recipient sheet');
   expect(sheet.classList.contains('ib-rpick')).toBe(false);
   expect(el.querySelector('.pn-inbox')!.hasAttribute('data-ib-rpick')).toBe(false);
   // Live first, the ended agent last; the recipient is the selected row.
@@ -868,7 +869,7 @@ test.skipIf(!hasDom)('a phone, several agents: who gets the reply is a pill in t
   await settle();
   expect(sheetOpen(el)).toBe(false);
   expect(pill(el)!.getAttribute('data-recipient-chosen')).toBe('ses_claude');
-  expect(document.activeElement === text).toBe(true);
+  expectFocusOn(text, 'the reply box');
   // Its way out over, the sheet is gone.
   await settle(400);
   expect(el.querySelector('[data-recipient-list]')).toBeNull();

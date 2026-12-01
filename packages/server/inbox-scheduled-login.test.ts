@@ -4,14 +4,15 @@
  * unloads it first; Linux writes and enables a systemd user unit only when `systemctl --user` answers, and says
  * unavailable otherwise with nothing left behind; Windows has none. On macOS a rewrite keeps the EnvironmentVariables
  * a person added, read by plutil (scripted here everywhere, the real one on macOS on temp files), and when plutil cannot
- * read them the file is the fresh-install one.
+ * read them the file is the fresh-install one. The macOS item runs the Inbox Interactive (an app's priority), and an
+ * older Background file is rewritten so. Both items mark the Inbox they start as the login item's.
  */
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { execLoginCommand, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
+import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -34,6 +35,8 @@ test("macOS: a launchd item that starts the Inbox with no window; removing it de
   const plist = readFileSync(item.path!, "utf8");
   expect(plist).toContain("<string>/opt/plannotator &amp; co/plannotator</string>\n    <string>inbox</string>\n    <string>--no-open</string>");
   expect(plist).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`);
+  // The mark the Inbox reads the login shell's PATH by (inbox-login-item-path.ts, #4176).
+  expect(plist).toContain(`<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`);
   expect(plist).toContain("<key>RunAtLoad</key><true/>");
   // Writing it starts nothing now: launchd reads it at the next login.
   expect(w.ran).toEqual([]);
@@ -93,9 +96,10 @@ const freshPlist = (dataDir: string) => {
     "  <key>EnvironmentVariables</key>",
     "  <dict>",
     `    <key>PLANNOTATOR_DATA_DIR</key><string>${dataDir}</string>`,
+    "    <key>PLANNOTATOR_INBOX_LOGIN_ITEM</key><string>1</string>",
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
-    "  <key>ProcessType</key><string>Background</string>",
+    "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key><string>${log}</string>`,
     `  <key>StandardErrorPath</key><string>${log}</string>`,
     "</dict>",
@@ -149,6 +153,7 @@ test("macOS: what plutil reads is kept: every string entry, sorted; other values
       "<key>HTTPS_PROXY</key><string>http://proxy.harbor.invalid:8080</string>",
       "<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>",
       `<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`,
+      "<key>PLANNOTATOR_INBOX_LOGIN_ITEM</key><string>1</string>",
     ].join("\n"),
   );
 });
@@ -176,7 +181,7 @@ test("macOS: a kept value is written escaped, so the file still loads and reads 
   expect(plist).not.toContain("LONE");
   if (process.platform === "darwin") {
     execFileSync("/usr/bin/plutil", ["-lint", item.path!]);
-    expect(readBack(item.path!)).toEqual({ ...values, PLANNOTATOR_DATA_DIR: w.dataDir });
+    expect(readBack(item.path!)).toEqual({ ...values, PLANNOTATOR_DATA_DIR: w.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" });
   }
 });
 
@@ -251,7 +256,7 @@ onMac("macOS, real plutil: binary, commented, <string/>, CDATA and character-ref
     expect(await item.add(), why).toBe("added");
     expect(w.ran, why).toEqual([plutilArgv(item).join(" ")]);
     execFileSync("/usr/bin/plutil", ["-lint", item.path!]);
-    expect(readBack(item.path!), why).toEqual({ ...kept, PLANNOTATOR_DATA_DIR: w.dataDir });
+    expect(readBack(item.path!), why).toEqual({ ...kept, PLANNOTATOR_DATA_DIR: w.dataDir, [INBOX_LOGIN_ITEM_ENV]: "1" });
   }
 });
 
@@ -289,6 +294,7 @@ onMac("macOS: EnvironmentVariables a person added survive a rewrite, sorted, and
       "<key>NO_PROXY</key><string>mac-mini.tailnet</string>",
       "<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>",
       `<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`,
+      "<key>PLANNOTATOR_INBOX_LOGIN_ITEM</key><string>1</string>",
     ].join("\n"),
   );
 });
@@ -320,6 +326,35 @@ onMac("macOS: a missing or unreadable existing plist gives the fresh-install fil
   }
 });
 
+test("macOS: the Inbox runs with an app's priority, never launchd's background or low-priority disk class (#4257)", async () => {
+  const w = world();
+  const item = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: w.run });
+  await item.add();
+  const plist = readFileSync(item.path!, "utf8");
+  expect(plist).toContain("<key>ProcessType</key><string>Interactive</string>");
+  expect(plist).not.toContain("Background");
+  expect(plist).not.toContain("LowPriority");
+  expect(plist).not.toContain("<key>Nice</key>");
+});
+
+test("macOS: a login item an older Plannotator wrote with ProcessType Background is rewritten Interactive, keeping the person's env", async () => {
+  const w = world();
+  const run: LoginRunner = async () => ({ code: 0, stdout: JSON.stringify({ PATH: "/opt/homebrew/bin:/usr/bin" }) });
+  const item = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run });
+  // The file as 0.29.x wrote it, with an env entry the person added.
+  putExisting(item, freshPlist(w.dataDir).replace("<string>Interactive</string>", "<string>Background</string>").replace("<key>PLANNOTATOR_DATA_DIR</key>", "<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>\n    <key>PLANNOTATOR_DATA_DIR</key>"));
+  expect(readFileSync(item.path!, "utf8")).toContain("<string>Background</string>");
+  expect(await item.add()).toBe("added");
+  const plist = readFileSync(item.path!, "utf8");
+  expect(plist).toContain("<key>ProcessType</key><string>Interactive</string>");
+  expect(plist).not.toContain("Background");
+  expect(plist).toContain("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>");
+  if (process.platform === "darwin") {
+    execFileSync("/usr/bin/plutil", ["-lint", item.path!]);
+    expect(execFileSync("/usr/bin/plutil", ["-extract", "ProcessType", "raw", "-o", "-", item.path!], { encoding: "utf8" }).trim()).toBe("Interactive");
+  }
+});
+
 test("Linux: a user unit only where systemctl --user answers", async () => {
   const none = world({ "systemctl --user show-environment": 1 });
   const missing = inboxLoginItem({ platform: "linux", home: none.home, argv: ["plannotator"], dataDir: none.dataDir, run: none.run });
@@ -332,6 +367,9 @@ test("Linux: a user unit only where systemctl --user answers", async () => {
   const unit = readFileSync(item.path!, "utf8");
   expect(unit).toContain('ExecStart="/usr/local/bin/plannotator" "inbox" "--no-open"');
   expect(unit).toContain('Environment="PLANNOTATOR_DATA_DIR=/srv/100%%/data"');
+  expect(unit).toContain(`Environment="${INBOX_LOGIN_ITEM_ENV}=1"`);
+  // systemd's default scheduling, as for any app the person runs: nothing lowers the Inbox's CPU or disk priority.
+  expect(unit).not.toMatch(/Nice=|CPUSchedulingPolicy=|IOSchedulingClass=|IOSchedulingPriority=|CPUWeight=|IOWeight=/);
   expect(w.ran).toEqual(["systemctl --user show-environment", "systemctl --user enable plannotator-inbox.service"]);
   await item.remove();
   expect(w.ran.at(-1)).toBe("systemctl --user disable plannotator-inbox.service");

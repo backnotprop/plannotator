@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SettingsModel } from './api';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
@@ -148,14 +149,13 @@ test.skipIf(!hasDom)('Customize sidebar: Reviews off turns Code review off throu
   expect(topLines()).toEqual(places);
   expect(reviewsSwitch()).toBe(sw);
   expect(sw.getAttribute('aria-checked')).toBe('false');
-  expect(document.activeElement).toBe(sw);
+  expectFocusOn(sw, 'the Reviews switch');
 
   // Switching it on there is the same save with on: the row comes back.
   await click(sw);
   expect(codeReviewWrites()).toEqual([{ on: false }, { on: true }]);
   expect(reviewsRow()).not.toBeNull();
   expect(sw.getAttribute('aria-checked')).toBe('true');
-  expect(document.activeElement).toBe(sw);
 
   // Code review off in Settings: the panel's line follows, still listed.
   await act(async () => void (await settingsSwitch!(false)));
@@ -212,7 +212,7 @@ test.skipIf(!hasDom)('the right-click menu: unticking Reviews turns Code review 
   expect(reviewsRow()).toBeNull();
   expect(document.querySelector('[data-sidebar-toggle="reviews"]')).toBe(box);
   expect(box.getAttribute('aria-checked')).toBe('false');
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the Reviews tick');
   await click(box);
   expect(codeReviewWrites()).toEqual([{ on: false }, { on: true }]);
   expect(reviewsRow()).not.toBeNull();

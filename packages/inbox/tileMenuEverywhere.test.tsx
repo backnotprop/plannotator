@@ -15,6 +15,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { ReuseApi, ReuseVersion } from './reuse';
 import type { MessageArms } from './messageArming';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentTiles } = (hasDom ? await import('./components/AttachmentTiles') : {}) as typeof import('./components/AttachmentTiles');
@@ -269,7 +270,7 @@ test.skipIf(!hasDom)('by keys, Add to your reply and Escape put focus back on th
     await pickByKeys(menu.querySelector<HTMLElement>('[data-open-as="side"]')!);
     await until(() => menuOf(plan) === null, 'the menu to close after Open as');
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(document.activeElement === pane).toBe(true);
+    expectFocusOn(pane, 'the pane Open as opened');
     // A pointer: the pick moves no focus (the case `finalFocus={false}` was for).
     pane.blur();
     menu = await openDots(plan);
@@ -283,7 +284,7 @@ test.skipIf(!hasDom)('by keys, Add to your reply and Escape put focus back on th
     expect(toggles).toEqual([`${plan.id}:current`, `${plan.id}:current`]);
     await until(() => menuOf(plan) === null, 'the menu to close after a pointer pick');
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(document.activeElement === dotsOf(plan)).toBe(false);
+    expectFocusNotOn(dotsOf(plan), "the plan's ⋯");
   } finally {
     pane.remove();
   }

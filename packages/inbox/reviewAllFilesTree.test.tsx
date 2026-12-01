@@ -16,6 +16,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 /** What the stubbed reader was last asked: its mode, the file to bring into view and its Viewed ticks. */
@@ -239,5 +240,5 @@ test.skipIf(!hasDom)("a phone: no rail beside the diff; the bar's Files button o
   await click(treeFile('src/auth/token.ts'));
   expect(reader.reveal?.path).toBe('src/auth/token.ts');
   expect(pane().classList.contains('ib-files-open')).toBe(false);
-  expect(document.activeElement === document.querySelector('[data-review-files-button]')).toBe(true);
+  expectFocusOn(document.querySelector('[data-review-files-button]'), 'the Files button');
 });

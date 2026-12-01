@@ -9,7 +9,7 @@
  */
 
 import { summarizeInboxQuestions } from '@plannotator/core/inbox-questions';
-import { inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
+import { guideHeldInNew, inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
 import { plural, shortAgentName } from './format';
 import { rowAgentName } from './scriptAuthor';
 
@@ -39,11 +39,11 @@ export const waitsOnPerson = inboxRowWaitsOnPerson;
  * thread goes back to the archive.
  */
 export function canToggleRead(
-  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive'>,
+  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive' | 'guide_unanswered'>,
   drawn?: InboxListGroupId | null,
 ): boolean {
   if (row.resolved_at !== null && row.agent_after_archive !== true) return false;
-  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn);
+  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
 
 /**
@@ -51,9 +51,12 @@ export function canToggleRead(
  * hover action): on rows that wait on the person, never on Sent or Quiet,
  * except a row the list still draws in New (`seenHeldInNew`).
  */
-export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0], drawn?: InboxListGroupId | null): boolean {
-  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn);
+export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0] & Pick<InboxListRow, 'guide_unanswered'>, drawn?: InboxListGroupId | null): boolean {
+  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
+
+/** A thread held in New for an unanswered guided review: Mark read is offered on it (core `guideHeldInNew`). */
+export { guideHeldInNew };
 
 /**
  * A plain update the person opened, which the list still draws in New

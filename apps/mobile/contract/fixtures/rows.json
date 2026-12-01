@@ -588,6 +588,46 @@
       "note": "quiet, seen, nothing waits"
     },
     {
+      "thread_id": "msg_R0000000000000000000000021",
+      "project_id": "prj_fern",
+      "project": {
+        "id": "prj_fern",
+        "name": "fern-api"
+      },
+      "subject": "Guided review of the retry change",
+      "thread_name": null,
+      "author": {
+        "kind": "agent",
+        "host": "claude-code",
+        "session": "ses_0021"
+      },
+      "created_at": "2026-11-16T09:00:00.000Z",
+      "last_at": "2026-11-18T05:30:00.000Z",
+      "last_author": "agent",
+      "message_count": 3,
+      "resolved_at": null,
+      "section": "new",
+      "sent": null,
+      "unread": false,
+      "unseen": 0,
+      "answered_not_sent": false,
+      "guide": true,
+      "guide_unanswered": true,
+      "waiting_on_person": true,
+      "waiting_since": null,
+      "questions": {
+        "open": 0,
+        "picked": 0,
+        "stopped": false,
+        "holds_up": [],
+        "prompt": null
+      },
+      "priority": null,
+      "snoozed": null,
+      "read_at": null,
+      "note": "a guided review looked at, not answered: in New, not bold, counted nowhere; Mark read in its menu, Mark unread on its swipe"
+    },
+    {
       "thread_id": "msg_R0000000000000000000000015",
       "project_id": "prj_harbor",
       "project": {

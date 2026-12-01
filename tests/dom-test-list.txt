@@ -4,6 +4,7 @@
 # A test file that skips itself without happy-dom must be listed here
 # (scripts/dom-test-allowlist.test.ts fails otherwise). One path per line;
 # blank lines and lines starting with # are ignored.
+packages/ui/test-setup/nodePrint.test.tsx
 packages/ui/markdownEditorFidelity.test.tsx
 packages/ui/annotationDraftPersistence.test.tsx
 packages/ui/codeAnnotationDraftPersistence.test.tsx
@@ -469,6 +470,7 @@ packages/review-editor/App.agentTool.test.tsx
 packages/review-editor/App.agentGone.test.tsx
 packages/review-editor/App.guideViewed.test.tsx
 packages/review-editor/App.semanticSwitch.test.tsx
+packages/review-editor/App.fileContentOnce.test.tsx
 packages/review-editor/components/ReviewPanelToggle.test.tsx
 packages/review-editor/App.commitsJj.test.tsx
 packages/review-editor/App.emptyDiffSwitch.test.tsx
@@ -856,6 +858,7 @@ packages/ui/components/AnnotationPanel.reopenEdit.test.tsx
 packages/ui/components/AnnotationPanel.parity.test.tsx
 packages/ui/components/AnnotationPanel.pictureOnlyEdit.test.tsx
 packages/ui/components/AnnotationCard.test.tsx
+packages/ui/components/AnnotationCardByline.mark.dom.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.reopenComment.test.tsx
 packages/ui/components/StarAskCard.test.tsx
 packages/system/test/change.test.tsx
@@ -863,6 +866,7 @@ packages/system/test/render.test.tsx
 packages/inbox/fileRefs.dom.test.tsx
 packages/inbox/referencedFilePane.dom.test.tsx
 packages/ui/components/CommentPopover.card.test.tsx
+packages/ui/components/CommentPopover.within.dom.test.tsx
 packages/ui/components/Viewer.commentDrafts.test.tsx
 packages/inbox/fullViewCommentDot.test.tsx
 packages/ui/components/diagram/DiagramComposer.card.test.tsx
@@ -901,6 +905,8 @@ packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx
 packages/inbox/phoneSidebarSheet.test.tsx
 packages/inbox/helpMenu.test.tsx
+packages/inbox/helpMenuPlacement.test.tsx
+packages/inbox/helpMenuDotSeen.test.tsx
 packages/inbox/composerDrag.test.tsx
 packages/inbox/agents/ownAgentIcons.test.tsx
 packages/inbox/agents/setAgentIcons.test.tsx
@@ -1065,3 +1071,12 @@ packages/ui/components/comments/commentsView.dom.test.tsx
 packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
 packages/inbox/components/InlineDiagrams.test.tsx
+packages/ui/components/commentDrafts.reset.test.tsx
+packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
+packages/ui/components/Viewer.commentsReadOnly.test.tsx
+packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
+packages/ui/components/GlobalCommentLabels.test.tsx
+packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
+packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx

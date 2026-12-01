@@ -6,7 +6,7 @@
  * (components/Thread.tsx) draws what these decide.
  */
 
-import { isInboxActionReport, isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
+import { isInboxActionReport, isInboxNote, isInboxRunDivider, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
 import { QUESTION_ANSWERS_HEADING, type QuestionAnswer } from './question-block';
 import { INBOX_STILL_OPEN_LINE, inboxQuestionWaitsForList, sliceText } from './inbox-questions';
 import { withoutInboxSkillsBlock } from './skill-reference-block';
@@ -46,10 +46,11 @@ export function isPersonReply(message: InboxMessageWire): boolean {
 /**
  * The person's own message that counts as a look: a reply or a New message,
  * never the Inbox's notes nor an action item's report (the Inbox writes it seconds
- * after the click, so agent news that landed meanwhile stays new).
+ * after the click, so agent news that landed meanwhile stays new), nor a routine's
+ * run divider (written on the routine's clock: an earlier run's unread result stays new).
  */
 export function isPersonLook(message: InboxMessageWire): boolean {
-  return isPersonReply(message) && !isInboxActionReport(message);
+  return isPersonReply(message) && !isInboxActionReport(message) && !isInboxRunDivider(message);
 }
 
 /** The agent messages after the boundary: new since the person's last look. */

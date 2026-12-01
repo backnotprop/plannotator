@@ -11,7 +11,7 @@
  * leaving it while a thread is still open (the thread closes first), or from a field or a key something else used;
  * a real filter that stops applying, or loses its own badge, under the view; the view's empty words missing, or shown
  * where the filter's own picks left nothing ("No threads match" says that); nothing said to a screen reader; a row
- * whose act ages past the 3 hours while the list holds leaving under the pointer at the next redraw (a list read),
+ * whose act ages past the 8 hours while the list holds leaving under the pointer at the next redraw (a list read),
  * instead of at the next whole sort.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: nothing is fetched.
@@ -21,6 +21,7 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import type { ListModel, ProjectFolder } from './api';
 import type { MachinesModel } from './machines';
 import type { Route } from './app/route';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
@@ -264,7 +265,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     await act(async () => $('[data-recent-view-done]')!.click());
     expect(bar()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
     // The list as it was: its groups, every thread.
     expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
@@ -331,7 +332,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     latest = UNTOUCHED;
     draw();
     await turnOn();
-    expect($('[data-recent-view-empty]')?.textContent).toBe('Nothing you acted in during the last 3 hours.');
+    expect($('[data-recent-view-empty]')?.textContent).toBe('Nothing you acted in during the last 8 hours.');
     expect($('[data-list-filter-empty]')).toBeNull();
     expect(bar()).not.toBeNull();
     // A Pull request pick no thread has: the filter's own picks left nothing.
@@ -344,8 +345,8 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect($('[data-recent-view-empty]')).toBeNull();
   });
 
-  test('a row acted in 2 h 59 min ago stays as its act ages past the 3 hours while the list holds; the next whole sort lets it go', async () => {
-    const edge = { ...ACTED, sections: [{ id: 'waiting', label: 'Waiting on you', threads: [row('t-ledger', 'ledger', 'waiting', { acted: 1 }), row('t-harbor', 'harbor', 'waiting', { acted: 3 - 1 / 60 })] }] } as unknown as ListModel;
+  test('a row acted in 7 h 59 min ago stays as its act ages past the 8 hours while the list holds; the next whole sort lets it go', async () => {
+    const edge = { ...ACTED, sections: [{ id: 'waiting', label: 'Waiting on you', threads: [row('t-ledger', 'ledger', 'waiting', { acted: 1 }), row('t-harbor', 'harbor', 'waiting', { acted: 8 - 1 / 60 })] }] } as unknown as ListModel;
     latest = edge;
     draw();
     await turnOn();
@@ -355,7 +356,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     latest = { ...edge, sections: edge.sections.map((s) => ({ ...s, threads: [...s.threads] })) } as ListModel;
     draw();
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
-    // The next whole sort reads the clock again: harbor's act is past the 3 hours now.
+    // The next whole sort reads the clock again: harbor's act is past the 8 hours now.
     sortEpoch = 2;
     draw();
     expect(rowIds()).toEqual(['t-ledger']);
@@ -404,7 +405,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     done.focus();
     await escape(done);
     expect(bar()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test("from a row (where closing a thread puts focus): focus stays on that thread's row where the groups draw it; a row they fold away hands it to the funnel, never to the page", async () => {
@@ -422,7 +423,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     await escape(ledger);
     expect(bar()).toBeNull();
     expect(rowIds()).not.toContain('t-ledger');
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test('an open layer keeps its Escape (the Customize sidebar panel, any dialog), and a held Escape never runs on to the view', async () => {

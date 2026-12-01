@@ -24695,6 +24695,48 @@
       }
     },
     {
+      "id": "undecided-field-inboxlistrow-guide-unanswered",
+      "title": "field:InboxListRow.guide_unanswered",
+      "surface": [
+        "field:InboxListRow.guide_unanswered"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-whats-new-seen",
+      "title": "window:/api/inbox/whats-new/seen",
+      "surface": [
+        "window:/api/inbox/whats-new/seen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-listmodel-whats-new-seen",
+      "title": "field:ListModel.whats_new_seen",
+      "surface": [
+        "field:ListModel.whats_new_seen"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-01",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-door-post-scheduled-id-seen",
       "title": "door:POST scheduled/:id/seen",
       "surface": [

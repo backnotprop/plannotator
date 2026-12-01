@@ -47,7 +47,8 @@ import { createOpenCodeSessionBridge, markPlanReviewPending } from "./opencode-s
 import type { PlanEdit } from "./plan-edits";
 import { getPlanningPrompt } from "./planning-prompt";
 import { openCodeLaunchWatch } from "@plannotator/shared/inbox/opencode-launch";
-import { openCodeInboxOff } from "./inbox-off";
+import { openCodeInboxOff, openCodeInboxSilent } from "./inbox-off";
+import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import { dropInboxDuplicates, findInboxConnection, inboxReminderAlreadyAdded, registerInboxOpenCode2, type InboxToolDomainLike } from "./inbox";
 
 const DEFAULT_PLAN_TIMEOUT_SECONDS = 345_600;
@@ -161,8 +162,9 @@ const serverPlugin = {
           // Read before the notices go: /plannotator-inbox's notice marks a session for the briefing.
           // Never in the filter's way: the notices are for the person whatever happens here.
           try {
-            if (openCodeInboxOff(event.sessionID)) addInboxOffLine(event);
-            else await addInboxBriefing(event, inboxBriefings, getAgents);
+            if (openCodeInboxOff(event.sessionID)) {
+              if (!openCodeInboxSilent(event.sessionID)) addInboxOffLine(event);
+            } else await addInboxBriefing(event, inboxBriefings, getAgents);
           } catch (error) {
             console.error(`[Plannotator] Could not add the Inbox briefing: ${error instanceof Error ? error.message : String(error)}`);
           }
@@ -218,6 +220,7 @@ const serverPlugin = {
     // only where the inbox tool switch allows it for OpenCode and an Inbox was
     // found, decided here once per plugin setup (the tool list is part of the
     // prompt). Wrapped like the tool above: a failure must not take the plugin down.
+    readInboxStartOff(process.env);
     if (hasToolTransform) {
       let inboxFound = false;
       try {

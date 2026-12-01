@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxLaunchChoices } from '@plannotator/core/inbox-launch-choice';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { useLaunchChoice } = (hasDom ? await import('./compose/useLaunchChoice') : {}) as typeof import('./compose/useLaunchChoice');
@@ -147,10 +148,10 @@ test.skipIf(!hasDom)('the list read while the menu is open: focus moves to the f
   const t = mount(reading);
   t.open();
   const defaultRow = t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!;
-  expect(document.activeElement).toBe(defaultRow);
+  expectFocusOn(defaultRow, 'the Default row');
   t.rerender(listed);
   const filter = t.menu()!.querySelector<HTMLInputElement>('[data-compose-choice-filter]')!;
-  expect(document.activeElement).toBe(filter);
+  expectFocusOn(filter, "the menu's filter");
   act(() => void filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(t.menu()).toBeNull();
   expect(dialogEscapes).toBe(0);
@@ -161,9 +162,8 @@ test.skipIf(!hasDom)('a change that leaves the focused row in the menu never mov
   const t = mount(reading);
   t.open();
   const defaultRow = t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!;
-  expect(document.activeElement).toBe(defaultRow);
   t.rerender(short);
-  expect(document.activeElement).toBe(defaultRow);
+  expectFocusOn(defaultRow, 'the Default row');
 });
 
 test.skipIf(!hasDom)('the notice is a menu item named by its line, and the Default row is described by it; a change in the open menu is said', () => {

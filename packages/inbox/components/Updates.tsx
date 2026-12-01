@@ -24,6 +24,7 @@ import { Icon } from '../icons';
 import { CopyButton } from './ConnectPicker';
 import { SidebarTrigger } from '../shell/sidebar';
 import { releasesBetween } from '../whatsNew';
+import { useMarkWhatsNewSeen } from '../whatsNewSeen';
 import { useBackdropClose } from '../parts/backdropClose';
 import { KnownLine, NotesMissing, ReleasesPanel, ReleasesSheet, TldrLedger, centerRow } from './WhatsNewReleases';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -611,6 +612,8 @@ export interface WhatsNewError {
   message: string;
   /** `notes_unreachable`: GitHub could not be reached; `notes_not_found`: no source has them. */
   code: string | null;
+  /** The release it was for: the page shows none of another release's (the one before a switch). */
+  version?: string | null;
 }
 
 /**
@@ -678,9 +681,14 @@ export function WhatsNewPage({
   const canUpdate = whatsNewCanUpdate(model, update);
   const standing = model ? whatsNewStanding(model, rows.map((r) => r.version)) : current && version ? whatsNewStanding({ version, current, skipped: [] }, rows.map((r) => r.version)) : null;
   const releaseUrl = model?.release_url ?? (version ? `https://github.com/backnotprop/plannotator/releases/tag/v${version}` : null);
-  const err: WhatsNewError | null = typeof error === 'string' ? { message: error, code: null } : error;
+  const err: WhatsNewError | null = typeof error === 'string' ? { message: error, code: null } : error && (!error.version || error.version === version) ? error : null;
   const missing = !model && err && (err.code === 'notes_unreachable' || err.code === 'notes_not_found');
   const loading = !model && !err && !!version;
+  // Shown: this release's notes are looked at, so the Help menu's dots go (whatsNewSeen.ts). Not while they load, and
+  // when they could not be fetched only for a release this window knows (the one it runs, its update, a panel row): a
+  // mistyped `#whats-new=9.9.9` link would clear every release before it.
+  const known = !!version && (version === current || version === update?.version || version === update?.current || rows.some((r) => r.version === version));
+  useMarkWhatsNewSeen(model?.version ?? (err && err.code !== 'notes_not_found' && known ? version : null));
 
   const [sheet, setSheet] = useState<{ focus: string | null } | null>(null);
   const page = useRef<HTMLDivElement>(null);

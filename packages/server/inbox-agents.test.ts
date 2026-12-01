@@ -16,6 +16,7 @@ import {
   geminiDir,
   connectInboxAgents,
   createAgentEnvironmentFor,
+  devinDir,
   formatConnectReport,
   formatSeconds,
   isPlannotatorInboxCommand,
@@ -115,6 +116,56 @@ describe("agents with their own `mcp add`", () => {
     expect(byName.devin).toEqual(["mcp", "add", "-s", "user", "plannotator-inbox", "--", ...SELF, "inbox", "mcp"]);
     expect(byName.amp).toEqual(["mcp", "add", "plannotator-inbox", "--", ...SELF, "inbox", "mcp"]);
     expect(byName.pi).toEqual(["mcp", "add", "plannotator-inbox", "--", ...SELF, "inbox", "mcp"]);
+  });
+
+  describe("Devin (Devin CLI, and Devin Desktop's Devin Local, which reads the same files)", () => {
+    const devinFile = (name: string) => join(fake.home, ".config", "devin", name);
+    const entryIn = (name: string) => (existsSync(devinFile(name)) ? JSON.parse(readFileSync(devinFile(name), "utf8")).mcpServers?.["plannotator-inbox"] : undefined);
+
+    test("3000.3 and later: added to mcp_config.json, found there on the next run, removed with -s user", async () => {
+      fake.install("devin");
+      const report = await connect();
+      expect(report.added).toEqual(["windsurf"]);
+      expect(report.failed).toEqual([]);
+      expect(entryIn("mcp_config.json")).toEqual({ command: SELF[0], args: ["inbox", "mcp"] });
+      expect(readInboxAgents(dataDir).agents.windsurf).toMatchObject({ state: "added", reach: "mcp", path: devinFile("mcp_config.json") });
+
+      const again = await connect();
+      expect(again.already).toEqual(["windsurf"]);
+      expect(adds()).toHaveLength(1);
+
+      const plan = planInboxAgentRemoval(dataDir, environment(), OURS);
+      expect(plan.items.map((item) => item.describe)).toEqual(["MCP server plannotator-inbox from Windsurf / Devin (devin mcp remove -s user plannotator-inbox)"]);
+      expect(await plan.items[0]!.apply()).toBeNull();
+      expect(entryIn("mcp_config.json")).toBeUndefined();
+    });
+
+    test("before 3000.3: added to config.json's mcpServers, and found there on the next run", async () => {
+      fake.install("devin");
+      const old = { FAKE_DEVIN_VERSION: "devin 2026.7.16 (4723f912)" };
+      const report = await connect(old);
+      expect(report.added).toEqual(["windsurf"]);
+      expect(entryIn("config.json")).toEqual({ command: SELF[0], args: ["inbox", "mcp"] });
+      expect(existsSync(devinFile("mcp_config.json"))).toBe(false);
+      expect((await connect(old)).already).toEqual(["windsurf"]);
+      expect(adds()).toHaveLength(1);
+    });
+
+    test("an entry an older Devin left in config.json is found, not added again", async () => {
+      fake.install("devin");
+      mkdirSync(dirname(devinFile("config.json")), { recursive: true });
+      writeFileSync(devinFile("config.json"), JSON.stringify({ mcpServers: { "plannotator-inbox": { command: "plannotator", args: ["inbox", "mcp"] } } }));
+      const report = await connect();
+      expect(report.already).toEqual(["windsurf"]);
+      expect(adds()).toEqual([]);
+    });
+
+    test("its folder: $XDG_CONFIG_HOME/devin, and %APPDATA%\\devin on Windows, where XDG_CONFIG_HOME is not read", () => {
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg" }))).toBe(join("/scratch/xdg", "devin"));
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg" }, "darwin"))).toBe(join("/scratch/xdg", "devin"));
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg", APPDATA: "/scratch/roaming" }, "win32"))).toBe(join("/scratch/roaming", "devin"));
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg" }, "win32"))).toBe(join(fake.home, "AppData", "Roaming", "devin"));
+    });
   });
 
   test("an entry that already runs Plannotator (any path) is found, not added again", async () => {

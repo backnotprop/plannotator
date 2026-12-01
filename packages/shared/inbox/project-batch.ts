@@ -11,7 +11,8 @@
  * action, read from each thread's list row:
  *   - Mark all as read: every thread Mark read is offered on
  *     (`inboxRowOffersMarkRead`: something waits on the person, open or come
- *     back from the archive).
+ *     back from the archive; or `guideHeldInNew`: an unanswered guided review
+ *     holds it in New).
  *   - Archive all: every thread the window's list holds (not archived). An
  *     open thread is resolved; a thread that came back from the archive gets
  *     Mark read instead, which sends it back there (resolving it again would
@@ -23,7 +24,7 @@
  * hand), is skipped and named in `skipped`.
  */
 
-import { inboxRowOffersMarkRead, type InboxListRow } from "@plannotator/core/inbox-types";
+import { guideHeldInNew, inboxRowOffersMarkRead, type InboxListRow } from "@plannotator/core/inbox-types";
 import { inboxRowArchived } from "./list";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
@@ -80,7 +81,7 @@ export function markProjectRead(store: InboxStore, projectId: string): ProjectRe
   for (const row of projectRows(store, projectId)) {
     if (snoozed.has(row.thread_id)) continue;
     // A thread back from a snooze and otherwise Quiet: nothing to mark, only its clock to take away.
-    if (!inboxRowOffersMarkRead(row)) {
+    if (!inboxRowOffersMarkRead(row) && !guideHeldInNew(row)) {
       if (store.snoozes().some((entry) => entry.thread_id === row.thread_id)) store.endSnooze(row.thread_id);
       continue;
     }

@@ -12,6 +12,7 @@ import {
   type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference, type PinFrame,
 } from './nativeDiagramDrawing';
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
+import { onCommentDraftsReset } from '../../utils/commentDraftStore';
 import { FRAME_FIT, frameHeight, pageRoom } from './nativeDiagramFrame';
 import './nativeDiagramReview.css';
 
@@ -50,6 +51,20 @@ export interface NativeDiagramReviewProps {
    * max-height; `page`: up to the room left in its scroll area, so its bottom controls show. Absent: the host's height.
    */
   frame?: 'inline' | 'page';
+  /**
+   * Opt-in: who shows comments. `'frame'` (absent): a pin click or a `selectedCommentId` opens the comment's note,
+   * with Edit, inside the frame, and Comment opens an editor there without `onRequestComment`. `'host'`: no note
+   * and no comment editor ever opens in the frame. A pin press or a `selectedCommentId` selects the comment
+   * (`onSelectComment(id)`), outlines its pin (`aria-pressed`), lights its part and pans to it; a part's Comment
+   * goes to `onRequestComment` (absent: no Comment), and that part stays lit until `selectedPart` turns null.
+   */
+  notes?: 'frame' | 'host';
+  /**
+   * Opt-in: called, at most once an animation frame, after the comment pins move in the frame (pan, zoom, a fit,
+   * the drawing laid out, the frame resized, a pin added or gone), so a host can line its cards up with them again.
+   * Never called when absent.
+   */
+  onPinsMove?: () => void;
   className?: string;
 }
 
@@ -221,8 +236,29 @@ function Loader(props: NativeDiagramReviewProps) {
   </section>;
 }
 
+/** Tells the host, once an animation frame at most, that the pins stand somewhere new (`where` changed). Draws nothing. */
+function PinsMoved({ where, onMove }: { where: string; onMove: () => void }) {
+  const latest = useRef(onMove);
+  const last = useRef<string | null>(null);
+  const frame = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    latest.current = onMove;
+    if (where === last.current) return;
+    last.current = where;
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => { frame.current = null; latest.current(); });
+  });
+  useLayoutEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    // Mounted again (StrictMode): the cancelled call is still owed.
+    frame.current = null;
+    last.current = null;
+  }, []);
+  return null;
+}
+
 function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
-  selectedPart, onSelectPart, onAskAI, askDestination = 'side', onOpenFile, onOpenLatest, inline, frame }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
+  selectedPart, onSelectPart, onAskAI, askDestination = 'side', onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<DiagramCanvasHandle | null>(null);
@@ -230,6 +266,12 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   const [asking, setAsking] = useState(false);
   const [notice, setNotice] = useState('');
   const drafts = useRef(new Map<string, string>());
+  // `resetCommentDrafts()` (a host's change of person): the editors' unsent words go, and an open editor starts over.
+  const [draftEra, setDraftEra] = useState(0);
+  useEffect(() => onCommentDraftsReset(() => {
+    drafts.current.clear();
+    setDraftEra((n) => n + 1);
+  }), []);
   const focusSaved = useRef<{ id?: string; previous: Set<string>; anchor: NativeDiagramAnchor; text: string } | null>(null);
   useLayoutEffect(() => {
     const saved = focusSaved.current;
@@ -260,6 +302,10 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
 
   const activePart = card ? parts.get(partKey(card.anchor)) : null;
   const selectedComment = card?.commentId ? comments.find(c => c.id === card.commentId) : undefined;
+  // Host-owned notes: the part a new comment is being written on in the host's box, lit until the host drops the
+  // draft (`selectedPart` goes null: the block's `HostDraft.cancel`, or its add landing).
+  const [drafting, setDrafting] = useState<NativeDiagramAnchor | null>(null);
+  const litPart = activePart ?? (drafting ? parts.get(partKey(drafting)) : undefined);
   function reveal(anchor: NativeDiagramAnchor) {
     const current = canvas.current;
     const part = parts.get(partKey(anchor));
@@ -269,6 +315,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   const externalPartKey = selectedPart && JSON.stringify(selectedPart);
   useEffect(() => {
     if (selectedPart === undefined) return;
+    if (!selectedPart) setDrafting(null);
     if (!selectedPart || !parts.has(partKey(selectedPart))) { setCard(null); return; }
     reveal(selectedPart);
     setCard(prev => prev && partKey(prev.anchor) === partKey(selectedPart) ? prev :
@@ -280,17 +327,22 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     reveal(fromRail.anchor);
     setCard(prev => prev?.commentId === fromRail.id ? prev : { anchor: fromRail.anchor, mode: 'note', pinned: true, commentId: fromRail.id });
   }, [selectedCommentId, fromRail?.id, parts]);
+  // With host-owned notes the host's selection is the only one: when it moves off this drawing's comments, the pin lets go.
+  useEffect(() => {
+    if (notes !== 'host' || selectedCommentId === undefined || fromRail) return;
+    setCard(prev => prev?.mode === 'note' ? null : prev);
+  }, [notes, selectedCommentId, fromRail?.id]);
   useEffect(() => {
     if (card?.commentId && !selectedComment) setCard(null);
   }, [card?.commentId, selectedComment]);
 
   useEffect(() => {
-    const index = activePart ? diagram.parts.indexOf(activePart) : -1;
+    const index = litPart ? diagram.parts.indexOf(litPart) : -1;
     if (index < 0) return;
     const el = svg.querySelector(`[data-native-hit="${index}"]`);
-    el?.setAttribute('data-selected', card?.pinned ? 'pinned' : 'preview');
+    el?.setAttribute('data-selected', card?.pinned || !card ? 'pinned' : 'preview');
     return () => el?.removeAttribute('data-selected');
-  }, [activePart, card?.pinned, diagram, svg]);
+  }, [litPart, card?.pinned, diagram, svg]);
 
   function close(restoreFocus = true) {
     stopTimers();
@@ -321,8 +373,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     if (!card) return;
     if (onRequestComment) {
       onRequestComment(card.anchor);
+      if (notes === 'host') setDrafting(card.anchor);
       setCard(null);
-    } else {
+    } else if (notes !== 'host') {
       setCard({ ...card, mode: 'write' });
     }
   }
@@ -409,16 +462,18 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           </div>;
         })}
       </div>
-      {pins.map(({ comment, part, x, y, index }) => <button type="button" key={comment.id} data-native-pin={index}
+      {pins.map(({ comment, part, x, y, index }) => <button type="button" key={comment.id} data-native-pin={index} data-native-comment={comment.id}
         className="ndr-bubble" style={{ left: x, top: y }} aria-label={`Comment ${comment.number ?? index + 1} on ${part.title}`}
-        aria-expanded={card?.commentId === comment.id} onClick={() => showComment(comment)}>
+        // A host-owned note opens nothing here: the pin says it is the selected comment instead.
+        aria-expanded={notes === 'host' ? undefined : card?.commentId === comment.id}
+        aria-pressed={notes === 'host' ? card?.commentId === comment.id : undefined} onClick={() => showComment(comment)}>
         <svg viewBox="0 0 26 25" aria-hidden="true"><path d={BUBBLE} /></svg><span>{comment.number ?? index + 1}</span>
       </button>)}
       {moreAbove && <div className="ndr-more" data-native-more="above" aria-hidden="true" />}
       {moreBelow && <div className="ndr-more" data-native-more="below" aria-hidden="true" />}
       {onOpenLatest && <Button type="button" data-native-latest="" data-diagram-control="" className="absolute z-10 top-3 left-3 rounded-full" size="xs" variant="secondary" onClick={onOpenLatest}>Open latest</Button>}
       {onAskAI && !asking && <Button data-native-ask="" className="ndr-ask-button" variant="outline" onClick={ask}><MessageCircleQuestion />Ask AI</Button>}
-      {card && activePart && anchorRect && !asking && <FloatingCard key={partKey(activePart) + (card.commentId ?? '')}
+      {card && activePart && anchorRect && !asking && !(notes === 'host' && (card.commentId || card.mode === 'write')) && <FloatingCard key={partKey(activePart) + (card.commentId ?? '')}
         pinBounds={selectedPin ? pins.map(p => ({ left: p.x - 16, top: p.y - 16, width: 32, height: 32 })) : undefined}
         part={selectedPin ? partFace(activePart, viewport) : undefined} others={selectedPin ? othersWords(activePart, parts, viewport) : undefined}
         onPan={handle.nudgeBy && (dy => {
@@ -428,7 +483,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         })}
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
-        {card.mode === 'write' ? <TextEditor key={card.commentId ?? 'new'} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
+        {card.mode === 'write' ? <TextEditor key={`${card.commentId ?? 'new'}:${draftEra}`} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
           onChange={value => drafts.current.set(commentKey, value)}
           label={`Comment on ${activePart.title}`} original={selectedComment?.text}
           onSubmit={text => selectedComment ? onEditComment!(selectedComment.id, text) : onCreateComment!(card.anchor, text)}
@@ -456,16 +511,19 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
             setIndex={index => setCard(prev => prev && { ...prev, referenceIndex: index })} />
           {card.pinned && <>
             <CloseButton label="Close references" onClick={() => close()} />
-            <RefActions onComment={onCreateComment || onRequestComment ? startComment : undefined} onAsk={onAskAI ? ask : undefined} />
+            {/* Host-owned notes: Comment only hands the part to the host's box, never opens one here. */}
+            <RefActions onComment={(notes === 'host' ? onRequestComment : onCreateComment || onRequestComment) ? startComment : undefined} onAsk={onAskAI ? ask : undefined} />
           </>}
         </>}
       </FloatingCard>}
       {asking && onAskAI && <AskDrawer title={title} part={activePart ?? undefined} onClose={endAsk}>
-        <TextEditor ask={askDestination} initial={drafts.current.get(askKey) ?? ''} label="Question about the diagram" onCancel={endAsk}
+        <TextEditor key={draftEra} ask={askDestination} initial={drafts.current.get(askKey) ?? ''} label="Question about the diagram" onCancel={endAsk}
           onChange={value => drafts.current.set(askKey, value)} onDone={() => { drafts.current.delete(askKey); endAsk(); }}
           onSubmit={question => onAskAI({ question, title, assetId, description: diagram.description, part: activePart ?? undefined })} />
       </AskDrawer>}
       <span className="sr-only" role="status">{notice}</span>
+      {onPinsMove && <PinsMoved onMove={onPinsMove}
+        where={JSON.stringify([frameSize?.width, frameSize?.height, pins.map(p => [p.comment.id, p.x.toFixed(1), p.y.toFixed(1)])])} />}
     </>;
   }
 
