@@ -177,9 +177,15 @@ export function moveInboxThreads(stores: InboxMoveRouter, threadIds: readonly st
     journal("done");
     for (const { id } of items) stores.pinThread(id, null);
   });
-  // Files an earlier move left whose day is up go now (each store's own sweep).
-  for (const source of sources) source.sweepMovedFiles();
-  target.sweepMovedFiles();
+  // Files an earlier move left whose day is up go now (each store's own sweep). Best effort: the move is done, and the
+  // hourly sweep tries again; a sweep that fails never makes a finished move answer as failed.
+  for (const store of new Set([...sources, target])) {
+    try {
+      store.sweepMovedFiles();
+    } catch {
+      // See above.
+    }
+  }
   for (const { entry } of items) out.moved.push({ thread_id: entry.thread, from: entry.from, to });
   return out;
 }

@@ -182,6 +182,17 @@ describe("moving a thread to another Inbox", () => {
     expect(readMoveLines(stores.first.dir).at(-1)?.phase).toBe("aborted");
   });
 
+  test("a sweep that fails after the move is done does not make the finished move answer as failed", () => {
+    const { stores, thread } = world();
+    const work = stores.opened(WORK)!;
+    work.sweepMovedFiles = () => {
+      throw new Error("EACCES");
+    };
+    expect(stores.moveThread(thread, WORK)).toEqual({ thread_id: thread, from: INBOX_FIRST_ID, to: WORK });
+    expect(holders(stores, thread)).toEqual([WORK]);
+    expect(readMoveLines(stores.first.dir).at(-1)?.phase).toBe("done");
+  });
+
   test("mid-move (copied, not yet evicted) the router names the new Inbox as the holder, and counts the thread there only", () => {
     const { stores, thread } = world();
     const reply = stores.first.threadMessageIds(thread)[1]!;
