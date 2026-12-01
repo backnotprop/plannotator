@@ -43,6 +43,13 @@ dialog.ib-cp[data-panel] > :not(h2, .ib-cp-to, .ib-pnl) { display: none !importa
 .ib-pnl-act.ib-hl .ib-pnl-act-hint { color: var(--muted-foreground); }
 .ib-pnl-act .ib-pnl-dim { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); margin-left: 4px; direction: ltr; unicode-bidi: isolate; }
 
+/* The who panel (WhoPanel.tsx): the dot between an agent and its session's name is muted; an agent that can't start
+   there wraps core's words in the narrow column. */
+.ib-pnl-dot { color: var(--muted-foreground); }
+.ib-pnl-row.ib-pnl-wrap .ib-pnl-title, .ib-pnl-row.ib-pnl-wrap .ib-pnl-sub { white-space: normal; overflow: visible; }
+.ib-pnl-row.ib-pnl-wrap { align-items: flex-start; padding-block: 8px; }
+[data-compose-panel="who"] .ib-pnl-rail + .ib-pnl-main + .ib-pnl-side { width: 196px; }
+
 /* Send shows its key (⌘↵), a keycap quiet on the primary fill. */
 .pn-inbox .ib-btn.ib-pri .ib-kbd.ib-cp-sendk { margin-left: 2px; border-color: color-mix(in oklch, var(--primary-foreground) 35%, transparent); background: color-mix(in oklch, var(--primary-foreground) 14%, transparent); color: var(--primary-foreground); }
 
