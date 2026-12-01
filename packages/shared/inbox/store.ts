@@ -307,6 +307,12 @@ export interface InboxStoreOpenOptions {
    * Default: this store's own folder.
    */
   claimsDir?: string;
+  /**
+   * Multiple Inboxes: this store may hold files a moved thread left here for a day (`moved-files.jsonl`, move-keep.ts):
+   * set by the router when another Inbox exists on disk, so its first read already keeps them. Off (one Inbox, a bare
+   * store): that file is never read.
+   */
+  movedFiles?: boolean;
 }
 
 /** The local person, the only picker on a local Inbox. */
@@ -1199,6 +1205,7 @@ export class InboxStore {
     const store = new InboxStore(dir, options.now ?? (() => new Date()), options.log ?? jsonlInboxLog, options.clock ?? ownSeqClock());
     if (options.uploadsDir) store.uploadsDir = options.uploadsDir;
     if (options.claimsDir) store.claimsDir = options.claimsDir;
+    if (options.movedFiles) store.movedFiles = true;
     store.load();
     return store;
   }
@@ -7658,6 +7665,9 @@ export class InboxStore {
    */
   heldElsewhere: ((threadId: string) => boolean) | null = null;
 
+  /** Multiple Inboxes: whether a moved thread's kept files are read here (`InboxStoreOpenOptions.movedFiles`). */
+  movedFiles = false;
+
   /**
    * Multiple Inboxes: another Inbox's project for folder `root`, if one keeps it (set by the router on every store when
    * there is more than one), so a folder new here gets that project's id. None: one Inbox, a new id as always.
@@ -7786,6 +7796,7 @@ export class InboxStore {
       for (const image of message.inline_images ?? []) used.add(image.sent_sha256);
       if (message.guide) used.add(message.guide.sha256);
     }
+    if (!this.movedFiles) return { used, attachmentIds };
     const kept = movedFilesKept(this.dir, this.now());
     for (const sha of kept.blobs) used.add(sha);
     for (const id of kept.uploads) attachmentIds.add(id);

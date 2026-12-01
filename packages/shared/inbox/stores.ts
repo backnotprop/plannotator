@@ -137,13 +137,15 @@ export class InboxStores implements InboxRouter {
     private readonly options: InboxStoresOptions,
   ) {
     this.clock = ownSeqClock();
-    this.first = InboxStore.open(dataDir, { ...this.storeOptions(), clock: this.clock });
+    const others = join(dataDir, INBOXES_DIR);
+    // A moved thread's files kept for a day are read only once another Inbox exists on disk (one Inbox: never).
+    const boxesOnDisk = existsSync(others);
+    this.first = InboxStore.open(dataDir, { ...this.storeOptions(), clock: this.clock, ...(boxesOnDisk ? { movedFiles: true } : {}) });
     this.byBox.set(INBOX_FIRST_ID, this.first);
     // Every other Inbox on disk, before anything is written, so the clock starts above every seq anywhere.
     // A box that cannot be read (a file where its folder should be, an unreadable folder) is skipped with one line,
     // never a failed start: its lines already raised the first Inbox's floor, so the clock still starts above them.
-    const others = join(dataDir, INBOXES_DIR);
-    if (!existsSync(others)) return;
+    if (!boxesOnDisk) return;
     let found: string[];
     try {
       found = readdirSync(others).sort();
@@ -318,8 +320,11 @@ export class InboxStores implements InboxRouter {
       // The agent connections write their claims under the first Inbox's folder (they know no other): a hand here,
       // a move or a send-again reads and clears them there.
       claimsDir: this.first.dir,
+      movedFiles: true,
     });
     this.byBox.set(box, store);
+    // From the first other Inbox on, a move can leave files in the first Inbox's folder too.
+    this.first.movedFiles = true;
     // The first Inbox's folder keeps every thread's Ask AI conversation: its re-read keeps one another Inbox holds.
     this.first.heldElsewhere = (threadId) => [...this.byBox.values()].some((open) => open !== this.first && open.isThreadRoot(threadId));
     // Markups are in the first Inbox's folder for every Inbox: a re-read anywhere keeps one any other Inbox names.

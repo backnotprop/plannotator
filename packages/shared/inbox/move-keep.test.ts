@@ -8,13 +8,14 @@
  * removed by a delete, and a markup kept forever because the comment naming it was in another Inbox.
  */
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import { inboxId, type InboxAuthor } from "@plannotator/core/inbox-types";
 import { inboxBlobPath, recordInboxAttachments } from "./attachments";
 import { inboxMarkupsDir, writeInboxMarkup } from "./markups";
+import { INBOX_MOVED_FILES_FILE } from "./move-keep";
 import { inboxUploadAttachments, receiveInboxUpload } from "./uploads";
 import { openInboxStores } from "./stores";
 
@@ -71,6 +72,25 @@ test("the source keeps a moved thread's sent files for a day; its sweep at the n
   expect(existsSync(sent.path)).toBe(false);
   const work = later.opened(WORK)!;
   expect(existsSync(work.messageWire(sent.message.id)!.attachments![0]!.path)).toBe(true);
+});
+
+test("with one Inbox the kept-files list is never read: a delete's sweep takes what only that list would keep", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-move-keep-one-"));
+  roots.push(dataDir);
+  const stores = openInboxStores(dataDir);
+  const project = stores.first.ensureProject({ name: "repo", root: "/work/repo" });
+  stores.first.sendMessage({ project_id: project.id, author: agent, body: "stays" });
+  const gone = stores.first.sendMessage({ project_id: project.id, author: agent, body: "goes" }).message;
+  // A file no message names, and a list no move of this Inbox wrote (there is no other Inbox) keeping it.
+  const sha = "d".repeat(64);
+  const blob = inboxBlobPath(stores.first.dir, sha);
+  mkdirSync(dirname(blob), { recursive: true });
+  writeFileSync(blob, "orphan");
+  writeFileSync(join(stores.first.dir, INBOX_MOVED_FILES_FILE), `${JSON.stringify({ v: 1, thread: gone.thread_id, until: new Date(Date.now() + DAY).toISOString(), blobs: [sha], uploads: [] })}\n`);
+  // A delete's re-read sweeps unnamed files: the list is not read, so it keeps nothing.
+  stores.first.deleteThread(gone.thread_id);
+  expect(existsSync(blob)).toBe(false);
+  expect(existsSync(join(dataDir, "inboxes"))).toBe(false);
 });
 
 test("a later move sweeps what an earlier move left a day ago, and a file a message still names stays", async () => {
