@@ -7,10 +7,13 @@ import { InboxApiError } from '../apiError';
  * may have made the card, so that try is kept and replayed as it was.
  */
 export async function runCardTry<T>(held: { current: unknown }, run: () => Promise<T>): Promise<T> {
+  // The try this run belongs to: a dialog closed and opened again meanwhile holds another one, which stays.
+  const mine = held.current;
   try {
     return await run();
   } catch (cause) {
-    if (cause instanceof InboxApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429) held.current = null;
+    const refused = cause instanceof InboxApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408 && cause.status !== 429;
+    if (refused && held.current === mine) held.current = null;
     throw cause;
   }
 }
