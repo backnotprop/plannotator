@@ -806,6 +806,7 @@ packages/inbox/prs/checksTurn.test.tsx
 packages/inbox/guideGlobalComment.test.tsx
 packages/inbox/guideRefCards.test.tsx
 packages/inbox/profileCards.test.tsx
+packages/inbox/mentionLinks.test.tsx
 packages/inbox/guideChapterDiagram.test.tsx
 packages/inbox/guideOverviewMermaid.test.tsx
 packages/inbox/guideExpandContext.test.tsx

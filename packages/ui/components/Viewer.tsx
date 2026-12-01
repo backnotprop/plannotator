@@ -200,6 +200,11 @@ export interface ViewerProps {
    * true, `@name` links to the host's user page as before.
    */
   refRepo?: { display: string; host?: string; users?: boolean } | null;
+  /**
+   * How each bare `@name` links, decided by the host, repo or not: the link, or null for none (drawn as with no repo
+   * known). Wins over `refRepo.users`. Absent: as `refRepo.users` says. The Inbox's messages pass one per author.
+   */
+  refUserLink?: ((handle: string) => string | null) | null;
   stickyActions?: boolean;
   /**
    * Render compact annotation controls and the existing document actions in
@@ -1005,6 +1010,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onRemoveGlobalAttachment,
   repoInfo,
   refRepo,
+  refUserLink,
   stickyActions = true,
   annotationHeader,
   gridEnabled = false,
@@ -2145,7 +2151,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     <LocalLinkContext.Provider value={resolveLocalLink ?? null}>
     <DiagramAnchorClaimsContext.Provider value={diagramClaims}>
     <CommentDraftScopeContext.Provider value={commentDraftScope}>
-    <RefUserLinksContext.Provider value={refRepo?.users !== false}>
+    <RefUserLinksContext.Provider value={refUserLink ?? refRepo?.users !== false}>
     <FootnoteProvider index={footnotes}>
     <div
       className={`relative z-50 w-full${fillHeight ? ' flex flex-col print:block' : ''}`}

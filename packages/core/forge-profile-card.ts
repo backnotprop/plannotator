@@ -99,13 +99,18 @@ export function parseForgeProfileUrl(href: string): ForgeProfileRef | null {
   const parts = url.pathname.split("/").filter(Boolean);
   if (parts.length !== 1) return null;
   const login = parts[0]!;
-  if (platform === "github") {
-    if (!GITHUB_LOGIN.test(login) || GITHUB_SITE_PAGES.has(login.toLowerCase())) return null;
-  } else {
-    if (!GITLAB_NAME.test(login) || /\.$|\.(git|atom)$/i.test(login) || GITLAB_SITE_PAGES.has(login.toLowerCase())) return null;
-  }
+  if (!forgeLoginOk(platform, login)) return null;
   return { platform, host, owner: login, repo: "", number: 0, kind: "profile" };
 }
+
+/** A name the forge allows for an account (a user, an organisation, a group) and not one of its own pages. */
+export function forgeLoginOk(platform: "github" | "gitlab", name: string): boolean {
+  if (platform === "github") return GITHUB_LOGIN.test(name) && !GITHUB_SITE_PAGES.has(name.toLowerCase());
+  return GITLAB_NAME.test(name) && !/\.$|\.(git|atom)$/i.test(name) && !GITLAB_SITE_PAGES.has(name.toLowerCase());
+}
+
+/** An X handle: 1–15 letters, digits or underscores. */
+export const X_HANDLE = /^[A-Za-z0-9_]{1,15}$/;
 
 /** The ref as the hover card's seam carries it (a `ForgeRef` whose `kind` is "profile" at runtime). */
 export function profileAsForgeRef(ref: ForgeProfileRef): ForgeRef {
