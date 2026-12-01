@@ -265,7 +265,8 @@ import { createInboxAccountsFor, switchTarget } from "./inbox-accounts";
 import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
-import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
+import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
+import { sweepStaleSendTempsEverywhere } from "./inbox-send-temps-stores";
 import { assertInboxUploadsPending, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
@@ -1299,8 +1300,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const store = stores.first;
   // Read every project's log and replayed it (store.ts load): the debug log notes how long that took.
   const storeLoadMs = performance.now() - storeLoadStarted;
-  // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale.
-  sweepStaleInboxSendTemps(store.dir);
+  // A send a crash interrupted leaves a temp blob; the next start removes it once it is stale, in every Inbox.
+  sweepStaleSendTempsEverywhere(stores);
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
   const serverSession = createServerSessionNonce();
