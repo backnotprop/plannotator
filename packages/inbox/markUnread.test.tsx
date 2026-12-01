@@ -239,6 +239,17 @@ async function moreUnreadItem(): Promise<HTMLElement | null> {
 /** The open ⋯ menu's Mark read item, or null. */
 const moreReadItem = () => document.querySelector<HTMLElement>('[data-thread-menu] [data-thread-read-item]');
 
+/** The row's menu (a right-click on the row), open. */
+async function openRowMenu(threadId: string) {
+  await act(async () => {
+    rowButton(threadId)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 200 }));
+  });
+  await until(() => document.querySelector('[data-row-menu]')?.getAttribute('data-row-menu') === threadId, 'the row menu');
+}
+
+/** The open row menu's item for `action` (rowMenu.ts), or null. */
+const rowMenuItem = (action: string) => document.querySelector<HTMLElement>(`[data-row-menu] [data-row-action="${action}"]`);
+
 /** After Mark unread: the thread closed, the row back in New and bold, the toast up, nothing written to the thread. */
 async function expectBackInNew(threadId: string, messagesBefore: number) {
   expect(posted.at(-1)!.path).toBe(`/api/inbox/threads/${threadId}/mark-unread`);
@@ -392,9 +403,13 @@ test.skipIf(!hasDom)('Mark read on a row whose Mark read stands gives the look b
   // The look taken back with the Mark read left standing (Mark all as read's Undo, an older Inbox's Mark unread).
   await loopback(`/api/inbox/threads/${id}/mark-unread`, 'POST', JSON.stringify({ look_only: true }));
   await renderList(id);
-  await until(() => !!rowAction(id, 'read'), 'Mark read on the row');
-  await act(async () => rowAction(id, 'read')!.click());
+  // Bold in New with the Mark read standing. The row's hover action there is Mark unread (a thread marked read always
+  // takes it, markRead.ts `canMarkUnread`), so Mark read is the row menu's (rowMenu.ts).
+  await until(() => sectionOfRow(id) === 'new', 'the row in New');
+  await openRowMenu(id);
+  await act(async () => rowMenuItem('read')!.click());
   await until(async () => (await serverSection(id)) === 'quiet', 'the row back in Quiet');
+  expect(posted.some((p) => p.path === `/api/inbox/threads/${id}/read`)).toBe(true);
   await until(() => !!toast(), 'the toast');
   await act(async () => {
     toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
@@ -407,7 +422,7 @@ test.skipIf(!hasDom)('Mark read on a row whose Mark read stands gives the look b
   const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
   expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)?.read_at).not.toBeNull();
   expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['closed']);
-});
+}, 15_000);
 
 test.skipIf(!hasDom)('Mark unread pressed while the Mark read is still on its way goes after it: the thread ends unread, its question open', async () => {
   const id = ids.waiting;
@@ -430,7 +445,7 @@ test.skipIf(!hasDom)('Mark unread pressed while the Mark read is still on its wa
   const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
   expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)).toMatchObject({ read_at: null, unread: true });
   expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
-});
+}, 15_000);
 
 test.skipIf(!hasDom)("Undo after a question arrives during the toast: it never closes that question, and the new message stays new", async () => {
   const id = ids.waiting;

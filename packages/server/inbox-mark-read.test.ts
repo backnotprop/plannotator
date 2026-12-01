@@ -269,7 +269,8 @@ describe("POST /api/inbox/threads/:id/mark-unread", () => {
     const res = await post(server, `/api/inbox/threads/${threadId}/mark-unread`, { serverSession: server.serverSession });
     expect(res.status).toBe(200);
     const answer = (await res.json()) as { thread: InboxListRow; wrote: boolean; through_seq: number };
-    expect(answer.thread).toMatchObject({ read_at: null, section: "waiting", unread: true });
+    // Back where its question puts it: the agent said it is stopped on it (as after `/unread`, above).
+    expect(answer.thread).toMatchObject({ read_at: null, section: "stopped", unread: true });
     expect(answer.wrote).toBe(true);
     expect(answer.through_seq).toBe(server.store.messageCursor(messageId));
     expect((await rowOf(server, threadId)).read_at).toBeNull();

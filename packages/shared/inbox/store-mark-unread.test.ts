@@ -357,6 +357,28 @@ describe("Mark unread", () => {
     expect(questionStates(store, asked.id)).toEqual(["closed"]);
   });
 
+  test("Mark unread on a thread marked read reopens its question, so a 👍 waits on it: refused until a Mark read sets it aside again", () => {
+    const { store, project, asked } = markedRead();
+    store.markUnread(asked.id);
+    const done = store.sendMessage({ project_id: project.id, author: { ...AGENT, session: "ses_b" }, body: "Done.", reply_to: asked.id }).message;
+    expect(() => store.ackMessage(done.id, true)).toThrow(expect.objectContaining({ code: "question_open" }));
+    store.markRead(asked.id, true);
+    store.ackMessage(done.id, true);
+    expect(store.message(done.id)!.ack).not.toBeNull();
+  });
+
+  test("Mark read on a row whose Mark read stands gives the look back alone; taking the look back again leaves that Mark read and its question closed", () => {
+    const { store, asked } = markedRead();
+    const { person_read_seq, person_read_at } = store.message(asked.id)!;
+    // An older Inbox's Mark unread (or Mark all as read's Undo) left the Mark read standing with its look taken back.
+    store.takeLookBack(asked.id);
+    expect(rowOf(store, asked.id)).toMatchObject({ section: "new", unread: true, read_at: person_read_at });
+    expect(store.markRead(asked.id, true)).toMatchObject({ section: "quiet", unread: false, read_at: person_read_at });
+    expect(store.message(asked.id)!.person_read_seq).toBe(person_read_seq);
+    expect(store.takeLookBack(asked.id)).toMatchObject({ wrote: true, thread: { section: "new", unread: true, read_at: person_read_at } });
+    expect(questionStates(store, asked.id)).toEqual(["closed"]);
+  });
+
   test("Mark all as read takes a row whose look was taken back as a look; its Undo takes the look back again, never a Move back", () => {
     const { store, project, first, asked } = markedRead();
     store.markSeen(first.id);
