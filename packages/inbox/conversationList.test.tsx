@@ -38,7 +38,7 @@ if (hasDom) {
 }
 const { ConversationBar } = (hasDom ? await import('./parts/ConversationBar') : {}) as typeof import('./parts/ConversationBar');
 const { ConversationMore } = (hasDom ? await import('./parts/ConversationMore') : {}) as typeof import('./parts/ConversationMore');
-const { ConversationMeta, ConversationRowsContext } = (hasDom ? await import('./parts/ConversationMeta') : {}) as typeof import('./parts/ConversationMeta');
+const { MailRow, mailNames } = (hasDom ? await import('./components/MailRow') : {}) as typeof import('./components/MailRow');
 const { useConversations } = (hasDom ? await import('./app/useConversations') : {}) as typeof import('./app/useConversations');
 
 let container: HTMLDivElement | null = null;
@@ -63,32 +63,40 @@ const row = (id: string, over: Record<string, unknown> = {}) =>
   ({ thread_id: id, subject: id, last_at: '2026-12-01T10:00:00Z', unread: false, message_count: 1, answered_not_sent: false, section: 'quiet', questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null }, ...over }) as unknown as InboxListRow;
 const page = (rows: InboxListRow[], next: string | null = null, total = rows.length): PageShape => ({ conversations: rows, next_cursor: next, total, counts: COUNTS });
 
-test.if(hasDom)('a row: the count shows from two messages, a read row with an open question keeps its chip, an unread row with none has no chip', () => {
-  const open = (n: number) => ({ questions: { open: n, picked: 0, stopped: false, holds_up: [], prompt: null } });
-  draw(
-    createElement(ConversationRowsContext.Provider, { value: true }, [
-      createElement('div', { key: 'a', 'data-row': 'a' }, createElement(ConversationMeta, { row: row('a', { message_count: 8, unread: false, ...open(1) }) })),
-      createElement('div', { key: 'b', 'data-row': 'b' }, createElement(ConversationMeta, { row: row('b', { message_count: 3, unread: true }) })),
-      createElement('div', { key: 'c', 'data-row': 'c' }, createElement(ConversationMeta, { row: row('c', { message_count: 1, ...open(3) }) })),
-      createElement('div', { key: 'd', 'data-row': 'd' }, createElement(ConversationMeta, { row: row('d') })),
-    ]),
-  );
-  const of = (id: string) => $(`[data-row="${id}"]`)!;
-  expect(of('a').querySelector('[data-conv-count] [aria-hidden]')?.textContent).toBe('8');
-  expect(of('a').querySelector('[data-conv-count]')?.textContent).toContain('8 messages');
-  expect(of('a').querySelector('[data-conv-attention]')?.textContent).toBe('Needs attention');
-  expect(of('a').textContent).not.toContain('Unread');
-  expect(of('b').querySelector('[data-conv-attention]')).toBeNull();
-  expect(of('b').textContent).toContain('Unread');
-  expect(of('b').querySelector('[data-conv-count]')?.textContent).toContain('3 messages');
-  expect(of('c').querySelector('[data-conv-count]')).toBeNull();
-  expect(of('c').querySelector('[data-conv-attention]')?.textContent).toBe('3 decisions pending');
-  expect(of('d').innerHTML).toBe('');
+const mail = (over: Record<string, unknown> = {}, props: Record<string, unknown> = {}) =>
+  createElement(MailRow, { row: row('a', { subject: 'Release plan', author: { kind: 'agent', host: 'claude-code' }, project: { id: 'prj_a', name: 'alpha' }, latest_preview: 'Which layout should we ship?', ...over }), project: 'alpha', away: false, selected: false, lit: false, menu: false, pinned: false, relative: false, picking: false, picked: false, phone: false, onOpen: () => {}, ...props });
+
+test.if(hasDom)('a mail card: who is on the thread with the count, the subject, the latest message; unread is the strong card with a dot', () => {
+  draw(mail({ message_count: 8, unread: true, last_at: '2026-12-01T10:00:00Z' }));
+  const card = $('[data-mail]')!;
+  expect(card.classList.contains('ib-u')).toBe(true);
+  expect(card.querySelector('.ib-mail-who')!.textContent).toContain('Claude Code');
+  expect(card.querySelector('[data-conv-count] [aria-hidden]')!.textContent).toBe('8');
+  expect(card.querySelector('[data-conv-count]')!.textContent).toContain('8 messages');
+  expect(card.querySelector('.ib-mail-st')!.textContent).toBe('Release plan');
+  expect(card.querySelector('.ib-mail-pv')!.textContent).toBe('Which layout should we ship?');
+  expect(card.querySelector('.ib-mail-dot')).not.toBeNull();
+  expect(card.textContent).toContain('Unread.');
 });
 
-test.if(hasDom)('outside the unified list a row draws nothing extra', () => {
-  draw(createElement(ConversationMeta, { row: row('a', { message_count: 8, unread: true }) }));
-  expect(container!.innerHTML).toBe('');
+test.if(hasDom)('a mail card: a read thread with an open question keeps its chip and has no dot; one with none has no chip; the count shows from two messages', () => {
+  const open = (n: number) => ({ questions: { open: n, picked: 0, stopped: false, holds_up: [], prompt: null } });
+  draw(mail({ message_count: 3, unread: false, ...open(1) }));
+  expect($('[data-mail]')!.classList.contains('ib-u')).toBe(false);
+  expect($('.ib-mail-dot')).toBeNull();
+  expect($('[data-conv-attention]')!.textContent).toBe('Needs attention');
+  act(() => root!.render(mail({ message_count: 1, unread: true, ...open(3) })));
+  expect($('[data-conv-attention]')!.textContent).toBe('3 decisions pending');
+  expect($('[data-conv-count]')).toBeNull();
+  act(() => root!.render(mail({ message_count: 5, unread: true })));
+  expect($('[data-conv-attention]')).toBeNull();
+});
+
+test.if(hasDom)('a mail card names the agents on the thread, "You" once you replied, and two names then +N', () => {
+  expect(mailNames(row('a', { participants: [{ host: 'claude-code' }, { host: 'codex' }], last_author: 'agent', author: { kind: 'agent', host: 'claude-code' } }) as never)).toEqual(['Claude Code', 'Codex']);
+  expect(mailNames(row('a', { author: { kind: 'agent', host: 'codex' }, last_author: 'person' }) as never)).toEqual(['Codex', 'You']);
+  draw(mail({ participants: [{ host: 'claude-code' }, { host: 'codex' }, { host: 'pi' }], last_author: 'agent' }));
+  expect($('.ib-mail-who')!.textContent).toContain('+1');
 });
 
 test.if(hasDom)('the filter bar: each filter shows its own count, the active one is pressed, a pick filters and Clear appears only with a filter on', () => {
