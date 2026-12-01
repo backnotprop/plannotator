@@ -1316,6 +1316,7 @@
       "InboxListRow.grid_hidden",
       "InboxListRow.grid_seen",
       "InboxListRow.guide",
+      "InboxListRow.guide_unanswered",
       "InboxListRow.guide_walkthrough",
       "InboxListRow.hide_pulls",
       "InboxListRow.last_agent",

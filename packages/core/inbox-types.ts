@@ -2380,6 +2380,14 @@ export interface InboxListRow extends InboxThreadSummary {
   /** The thread's latest guide is a walkthrough: the same mark says Walkthrough. */
   guide_walkthrough?: boolean;
   /**
+   * The thread's latest guided review (an agent's message with `guide`: plain, review or walkthrough) has no answer
+   * from the person: no reply or verdict after it, no Mark read after it, and the archive did not close it. It keeps
+   * the row in New, not bold and counted nowhere, where it would otherwise be Quiet (shared/inbox/list.ts
+   * `inboxSectionOf`), and Mark read is offered on it there (packages/inbox/markRead.ts `guideHeldInNew`). Absent
+   * otherwise, and from an older Inbox.
+   */
+  guide_unanswered?: true;
+  /**
    * On a thread the person started (`started_by_person`): the agent session
    * it is addressed to now (the root's `to`, which "Send to another session"
    * may change), so the row draws that agent's mark and "To <agent>". Absent

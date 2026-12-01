@@ -39,11 +39,11 @@ export const waitsOnPerson = inboxRowWaitsOnPerson;
  * thread goes back to the archive.
  */
 export function canToggleRead(
-  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive'>,
+  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive' | 'guide_unanswered'>,
   drawn?: InboxListGroupId | null,
 ): boolean {
   if (row.resolved_at !== null && row.agent_after_archive !== true) return false;
-  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn);
+  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
 
 /**
@@ -51,8 +51,18 @@ export function canToggleRead(
  * hover action): on rows that wait on the person, never on Sent or Quiet,
  * except a row the list still draws in New (`seenHeldInNew`).
  */
-export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0], drawn?: InboxListGroupId | null): boolean {
-  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn);
+export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0] & Pick<InboxListRow, 'guide_unanswered'>, drawn?: InboxListGroupId | null): boolean {
+  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
+}
+
+/**
+ * A thread the server keeps in New for a guided review the person has not answered (`guide_unanswered`, shared/inbox/
+ * list.ts `inboxSectionOf`): not bold and counted nowhere, so `waitsOnPerson` leaves it out, but Mark read is offered
+ * on it (the row menu, `E`, a phone's ⋯ sheet), as on a seen update held in New, and writes: it sends the thread to
+ * Quiet. Not an archived one, nor one whose Mark read stands.
+ */
+export function guideHeldInNew(row: Pick<InboxListRow, 'section' | 'unseen' | 'resolved_at' | 'guide_unanswered'> & { read_at?: string | null }): boolean {
+  return row.guide_unanswered === true && row.section === 'new' && row.unseen === 0 && row.resolved_at === null && (row.read_at ?? null) === null;
 }
 
 /**

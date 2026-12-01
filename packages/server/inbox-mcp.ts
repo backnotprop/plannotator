@@ -1315,7 +1315,8 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     subject: row.subject,
     thread_name: row.thread_name,
     // The section without the person's unsent work: a reply draft (and comments not sent) never reach an agent.
-    section: inboxSectionOf({ ...row, unsent: null }),
+    // Nor a guided review not answered: that floor is the person's list only, so an agent reads what it read before.
+    section: inboxSectionOf({ ...row, unsent: null, guide_unanswered: false }),
     message_count: row.message_count,
     questions: { open: row.questions.open, actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
     last_author: row.last_author,

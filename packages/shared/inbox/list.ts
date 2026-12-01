@@ -38,6 +38,11 @@
  *             holds "Answered, not sent" (work that waits only for the
  *             person's Send) and sits above Quiet without claiming a
  *             question waits; the row is not bold for a draft alone
+ *   new       a guided review the person has not answered
+ *             (`guide_unanswered`: no reply or verdict after the thread's
+ *             latest guide, no Mark read after it; the owner's pick: the
+ *             thread "stays in 'New since you looked', not bold, and doesn't
+ *             add to any count"). Mark read and the archive end it (above)
  *   quiet     the remainder
  *
  * An archived thread is the exception: archiving is the person's explicit
@@ -79,7 +84,7 @@ import { inboxUrgencyOf } from "@plannotator/core/inbox-questions";
 export type InboxSectionFacts = Pick<
   InboxListRow,
   "resolved_at" | "questions" | "answered_not_sent" | "sent" | "unseen"
-> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null };
+> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null; guide_unanswered?: boolean };
 
 export { inboxHasUnsent };
 
@@ -107,7 +112,8 @@ export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECT
   if (row.answered_not_sent) return "new";
   if (row.sent !== null && row.sent.checked_at === null) return "sent";
   if (row.unseen > 0) return "new";
-  return unsent ? "new" : "quiet";
+  // A guided review not answered is a floor like unsent work: only where the row would be Quiet.
+  return unsent || row.guide_unanswered === true ? "new" : "quiet";
 }
 
 /**
@@ -166,6 +172,21 @@ export function inboxRowUnread(section: InboxSectionId, unseen: number, draftOnl
  */
 export function inboxRowDraftOnly(section: InboxSectionId, unseen: number, answeredNotSent: boolean, unsent: InboxRowUnsent | null | undefined): boolean {
   return section === "new" && unseen === 0 && !answeredNotSent && inboxHasUnsent(unsent);
+}
+
+/**
+ * A row in New that announces nothing: nothing new arrived and no picks wait for Send; it is there for the person's
+ * own unsent work (`inboxRowDraftOnly`) or for a guided review they have not answered (`guide_unanswered`). Not bold
+ * (what `inboxRowUnread` takes as `draftOnly`).
+ */
+export function inboxRowShownOnly(
+  section: InboxSectionId,
+  unseen: number,
+  answeredNotSent: boolean,
+  unsent: InboxRowUnsent | null | undefined,
+  guideUnanswered: boolean | undefined,
+): boolean {
+  return inboxRowDraftOnly(section, unseen, answeredNotSent, unsent) || (section === "new" && unseen === 0 && !answeredNotSent && guideUnanswered === true);
 }
 
 function byId(left: InboxListRow, right: InboxListRow): number {
