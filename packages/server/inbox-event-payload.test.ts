@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxLine } from "@plannotator/core/inbox-types";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { createInboxEventPayload } from "./inbox-event-payload";
+import { createInboxEventPayload, createInboxStreamPayload } from "./inbox-event-payload";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -36,5 +36,25 @@ describe("the event stream's lines from a second Inbox", () => {
     expect(said.find((p) => p.kind === "message" && p.id === asked.id)).toMatchObject({ first: true });
     expect(said.find((p) => p.kind === "question")).toMatchObject({ thread_id: asked.thread_id });
     expect(said.filter((p) => p.kind === "project").at(-1)).toMatchObject({ project: { id: project.id, name: "Harbor app" } });
+  });
+});
+
+describe("a window's stream line", () => {
+  // Every open window's stream is handed the same line: the switch (config.json) is read once per line, not per window.
+  test("is made once per line however many windows are open, and says the thread's Inbox while the switch is on", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-stream-payload-"));
+    roots.push(dataDir);
+    const stores = openInboxStores(dataDir);
+    let reads = 0;
+    const on = () => (reads += 1) > 0;
+    const stream = createInboxStreamPayload(stores, createInboxEventPayload(stores), on, () => "box_01M8PV5Z31XYPWTBAVWNMJYG2W");
+    const windows = [0, 1, 2].map(() => [] as Record<string, unknown>[]);
+    for (const seen of windows) stores.subscribe((line) => void seen.push(stream(line) as Record<string, unknown>));
+    const project = stores.first.ensureProject({ name: "quill-docs", root: "/work/quill-docs" });
+    const first = stores.first.sendMessage({ project_id: project.id, author: AGENT, body: "Ready for review.", subject: "Docs pass" }).message;
+    stores.first.sendMessage({ project_id: project.id, author: AGENT, body: "One more change.", reply_to: first.id });
+    // Two thread lines (the project's line reads no switch), each read once for the three windows.
+    expect(reads).toBe(2);
+    for (const seen of windows) expect(seen.filter((p) => p.kind === "message").map((p) => p.inbox)).toEqual(["box_01M8PV5Z31XYPWTBAVWNMJYG2W", "box_01M8PV5Z31XYPWTBAVWNMJYG2W"]);
   });
 });

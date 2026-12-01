@@ -464,7 +464,7 @@ import { outboxHeldUploadsOnDisk } from "./inbox-outbox-files";
 import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
 import { createInboxUndoSettles } from "./inbox-undo-settles";
-import { createInboxEventPayload } from "./inbox-event-payload";
+import { createInboxEventPayload, createInboxStreamPayload } from "./inbox-event-payload";
 import { cardStoreOf, personCardDropsSeen, personCardMove, personNewCard } from "./inbox-card-move";
 import { createInboxFindProjects } from "./inbox-find-projects";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
@@ -506,7 +506,6 @@ import {
 } from "./inbox-agents";
 import { autoAddInboxNotes, inboxNoteBlockFor, inboxNoteBlockWith, inboxNotesDisabled, markAutoNotesSaid, markNotesAsked, noteCandidateIds, noteRulesConfig, noteRulesStates, notesAsked, noteStatus, refreshInboxNotes, removeInboxNote, sharedNoteRules, unsaidAutoNotes } from "./inbox-agent-notes";
 import {
-  displayInboxSubject,
   INBOX_AGENT_IDS,
   INBOX_AGENT_LABELS,
   INBOX_AUTO_SEND_AFTER_MS,
@@ -4570,26 +4569,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A store line as the event stream writes it, read in the Inbox holding its record (inbox-event-payload.ts).
   const eventPayload = createInboxEventPayload(stores);
 
-  /**
-   * A line as a window's event stream gives it (the phone's door and a linked machine get `eventPayload`): a thread's
-   * line also says which Inbox the thread is in (`inbox`, multiple Inboxes). The window does not read it yet: every
-   * thread's line still reads the list again, which keeps the switcher's counts for the other Inboxes live.
-   * A message's or a question's line also carries its thread's subject and project name (`thread_subject`,
-   * `thread_project`), so a notification for a thread in another Inbox, which is not in that window's list, still
-   * names it. The phone relay's frames stay `eventPayload`'s.
-   */
-  const streamPayload = (line: InboxLine) => {
-    const payload = eventPayload(line);
-    const threadId = line.kind === "message" || line.kind === "steps" || line.kind === "thread_pull" ? line.record.thread_id : line.kind === "question" ? (payload as { thread_id: string | null }).thread_id : null;
-    // Off: the line as before the feature, as the phone's and a linked machine's.
-    if (!threadId || !inboxesOn()) return payload;
-    const inbox = store.inboxes.inboxOf(threadId);
-    if (line.kind !== "message" && line.kind !== "question") return { ...payload, inbox };
-    const own = stores.forThread(threadId);
-    const root = own.message(threadId);
-    const subject = root?.subject ? displayInboxSubject(root.subject) : null;
-    return { ...payload, inbox, thread_subject: subject, thread_project: root ? (own.project(root.project_id)?.name ?? null) : null };
-  };
+  // A line as a window's event stream gives it, made once per line for every window (inbox-event-payload.ts). The phone
+  // relay's frames stay `eventPayload`'s.
+  const streamPayload = createInboxStreamPayload(stores, eventPayload, inboxesOn, (threadId) => store.inboxes.inboxOf(threadId));
 
   const eventStream = (req: Request, url: URL, via: RequestVia): Response => {
     // A reconnect: EventSource sends the last id it saw, while its URL still

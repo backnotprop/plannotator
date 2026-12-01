@@ -18,6 +18,34 @@ export function storeHolding(router: InboxRouter, read: (store: InboxStore) => u
   return all.find((store) => read(store) !== null && read(store) !== undefined) ?? router.first;
 }
 
+/**
+ * A line as a window's event stream gives it (the phone's door and a linked machine get `eventPayload`): a thread's
+ * line also says which Inbox the thread is in (`inbox`, multiple Inboxes), and a message's or a question's line its
+ * thread's subject and project name, so a notification for a thread in another Inbox still names it. Off: the line as
+ * before the feature. Every window's stream is handed the same line at once, so a line is made (and the switch read,
+ * config.json) once, not once per window.
+ */
+export function createInboxStreamPayload(stores: InboxRouter, eventPayload: (line: InboxLine) => object, on: () => boolean, inboxOf: (threadId: string) => string) {
+  let last: { line: InboxLine; payload: object } | null = null;
+  const make = (line: InboxLine): object => {
+    const payload = eventPayload(line);
+    const threadId = line.kind === "message" || line.kind === "steps" || line.kind === "thread_pull" ? line.record.thread_id : line.kind === "question" ? (payload as { thread_id: string | null }).thread_id : null;
+    if (!threadId || !on()) return payload;
+    const inbox = inboxOf(threadId);
+    if (line.kind !== "message" && line.kind !== "question") return { ...payload, inbox };
+    const own = stores.forThread(threadId);
+    const root = own.message(threadId);
+    const subject = root?.subject ? displayInboxSubject(root.subject) : null;
+    return { ...payload, inbox, thread_subject: subject, thread_project: root ? (own.project(root.project_id)?.name ?? null) : null };
+  };
+  return (line: InboxLine): object => {
+    if (last?.line === line) return last.payload;
+    const payload = make(line);
+    last = { line, payload };
+    return payload;
+  };
+}
+
 export function createInboxEventPayload(stores: InboxRouter) {
   return (line: InboxLine) => {
     switch (line.kind) {
