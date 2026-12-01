@@ -70,7 +70,7 @@ export function writingVectors(about: string): unknown {
   const acks = fixture.acks.map((input) => ({ ...input, line: ackPillLine(input.ack, input.agent, input.wakes, time, undefined, Date.parse('2026-11-23T10:05:00.000Z')) }));
   const takeBack = fixture.takeBack.map((input) => {
     const messages = input.threads.map(([kind, extra], i) => ({ id: `msg_T${i}`, thread_id: 'msg_T0', author: kind === 'person' ? { kind: 'person' } : { kind: 'agent', host: 'pi', session: 'ses_a' }, body: 'words', ...(extra ?? {}) }) as unknown as InboxMessageWire);
-    return { ...input, offered: takeBackOffered(messages[input.at]!, messages.length === 1, messages) };
+    return { ...input, offered: takeBackOffered(messages[input.at]!, messages.length === 1) };
   });
   const speech = fixture.speech.map((emoji) => ({ emoji, said: reactionSpeech({ emoji }) }));
   return { about, time: 'T(<iso>)', taggable, triggers, picks, surviving, tagNames, tagLines, acks, takeBack, speech };
