@@ -848,10 +848,8 @@ export function createInboxRelay(context: InboxRelayContext) {
         queueMicrotask(() => void pushFor(id));
       });
       lookAtSnoozes(false);
-      const offSnoozes = feed.everywhere("badge").map((one) => one.onSnoozesChange(() => lookAtSnoozes(true)));
-      unsubscribeSnoozes = () => {
-        for (const off of offSnoozes) off();
-      };
+      // Every Inbox's snoozes, an Inbox opened later too.
+      unsubscribeSnoozes = feed.eachStore((one) => one.onSnoozesChange(() => lookAtSnoozes(true)));
       connect();
     },
     stop(): void {

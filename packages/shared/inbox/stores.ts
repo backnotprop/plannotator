@@ -62,6 +62,11 @@ export interface InboxRouter extends InboxLineFeed {
   forThread(threadId: string): InboxStore;
   /** The store of message `messageId`; the first when no store holds it. */
   forMessage(messageId: string): InboxStore;
+  /**
+   * Run `setUp` on every open store now, the first first, and on each store opened later (a listener, a timer's
+   * hook): what is set up once at start on every store misses an Inbox made after. Returns the undo.
+   */
+  eachStore(setUp: InboxStoreSetUp): () => void;
 }
 
 /** One store as a router: every lookup is that store. */
@@ -73,6 +78,10 @@ export function oneInbox(store: InboxStore): InboxRouter {
     ofMessage: (messageId) => (store.message(messageId) ? store : null),
     forThread: () => store,
     forMessage: () => store,
+    eachStore: (setUp) => {
+      const off = setUp(store, INBOX_FIRST_ID);
+      return () => void off?.();
+    },
     cursor: () => store.cursor(),
     changesSince: (cursor) => store.changesSince(cursor),
     subscribe: (listener) => store.subscribe(listener),
