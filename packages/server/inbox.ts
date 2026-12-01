@@ -238,6 +238,7 @@ import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
+import { inboxLaunchdHere, loadInboxLoginItem } from "./inbox-launchd";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
@@ -5790,6 +5791,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         argv: selfCommand,
         dataDir,
         run: underTest ? async () => ({ code: 0 }) : execLoginCommand,
+        // Loaded into the login session now (inbox-launchd.ts), so this Inbox's restarts go through launchd.
+        ...(underTest ? {} : { load: () => loadInboxLoginItem(inboxLaunchdHere(dataDir, execLoginCommand), (line) => process.stderr.write(`${line}\n`)) }),
       }),
     changed: (on) => {
       if (on) scheduled.switchedOn();

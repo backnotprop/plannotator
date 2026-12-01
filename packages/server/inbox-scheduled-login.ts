@@ -2,8 +2,9 @@
  * Start at login while routines are on (the owner, 2026-11-15): one login item that starts the Inbox in
  * the background with no window, removed when the switch goes off and by `plannotator uninstall`.
  *
- * macOS: `~/Library/LaunchAgents/ai.plannotator.inbox.plist`, loaded by launchd at the next login (writing it starts
- * nothing now). Linux: a systemd user unit, `~/.config/systemd/user/plannotator-inbox.service`, enabled for
+ * macOS: `~/Library/LaunchAgents/ai.plannotator.inbox.plist`, loaded into the login session when written if launchd
+ * has not loaded it (`load`; the Inbox it starts then finds this one running and ends), else at the next login; every
+ * start and restart Plannotator makes then goes through it (inbox-launchd.ts). Linux: a systemd user unit, `~/.config/systemd/user/plannotator-inbox.service`, enabled for
  * `default.target`, only when `systemctl --user` answers; otherwise there is no login item and the Settings row says
  * so. Windows: none (routines are not offered there). Tests pass their own `home` and `run`.
  *
@@ -54,7 +55,7 @@ const isXmlText = (s: string) => {
  * Other values are skipped. A missing file, no such key, or plutil missing, failing, timing out or printing anything
  * but a JSON object gives none: the file is then written as on a fresh install. The values can be secrets: never logged.
  */
-async function existingEnvOf(path: string, run: LoginRunner): Promise<Record<string, string>> {
+export async function inboxLoginItemEnv(path: string, run: LoginRunner): Promise<Record<string, string>> {
   if (!existsSync(path)) return {};
   try {
     const { code, stdout } = await run(["/usr/bin/plutil", "-extract", "EnvironmentVariables", "json", "-o", "-", path]);
@@ -130,7 +131,18 @@ const writeAtomic = (path: string, text: string) => {
   renameSync(temp, path);
 };
 
-export function inboxLoginItem(o: { platform: NodeJS.Platform; home: string; argv: readonly string[]; dataDir: string; run: LoginRunner }): InboxLoginItem {
+export function inboxLoginItem(o: {
+  platform: NodeJS.Platform;
+  home: string;
+  argv: readonly string[];
+  dataDir: string;
+  run: LoginRunner;
+  /**
+   * macOS: load the job now when launchd has not (`InboxLaunchd.load`, inbox-launchd.ts), so the restarts this Inbox
+   * starts go through it from now on instead of from the next login. Absent (a test, uninstall): nothing is loaded.
+   */
+  load?: () => Promise<void>;
+}): InboxLoginItem {
   if (o.platform === "darwin") {
     const dir = join(o.home, "Library", "LaunchAgents");
     const path = join(dir, `${INBOX_LOGIN_LABEL}.plist`);
@@ -138,8 +150,10 @@ export function inboxLoginItem(o: { platform: NodeJS.Platform; home: string; arg
       path,
       async add() {
         mkdirSync(dir, { recursive: true });
-        const existing = await existingEnvOf(path, o.run);
+        const existing = await inboxLoginItemEnv(path, o.run);
         writeAtomic(path, inboxLoginPlist({ argv: o.argv, dataDir: o.dataDir, log: join(o.dataDir, "inbox", "inbox.log") }, existing));
+        // Best effort: launchd that refuses (nobody logged in at the screen) loads it at the next login, as before.
+        await o.load?.().catch(() => undefined);
         return "added";
       },
       // Only the file: launchd reads it at login, and an unload would end this Inbox if the login started it.
