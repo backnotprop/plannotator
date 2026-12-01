@@ -1,5 +1,5 @@
 /**
- * One spacing rule for the sidebar's Pinned, Tags, Agents and Projects, proved in a
+ * One spacing rule for the sidebar's Pinned, Agents, Tags and Projects, proved in a
  * real Chromium against the compiled binary under a temp HOME and data dir: a
  * header sits 2 px under a closed section with no row left and 12 px (8 on a
  * phone) under rows, a closed section's kept row included, and rows sit directly
