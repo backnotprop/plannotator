@@ -7500,7 +7500,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lanes-start input[type="radio"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-lanes-start input[type="radio"]:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) { .ib-lanes-start input[type="radio"], .ib-lanes-start input[type="radio"]::after { transition: none; } }
-@media (pointer: coarse) { .ib-lane-select, .ib-lanes-to select { height: 44px; font-size: 16px; } }
+@media (pointer: coarse) { .ib-lane-select, .ib-lanes-to select { height: 44px; font-size: var(--ib-fs-16, 16px); } }
 .ib-lane-dlgp { margin: 12px 0 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
 /* Add column: a quiet lane at the right end, GitHub Projects' "+". */
 .ib-lane-add { flex: 0 0 40px; min-width: 40px; background: transparent; box-shadow: inset 0 0 0 1px var(--ib-line); align-self: flex-start; }
