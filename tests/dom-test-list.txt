@@ -1085,3 +1085,4 @@ packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
+packages/inbox/compose/draftsPageRows.test.tsx
