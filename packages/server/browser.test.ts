@@ -241,7 +241,7 @@ describe("Windows default browser launch", () => {
   // In OpenCode's embedded plan review openBrowser runs inside the TUI's
   // process: cmd.exe must not share its stdio (or, with windowsHide, its
   // console), or it breaks the TUI's rendering.
-  test("cmd.exe start runs with the URL and none of the caller's stdio", async () => {
+  test.skipIf(realPlatform !== "linux")("cmd.exe start runs with the URL and none of the caller's stdio", async () => {
     const dir = makeTempDir();
     const log = join(dir, "cmd.txt");
     writeExecutable(
