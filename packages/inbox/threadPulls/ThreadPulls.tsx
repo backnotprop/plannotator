@@ -421,13 +421,36 @@ function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link:
   );
 }
 
+/**
+ * Post decisions on one PR: a quiet link-style action with a small icon, as "Open review thread" draws (the owner,
+ * 2026-12-01: the filled button "takes up way too much absurd space"). The toast says how it went.
+ */
+function PostDecisionsAction({ pull, onPost, className }: { pull: InboxThreadPullWire; onPost: (ref: string) => void; className: string }) {
+  return (
+    <button type="button" className={`ib-prpop-postact ${className}`} aria-label={`Post decisions on ${pull.ref}`} data-pr-post={pull.ref} onClick={() => onPost(pull.ref)}>
+      <span className="ib-prpop-rv-ic" aria-hidden="true">
+        <Icon name="send" size={14} />
+      </span>
+      <span className="ib-prpop-rv-w">Post decisions</span>
+    </button>
+  );
+}
+
 function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pull: InboxThreadPullWire; oneRepo: boolean; onRemove?: (pull: InboxThreadPullWire) => void; onPost?: (ref: string) => void; review?: PullReviewLinks }) {
   const extras = pullExtras(pull);
   const onPost = canPostDecisionsOn(pull) ? offeredPost : undefined;
   const link = review?.linkOf(pull) ?? null;
   const titleId = useId();
+  const removeButton = onRemove && (
+    <button type="button" className="ib-prpop-rm" aria-label={`Remove ${shortOf(pull)} from this thread`} data-pr-remove={pull.ref} onClick={() => onRemove(pull)}>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  );
+  const reviewLine = link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />;
   return (
-    <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined}>
+    <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined} data-acts={onPost ? '' : undefined}>
       <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer">
         <span className="ib-prpop-ic">
           <RefMarkIcon kind="pr" state={pull.state} size={16} />
@@ -448,19 +471,22 @@ function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pul
           </span>
         </span>
       </a>
-      {onPost && (
-        <button type="button" className="ib-prpop-tbtn ib-prpop-post" aria-label={`Post decisions on ${pull.ref}`} data-pr-post={pull.ref} onClick={() => onPost(pull.ref)}>
-          Post decisions
-        </button>
+      {onPost ? (
+        // The row's last line: Open review thread (when there is one), then Post decisions; the title keeps line 1 up
+        // to the ×. The × comes last for Tab and stays at line 1's end (CSS `order`).
+        <>
+          <div className="ib-prpop-lastline">
+            {reviewLine}
+            <PostDecisionsAction pull={pull} onPost={onPost} className="ib-prpop-post" />
+          </div>
+          {removeButton}
+        </>
+      ) : (
+        <>
+          {removeButton}
+          {reviewLine}
+        </>
       )}
-      {onRemove && (
-        <button type="button" className="ib-prpop-rm" aria-label={`Remove ${shortOf(pull)} from this thread`} data-pr-remove={pull.ref} onClick={() => onRemove(pull)}>
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
-      )}
-      {link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />}
     </li>
   );
 }
@@ -502,7 +528,7 @@ function PullsList({ answer, onRemove, onPost, review }: { answer: InboxThreadPu
 
 /**
  * The card's body: the PRs (one: the hover card; several: the list), then the person's edit, an Add field and,
- * after a removal, its Undo. `onPost` (a thread with question cards): a Post decisions row on each PR. `postOnAdd`
+ * after a removal, its Undo. `onPost` (a thread with question cards): Post decisions on each PR's last line. `postOnAdd`
  * (Export decisions › Post on a pull request › Add a pull request…): the first PR added gets the post, and the card
  * closes for its toast. `review`: each open PR's "Open review thread" (the thread header's list only).
  */
@@ -616,11 +642,7 @@ export function PullsCard({
         </div>
       )}
       <div className="ib-prpop-edit" data-pr-edit="">
-        {pulls.length === 1 && onPost && canPostDecisionsOn(pulls[0]!) && (
-          <button type="button" className="ib-prpop-tbtn ib-prpop-post1" aria-label={`Post decisions on ${pulls[0]!.ref}`} data-pr-post={pulls[0]!.ref} onClick={() => onPost(pulls[0]!.ref)}>
-            Post decisions
-          </button>
-        )}
+        {pulls.length === 1 && onPost && canPostDecisionsOn(pulls[0]!) && <PostDecisionsAction pull={pulls[0]!} onPost={onPost} className="ib-prpop-post1" />}
         {removed && (
           <div className="ib-prpop-undo" role="status" data-pr-removed={removed.ref}>
             <span className="min-w-0 flex-1 truncate">Removed {shortOf(removed)}</span>
