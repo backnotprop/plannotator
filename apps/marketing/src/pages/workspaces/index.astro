@@ -3,7 +3,8 @@
 // public/assets/spaces/r8/ (front-r11.css scopes every rule under .sfd-r8; front-r11.js is one plain module;
 // the older front.css / front.js, front-r10.css / front-r10.js, front-r10-1.css / front-r10-1.js,
 // front-r10-2.css / front-r10-2.js and front-r10-3.css stay for cached pages). front-art.css / front-art.js,
-// loaded after front-r11, draw the dot fields behind three sections on desktop (>=1181px) only.
+// loaded after front-r11, draw the dot fields behind three sections on desktop (>=1181px) only. The three
+// sections carry data-fa in front.html, so their desktop layout is final from the first paint.
 // The viewport meta adds viewport-fit=cover (for the phone safe-area paddings) on this page only.
 // The markup is injected as it is, so its braces are never read as Astro expressions.
 // Dark only. Every "Join the waitlist" button ([data-signup]) opens our SignupDialog.
@@ -45,8 +46,15 @@ const oss = ossMenu(readOssStars(ossSnapshot));
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/spaces/r8/fonts/SpacesHandOne.woff2">
     <link rel="stylesheet" href="/assets/spaces/r8/front-r11.css">
     <script is:inline type="module" src="/assets/spaces/r8/front-r11.js"></script>
-    <link rel="stylesheet" href="/assets/spaces/r8/front-art.css">
-    <script is:inline type="module" src="/assets/spaces/r8/front-art.js"></script>
+    <!-- The dot fields (desktop only). front-art.css applies at 1181px and wider only, so the elements front-art.js adds
+         stay hidden by this rule when a desktop window is narrowed. The script is fetched only once the query matches. -->
+    <style is:inline>.sfd-r8 .sfd .fa-pan,.sfd-r8 .sfd .fa-cv,.sfd-r8 .sfd .fa-mk{display:none}</style>
+    <link rel="stylesheet" href="/assets/spaces/r8/front-art.css" media="(min-width: 1181px)">
+    <script is:inline type="module">
+      const wide = matchMedia("(min-width: 1181px)");
+      const load = () => { if (wide.matches) { wide.removeEventListener("change", load); import("/assets/spaces/r8/front-art.js"); } };
+      if (wide.matches) load(); else wide.addEventListener("change", load);
+    </script>
     <!-- Without scripts the Open source drop-down opens while pointed at or focused, so its links stay reachable. -->
     <noscript><style is:inline>div.sfd-r8 .nav .lk-dd:is(:hover,:focus-within) .lk-p{visibility:visible;opacity:1;transform:none;pointer-events:auto}</style></noscript>
   </Fragment>

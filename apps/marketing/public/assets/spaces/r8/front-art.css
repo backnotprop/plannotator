@@ -1,9 +1,6 @@
 /* front-art (direction a, "Signal field"): a dot lattice behind the three picture sections.
    Loaded after front-r11.css. Every part is made by front-art.js; desktop only (>=1181px). */
 
-/* words (2026-12-01): the longer hero sentence needs a wider line */
-.sfd-r8 .lede{max-width:560px}
-
 .sfd-r8 .sfd .fa-pan,.sfd-r8 .sfd .fa-cv,.sfd-r8 .sfd .fa-mk{display:none}
 
 @media (min-width:1181px){

@@ -24,7 +24,9 @@
   function zoom() { var pg = root.querySelector(".pg"); return pg ? parseFloat(getComputedStyle(pg).zoom) || 1 : 1; }
   function loc(sec, el, z) { var s = sec.getBoundingClientRect(), r = el.getBoundingClientRect();
     return { l: (r.left - s.left) / z, t: (r.top - s.top) / z, r: (r.right - s.left) / z, b: (r.bottom - s.top) / z }; }
-  function narrow() { return document.documentElement.clientWidth <= 1180; }
+  /* the same test as the stylesheet's media query and its loader, so script and CSS never disagree (a scrollbar included) */
+  var WIDE = matchMedia("(min-width: 1181px)");
+  function narrow() { return !WIDE.matches; }
 
   /* a polyline with rounded corners, sampled every 1.5 px */
   function sampleLine(pts, rad) {
@@ -197,8 +199,8 @@
     var F = this; F.raf = 0;
     if (!F.seen || document.hidden || F.off) { F.last = 0; return; }
     var dt = F.last ? Math.min(50, now - F.last) : 16; F.last = now;
-    F.step(dt);
-    if (F.busy() || F.dirty) F.draw();
+    /* a frame that throws turns the field off cleanly, with no frame left scheduled */
+    try { F.step(dt); if (F.busy() || F.dirty) F.draw(); } catch (e) { F.off = true; F.g = null; F.last = 0; return; }
     F.raf = requestAnimationFrame(F.frame.bind(F));
   };
   Field.prototype.go = function () { if (!this.raf && !STILL && !this.off && this.g && this.seen && !document.hidden) { this.last = 0; this.raf = requestAnimationFrame(this.frame.bind(this)); } };
@@ -408,7 +410,8 @@
     fields.push(F); F.watch(fanf, 0.3);
   })();
 
-  function relayout() { fields.forEach(function (F) { F.lay(); }); }
+  /* after a relayout a field in view starts again at once (go() checks it is seen, wide, laid out and the tab visible) */
+  function relayout() { fields.forEach(function (F) { F.lay(); F.go(); }); }
   var pend = 0; function soon() { cancelAnimationFrame(pend); pend = requestAnimationFrame(function () { pend = requestAnimationFrame(relayout); }); }
   relayout();
   window.addEventListener("load", soon);
