@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/ui",
-  "version": "0.70.1",
+  "version": "0.71.0",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
