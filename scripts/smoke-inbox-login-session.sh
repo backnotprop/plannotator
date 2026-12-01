@@ -118,7 +118,9 @@ echo "a process started there: session $(outside '/bin/launchctl managername 2>&
 [ "$(outside '/bin/launchctl managername 2>/dev/null' || true)" != Aqua ] || { echo "::error::the 'outside' context is in the Aqua session: it proves nothing"; exit 1; }
 
 # ── Assertions ──
-registry_pid() { plutil -extract pid raw -o - "$DATA/inbox/inbox.json" 2>/dev/null; }
+# A number field of inbox/inbox.json (the registry), e.g. pid or port.
+registry_field() { grep -o "\"$1\"[[:space:]]*:[[:space:]]*[0-9][0-9]*" "$DATA/inbox/inbox.json" 2>/dev/null | head -n 1 | grep -o '[0-9][0-9]*$'; }
+registry_pid() { registry_field pid; }
 wait_running() {
   for _ in $(seq 1 60); do
     env PLANNOTATOR_DATA_DIR="$DATA" "$BINARY" inbox status >/dev/null 2>&1 && return 0
@@ -160,7 +162,7 @@ outside "env $START_ENV PLANNOTATOR_INBOX_LOCK_HELD=1 PLANNOTATOR_INBOX_DETACHED
 scenario "an older version's detached restart, outside"
 
 # 4. The window's Restart (Update, a linked computer's Update): the job restarts itself.
-port=$(plutil -extract port raw -o - "$DATA/inbox/inbox.json")
+port=$(registry_field port)
 before=$(registry_pid)
 curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$port/api/inbox/restart" >/dev/null || echo "::warning::the restart route did not answer 2xx"
 for _ in $(seq 1 40); do [ "$(registry_pid || true)" != "$before" ] && break; sleep 0.5; done
