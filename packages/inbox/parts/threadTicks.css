@@ -13,8 +13,11 @@
 @media print { .ib-ticks-pin { display: none; } }
 .ib-ticks i { display: block; height: 2px; border-radius: 1px; background: var(--muted-foreground); opacity: 0.4; transition: width 120ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-ticks[data-hot] i { opacity: 0.6; }
-.ib-ticks > button[data-current] i { background: var(--primary); opacity: 0.8; }
 .ib-ticks > button[data-shown] i, .ib-ticks > button:focus-visible i { background: var(--foreground); opacity: 1; }
+/* A tick whose message still asks an open question: the waiting colour itself, as the card's open mark and the row's
+   ?N badge (inbox.css --ib-wait-fg, each theme's own primary and foreground). After the rule above: hovered or focused
+   it keeps its colour. No tick is coloured for where the person is. */
+.ib-ticks > button[data-q="open"] i { background: var(--ib-wait-fg, var(--primary)); opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .ib-ticks i { transition: none; } }
 .ib-tickcard { position: absolute; z-index: 4; width: 300px; max-width: calc(100% - 96px); padding: 10px 12px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); pointer-events: none; font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-tickcard-t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
