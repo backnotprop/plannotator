@@ -3536,3 +3536,76 @@ const pin = nativeDiagramPinInContainer(page, annotationId); // null: no pin to 
 ```
 
 Pinned by `components/diagram/NativeDiagramReview.hostSeams.test.tsx`: the finder by id, with null for a gone part or an unknown id; pins-move once after drawing, once for several pans in a frame, not for a render that moved nothing, `'popout'` in the pop-out and `'inline'` on close; host notes: a pin press selects by id and opens nothing, the host's selection lights and lets go, no Comment without a host composer, a drafted part lit until `cancel()` or the add; fence matching by spec id, with one fence per comment and the rest unanchored; the pop-out in the host's element; the aside beside the drawing with its fence and `close`. Each option has a matching "absent" test: today's note with Edit and pin markup, `blockId` matching, the pop-out in the body, and the pop-out with no column.
+
+## `Viewer` `commentsReadOnly`: a page and its comments a reader may see but not comment on (next ui release after 0.70.0; additive, opt-in, no core change)
+
+For a host app whose readers may read a page and every comment on it, but may not comment (view-only). No earlier prop gives exactly that:
+
+- `readOnly` turns the highlighter off, so the marks of existing comments go and their cards read "Unanchored", and it also locks question cards and checkboxes.
+- `answerOnly` turns the highlighter off as well (without `textComments`), and drops Copy and the annotation header.
+- `onHostDraft` still starts comments (it hands each one to the host), and on a touch screen it stops painting a selection, which ends selecting for copying.
+- `imageRegionCreate={false}` turns off picture regions only; every other way to comment stays.
+
+```tsx
+commentsReadOnly?: boolean // default false
+
+<Viewer commentsReadOnly annotations={saved} onSelectAnnotation={pick} … />
+```
+
+**Off, every way to start a comment:**
+
+- The text selection toolbar offers no Comment, Delete, Quick label or 👍. A typed key does not open a comment box and Alt+digit applies no label. The host's `mode` does not act on a selection: Comment opens no box, Redline deletes nothing and Quick label opens no picker. Every selection gets the toolbar that Select mode gives.
+- Click-a-word, pinpoint, the code-block hover toolbar and its label picker, and Vim are off.
+- The Global comment and Attachments buttons are not drawn. `ViewerHandle.openGlobalComment` and `ViewerHandle.reopenComment` return false.
+- Picture regions are off, as with `imageRegionCreate={false}`: the large picture view has no Move | Region switch, and a drag on the picture draws nothing.
+- Diagram parts are off. A Mermaid or Graphviz part opens no composer. A native diagram part's card has no Comment, and nothing is held for the host.
+- An html block (`htmlEmbeds.annotate`) has no pen. Its frame stays read-only, so its comments still draw and can be picked.
+- The annotation header (the mode and input-method switches) is not drawn. With `onHostDraft`, no draft goes to the host.
+
+**Off, changing existing comments from cards the package draws:** a card in the picture view's comment list has no Edit or Delete. A native diagram's saved note has no Edit or Delete. No package-drawn card in the `Viewer` has Reply.
+
+**Kept, exactly as before:**
+
+- The marks of existing comments. A click on a mark calls `onSelectAnnotation`.
+- Text selection, with a toolbar of Copy and Cancel. The Copy button is drawn on desktop too, because it is the only action. Ctrl+C or Cmd+C copies, as before. The host's `selectionActions` and `onSide` stay on this toolbar: the package makes no annotation from them.
+- The document's Copy button.
+- Question cards and checkboxes. They follow `readOnly` only, so they answer and tick as they do today.
+- Links, opening a linked or code file, the table popout, diagram zoom and pan, and a native diagram's references. Opening a picture large, with its comment boxes and its list. A card in that list picks its box.
+
+**Ask AI:** the text, code-block and picture composers are not drawn, so their Ask AI goes with them. On diagrams, `onAskAI` is withheld, as under `readOnly`. `onAskDiagramAI` stays: it is the host's question about a native diagram and makes no annotation.
+
+**With the other props:**
+
+- `readOnly` wins: with both props, the page is plain read-only, with no marks.
+- With `answerOnly`, `answerOnly` still keeps the document actions off, and the marks are drawn.
+- `textComments`, `textDeletions` and `questionTextComments` start nothing under this prop.
+- `imageRegionCreate` cannot turn creating back on.
+
+**What the host still owns:** these are drawn by the host, not by the `Viewer`. Configure each for the reader:
+
+- `AnnotationPanel` and the cards beside the document: pass `readOnly`, or leave out `onEdit` and `onDelete`. Leave reply controls out of `renderCardFooter`.
+- `CodeFilePopout` and `HtmlViewer` for a raw HTML document: leave out `onAddAnnotation`, or pass `readOnly`.
+
+**Inside:** there is one derived set of flags near the top of `Viewer`, and the existing gates read them:
+
+- `authoringOff = readOnly || answerOnly || commentsReadOnly`.
+- `selectionCommentsOn = (!authoringOff || textCommentsOnly) && !commentsReadOnly`.
+- `commentsLocked = commentsReadOnly && !readOnly`.
+- `selectionMarksOn = selectionCommentsOn || commentsLocked`.
+
+The highlighter runs on `selectionMarksOn`. While `commentsLocked` is true, the highlighter gets mode `'selection'`, no `onAddAnnotation` and no draft shelf. The selection toolbar draws on `selectionMarksOn` and gets the new `AnnotationToolbar` prop `commentsReadOnly`. That prop removes Delete, Comment, labels and 👍, type-to-comment and Alt+digit. It keeps Copy, the host's actions, `onSide` and Cancel. With only Cancel left, the toolbar is not drawn. `HtmlEmbedBlock` gets the same prop, which hides its pen. Without the prop, each flag has the value it had before.
+
+**Default:** absent or false, the markup and behaviour are exactly as before. A one-off comparison rendered main's `Viewer` and `AnnotationToolbar` and this branch's, with no prop: the page with a restored mark and the selection toolbar were byte-identical, apart from React ids and the random pending-highlight id.
+
+Pinned by `components/Viewer.commentsReadOnly.test.tsx`:
+
+- A selection gets Copy and Cancel only, with the host in Comment mode, after a typed key and after Alt+1. Redline deletes nothing.
+- A mark stays and a click picks it. `reopenComment` says no.
+- There is no Global comment or Attachments button, and Copy stays.
+- The picture view has its boxes and its list, no Region tool, and no Edit or Delete on its card.
+- A question still answers and a checkbox still ticks.
+- An html block has no pen.
+- `commentsReadOnly={false}` renders the same markup as no prop.
+- Without the prop, the selection gets Comment.
+
+Also pinned by `components/Viewer.commentsReadOnly.diagrams.test.tsx`: a Mermaid part opens no composer. A native diagram part has no Comment, and its saved note has no Edit or Delete. Each of these tests also checks the case without the prop.

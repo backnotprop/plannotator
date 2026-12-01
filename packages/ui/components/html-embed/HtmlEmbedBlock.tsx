@@ -258,7 +258,11 @@ function EmbedFrame({
 
 type Phase = 'far' | 'waiting' | 'loading' | 'ready' | 'failed';
 
-export function HtmlEmbedBlock({ block, host, open }: { block: Block; host: HtmlEmbedHost; open?: HtmlEmbedOpen }) {
+/**
+ * `commentsReadOnly` (the Viewer's): no pen, so no comment starts here; the block's comments still draw and pick
+ * (the annotatable frame stays read-only). Absent: as before.
+ */
+export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: { block: Block; host: HtmlEmbedHost; open?: HtmlEmbedOpen; commentsReadOnly?: boolean }) {
   const figureRef = useRef<HTMLElement>(null);
   // Open big (`open`): on screen by definition, and never waiting for a live slot.
   const big = open !== undefined;
@@ -446,7 +450,7 @@ export function HtmlEmbedBlock({ block, host, open }: { block: Block; host: Html
   const title = host.author ? `HTML from ${host.author}` : 'HTML page';
   const caption = host.author ? `From ${host.author}. It runs in a sandbox and can load from the web.` : 'It runs in a sandbox and can load from the web.';
   const live = !showCode && url !== null;
-  const penShown = annotate !== undefined && index > 0;
+  const penShown = annotate !== undefined && index > 0 && !commentsReadOnly;
   const penOn = armed && live;
   // The pen is off with the page: its code, or no page yet.
   useEffect(() => {

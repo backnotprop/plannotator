@@ -513,6 +513,19 @@ export interface ViewerProps {
    */
   answerOnly?: boolean;
   /**
+   * Opt-in host capability: the reader may read the document and its
+   * comments but may not comment. Every way to start a comment is off (the
+   * selection toolbar's Comment, Delete and labels, click-a-word, pinpoint,
+   * code-block toolbars, the global comment and attachments, picture
+   * regions, diagram parts, an html block's pen, Vim, the annotation header),
+   * and the package's own cards (the picture drawer's, a native diagram's
+   * note) offer no Edit or Delete. Kept: the marks of existing comments and
+   * their click-to-select, text selection with a Copy-only toolbar, Copy,
+   * question cards and checkboxes (they follow `readOnly` only), links and
+   * the large picture view. `readOnly` still wins. Absent → unchanged.
+   */
+  commentsReadOnly?: boolean;
+  /**
    * Opt-in host capability (approval "inbox-inline-html"): a host that serves
    * embed documents (see `HtmlEmbedHost`, @plannotator/core/html-embed) draws
    * a ```html fence as a live, sandboxed page and a ```svg fence as an
@@ -1050,6 +1063,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   allowImages = true,
   readOnly = false,
   answerOnly = false,
+  commentsReadOnly = false,
   htmlEmbeds,
   textComments = false,
   textDeletions = false,
@@ -1064,13 +1078,20 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
-  const authoringOff = readOnly || answerOnly;
+  // `commentsReadOnly` turns authoring off as well (nothing new, nothing
+  // changed), but keeps the highlighter: `commentsLocked` below.
+  const authoringOff = readOnly || answerOnly || commentsReadOnly;
   // `textComments`: an answer-only document whose words still take comments
   // (the selection toolbar, comment-only, and its composer); everything else
   // of authoring stays off. Without it this is exactly `!authoringOff`.
   const textCommentsOnly = answerOnly && textComments && !readOnly;
   const NativeDiagramBlock = React.useContext(NativeDiagramBlockContext);
-  const selectionCommentsOn = !authoringOff || textCommentsOnly;
+  const selectionCommentsOn = (!authoringOff || textCommentsOnly) && !commentsReadOnly;
+  // `commentsReadOnly`: the marks of existing comments, their click-to-select
+  // and a Copy-only selection toolbar stay; `readOnly` still wins. Without the
+  // prop this is false and `selectionMarksOn` is exactly `selectionCommentsOn`.
+  const commentsLocked = commentsReadOnly && !readOnly;
+  const selectionMarksOn = selectionCommentsOn || commentsLocked;
   const hostComposes = onHostDraft !== undefined && !authoringOff;
   const viewerAnnotationHeader = authoringOff ? undefined : annotationHeader;
   const hasViewerAnnotationHeader = viewerAnnotationHeader !== undefined;
@@ -1288,11 +1309,13 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   } = useAnnotationHighlighter({
     containerRef,
     annotations,
-    onAddAnnotation,
+    // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
+    // (Select's path), never a Redline deletion, a composer or a label picker.
+    onAddAnnotation: commentsLocked ? undefined : onAddAnnotation,
     onSelectAnnotation,
     selectedAnnotationId,
-    mode,
-    enabled: selectionCommentsOn,
+    mode: commentsLocked ? 'selection' : mode,
+    enabled: selectionMarksOn,
     // Markdown documents drift between the moment a draft/share is written and
     // the moment it is restored (a plan revision, a re-rendered block, a
     // renderer change that adds or drops elements — #1509 hoisted an alert's
@@ -1305,7 +1328,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     onRestoreMismatch: handleRestoreMismatch,
     onRestoreReport,
     onHostDraft: hostComposes ? onHostDraft : undefined,
-    commentDraftShelf: visibleDrafts && !hostComposes ? commentDraftShelf : undefined,
+    commentDraftShelf: visibleDrafts && !hostComposes && !commentsLocked ? commentDraftShelf : undefined,
   });
 
   // Refs for code block annotation path
@@ -1712,6 +1735,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       return true;
     }
     if (!annotation.originalText) return false;
+    // The highlighter also runs under `commentsReadOnly`, which reopens nothing.
+    if (!selectionCommentsOn) return false;
     return hookReopenComment(annotation, missing);
   }, [blocks, hookReopenComment, selectionCommentsOn]);
 
@@ -2224,7 +2249,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           ) : htmlEmbeds && group.block.type === 'code' && isHtmlEmbedLanguage(group.block.language) ? (
             <LazyBlockBoundary key={group.block.id} fallback={embedFallback(group.block)}>
               <Suspense fallback={<CodeBlock block={group.block} isHovered={false} />}>
-                <HtmlEmbedBlock block={group.block} host={htmlEmbeds} />
+                <HtmlEmbedBlock block={group.block} host={htmlEmbeds} commentsReadOnly={commentsReadOnly || undefined} />
               </Suspense>
             </LazyBlockBoundary>
           ) : htmlEmbeds && group.block.type === 'code' && isSvgFenceLanguage(group.block.language) ? (
@@ -2446,11 +2471,12 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         )}
 
         {/* Text selection toolbar */}
-        {selectionCommentsOn && !hostComposes && toolbarState && (
+        {selectionMarksOn && !hostComposes && toolbarState && (
           <ToolbarErrorBoundary>
             <AnnotationToolbar
               element={toolbarState.element}
               positionMode="center-above"
+              commentsReadOnly={commentsLocked || undefined}
               commentOnly={textCommentsOnly || undefined}
               showDelete={textCommentsOnly && textDeletions ? true : undefined}
               onAnnotate={handleAnnotate}
@@ -2466,7 +2492,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               getRichCopy={getRichCopyEnabled() ? toolbarState.getRichCopy : undefined}
               touchAnchorRect={toolbarState.getAnchorRect}
               touchSide={toolbarState.touchSide}
-              hideCopyButton={!isTouchDevice}
+              // Copy-only (`commentsReadOnly`): the Copy button is the toolbar.
+              hideCopyButton={!isTouchDevice && !commentsLocked}
               closeOnScrollOut
             />
           </ToolbarErrorBoundary>
