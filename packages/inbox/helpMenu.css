@@ -10,14 +10,9 @@
 .ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pmi .ib-ic { width: 16px; height: 16px; }
 .ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pm-sep { margin: 6px 4px; }
 .ib-pm-pos:not([data-phone]) .ib-help-ver { padding: 6px 10px 4px; font-size: var(--ib-fs-13, 13px); }
-/* The sidebar's Connect agent pill (inbox.css `.ib-cpill`) as the menu's own section (parts/ConnectAgentPill.tsx
-   `ConnectAgentMenuItem`): its outline at the rows' left edge, its marks in line with the rows' icons, the pill's own
-   hover look when the arrows or the pointer reach it (no row highlight). */
-.pn-inbox .ib-help-cpill { margin: 4px 0; padding-left: 9px; cursor: default; user-select: none; -webkit-user-select: none; }
-.pn-inbox .ib-help-cpill:focus { outline: none; }
-.pn-inbox .ib-help-cpill:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.pn-inbox .ib-help-cpill[data-highlighted] { background: var(--ib-sidectl-hover-s, color-mix(in oklch, var(--muted) 60%, transparent)); }
-.ib-pm-pos[data-phone] .ib-help-cpill { margin: 6px 0; padding-left: 11px; }
+/* The Connect agent row (parts/ConnectAgentPill.tsx `ConnectAgentMenuItem`), a plain row: its check after a copy in
+   `--success`, as the sidebar's pill draws it (inbox.css `.ib-cpill[data-connect-prompt="copied"]`). */
+.ib-pmi[data-connect-prompt="copied"] .ib-ic { color: var(--success); }
 /* Unread release notes: the sidebar toggle's 7 px dot (inbox.css `.ib-sb-trigger-dot`), on "?" and on the What's new row. */
 .pn-inbox .ib-help-tg { overflow: visible; }
 .ib-help-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 1.5px var(--ib-ground, var(--background)); pointer-events: none; }

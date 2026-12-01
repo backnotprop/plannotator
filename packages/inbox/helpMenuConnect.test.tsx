@@ -1,10 +1,11 @@
 /**
- * The Help menu always carries the sidebar's Connect agent pill, in its own section after Common questions and before
- * the version line (components/HelpMenu.tsx, parts/ConnectAgentPill.tsx `ConnectAgentMenuItem`): the sidebar's pill
- * turns itself off a day after the first agent wrote, and a phone's sidebar never draws it. What regresses: the pill
- * leaving the menu once the sidebar's is off or on a phone, a press copying something other than the connect prompt,
- * the menu closing before "Copied" can be seen, focus leaving it, the arrows skipping it, or it showing in code review
- * only (whose sidebar and Settings → Agents leave it out).
+ * The Help menu always carries the sidebar pill's Connect agent copy, as a plain row in its own section after Common
+ * questions and before the version line (components/HelpMenu.tsx, parts/ConnectAgentPill.tsx `ConnectAgentMenuItem`):
+ * the sidebar's pill turns itself off a day after the first agent wrote, and a phone's sidebar never draws it. What
+ * regresses: the row leaving the menu once the sidebar's pill is off or on a phone, the pill look coming back, a press
+ * (click, Enter, Space) copying something other than the connect prompt, the menu closing before "Copied" or "Couldn't
+ * copy" can be seen, focus leaving it, the arrows skipping it, its live region sitting inside the menu, or it showing
+ * in code review only (whose sidebar and Settings → Agents leave it out).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -17,7 +18,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 const hasDom = typeof document !== 'undefined';
 const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as typeof import('./components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { CONNECT_COPIED_MS } = (hasDom ? await import('./parts/ConnectAgentPill') : {}) as typeof import('./parts/ConnectAgentPill');
+const { CONNECT_COPIED_MS, CONNECT_COPY_FAILED_MS } = (hasDom ? await import('./parts/ConnectAgentPill') : {}) as typeof import('./parts/ConnectAgentPill');
 const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import('./phone');
 const { connectPrompt } = await import('./connectPrompt');
 const { hearSidebarEvent, resetSidebarLayoutForTests } = await import('./sidebarLayout');
@@ -123,7 +124,9 @@ const help = () => one<HTMLButtonElement>('[data-help-button]')!;
 const menu = () => one('[data-help-menu]');
 const sidebarPill = () => one('.ib-side-foot [data-connect-prompt]');
 const menuPill = () => one<HTMLElement>('[data-help-menu] [data-connect-prompt]');
+const live = () => one<HTMLElement>('.ib-pm-pos [data-connect-prompt-live]');
 const openMenu = async () => act(async () => help().click());
+const settle = async () => act(async () => await new Promise((done) => setTimeout(done, 20)));
 const key = async (name: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })));
 
 test.skipIf(!hasDom)("with the sidebar's pill off, the Help menu has it in its own section; a press copies the connect prompt, says Copied, and the menu stays open", async () => {
@@ -140,8 +143,10 @@ test.skipIf(!hasDom)("with the sidebar's pill off, the Help menu has it in its o
   expect(pill).not.toBeNull();
   expect(pill.getAttribute('role')).toBe('menuitem');
   expect(pill.textContent).toBe(NAME);
-  expect(pill.querySelector('[aria-hidden="true"]')!.children).toHaveLength(4);
-  // Its own section: a line after Common questions, the pill, a line, then the version.
+  // A plain row like the others (the owner: as its own row it "no longer needs the pill look"), not the pill.
+  expect(pill.classList.contains('ib-pmi')).toBe(true);
+  expect(menu()!.querySelector('.ib-cpill')).toBeNull();
+  // Its own section: a line after Common questions, the row, a line, then the version.
   const kids = [...menu()!.children]
     .map((el) => el.getAttribute('data-help-item') ?? (el.getAttribute('role') === 'separator' ? '—' : el.hasAttribute('data-help-version') ? 'version' : null))
     .filter(Boolean);
@@ -153,7 +158,9 @@ test.skipIf(!hasDom)("with the sidebar's pill off, the Help menu has it in its o
   expect(menu()).not.toBeNull();
   expect(menuPill()!.textContent).toBe('Copied');
   expect(menuPill()!.dataset.connectPrompt).toBe('copied');
-  expect(one('[data-help-menu] [data-connect-prompt-live]')!.textContent).toBe('Connect prompt copied.');
+  // The live region speaks, and sits beside the menu, not in it (ARIA allows no status inside a `menu`).
+  expect(live()!.textContent).toBe('Connect prompt copied.');
+  expect(live()!.closest('[role="menu"]')).toBeNull();
   expectFocusOn(menuPill(), 'the Help menu pill showing Copied');
   act(() => jest.advanceTimersByTime(CONNECT_COPIED_MS));
   expect(menu()).not.toBeNull();
@@ -167,10 +174,8 @@ test.skipIf(!hasDom)('the arrows reach it like the other rows: down from Common 
   draw();
   await sidebarPillOff();
   act(() => help().focus());
-  await key('Enter');
   await openMenu();
-  await act(async () => await new Promise((done) => setTimeout(done, 20)));
-  expectFocusOn(one('[data-help-item="whats-new"]'), "the What's new row");
+  await settle();
   for (let i = 0; i < 8 && document.activeElement?.getAttribute('data-help-item') !== 'questions'; i++) await key('ArrowDown');
   expectFocusOn(one('[data-help-item="questions"]'), 'the Common questions row');
   await key('ArrowDown');
@@ -180,10 +185,49 @@ test.skipIf(!hasDom)('the arrows reach it like the other rows: down from Common 
   await key('End');
   expectFocusOn(menuPill(), 'the Connect agent pill (the last row)');
   await key('Enter');
-  await act(async () => await new Promise((done) => setTimeout(done, 20)));
+  await settle();
   expect(written).toEqual([connectPrompt(COMMAND)]);
   expect(menu()).not.toBeNull();
   expectFocusOn(menuPill(), 'the Connect agent pill after Enter');
+});
+
+test.skipIf(!hasDom)('Space on the row copies too, and the menu stays open on Copied', async () => {
+  phoneAt(false);
+  const written: string[] = [];
+  override(navigator, 'clipboard', { writeText: async (text: string) => void written.push(text) });
+  draw();
+  act(() => help().focus());
+  await openMenu();
+  await settle();
+  await key('End');
+  expectFocusOn(menuPill(), 'the Connect agent row');
+  await act(async () => {
+    menuPill()!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+    menuPill()!.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }));
+  });
+  await settle();
+  expect(written).toEqual([connectPrompt(COMMAND)]);
+  expect(menu()).not.toBeNull();
+  expect(menuPill()!.textContent).toBe('Copied');
+  expectFocusOn(menuPill(), 'the Connect agent row after Space');
+});
+
+test.skipIf(!hasDom)("a failed copy says Couldn't copy in the row, announces it, and the menu stays open", async () => {
+  phoneAt(false);
+  override(navigator, 'clipboard', { writeText: () => Promise.reject(new Error('denied')) });
+  override(document, 'execCommand', () => false);
+  jest.useFakeTimers();
+  draw();
+  await openMenu();
+  menuPill()!.focus();
+  await act(async () => menuPill()!.click());
+  expect(menu()).not.toBeNull();
+  expect(menuPill()!.textContent).toBe("Couldn't copy");
+  expect(menuPill()!.dataset.connectPrompt).toBe('failed');
+  expect(live()!.textContent).toBe("Couldn't copy the connect prompt.");
+  act(() => jest.advanceTimersByTime(CONNECT_COPY_FAILED_MS));
+  expect(menu()).not.toBeNull();
+  expect(menuPill()!.textContent).toBe(NAME);
 });
 
 test.skipIf(!hasDom)("on a phone, whose sidebar never draws the pill, the Help sheet has it", async () => {

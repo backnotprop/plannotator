@@ -4,7 +4,7 @@
  * then light/dark, so light/dark stays one click away. The menu, in this order:
  *   What's new (the release at the right) · Keyboard shortcuts (its key) · Take the tour · Docs
  *   ── Feedback · Common questions
- *   ── the sidebar's Connect agent pill (always: the sidebar's turns itself off; not in code review only)
+ *   ── Connect agent, the sidebar pill's copy as a plain row (always: the sidebar's pill turns itself off; not in code review only)
  *   ── Plannotator <version>
  * Each row opens what it opened before it moved here: the What's new page, the shortcut map, the onboarding tour, the
  * Feedback dialog on its Message or Common questions tab. Docs opens the docs site in a new tab. On a phone the menu is
@@ -25,7 +25,7 @@ import { Tip } from './Tip';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { INBOX_DOCS_URL } from '../docsLink';
-import { ConnectAgentMenuItem } from '../parts/ConnectAgentPill';
+import { ConnectAgentMenuItem, ConnectLive, useConnectCopy } from '../parts/ConnectAgentPill';
 
 export type HelpFeedbackTab = 'message' | 'questions';
 
@@ -61,7 +61,7 @@ export interface HelpMenuProps {
   onTour?: () => void;
   onFeedback: (tab: HelpFeedbackTab) => void;
   /**
-   * The sidebar's Connect agent pill, in its own section after Common questions: always, the sidebar's shown or turned
+   * The Connect agent row (the sidebar pill's copy), in its own section after Common questions: always, the pill shown or turned
    * off, phone included. `mcpCommand` is `GET /api/inbox/settings` `mcp_command` (null until the settings load).
    * Absent: no section (code review only and the tour's sidebar, which never draw the pill).
    */
@@ -75,6 +75,9 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
   useLayoutEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   const mapKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'openMap' });
   const dot = unread && whatsNew !== null;
+  // The Connect agent row's copy, kept here so its live region can sit outside the menu's items (ARIA allows no status
+  // inside a `menu`).
+  const connectCopy = useConnectCopy(connect?.mcpCommand ?? null);
   // A dialog (Feedback, the shortcut map: Updates.tsx `Modal`) gives focus back to what had it when it opened. Opened
   // from the row at once, that is the row, gone when the menu closes. So on a computer the dialog opens once the menu
   // has finished closing, with focus put on "?" first (the menu, still open, would take it back), and closing the
@@ -163,7 +166,7 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
             {connect && (
               <>
                 <Menu.Separator className="ib-pm-sep" />
-                <ConnectAgentMenuItem mcpCommand={connect.mcpCommand} />
+                <ConnectAgentMenuItem state={connectCopy.state} onCopy={() => void connectCopy.copy()} />
               </>
             )}
             <Menu.Separator className="ib-pm-sep" />
@@ -171,6 +174,8 @@ export function HelpMenu({ phone, version, whatsNew, unread, onWhatsNew, onShort
               Plannotator {version}
             </div>
           </Menu.Popup>
+          {/* Beside the menu, not in it: the positioner is `presentation`, so the status is allowed here. */}
+          {connect && <ConnectLive announcement={connectCopy.announcement} />}
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
