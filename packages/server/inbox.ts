@@ -5804,6 +5804,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       resolveProject,
       projectOf: async ({ stack }) => (await pullRepoProjects(stack))[0] ?? null,
       skillsBlock: (names) => inboxSkillsBlockFor(names, { codeReview: codeReviewOn(), routines: scheduledCap.on(), diagrams: chapterDiagramsOn() }),
+      // Multiple Inboxes: in the project's Inbox (one Inbox, or the switch off: written as before).
+      startForProject: (projectId, write) => inboxes.startForProject((inbox) => inboxKeepsProject(stores, inbox, [projectId], inboxes.known()), write),
       own: (layers, threadId, made) => {
         const keys = layers.map((layer) => layer.key);
         const theirs = layers.every((layer) => !layer.mine);
@@ -5880,6 +5882,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     dataDir,
     reviewCommand: () => options.liveReviewCommand ?? (binaryPath ? [binaryPath] : [process.execPath, join(import.meta.dir, "..", "..", "apps", "hook", "server", "index.ts")]),
+    // Multiple Inboxes: a new review thread goes in the Inbox of the agent it is sent to.
+    startWithSession: inboxes.startWithSession,
   });
   // Reply drafts: the words typed in a thread's reply box, kept per thread (packages/server/inbox-reply-drafts.ts).
   const replyDrafts = createInboxReplyDrafts({

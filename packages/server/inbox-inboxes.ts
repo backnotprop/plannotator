@@ -187,6 +187,28 @@ export function createInboxInboxes(options: {
     }
   };
 
+  /**
+   * A thread the person starts from no window (plan §4.1 rung 2): live review's goes with the agent it is sent to, in the
+   * Inbox that session is in, so the review sits beside that agent's work; a session in none: the Inbox last in front.
+   */
+  const startWithSession = <T extends { message: InboxMessage }>(session: string, start: () => T): T => {
+    if (!on()) return start();
+    const bound = state.sessionInbox(session);
+    return startIn(bound !== undefined && !state.isDeleted(bound) ? bound : undefined, start);
+  };
+
+  /**
+   * A thread the Inbox starts on its own for a project (pull-risk's auto-start; plan §4.1 rungs 4-6): the project's only
+   * Inbox; else the Inbox last in front when the project is in it, so its PR stays in the Reviews the person reads; else
+   * the first Inbox (in order) the project is in. In none: the Inbox last in front. `holds`: the project is in that Inbox.
+   */
+  const startForProject = <T extends { message: InboxMessage }>(holds: (inbox: string) => boolean, start: () => T): T => {
+    if (!on()) return start();
+    const having = state.list().map((def) => def.id).filter(holds);
+    const last = lastShown();
+    return startIn(having.length === 1 ? having[0] : having.length === 0 || having.includes(last) ? last : having[0], start);
+  };
+
   /** The rows of one Inbox. */
   const scope = <R extends Pick<InboxListRow, "thread_id">>(rows: readonly R[], current: string): R[] => {
     const ids = known();
@@ -298,5 +320,5 @@ export function createInboxInboxes(options: {
     return json({ inbox: created, inboxes: state.list() }, 201);
   };
 
-  return { route, scope, projectsIn, wire, inboxOfThread, known, place, startIn, shownOf, batchOf, noteShown, on };
+  return { route, scope, projectsIn, wire, inboxOfThread, known, place, startIn, startWithSession, startForProject, shownOf, batchOf, noteShown, on };
 }

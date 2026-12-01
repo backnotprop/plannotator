@@ -48,8 +48,8 @@ export function createInboxLiveReview(options: {
   store: InboxStore;
   /**
    * Every Inbox (multiple Inboxes, shared/inbox/stores.ts): a review's open, a comment's take back and its resolved
-   * mark run in the Inbox holding it, and a review's thread is found (and written) in any Inbox; a new one starts on
-   * `store` (placement is step 5). Absent: `store`.
+   * mark run in the Inbox holding it, and a review's thread is found (and written) in any Inbox; a new one is written
+   * on `store` and placed by `startWithSession`. Absent: `store`.
    */
   stores?: InboxRouter;
   serverSession: string;
@@ -60,8 +60,14 @@ export function createInboxLiveReview(options: {
   json: (body: unknown, status?: number) => Response;
   dataDir?: string;
   reviewCommand?: () => string[];
+  /**
+   * Multiple Inboxes: a new review thread is written inside this, with the agent's session it goes to (inbox-inboxes.ts
+   * `startWithSession`: that session's Inbox). Absent: written as it is.
+   */
+  startWithSession?: <T extends { message: InboxMessage }>(session: string, start: () => T) => T;
 }) {
   const { store, serverSession, live, json } = options;
+  const startWithSession = options.startWithSession ?? (<T>(_session: string, start: () => T): T => start());
   /** The Inbox holding message `id`; one Inbox: `store`. */
   const storeOf = (id: string): InboxStore => (options.stores ? options.stores.forMessage(id) : store);
 
@@ -115,17 +121,19 @@ export function createInboxLiveReview(options: {
       const project = await options.resolveProject(body.project_path);
       const single = comments.length === 1 && !words ? comments[0]! : null;
       const start = (named: Record<string, unknown>) =>
-        store.startPersonThread({
-          project_id: project.id,
-          body: single ? single.words : words || reviewLeadWords(comments.length),
-          to: { host: target.host, session: target.session },
-          idempotency_key: `${key}:root`,
-          ...named,
-          review_live: review,
-          ...(single ? { review_anchor: single.anchor } : {}),
-          ...(batch ? { review_batch: { id: batch, lead: true } } : {}),
-          sent_from: sentFrom,
-        }).message;
+        startWithSession(target.session, () =>
+          store.startPersonThread({
+            project_id: project.id,
+            body: single ? single.words : words || reviewLeadWords(comments.length),
+            to: { host: target.host, session: target.session },
+            idempotency_key: `${key}:root`,
+            ...named,
+            review_live: review,
+            ...(single ? { review_anchor: single.anchor } : {}),
+            ...(batch ? { review_batch: { id: batch, lead: true } } : {}),
+            sent_from: sentFrom,
+          }),
+        ).message;
       const name = `Review: ${review.title}`;
       try {
         root = start({ thread_name: name });

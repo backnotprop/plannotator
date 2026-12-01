@@ -304,6 +304,38 @@ describe("where a new thread starts", () => {
     expect(t.inboxes.inboxOfThread(t.send("ses_launched", "Split out", "Ledger rounding").id)).toBe(lab.id);
   });
 
+  test("live review: a new review thread goes in the Inbox of the agent it is sent to; a session in none, the Inbox last in front", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    // The agent's work is in Home lab; the person was last in front of the first Inbox.
+    t.shown(lab.id);
+    t.send("ses_a", "Rounding fixed.", "Ledger rounding");
+    t.shown(INBOX_FIRST_ID);
+    const review = (session: string, key: string) => t.inboxes.startWithSession(session, () => t.store.startPersonThread({ project_id: t.project.id, body: "1 comment on the code.", to: { host: "claude-code", session }, idempotency_key: key }));
+    expect(t.inboxes.inboxOfThread(review("ses_a", "r1").message.thread_id)).toBe(lab.id);
+    expect(t.inboxes.inboxOfThread(review("ses_new", "r2").message.thread_id)).toBe(INBOX_FIRST_ID);
+  });
+
+  test("pull-risk's own start: the project's only Inbox; else the one last in front when the project is in it; else the first in order that has it", async () => {
+    const t = setup();
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    const work = (await t.call("POST", "/api/inbox/inboxes", { name: "Work", colour: "amber" })).body.inbox;
+    let n = 0;
+    const auto = (holds: (inbox: string) => boolean) =>
+      t.inboxes.inboxOfThread(t.inboxes.startForProject(holds, () => t.store.startPersonThread({ project_id: t.project.id, body: "Review this PR.", to: { host: "claude-code", session: `launch:lch_${++n}` }, idempotency_key: `auto-${n}` })).message.thread_id);
+    t.shown(INBOX_FIRST_ID);
+    // The project only in Work.
+    expect(auto((inbox) => inbox === work.id)).toBe(work.id);
+    // In Home lab and Work: the one in front, else the first of them in order.
+    t.shown(work.id);
+    expect(auto((inbox) => inbox === lab.id || inbox === work.id)).toBe(work.id);
+    t.shown(INBOX_FIRST_ID);
+    expect(auto((inbox) => inbox === lab.id || inbox === work.id)).toBe(lab.id);
+    // In none yet: the Inbox last in front.
+    t.shown(work.id);
+    expect(auto(() => false)).toBe(work.id);
+  });
+
   test("rung 3: a session that continues another takes its ancestor's Inbox", async () => {
     const t = setup();
     const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;

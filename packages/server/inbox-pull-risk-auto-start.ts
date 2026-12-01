@@ -16,6 +16,11 @@ export interface PullRiskAutoStartDeps {
   projectOf: (job: PullRiskAutoJob) => Promise<string | null>;
   own: (layers: InboxPull[], threadId: string, made: InboxPullRiskAutoMake) => void;
   skillsBlock: (names: readonly string[]) => string;
+  /**
+   * Multiple Inboxes: the new thread is written inside this, with its project (inbox-inboxes.ts `startForProject`: the
+   * project's Inbox). Absent: written as it is.
+   */
+  startForProject?: (projectId: string, start: () => ReturnType<InboxStore["startPersonThread"]>) => ReturnType<InboxStore["startPersonThread"]>;
 }
 
 const SKILLS: Record<InboxPullRiskAutoMake, string[]> = { guide: ["review-curate"], picture_it: ["picture-it"] };
@@ -88,7 +93,8 @@ export function pullRiskAutoStart(deps: PullRiskAutoStartDeps): (job: PullRiskAu
     const prepared = await deps.launch.prepare({ agent: picked.agent, project_id: projectId, ...(picked.choice ? { choice: picked.choice } : {}) }, { name, body, resolveProject: deps.resolveProject, background: true, keepLastChoice: true });
     let result: ReturnType<InboxStore["startPersonThread"]>;
     try {
-      result = deps.store.startPersonThread({ project_id: prepared.project.id, body, to: prepared.to, idempotency_key: `${AUTO_KEY}${job.key}`, thread_name: name, thread_name_auto: true, thread_name_numbered: true, launch: prepared.launch });
+      const write = () => deps.store.startPersonThread({ project_id: prepared.project.id, body, to: prepared.to, idempotency_key: `${AUTO_KEY}${job.key}`, thread_name: name, thread_name_auto: true, thread_name_numbered: true, launch: prepared.launch });
+      result = deps.startForProject ? deps.startForProject(prepared.project.id, write) : write();
     } catch (error) {
       deps.launch.abandon(prepared.launch, prepared.project);
       throw error;
