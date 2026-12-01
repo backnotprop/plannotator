@@ -3,11 +3,13 @@
  * kept up to date from that store's lines); a search asks every index and merges the answers in the index's own
  * ranking: each group's rows by their rank (`scores`, higher first; the rank is what one index sorts by, the newest
  * sort included), totals summed, a thread caught in two stores mid-move said once (by its holder), a project once.
- * The window (its search does not say which Inbox it shows), the agents' `search` and the far find read it.
+ * The window's search names the Inbox it shows (`?inbox=`, as the list's read): `view`, that Inbox's stores, keeps its
+ * threads only. The agents' `search`, the far find, the phone and a read naming none read every Inbox: agents know
+ * nothing of Inboxes, and a move never hides a thread from its agent.
  *
- * With one Inbox every call is the first store's index's own call with the same arguments (the index the server
- * always made), and returns its answer itself (inbox-search-stores.test.ts). An Inbox made later gets its index on
- * the first search after.
+ * With one Inbox and no view every call is the first store's index's own call with the same arguments (the index the
+ * server always made), and returns its answer itself (inbox-search-stores.test.ts). An Inbox made later gets its index
+ * on the first search after.
  */
 import { INBOX_SEARCH_BROWSE_LIMIT, INBOX_SEARCH_CAPS, INBOX_SEARCH_GROUPS, INBOX_SEARCH_LIMIT_MAX, INBOX_SEARCH_RECENT_THREADS, type InboxSearchAnswer, type InboxSearchGroupId, type InboxSearchQuery, type InboxSearchRow } from "@plannotator/core/inbox-search";
 import { InboxSearchIndex, type InboxSearchIndexOptions } from "@plannotator/shared/inbox/search";
@@ -20,8 +22,18 @@ export interface InboxSearchReader {
   ready(): boolean;
   ensureBuilt(): Promise<void>;
   threadCount(): number;
-  search(query: InboxSearchQuery, reader?: "person" | "agent"): InboxSearchAnswer;
+  /** `view`: the stores of the Inbox the window shows (none: every Inbox's). */
+  search(query: InboxSearchQuery, reader?: "person" | "agent", view?: readonly InboxStore[] | null): InboxSearchAnswer;
 }
+
+/** Nothing found, in `answer`'s shape: the search of an Inbox no store holds yet (nothing was ever written there). */
+const nothingIn = (answer: InboxSearchAnswer): InboxSearchAnswer => {
+  if (answer.indexing) return answer;
+  const { scores: _scores, ...base } = answer;
+  const totals = answer.totals ? (Object.fromEntries(Object.keys(answer.totals).map((id) => [id, 0])) as Record<InboxSearchGroupId, number>) : null;
+  const groups = answer.groups ? Object.fromEntries(Object.keys(answer.groups).map((id) => [id, []])) : null;
+  return { ...base, threads: 0, totals, groups, recent: answer.recent ? [] : null };
+};
 
 /** The thread a row belongs to (a project row: none). */
 const threadOfRow = (row: InboxSearchRow): string | null => (row.type === "project" ? null : row.type === "thread" ? row.id : row.thread_id);
@@ -65,13 +77,15 @@ export function createInboxSearchStores(router: InboxRouter, first: InboxSearchI
     return { out, total };
   };
 
-  const merged = (query: InboxSearchQuery, reader: "person" | "agent"): InboxSearchAnswer => {
-    const all = indexes();
-    // The tags picked are the ids the window shows (one per name across Inboxes, inbox-board-stores.ts `tagsByName`):
-    // each Inbox's index is asked for its own tags of those names. The ids asked stay in, so an Inbox with none of
-    // them still filters (to nothing), never drops the filter.
+  const merged = (query: InboxSearchQuery, reader: "person" | "agent", view: readonly InboxStore[] | null): InboxSearchAnswer => {
+    const every = indexes();
+    const all = view ? every.filter(({ store }) => view.includes(store)) : every;
+    if (all.length === 0) return nothingIn(first.search(query, reader));
+    // The tags picked are the ids the window shows (one per name across every Inbox, inbox-board-stores.ts
+    // `tagsByName`): each Inbox's index is asked for its own tags of those names. The ids asked stay in, so an Inbox
+    // with none of them still filters (to nothing), never drops the filter.
     const shownTags = query.tags?.length ? new Set(query.tags) : null;
-    const idOf = shownTags ? tagsByName(all.map(({ store }) => store)).idOf : null;
+    const idOf = shownTags ? tagsByName(every.map(({ store }) => store)).idOf : null;
     const queryOf = (store: InboxStore): InboxSearchQuery =>
       shownTags && idOf ? { ...query, tags: [...new Set([...shownTags, ...store.initiatives().flatMap((tag) => (shownTags.has(idOf(tag.id)) ? [tag.id] : []))])] } : query;
     const answers = all.map(({ store, index }) => ({ store, answer: index.search({ ...queryOf(store), scores: true }, reader) }));
@@ -134,7 +148,7 @@ export function createInboxSearchStores(router: InboxRouter, first: InboxSearchI
     ready: () => (one() ? first.ready() : indexes().every(({ index }) => index.ready())),
     ensureBuilt: () => (one() ? first.ensureBuilt() : Promise.all(indexes().map(({ index }) => index.ensureBuilt())).then(() => undefined)),
     threadCount: () => (one() ? first.threadCount() : indexes().reduce((sum, { index }) => sum + index.threadCount(), 0)),
-    search: (query, reader = "person") => (one() ? first.search(query, reader) : merged(query, reader)),
+    search: (query, reader = "person", view = null) => (view ? merged(query, reader, view) : one() ? first.search(query, reader) : merged(query, reader, null)),
     dispose: () => {
       for (const [store, index] of made) if (store !== router.first) index.dispose();
     },

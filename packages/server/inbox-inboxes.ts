@@ -209,11 +209,24 @@ export function createInboxInboxes(options: {
     return startIn(having.length === 1 ? having[0] : having.length === 0 || having.includes(last) ? last : having[0], start);
   };
 
+  /**
+   * Whether a thread is in the Inbox shown (`current`): the one rule the list's rows and the reads beside it (Archived,
+   * Decide, Activity) are scoped by. None shown (no `?inbox=`, or off): null, every Inbox's.
+   */
+  const inShown = (current: string | null): ((threadId: string) => boolean) | null => {
+    if (current === null) return null;
+    const ids = known();
+    return (threadId) => inboxOfThread(threadId, ids) === current;
+  };
+
   /** The rows of one Inbox. */
   const scope = <R extends Pick<InboxListRow, "thread_id">>(rows: readonly R[], current: string): R[] => {
-    const ids = known();
-    return rows.filter((row) => inboxOfThread(row.thread_id, ids) === current);
+    const keep = inShown(current) ?? (() => true);
+    return rows.filter((row) => keep(row.thread_id));
   };
+
+  /** A linked machine's threads read as the first Inbox's: a read of the Inbox shown asks them only for the first (or none named). */
+  const readsFar = (current: string | null): boolean => current === null || current === INBOX_FIRST_ID;
 
   /**
    * The list model's `projects` for the Inbox shown: every project stays (Settings, Board and Combine read them all), and
@@ -222,7 +235,7 @@ export function createInboxInboxes(options: {
    */
   const projectsIn = <P, F>(own: readonly InboxListRow[], current: string | null, folders: (rows: readonly InboxListRow[]) => P[], far: () => F[]): { own: P[]; far: F[] } => ({
     own: folders(current === null ? own : scope(own, current)),
-    far: current === null || current === INBOX_FIRST_ID ? far() : [],
+    far: readsFar(current) ? far() : [],
   });
 
   /** The list model's `inboxes`: what waits in each, from each Inbox's sections as this list builds them. */
@@ -320,5 +333,5 @@ export function createInboxInboxes(options: {
     return json({ inbox: created, inboxes: state.list() }, 201);
   };
 
-  return { route, scope, projectsIn, wire, inboxOfThread, known, place, startIn, startWithSession, startForProject, shownOf, batchOf, noteShown, on };
+  return { route, scope, inShown, readsFar, projectsIn, wire, inboxOfThread, known, place, startIn, startWithSession, startForProject, shownOf, batchOf, noteShown, on };
 }

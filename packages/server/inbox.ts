@@ -191,11 +191,11 @@ import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } fr
 import { inboxRulesFitError } from "./inbox-rules";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { heldOnly, openInboxStores } from "@plannotator/shared/inbox/stores";
-import { activityEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
+import { activityEverywhere, archivedRowsEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
 import { allProjectsEverywhere, listRowsEverywhere, pinsEverywhere, priorityThreadsEverywhere, projectAnywhere, projectsEverywhere, stepsEverywhere, tagsEverywhere, threadPullsEverywhere, threadTagsEverywhere } from "./inbox-list-stores";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
-import { inboxArchivedRows, inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
+import { inboxListSections, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { archiveProjectEverywhere, markProjectReadEverywhere, unarchiveProjectEverywhere, unmarkProjectReadEverywhere } from "./inbox-project-batch-stores";
 import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotator/shared/inbox/reask-all";
 import {
@@ -2621,8 +2621,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const projectFilter = projectFilterOf(url);
     const offset = queryCount(url, "offset", 0, 0, Number.MAX_SAFE_INTEGER);
     const limit = queryCount(url, "limit", INBOX_ARCHIVED_PAGE, 1, INBOX_ARCHIVED_PAGE_MAX);
-    // Every Inbox's archived threads (inbox-list-stores.ts); one Inbox: the first's, as before.
-    const archived = inboxArchivedRows(listRowsEverywhere(stores));
+    // The Inbox the window shows (`?inbox=`, as the list); none named or off: every Inbox's. One Inbox: the first's, as before.
+    const archived = archivedRowsEverywhere(stores, inboxes.inShown(inboxes.shownOf(url)));
     const counts = new Map<string, { id: string; name: string; archived: number }>();
     for (const row of archived) {
       const entry = counts.get(row.project.id) ?? { id: row.project.id, name: row.project.name, archived: 0 };
@@ -2651,7 +2651,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The Archived group's read across linked machines (inbox-archived-merged.ts): only the machine a project lives on. */
   const mergedArchivedModel = async (url: URL) => {
     const own = archivedModel(url, true);
-    const ask = archivedAskOf(own.project || null, !!own.project && !!store.project(own.project), machines.projectOwner);
+    // A linked machine's threads read as the first Inbox's: asked only with it shown (or none named).
+    const ask = inboxes.readsFar(inboxes.shownOf(url)) ? archivedAskOf(own.project || null, !!own.project && !!store.project(own.project), machines.projectOwner) : null;
     const far = ask ? await machines.archivedPages(own.offset + own.limit, own.project, ask.owner) : [];
     const page = mergeArchived(own, far, (id) => stores.ofMessage(id) !== null);
     if (!page.threads.some((row) => row.machine)) return page;
@@ -6721,9 +6722,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // Each decision's project carries its repo (as a thread does), so refs on its card link there.
         // A snoozed thread's decisions wait with it (approval "inbox-snooze"): they come back with the thread.
-        // Every Inbox's (inbox-reads-stores.ts), each thread read in the Inbox holding it; one Inbox: the first's.
+        // Every Inbox's (inbox-reads-stores.ts), each thread read in the Inbox holding it; one Inbox: the first's. The
+        // Inbox the window shows (`?inbox=`, as the list) keeps its own, and a linked computer's only with the first.
         const snoozedNow = snoozedEverywhere(stores);
-        const open = openDecisionsEverywhere(stores, { projectId: projectFilterOf(url) }).filter((decision) => !snoozedNow.has(decision.thread.id));
+        const shown = inboxes.shownOf(url);
+        const open = openDecisionsEverywhere(stores, { projectId: projectFilterOf(url) }, inboxes.inShown(shown)).filter((decision) => !snoozedNow.has(decision.thread.id));
         await writerReposRead(open.map((decision) => stores.forMessage(decision.message.id).message(decision.message.id)?.from_project));
         const decisions = open.map((decision) => {
           // The thread's own folder: `thread.project` is the head of a combined project.
@@ -6734,7 +6737,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
         });
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
-        const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.read() : [];
+        const far = url.searchParams.get("machines") === "1" && inboxes.readsFar(shown) ? await machines.farDecisions.read() : [];
         return json({ serverSession, cursor: store.cursor(), decisions: mergeDecisions(decisions, far, (id) => !!stores.forThread(id).thread(id), projectFilterOf(url)) });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
@@ -6747,7 +6750,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const span = activitySpanOf(url);
-        return json(perfPhase("activity", () => activityEverywhere(stores, { ...span, projectId: projectFilterOf(url) })));
+        // The Inbox the window shows (`?inbox=`, as the list); none named or off: every Inbox's.
+        return json(perfPhase("activity", () => activityEverywhere(stores, { ...span, projectId: projectFilterOf(url) }, inboxes.inShown(inboxes.shownOf(url)))));
       }
       // From another machine a Combine, and a Tidy with the person's words, start only from a press in a window there
       // (`forwardsNow`): its Inbox checked that and marked it; this door trusts its token, never a bare call.
@@ -8121,12 +8125,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Capabilities on the seam (Plans, inbox-capability.ts): off, or not the owner's window on this computer, its paths are 404 as if absent.
       const capable = await routeInboxCapabilities(capabilities, req, url, { local: via === "local" && !fromDeviceDoor.has(req), crossSite: () => crossSiteCardRead(req), serverSession });
       if (capable) return capable;
-      // Search: a read route (and the recent searches the window writes on opening a result).
-      const searched = await search.handle(req, url, {
-        linked: () => machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked").map((machine) => ({ id: machine.id, name: machine.name, online: machine.state === "online", marks: machine.marks })),
-        projectOwner: (projectId) => machines.projectOwner(projectId),
-        forward: (forwarded, target) => machines.route(forwarded, target, via),
-      });
+      // Search: a read route (and the recent searches the window writes on opening a result). The window's names the
+      // Inbox it shows (`?inbox=`, as the list): that Inbox's stores, as the Board reads; none named or off: every Inbox's.
+      const searched = await search.handle(
+        req,
+        url,
+        {
+          linked: () => machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked").map((machine) => ({ id: machine.id, name: machine.name, online: machine.state === "online", marks: machine.marks })),
+          projectOwner: (projectId) => machines.projectOwner(projectId),
+          forward: (forwarded, target) => machines.route(forwarded, target, via),
+        },
+        (asked) => {
+          const shown = inboxes.shownOf(asked);
+          return shown === null ? null : { stores: boardStores(stores, shown, inboxes.known()), far: inboxes.readsFar(shown) };
+        },
+      );
       if (searched) return searched;
       // The composers' skill picker and the SKILL.md a Send pastes in (inbox-skills.ts): read routes.
       const skills = inboxSkillsRoute(req, url, { codeReview: codeReviewOn(), routines: scheduledCap.on(), diagrams: chapterDiagramsOn() });

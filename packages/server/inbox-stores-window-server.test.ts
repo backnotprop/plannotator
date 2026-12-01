@@ -291,4 +291,67 @@ describe("Move to Inbox… on a running Inbox (switch on)", () => {
     const board = await read(`/api/inbox/cards?inbox=${BOX}`);
     expect(board.threads[moving.thread]?.thread_id).toBe(moving.thread);
   });
+
+  test("Archived, the decisions, Activity and search read the Inbox the window names; none named, or the switch off: every Inbox's", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-shown-reads-server-")));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    // Two asking threads and two archived ones in the first Inbox, and a second Inbox named Work, before the start.
+    const before = openInboxStores(dataDir);
+    before.first.inboxes.create("Work", "green", BOX);
+    const harbor = before.first.ensureProject({ name: "harbor", root: "/work/harbor" });
+    const ask = (subject: string) => before.first.sendMessage({ project_id: harbor.id, author: AGENT, subject, body: [":::question", "Renew the certificate today?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n") }).message.thread_id;
+    const archived = (subject: string) => {
+      const id = before.first.sendMessage({ project_id: harbor.id, author: AGENT, subject, body: "Bob Tully: done." }).message.thread_id;
+      before.first.resolveThread(id, true, "person");
+      return id;
+    };
+    const moving = ask("Renewal plan");
+    const staying = ask("Renewal docs");
+    const archivedMoving = archived("Renewal notes");
+    const archivedStaying = archived("Renewal log");
+    const start = (multipleInboxes: boolean) => startInboxServer({ dataDir, phones: false, multipleInboxes });
+    let server = await start(true);
+    servers.push(server);
+    const read = async (path: string) => {
+      const res = await fetch(`http://127.0.0.1:${server.port}${path}`);
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, any>;
+    };
+    for (const id of [moving, archivedMoving]) {
+      const moved = await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${id}/inbox`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ inbox: BOX }) });
+      expect(moved.status).toBe(200);
+    }
+    const span = `from=${encodeURIComponent(new Date(Date.now() - 86_400_000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 3_600_000).toISOString())}`;
+    const shown = async (inbox: string | null) => {
+      const named = inbox ? `inbox=${inbox}` : "";
+      let found: Record<string, any> = {};
+      for (let tries = 0; tries < 40; tries++) {
+        found = await read(`/api/inbox/search?q=renewal${named ? `&${named}` : ""}`);
+        if (!found.indexing) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const page = await read(`/api/inbox/threads/archived${named ? `?${named}` : ""}`);
+      return {
+        archived: (page.threads as { thread_id: string }[]).map((row) => row.thread_id).sort(),
+        archivedTotal: page.total as number,
+        decisions: [...new Set((await read(`/api/inbox/decisions${named ? `?${named}` : ""}`)).decisions.map((one: { thread: { id: string } }) => one.thread.id))].sort(),
+        activity: ((await read(`/api/inbox/activity?${span}${named ? `&${named}` : ""}`)).threads as { thread_id: string }[]).map((row) => row.thread_id).sort(),
+        search: ((found.groups?.threads ?? []) as { id: string }[]).map((row) => row.id).sort(),
+      };
+    };
+    const sorted = (...ids: string[]) => [...ids].sort();
+    expect(await shown(BOX)).toEqual({ archived: [archivedMoving], archivedTotal: 1, decisions: [moving], activity: sorted(moving, archivedMoving), search: sorted(moving, archivedMoving) });
+    expect(await shown(INBOX_FIRST_ID)).toEqual({ archived: [archivedStaying], archivedTotal: 1, decisions: [staying], activity: sorted(staying, archivedStaying), search: sorted(staying, archivedStaying) });
+    const every = { archived: sorted(archivedMoving, archivedStaying), archivedTotal: 2, decisions: sorted(moving, staying), activity: sorted(moving, staying, archivedMoving, archivedStaying), search: sorted(moving, staying, archivedMoving, archivedStaying) };
+    expect(await shown(null)).toEqual(every);
+    // The switch off: `inbox=` is not read, so a window that still sends it gets every Inbox's, as main answers.
+    server.stop();
+    servers.splice(servers.indexOf(server), 1);
+    server = await start(false);
+    servers.push(server);
+    expect(await shown(BOX)).toEqual(every);
+  });
 });

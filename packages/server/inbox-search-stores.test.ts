@@ -12,6 +12,7 @@ import type { InboxSearchAnswer, InboxSearchQuery } from "@plannotator/core/inbo
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import { openInboxStores } from "@plannotator/shared/inbox/stores";
+import { boardStores } from "./inbox-board-stores";
 import { createInboxSearchStores } from "./inbox-search-stores";
 
 const roots: string[] = [];
@@ -102,4 +103,43 @@ test("a tag picked in search (the id the window shows for its name) finds the th
   expect(threadIds(w.reader.search({ q: "", tags: [shown.id] }))).toEqual([w.tls]);
   // An Inbox with no tag of that name still filters: the first's untagged thread is not found.
   expect(threadIds(w.reader.search({ q: "docs", tags: [shown.id] }))).toEqual([]);
+});
+
+test("the window's search with an Inbox shown finds that Inbox's threads only (its tag by the shown id too); with none named, and for agents, every Inbox's", async () => {
+  const w = seeded();
+  const person = { kind: "person" } as const;
+  const shownTag = w.stores.first.createInitiative({ name: "Payments", by: person });
+  w.stores.first.inboxes.create("Work", "green", WORK);
+  // An Inbox nothing was ever written to: defined, with no store yet.
+  const EMPTY = `box_01KWRP${"7".repeat(20)}`;
+  w.stores.first.inboxes.create("Studio", "teal", EMPTY);
+  w.stores.moveThread(w.tls, WORK);
+  const work = w.stores.opened(WORK)!;
+  work.setThreadTag(w.tls, work.createInitiative({ name: "payments", by: person }).id, true);
+  await w.reader.ensureBuilt();
+  // The view as the route builds it (inbox.ts): the stores of the Inbox shown.
+  const live = w.stores.first.inboxes.live();
+  const viewOf = (inbox: string) => boardStores(w.stores, inbox, live);
+  expect(threadIds(w.reader.search({ q: "renewal" }, "person", viewOf(WORK)))).toEqual([w.tls]);
+  expect(threadIds(w.reader.search({ q: "docs" }, "person", viewOf(WORK)))).toEqual([]);
+  expect(threadIds(w.reader.search({ q: "", tags: [shownTag.id] }, "person", viewOf(WORK)))).toEqual([w.tls]);
+  const groupRead: InboxSearchQuery = { q: "certificate", group: "messages", offset: 0, limit: 10 };
+  expect(messageThreads(w.reader.search(groupRead, "person", viewOf(WORK)))).toEqual([w.tls, w.tls]);
+  expect(w.reader.search(groupRead, "person", viewOf(INBOX_FIRST_ID)).totals?.messages).toBe(0);
+  expect(threadIds(w.reader.search({ q: "renewal" }, "person", viewOf(INBOX_FIRST_ID)))).toEqual([]);
+  expect(threadIds(w.reader.search({ q: "docs" }, "person", viewOf(INBOX_FIRST_ID)))).toEqual([w.docs]);
+  // The recent threads (no words): each Inbox's own.
+  expect((w.reader.search({ q: "" }, "person", viewOf(WORK)).recent ?? []).map((row) => row.id)).not.toContain(w.docs);
+  // An Inbox with no store yet finds nothing, and says so in the answer's shape.
+  expect(viewOf(EMPTY)).toEqual([]);
+  const none = w.reader.search({ q: "renewal" }, "person", viewOf(EMPTY));
+  expect([none.threads, threadIds(none), Object.values(none.totals ?? {}).every((n) => n === 0)]).toEqual([0, [], true]);
+  // None named (the phone, a linked computer, the switch off) and the agents' search: every Inbox's.
+  expect(threadIds(w.reader.search({ q: "renewal" })).filter((id) => id === w.tls)).toHaveLength(1);
+  expect(messageThreads(w.reader.search({ ...groupRead, scores: true }, "agent"))).toEqual([w.tls, w.tls]);
+  // Caught mid-move (a crash right after the copy): found once across the two Inboxes' searches.
+  expect(() => w.stores.moveThread(w.tls, INBOX_FIRST_ID, { fault: (stage) => { if (stage === "copied") throw new Error("crash"); } })).toThrow("crash");
+  await w.reader.ensureBuilt();
+  const found = [...threadIds(w.reader.search({ q: "renewal" }, "person", viewOf(WORK))), ...threadIds(w.reader.search({ q: "renewal" }, "person", viewOf(INBOX_FIRST_ID)))];
+  expect(found.filter((id) => id === w.tls)).toHaveLength(1);
 });

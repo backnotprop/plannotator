@@ -9,8 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_FIRST_ID } from "@plannotator/core/inbox-inboxes";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
-import { openInboxStores } from "@plannotator/shared/inbox/stores";
-import { activityEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
+import { openInboxStores, type InboxStores } from "@plannotator/shared/inbox/stores";
+import { createInboxInboxes } from "./inbox-inboxes";
+import { activityEverywhere, archivedRowsEverywhere, openDecisionsEverywhere, snoozedEverywhere } from "./inbox-reads-stores";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -61,4 +62,63 @@ test("a thread moved into another Inbox keeps its decisions in the queue's order
   expect(w.stores.first.isThreadRoot(w.auth) && w.stores.opened(WORK)!.isThreadRoot(w.auth)).toBe(true);
   expect(openDecisionsEverywhere(w.stores, { projectId: null }).map((decision) => decision.id)).toEqual(before);
   expect(JSON.stringify(activityEverywhere(w.stores, DAY))).toBe(activityBefore);
+});
+
+/** The Inbox module as the server wires it (switch on, Work defined): its `inShown` is the list's own rule. */
+function wired(stores: InboxStores) {
+  stores.first.inboxes.create("Work", "green", WORK);
+  return createInboxInboxes({
+    on: () => true,
+    store: stores.first,
+    moveThread: (threadId, to, placed) => stores.moveThread(threadId, to, placed ? { placed: true } : {}),
+    placeThreads: (threadIds, to) => stores.moveThreads(threadIds, to, { placed: true }).refused,
+    holderOf: (threadId) => stores.forThread(threadId),
+    heldIn: (threadId) => {
+      const held = stores.ofThread(threadId);
+      return held ? stores.boxOf(held) : null;
+    },
+    serverSession: "srv",
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+  });
+}
+
+test("with an Inbox shown, Archived, the decisions and Activity are that Inbox's threads only; none named: every Inbox's", () => {
+  const w = seeded();
+  const first = w.stores.first;
+  const fern = first.project(w.project)!;
+  // Archived: one stays in the first Inbox, one goes to Work with the auth thread.
+  const old = first.sendMessage({ project_id: fern.id, author: agent, body: "Old notes", subject: "Old" }).message.id;
+  const gone = first.sendMessage({ project_id: fern.id, author: agent, body: "Bob Tully: shipped", subject: "Shipped" }).message.id;
+  first.resolveThread(old, true, "person");
+  first.resolveThread(gone, true, "person");
+  const inboxes = wired(w.stores);
+  w.stores.moveThread(w.auth, WORK);
+  w.stores.moveThread(gone, WORK);
+  const read = (shown: string | null) => {
+    const keep = inboxes.inShown(shown);
+    return {
+      decisions: openDecisionsEverywhere(w.stores, { projectId: null }, keep).map((decision) => decision.thread.id),
+      projectDecisions: openDecisionsEverywhere(w.stores, { projectId: w.project }, keep).map((decision) => decision.thread.id),
+      activity: activityEverywhere(w.stores, DAY, keep).threads.map((row) => row.thread_id).sort(),
+      archived: archivedRowsEverywhere(w.stores, keep).map((row) => row.thread_id),
+    };
+  };
+  const work = read(WORK);
+  expect(work.decisions).toEqual([w.auth]);
+  expect(work.projectDecisions).toEqual([w.auth]);
+  expect(work.activity).toEqual([w.auth, gone].sort());
+  expect(work.archived).toEqual([gone]);
+  const home = read(INBOX_FIRST_ID);
+  expect(home.decisions).toEqual([w.docs]);
+  expect(home.activity).toEqual([w.docs, old].sort());
+  expect(home.archived).toEqual([old]);
+  // None named (the phone, a linked computer, the switch off): every Inbox's, each once.
+  const all = read(null);
+  expect(inboxes.inShown(null)).toBeNull();
+  expect([...all.decisions].sort()).toEqual([w.auth, w.docs].sort());
+  expect(all.activity).toEqual([w.auth, w.docs, old, gone].sort());
+  expect([...all.archived].sort()).toEqual([old, gone].sort());
+  // A linked computer's threads read as the first Inbox's: asked for the first Inbox and for none named only.
+  expect([inboxes.readsFar(null), inboxes.readsFar(INBOX_FIRST_ID), inboxes.readsFar(WORK)]).toEqual([true, true, false]);
 });
