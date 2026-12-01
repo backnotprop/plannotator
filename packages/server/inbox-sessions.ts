@@ -252,7 +252,8 @@ interface SeenSession {
   blockedSaid?: number;
   /**
    * The `idle_since` its last busy word carried (its connection's last idle start, ms), and when that word came (this
-   * Inbox's clock): an idle word whose `idle_since` is not newer was said before that busy one (STALE_IDLE_MS).
+   * Inbox's clock): an idle word whose `idle_since` is not newer was said before that busy one, while within STALE_IDLE_MS of it either way (so a clock stepped back
+   * does not hold it).
    * Absent: the busy word carried none.
    */
   busySaid?: { idleSince: number; at: number };
@@ -556,9 +557,10 @@ export function createInboxLiveSessions(options: {
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
-      // Said before the busy word that stands (STALE_IDLE_MS): that turn is still the latest word.
+      // Said before the busy word that stands, within STALE_IDLE_MS of it either way (a clock stepped back holds it no
+      // longer): that turn is still the latest word.
       const mark = entry.busy === true ? entry.busySaid : undefined;
-      if (said !== null && mark && said <= mark.idleSince && at - mark.at < STALE_IDLE_MS) return;
+      if (said !== null && mark && said <= mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
       entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;

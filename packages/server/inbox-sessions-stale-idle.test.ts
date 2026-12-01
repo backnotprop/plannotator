@@ -104,6 +104,16 @@ test("no idle_since (or not in ms): the latest word stands, as before", async ()
   expect(busy()).toBe(false);
 });
 
+test("the clock stepping back does not hold the session busy: the turn's real end lands", async () => {
+  const { poll, state, busy, pass } = world();
+  await poll({ busy: false, idle_since: 999_000 });
+  state({ busy: true, idle_since: 999_000 });
+  // The computer's clock steps back ten minutes, then the turn ends: its idle_since, by the stepped clock, is older.
+  pass(-600_000);
+  state({ busy: false, idle_since: 400_500 });
+  expect(busy()).toBe(false);
+});
+
 test("once the busy word has gone quiet, an older idle word stands: a session never stays busy for good", async () => {
   const { poll, state, busy, pass } = world();
   await poll({ busy: false, idle_since: 500 });
