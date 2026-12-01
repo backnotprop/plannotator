@@ -110,21 +110,62 @@ export function createInboxInboxes(options: {
   /** While a window's request writes its new thread (`startIn`): the Inbox it named. */
   let asked: string | null = null;
 
+  /**
+   * New threads placed in another Inbox while the first store writes them: each moves into that Inbox's store right
+   * after the request that wrote it (as the start-up fold moves them, marked placed), so its store, its Board card and
+   * its list row agree at once. Batched: every thread placed in one tick moves together, each store re-read once.
+   */
+  const placedNow = new Map<string, string>();
+  let settleQueued = false;
+  const settlePlaced = () => {
+    settleQueued = false;
+    const { placeThreads, heldIn } = options;
+    if (!placeThreads || !heldIn) return placedNow.clear();
+    const into = new Map<string, string[]>();
+    // Only a thread the first store holds and the side file still puts in that Inbox (a write that failed left none).
+    for (const [threadId, inbox] of placedNow) if (heldIn(threadId) === INBOX_FIRST_ID && state.inboxOf(threadId) === inbox) (into.get(inbox) ?? into.set(inbox, []).get(inbox)!).push(threadId);
+    placedNow.clear();
+    for (const [inbox, threadIds] of into) {
+      const stays = new Map<string, unknown>();
+      try {
+        for (const { thread_id, error } of placeThreads(threadIds, inbox)) stays.set(thread_id, error);
+      } catch (error) {
+        for (const threadId of threadIds) stays.set(threadId, error);
+      }
+      for (const threadId of threadIds) {
+        const error = stays.get(threadId);
+        // Not moved now: its side-file entry keeps it in that Inbox's list, and the next start's fold tries again.
+        if (stays.has(threadId)) process.stderr.write(`plannotator inbox: thread ${threadId} stays where it is for now: ${error instanceof Error ? error.message : String(error)}\n`);
+        else state.threadMoved(threadId, inbox);
+      }
+    }
+  };
+  const placedElsewhere = (root: InboxMessage, inbox: string): string => {
+    if (inbox !== INBOX_FIRST_ID && options.placeThreads && options.heldIn) {
+      placedNow.set(root.id, inbox);
+      if (!settleQueued) {
+        settleQueued = true;
+        setImmediate(settlePlaced);
+      }
+    }
+    return inbox;
+  };
+
   const place = (root: InboxMessage): string | null => {
     if (!on()) return null;
-    if (root.author.kind !== "agent") return asked ?? lastShown();
+    if (root.author.kind !== "agent") return placedElsewhere(root, asked ?? lastShown());
     const session = root.author.session?.trim() || null;
-    if (!session) return lastShown();
+    if (!session) return placedElsewhere(root, lastShown());
     // A deleted Inbox is never written again (a session bound to it is placed by the ladder once more). An id not
     // known here yet (a linked computer's) is kept, as Move to Inbox… keeps it.
     const alive = (id: string | undefined): id is string => id !== undefined && !state.isDeleted(id);
     const fixed = state.sessionInbox(session);
-    if (alive(fixed)) return fixed;
+    if (alive(fixed)) return placedElsewhere(root, fixed);
     // A conversation that goes on under a new id keeps its ancestor's Inbox.
     const inherited = (options.continuesOf?.(session) ?? []).map((old) => state.sessionInbox(old)).find(alive);
     const inbox = inherited ?? lastShown();
     state.bindSession(session, inbox);
-    return inbox;
+    return placedElsewhere(root, inbox);
   };
   store.placeNewThreads(place);
 

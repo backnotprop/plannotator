@@ -4653,8 +4653,9 @@ export class InboxStore {
 
   private appendMessage(message: InboxMessage, at: string): void {
     // A new thread starts in the Inbox the server places it in (multiple Inboxes, inbox-inboxes.ts), kept in its side
-    // file before the line is written, so the line's event already says which Inbox it is in. None: the first.
-    if (this.placeThread && message.id === message.thread_id && !this.messages.has(message.id)) {
+    // file before the line is written, so the line's event already says which Inbox it is in. None: the first. A
+    // routine's run is never placed: its thread is born in the routine's own Inbox, the store writing it.
+    if (this.placeThread && message.id === message.thread_id && !message.scheduled_run && !this.messages.has(message.id)) {
       const inbox = this.placeThread(message);
       if (inbox && inbox !== INBOX_FIRST_ID) this.inboxes.setThread(message.id, inbox, true);
     }

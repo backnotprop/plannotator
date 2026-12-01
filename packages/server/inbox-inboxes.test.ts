@@ -352,6 +352,30 @@ describe("where a new thread starts", () => {
     for (const file of files) expect(readFileSync(file, "utf8")).not.toContain(lab.id);
   });
 
+  test("with the stores wired, a new thread placed in another Inbox is in that Inbox's store right after its write; a routine's run is never placed", async () => {
+    const t = setup(undefined, true);
+    const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
+    t.shown(lab.id);
+    const placed = t.send("ses_lab", "Starts here", "Quill glossary pass");
+    const mine = t.inboxes.startIn(lab.id, () => t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the glossary.", to: { host: "claude-code", session: "ses_live" }, idempotency_key: "k1" }));
+    const run = t.store.writeScheduledLine({
+      project_id: t.project.id,
+      thread_id: null,
+      name: "Nightly ledger check",
+      body: "Check the ledger exports.",
+      key: "sch_1:run:1",
+      scheduled_run: { scheduled_id: "sch_1", name: "Nightly ledger check", run: 1, due_at: "2026-11-20T09:00:00.000Z", by: "schedule" },
+    }).message;
+    // The tick after the writes: the placed threads moved, as the person's Move does, with no side-file entry left.
+    await new Promise((resolve) => setImmediate(resolve));
+    const box = t.stores!.opened(lab.id)!;
+    for (const id of [placed.thread_id, mine.message.thread_id]) {
+      expect([box.isThreadRoot(id), t.store.isThreadRoot(id), t.inboxes.inboxOfThread(id)]).toEqual([true, false, lab.id]);
+    }
+    expect(t.store.inboxes.placedThreads()).toEqual([]);
+    expect([t.store.isThreadRoot(run.thread_id), t.inboxes.inboxOfThread(run.thread_id)]).toEqual([true, INBOX_FIRST_ID]);
+  });
+
   test("thread names stay per project: an agent's named follow-up reaches the same thread after it was moved", async () => {
     const t = setup();
     const lab = (await t.call("POST", "/api/inbox/inboxes", { name: "Home lab", colour: "teal" })).body.inbox;
