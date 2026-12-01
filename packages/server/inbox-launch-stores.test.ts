@@ -127,3 +127,20 @@ test("a routine in a second Inbox runs there: its run's launch starts and settle
   expect(w.launch.gone(thread, session)).toBe(false);
   expect(w.scheduled.rowOf(w.box.scheduledThread(w.routine.id)!)).toMatchObject({ runs: 1, thread_id: thread, state: "running" });
 });
+
+test("a routine's later run in a second Inbox is the thread's launch: the reply's `resumes` reads that run's session", async () => {
+  const w = world();
+  w.clock.now = Date.parse("2026-11-16T14:00:10.000Z");
+  await w.scheduled.check();
+  const thread = w.box.scheduledThread(w.routine.id)!.thread_id!;
+  const dividers = () => w.box.threadMessageIds(thread).map((id) => w.box.message(id)!).filter((m) => m.scheduled_run);
+  await until(() => !!dividers()[0]!.launch!.session_ref);
+  // The next day's run: a new divider in the same thread, not its root, so only the thread's newest run names it.
+  w.clock.now = Date.parse("2026-11-17T14:00:10.000Z");
+  await w.scheduled.check();
+  await until(() => dividers().length === 2 && !!dividers()[1]!.launch!.session_ref);
+  const second = dividers()[1]!;
+  expect(second.id).not.toBe(thread);
+  const session = w.box.message(second.id)!.to!.session;
+  expect(w.launch.resumes(thread, session)).toBe(true);
+});
