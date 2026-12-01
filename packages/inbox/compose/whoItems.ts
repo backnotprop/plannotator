@@ -2,8 +2,9 @@
  * The who panel's rules (approval "new-message-launcher-v3", round 5 of the agent menu; shots who-r5-*): what To's
  * arrow shows once the dialog body turns into a panel. Pure, so they are tested without a DOM (whoItems.test.ts).
  *
- * - "Running sessions": ONE flat list, newest first by when each started (the time the product has today; last-active
- *   needs server data), no cap and no "N more running". With words in the filter every computer's sessions that match
+ * - "Running sessions": ONE flat list, the session last sent to first while it runs (To's rule, as before), then newest
+ *   first by when each started (the time the product has today; last-active needs server data), no cap and no
+ *   "N more running". With words in the filter every computer's sessions that match
  *   (by agent, name, project, or the computer's name), as To's filter always did.
  * - "New session in <project>": one row per agent that can start on the chosen computer, in its default project
  *   (`defaultStartProject`, To's own rule). Another computer's agents that can't start show with core's words
@@ -42,8 +43,15 @@ export interface WhoItems {
 const words = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 const startedAt = (row: PickerRow) => Date.parse(row.target.started_at) || 0;
 
-export function whoItems(input: { machines: readonly ToMachine[]; chosen: string; query: string; current: { id: string | null; root: string | null } | null }): WhoItems {
-  const { machines, query, current } = input;
+export function whoItems(input: {
+  machines: readonly ToMachine[];
+  chosen: string;
+  query: string;
+  current: { id: string | null; root: string | null } | null;
+  /** The session the person last sent to: it leads the list while it runs (To's rule, `composeGroups`). */
+  last?: string | null;
+}): WhoItems {
+  const { machines, query, current, last = null } = input;
   const many = machines.length > 1;
   const typed = words(query);
   const m = machines.find((x) => x.key === input.chosen) ?? machines[0];
@@ -52,7 +60,7 @@ export function whoItems(input: { machines: readonly ToMachine[]; chosen: string
   // Typing looks across every computer; browsing, the chosen one.
   const sessions = (typed.length ? machines : [m])
     .flatMap((x) => pickerRows(typed.length ? filterGroups(x.groups, query, many ? x.name : '') : x.groups, x.groups).map((row) => ({ key: row.target.session, row, machine: x })))
-    .sort((a, b) => startedAt(b.row) - startedAt(a.row));
+    .sort((a, b) => Number(b.key === last) - Number(a.key === last) || startedAt(b.row) - startedAt(a.row));
 
   const launch = m.launch;
   const hits = (hay: string) => typed.every((w) => hay.toLowerCase().includes(w));

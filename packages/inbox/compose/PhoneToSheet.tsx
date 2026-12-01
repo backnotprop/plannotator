@@ -35,6 +35,7 @@ export function PhoneToSheet({
   host,
   machines,
   opensOn,
+  last = null,
 }: {
   open: boolean;
   groups: readonly ComposeGroup[];
@@ -52,6 +53,8 @@ export function PhoneToSheet({
   machines?: readonly ToMachine[];
   /** The machine the chips open on. */
   opensOn?: string;
+  /** The session the person last sent to: it leads the list while it runs. */
+  last?: string | null;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
@@ -67,7 +70,7 @@ export function PhoneToSheet({
     [machines, groups, start],
   );
   const typing = query.trim() !== '';
-  const items = useMemo(() => whoItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
+  const items = useMemo(() => whoItems({ machines: all, chosen, query, current: start?.current ?? null, last }), [all, chosen, query, start?.current, last]);
   const starts = items.starts.filter((s): s is Extract<WhoStart, { type: 'start' }> => s.type === 'start');
   const notReady = items.starts.filter((s): s is Extract<WhoStart, { type: 'notReady' }> => s.type === 'notReady');
   // What ↓ ↑ walk: the sessions that can take a message, then the agents.

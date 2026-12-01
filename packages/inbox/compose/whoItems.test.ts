@@ -70,6 +70,15 @@ test('running sessions: one flat list across projects, newest first, no cap; the
   expect(two.none).toBe(false);
 });
 
+test("the session last sent to leads while it runs (To's rule), the rest newest first; typing keeps it first when it matches", () => {
+  const m = studio();
+  const codex = m.groups.flatMap((g) => g.sessions).find((s) => s.host === 'codex')!.session;
+  expect(labels(whoItems({ machines: [m], chosen: HERE, query: '', current: null, last: codex }))).toEqual(['codex:', 'claude-code:deploy-notes', 'claude-code:Rate limits']);
+  expect(labels(whoItems({ machines: [m], chosen: HERE, query: 'harbor', current: null, last: codex }))).toEqual(['codex:', 'claude-code:deploy-notes']);
+  // Ended (not in the list): nothing moves.
+  expect(labels(whoItems({ machines: [m], chosen: HERE, query: '', current: null, last: 'ses_gone' }))).toEqual(['claude-code:deploy-notes', 'claude-code:Rate limits', 'codex:']);
+});
+
 test('new sessions: one row per agent that starts there, in its default project; the caption names that project', () => {
   const items = whoItems({ machines: [studio(), laptop()], chosen: HERE, query: '', current: null });
   expect(items.project).toBe('harbor');

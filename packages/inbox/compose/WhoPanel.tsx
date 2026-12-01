@@ -25,6 +25,7 @@ export function WhoPanel({
   selected,
   opensOn = HERE,
   current,
+  last = null,
   onPick,
   onStart,
   onClose,
@@ -34,6 +35,8 @@ export function WhoPanel({
   selected: string | null;
   opensOn?: string;
   current: { id: string | null; root: string | null } | null;
+  /** The session the person last sent to: it leads "Running sessions" while it runs. */
+  last?: string | null;
   onPick: (target: ComposeTarget, machine: string | null) => void;
   onStart: (start: ComposeStart) => void;
   onClose: () => void;
@@ -41,7 +44,7 @@ export function WhoPanel({
   const [query, setQuery] = useState('');
   const [rail, setRail] = useState(machines.some((m) => m.key === opensOn) ? opensOn : (machines[0]?.key ?? HERE));
   const typing = query.trim() !== '';
-  const items = useMemo(() => whoItems({ machines, chosen: rail, query, current }), [machines, rail, query, current]);
+  const items = useMemo(() => whoItems({ machines, chosen: rail, query, current, last }), [machines, rail, query, current, last]);
   const railShown = machines.length > 1 && !typing;
   const one = items.none;
   const sessionKeys = items.sessions.map((s) => s.key);

@@ -1670,9 +1670,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
       )}
       {/* The one place To's list splits: a phone's is a bottom sheet (kept mounted, for its way out), a computer's the list under To. */}
       {phone ? (
-        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
+        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} last={lastSent} />
       ) : (
-        picker && <WhoPanel machines={toMachines} selected={toSelected} opensOn={toOpensOn} current={toStart?.current ?? null} onPick={pickSession} onStart={pickStart} onClose={closePicker} />
+        picker && <WhoPanel machines={toMachines} selected={toSelected} opensOn={toOpensOn} current={toStart?.current ?? null} last={lastSent} onPick={pickSession} onStart={pickStart} onClose={closePicker} />
       )}
       {launchChoice.menu()}
       {/* Where a new session starts: a computer's dialog body turns into the where panel (V3 · Panel); a phone's menu. */}
