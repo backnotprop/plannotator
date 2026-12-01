@@ -152,7 +152,7 @@ import { encodeAppHtml, negotiateAppHtmlEncoding, prepareAppHtml } from "@planno
 import { openPackedApp, packedAppResponse, PACKED_ASSET_ROUTE_PREFIX, PACKED_ASSETS_MARKER } from "@plannotator/shared/packed-app";
 import { encodeInboxResponse } from "./inbox-encoding";
 import type { InboxSearchIndex, InboxSearchIndexOptions } from "@plannotator/shared/inbox/search";
-import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecisionLines } from "@plannotator/shared/inbox/decision-data";
+import { DecisionDataAborted, decisionDataCsv, decisionDataSummary } from "@plannotator/shared/inbox/decision-data";
 import { createInboxSearchRoutes, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
@@ -418,6 +418,7 @@ import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOp
 import { createInboxPullStates, readInboxReviewLink } from "./inbox-reviews";
 import { createInboxReviewIndexes, inboxKeepsProject, reviewRowsIn } from "./inbox-reviews-stores";
 import { boardCards, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
+import { decisionDataEverywhere, diskUsageEverywhere } from "./inbox-stats-stores";
 import { moveThreadTelling } from "./inbox-moved-line";
 import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
 import { inboxThreadPullsSummary, type InboxThreadPull } from "@plannotator/core/inbox-types";
@@ -4518,7 +4519,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     tour: tourState(),
     /** Settings → Prompts: the Inbox reminder and the plan, review and annotate prompts. */
     prompts: promptsState(),
-    ...(withStore ? { store: perfPhase("disk", () => store.diskUsage()) } : {}),
+    ...(withStore ? { store: perfPhase("disk", () => diskUsageEverywhere(stores)) } : {}),
     /** Settings → Storage's folder, so its line is drawn before the count. The sizes are their own read: GET /api/inbox/settings/storage. */
     store_dir: store.dir,
     /** Whether this Inbox serves phones; the window shows the Phones block only then. */
@@ -7657,7 +7658,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const tz = Number(url.searchParams.get("tz") ?? "0");
         const now = Date.now();
         const since = Number.isFinite(days) && days > 0 ? now - days * 86_400_000 : null;
-        const input = { ...store.decisionDataInput(), deleted: await readDecisionLines(store.dir) };
+        // Multiple Inboxes: every Inbox's (one Inbox: the first store's own input and kept lines), inbox-stats-stores.ts.
+        const input = await decisionDataEverywhere(stores);
         try {
           if (url.searchParams.get("format") === "csv") {
             const csv = await decisionDataCsv(input, since, req.signal);
@@ -7720,7 +7722,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (path === "/api/inbox/settings/storage") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-        return json(perfPhase("disk", () => store.diskUsage()));
+        return json(perfPhase("disk", () => diskUsageEverywhere(stores)));
       }
       // Settings → Capabilities' switches alone, for a linked computer's window (the door's `GET capabilities`); the door's
       // `POST capabilities` writes them through the settings route below, with those keys only.

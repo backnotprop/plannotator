@@ -42,9 +42,9 @@ export interface InboxLineFeed {
 /**
  * Why a reader reads every Inbox instead of the one in view: an agent's read (agents never lose sight of a
  * thread), the badges and notifications, a search of all Inboxes, the switcher's counts, the device door, the
- * routine clock, the wakes, a sweep. Named so each "all" says why.
+ * routine clock, the wakes, a sweep, Settings' counts (Decision data, Storage). Named so each "all" says why.
  */
-export type InboxStoresWhy = "agent" | "badge" | "search-all" | "switcher" | "door" | "clock" | "wake" | "gc" | "feed";
+export type InboxStoresWhy = "agent" | "badge" | "search-all" | "switcher" | "door" | "clock" | "wake" | "gc" | "feed" | "settings";
 
 /**
  * The router as a server module sees it: the first store, a store by thread or by message, and every store. The
