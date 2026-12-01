@@ -92,7 +92,7 @@ import {
   folderProject,
   untildePath,
   SCRATCH_PICK,
-  sendThreadName,
+  sendThreadName, joinThreadKey,
   suggestThreadName,
   threadNameStateOf,
   type ThreadNameState,
@@ -811,11 +811,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError('Wait for the files to finish uploading.');
       return;
     }
-    // Files wait on this computer: a new session on another machine can't take them yet.
-    if (start?.machine && files.files.some((file) => file.state !== 'refused')) {
-      setError(`Files can't go with a new session on ${startMachineName ?? 'another machine'} yet. Remove them to start it there.`);
-      return;
-    }
     // The chip's suggestion as it would be once typing settles: never one a moment old.
     const named = sendThreadName(nameState, nameState.edited ? '' : (reviewName ?? suggestThreadName(body, fileNames ? fileNames.split('\n') : [])));
     if ('error' in named) {
@@ -908,6 +903,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           // E9: what that machine does first when it's back.
           ...(start?.clone ? { first: `clones ${start.clone.slug}` } : start?.create ? { first: `makes ${start.project.name}` } : {}),
           draftId: draft?.id ?? null,
+          files: uploadIds,
           words: { body, ...(threadName ? { thread_name: threadName } : {}), ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}) },
         }));
       } else if (cause instanceof InboxApiError && cause.code === 'session_not_live') {
@@ -960,7 +956,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       const words = body.trim();
       const feedback = withSkillsBlock('', await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE));
       await inboxApi.reply(holder.messageId, {
-        idempotency_key: sendKey.current,
+        idempotency_key: joinThreadKey(sendKey.current),
         words,
         questions: [],
         ...(feedback ? { feedback } : {}),

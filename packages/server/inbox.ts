@@ -9506,6 +9506,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
+      // As a compose draft saved here: the windows read their Drafts again.
+      onDraftsKept: () => {
+        for (const listener of draftListeners) listener(null);
+      },
       showArchivedSaid: (value) => {
         try {
           showArchived.adopt(value);

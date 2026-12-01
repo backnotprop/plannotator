@@ -662,3 +662,10 @@ export function launchGroups(input: {
   const groups = [...all].sort((a, b) => (at(a.id) === at(b.id) ? a.order - b.order : at(a.id) > at(b.id) ? -1 : 1)).map((g) => lead(g.group));
   return { grouped: true, groups };
 }
+
+/**
+ * The idempotency key of "Send to that thread" after the Send under `sendKey` was refused for its name: its own,
+ * since that key is already held for the Send's route (here, and by another computer's outbox and door), and the same
+ * for a retry of the same press, since the Send's key changes only when what would be sent does.
+ */
+export const joinThreadKey = (sendKey: string): string => `${sendKey}:thread`;
