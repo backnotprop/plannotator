@@ -10,8 +10,7 @@
  *   mark and the clock; no pencil (an older version is never edited).
  *
  * The marks are the Inbox's own stand-ins (`PLAN_BAR_MARKS`, ui's inbox-thread icons): the approval asks for Pierre's
- * set (`@pierre/icons`: IconPencil, IconClockArrow, IconCheckCircle), which is not a dependency of this repository
- * yet. Swapping them is a change to this one map and PlanDecision's.
+ * set (`@pierre/icons`: IconPencil, IconClockArrow, IconCheckCircle). Swapping them is a change to this one map and PlanDecision's.
  */
 import type { ReactElement, ReactNode } from 'react';
 import { FrameButton } from '@plannotator/ui/components/frame';
