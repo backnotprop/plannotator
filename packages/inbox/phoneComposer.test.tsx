@@ -365,14 +365,14 @@ test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line ove
   expect(folder.getAttribute('aria-expanded')).toBe('true');
 });
 
-test.skipIf(!hasDom)('a computer\'s New message is as it was: the To line at the top with its list under it, no pill, no card, no sheet', async () => {
+test.skipIf(!hasDom)('a computer\'s New message keeps the To line at the top, its list the who panel in the dialog: no pill, no card, no sheet', async () => {
   await openCompose(false);
   expect(to().className).toBe('ib-cp-tobtn');
   expect(to().closest('.ib-cp-to')).not.toBeNull();
   expect(q('dialog[data-compose] [data-compose-pcard], dialog[data-compose] [data-agent-pill], dialog[data-compose] [data-compose-skills]')).toBeNull();
   await click(to());
   expect(q('[data-sheet], [data-sheet-scrim]')).toBeNull();
-  expect(q('dialog[data-compose] [data-compose-session="ses_claude"]')!.className).toContain('ib-cp-opt');
+  expect(q('dialog[data-compose] [data-compose-panel="who"] [data-compose-session="ses_claude"]')!.className).toContain('ib-pnl-row');
 });
 
 // ── the sheet itself ──
