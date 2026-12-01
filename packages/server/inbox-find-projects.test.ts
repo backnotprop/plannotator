@@ -35,13 +35,21 @@ function world() {
 }
 
 describe("an agent's folder in every Inbox", () => {
-  test("a project in one Inbox or in both is found, the first Inbox's first", async () => {
+  test("a folder is one project however many Inboxes keep it: found once, as the first Inbox's", async () => {
     const w = world();
     const onlyThere = w.box.ensureProject({ name: "ledger", root: w.ledger });
     expect((await w.findProjects(w.ledger)).projects.map((p) => p.id)).toEqual([onlyThere.id]);
     const here = w.stores.first.ensureProject({ name: "harbor", root: w.harbor });
     const there = w.box.ensureProject({ name: "harbor", root: w.harbor });
-    expect((await w.findProjects(w.harbor)).projects.map((p) => p.id)).toEqual([here.id, there.id]);
+    expect(there.id).toBe(here.id);
+    // The person named it otherwise in the other Inbox: the agent's lookup names the first Inbox's, once.
+    w.box.renameProject(there.id, "harbor at work");
+    expect((await w.findProjects(w.harbor)).projects.map((p) => [p.id, p.name])).toEqual([[here.id, "harbor"]]);
+    // Kept by the other Inbox first, then by the first: still one project, the first Inbox's.
+    const later = w.stores.first.ensureProject({ name: "ledger", root: w.ledger });
+    expect(later.id).toBe(onlyThere.id);
+    w.box.renameProject(onlyThere.id, "ledger at work");
+    expect((await w.findProjects(w.ledger)).projects.map((p) => [p.id, p.name])).toEqual([[onlyThere.id, "ledger"]]);
   });
 
   test("read_thread lists a project held only in another Inbox", async () => {
