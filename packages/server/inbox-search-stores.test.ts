@@ -90,3 +90,16 @@ test("a thread moved into another Inbox is found there, once, by the window's se
   expect(threadIds(w.reader.search({ q: "renewal" })).filter((id) => id === w.tls)).toHaveLength(1);
   expect(messageThreads(w.reader.search(agentQuery, "agent"))).toEqual([w.tls, w.tls]);
 });
+
+test("a tag picked in search (the id the window shows for its name) finds the threads another Inbox tagged with its own tag of that name, and only those", async () => {
+  const w = seeded();
+  const person = { kind: "person" } as const;
+  const shown = w.stores.first.createInitiative({ name: "Payments", by: person });
+  w.stores.moveThread(w.tls, WORK);
+  const work = w.stores.opened(WORK)!;
+  work.setThreadTag(w.tls, work.createInitiative({ name: "payments", by: person }).id, true);
+  await w.reader.ensureBuilt();
+  expect(threadIds(w.reader.search({ q: "", tags: [shown.id] }))).toEqual([w.tls]);
+  // An Inbox with no tag of that name still filters: the first's untagged thread is not found.
+  expect(threadIds(w.reader.search({ q: "docs", tags: [shown.id] }))).toEqual([]);
+});

@@ -13,6 +13,7 @@ import { INBOX_SEARCH_BROWSE_LIMIT, INBOX_SEARCH_CAPS, INBOX_SEARCH_GROUPS, INBO
 import { InboxSearchIndex, type InboxSearchIndexOptions } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
+import { tagsByName } from "./inbox-board-stores";
 
 /** What a search reader answers: one Inbox's index, or every Inbox's merged. */
 export interface InboxSearchReader {
@@ -66,7 +67,14 @@ export function createInboxSearchStores(router: InboxRouter, first: InboxSearchI
 
   const merged = (query: InboxSearchQuery, reader: "person" | "agent"): InboxSearchAnswer => {
     const all = indexes();
-    const answers = all.map(({ store, index }) => ({ store, answer: index.search({ ...query, scores: true }, reader) }));
+    // The tags picked are the ids the window shows (one per name across Inboxes, inbox-board-stores.ts `tagsByName`):
+    // each Inbox's index is asked for its own tags of those names. The ids asked stay in, so an Inbox with none of
+    // them still filters (to nothing), never drops the filter.
+    const shownTags = query.tags?.length ? new Set(query.tags) : null;
+    const idOf = shownTags ? tagsByName(all.map(({ store }) => store)).idOf : null;
+    const queryOf = (store: InboxStore): InboxSearchQuery =>
+      shownTags && idOf ? { ...query, tags: [...new Set([...shownTags, ...store.initiatives().flatMap((tag) => (shownTags.has(idOf(tag.id)) ? [tag.id] : []))])] } : query;
+    const answers = all.map(({ store, index }) => ({ store, answer: index.search({ ...queryOf(store), scores: true }, reader) }));
     const head = answers[0]!.answer;
     const threads = answers.reduce((sum, { answer }) => sum + answer.threads, 0);
     const held = (store: InboxStore, row: InboxSearchRow) => {
@@ -100,7 +108,7 @@ export function createInboxSearchStores(router: InboxRouter, first: InboxSearchI
       const limit = Math.min(INBOX_SEARCH_LIMIT_MAX, query.limit ?? INBOX_SEARCH_LIMIT_MAX);
       let total = 0;
       const rows = all.flatMap(({ store, index }) => {
-        const got = rowsUpTo(index, query, group, offset + limit, reader);
+        const got = rowsUpTo(index, queryOf(store), group, offset + limit, reader);
         total += got.total;
         return got.out.filter(({ row }) => keep(store, row));
       });
