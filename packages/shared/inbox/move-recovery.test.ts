@@ -376,6 +376,24 @@ describe("a move cut short is settled with nothing lost", () => {
     expect(inboxStorePath(box, `${data}/inbox/uploads/att_1/a.png`.replace(/\//g, "\\"))).toBe(join(box, "uploads", "att_1", "a.png"));
   });
 
+  test("one folder is one project on this computer: moving a folder's last thread out never splits it, moves stay possible both ways", async () => {
+    const { stores } = await world();
+    const first = stores.first;
+    const solo = first.ensureProject({ name: "solo", root: "/work/solo" });
+    const only = first.sendMessage({ project_id: solo.id, author: agent, body: "alone", subject: "Solo" }).message;
+    stores.moveThread(only.id, WORK);
+    // The first Inbox keeps the project (its id and settings) for the folder's next thread.
+    expect(first.projectByRoot("/work/solo")?.id).toBe(solo.id);
+    const next = first.sendMessage({ project_id: first.ensureProject({ name: "solo", root: "/work/solo" }).id, author: agent, body: "again", subject: "Again" }).message;
+    expect(() => stores.moveThread(next.id, WORK)).not.toThrow();
+    expect(() => stores.moveThread(only.id, INBOX_FIRST_ID)).not.toThrow();
+    // A folder new to another Inbox takes the id the first keeps it under (a routine's run there, a send).
+    expect(stores.opened(HOME)!.ensureProject({ name: "fern-api", root: "/work/fern-api" }).id).toBe(first.projectByRoot("/work/fern-api")!.id);
+    // And the first takes another Inbox's id for a folder only that one knows.
+    const late = stores.opened(HOME)!.ensureProject({ name: "late", root: "/work/late" });
+    expect(first.ensureProject({ name: "late", root: "/work/late" }).id).toBe(late.id);
+  });
+
   test("no temp file of a copy cut short is left after the next start", async () => {
     const { dataDir, stores, thread } = await world();
     expect(() => stores.moveThread(thread, WORK, { fault: crash("file") })).toThrow("crash");

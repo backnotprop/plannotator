@@ -103,13 +103,20 @@ test("the project an Inbox's last thread moved out of goes; one with a thread, a
   const at = new Date(w.clock.now).toISOString();
   first.putScheduledThread({ id: inboxId("sch"), name: "Nightly", enabled: false, approved_at: null, prompt: "Run.", schedule: null, if_missed: "skip", runs_on: "this_computer", folder: { project_id: planned.id }, agent: "claude-code", attachments: [], thread_id: null, handled_through: null, created_at: at, updated_at: at } as never);
   for (const thread of [t1, t2, t3]) w.stores.moveThread(thread.thread_id, WORK);
-  expect(first.project(lone.id)).toBeNull();
-  expect(first.project(busy.id)).not.toBeNull();
-  expect(first.project(planned.id)).not.toBeNull();
+  // The first Inbox keeps every project (one folder keeps one id and its settings here).
+  expect(first.project(lone.id)).not.toBeNull();
   // The moved threads' projects are in the other Inbox.
-  expect(w.stores.opened(WORK)!.project(lone.id)?.root).toBe("/work/lone");
+  const work = w.stores.opened(WORK)!;
+  expect(work.project(lone.id)?.root).toBe("/work/lone");
+  // Moved back, the other Inbox's emptied instance goes; one with a thread or a routine left stays.
+  first.sendMessage({ project_id: busy.id, author: agent, body: "another" });
+  work.putScheduledThread({ id: inboxId("sch"), name: "Nightly", enabled: false, approved_at: null, prompt: "Run.", schedule: null, if_missed: "skip", runs_on: "this_computer", folder: { project_id: planned.id }, agent: "claude-code", attachments: [], thread_id: null, handled_through: null, created_at: at, updated_at: at } as never);
+  for (const thread of [t1, t3]) w.stores.moveThread(thread.thread_id, INBOX_FIRST_ID);
+  expect(work.project(lone.id)).toBeNull();
+  expect(work.project(busy.id)).not.toBeNull();
+  expect(work.project(planned.id)).not.toBeNull();
   // A restart agrees.
-  expect(w.open().first.project(lone.id)).toBeNull();
+  expect(w.open().opened(WORK)!.project(lone.id)).toBeNull();
 });
 
 test("a move undone before the copy settled leaves no empty project in the Inbox it was going to", () => {

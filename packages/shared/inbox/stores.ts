@@ -324,6 +324,14 @@ export class InboxStores implements InboxRouter {
     this.first.heldElsewhere = (threadId) => [...this.byBox.values()].some((open) => open !== this.first && open.isThreadRoot(threadId));
     // Markups are in the first Inbox's folder for every Inbox: a re-read anywhere keeps one any other Inbox names.
     for (const one of this.byBox.values()) {
+      // One folder is one project id on this computer: a folder new to one Inbox takes the id another keeps it under.
+      one.projectElsewhere = (root) => {
+        for (const open of this.byBox.values()) if (open !== one) {
+          const found = open.projectByRoot(root);
+          if (found) return found;
+        }
+        return null;
+      };
       one.markupsNamedElsewhere = () => new Set([...this.byBox.values()].filter((open) => open !== one).flatMap((open) => [...open.namedMarkups()]));
     }
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));

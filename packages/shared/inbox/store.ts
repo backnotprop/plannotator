@@ -4680,7 +4680,8 @@ export class InboxStore {
     for (let length = 12; inUse(key) && length <= 64; length += 13) key = inboxProjectKey(input.name, input.root, length);
     if (inUse(key)) key = `${inboxProjectKey(input.name, input.root)}-${inboxId("prj").slice(-6).toLowerCase()}`;
     const project: InboxProject = {
-      id: inboxId("prj"),
+      // Multiple Inboxes: a folder another Inbox here already keeps is the same project (one folder, one id).
+      id: this.projectElsewhere?.(input.root)?.id ?? inboxId("prj"),
       key,
       name: input.name,
       root: input.root,
@@ -7618,6 +7619,8 @@ export class InboxStore {
    * routine (deleted ones too, which Undo brings back) works in it, and no other project is combined into it.
    */
   private dropEmptyProject(projectId: string): void {
+    // The first Inbox keeps its projects (their settings and id stay for the folder's next thread).
+    if (this.uploadsDir === this.dir) return;
     const project = this.projectsById.get(projectId);
     if (!project) return;
     for (const message of this.messages.values()) if (message.project_id === projectId) return;
@@ -7648,6 +7651,12 @@ export class InboxStore {
    * keeps every thread's Ask AI conversation). None: no other Inbox, and a re-read prunes as it always did.
    */
   heldElsewhere: ((threadId: string) => boolean) | null = null;
+
+  /**
+   * Multiple Inboxes: another Inbox's project for folder `root`, if one keeps it (set by the router on every store when
+   * there is more than one), so a folder new here gets that project's id. None: one Inbox, a new id as always.
+   */
+  projectElsewhere: ((root: string) => InboxProject | null) | null = null;
 
   /**
    * A routine whose thread is deleted lets go of it: its next run or change line starts one new thread. Its runs count
