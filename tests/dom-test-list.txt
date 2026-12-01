@@ -134,6 +134,7 @@ packages/inbox/threadSteps.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
 packages/inbox/decisionCardContract.test.tsx
+packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
 packages/inbox/threadFolding.test.tsx
@@ -255,6 +256,7 @@ packages/inbox/composeThread.test.tsx
 packages/inbox/sendNow.test.tsx
 packages/inbox/t3WaitLine.test.tsx
 packages/inbox/agyLinkLine.test.tsx
+packages/inbox/threadLandsAtTop.test.tsx
 packages/inbox/t3AgentGroup.test.tsx
 packages/inbox/takeBack.test.tsx
 packages/inbox/sendWaitsForComments.test.tsx
