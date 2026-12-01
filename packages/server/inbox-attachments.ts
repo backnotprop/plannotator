@@ -59,6 +59,7 @@ import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { oneInbox, type InboxRouter } from "@plannotator/shared/inbox/stores";
 import { createHtmlAssetRegistry } from "./html-assets";
+import { diskUsageEverywhere } from "./inbox-stats-stores";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -705,9 +706,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      // In the thread's own Inbox; the answer's storage stays the first Inbox's, as the Storage row reads it.
+      // In the thread's own Inbox; the answer's storage is every Inbox's, as Settings → Storage reads it.
       stores.forThread(deleteThread[1]!).deleteThread(deleteThread[1]!);
-      return json({ ok: true, store: store.diskUsage() });
+      return json({ ok: true, store: diskUsageEverywhere(stores) });
     }
 
     const deleteProject = /^\/api\/inbox\/projects\/(prj_[A-Za-z0-9]+)\/delete$/.exec(path);
@@ -717,7 +718,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (body instanceof Response) return body;
       // The Inbox that holds this project id (each Inbox has its own instance of a project for now).
       holding((one) => one.project(deleteProject[1]!)).deleteProject(deleteProject[1]!);
-      return json({ ok: true, store: store.diskUsage() });
+      return json({ ok: true, store: diskUsageEverywhere(stores) });
     }
 
     return null;
