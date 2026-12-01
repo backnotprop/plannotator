@@ -371,7 +371,11 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
   // Stale when Mini's refusal reaches the outbox (a real read would move the line to Moving, and say nothing of it).
   seed(mini.root, mini.dataDir, 'move', sync);
   expect(listUrl).not.toBe('');
-  const frozen = await (await fetch(new URL(new URL(listUrl).pathname + new URL(listUrl).search, base(studio)))).text();
+  // The whole list (`since=` empty), never a change against the list the window held: every read is answered with it,
+  // the whole reads too (the held-copy check's), and a change has no rows of its own.
+  const whole = new URL(listUrl);
+  whole.searchParams.set('since', '');
+  const frozen = await (await fetch(new URL(whole.pathname + whole.search, base(studio)))).text();
   await page.route((url) => url.pathname === '/api/inbox/threads', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: frozen }));
   await start(mini);
 
