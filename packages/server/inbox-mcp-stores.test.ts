@@ -29,7 +29,9 @@ function world() {
   roots.push(root);
   const projectRoot = join(root, "harbor");
   mkdirSync(projectRoot, { recursive: true });
-  const stores = openInboxStores(join(root, "data"));
+  // A clock a second apart per read, so "newest first" never rests on two writes in one millisecond.
+  let at = Date.now();
+  const stores = openInboxStores(join(root, "data"), { now: () => new Date((at += 1000)) });
   const project = stores.first.ensureProject({ name: "harbor", root: projectRoot });
   const work = stores.of(WORK);
   const workProject = work.ensureProject({ name: "harbor", root: projectRoot });
@@ -99,6 +101,21 @@ test("submit_guide with reply_to lands the guide, and its blob, in the second In
     expect(guide).toBeTruthy();
     expect(existsSync(inboxBlobPath(w.work.dir, guide!.sha256))).toBe(true);
   }));
+
+test("read_thread's list names the project's threads in every Inbox, newest first, and the threads the session is owed there", async () => {
+  const w = world();
+  const here = w.stores.first.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses_other", name: "Builder" }, subject: "Cache size", body: "64 or 128?" }).message;
+  const listed = await w.tools().read_thread!.handler({ project_path: w.projectRoot, agent_session: "ses_reader", asked_by: "anyone" }, {});
+  expect(listed.isError).toBeUndefined();
+  const ids = (listed.structuredContent!.threads as { thread_id: string }[]).map((row) => row.thread_id);
+  // Newest first across both Inboxes: the first Inbox's thread was written last.
+  expect(ids).toEqual([here.id, w.asked.id]);
+  expect(listed.structuredContent!.total).toBe(2);
+
+  // The session's own list ("me") finds its thread in the second Inbox.
+  const mine = await w.tools().read_thread!.handler({ project_path: w.projectRoot, agent_session: "ses_harbor" }, {});
+  expect((mine.structuredContent!.threads as { thread_id: string }[]).map((row) => row.thread_id)).toEqual([w.asked.id]);
+});
 
 test("a new thread still starts in the first Inbox (placement is a later step)", async () => {
   const w = world();

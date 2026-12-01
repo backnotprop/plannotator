@@ -38,6 +38,27 @@ export function onStoreOf<C extends InboxRoutedContext>(context: C, id: unknown)
   return onStore(context, storeOfId(context, id));
 }
 
+/**
+ * The ids `ids` (projects of store `from`, each with its combined group) name in store `one`: the same id where `one`
+ * holds it, and `one`'s instance of the same folder (a project gets an instance of its own in each Inbox it is in),
+ * each with `one`'s own group. Null (every project) stays null; `one === from`: `ids` itself.
+ */
+export function projectIdsIn(one: InboxStore, from: InboxStore, ids: ReadonlySet<string> | null): ReadonlySet<string> | null {
+  if (ids === null || one === from) return ids;
+  const out = new Set<string>();
+  for (const id of ids) {
+    const root = from.project(id)?.root;
+    for (const own of [one.project(id), root ? one.projectByRoot(root) : null]) if (own) for (const member of one.projectGroup(own.id)) out.add(member);
+  }
+  return out;
+}
+
+/** Rows read from each store, as one list in a store's own order (newest activity first); one store: its own rows. */
+export function newestFirst<R extends { last_at: string; thread_id: string }>(lists: readonly R[][]): R[] {
+  if (lists.length === 1) return lists[0]!;
+  return lists.flat().sort((a, b) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id));
+}
+
 /** Every store an agent reads (every Inbox), the first first; `[store]` with no router. */
 export function agentStores(context: InboxRoutedContext): readonly InboxStore[] {
   return context.stores?.everywhere("agent") ?? [context.store];

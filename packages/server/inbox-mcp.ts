@@ -46,7 +46,7 @@ import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpener
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxRouter } from "@plannotator/shared/inbox/stores";
-import { agentStores, onStore, storeOfId } from "./inbox-mcp-route";
+import { agentStores, newestFirst, onStore, projectIdsIn, storeOfId } from "./inbox-mcp-route";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf } from "./inbox-agent-files";
@@ -1660,12 +1660,15 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const session = input.agent_session?.trim() || null;
         const askedBy = input.asked_by ?? (session ? "me" : "anyone");
         if (askedBy === "me" && !session) throw new InboxError("validation_error", "asked_by: \"me\" needs agent_session.");
-        let threads = listScopedRows(store, projectIds, askedBy === "me" ? session : null);
+        // Every Inbox's threads (multiple Inboxes: an agent never loses sight of a thread); one Inbox: the first's rows.
+        const every = agentStores(context);
+        const rowStore = (threadId: string) => outer.stores?.forThread(threadId) ?? store;
+        let threads = newestFirst(every.map((one) => listScopedRows(one, projectIdsIn(one, store, projectIds), askedBy === "me" ? session : null)));
         // Threads the person tagged this session in (approval "inbox-tag-agents") or addressed to it, in any
         // project, first: this list is the only way an agent no wake reached finds them, so `limit` never cuts them.
-        const tagged = session ? new Set(store.taggedThreadsOf(session)) : new Set<string>();
-        const owed = new Set([...tagged, ...(session ? store.addressedThreadsOf(session) : [])]);
-        const owedRows = [...owed].flatMap((id) => store.listRow(id) ?? []).sort((a, b) => b.last_at.localeCompare(a.last_at));
+        const tagged = session ? new Set(every.flatMap((one) => one.taggedThreadsOf(session))) : new Set<string>();
+        const owed = new Set([...tagged, ...(session ? every.flatMap((one) => one.addressedThreadsOf(session)) : [])]);
+        const owedRows = [...owed].flatMap((id) => rowStore(id).listRow(id) ?? []).sort((a, b) => b.last_at.localeCompare(a.last_at));
         threads = [...owedRows, ...threads.filter((row) => !owed.has(row.thread_id))];
         // A thread an agent wrote in after its archive line still takes a reply: listed like an open one.
         if (!input.include_resolved) threads = threads.filter((t) => t.resolved_at === null || t.agent_after_archive === true);
@@ -1679,11 +1682,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const total = threads.length + (farList?.total ?? 0);
         // One short row per thread: the window's row is the person's view (and its `ack` shows a 👍 before it settles).
         const local = threads.slice(0, limit).map((row) => {
-          const steps = rowSteps(context, row.thread_id, session);
-          return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
+          const own = onStore(context, rowStore(row.thread_id));
+          const steps = rowSteps(own, row.thread_id, session);
+          return { ...agentThreadRow(own.store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
-        if (!peek) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
+        if (!peek) for (const row of local) noteSessionRead(rowStore(row.thread_id), session, row.thread_id, clock());
         const rows = farList ? mergedThreadRows(local, (row) => owed.has(row.thread_id), farList.rows.map(({ project: where, ...row }) => (found?.every || where.toLowerCase() !== (project?.name ?? "").toLowerCase() ? { ...row, project: where } : row)), limit) : local;
         const head = `${total} thread${total === 1 ? "" : "s"}${project ? ` in ${project.name}` : ""}${total > limit ? `, showing ${limit}` : ""}.`;
         const farLines = farList?.lines.length ? `\n${farList.lines.join("\n")}` : "";
