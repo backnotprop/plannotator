@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
 
 const roots: string[] = [];
@@ -38,11 +39,37 @@ test("macOS: a launchd item that starts the Inbox with no window; removing it de
   // The mark the Inbox reads the login shell's PATH by (inbox-login-item-path.ts, #4176).
   expect(plist).toContain(`<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`);
   expect(plist).toContain("<key>RunAtLoad</key><true/>");
+  // A restart from outside the login session never waits out launchd's default 10 s throttle (inbox-launchd.ts).
+  expect(plist).toContain("<key>ThrottleInterval</key><integer>1</integer>");
   // Writing it starts nothing now: launchd reads it at the next login.
   expect(w.ran).toEqual([]);
   await item.remove();
-  expect(w.ran).toEqual([]);
+  expect(w.ran.filter((command) => command.includes("launchctl"))).toEqual([]);
   expect(existsSync(item.path!)).toBe(false);
+});
+
+test("macOS: the plist is the data dir's it names: another existing data dir never rewrites or removes it; a gone one's is taken; the default data dir takes it back", async () => {
+  const w = world();
+  const realData = join(w.home, "real-data");
+  mkdirSync(realData, { recursive: true });
+  const naming = (dir: string): LoginRunner => async () => ({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: dir, PATH: "/opt/homebrew/bin:/usr/bin" }) });
+  const dev = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(realData) });
+  putExisting(dev, freshPlist(realData));
+  const before = readFileSync(dev.path!, "utf8");
+  expect(await dev.add()).toBe("unavailable");
+  await dev.remove();
+  expect(readFileSync(dev.path!, "utf8")).toBe(before);
+
+  // The data dir it names is gone (moved): this one takes it, keeping the person's entries.
+  const moved = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(join(w.home, "moved-away")) });
+  expect(await moved.add()).toBe("added");
+  expect(readFileSync(moved.path!, "utf8")).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`);
+
+  // The default data dir is the person's usual Inbox: it takes the login item back from a second setup.
+  const defaultDir = getDefaultPlannotatorDataDir(w.home);
+  const usual = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: defaultDir, run: naming(realData) });
+  expect(await usual.add()).toBe("added");
+  expect(readFileSync(usual.path!, "utf8")).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${defaultDir}</string>`);
 });
 
 /** The EnvironmentVariables dictionary of a written plist, as text, to compare key order and escaping exactly. */
@@ -99,6 +126,7 @@ const freshPlist = (dataDir: string) => {
     "    <key>PLANNOTATOR_INBOX_LOGIN_ITEM</key><string>1</string>",
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
+    "  <key>ThrottleInterval</key><integer>1</integer>",
     "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key><string>${log}</string>`,
     `  <key>StandardErrorPath</key><string>${log}</string>`,

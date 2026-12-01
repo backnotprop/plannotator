@@ -2,18 +2,24 @@
  * Start at login while routines are on (the owner, 2026-11-15): one login item that starts the Inbox in
  * the background with no window, removed when the switch goes off and by `plannotator uninstall`.
  *
- * macOS: `~/Library/LaunchAgents/ai.plannotator.inbox.plist`, loaded into the login session when written if launchd
- * has not loaded it (`load`; the Inbox it starts then finds this one running and ends), else at the next login; every
- * start and restart Plannotator makes then goes through it (inbox-launchd.ts). Linux: a systemd user unit, `~/.config/systemd/user/plannotator-inbox.service`, enabled for
- * `default.target`, only when `systemctl --user` answers; otherwise there is no login item and the Settings row says
- * so. Windows: none (routines are not offered there). Tests pass their own `home` and `run`.
+ * macOS: `~/Library/LaunchAgents/ai.plannotator.inbox.plist`, loaded by launchd at the next login (writing it starts
+ * nothing now); a start made outside the login session goes through it (inbox-launchd.ts). Linux: a systemd user unit,
+ * `~/.config/systemd/user/plannotator-inbox.service`, enabled for `default.target`, only when `systemctl --user`
+ * answers; otherwise there is no login item and the Settings row says so. Windows: none (routines are not offered
+ * there). Tests pass their own `home` and `run`.
+ *
+ * One label and one file for every data dir: the plist belongs to the data dir it names. A data dir writes or removes
+ * it only when it names that data dir, names none (a fresh or unreadable file), names one that no longer exists (a moved
+ * data dir), or this is the default data dir (the person's usual Inbox, which takes it back). So a second setup with its
+ * own `PLANNOTATOR_DATA_DIR` (a dev Inbox with routines on) never points the person's login item at itself.
  *
  * Both set `PLANNOTATOR_INBOX_LOGIN_ITEM=1`, so the Inbox they start knows it has launchd's or systemd's short PATH
  * and reads the login shell's once (inbox-login-item-path.ts, #4176).
  */
 import { execFile } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 
 export const INBOX_LOGIN_LABEL = "ai.plannotator.inbox";
 export const INBOX_LOGIN_UNIT = "plannotator-inbox.service";
@@ -100,6 +106,9 @@ export function inboxLoginPlist(o: { argv: readonly string[]; dataDir: string; l
     ...envEntries,
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
+    // launchd holds a start back by this much less the time the last instance ran (10 s without it): an instance that
+    // finds the Inbox running ends at once, and a restart from outside the login session would wait on it (inbox-launchd.ts).
+    "  <key>ThrottleInterval</key><integer>1</integer>",
     "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key>${string(o.log)}`,
     `  <key>StandardErrorPath</key>${string(o.log)}`,
@@ -137,27 +146,27 @@ export function inboxLoginItem(o: {
   argv: readonly string[];
   dataDir: string;
   run: LoginRunner;
-  /**
-   * macOS: load the job now when launchd has not (`InboxLaunchd.load`, inbox-launchd.ts), so the restarts this Inbox
-   * starts go through it from now on instead of from the next login. Absent (a test, uninstall): nothing is loaded.
-   */
-  load?: () => Promise<void>;
 }): InboxLoginItem {
   if (o.platform === "darwin") {
     const dir = join(o.home, "Library", "LaunchAgents");
     const path = join(dir, `${INBOX_LOGIN_LABEL}.plist`);
+    // Whether this data dir may write or remove the one plist (the file comment), and what it holds now.
+    const ours = (existing: Record<string, string>) => {
+      const named = existing.PLANNOTATOR_DATA_DIR;
+      return !named || resolve(named) === resolve(o.dataDir) || !existsSync(named) || resolve(o.dataDir) === resolve(getDefaultPlannotatorDataDir(o.home));
+    };
     return {
       path,
       async add() {
         mkdirSync(dir, { recursive: true });
         const existing = await inboxLoginItemEnv(path, o.run);
+        if (!ours(existing)) return "unavailable";
         writeAtomic(path, inboxLoginPlist({ argv: o.argv, dataDir: o.dataDir, log: join(o.dataDir, "inbox", "inbox.log") }, existing));
-        // Best effort: launchd that refuses (nobody logged in at the screen) loads it at the next login, as before.
-        await o.load?.().catch(() => undefined);
         return "added";
       },
       // Only the file: launchd reads it at login, and an unload would end this Inbox if the login started it.
       async remove() {
+        if (!existsSync(path) || !ours(await inboxLoginItemEnv(path, o.run))) return;
         rmSync(path, { force: true });
       },
     };
