@@ -5,6 +5,7 @@ import { inboxApi, type CloneReach, type CloneTargetAnswer } from '../api';
 import { tildePath } from '../format';
 import { filterLaunchProjects, otherFolderMatches, scratchMatches, SCRATCH_PICK, type LaunchProject } from './model';
 import type { HomeFolderBrowser } from './HomeFolderBrowser';
+import type { ToMachine } from './toMachines';
 import { cleanPastedPath, homeRelative, looksLikePath, unpluggedDrive, type FolderDrive } from './homeFolders';
 
 /**
@@ -96,6 +97,8 @@ export interface FolderMenuProps {
   drives?: readonly FolderDrive[] | null;
   /** Without linked machines: "Choose in Finder…" in the browser (this computer's own window, macOS). */
   finder?: boolean;
+  /** The where panel's computer rail: each machine as To's picker sees it, for "this computer" / "2 running" under its name. */
+  machines?: readonly ToMachine[];
 }
 
 /** The folder browser's pick key in the keys' walk: never a project id (`prj_…`) or the scratch pick. */
@@ -228,7 +231,7 @@ export function untrustedHint(scratch: { root: string; agentName: string }): str
  * The folder menu's state and acts. `arrange` orders (and may narrow) the rows the keys walk: the menu's own order by
  * default; the where panel walks one computer's projects, then its foot.
  */
-export function useFolderMenu(props: FolderMenuProps, arrange: (shown: readonly ShownGroup[]) => FolderRow[] = menuRows) {
+export function useFolderMenu(props: FolderMenuProps, arrange: (shown: readonly ShownGroup[], query: string) => FolderRow[] = menuRows) {
   const { projects, selected, selectedMachine = null, home, phone, onPick, scratch, onScratch, groups, onFolder, folderPicked = null, kept, onClone, cloneInto = null, initialQuery = '', clonePicked = null, drives = null, finder = false } = props;
   const [query, setQuery] = useState(initialQuery);
   // The folder browser open in place of the list, for one machine's group: by its id (null: this computer), so the
@@ -320,7 +323,7 @@ export function useFolderMenu(props: FolderMenuProps, arrange: (shown: readonly 
       .filter((g) => g.projects.length > 0 || g.scratch || g.notice || g.other || g.drives.length > 0 || g.clone);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, grouped, query, onFolder, typedPath, git, repoShown, cloneReads]);
-  const rows = arrange(shown);
+  const rows = arrange(shown, query);
   const ids = rows.map((row) => row.key);
   // A project on a drive that isn't plugged in is said, never picked: its row is skipped by the keys and the pointer.
   const unpickable = (row: FolderRow | undefined) => row?.kind === 'project' && !row.project.exists && unpluggedDrive(row.project.root, row.group.drives) !== null;

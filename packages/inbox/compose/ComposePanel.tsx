@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
 import { arrowLeavesFilter, panelMove, type PanelColumn, type PanelCursor } from './panelKeys';
@@ -21,6 +21,18 @@ export interface PanelApi {
   cursor: PanelCursor;
   /** The pointer over a row moves the keys' highlight there, as the menus did. */
   hover: (col: string, key: string) => void;
+}
+
+/** A press outside the panel closes it; a press on the control that opened it (`opener`) is that control's own. */
+export function usePressOutside(ref: RefObject<HTMLElement | null>, opener: string, onClose: () => void): void {
+  useEffect(() => {
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target && !ref.current?.contains(target) && !target.closest(opener)) onClose();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [ref, onClose, opener]);
 }
 
 export function ComposePanel({
@@ -55,7 +67,8 @@ export function ComposePanel({
   opener: string;
   /** A phone sheet's bar (Back and its title), above the filter. */
   head?: ReactNode;
-  foot?: ReactNode;
+  /** Under the columns, on one row; drawn with the panel's ids when its items are rows the keys walk. */
+  foot?: ReactNode | ((api: PanelApi) => ReactNode);
   phone?: boolean;
   attrs?: Record<string, string | undefined>;
   children: (api: PanelApi) => ReactNode;
@@ -77,14 +90,8 @@ export function ComposePanel({
   useLayoutEffect(() => {
     if (active) document.getElementById(active)?.scrollIntoView?.({ block: 'nearest' });
   }, [active]);
-  useEffect(() => {
-    const onDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target && !ref.current?.contains(target) && !target.closest(opener)) onClose();
-    };
-    document.addEventListener('pointerdown', onDown, true);
-    return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [onClose, opener]);
+  usePressOutside(ref, opener, onClose);
+  const api: PanelApi = { idOf, listId, cursor, hover: (col, key) => (cursor.col !== col || cursor.key !== key) && onCursor({ col, key }) };
 
   const onKey = (event: ReactKeyboardEvent) => {
     if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
@@ -138,8 +145,8 @@ export function ComposePanel({
           onPaste={onPaste}
         />
       </div>
-      <div className="ib-pnl-cols">{children({ idOf, listId, cursor, hover: (col, key) => (cursor.col !== col || cursor.key !== key) && onCursor({ col, key }) })}</div>
-      {foot && <div className="ib-pnl-foot">{foot}</div>}
+      <div className="ib-pnl-cols">{children(api)}</div>
+      {foot && <div className="ib-pnl-foot">{typeof foot === 'function' ? foot(api) : foot}</div>}
     </div>
   );
 }

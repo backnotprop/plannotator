@@ -40,6 +40,7 @@ import { SessionDetail, ToPicker } from './ToPicker';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
+import { WherePanel } from './WherePanel';
 import { useLaunchChoice } from './useLaunchChoice';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
@@ -1155,6 +1156,14 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // Back from the picker: to the message. In the tour on a phone, to To: a focused message raises the keyboard, and in
   // the room it leaves "Press Send" would have no card to read.
   const afterPicker = () => (phone && transport ? toRef.current : textRef.current)?.focus();
+  const FolderPicker = phone ? FolderMenu : WherePanel;
+  /** A project (or scratch) picked in the folder picker: To starts there, and the keys go back to the words. */
+  const startIn = (pick: { agent: string; projectId: string; machine: string | null }) => {
+    setStartPick(pick);
+    setFolderMenu(false);
+    setError(null);
+    textRef.current?.focus();
+  };
 
   // Where a new session starts: the button that opens the folder menu (a computer's To line, a phone's line over the row).
   const folderButton = (className: string, chevron: number) =>
@@ -1628,6 +1637,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       data-compose=""
       data-review-box={box ? '' : undefined}
       data-phone={phone ? '' : undefined}
+      data-panel={folderMenu && start && launch && !phone ? 'where' : undefined}
       onKeyDown={onKeyDown}
       onKeyDownCapture={imeHold.onKeyDownCapture}
       onCancel={(event) => {
@@ -1693,9 +1703,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
         picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
       )}
       {launchChoice.menu()}
+      {/* Where a new session starts: a computer's dialog body turns into the where panel (V3 · Panel); a phone's menu. */}
       {folderMenu && start && launch && (
-        <FolderMenu
+        <FolderPicker
           projects={launch.projects}
+          machines={toMachines}
           selected={start.project.id}
           selectedMachine={start.machine}
           groups={grouped ? folderGroups : null}
@@ -1746,24 +1758,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
           clonePicked={start.clone && start.folder ? { folder: start.folder, machine: start.machine } : null}
           folderPicked={start.folder ? { folder: start.folder, machine: start.machine } : null}
           kept={keptPaths.current}
-          onScratch={(machine) => {
-            setStartPick({ agent: start.agent, projectId: SCRATCH_PICK, machine });
-            setFolderMenu(false);
-            setError(null);
-            textRef.current?.focus();
-          }}
+          onScratch={(machine) => startIn({ agent: start.agent, projectId: SCRATCH_PICK, machine })}
           home={home}
           phone={phone}
-          onPick={(project, machine) => {
-            setStartPick({ agent: start.agent, projectId: project.id, machine });
-            setFolderMenu(false);
-            setError(null);
-            textRef.current?.focus();
-          }}
-          onClose={() => {
-            setFolderMenu(false);
-            (dialogRef.current?.querySelector<HTMLButtonElement>('[data-compose-folder]') ?? textRef.current)?.focus();
-          }}
+          onPick={(project, machine) => startIn({ agent: start.agent, projectId: project.id, machine })}
+          onClose={() => (setFolderMenu(false), (dialogRef.current?.querySelector<HTMLButtonElement>('[data-compose-folder]') ?? textRef.current)?.focus())}
         />
       )}
       {!first.asking && (<>

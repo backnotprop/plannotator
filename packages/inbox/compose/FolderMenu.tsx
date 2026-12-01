@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { inboxPermissionCodeSpans } from '@plannotator/core/inbox-permission';
+import { FolderNotice } from './FolderNotice';
 import { Icon } from '../icons';
 import { tildePath } from '../format';
 import { FolderPath } from './ToPicker';
@@ -165,40 +165,7 @@ export function FolderMenu(props: FolderMenuProps) {
                   {group.quiet ? ` · ${group.quiet}` : ''}
                 </div>
               )}
-              {g.notice && (
-                <div
-                  className="ib-cp-opt ib-cp-fopt ib-cp-fnotice"
-                  role="option"
-                  aria-selected={false}
-                  aria-disabled="true"
-                  // The line names the row; what to do there is its description (read after it).
-                  aria-labelledby={`${uid}-notice-${gi}`}
-                  aria-describedby={g.notice.fix ? `${uid}-fix-${gi}` : undefined}
-                  data-compose-folder-notice={group.machine ?? 'self'}
-                >
-                  <Icon name="info" size={15} />
-                  <span className="ib-cp-op">
-                    <span id={`${uid}-notice-${gi}`}>{g.notice.line}</span>
-                    {g.notice.fix && (
-                      <span className="ib-cp-ffix" id={`${uid}-fix-${gi}`} data-compose-folder-fix="">
-                        {inboxPermissionCodeSpans(g.notice.fix).map((part, i) => (part.code ? <code key={i}>{part.text}</code> : <Fragment key={i}>{part.text}</Fragment>))}
-                      </span>
-                    )}
-                  </span>
-                  {g.notice.command && (
-                    <button
-                      type="button"
-                      className="ib-lnk ib-cp-fcopy"
-                      aria-label={`Copy the command to run on ${group.name}`}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => void copy(g.notice!.command!, group.machine ?? '')}
-                      data-compose-folder-copy=""
-                    >
-                      {copied === (group.machine ?? '') ? 'Copied' : 'Copy'}
-                    </button>
-                  )}
-                </div>
-              )}
+              {g.notice && <FolderNotice notice={g.notice} group={group} id={`${uid}-${gi}`} copied={copied === (group.machine ?? '')} onCopy={(command) => void copy(command, group.machine ?? '')} />}
               {g.projects.map((project) => {
                 const i = at++;
                 const folder = tildePath(project.root, gHome);
