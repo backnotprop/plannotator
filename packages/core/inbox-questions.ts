@@ -1229,9 +1229,12 @@ const SUBJECT_MAX = 120;
  * A thread the PERSON starts (compose) is named by
  * `derivePersonThreadSubject` instead (./inbox-thread-subject, re-exported
  * below): a short name, not the first 120 characters of a dictated paragraph.
+ * `picturesAsWords` (a paired cloud agent's message, whose pictures named by
+ * a path are never shown): a picture on a line reads as its alt text, and a
+ * line that is only pictures without words is passed over.
  */
-export function deriveInboxSubject(body: string, questions: readonly Pick<ParsedInboxQuestion, "prompt">[]): string | null {
-  const pick = questions[0]?.prompt ?? firstLine(body);
+export function deriveInboxSubject(body: string, questions: readonly Pick<ParsedInboxQuestion, "prompt">[], options: { picturesAsWords?: boolean } = {}): string | null {
+  const pick = questions[0]?.prompt ?? firstLine(body, options.picturesAsWords === true);
   if (!pick) return null;
   const plain = pick.replace(/^#+\s*/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
   if (!plain) return null;
@@ -1239,10 +1242,28 @@ export function deriveInboxSubject(body: string, questions: readonly Pick<Parsed
   return cutText(plain, SUBJECT_MAX);
 }
 
-function firstLine(body: string): string | null {
+function firstLine(body: string, picturesAsWords = false): string | null {
   for (const raw of body.split("\n")) {
-    const line = raw.trim();
-    if (line && !line.startsWith(":::") && !line.startsWith("```")) return line;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith(":::") || trimmed.startsWith("```")) continue;
+    const line = picturesAsWords ? pictureWords(trimmed) : trimmed;
+    if (line) return line;
   }
   return null;
+}
+
+/**
+ * How much of a line `pictureWords` reads: the subject comes from its start, and its patterns backtrack on a long
+ * unclosed `![a](b` or `<img `, so a very long line never reaches them whole.
+ */
+const PICTURE_LINE_MAX = 4096;
+
+/** A line with each picture (`![alt](src)`, `<img alt src>`) read as its alt text, trimmed. */
+function pictureWords(input: string): string {
+  const line = input.length > PICTURE_LINE_MAX ? input.slice(0, PICTURE_LINE_MAX).replace(/[\uD800-\uDBFF]$/, "") : input;
+  return line
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_match, alt: string) => alt)
+    .replace(/<img\b[^>]*>/gi, (tag) => /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 }

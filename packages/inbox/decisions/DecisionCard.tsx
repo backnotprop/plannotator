@@ -251,6 +251,7 @@ export function DecisionCard(props: DecisionCardProps) {
               data-decision-context=""
               markdown={contextWithout(q.context ?? '')}
               messageId={decision.message.id}
+              sender={{ author: decision.message.author, inline_images: decision.pictures.inline, picturesOnly: true }}
               refRepo={refRepo}
               onImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
             />

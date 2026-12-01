@@ -1367,6 +1367,8 @@ export const InlineMarkdown: React.FC<{
         parts.push(<HostResolvedMedia key={key++} src={shown} alt={tag.alt} writtenSrc={tag.src} media={resolved.media} />);
       } else if (shown) {
         parts.push(<HostResolvedImage key={key++} src={shown} alt={tag.alt} width={tag.width ?? (resolved?.kind === 'src' ? resolved.width : undefined)} height={tag.height} writtenSrc={tag.src} onImageClick={onImageClick} />);
+      } else if (resolved?.kind === 'unavailable' && resolved.plain) {
+        if (tag.alt) parts.push(tag.alt);
       } else if (tag.src) {
         parts.push(
           <span key={key++} className={UNAVAILABLE_IMAGE_CLASS} title={resolved?.kind === 'unavailable' ? resolved.title : undefined} data-image-unavailable="">
@@ -1388,16 +1390,21 @@ export const InlineMarkdown: React.FC<{
       // null from it, or no resolver, keeps the default resolution.
       const resolvedImage = resolveImage ? resolveImage(src) : null;
       if (resolvedImage?.kind === 'unavailable') {
-        parts.push(
-          <span
-            key={key++}
-            className={UNAVAILABLE_IMAGE_CLASS}
-            title={resolvedImage.title}
-            data-image-unavailable=""
-          >
-            {alt || 'Image'}
-          </span>,
-        );
+        // `plain`: only the image's words, as text (nothing when it has none).
+        if (resolvedImage.plain) {
+          if (alt) parts.push(alt);
+        } else {
+          parts.push(
+            <span
+              key={key++}
+              className={UNAVAILABLE_IMAGE_CLASS}
+              title={resolvedImage.title}
+              data-image-unavailable=""
+            >
+              {alt || 'Image'}
+            </span>,
+          );
+        }
         remaining = remaining.slice(match[0].length);
         previousChar = match[0][match[0].length - 1] || previousChar;
         continue;
