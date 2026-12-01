@@ -1,13 +1,13 @@
 /**
- * The files a Decision mode card lists (the owner, 2026-11-29: a card showed a wall of about 100 file chips, the same
- * name several times, under one question).
+ * The files a Decision mode card counts in its one line (the owner, 2026-11-29: a card showed a wall of about 100 file
+ * chips, the same name several times, under one question; 2026-12-01, "One quiet line").
  *
- * What regresses if this fails: a card lists the same file once per time it was attached, or lists again the file or
+ * What regresses if this fails: a card counts the same file once per time it was attached, or counts the file or
  * picture its question already draws in place (`Shows:`, a picture choice, a `Prototype:` page).
  */
 import { expect, test } from 'bun:test';
 import type { InboxDecision, InboxQuestion } from '@plannotator/core/inbox-types';
-import { decisionCardFiles, type DecisionCardFile } from './cardFiles';
+import { cardFilesLine, decisionCardFiles, type DecisionCardFile } from './cardFiles';
 
 const ROOT = '/work/harbor';
 
@@ -21,7 +21,11 @@ function decision(attachments: DecisionCardFile[], question: Partial<InboxQuesti
 
 const ids = (files: DecisionCardFile[]) => files.map((f) => f.attachment_id);
 
-test('the same file attached twice to the message is one chip, the first', () => {
+test('the line: none for no file, "1 file", and a large count with its thousands separated', () => {
+  expect([cardFilesLine(0), cardFilesLine(1), cardFilesLine(51), cardFilesLine(1284)]).toEqual([null, '1 file in this message', '51 files in this message', '1,284 files in this message']);
+});
+
+test('the same file attached twice to the message is one file, the first', () => {
   const files = [file('a1', `${ROOT}/mock.html`), file('a2', `${ROOT}/notes.md`, 'markdown'), file('a3', `${ROOT}/mock.html`), file('a4', `${ROOT}/mock.html`)];
   expect(ids(decisionCardFiles(decision(files), { root: ROOT }))).toEqual(['a1', 'a2']);
 });

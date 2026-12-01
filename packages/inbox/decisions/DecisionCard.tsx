@@ -24,7 +24,7 @@ import { useRefRepo } from '../links';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
-import { cardFilesShown, decisionCardFiles } from './cardFiles';
+import { cardFilesLine, decisionCardFiles } from './cardFiles';
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -89,6 +89,8 @@ export interface DecisionCardProps {
   onReason?: (text: string) => void;
   /** "Open the thread", or an attached file that is not a picture: decision mode tucks into its pill meanwhile. */
   onOpenThread: (fileId?: string) => void;
+  /** The line "51 files in this message": the thread opens on the message itself, the dialog in its pill. */
+  onOpenMessage: () => void;
   /** A file the message names, opened beside the thread as from the thread's card. */
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
@@ -123,9 +125,6 @@ export function DecisionCard(props: DecisionCardProps) {
   const locked = props.sent === true || props.sending === true;
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
-  /** The card whose files were all shown ("Show N more"); another card starts folded again. */
-  const [filesOpenFor, setFilesOpenFor] = useState<string | null>(null);
-  const refsRef = useRef<HTMLDivElement>(null);
 
   // Escape is one layer at a time: focus in a field lets go of it first (the words stay, saved as the draft).
   props.fieldOpenRef.current = () => {
@@ -160,14 +159,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const author = decision.message.author;
   const name = agentName(author);
   const badge = q.stopped !== null ? <span className="ib-badge ib-b-stop">Stopped</span> : q.holds_up.length > 0 ? <span className="ib-badge ib-b-hold">Holds up {formatCount(q.holds_up.length)}</span> : null;
-  // Its own message's files, each once, less what the question draws in place (cardFiles.ts).
-  const own = decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path });
-  const images = own.filter((f) => f.kind === 'image');
-  const files = own.filter((f) => f.kind !== 'image');
-  const pictures: CardPicture[] = images.map((f) => ({ name: f.name, src: attachmentPictureUrl(f.attachment_id) }));
-  // Many files: the first few, the rest behind "Show N more" (cardFiles.ts), open again only on this card.
-  const chipCount = images.length + files.length;
-  const shownChips = filesOpenFor === decision.id ? chipCount : cardFilesShown(chipCount);
+  // The message's other files: one quiet line, never a chip (cardFiles.ts); none, no line.
+  const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path }).length);
 
   return (
     <article
@@ -263,38 +256,18 @@ export function DecisionCard(props: DecisionCardProps) {
             />
           </>
         )}
-        <div className="ib-dm-refs" ref={refsRef}>
-          {images.slice(0, shownChips).map((file, i) => (
-            <button key={file.attachment_id} type="button" className="ib-dm-file" data-decision-picture={file.attachment_id} onClick={() => props.onImage(pictures, i)}>
-              <Icon name="photo" size={15} />
-              <span>{file.name}</span>
-            </button>
-          ))}
-          {files.slice(0, Math.max(0, shownChips - images.length)).map((file) => (
-            <button key={file.attachment_id} type="button" className="ib-dm-file" data-decision-file={file.attachment_id} onClick={() => props.onOpenThread(file.attachment_id)}>
-              <Icon name="doc" size={15} />
-              <span>{file.name}</span>
-            </button>
-          ))}
-          {shownChips < chipCount && (
-            <button
-              type="button"
-              className="ib-dm-open"
-              data-decision-files-more=""
-              onClick={() => {
-                const first = shownChips;
-                setFilesOpenFor(decision.id);
-                // The button goes: the focus moves to the first file it showed (as Combine's "Show N more").
-                requestAnimationFrame(() => refsRef.current?.querySelectorAll<HTMLElement>('.ib-dm-file')[first]?.focus());
-              }}
-            >
-              Show {formatCount(chipCount - shownChips)} more
-            </button>
-          )}
+        {/* No chip for the message's other files (the owner, 2026-12-01, "One quiet line"): what the question draws in
+            place stays in the question card, the rest is one line that opens the thread on the message. */}
+        <div className="ib-dm-refs">
           <button type="button" className="ib-dm-open" data-decision-open-thread="" onClick={() => props.onOpenThread()}>
             <Icon name="comment" size={15} />
             Open the thread
           </button>
+          {filesLine && (
+            <button type="button" className="ib-dm-files" data-decision-files="" onClick={props.onOpenMessage}>
+              {filesLine}
+            </button>
+          )}
         </div>
 
         {kind === 'action' && locked && (

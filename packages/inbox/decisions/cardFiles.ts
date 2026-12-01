@@ -1,28 +1,26 @@
 /**
- * The files a Decision mode card lists under its question (the owner, 2026-11-29: "Almost on every decision mode
- * card, there's all these … attachments, they're just bombarded").
+ * The message's other files, as a Decision mode card counts them (the owner, 2026-11-29: "Almost on every decision
+ * mode card, there's all these … attachments, they're just bombarded"; 2026-12-01, "One quiet line": no file chips,
+ * one line such as "51 files in this message" that opens the thread at that message).
  *
- * A card lists its own message's files and nothing else (the decision carries no other: shared store
- * `openDecisions`). Each file once: the same file on disk attached twice is one chip, as the thread's artifacts count
- * it (artifacts.ts `threadArtifacts`, by path). What the question already draws in place is not listed again: its
+ * A card counts its own message's files and nothing else (the decision carries no other: shared store
+ * `openDecisions`). Each file once: the same file on disk attached twice is one file, as the thread's artifacts count
+ * it (artifacts.ts `threadArtifacts`, by path). What the question already draws in place is not counted: its
  * `Shows:` file, a picture choice, a `Prototype:` page (the block's or a choice's), matched the way the card's own
- * links match an attachment (links.ts `attachmentForLink`). A message with many files shows the first few, the rest
- * behind "Show N more" (the words of Combine's list, CombineDialog.tsx).
+ * links match an attachment (links.ts `attachmentForLink`).
  *
  * Pure: no DOM, no fetch.
  */
 import type { InboxAttachment, InboxDecision } from '@plannotator/core/inbox-types';
+import { formatCount } from '../format';
 import { attachmentForLink } from '../links';
 
 export type DecisionCardFile = InboxDecision['pictures']['attachments'][number];
 
-/** Up to this many files a card shows them all; past it, the first `CARD_FILES_FIRST` and "Show N more". */
-export const CARD_FILES_ALL_UP_TO = 6;
-export const CARD_FILES_FIRST = 4;
-
-/** How many of a card's `count` files show before "Show N more" (all of a few; never "Show 1 more"). */
-export function cardFilesShown(count: number): number {
-  return count <= CARD_FILES_ALL_UP_TO ? count : CARD_FILES_FIRST;
+/** The card's one line for `count` other files: null for none, so the card draws nothing. */
+export function cardFilesLine(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1 ? '1 file in this message' : `${formatCount(count)} files in this message`;
 }
 
 /** Where the question's relative srcs start: the project root and the folder the agent sent from (links.ts). */
