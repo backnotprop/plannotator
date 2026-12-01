@@ -4,10 +4,12 @@
  * In-process: the route with a temp data dir, no Inbox started.
  */
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createInboxUpdates } from "./inbox-updates";
 import { markWhatsNewSeen, readWhatsNewSeen, whatsNewSeenRoute, type WhatsNewSeenRouteDeps } from "./inbox-whats-new-seen";
+import { releaseListPath } from "./inbox-whats-new-releases";
 
 const SESSION = "session-for-this-run";
 const HOST = "127.0.0.1:41234";
@@ -17,6 +19,8 @@ type Door = ReturnType<WhatsNewSeenRouteDeps["door"]>;
 
 function world(dataDir = freshDir()) {
   let changes = 0;
+  /** The newest release this Inbox knows (its own, the release check's, the release list's). */
+  let newest: string | null = "0.29.9";
   const doors = new WeakMap<Request, NonNullable<Door>>();
   const deps: WhatsNewSeenRouteDeps = {
     dataDir,
@@ -24,6 +28,7 @@ function world(dataDir = freshDir()) {
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     door: (req) => doors.get(req),
+    newestKnownRelease: () => newest,
     changed: () => void (changes += 1),
   };
   /** A request as the Inbox window sends it: its Origin on this Host, and this run's serverSession. */
@@ -40,7 +45,8 @@ function world(dataDir = freshDir()) {
     const answer = (await whatsNewSeenRoute(req, "/api/inbox/whats-new/seen", deps))!;
     return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
   };
-  return { dataDir, deps, fromWindow, fromAgent, throughDoor, send, changes: () => changes };
+  const knows = (version: string | null) => void (newest = version);
+  return { dataDir, deps, fromWindow, fromAgent, throughDoor, send, knows, changes: () => changes };
 }
 
 test("a window's look stamps the release, kept in update-state.json, and every window is told", async () => {
@@ -78,7 +84,7 @@ test("an agent cannot set it: a bare call, a linked computer's own call and a st
   expect(w.changes()).toBe(0);
 });
 
-test("the phone through its door and a press in a linked computer's window may mark it", async () => {
+test("the door's rule, for when the device door forwards it (not today): the phone, and a press in a linked computer's window", async () => {
   const w = world();
   expect((await w.send(w.throughDoor(w.fromAgent("0.29.8"), { platform: "ios", window: false }))).status).toBe(200);
   expect((await w.send(w.throughDoor(w.fromAgent("0.29.9"), { platform: "machine", window: true }))).status).toBe(200);
@@ -90,4 +96,33 @@ test("only a release: a development or made-up version is refused and changes no
   for (const version of ["dev", "0.29", "latest", 7, null]) expect((await w.send(w.fromWindow(version))).status).toBe(400);
   expect(readWhatsNewSeen(w.dataDir)).toBeNull();
   expect(await whatsNewSeenRoute(w.fromWindow("0.29.8"), "/api/inbox/whats-new", w.deps)).toBeNull();
+});
+
+test("never past the newest release this Inbox knows: a mistyped link's 9.9.9 is refused, so no later release loses its dot", async () => {
+  const w = world();
+  for (const version of ["9.9.9", "0.29.10", "999999999.999999999.999999999"]) expect((await w.send(w.fromWindow(version))).status).toBe(400);
+  expect(readWhatsNewSeen(w.dataDir)).toBeNull();
+  expect(w.changes()).toBe(0);
+  // Knowing no release at all (a development build with no release check yet): nothing can be stamped.
+  w.knows(null);
+  expect((await w.send(w.fromWindow("0.29.8"))).status).toBe(400);
+  // The newest known release itself, once the Inbox learns it.
+  w.knows("0.29.10");
+  expect(await w.send(w.fromWindow("0.29.10"))).toEqual({ status: 200, body: { whats_new_seen: "0.29.10" } });
+});
+
+test("the newest release the Inbox knows: the one it runs, or a newer one its release list names", () => {
+  const dir = freshDir();
+  const saved = process.env.PLANNOTATOR_DATA_DIR;
+  process.env.PLANNOTATOR_DATA_DIR = dir;
+  try {
+    const updates = createInboxUpdates({ dataDir: dir, version: "0.29.9", binaryPath: null, healthTickMs: 60_000, isManaged: () => false, listSessions: () => [], onChange: () => {} });
+    expect(updates.newestKnownRelease()).toBe("0.29.9");
+    mkdirSync(dirname(releaseListPath(dir)), { recursive: true });
+    writeFileSync(releaseListPath(dir), JSON.stringify({ attemptedAt: 1, fetchedAt: 1, releases: [{ version: "0.29.12" }, { version: "0.29.10" }] }));
+    expect(updates.newestKnownRelease()).toBe("0.29.12");
+  } finally {
+    if (saved === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+    else process.env.PLANNOTATOR_DATA_DIR = saved;
+  }
 });

@@ -45,13 +45,39 @@ export function whatsNewSeen(version: string): boolean {
   return covers(server, version) || covers(getItem(WHATS_NEW_SEEN_KEY), version);
 }
 
+/**
+ * The Inbox's serverSession, from the list read: a write without it is refused. A page opened straight on What's new
+ * (a `#whats-new=X` link) can show the notes before the first list read lands; its mark waits for it (`waiting`).
+ */
+let session: string | null = null;
+let waiting: string | null = null;
+
 /** The Inbox's `whats_new_seen` (the list read, `event: status`); a model without the field (an older Inbox) changes nothing. */
-export function learnWhatsNewSeen(model: { whats_new_seen?: string | null }): void {
-  if (!('whats_new_seen' in model)) return;
-  const next = typeof model.whats_new_seen === 'string' ? model.whats_new_seen : null;
-  if (next === server) return;
-  server = next;
-  changed();
+export function learnWhatsNewSeen(model: { whats_new_seen?: string | null; serverSession?: unknown }): void {
+  if ('whats_new_seen' in model) {
+    const next = typeof model.whats_new_seen === 'string' ? model.whats_new_seen : null;
+    if (next !== server) {
+      server = next;
+      changed();
+    }
+  }
+  if (session === null && typeof model.serverSession === 'string') {
+    session = model.serverSession;
+    // The mark made before it, sent once now (no retry after).
+    const version = waiting;
+    waiting = null;
+    if (version && !covers(server, version)) tell(version);
+  }
+}
+
+function tell(version: string): void {
+  // Loaded when first needed: api.ts reads this file for the list's `whats_new_seen`. Once the page has its own
+  // serverSession, api.ts `post` sends that one instead.
+  void import('./api')
+    .then(({ apiPost }) => apiPost<{ whats_new_seen?: string | null }>(inboxUrl('/whats-new/seen'), { version, serverSession: session }))
+    .then((answer) => learnWhatsNewSeen(answer ?? {}))
+    // An older Inbox (no such route) or a refusal: this browser's copy still clears the dot here.
+    .catch(() => {});
 }
 
 /** The What's new page showed `version`: remembered in this browser at once, and by the Inbox for its other windows. */
@@ -61,12 +87,11 @@ export function markWhatsNewSeen(version: string): void {
     changed();
   }
   if (covers(server, version)) return;
-  // Loaded when first needed: api.ts reads this file for the list's `whats_new_seen`.
-  void import('./api')
-    .then(({ apiPost }) => apiPost<{ whats_new_seen?: string | null }>(inboxUrl('/whats-new/seen'), { version }))
-    .then((answer) => learnWhatsNewSeen(answer ?? {}))
-    // An older Inbox (no such route) or a refusal: this browser's copy above still clears the dot here.
-    .catch(() => {});
+  if (session === null) {
+    if (!covers(waiting, version)) waiting = version;
+    return;
+  }
+  tell(version);
 }
 
 /** Whether `version`'s notes were looked at, redrawn when that changes. False for no release. */
@@ -84,4 +109,6 @@ export function useMarkWhatsNewSeen(version: string | null | undefined): void {
 /** Tests only: forget what the Inbox said, as a fresh page has heard nothing yet. */
 export function resetWhatsNewSeenForTests(): void {
   server = undefined;
+  session = null;
+  waiting = null;
 }

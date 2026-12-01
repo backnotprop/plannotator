@@ -8145,6 +8145,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         readBody,
         json,
         door: (request) => fromDeviceDoor.get(request),
+        newestKnownRelease: () => updates.newestKnownRelease(),
         changed: () => {
           whatsNewSeenNow = readWhatsNewSeen(dataDir);
           const restartAgents = live.restartAgents();

@@ -48,6 +48,8 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       posted.push({ path, body });
       if (!inbox.newer || !path.startsWith('/api/inbox/whats-new/seen')) return json({ error: 'Not found.', code: 'not_found' }, 404);
+      // The Inbox refuses a write without this run's serverSession (the window has it from the list read).
+      if (body.serverSession !== 's') return json({ error: 'Window only.', code: 'window_only' }, 403);
       inbox.seen = String(body.version);
       return json({ whats_new_seen: inbox.seen });
     }
@@ -220,4 +222,69 @@ test.skipIf(!hasDom)('a mistyped What\'s new link (no such release) marks nothin
   await settle();
   expect(posted).toEqual([]);
   expect(await dots()).toEqual(lit);
+});
+
+/** What's new's releases panel as an offline Inbox answers it: the release it runs, nothing newer. */
+const panel = { latest: '0.29.8', current: '0.29.8', releases: [{ version: '0.29.8', published_at: null, tldr: [], listed: null, sentence: null, saved: false }], refreshing: false, offline: true, fetched_at: null };
+type PageProps = Parameters<typeof WhatsNewPage>[0];
+/** The What's new page on its own, beside the window `draw` made; redrawn with new props in place (a switch). */
+function showPage() {
+  const pageRoot = createRoot(document.body.appendChild(document.createElement('div')));
+  const base: PageProps = { version: null, model: null, error: null, releases: panel, update: null, onBack: () => {}, onUpdate: () => {} };
+  return {
+    show: async (props: Partial<PageProps>) => {
+      act(() => pageRoot.render(<SidebarProvider><WhatsNewPage {...base} {...props} /></SidebarProvider>));
+      await settle();
+    },
+    close: () => act(() => pageRoot.unmount()),
+  };
+}
+const seenPosts = () => posted.filter((p) => p.path.startsWith('/api/inbox/whats-new/seen')).map((p) => p.body.version);
+
+test.skipIf(!hasDom)('GitHub out of reach, or no network: a release the window does not know (a mistyped link) is not marked; one it knows is', async () => {
+  await inboxApi.list();
+  draw('0.29.8');
+  const page = showPage();
+  await page.show({ version: '9.9.9', error: { message: "Can't reach GitHub.", code: 'notes_unreachable' } });
+  await page.show({ version: '9.9.9', error: 'Failed to fetch' });
+  expect(seenPosts()).toEqual([]);
+  expect(stored.size).toBe(0);
+  expect(await dots()).toEqual(lit);
+  // The release this Inbox runs (a row of its panel): its notes could not be fetched, it is still looked at.
+  await page.show({ version: '0.29.8', error: { message: "Can't reach GitHub.", code: 'notes_unreachable' } });
+  expect(seenPosts()).toEqual(['0.29.8']);
+  expect(await dots()).toEqual(gone);
+  page.close();
+});
+
+test.skipIf(!hasDom)('a switch to another release: the error the release before got is not taken for the next one\'s', async () => {
+  await inboxApi.list();
+  draw('0.29.8');
+  const page = showPage();
+  const unreachable = { message: "Can't reach GitHub.", code: 'notes_unreachable', version: '0.29.7' };
+  await page.show({ version: '0.29.7', error: unreachable });
+  // The window switched to 0.29.8: for one draw it still holds 0.29.7's error, before 0.29.8's own answer.
+  await page.show({ version: '0.29.8', error: unreachable });
+  expect(seenPosts()).toEqual([]);
+  expect(await dots()).toEqual(lit);
+  await page.show({ version: '0.29.8', error: null, model: notes('0.29.8') });
+  expect(seenPosts()).toEqual(['0.29.8']);
+  page.close();
+});
+
+test.skipIf(!hasDom)('a link straight to What\'s new, before the first list read: the Inbox is told once that read brings its session', async () => {
+  draw('0.29.8');
+  await act(async () => one<HTMLButtonElement>('[data-whats-new-link="0.29.8"]')!.click());
+  await settle();
+  // This browser's copy clears the dot at once; the Inbox's write waits for the session.
+  expect(await dots()).toEqual(gone);
+  expect(seenPosts()).toEqual([]);
+  await act(async () => void (await inboxApi.list()));
+  await settle();
+  expect(posted.filter((p) => p.path.startsWith('/api/inbox/whats-new/seen')).map((p) => p.body)).toEqual([{ version: '0.29.8', serverSession: 's' }]);
+  expect(inbox.seen).toBe('0.29.8');
+  // Sent once: a later read sends nothing again.
+  await act(async () => void (await inboxApi.list()));
+  await settle();
+  expect(seenPosts()).toEqual(['0.29.8']);
 });
