@@ -42,6 +42,7 @@ import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
 import { useRoutineThreads } from '../listFilterRoutines';
 import { showRecentView, useRecentView } from '../listRecentView';
 import { leaveRecentViewToFunnel } from './RecentViewBar';
+import { leaveSentView, showSentView, useSentViewShown } from '../listSentView';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
@@ -215,8 +216,10 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
       rows: [
         { key: 'notSeen', label: 'Not seen', on: filter.notSeen, count: countOf('notSeen', rowNotSeen), onToggle: () => set({ notSeen: !source.filter.notSeen }), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         // Recent activity: a view, not a pick (listRecentView.ts): no count. Ticked while the view is on; a pick closes
-        // the menu and turns it on, or leaves it as the bar's Done does (focus to the funnel).
-        { key: 'recent', label: 'Recent activity', on: recentOn, count: null, closes: true, onToggle: () => (recentOn ? leaveRecentViewToFunnel(trigger.current?.closest('.ib-listcol')) : showRecentView(source.place ?? '')), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
+        // the menu and turns it on (leaving Show last sent's), or leaves it as the bar's Done does (focus to the funnel).
+        { key: 'recent', label: 'Recent activity', on: recentOn, count: null, closes: true, onToggle: () => (recentOn ? leaveRecentViewToFunnel(trigger.current?.closest('.ib-listcol')) : (leaveSentView(), showRecentView(source.place ?? ''))), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
+        // Show last sent: Recent activity's sibling, a view the same way (listSentView.ts); turning one on leaves the other.
+        { key: 'sent', label: 'Show last sent', on: false, count: null, onToggle: () => { setOpen(false); showSentView(source.place ?? ''); }, mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' }, opens: 'Show last sent' },
       ],
     },
     {
@@ -526,9 +529,14 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
   );
 }
 
-/** Recent activity's view (listRecentView.ts) with no thread to show: one line in the list's own empty style. */
+/** Recent activity's view (listRecentView.ts) or Show last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
 export function RecentViewEmpty() {
-  return (
+  const sent = useSentViewShown();
+  return sent ? (
+    <div className="ib-empty-list" data-sent-view-empty="">
+      Nothing sent yet.
+    </div>
+  ) : (
     <div className="ib-empty-list" data-recent-view-empty="">
       Nothing you acted in during the last {INBOX_RECENT_ACTIVITY_HOURS} hours.
     </div>

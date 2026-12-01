@@ -180,6 +180,7 @@ packages/inbox/cardPanelLinks.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
 packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx
+packages/inbox/boardList.test.tsx
 packages/inbox/hashtagPicker.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
@@ -231,6 +232,7 @@ packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
 packages/inbox/composeStartsIn.test.tsx
 packages/inbox/composeStartsInLinked.test.tsx
+packages/inbox/composeStartsInPlaces.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
@@ -245,6 +247,7 @@ packages/inbox/threadPanel.test.tsx
 packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx
 packages/inbox/listRecentView.test.tsx
+packages/inbox/listSentView.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
@@ -807,6 +810,8 @@ packages/inbox/pulls/pullDetails.test.tsx
 packages/inbox/prs/checksTurn.test.tsx
 packages/inbox/guideGlobalComment.test.tsx
 packages/inbox/guideRefCards.test.tsx
+packages/inbox/profileCards.test.tsx
+packages/inbox/mentionLinks.test.tsx
 packages/inbox/guideChapterDiagram.test.tsx
 packages/inbox/guideOverviewMermaid.test.tsx
 packages/inbox/guideExpandContext.test.tsx
@@ -936,6 +941,7 @@ packages/review-editor/components/AnnotatableDescription.forgejo.test.tsx
 packages/inbox/pulls/forgeMedia.test.tsx
 packages/ui/components/InlineMarkdown.imgTags.test.tsx
 packages/inbox/composeMachineSwitch.test.tsx
+packages/inbox/composeLinkedFiles.test.tsx
 packages/inbox/attachmentTileKeys.test.tsx
 packages/inbox/threadTags.test.tsx
 packages/review-editor/components/PRDescriptionVideo.test.tsx

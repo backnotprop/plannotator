@@ -11,20 +11,55 @@ import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
+import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { acquireInboxStartLock, writeInboxRegistry, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
+import { scheduledSwitch } from "./inbox-scheduled-routes";
 
 const roots: string[] = [];
+const PINNED = ["PLANNOTATOR_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME"] as const;
+const savedEnv: Partial<Record<(typeof PINNED)[number], string | undefined>>[] = [];
 afterEach(() => {
+  for (const saved of savedEnv.splice(0).reverse()) {
+    for (const name of PINNED) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  }
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+/**
+ * A temp home, with every data path the code under test or this test can resolve (PLANNOTATOR_DATA_DIR, XDG_DATA_HOME,
+ * XDG_CONFIG_HOME, the default data dir under `home`) pinned inside it and restored after the test: never real data.
+ */
 function world(answers: Record<string, number> = {}) {
   const home = mkdtempSync(join(tmpdir(), "plannotator-login-item-"));
   roots.push(home);
+  savedEnv.push(Object.fromEntries(PINNED.map((name) => [name, process.env[name]])));
+  const dataDir = join(home, "Plannotator Data");
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
+  process.env.XDG_DATA_HOME = join(home, "xdg-data");
+  process.env.XDG_CONFIG_HOME = join(home, "xdg-config");
   const ran: string[] = [];
   const run = async (argv: string[]) => (ran.push(argv.join(" ")), { code: answers[argv.slice(0, 3).join(" ")] ?? 0 });
-  return { home, ran, run, dataDir: join(home, "Plannotator Data") };
+  /** The default data dir as the product resolves it for this home, checked to be inside it before anything is written. */
+  const defaultDir = () => {
+    const dir = getDefaultPlannotatorDataDir(home);
+    expect(dir.startsWith(home + sep)).toBe(true);
+    return dir;
+  };
+  return { home, ran, run, dataDir, defaultDir };
+}
+
+const naming = (dir: string): LoginRunner => async () => ({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: dir, PATH: "/opt/homebrew/bin:/usr/bin" }) });
+
+/** Routines' switch for one data dir, as its Inbox builds it, on a real login item under the temp home. */
+function switchFor(w: ReturnType<typeof world>, dataDir: string, routinesOn: boolean, named: string) {
+  const login = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir, run: naming(named) });
+  const cap = scheduledSwitch({ platform: "darwin", saved: () => routinesOn, save: () => {}, login, changed: () => {} });
+  return { login, cap };
 }
 
 test("macOS: a launchd item that starts the Inbox with no window; removing it deletes the file and never unloads this Inbox", async () => {
@@ -38,11 +73,103 @@ test("macOS: a launchd item that starts the Inbox with no window; removing it de
   // The mark the Inbox reads the login shell's PATH by (inbox-login-item-path.ts, #4176).
   expect(plist).toContain(`<key>${INBOX_LOGIN_ITEM_ENV}</key><string>1</string>`);
   expect(plist).toContain("<key>RunAtLoad</key><true/>");
+  // A restart from outside the login session never waits out launchd's default 10 s throttle (inbox-launchd.ts).
+  expect(plist).toContain("<key>ThrottleInterval</key><integer>1</integer>");
   // Writing it starts nothing now: launchd reads it at the next login.
   expect(w.ran).toEqual([]);
   await item.remove();
-  expect(w.ran).toEqual([]);
+  expect(w.ran.filter((command) => command.includes("launchctl"))).toEqual([]);
   expect(existsSync(item.path!)).toBe(false);
+});
+
+test("macOS: the plist is the data dir's it names: while another data dir's Inbox runs, it is never rewritten or removed; a gone one's is taken", async () => {
+  const w = world();
+  const realData = join(w.home, "real-data");
+  mkdirSync(realData, { recursive: true });
+  const dev = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(realData) });
+  putExisting(dev, freshPlist(realData));
+  const before = readFileSync(dev.path!, "utf8");
+  // An Inbox is starting there (its start lock, held by this live process).
+  const release = acquireInboxStartLock(realData)!;
+  expect(await dev.add()).toBe("unavailable");
+  await dev.remove();
+  expect(readFileSync(dev.path!, "utf8")).toBe(before);
+  release();
+
+  // The data dir it names is gone (moved): this one takes it, keeping the person's entries.
+  const moved = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(join(w.home, "moved-away")) });
+  expect(await moved.add()).toBe("added");
+  expect(readFileSync(moved.path!, "utf8")).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`);
+});
+
+test("macOS: the default data dir has no special right: while a custom data dir's Inbox runs, its start leaves that one's login item alone and Settings says unavailable", async () => {
+  const w = world();
+  const defaultDir = w.defaultDir();
+  const custom = join(w.home, "custom-data");
+  mkdirSync(custom, { recursive: true });
+  const usual = switchFor(w, defaultDir, true, custom);
+  putExisting(usual.login, freshPlist(custom));
+  const before = readFileSync(usual.login.path!, "utf8");
+  const release = acquireInboxStartLock(custom)!;
+  await usual.cap.syncLoginAtStart();
+  expect(readFileSync(usual.login.path!, "utf8")).toBe(before);
+  expect(usual.cap.wire()).toEqual({ scheduled_threads: { on: true, login: "unavailable" } });
+  release();
+});
+
+test("macOS: with the custom data dir's Inbox stopped, a default Inbox's start takes its login item only when the default's own routines are on", async () => {
+  const w = world();
+  const defaultDir = w.defaultDir();
+  const custom = join(w.home, "custom-data");
+  mkdirSync(custom, { recursive: true });
+  // Routines off in the default data dir: starting it writes nothing.
+  const off = switchFor(w, defaultDir, false, custom);
+  putExisting(off.login, freshPlist(custom));
+  const before = readFileSync(off.login.path!, "utf8");
+  await off.cap.syncLoginAtStart();
+  expect(readFileSync(off.login.path!, "utf8")).toBe(before);
+  expect(off.cap.wire()).toEqual({ scheduled_threads: { on: false } });
+  // Routines on there: nothing runs in the custom data dir, so the start takes it, as any data dir's would.
+  const on = switchFor(w, defaultDir, true, custom);
+  await on.cap.syncLoginAtStart();
+  expect(readFileSync(on.login.path!, "utf8")).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${defaultDir}</string>`);
+  expect(on.cap.wire()).toEqual({ scheduled_threads: { on: true, login: "added" } });
+});
+
+test("macOS: a person who moved to their own data dir takes the login item from the old default folder when no Inbox runs there", async () => {
+  const w = world();
+  const defaultDir = w.defaultDir();
+  mkdirSync(defaultDir, { recursive: true });
+  const moved = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(defaultDir) });
+  putExisting(moved, freshPlist(defaultDir));
+  // The old folder's registry names an Inbox that is gone (a pid no process has, nothing answering its port).
+  writeInboxRegistry(defaultDir, { v: 1, pid: 2 ** 22 + 12_345, port: 9, url: "http://localhost:9", version: "0.0.0", token: "t".repeat(64), serverSession: "old", startedAt: new Date(0).toISOString() } as InboxRegistryEntry);
+  expect(await moved.add()).toBe("added");
+  const plist = readFileSync(moved.path!, "utf8");
+  expect(plist).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${w.dataDir}</string>`);
+  // The person's own entries come along.
+  expect(plist).toContain("<key>PATH</key><string>/opt/homebrew/bin:/usr/bin</string>");
+});
+
+test("macOS: removing takes away only this data dir's plist: the default data dir never deletes another existing one's, even with no Inbox there", async () => {
+  const w = world();
+  const other = join(w.home, "other-data");
+  mkdirSync(other, { recursive: true });
+  const usual = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.defaultDir(), run: naming(other) });
+  putExisting(usual, freshPlist(other));
+  await usual.remove();
+  expect(existsSync(usual.path!)).toBe(true);
+  const dev = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(other) });
+  await dev.remove();
+  expect(existsSync(dev.path!)).toBe(true);
+  // A plist that names a folder that no longer exists, or this data dir, goes.
+  const gone = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(join(w.home, "moved-away")) });
+  await gone.remove();
+  expect(existsSync(gone.path!)).toBe(false);
+  putExisting(dev, freshPlist(w.dataDir));
+  const own = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir: w.dataDir, run: naming(w.dataDir) });
+  await own.remove();
+  expect(existsSync(own.path!)).toBe(false);
 });
 
 /** The EnvironmentVariables dictionary of a written plist, as text, to compare key order and escaping exactly. */
@@ -99,6 +226,7 @@ const freshPlist = (dataDir: string) => {
     "    <key>PLANNOTATOR_INBOX_LOGIN_ITEM</key><string>1</string>",
     "  </dict>",
     "  <key>RunAtLoad</key><true/>",
+    "  <key>ThrottleInterval</key><integer>1</integer>",
     "  <key>ProcessType</key><string>Interactive</string>",
     `  <key>StandardOutPath</key><string>${log}</string>`,
     `  <key>StandardErrorPath</key><string>${log}</string>`,
