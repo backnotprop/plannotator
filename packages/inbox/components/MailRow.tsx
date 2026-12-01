@@ -20,7 +20,8 @@ export function mailNames(row: InboxListRow): string[] {
   // A thread the person started (an addressee, no agent author yet) still names the agent that answers it.
   const names = hosts.length > 0 ? hosts.map((host) => agentName(host)) : [rowAgentName(row, rowAgent(row))];
   if (row.last_author === 'person') names.push('You');
-  return [...new Set(names)];
+  // The placeholder for an agent with no name says nothing: leave it out and let the project and the marks speak.
+  return [...new Set(names)].filter((name) => name !== 'An agent');
 }
 
 /** Two names and "+N" for the rest, so the line never grows. */
@@ -134,7 +135,7 @@ export function MailRow({ row, project, away, selected, lit, menu, pinned, keys,
                 {count} {count === 1 ? 'message' : 'messages'}
               </span>
               {fresh > 0 && count > 1 && <span className="ib-mail-new">{fresh} new</span>}
-              {quiet > 0 && <span className="ib-mail-upd">{quiet} {quiet === 1 ? 'update' : 'updates'}</span>}
+              {quiet > 0 && count > quiet && <span className="ib-mail-upd">{quiet} {quiet === 1 ? 'update' : 'updates'}</span>}
             </span>
           )}
           {status && (

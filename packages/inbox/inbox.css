@@ -13321,11 +13321,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 @keyframes ib-cskel { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .ib-cskel-row { animation: none; } }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-cbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 12px 8px; gap: 6px; }
+  .ib-cbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 12px 12px; gap: 8px; scroll-padding-inline: 12px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .ib-cbar::after { content: ''; flex: none; width: 16px; }
   .ib-cbar::-webkit-scrollbar { display: none; }
   .ib-cchips { flex-wrap: nowrap; flex: none; }
   .ib-cmenus { margin-inline-start: 0; flex-wrap: nowrap; }
-  .ib-cchip { height: 44px; flex: none; }
+  .ib-cchip { height: 38px; padding: 0 14px; flex: none; }
   .ib-cclear { height: 44px; flex: none; }
 }
 
@@ -13384,8 +13385,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-mail-status[data-tone="hold"] { color: color-mix(in oklab, oklch(0.7 0.16 55) 70%, var(--foreground)); background: color-mix(in oklch, oklch(0.7 0.16 55) 16%, transparent); }
 .ib-mail-status[data-tone="wait"] { color: color-mix(in oklab, var(--warning, oklch(0.75 0.15 85)) 78%, var(--foreground)); background: color-mix(in oklch, var(--warning, oklch(0.75 0.15 85)) 15%, transparent); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-group[data-unified] { gap: 5px; padding: 2px 6px 10px; }
-  .ib-group[data-unified] .ib-mail { padding: 10px 12px 9px; border-radius: 14px; row-gap: 3px; }
+  .ib-group[data-unified] { gap: 8px; padding: 4px 12px 16px; }
+  .ib-group[data-unified] .ib-mail { padding: 13px 14px 12px; border-radius: 16px; row-gap: 4px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 7%, transparent); }
+  .ib-group[data-unified] .ib-mail.ib-sel { box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 65%, transparent); }
+  .ib-group[data-unified] .ib-mail.ib-picked { box-shadow: 0 0 0 2px var(--primary); }
+  .ib-mail-subj { font-size: var(--ib-fs-15, 15px); }
+  .ib-mail-facts { margin-top: 5px; }
   .ib-mail-l1 .ib-lead { max-width: 32%; }
     .ib-mail-pv { -webkit-line-clamp: 1; line-clamp: 1; font-size: var(--ib-fs-13, 13px); }
   .ib-mail-facts { gap: 4px 8px; margin-top: 2px; }
