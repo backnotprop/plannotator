@@ -18,6 +18,7 @@ import type { InboxLine } from "@plannotator/core/inbox-types";
 import { ownSeqClock, type SeqClock } from "./clock";
 import { inboxDir } from "./schema";
 import { InboxStore, type InboxListener } from "./store";
+import { moveInboxThread, recoverInboxMoves, type InboxMoveOptions, type InboxMoveResult } from "./move";
 import { flooringFirstInbox } from "./store-log/first-floor";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import type { InboxLogFactory } from "./store-log/log";
@@ -116,6 +117,8 @@ export class InboxStores implements InboxRouter {
   private readonly listeners = new Map<InboxListener, (() => void)[]>();
   /** The server's per-store set-ups (`eachStore`), run for every store opened later too, with what each returned to undo. */
   private readonly setUps = new Map<InboxStoreSetUp, (() => unknown)[]>();
+  /** Mid-move: a thread's holder while another store still has a copy (move.ts `pinThread`). */
+  private readonly pinned = new Map<string, InboxStore>();
 
   private constructor(
     readonly dataDir: string,
@@ -144,6 +147,30 @@ export class InboxStores implements InboxRouter {
         skipped(join(others, box), error);
       }
     }
+    // A move a crash cut short is finished or undone before anything is served (move.ts). Only with another Inbox on
+    // disk: a move is made only into or out of one.
+    recoverInboxMoves(this);
+  }
+
+  /** Move thread `threadId` into Inbox `to` (move.ts): its lines keep their bytes; a crash at any point is settled at the next start. */
+  moveThread(threadId: string, to: string, options: InboxMoveOptions = {}): InboxMoveResult {
+    return moveInboxThread(this, threadId, to, { ...(this.options.now ? { now: this.options.now } : {}), ...options });
+  }
+
+  /** Mid-move (move.ts): the store that holds thread `threadId` whatever other store still has a copy; null drops it. */
+  pinThread(threadId: string, store: InboxStore | null): void {
+    if (store) this.pinned.set(threadId, store);
+    else this.pinned.delete(threadId);
+  }
+
+  /**
+   * Whether `store` is where thread `threadId` is counted: its holder (the pinned store mid-move, else the first store
+   * in Inbox order with its root). Every merged reader keeps a thread's row, item or count from its holder only, so a
+   * thread caught in two stores is said once. With one Inbox: true, no lookup.
+   */
+  holds(store: InboxStore, threadId: string): boolean {
+    if (this.byBox.size === 1) return true;
+    return (this.ofThread(threadId) ?? store) === store;
   }
 
   static open(dataDir: string, options: InboxStoresOptions = {}): InboxStores {
@@ -182,13 +209,18 @@ export class InboxStores implements InboxRouter {
   /** The store holding the thread whose root is `threadId`, or null. */
   ofThread(threadId: string): InboxStore | null {
     if (this.byBox.size === 1) return this.first.isThreadRoot(threadId) ? this.first : null;
+    const pinned = this.pinned.get(threadId);
+    if (pinned) return pinned;
     for (const store of this.byBox.values()) if (store.isThreadRoot(threadId)) return store;
     return null;
   }
 
-  /** The store holding message `messageId` (any message, root or reply), or null. */
+  /** The store holding message `messageId` (any message, root or reply), or null; mid-move, its thread's holder. */
   ofMessage(messageId: string): InboxStore | null {
-    for (const store of this.byBox.values()) if (store.message(messageId)) return store;
+    for (const store of this.byBox.values()) {
+      const message = store.message(messageId);
+      if (message) return (this.pinned.size > 0 && this.pinned.get(message.thread_id)) || store;
+    }
     return null;
   }
 
@@ -267,6 +299,8 @@ export class InboxStores implements InboxRouter {
       claimsDir: this.first.dir,
     });
     this.byBox.set(box, store);
+    // The first Inbox's folder keeps every thread's Ask AI conversation: its re-read keeps one another Inbox holds.
+    this.first.heldElsewhere = (threadId) => [...this.byBox.values()].some((open) => open !== this.first && open.isThreadRoot(threadId));
     for (const [listener, offs] of this.listeners) offs.push(store.subscribe(listener));
     for (const [setUp, offs] of this.setUps) {
       const off = setUp(store, box);

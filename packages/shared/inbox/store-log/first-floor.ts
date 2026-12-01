@@ -6,7 +6,7 @@
  * nothing. (The same rule today's log keeps for the files an older Inbox never reads, `FLOORED` in jsonl-log.ts.)
  */
 import type { InboxLine, InboxProject } from "@plannotator/core/inbox-types";
-import { keepInboxSeqFloor } from "./jsonl-log";
+import { keepInboxSeqFloor, readInboxSeqFloor } from "./jsonl-log";
 import type { InboxLog, InboxLogFactory } from "./log";
 
 export function flooringFirstInbox(inner: InboxLogFactory, firstDir: string): InboxLogFactory {
@@ -35,6 +35,13 @@ export function flooringFirstInbox(inner: InboxLogFactory, firstDir: string): In
       deleteThread: (project, threadId, messageIds, seq) => {
         floor(seq);
         log.deleteThread(project, threadId, messageIds, seq);
+      },
+      threadRaw: (project, threadId, messageIds) => log.threadRaw(project, threadId, messageIds),
+      appendRaw(project, lines) {
+        // A move's copy keeps its seqs (floored when first written). The floor is only ever raised: never lowered to them.
+        const high = lines.reduce((max, line) => Math.max(max, line.seq), 0);
+        if (high > readInboxSeqFloor(firstDir)) floor(high);
+        log.appendRaw(project, lines);
       },
       deleteProject: (project, seq) => {
         floor(seq);

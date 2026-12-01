@@ -31,6 +31,13 @@ export interface InboxLogUsage {
   lines: { line: InboxLine; bytes: number }[];
 }
 
+/** One stored line as its bytes (`raw`, no newline), the project file it is in, and its seq. */
+export interface InboxRawLine {
+  file: string;
+  seq: number;
+  raw: string;
+}
+
 export interface InboxLog {
   /** Everything stored, read whole at start and after a deletion. */
   read(): InboxLogContents;
@@ -42,6 +49,10 @@ export interface InboxLog {
   createProject(project: InboxProject, line: InboxLine): void;
   /** Remove a thread's messages, questions, annotations, steps and PRs (`messageIds`: the thread's messages); keep `seq` as the floor. */
   deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void;
+  /** Every stored line of a thread (its messages, questions, annotations, steps and PRs), exactly as stored: a move copies them. */
+  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>): InboxRawLine[];
+  /** Append lines exactly as given (a move's copy, `threadRaw` of another Inbox) to the project's files. Throws when not written. */
+  appendRaw(project: InboxProject, lines: readonly InboxRawLine[]): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */
   deleteProject(project: InboxProject, seq: number): void;
   /** Every stored line of one card, in any order: its History. */

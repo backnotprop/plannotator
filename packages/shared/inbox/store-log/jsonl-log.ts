@@ -25,7 +25,7 @@ import {
   SEQ_FLOOR_FILE,
   STEPS_FILE,
 } from "../schema";
-import type { InboxLog, InboxLogContents, InboxLogUsage } from "./log";
+import type { InboxLog, InboxLogContents, InboxLogUsage, InboxRawLine } from "./log";
 
 const FILE_OF: Record<InboxLine["kind"], string> = {
   project: PROJECT_FILE,
@@ -123,16 +123,50 @@ class JsonlInboxLog implements InboxLog {
       const kept = text.split("\n").filter((raw) => {
         const line = parseInboxLine(raw);
         if (!line) return false;
-        if (line.kind === "message") return line.record.thread_id !== threadId;
-        if (line.kind === "question") return !messageIds.has(line.record.message_id);
-        if (line.kind === "annotation") return line.record.thread_id !== threadId;
-        if (line.kind === "steps") return line.record.thread_id !== threadId;
-        if (line.kind === "thread_pull") return line.record.thread_id !== threadId;
-        return true;
+        return !ofThread(line, threadId, messageIds);
       });
       const temp = `${path}.${process.pid}.tmp`;
       writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
       renameSync(temp, path);
+    }
+  }
+
+  threadRaw(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>): InboxRawLine[] {
+    const folder = this.folder(project);
+    const out: InboxRawLine[] = [];
+    for (const name of THREAD_FILES) {
+      let text: string;
+      try {
+        text = readFileSync(join(folder, name), "utf8");
+      } catch {
+        continue;
+      }
+      for (const raw of text.split("\n")) {
+        const line = parseInboxLine(raw);
+        if (line && ofThread(line, threadId, messageIds)) out.push({ file: name, seq: line.seq, raw });
+      }
+    }
+    return out;
+  }
+
+  appendRaw(project: InboxProject, lines: readonly InboxRawLine[]): void {
+    const folder = this.folder(project);
+    for (const name of THREAD_FILES) {
+      const raws = lines.filter((line) => line.file === name).map((line) => line.raw);
+      if (raws.length === 0) continue;
+      const file = join(folder, name);
+      // A torn last line (read at start) stays its own line, as for one append.
+      let prefix = this.tornFiles.has(file) ? "\n" : "";
+      if (!prefix) {
+        try {
+          const text = readFileSync(file, "utf8");
+          if (text.length > 0 && !text.endsWith("\n")) prefix = "\n";
+        } catch {
+          // No file yet.
+        }
+      }
+      appendFileSync(file, `${prefix}${raws.join("\n")}\n`, { mode: 0o600 });
+      this.tornFiles.delete(file);
     }
   }
 
@@ -203,13 +237,31 @@ class JsonlInboxLog implements InboxLog {
   }
 
   private readSeqFloor(): number {
-    try {
-      const value = JSON.parse(readFileSync(join(this.dir, SEQ_FLOOR_FILE), "utf8")) as { seq?: unknown };
-      return typeof value.seq === "number" && Number.isSafeInteger(value.seq) && value.seq > 0 ? value.seq : 0;
-    } catch {
-      return 0;
-    }
+    return readInboxSeqFloor(this.dir);
   }
+}
+
+/** The store folder `dir`'s floor (`seq.json`), or 0. */
+export function readInboxSeqFloor(dir: string): number {
+  try {
+    const value = JSON.parse(readFileSync(join(dir, SEQ_FLOOR_FILE), "utf8")) as { seq?: unknown };
+    return typeof value.seq === "number" && Number.isSafeInteger(value.seq) && value.seq > 0 ? value.seq : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** A thread's project files, in the order a delete rewrites them and a move copies them. */
+const THREAD_FILES = [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE];
+
+/** Whether a stored line belongs to thread `threadId` (`messageIds`: its messages, for their questions). */
+function ofThread(line: InboxLine, threadId: string, messageIds: ReadonlySet<string>): boolean {
+  if (line.kind === "message") return line.record.thread_id === threadId;
+  if (line.kind === "question") return messageIds.has(line.record.message_id);
+  if (line.kind === "annotation") return line.record.thread_id === threadId;
+  if (line.kind === "steps") return line.record.thread_id === threadId;
+  if (line.kind === "thread_pull") return line.record.thread_id === threadId;
+  return false;
 }
 
 /** Write `seq` as the store folder `dir`'s floor (`seq.json`): a store opening `dir` never hands out a seq at or under it. */

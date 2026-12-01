@@ -259,10 +259,21 @@ import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
 import { InboxError, inboxDir } from "./schema";
-import type { InboxLog, InboxLogFactory } from "./store-log/log";
+import type { InboxLog, InboxLogFactory, InboxRawLine } from "./store-log/log";
 import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { ownSeqClock, type SeqClock } from "./clock";
+
+/** A thread as one Inbox stores it, for a move into another (`InboxStore.threadForMove`). */
+export interface InboxThreadForMove {
+  project: InboxProject;
+  messageIds: ReadonlySet<string>;
+  /** Every stored line of it, raw. */
+  lines: InboxRawLine[];
+  /** Its messages' attachment ids (folders `uploads/<id>/`) and the blobs they name (attachments, inline images, guides). */
+  attachments: ReadonlySet<string>;
+  blobs: ReadonlySet<string>;
+}
 
 /** How a store is opened: its clock for stamps (`now`), where its records are kept (`log`), its seq clock (`clock`). */
 export interface InboxStoreOpenOptions {
@@ -7411,6 +7422,78 @@ export class InboxStore {
   }
 
   /**
+   * Multiple Inboxes, a move (move.ts): thread `threadId` as stored here, to copy into another Inbox byte for byte: its
+   * project, its message ids, every stored line raw, and the sent files its messages name (attachment folders, blobs).
+   * Null when this store does not hold it.
+   */
+  threadForMove(threadId: string): InboxThreadForMove | null {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) return null;
+    const project = this.projectsById.get(root.project_id);
+    if (!project) return null;
+    const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
+    const attachments = new Set<string>();
+    const blobs = new Set<string>();
+    for (const id of messageIds) {
+      const message = this.messages.get(id);
+      for (const attachment of message?.attachments ?? []) {
+        attachments.add(attachment.id);
+        blobs.add(attachment.sent_sha256);
+      }
+      for (const image of message?.inline_images ?? []) blobs.add(image.sent_sha256);
+      if (message?.guide) blobs.add(message.guide.sha256);
+    }
+    return { project, messageIds, lines: this.log.threadRaw(project, threadId, messageIds), attachments, blobs };
+  }
+
+  /**
+   * A move's copy lands here: the project instance (same id, root and name; a key free here; a fresh seq) when this
+   * store has none, then the thread's lines exactly as stored in the other Inbox, then a quiet re-read (no listener
+   * hears a copied line: the feed already said each one). Refused when this store holds another project for that root.
+   */
+  takeMovedThread(project: InboxProject, lines: readonly InboxRawLine[]): void {
+    let own = this.projectsById.get(project.id);
+    if (!own) {
+      const other = this.projectsByRoot.get(project.root);
+      if (other) throw new InboxError("validation_error", `This Inbox holds another project for ${project.root}.`);
+      const taken = new Set([...this.projectsById.values()].map((p) => p.key));
+      let key = project.key;
+      if (taken.has(key) || this.log.keyTaken(key)) key = `${project.key}-${inboxId("prj").slice(-6).toLowerCase()}`;
+      own = { ...project, key };
+      const at = this.stamp();
+      const line: InboxLine = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "project", id: own.id, record: own };
+      this.log.createProject(own, line);
+      this.seq = line.seq;
+    }
+    this.log.appendRaw(own, lines);
+    this.reload(new Set(), true);
+  }
+
+  /**
+   * A move's eviction: thread `threadId`'s lines leave this store's files (the delete's rewrite), then a quiet re-read.
+   * Unlike Delete it keeps no decision lines, lets no routine go, removes no markup and tells no deletion listener: the
+   * thread lives on in another Inbox. `messageIds`: the thread's messages (from the Inbox that keeps it, when this
+   * store's copy is partial). A store that no longer holds any of it changes nothing on disk.
+   */
+  evictMovedThread(threadId: string, projectId: string, messageIds: ReadonlySet<string>): void {
+    const project = this.projectsById.get(projectId);
+    if (!project) return;
+    this.log.deleteThread(project, threadId, messageIds, this.seq);
+    this.reload(new Set(), true);
+  }
+
+  /** The seq of record `kind:id`'s newest line here, or null (a move's recovery compares two Inboxes' copies). */
+  lineSeqOf(kind: InboxLine["kind"], id: string): number | null {
+    return this.latest.get(`${kind}:${id}`)?.seq ?? null;
+  }
+
+  /**
+   * Multiple Inboxes: whether another Inbox holds thread `threadId` (set by the router on the first store, whose folder
+   * keeps every thread's Ask AI conversation). None: no other Inbox, and a re-read prunes as it always did.
+   */
+  heldElsewhere: ((threadId: string) => boolean) | null = null;
+
+  /**
    * A routine whose thread is deleted lets go of it: its next run or change line starts one new thread. Its runs count
    * on from the deleted thread's last, and its clock keeps its place, so nothing it already ran is run again.
    */
@@ -7512,7 +7595,7 @@ export class InboxStore {
    * names. A markup no annotation names yet (uploaded, its comment not saved)
    * is never touched.
    */
-  private reload(deletedMarkups: ReadonlySet<string> = new Set()): void {
+  private reload(deletedMarkups: ReadonlySet<string> = new Set(), quiet = false): void {
     this.reloads += 1;
     this.changes += 1;
     this.latestAgentIds.clear();
@@ -7577,11 +7660,13 @@ export class InboxStore {
       this.changes += 1;
     }
     // So does its Ask AI conversation.
-    pruneInboxAsks(this.dir, (threadId) => this.messages.get(threadId)?.thread_id === threadId);
+    const elsewhere = this.heldElsewhere;
+    pruneInboxAsks(this.dir, elsewhere ? (threadId) => this.messages.get(threadId)?.thread_id === threadId || elsewhere(threadId) : (threadId) => this.messages.get(threadId)?.thread_id === threadId);
     // A person's sent uploads are files under inbox/uploads/<att_id>/: they go with their message.
     removeUnusedInboxUploadFiles(this.dir, attachmentIds);
     const stillNamed = this.markupsOf(() => true);
     removeInboxMarkups(this.dir, [...deletedMarkups].filter((name) => !stillNamed.has(name)));
+    if (quiet) return;
     for (const listener of this.deletionListeners) {
       try {
         listener();
