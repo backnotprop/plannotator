@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FileHeader } from './FileHeader';
 import { focusFileHeaderWhenLost } from '../utils/focusFileHeader';
+import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let host: HTMLDivElement | null = null;
@@ -59,18 +60,18 @@ describe.if(hasDom)('FileHeader as one toolbar', () => {
 
     buttons[0].focus();
     buttons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(document.activeElement).toBe(buttons[1]);
+    expectFocusOn(buttons[1], 'the second header button');
     expect(buttons[1].getAttribute('tabindex')).toBe('0');
     expect(buttons[0].getAttribute('tabindex')).toBe('-1');
     const end = new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true });
     buttons[1].dispatchEvent(end);
     expect(end.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(buttons[1]);
+    expectFocusOn(buttons[1], 'the second header button');
     buttons[buttons.length - 1].focus();
     buttons[buttons.length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(document.activeElement).toBe(buttons[0]);
+    expectFocusOn(buttons[0], 'the first header button');
     buttons[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+    expectFocusOn(buttons[buttons.length - 1], 'the last header button');
   });
 
   test('after j/k the new file header takes the focus the body would otherwise get', async () => {
@@ -84,11 +85,11 @@ describe.if(hasDom)('FileHeader as one toolbar', () => {
     (document.activeElement as HTMLElement | null)?.blur();
     focusFileHeaderWhenLost('src/b.ts');
     await frames();
-    expect(second.contains(document.activeElement)).toBe(true);
+    expectFocusWithin(second, "b.ts's header");
 
     first.querySelector<HTMLElement>('[tabindex="0"]')!.focus();
     focusFileHeaderWhenLost('src/b.ts');
     await frames();
-    expect(second.contains(document.activeElement)).toBe(true);
+    expectFocusWithin(second, "b.ts's header");
   });
 });

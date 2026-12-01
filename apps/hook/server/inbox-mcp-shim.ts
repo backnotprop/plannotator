@@ -53,6 +53,7 @@
 import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
+  INBOX_ANTIGRAVITY_PRINT_META_KEY,
   antigravityConversationOfCall,
   isAntigravityConversationId,
   INBOX_CODEX_HOST,
@@ -81,7 +82,8 @@ import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@p
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_LINE, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -451,6 +453,11 @@ export interface InboxMcpShimOptions {
    * starts or reaches the Inbox.
    */
   t3EntryIdle?: boolean;
+  /**
+   * Whether an agy print run (`agy -p`) is above this process (`agyPrintRunAbove`), asked once, at the first call
+   * from an Antigravity CLI conversation (`markAgyPrintRun`). Absent: never.
+   */
+  agyPrint?: () => boolean;
   /** Default: process stdin / stdout. */
   input?: ReadableStream<Uint8Array>;
   write?: (line: string) => void;
@@ -539,6 +546,18 @@ function adoptsHostSession(hostSession: Partial<InboxHostSession>, agentHost: un
   return hostSession.host === INBOX_T3_HOST && agentHost === "claude-code";
 }
 
+/**
+ * A `tools/call` from an Antigravity CLI conversation inside an agy print run carries INBOX_ANTIGRAVITY_PRINT_META_KEY:
+ * that run ends after its turn, so the Inbox never tells it to hand over and never says the person must link it.
+ * `printRun` is read only for such a call.
+ */
+export function markAgyPrintRun(message: JsonRpc, printRun: (() => boolean) | undefined): JsonRpc {
+  if (message.method !== "tools/call" || !message.params || !printRun) return message;
+  const meta = message.params._meta;
+  if (antigravityConversationOfCall(meta)?.product !== "cli" || !printRun()) return message;
+  return { ...message, params: { ...message.params, _meta: { ...(meta as Record<string, unknown>), [INBOX_ANTIGRAVITY_PRINT_META_KEY]: true } } };
+}
+
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";
@@ -603,6 +622,9 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
   let negotiatedVersion: string | null = null;
   /** The MCP client's name, from its `initialize` (Codex: `codex-mcp-client`). */
   let clientName: string | null = null;
+  // Asked once: the processes above the shim do not change while it runs.
+  let printRun: boolean | null = null;
+  const agyPrint = options.agyPrint ? () => (printRun ??= options.agyPrint!()) : undefined;
 
   const entry = async (): Promise<InboxRegistryEntry> => {
     const status = await inboxStatus(options.dataDir, 1500);
@@ -635,7 +657,11 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       message?.method === "tools/call"
         ? inboxShimCallSession(hostSession, inboxClaudeCallSession(inboxCallHostSession(hostSession, options.qwen, message.params?._meta, clientName), options.claude, clientName), options.piParent)
         : hostSession;
-    const outgoing = fillInboxToolArguments(message, options.cwd, own, callHost, clientName, options.sessionProject);
+    if (message?.method === "tools/call" && callHost && inboxOffRefuses({ action: message.params?.name }) && isInboxSessionOffOnFile(options.dataDir, callHost.session)) {
+      if (isRequest) write(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result: { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true } }));
+      return;
+    }
+    const outgoing = markAgyPrintRun(fillInboxToolArguments(message, options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
     let target: InboxRegistryEntry;
     try {
       target = await entry();

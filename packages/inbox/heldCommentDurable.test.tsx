@@ -590,6 +590,22 @@ test.skipIf(!hasDom)('the same with the file closed while it was held: opened ag
   expect(posts.length).toBe(1);
 });
 
+test.skipIf(!hasDom)('a note onto a listed drawing, held: as before (no edit box opens in the comments, nothing kept as a file comment)', async () => {
+  pageUrl();
+  next = 'taken';
+  await mount();
+  await drawAndCheck();
+  expect(posts.length).toBe(1);
+  expect(laptopComments()).toBe(1);
+  next = 'held';
+  await typeInto(WORDS);
+  await press();
+  expect(posts.length).toBe(2);
+  expect(idOf(1)).toBe(idOf(0));
+  expect(heldComments(FILE).filter((one) => one.row.on !== undefined).map((one) => one.row.on)).toEqual([]);
+  expect(document.querySelectorAll('[data-attachment-pane] [data-annotation-id] textarea').length).toBe(0);
+});
+
 test.skipIf(!hasDom)('held, the window reloaded, refused meanwhile: the words are back in the box, the refusal is said once, nothing is sent', async () => {
   await mount();
   await typeInto(WORDS);

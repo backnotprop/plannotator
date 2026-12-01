@@ -22,6 +22,7 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import type { TidyController } from './components/Tidy';
 import type { PinnedAction } from './components/PinnedRow';
 import { tooltipOf } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -555,7 +556,7 @@ describe('"+N"', () => {
     const left = [...document.querySelectorAll<HTMLElement>('[data-pills-more-item]')];
     expect(left.map((item) => item.dataset.pillsMoreItem)).toEqual([rows[5], rows[7], rows[8]].map((r) => r!.thread_id));
     expect(more().textContent).toBe('+3');
-    expect(document.activeElement).toBe(left[1]!);
+    expectFocusOn(document.querySelector(`[data-pills-more-item="${rows[7]!.thread_id}"]`), 'Thread 7 in the menu');
     // The rest of a row still opens its thread.
     act(() => left[2]!.click());
     expect(calls.opened).toEqual([rows[8]!.thread_id]);
@@ -573,12 +574,12 @@ describe('"+N"', () => {
     const key = (target: HTMLElement, name: string) => act(() => void target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
     act(() => item(6).focus());
     key(item(6), 'ArrowLeft');
-    expect(document.activeElement).toBe(star(6));
+    expectFocusOn(star(6), "Thread 6's star");
     key(star(6), 'ArrowRight');
-    expect(document.activeElement).toBe(item(6));
+    expectFocusOn(item(6), 'Thread 6');
     key(item(6), 'ArrowLeft');
     key(star(6), 'ArrowDown');
-    expect(document.activeElement).toBe(item(7));
+    expectFocusOn(item(7), 'Thread 7');
     expect(calls.actions).toEqual([]);
   });
 

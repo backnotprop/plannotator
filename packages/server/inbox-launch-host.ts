@@ -19,7 +19,8 @@
  */
 
 import { join } from "node:path";
-import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
+import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
+import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import type { InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import type { resolveInboxLaunch } from "@plannotator/shared/config";
@@ -32,8 +33,10 @@ import type { LaunchEnv } from "./inbox-launch-env";
 /**
  * Whether To may offer the agent: `missing` when its CLI is not there at all (the run line's screen 15). `code`: why,
  * for a linked machine's window to say it with this machine's name (remote launch); absent from a host that has none.
+ * `held` (with `too_old`): too old for the plugin that carries its messages, so New message offers it and holds Start
+ * (`InboxLaunchHeld`, which the engine completes with this Inbox's release).
  */
-export type LaunchAvailability = { ok: true; version: string } | { ok: false; missing: boolean; reason: string; code?: InboxLaunchNotReady };
+export type LaunchAvailability = { ok: true; version: string } | { ok: false; missing: boolean; reason: string; code?: InboxLaunchNotReady; held?: Omit<InboxLaunchHeld, "plannotator"> };
 
 /** What one host call did, for the launch's start.log: its exit code and what it printed. */
 export interface LaunchHostResult {
@@ -145,9 +148,10 @@ export type LaunchStartFailure = { code: InboxLaunchError["code"]; text: string 
 
 /**
  * Why a start in T3 Code made nothing, so the agent starts in the background instead: `absent`, T3 Code isn't open on
- * this computer (or its `t3` is not here); `refused`, T3 said no (no model for that agent, a refused start).
+ * this computer (or its `t3` is not here); `refused`, T3 said no (no model for that agent, a refused start); `missing`
+ * (Orca's only), its command is not on this computer, so it was never asked.
  */
-export type LaunchStartAway = "absent" | "refused";
+export type LaunchStartAway = "absent" | "refused" | "missing";
 
 /**
  * T3 Code only, what it refused (the run line says it): `no_model`, it has no model for that agent; `project`, it didn't
@@ -278,8 +282,8 @@ export interface LaunchHostPermissions {
 }
 
 export interface LaunchHost {
-  /** `record.agent`, the root's `to.host`, its permission questions' author. T3 Code's (`t3`) is only ever a session's host. */
-  readonly agent: InboxLaunchAgent | typeof INBOX_T3_HOST;
+  /** `record.agent`, the root's `to.host`, its permission questions' author. T3 Code's (`t3`) and Orca's (`orca`) are only ever a session's host. */
+  readonly agent: InboxLaunchAgent | typeof INBOX_T3_HOST | typeof INBOX_ORCA_HOST;
   /** "Claude Code": To's row, a refusal, the questions' author. */
   readonly name: string;
   /** What of Plannotator's connects a session, in the line's words: "plugin" (the default), Pi's "extension". */

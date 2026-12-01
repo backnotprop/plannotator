@@ -14,6 +14,7 @@ plannotator/
 │   │   ├── hooks/hooks.json      # PermissionRequest hook config, the SessionStart `compact` reminder hook + "modules" (the Claude Code mod)
 │   │   ├── hooks/mod/            # The Claude Code mod: non-blocking plan review/annotate/review/last + Ask this session (see "Claude Code mod")
 │   │   ├── tests/                # `claude plugin test` harness tests (scripts/test-claude-code-mod.sh; bun skips them)
+│   ├── hook-run/                 # Claude Code plugin `plannotator-run`: the mod's one `tool.run` hook, for Claude Code 2.1.326+ (claude-code-mod.md)
 │   │   ├── server/index.ts       # Entry point (plan + review + annotate + archive subcommands)
 │   │   └── dist/                 # Built single-file apps (index.html, review.html)
 │   ├── opencode-plugin/          # OpenCode plugin
@@ -165,6 +166,15 @@ When adding or modifying server endpoints, both implementations must be updated.
 /plugin marketplace add backnotprop/plannotator
 ```
 
+The marketplace (`.claude-plugin/marketplace.json`) offers two plugins: `plannotator` (`apps/hook`) and
+`plannotator-run` (`apps/hook-run`), the mod's one `tool.run` hook in a plugin of its own, which Claude Code
+before 2.1.326 refuses without affecting the main plugin. Behind Claude Code's guard on 2.1.329 and later a
+held `plannotator` call opens only with it ("Version skew" in `claude-code-mod.md`). No `dependencies` link
+between them. Plannotator adds it by itself, silently, on Claude Code 2.1.326+ (the installers, the Inbox's
+Update, and a once-a-day check in `packages/server/claude-run-companion.ts`), and `plannotator uninstall`
+removes it; users are never told to install it ("The companion is installed silently" in `claude-code-mod.md`).
+Its version is bumped with the others (`.agents/skills/release/SKILL.md`).
+
 **Local testing:**
 
 ```bash
@@ -273,7 +283,7 @@ Deploy (`deploy.yml`) starts when a Test run for a push to main succeeds (`workf
 
 The Test workflow (`.github/workflows/test.yml`) runs the suite as parallel jobs, one lane each, through `scripts/ci-test-lane.ts <lane>`. A manual run and a push to main run every lane in full (a push whose range is light plans like a PR, above). On a PR the plan job picks the lanes and passes each its files (`CI_AFFECTED_TESTS`, `CI_AFFECTED_SHARDS`): a unit or DOM lane runs `--shard=k/<lanes>` over its part of that list, a heavy lane only its listed files; an unset or unreadable list runs the full lane. The lanes:
 
-- `unit-1`..`unit-3`: the plain `bun test` sweep (about 10-13 minutes a lane) split by Bun's `--shard=k/3`, so a new test file lands in a shard by itself. A CLI `--path-ignore-patterns` replaces bunfig.toml's `pathIgnorePatterns` instead of adding to them, so the script reads them from bunfig.toml and passes them again, plus the heavy files.
+- `unit-1`..`unit-5`: the plain `bun test` sweep (about 8-11 minutes a lane) split by Bun's `--shard=k/5`, so a new test file lands in a shard by itself. Bun deals the files out by count, not by time, so lanes differ by about a quarter; when the slowest lane nears 15 minutes, raise `UNIT_SHARDS` (and the workflow's fallback list) rather than the job's 20-minute limit. A CLI `--path-ignore-patterns` replaces bunfig.toml's `pathIgnorePatterns` instead of adding to them, so the script reads them from bunfig.toml and passes them again, plus the heavy files.
 - `heavy-mod`, `heavy-agents`: the files that drive real agent processes against a real Inbox (minutes each), one process per file. To move a file into a heavy lane, add it to `HEAVY_LANES` in the script.
 - `dom-1`..`dom-4`: `tests/dom-test-list.txt` with `DOM_TESTS=1` and `--isolate`. **A new DOM-gated test file goes into that list**, not into the workflow.
 - The `checks` job keeps the typechecks, the package smokes, the tree-wide guards and the two DOM steps that need their own process (`useFileBrowser`, the real `@pierre/diffs` files). The workflow has no summary job: a job that starts only after the others finish waits in the runner queue again (on 2026-10-28 one waited over 45 min to report green), so a PR is green when every check is.

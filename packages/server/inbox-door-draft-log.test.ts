@@ -23,10 +23,10 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-async function door() {
+async function door(options: { now?: () => Date } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-door-draft-log-"));
   roots.push(dataDir);
-  const store = InboxStore.open(join(dataDir, "store"));
+  const store = InboxStore.open(join(dataDir, "store"), options);
   const project = store.ensureProject({ name: "billing-svc", root: join(dataDir, "billing-svc") });
   const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses_a", name: null }, body: "Retry the webhook?", thread: "refunds" }).message.thread_id;
   const told: string[] = [];
@@ -103,6 +103,20 @@ describe("the reply draft through the door keeps no words in the command log", (
     expect([late.status, late.body.draft?.body]).toEqual([409, newer.body]);
     expect(d.store.replyDraft(d.thread)?.body).toBe(newer.body);
     expect(d.log()).toBe("");
+  });
+
+  test("a Discard sent again after new words were typed within the same millisecond is refused: the new words stay", async () => {
+    // Every save, the Discard and the new words at one instant (a fast machine, or a clock set back): the draft made
+    // after the Discard must not carry the version the Discard named, or the Discard sent again would delete it.
+    const d = await door({ now: () => new Date("2026-03-02T10:00:00.000Z") });
+    const first = await d.post(`threads/${d.thread}/draft`, { idempotency_key: "save-1", body: "Ada's words", base: null, base_body: null, ...ops });
+    const base = first.body.draft.updated_at;
+    const discard = await d.post(`threads/${d.thread}/draft/delete`, { idempotency_key: "discard", base });
+    expect([discard.status, discard.body.deleted]).toEqual([200, true]);
+    const newer = d.store.saveReplyDraft(d.thread, { body: "Typed there after the Discard", base: null })!;
+    const late = await d.post(`threads/${d.thread}/draft/delete`, { idempotency_key: "discard", base });
+    expect([late.status, late.body.draft?.body]).toEqual([409, newer.body]);
+    expect(d.store.replyDraft(d.thread)?.body).toBe(newer.body);
   });
 
   test("a save under the key the draft was last saved with is answered with the draft by the store: nothing written again, no window told", async () => {

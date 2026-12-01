@@ -4,6 +4,7 @@
 # A test file that skips itself without happy-dom must be listed here
 # (scripts/dom-test-allowlist.test.ts fails otherwise). One path per line;
 # blank lines and lines starting with # are ignored.
+packages/ui/test-setup/nodePrint.test.tsx
 packages/ui/markdownEditorFidelity.test.tsx
 packages/ui/annotationDraftPersistence.test.tsx
 packages/ui/codeAnnotationDraftPersistence.test.tsx
@@ -24,6 +25,11 @@ packages/ui/components/html-embed/HtmlEmbedBlock.test.tsx
 packages/ui/components/LazyBlockBoundary.test.tsx
 packages/ui/components/RegionBoundary.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
+packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx
+packages/ui/components/inbox-thread/field/ComposerFieldBase.dom.test.tsx
+packages/ui/components/inbox-thread/reply/useReplyComposer.dom.test.tsx
+packages/ui/components/inbox-thread/reply/ReplyBox.dom.test.tsx
+packages/ui/components/inbox-thread/reply/openSkillsFromBox.dom.test.tsx
 packages/ui/components/Viewer.vimMode.integration.test.tsx
 packages/ui/components/CodeFilePopout.lineScroll.test.tsx
 packages/ui/components/CodeFilePopout.windowsPath.test.tsx
@@ -69,6 +75,7 @@ packages/ui/components/DiagramBlock.askAI.test.tsx
 packages/ui/components/DiagramBlock.engine.test.tsx
 packages/ui/components/DiagramBlock.restoreReportLoop.test.tsx
 packages/ui/components/DiagramBlock.restoreReportFresh.test.tsx
+packages/ui/components/DiagramBlock.selectScroll.test.tsx
 packages/ui/utils/pele-labels.test.ts
 packages/ui/utils/pele-render.test.ts
 packages/ui/utils/pele-hostile.test.ts
@@ -81,6 +88,7 @@ packages/ui/components/Viewer.askAISelectionLine.test.tsx
 packages/ui/components/Viewer.codeDocumentRepeatedLine.test.tsx
 packages/ui/components/Viewer.textComments.test.tsx
 packages/ui/components/ImageLightbox.test.tsx
+packages/ui/components/ImageLightbox.single.test.tsx
 packages/ui/components/ImageZoomStage.wheelHint.test.tsx
 packages/ui/components/ImageZoomStage.clear.test.tsx
 packages/ui/components/Viewer.imageRegions.test.tsx
@@ -129,15 +137,23 @@ packages/inbox/decisionCardContract.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
 packages/inbox/threadFolding.test.tsx
+packages/inbox/threadTickRail.test.tsx
+packages/inbox/threadTickRailHide.test.tsx
 packages/inbox/threadNameMeta.test.tsx
 packages/inbox/components/stalePageNotice.test.tsx
+packages/inbox/components/reconnectingLine.test.tsx
+packages/inbox/thread/reconnectFoot.test.tsx
+packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
 packages/inbox/components/FieldVoiceShows.test.tsx
 packages/inbox/threadHeader.test.tsx
+packages/inbox/threadRename.test.tsx
 packages/inbox/snoozeBackLine.test.tsx
 packages/inbox/launchMenuTailnet.test.tsx
 packages/inbox/remoteLaunchThread.test.tsx
 packages/inbox/composeLaunchPulls.test.tsx
+packages/inbox/composeStartName.test.tsx
 packages/inbox/choiceLabels.test.tsx
 packages/inbox/pasteTarget.test.ts
 packages/inbox/seenOnSight.test.tsx
@@ -155,6 +171,7 @@ packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
 packages/inbox/leakedSubject.test.tsx
 packages/inbox/connectPromptRow.test.tsx
+packages/inbox/agentsPagePill.test.tsx
 packages/inbox/boardPage.test.tsx
 packages/inbox/cardPanelLinks.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
@@ -196,6 +213,7 @@ packages/inbox/movedTo.test.tsx
 packages/inbox/archivedQuestionCard.test.tsx
 packages/inbox/replyRecipient.test.tsx
 packages/inbox/removeAgent.test.tsx
+packages/inbox/renameInToList.test.tsx
 packages/inbox/replyFollow.test.tsx
 packages/inbox/replyFollowVoice.test.tsx
 packages/inbox/replyQuote.test.tsx
@@ -206,10 +224,12 @@ packages/inbox/decisionData.test.tsx
 packages/inbox/settingsStorageActivity.test.tsx
 packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
+packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
+packages/inbox/runLineOrca.test.tsx
 packages/inbox/sessionLabelPicker.test.tsx
 packages/inbox/sessionLabels.test.tsx
 packages/inbox/scriptPosts.test.tsx
@@ -234,6 +254,7 @@ packages/inbox/relativeTime.test.tsx
 packages/inbox/composeThread.test.tsx
 packages/inbox/sendNow.test.tsx
 packages/inbox/t3WaitLine.test.tsx
+packages/inbox/agyLinkLine.test.tsx
 packages/inbox/t3AgentGroup.test.tsx
 packages/inbox/takeBack.test.tsx
 packages/inbox/sendWaitsForComments.test.tsx
@@ -337,6 +358,7 @@ packages/inbox/themeToggle.test.tsx
 packages/inbox/sidebarUpdateDot.test.tsx
 packages/inbox/sidebarSections.test.tsx
 packages/inbox/sidebarCustomize.test.tsx
+packages/inbox/sidebarReviewsCapability.test.tsx
 packages/inbox/listGroups.test.tsx
 packages/inbox/listLocalUnchanged.test.tsx
 packages/inbox/listTaggedSection.test.tsx
@@ -377,6 +399,7 @@ packages/inbox/commentSubmitKey.test.tsx
 packages/inbox/imeEscape.test.tsx
 packages/inbox/imeDialogCancel.test.tsx
 packages/inbox/commentRowSkills.test.tsx
+packages/inbox/fieldPartsKept.test.tsx
 packages/inbox/skillReferences.test.tsx
 packages/inbox/skillListRoom.test.tsx
 packages/inbox/pickerOpensOnTyping.test.tsx
@@ -412,6 +435,8 @@ packages/ui/hooks/useActiveSection.test.tsx
 packages/ui/hooks/useActiveSection.positions.test.tsx
 packages/editor/hooks/useQuestionAnswers.test.tsx
 packages/ui/components/diagram/DiagramViewer.test.tsx
+apps/inbox/queuedDiagramPin.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.test.tsx
 packages/ui/utils/diagramAnchor.test.ts
 packages/ui/utils/diagramAnchorGraphviz.test.ts
 packages/ui/utils/diagramMathLabels.test.ts
@@ -516,6 +541,9 @@ packages/review-editor/components/FileHeader.fileKind.test.tsx
 packages/review-editor/components/FileHeader.narrow.test.tsx
 packages/review-editor/components/FileHeader.mount.test.tsx
 packages/review-editor/components/PackageChangesCard.test.tsx
+packages/inbox/canvas/canvasSwitch.test.tsx
+packages/inbox/canvas/canvasSkill.test.tsx
+packages/inbox/compose/replyPlusMenu.test.tsx
 packages/ui/components/Settings.analysis.test.tsx
 packages/ui/components/AnnotationPanel.props.test.tsx
 packages/ui/components/AnnotationPanel.cardHeader.test.tsx
@@ -638,6 +666,7 @@ packages/editor/hooks/useAnnotationJump.test.tsx
 packages/ui/components/TableOfContents.linkedDoc.test.tsx
 packages/ui/components/MarkdownContentsRail.test.tsx
 packages/ui/components/MarkdownContentsRail.marks.test.tsx
+packages/ui/components/MarkdownContentsRail.hover.test.tsx
 packages/ui/components/DeferredMarkdownContentsRail.test.ts
 packages/ui/components/CommentPopover.overlayGutter.test.tsx
 packages/ui/components/ComposerTokenTextarea.perKey.test.tsx
@@ -738,6 +767,7 @@ packages/inbox/linearKeySettings.test.tsx
 packages/ui/components/RenderedMarkdown.softLineBreaks.test.tsx
 packages/inbox/personLineBreaks.test.tsx
 packages/inbox/aboutPrivacy.test.tsx
+packages/inbox/aboutAutoReload.test.tsx
 packages/inbox/snoozeIntroDialog.test.tsx
 packages/inbox/priorityIntro.test.tsx
 packages/inbox/boardReveal.test.tsx
@@ -786,7 +816,9 @@ packages/inbox/pulls/usePulls.test.tsx
 packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
+packages/inbox/compose/reviewBoxAsksFirst.test.tsx
 packages/inbox/compose/reviewBoxBranch.test.tsx
+packages/inbox/compose/reviewBoxYourComments.test.tsx
 packages/inbox/hidePullsList.test.tsx
 packages/inbox/shortcuts/useSheetEscape.test.tsx
 packages/inbox/pulls/pullRisk.test.tsx
@@ -823,6 +855,7 @@ packages/ui/components/Viewer.reopenComment.test.tsx
 packages/ui/components/CodeFilePopout.reopen.test.tsx
 packages/ui/components/AnnotationPanel.reopenEdit.test.tsx
 packages/ui/components/AnnotationPanel.parity.test.tsx
+packages/ui/components/AnnotationPanel.pictureOnlyEdit.test.tsx
 packages/ui/components/AnnotationCard.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.reopenComment.test.tsx
 packages/ui/components/StarAskCard.test.tsx
@@ -831,6 +864,7 @@ packages/system/test/render.test.tsx
 packages/inbox/fileRefs.dom.test.tsx
 packages/inbox/referencedFilePane.dom.test.tsx
 packages/ui/components/CommentPopover.card.test.tsx
+packages/ui/components/CommentPopover.within.dom.test.tsx
 packages/ui/components/Viewer.commentDrafts.test.tsx
 packages/inbox/fullViewCommentDot.test.tsx
 packages/ui/components/diagram/DiagramComposer.card.test.tsx
@@ -844,6 +878,7 @@ packages/inbox/contextNotes/contextNotes.test.tsx
 packages/inbox/composeLaunchTip.test.tsx
 packages/inbox/sidebarTip.test.tsx
 packages/inbox/attachmentDownload.test.tsx
+packages/inbox/tileMenuEverywhere.test.tsx
 packages/inbox/attachmentPageTooLarge.test.tsx
 packages/inbox/listFilterButton.test.tsx
 packages/inbox/listFilterSearchMenu.test.tsx
@@ -867,6 +902,7 @@ packages/inbox/agents/faceFan.test.tsx
 packages/inbox/agents/agentFacesEverywhere.test.tsx
 packages/inbox/starredPills.test.tsx
 packages/inbox/phoneSidebarSheet.test.tsx
+packages/inbox/helpMenu.test.tsx
 packages/inbox/composerDrag.test.tsx
 packages/inbox/agents/ownAgentIcons.test.tsx
 packages/inbox/agents/setAgentIcons.test.tsx
@@ -878,6 +914,7 @@ packages/inbox/agents/agentRexPlace.test.tsx
 packages/inbox/agents/rexMark.test.tsx
 packages/inbox/agents/agentStatusMark.test.tsx
 packages/inbox/agents/linkedAgentFaces.test.tsx
+packages/inbox/agents/setsAlwaysListed.test.tsx
 packages/review-editor/dock/panels/ReviewCallFlowPanel.states.test.tsx
 packages/review-editor/components/callTree/CallTree.test.tsx
 packages/review-editor/dock/panels/ReviewCallFlowPanel.callTree.test.tsx
@@ -892,6 +929,7 @@ packages/inbox/attachmentTileKeys.test.tsx
 packages/inbox/threadTags.test.tsx
 packages/review-editor/components/PRDescriptionVideo.test.tsx
 packages/ui/components/CommentPopover.hostDraft.test.tsx
+packages/ui/components/CommentPopover.pictureOnly.test.tsx
 packages/ui/components/CodeSnippetPreview.lineClick.test.tsx
 packages/review-editor/live/live.dom.test.tsx
 packages/review-editor/components/minimap/DiffMinimap.sync.test.tsx
@@ -941,6 +979,7 @@ packages/inbox/scheduled/rowRunEnds.test.tsx
 packages/inbox/scheduled/runEntersHeld.test.tsx
 packages/inbox/scheduled/scheduledActions.test.tsx
 packages/inbox/scheduled/routineAutosave.test.tsx
+packages/inbox/scheduled/routineClearChoice.test.tsx
 packages/inbox/scheduled/routineTabs.test.tsx
 packages/inbox/createRoutineWindow.test.tsx
 packages/inbox/plans/plansSidebar.test.tsx
@@ -998,14 +1037,17 @@ packages/ui/components/LaunchDialog.test.tsx
 packages/ui/components/LaunchAnnouncement.test.tsx
 packages/ui/components/GlowStars.test.tsx
 packages/inbox/launchDialog.test.tsx
+packages/inbox/oldClaudeCodeAlert.test.tsx
 packages/inbox/reviewSettings/reviewsSettings.test.tsx
 packages/inbox/guide/usePowerUp.test.tsx
 packages/inbox/guide/useViewedTicks.test.tsx
 packages/inbox/components/reply/replyBoxParity.test.tsx
+packages/inbox/components/reply/replyBoxRecipientFaces.test.tsx
 packages/inbox/components/reply/replyBoxSeams.test.tsx
 packages/inbox/components/reply/replyComposer.test.tsx
 packages/inbox/components/reply/replyComposerWiring.test.tsx
 packages/inbox/components/reply/replyDraftPages.test.tsx
+packages/inbox/components/replyRowTextSize.test.tsx
 packages/inbox/guide/diffFontLoad.test.tsx
 packages/ui/components/diagram/DiagramCanvas.controlsReserve.test.tsx
 packages/inbox/decisionHeldRetry.test.tsx
@@ -1014,6 +1056,7 @@ packages/inbox/decisionUndoStays.test.tsx
 packages/inbox/settingsAfterConnect.test.tsx
 packages/inbox/settingsReadKeepsFlip.test.tsx
 packages/inbox/heldCommentDurable.test.tsx
+packages/inbox/heldFileComment.test.tsx
 packages/inbox/threadFootHeld.test.tsx
 packages/inbox/heldWriteStatus.test.tsx
 packages/inbox/guideHeldStatus.test.tsx
@@ -1022,3 +1065,7 @@ packages/inbox/heldTakeBack.test.tsx
 packages/ui/components/comments/commentsView.dom.test.tsx
 packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
+packages/inbox/components/InlineDiagrams.test.tsx
+packages/ui/components/commentDrafts.reset.test.tsx
+packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx

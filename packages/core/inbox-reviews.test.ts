@@ -540,6 +540,20 @@ describe("New review on local changes", () => {
     expect(after[0]).toMatchObject({ move: "on_you", reason: "review_ready", started: begun });
   });
 
+  test("the person's own comments sent (`comments`): no review asked for, so nobody is curating; With your agents as after an answer, until a review comes or the agent ends", () => {
+    const begun = inboxReviewStartOf({ kind: "local", changes: "last", branch: "main", base: "main", ask: "comments" }, start)!;
+    expect(begun.ask).toBe("comments");
+    // Only a local review carries the person's comments: a link's unknown ask is still a guided review.
+    expect(inboxReviewStartOf({ kind: "link", url: "https://github.com/northwind/payments/pull/231", title: "", mine: true, ask: "comments" }, start)?.ask).toBe("guide");
+    const started = new Map([["t_mine", begun]]);
+    const before = inboxReviewRows({ threads: [], stacks: [], links: {}, started });
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({ move: "agents", reason: "feedback_sent", review: null, started: begun });
+    expect(inboxReviewRows({ threads: [], stacks: [], links: {}, started, ended: () => true })).toEqual([]);
+    // A review the agent sends anyway is the person's to read, as any review.
+    expect(inboxReviewRows({ threads: [review({ thread_id: "t_mine" })], stacks: [], links: {}, started })[0]).toMatchObject({ move: "on_you", reason: "review_ready" });
+  });
+
   test("a patch's size counts files and the lines in its hunks, never a file's own --- and +++ lines, and a changed line that looks like one", () => {
     const patch = ["diff --git a/x b/x", "--- a/x", "+++ b/x", "@@ -1,2 +1,2 @@", " same", "-old", "+new", "--- looks like a header", "diff --git a/new b/new", "new file mode 100644", "--- /dev/null", "+++ b/new", "@@ -0,0 +1 @@", "+only"].join("\n");
     expect(inboxReviewPatchSize(patch)).toEqual({ files: 2, additions: 2, deletions: 2 });

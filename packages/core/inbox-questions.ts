@@ -978,10 +978,19 @@ export function inboxStillOpenLine(questions: readonly InboxQuestionRecord[]): s
   if (open === 0) return "";
   // Some were answered in an earlier reply: "No questions answered yet" would not be true.
   if (states.includes("sent")) {
-    return `No new answers in this reply; ${questionsWord(open)} ${open === 1 ? "is" : "are"} still open. Don't re-ask ${open === 1 ? "it" : "them"}; the person will answer in the Inbox.`;
+    return `No new answers in this reply; ${questionsWord(open)} ${open === 1 ? "is" : "are"} still open. Don't re-ask ${open === 1 ? "it" : "them"}; the person will answer in the Inbox. ${inboxStillOpenRevise(open)}`;
   }
-  if (open === 1) return "No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.";
-  return `No questions answered yet; all ${open} are still open. Don't re-ask them; the person will answer in the Inbox.`;
+  if (open === 1) return `No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`;
+  return `No questions answered yet; all ${open} are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(open)}`;
+}
+
+/**
+ * The still-open line's last sentence (words approved by the owner, 2026-11-29):"Don't re-ask" means the same question
+ * again, not a changed one. An agent that read only "Don't re-ask them" sent its revised designs with no question and
+ * left the old picture cards open above them, pointing at the old pictures. A changed question replaces the old one.
+ */
+export function inboxStillOpenRevise(open: number): string {
+  return `If your work changed ${open === 1 ? "it" : "one"} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`;
 }
 
 /**
@@ -996,13 +1005,17 @@ export function inboxOtherStillOpenLine(questions: readonly InboxQuestionRecord[
     return state === "open" || state === "picked";
   }).length;
   if (open === 0) return "";
-  if (open === 1) return "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.";
-  return `You have ${open} other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.`;
+  if (open === 1) return `You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. ${inboxStillOpenRevise(1)}`;
+  return `You have ${open} other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. ${inboxStillOpenRevise(open)}`;
 }
 
-/** Matches `inboxStillOpenLine`'s and `inboxOtherStillOpenLine`'s line (one line of a reply body). */
+/**
+ * Matches `inboxStillOpenLine`'s and `inboxOtherStillOpenLine`'s line (one line of a reply body), with or without its
+ * last sentence (`inboxStillOpenRevise`): replies stored before it came have none. The phone keeps a copy
+ * (the iOS app's InboxCore, ReplyQuoteExcerpt.swift `stillOpen`).
+ */
 export const INBOX_STILL_OPEN_LINE =
-  /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)$/;
+  /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)(?: If your work changed (?:it|one) \(new pictures, choices or words\), ask the new version and put the old one's id in supersedes, so its card closes\.)?$/;
 
 const questionsWord = (n: number): string => `${n} question${n === 1 ? "" : "s"}`;
 

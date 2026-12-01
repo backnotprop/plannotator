@@ -11,7 +11,7 @@
  * PLANNOTATOR_UPDATE_CHECK=0, NO_BROWSER.
  *
  *  1. Flag off: no start rows, the launch routes answer 404. An old Claude
- *     Code offers none either.
+ *     Code (too old for its plugin's mod) is offered with Start held.
  *  2. The journey: the To rows after the live sessions (01), the To sentence
  *     (02), the folder menu (03); Send writes the thread before `--bg`, with no
  *     prompt or secret on argv and a 0600 settings file holding the login
@@ -261,7 +261,7 @@ test.afterAll(async () => {
   }
 });
 
-test('flag off: no start rows and the launch routes answer 404; an old Claude Code is not offered either', async () => {
+test('flag off: no start rows and the launch routes answer 404; an old Claude Code is offered with Start held', async () => {
   const { page } = world;
   await page.goto(world.url);
   await openCompose(page);
@@ -273,21 +273,26 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  // On, but Claude Code is older than 2.1.314: still no row (no grey rows), and nothing ran but --version.
+  // On, but Claude Code is older than its plugin's mod needs (2.1.287, and so than launch's 2.1.314), with the plugin and
+  // mod on: the block offers it to nothing that starts, New message offers it with Start held and says why, naming
+  // launch's floor, the higher one (the owner's decision, 2026-11-30), and nothing ran but --version.
   writeConfig({ inboxLaunch: { enabled: true } });
   world.fake.configure({ version: '2.1.200' });
   await page.reload();
   await openCompose(page);
   await dialog(page).locator('[data-compose-to]').click();
   await expect(dialog(page).locator('[data-compose-session="ses-ws-live"]')).toBeVisible();
-  // The check ran (the version was asked) and its answer offers no agent: the picker has nothing to add.
+  // The check ran (the version was asked) and its answer offers no agent that starts; its facts ride in not_ready.
   await waitFor('claude --version', () => world.fake.calls().some((c) => c.argv[0] === '--version'));
   await expect.poll(async () => page.evaluate(async () => ((await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: unknown[] } }).launch?.agents.length)).toBe(0);
-  await expect(dialog(page).locator('[data-compose-start]')).toHaveCount(0);
+  await dialog(page).locator('[data-compose-start="claude-code"]').first().click();
+  await expect(dialog(page).locator('[data-compose-note="held"] b')).toHaveText(/^Claude Code 2\.1\.200 is too old for Plannotator \S+\.$/);
+  await expect(dialog(page).locator('[data-compose-note="held"] p')).toHaveText('A session started now would never answer. Update Claude Code to 2.1.314 or newer.');
+  await expect(dialog(page).locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
   expect(world.fake.calls().every((c) => c.argv[0] === '--version')).toBe(true);
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  world.fake.configure({ version: '2.1.314' });
+  await expect(dialog(page)).toBeHidden();
+  world.fake.configure({ version: '2.1.326' });
 });
 
 test('the journey: To rows, the To sentence, the folder menu; Send writes the thread, then Starting → Working → a permission prompt answered in Terminal → Stop → a reply starts it again → done; Open and Delete', async () => {
@@ -315,7 +320,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await page.keyboard.press('Enter');
 
   // 02: To reads as one sentence; no status line; the button is on, no Save draft.
-  await expect(d.locator('[data-compose-to="start"]')).toHaveText(/New Claude Code session/);
+  await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Claude Code session');
   await expect(d.locator(`[data-compose-folder="${plannotatorId}"]`)).toHaveText('plannotator');
   const words = 'The Settings search should match fuzzy, not prefix. Look at how the command palette does it and use the same scorer.';
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
@@ -451,7 +456,8 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   // The login shell was read off the Send's wait: once ahead the first time New message opened with launch on (the
   // test above; since 0.29 that read replaces the one at Inbox start, warmLogin in inbox-launch.ts), again when the
   // composer picked "Start Claude Code", by the start for its own env, and by the respawn for its own (either may
-  // start Claude's supervisor). Never for a status read or the stop.
+  // start Claude's supervisor). Never for a status read or the stop, nor for the test above's pick of a held Claude
+  // Code (no Send can follow it).
   expect(fake.logins()).toBe(4);
   // Delivered once: one answer to the reply, and the reply was handed over once.
   const thread = (await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}`)).json(), threadId)) as { thread: { messages: { id: string; author: { kind: string }; reply_to?: string | null; delivery?: unknown }[] } };

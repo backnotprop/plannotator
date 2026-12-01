@@ -67,8 +67,11 @@ export interface InboxFileSource {
   pageFrameUrl?(html: string): Promise<string | null>;
   /** Keep a drawing (a marked-up image, a film's frame): its path rides the comment's `images`. */
   keepMarkup(blob: Blob): Promise<{ path: string; name: string }>;
-  /** `key`: the write's idempotency key, when a press again must be the same write (a row's comment held for another computer). */
-  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object, key?: string): Promise<InboxAnnotationRecord>;
+  /**
+   * `key`: the write's idempotency key, when a press again must be the same write (a comment held for another
+   * computer). `thread`: it names its thread too (a row's; a text file's refusal stays beside its box, in the pane).
+   */
+  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object, key?: string, thread?: boolean): Promise<InboxAnnotationRecord>;
   removeAnnotation(id: string): Promise<void>;
   /** A comment box's suggestion for this file, if any. */
   suggestion?(attachment: InboxAttachmentState): FileSuggestion | null;
@@ -101,7 +104,8 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
     return { path: kept.path, name: kept.name };
   },
   // A row's comment names its thread to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").
-  saveAnnotation: async (attachment, version, annotation, key) => (await inboxApi.saveAnnotation(attachment.id, version, annotation, key ? { key, message: attachment.message_id } : undefined)).annotation,
+  saveAnnotation: async (attachment, version, annotation, key, thread = true) =>
+    (await inboxApi.saveAnnotation(attachment.id, version, annotation, key ? { key, message: thread ? attachment.message_id : undefined } : undefined)).annotation,
   removeAnnotation: async (id) => {
     await inboxApi.removeAnnotation(id);
   },

@@ -239,7 +239,7 @@ test('a video played in a message is an artifact: the count, the grid, the viewe
     await page.keyboard.press('Enter');
     await expect(viewer.locator('[data-video-composer] [data-markup-kept] img')).toBeVisible();
     await viewer.getByRole('textbox', { name: /^A note with your drawing at / }).fill('Quill Star crosses into B2 here.');
-    await viewer.getByRole('button', { name: 'Add note', exact: true }).click();
+    await viewer.locator('[data-video-comment-save]').click();
     await expect(viewer.locator('.ib-apanel [data-video-card-time]')).toHaveText(['0:00', '0:01']);
     await shot(page, '13-time-comment-and-drawing-listed-desktop');
 

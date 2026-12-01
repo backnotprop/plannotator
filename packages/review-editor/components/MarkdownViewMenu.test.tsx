@@ -14,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MarkdownViewMenu, type MarkdownViewMenuProps } from './MarkdownViewMenu';
 import { MARKDOWN_FILE_VIEWS, type MarkdownFileView } from '../utils/markdownPreview';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -115,7 +116,7 @@ describe.if(hasDom)('MarkdownViewMenu', () => {
 
     await key(document.activeElement!, 'Escape');
     expect(menu()).toBeNull();
-    expect(document.activeElement).toBe(trigger());
+    expectFocusOn(trigger(), 'the view menu button');
     expect(chosen).toEqual([]);
   });
 

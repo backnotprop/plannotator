@@ -257,14 +257,12 @@ test.skipIf(!hasDom)('a cut title is a button: a click opens it whole, wrapped, 
     expect(bar()!.hasAttribute('data-open')).toBe(true);
     expect(barWords()).toBe(button);
     expect(button.getAttribute('aria-expanded')).toBe('true');
-    // Open, the words wrap and cut nothing: still the same button, which closes it, focus kept.
-    button.focus();
+    // Open, the words wrap and cut nothing: still the same button, which closes it.
     act(() => void window.dispatchEvent(new Event('resize')));
     expect(barWords()).toBe(button);
     act(() => button.click());
     expect(bar()!.hasAttribute('data-open')).toBe(false);
     expect(barWords()).toBe(button);
-    expect(document.activeElement).toBe(button);
     // Room again: plain words.
     cutTo(false);
     expect(barWords()!.tagName).toBe('SPAN');

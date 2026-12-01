@@ -95,14 +95,16 @@ describe("session names on linked machines, two real Inboxes", () => {
     await poll(A, "ses-a-titled", "claude-code", { label: "", title: "Refund retries" });
     await sends(A, "ses-a-pi", "pi", "Pi", "Docs swept.");
 
-    const onA = await waitFor("A's merged list names B's sessions", async () => {
+    const bRowsOf = (list: Json) => ((list.sections ?? []) as Json[]).flatMap((s) => s.threads as Json[]).filter((r) => r.author?.session?.startsWith("ses-b-"));
+    // A reads B's list as a snapshot it refreshes: one taken between B's two sends already has both names (they
+    // came with the polls) but only the first row. Wait for the whole state the assertions read.
+    const onA = await waitFor("A's merged list names B's sessions and has both of B's rows", async () => {
       const list = await merged(A);
-      return list.session_labels?.["ses-b-named"] && list.session_titles?.["ses-b-titled"] ? list : null;
+      return list.session_labels?.["ses-b-named"] && list.session_titles?.["ses-b-titled"] && bRowsOf(list).length >= 2 ? list : null;
     });
     expect(onA.session_labels).toMatchObject({ "ses-b-named": "Release notes", "ses-a-pi": "Docs sweep" });
     expect(onA.session_titles).toMatchObject({ "ses-b-titled": "Fix flaky e2e", "ses-a-titled": "Refund retries" });
-    const bRows = (onA.sections as Json[]).flatMap((s) => s.threads as Json[]).filter((r) => r.author?.session?.startsWith("ses-b-"));
-    expect(bRows.length).toBe(2);
+    expect(bRowsOf(onA).length).toBe(2);
 
     const onB = await waitFor("B's merged list names A's sessions", async () => {
       const list = await merged(B);
