@@ -116,7 +116,9 @@ jobs:
       # ready-to-merge time gets clearly worse. To undo: set these two lines back
       # to `${{ steps.plan.outputs.unit_lanes }}` and `...dom_lanes }}`, delete
       # the "Draft PR" notice step below and `ready_for_review` from the
-      # triggers, and update the docs (project-and-development.md, CI tiers).
+      # triggers, remove the trial's describe block in
+      # scripts/ci-full-tier.test.ts and the trial line in e2e-slice.yml's
+      # header, and update the docs (project-and-development.md, CI tiers).
       unit_lanes: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '[]' || steps.plan.outputs.unit_lanes }}
       dom_lanes: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '[]' || steps.plan.outputs.dom_lanes }}
       unit_tests: ${{ steps.plan.outputs.unit_tests }}
