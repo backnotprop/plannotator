@@ -34,6 +34,12 @@ export function RecentViewSaid({ place }: { place: string }) {
   );
 }
 
+/** Done's press, and the filter menu's Recent activity row while the view is on: the view goes, focus to the funnel. */
+export function leaveRecentViewToFunnel(column: Element | null | undefined): void {
+  leaveRecentView();
+  column?.querySelector<HTMLElement>('[data-list-filter]')?.focus();
+}
+
 export function RecentViewBar({ place, picking }: { place: string; picking: boolean }) {
   const on = useRecentView(place);
   return (
@@ -49,11 +55,7 @@ export function RecentViewBar({ place, picking }: { place: string; picking: bool
                 type="button"
                 className="ib-pick-btn ib-pick-end ib-rview-done"
                 aria-label={`Done, leave ${TITLE}`}
-                onClick={(event) => {
-                  const column = event.currentTarget.closest('.ib-listcol');
-                  leaveRecentView();
-                  column?.querySelector<HTMLElement>('[data-list-filter]')?.focus();
-                }}
+                onClick={(event) => leaveRecentViewToFunnel(event.currentTarget.closest('.ib-listcol'))}
                 data-recent-view-done=""
               >
                 Done
