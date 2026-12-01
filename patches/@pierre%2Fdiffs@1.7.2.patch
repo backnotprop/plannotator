@@ -1,8 +1,8 @@
 diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
-index 734ff98..307b46f 100644
+index 7091e8a..b0a2f2f 100644
 --- a/dist/components/FileDiff.js
 +++ b/dist/components/FileDiff.js
-@@ -544,7 +544,9 @@ var FileDiff = class {
+@@ -499,7 +499,9 @@ var FileDiff = class {
  		const fileDiff = this.getInputDiff();
  		const { loadDiffFiles } = this.options;
  		if (fileDiff == null || !canHydrateDiff(fileDiff) || this.pendingFiles?.fileDiff === fileDiff) return;

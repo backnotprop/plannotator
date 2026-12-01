@@ -7,7 +7,7 @@
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.303",
         "@opencode-ai/sdk": "1.19.3",
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "diff": "^8.0.4",
         "dockview-react": "^5.2.0",
         "dompurify": "^3.4.17",
@@ -45,7 +45,7 @@
       "name": "@plannotator/guides-show",
       "version": "0.0.1",
       "dependencies": {
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@plannotator/core": "workspace:*",
         "@plannotator/guide-viewer": "workspace:*",
         "@plannotator/review-editor": "workspace:*",
@@ -161,7 +161,7 @@
       "version": "0.29.11",
       "dependencies": {
         "@joplin/turndown-plugin-gfm": "^1.0.68",
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@plannotator/webtui": "0.1.0",
         "chokidar": "^5.0.0",
         "diff": "^8.0.4",
@@ -214,7 +214,7 @@
       "name": "@plannotator/review",
       "version": "0.0.1",
       "dependencies": {
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@plannotator/review-editor": "workspace:*",
         "@plannotator/sem-jiff": "0.2.0",
         "@plannotator/server": "workspace:*",
@@ -253,7 +253,7 @@
         "zod": "4.6.7",
       },
       "devDependencies": {
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@plannotator/core": "workspace:*",
         "@plannotator/guide-viewer": "workspace:*",
         "@plannotator/review-editor": "workspace:*",
@@ -397,7 +397,7 @@
         "@base-ui/react": "^1.9.0",
         "@fontsource-variable/geist-mono": "5.3.0",
         "@fontsource-variable/inter": "^5.3.0",
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@pierre/trees": "1.0.0",
         "@plannotator/core": "workspace:*",
         "@plannotator/guide-viewer": "workspace:*",
@@ -422,7 +422,7 @@
       "version": "0.29.11",
       "dependencies": {
         "@modelcontextprotocol/server": "2.3.1",
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@plannotator/ai": "workspace:*",
         "@plannotator/core": "workspace:*",
         "@plannotator/shared": "workspace:*",
@@ -515,7 +515,7 @@
         "@fontsource-variable/inter": "^5.3.0",
         "@lezer/common": "^1.5.3",
         "@lezer/highlight": "^1.2.5",
-        "@pierre/diffs": "1.7.0-beta.3",
+        "@pierre/diffs": "1.7.2",
         "@plannotator/atomic-editor": "^0.9.0",
         "@plannotator/core": "0.25.40",
         "@plannotator/diagrams": "0.1.0",
@@ -568,9 +568,9 @@
     },
   },
   "patchedDependencies": {
+    "@pierre/diffs@1.7.2": "patches/@pierre%2Fdiffs@1.7.2.patch",
     "@opencode-ai/sdk@1.19.3": "patches/@opencode-ai%2Fsdk@1.19.3.patch",
     "@pierre/trees@1.0.0": "patches/@pierre%2Ftrees@1.0.0.patch",
-    "@pierre/diffs@1.7.0-beta.3": "patches/@pierre%2Fdiffs@1.7.0-beta.3.patch",
   },
   "overrides": {
     "dompurify": "^3.4.17",
@@ -1196,7 +1196,7 @@
 
     "@oxc-project/types": ["@oxc-project/types@0.154.0", "", {}, "sha512-KYOUGQFlLWR+s4QMV2Q9ko38TZm7EdO87Qm7rvZLqk/webse/cDjtyxKhg/47l0byCbs/k46LT8qc4PKjAikzA=="],
 
-    "@pierre/diffs": ["@pierre/diffs@1.7.0-beta.3", "", { "dependencies": { "@pierre/highlights": "0.5.0", "@pierre/patches": "0.0.1", "@pierre/theme": "2.0.0", "@pierre/theming": "1.0.2", "diff": "9.0.0", "hast-util-to-html": "9.0.5", "lru_map": "0.4.1", "shiki": "^3.0.0 || ^4.0.0" }, "peerDependencies": { "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-eAoAoL9aoO7vR9VV5NCLIuIAEr4yu5LsBnhTbyoy8wDFjT0y7bDrlhX8doO7FUb/MCd0Ldcd15Ga/yTOq2mjBA=="],
+    "@pierre/diffs": ["@pierre/diffs@1.7.2", "", { "dependencies": { "@pierre/highlights": "0.6.0", "@pierre/patches": "0.0.1", "@pierre/theme": "2.1.0", "@pierre/theming": "1.0.2", "diff": "9.0.0", "hast-util-to-html": "9.0.5", "lru_map": "0.4.1", "shiki": "^3.0.0 || ^4.0.0" }, "peerDependencies": { "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-zMYTBWK4srIYKoKMTSwCVWxbgpJT8UXJ2v5ONTXBbzDSDYpOCpgqfoyQexDWo6FH9RDicZvkeZwIbiTrBBSJ2Q=="],
 
     "@pierre/diffs-sem": ["@pierre/diffs@vendor/pierre-diffs/pierre-diffs-1.7.0-beta.3-sem.9.tgz", { "dependencies": { "@pierre/highlights": "0.5.1", "@pierre/patches": "0.0.1", "@pierre/theme": "2.0.0", "@pierre/theming": "1.0.2", "diff": "9.0.0", "hast-util-to-html": "9.0.5", "lru_map": "0.4.1", "shiki": "^3.0.0 || ^4.0.0" }, "peerDependencies": { "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-dYR6mF3bXsZkPe9AiXwEFWyyTelVukfIekKvQACGjyq8cAEAesTpmx+uC7Hfj6pQ2OwzkibOJ3RD3yuGv5cDIw=="],
 
@@ -3288,7 +3288,9 @@
 
     "@opencode/util/glob": ["glob@13.0.5", "", { "dependencies": { "minimatch": "^10.2.1", "minipass": "^7.1.2", "path-scurry": "^2.0.0" } }, "sha512-BzXxZg24Ibra1pbQ/zE7Kys4Ua1ks7Bn6pKLkVPZ9FZe4JQS6/Q7ef3LG1H+k7lUf5l4T3PLSyYyYJVYUvfgTw=="],
 
-    "@pierre/diffs/@pierre/highlights": ["@pierre/highlights@0.5.0", "", {}, "sha512-G8gscrHrik3YjKd+tPTcmivJ/W0zRrtg4adVxnfX7+415+0Qplo6qUWuEX5R0UkA1fMhmE2sOSuLBMNGDtLhIw=="],
+    "@pierre/diffs/@pierre/highlights": ["@pierre/highlights@0.6.0", "", {}, "sha512-5RhenEkZxlcsw2hrDaYlGyT6ERfQgHSvZxRg/ByZ11SVkoWuAwDMozL7HxUfUnOVyShD5WKMxqiakg8S/8Fi7A=="],
+
+    "@pierre/diffs/@pierre/theme": ["@pierre/theme@2.1.0", "", {}, "sha512-GIE3AD8eqUlZN2sFrMmp9gt+rNZsT+EhrdwB0KmLcwkqunrp2jU2j14SeAb64Ol/srWo4rHyNaWf20+bPzFbvg=="],
 
     "@pierre/diffs/diff": ["diff@9.0.0", "", {}, "sha512-svtcdpS8CgJyqAjEQIXdb3OjhFVVYjzGAPO8WGCmRbrml64SPw/jJD4GoE98aR7r25A0XcgrK3F02yw9R/vhQw=="],
 
