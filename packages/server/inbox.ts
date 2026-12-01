@@ -415,7 +415,9 @@ import { createPullAvatars, type PullAvatarOptions } from "./inbox-pull-avatars"
 import { pullMediaResponse, pullMediaSizesResponse } from "./inbox-pull-media";
 import { createProjectPictures, pictureSources, type ProjectPictureOptions } from "./inbox-project-pictures";
 import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOpen, inboxPullItems, inboxPullSafeBranch, inboxPullStacks, inboxReviewLandingChanges, inboxReviewLinkOf, inboxReviewRows, inboxReviewStartOf, type InboxPullReason, type InboxReviewStart, inboxPullRepoKey } from "@plannotator/core/inbox-types";
-import { createInboxPullStates, createInboxReviewIndex, readInboxReviewLink } from "./inbox-reviews";
+import { createInboxPullStates, readInboxReviewLink } from "./inbox-reviews";
+import { createInboxReviewIndexes, inboxKeepsProject, reviewRowsIn } from "./inbox-reviews-stores";
+import { boardCards, boardStores, boardTags, boardTagThreads } from "./inbox-board-stores";
 import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
 import { inboxThreadPullsSummary, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { readInboxReviewChanges } from "./inbox-review-changes";
@@ -1719,17 +1721,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A report thread whose PR merged: new work reported on that branch starts a new thread.
     landed: (threadId) => pullOwners.landings().some((landing) => landing.thread_id === threadId && landing.state === "merged"),
   });
-  // Reviews (inbox-reviews.ts): every thread with a review card, derived from the store's messages on read.
-  const reviewIndex = createInboxReviewIndex(store);
+  // Reviews (inbox-reviews.ts): every thread with a review card, derived from each Inbox store's messages on read.
+  const reviewIndex = createInboxReviewIndexes(stores);
   // Reviews' "On this computer" (inbox-local-work.ts): the projects newest activity first, and a branch with an open PR
   // (or, with Branch reviews on, an agent's report) left to its own row.
   const localProjects = () => {
+    // Every Inbox's (one folder is one project id; one Inbox: the first store's rows and projects, as before).
     const seen = new Map<string, InboxProject>();
-    for (const row of store.listRows()) {
-      const project = row.project?.id ? store.project(store.canonicalProjectId(row.project.id)) : null;
+    for (const row of listRowsEverywhere(stores)) {
+      const project = row.project?.id ? projectAnywhere(stores, store.canonicalProjectId(row.project.id)) : null;
       if (project && !seen.has(project.id)) seen.set(project.id, project);
     }
-    for (const project of store.listProjects().reverse()) if (!seen.has(project.id)) seen.set(project.id, project);
+    for (const { project } of projectsEverywhere(stores).reverse()) if (!seen.has(project.id)) seen.set(project.id, project);
     return [...seen.values()];
   };
   const localSkip = (projectId: string, branch: string, head: string) =>
@@ -2459,7 +2462,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!isInboxId("prj", value)) throw new InboxError("validation_error", "project: a prj_ id.", { field: "project" });
     // In the merged view a project may be another machine's.
     if (url.searchParams.get("machines") === "1" && machines.projectOwner(value)) return value;
-    if (!store.project(value)) throw new InboxError("project_not_found", `No project ${value}.`);
+    if (!projectAnywhere(stores, value)) throw new InboxError("project_not_found", `No project ${value}.`);
     return value;
   };
 
@@ -2482,14 +2485,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const cardsModel = (url: URL) => {
     const project = projectFilterOf(url);
     const columns = cardColumnsOf(url);
-    const cards = store.listCards({ projectIds: project ? new Set([project]) : null, columns }).map((card) => store.cardWire(card));
+    // Multiple Inboxes: the stores of the Inbox the window shows (`?inbox=`; none or off: every Inbox's), inbox-board-stores.ts.
+    const view = boardStores(stores, inboxes.shownOf(url), inboxes.known());
+    const cards = boardCards(stores, view, { projectIds: project ? new Set([project]) : null, columns }).map(({ card, store: own }) => own.cardWire(card));
     // An agent's drops the person has not seen, in the project (or everywhere): the Board's "N dropped by an agent".
-    const droppedUnseen = store.listCards({ projectIds: project ? new Set([project]) : null, columns: new Set(["dropped"]) }).filter(isInboxCardDropUnseen).length;
+    const droppedUnseen = boardCards(stores, view, { projectIds: project ? new Set([project]) : null, columns: new Set(["dropped"]) }).filter(({ card }) => isInboxCardDropUnseen(card)).length;
     // `seen_seq` (additive): the person's last look at the Board (a store seq); a card an agent wrote to in a later line is unread (isInboxCardUnread).
     // `threads` (additive): each linked thread's list row, archived ones included (the window's list leaves
     // them out), so the opened card names a done card's thread; a deleted thread is not linked at all.
     const threads: Record<string, ReturnType<typeof store.listRow>> = {};
-    for (const card of cards) for (const id of card.threads) if (!(id in threads)) threads[id] = store.listRow(id);
+    for (const card of cards) for (const id of card.threads) if (!(id in threads)) threads[id] = listRowWhereHeld(stores, id);
     // `steps` (additive, approval "inbox-thread-steps", part 4): while the person's switch is on, each linked
     // thread's lists that hold steps, with each session's presence, for the lane card's mark and the opened
     // card's checklist. Switch off: absent, so the Board shows none.
@@ -2512,8 +2517,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       for (const id of card.threads) linked.add(id);
       linkedTo.set(card.initiative, linked);
     }
-    const initiativeThreads = store.initiativeThreads({ limit: INITIATIVE_THREAD_ROWS, linked: (id) => linkedTo.get(id) });
-    for (const read of Object.values(initiativeThreads)) for (const id of read.threads) if (!(id in threads)) threads[id] = store.listRow(id);
+    const initiativeThreads = boardTagThreads(stores, view, { limit: INITIATIVE_THREAD_ROWS, linked: (id) => linkedTo.get(id) });
+    for (const read of Object.values(initiativeThreads)) for (const id of read.threads) if (!(id in threads)) threads[id] = listRowWhereHeld(stores, id);
     // `initiatives` (additive, approval "board-initiatives"): every one, deleted ones too (an opened card's
     // history names them); the window offers only the live ones.
     return {
@@ -2524,7 +2529,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       seen_seq: readInboxBoardSeen(store.dir),
       threads,
       ...(steps ? { steps } : {}),
-      initiatives: store.initiatives(),
+      initiatives: boardTags(view),
       initiative_threads: initiativeThreads,
     };
   };
@@ -2541,7 +2546,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const project = projectFilterOf(url);
     const columns = cardColumnsOf(url);
     const far = await machines.cardLists();
-    const ownTags = store.initiatives().filter((tag) => tag.deleted_at === null);
+    const ownTags = own.initiatives.filter((tag) => tag.deleted_at === null);
+    // Multiple Inboxes: a card, project or thread any Inbox here keeps is this computer's (one Inbox: the first's).
+    const here = stores.everywhere("door");
     const merged = inboxMachineTags(self, ownTags, machines.tagLists());
     const cards: InboxCardWire[] = [...own.cards];
     const threads: Record<string, unknown> = { ...own.threads };
@@ -2554,14 +2561,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Its live tags are the list's merged ones; a deleted one (or one no merged tag names) stays for its cards' history.
       for (const tag of board.initiatives) if (tag.deleted_at !== null || !merged.idOn(machine, tag.id)) initiatives.push(tag);
       for (const card of board.cards) {
-        if (listed.has(card.id) || store.card(card.id) || store.project(card.project_id)) continue;
+        if (listed.has(card.id) || here.some((one) => one.card(card.id) || one.project(card.project_id))) continue;
         if (project && card.project_id !== project) continue;
         if (isInboxCardDropUnseen(card)) droppedUnseen += 1;
         if (columns && !columns.has(card.column)) continue;
         listed.add(card.id);
         const initiative = card.initiative ? (merged.idOn(machine, card.initiative) ?? card.initiative) : null;
         cards.push({ ...card, initiative, machine });
-        for (const id of card.threads) if (!(id in threads) && !store.message(id)) threads[id] = board.threads[id] ?? null;
+        for (const id of card.threads) if (!(id in threads) && !stores.ofMessage(id)) threads[id] = board.threads[id] ?? null;
       }
     }
     cards.sort((a, b) => inboxCardColumnIndex(a.column) - inboxCardColumnIndex(b.column) || b.moved_at.localeCompare(a.moved_at) || a.id.localeCompare(b.id));
@@ -7093,7 +7100,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const branchesOn = branchReviewsOn();
         const farBranches = branchesOn && fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM ? machines.branchLists()() : null;
         if (farBranches) rows.push(...farBranches.rows.map(inboxFarBranchReviewRow));
-        return json({ serverSession, fetched_at: listed.fetched_at, hosts: listed.hosts, rows, projects: Object.fromEntries(projectsByRepo), ...(branchesOn ? { branch_reviews: true } : {}), ...(farBranches?.pending ? { branches_pending: true } : {}), ...(byWindow ? { hidden: hiddenList(), hidden_repos: pullHidden.repos() } : {}) });
+        // Multiple Inboxes: the Inbox the window shows (`?inbox=`; none or off: every Inbox's rows).
+        const live = inboxes.known();
+        const shown = reviewRowsIn(rows, inboxes.shownOf(url), (id) => inboxes.inboxOfThread(id, live), (inbox, key) => inboxKeepsProject(stores, inbox, projectsByRepo.get(key) ?? [], live));
+        return json({ serverSession, fetched_at: listed.fetched_at, hosts: listed.hosts, rows: shown, projects: Object.fromEntries(projectsByRepo), ...(branchesOn ? { branch_reviews: true } : {}), ...(farBranches?.pending ? { branches_pending: true } : {}), ...(byWindow ? { hidden: hiddenList(), hidden_repos: pullHidden.repos() } : {}) });
       }
       // New review's Pull request link: what a pasted link is. One read of that one PR, unless the list already has it.
       if (path === "/api/inbox/reviews/link") {
