@@ -181,6 +181,21 @@ test.skipIf(!hasDom)("words typed: the chosen computer's notice never shows unde
   expect(document.querySelector('[data-compose-to-foot] [data-compose-start-notice]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('two rows that would read the same name their folder after the project, as the who panel does; other rows read as they are', () => {
+  const wt = (session: string, root: string, at: string) => ({ ...s('claude-code', session, 'Hotfix', at), root }) as unknown as InboxComposeSession;
+  const m: ToMachine = {
+    ...studio,
+    groups: composeGroups([{ project: { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor' }, sessions: [wt('ses_code', '/Users/ada/code/harbor', '2026-12-01T09:00:00.000Z'), wt('ses_work', '/Users/ada/work/harbor', '2026-12-01T08:00:00.000Z'), s('codex', 'ses_b', '', '2026-12-01T10:00:00.000Z')] }] as never, null),
+  };
+  mount([m], null);
+  const detail = (id: string) => document.querySelector(`[data-compose-to-sheet] [data-compose-session="${id}"] .ib-sheet-d`)!.textContent;
+  // Both end in "harbor", so each names two folders, as the who panel's rows do.
+  expect(detail('ses_code')).toBe('harbor · code/harbor · Working');
+  expect(detail('ses_work')).toBe('harbor · work/harbor · Working');
+  expect(document.querySelector('[data-compose-session="ses_code"]')!.getAttribute('aria-label')).toContain('in harbor, code/harbor');
+  expect(detail('ses_b')).toBe('harbor · Working');
+});
+
 test.skipIf(!hasDom)('nothing running and nothing to start: the sheet says "No live session matches."', () => {
   mount([{ ...studio, groups: [], launch: null }], 'ses_gone');
   expect(document.querySelector('[data-compose-to-sheet] .ib-sheet-none')?.textContent).toBe('No live session matches.');

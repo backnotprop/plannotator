@@ -253,6 +253,9 @@
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic)::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn, :root[data-ib-keyboard] .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-clipn { margin-left: -4px; }
+  /* "✓ Saved" gives way before the agent's name: the time, then the word wrap out of sight (its name stays for a screen
+     reader) down to the check alone; only then does To's pill shorten. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline { flex-shrink: 100000; }
   /* A Send that says more than "Send" keeps its words, so Skills gives its room to them. */
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot:has(> .ib-cp-send[data-send-words]) > [data-compose-skills] { display: none; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-cp-send { position: relative; flex: none; height: 36px; min-width: 36px; padding: 0 16px; margin-left: 0; gap: 6px; border: 0; border-radius: 999px; font-weight: 600; justify-content: center; }

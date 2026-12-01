@@ -161,14 +161,38 @@ export function WhoPanel({
               onPick={() => {}}
             />
           );
-        // "New session in harbor"; with words and another computer, "… on Laptop" (the rail is aside), never cut.
+        // "New session in harbor"; with words and another computer, "… on Laptop" (the rail is aside). It wraps to a
+        // second line rather than cut: the project and its computer move down whole, together; only a project too long
+        // for the column ends in "…", its name whole in the tooltip.
         const captionWords = (g: WhoStartGroup | undefined) => (g?.project ? `New session in ${g.project}` : 'New session');
-        const caption = (g: WhoStartGroup | undefined) => (
-          <PanelCaption>
-            <span className="ib-pnl-cut">{captionWords(g)}</span>
-            {items.named && g && <span className="ib-pnl-keep ib-pnl-capon"> on {g.machine.name}</span>}
-          </PanelCaption>
-        );
+        const caption = (g: WhoStartGroup | undefined) => {
+          const on = items.named && g ? g.machine.name : null;
+          return (
+            <PanelCaption wrap>
+              <span data-compose-cap-words="">{g?.project ? 'New session in' : 'New session'}</span>
+              {(g?.project || on) && (
+                <>
+                  {' '}
+                  <span className="ib-pnl-capend">
+                    {g?.project && (
+                      <Tip content={g.project} cut side="bottom">
+                        <span className="ib-pnl-cut" data-compose-cap-project="">
+                          {g.project}
+                        </span>
+                      </Tip>
+                    )}
+                    {on && (
+                      <span className="ib-pnl-keep" data-compose-cap-machine="">
+                        {g?.project ? ' on ' : 'on '}
+                        {on}
+                      </span>
+                    )}
+                  </span>
+                </>
+              )}
+            </PanelCaption>
+          );
+        };
         const groupName = (g: WhoStartGroup | undefined) => `${captionWords(g)}${items.named && g ? ` on ${g.machine.name}` : ''}`;
         const startList = (col: string) => (
           <div className={`ib-pnl-col ${one ? 'ib-pnl-main' : 'ib-pnl-side'}`} role="listbox" id={api.listId(col)} aria-label={one ? 'Nothing running' : items.groups.length > 1 ? 'New session' : groupName(items.groups[0])}>

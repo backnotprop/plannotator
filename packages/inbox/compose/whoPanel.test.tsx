@@ -186,6 +186,33 @@ test.skipIf(!hasDom)("words naming another computer offer that computer's agents
   expect(startRows()[0]!.getAttribute('aria-label')).toBe('New Claude Code session in harbor, on Studio');
 });
 
+test.skipIf(!hasDom)('a new-session caption wraps rather than cut: the project and its computer are whole pieces of their own, and only a project that is cut shows whole in a tooltip', async () => {
+  mount([studio, laptop], null);
+  type('claude');
+  const cap = [...host!.querySelectorAll<HTMLElement>('.ib-pnl-side .ib-pnl-cap')].find((c) => c.textContent === 'New session in ledger on Laptop')!;
+  // The caption may take a second line (it was one line that cut "ledger" to "le…").
+  expect(cap.classList.contains('ib-pnl-capwrap')).toBe(true);
+  // "New session in" is never in the piece that can be cut; the project is that piece alone; "on Laptop" is never cut.
+  const words = cap.querySelector<HTMLElement>('[data-compose-cap-words]')!;
+  const project = cap.querySelector<HTMLElement>('[data-compose-cap-project]')!;
+  const machine = cap.querySelector<HTMLElement>('[data-compose-cap-machine]')!;
+  expect(words.textContent).toBe('New session in');
+  expect(words.closest('.ib-pnl-cut')).toBeNull();
+  expect(project.textContent).toBe('ledger');
+  expect(machine.textContent?.trim()).toBe('on Laptop');
+  expect(machine.closest('.ib-pnl-cut')).toBeNull();
+  // The project and its computer travel together onto the second line.
+  expect(project.parentElement).toBe(machine.parentElement);
+  expect(project.parentElement!.classList.contains('ib-pnl-capend')).toBe(true);
+  // A project that fits gets no tooltip; one cut to "…" shows its whole name.
+  sized(project, 40, 120);
+  expect(await tooltipOf(project)).toBeNull();
+  unhover(project);
+  await settle();
+  sized(project, 400, 120);
+  expect(await tooltipOf(project)).toBe('ledger');
+});
+
 test.skipIf(!hasDom)('type, then Enter: words highlight the first row that can be picked, and Enter picks it', () => {
   const claudeOnly: ToMachine = { ...studio, groups: composeGroups([{ project: { id: 'prj_harbor', name: 'harbor', root: '/Users/ada/harbor' }, sessions: [s('claude-code', 'ses_a', 'deploy-notes', '2026-12-01T09:00:00.000Z')] }] as never, null) };
   mount([claudeOnly], null);

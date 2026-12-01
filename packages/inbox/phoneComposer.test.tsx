@@ -449,3 +449,21 @@ test('the reply\'s typing area on a phone: a line taller than the 64 px it was, 
   const cap = rule('.pn-inbox .ib-pfoot .ib-rbox .ib-rscroll, :root[data-ib-keyboard-pin] .pn-inbox .ib-pfoot .ib-rbox .ib-rscroll');
   expect(cap).toContain('max-height: calc(var(--ib-vvh, 100dvh) * 0.4)');
 });
+
+test('New message\'s row on a phone: "✓ Saved" gives way before To\'s pill, down to the check alone, so the agent\'s name is cut last', () => {
+  const ruleIn = (css: string, selector: string) => {
+    const at = css.indexOf(`${selector} {`);
+    if (at < 0) throw new Error(`no rule for ${selector}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const phone = CSS.slice(CSS.indexOf(`@media ${PHONE_QUERY}`));
+  // The pill shrinks at the ordinary rate (a 20 px saved mark beside a 140 px pill took the pill to "C…").
+  expect(ruleIn(CSS, '.ib-apill')).toMatch(/flex: 0 1 auto/);
+  const saved = ruleIn(phone, '.pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-cp-savedline');
+  expect(Number(/flex-shrink: (\d+)/.exec(saved)?.[1] ?? 1)).toBeGreaterThanOrEqual(10000);
+  // What it gives: its parts wrap out of sight whole and the check stays (inbox.css's phone row).
+  const shared = ruleIn(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8'), '.ib-cp-foot > .ib-cp-savedline');
+  expect(shared).toContain('flex-wrap: wrap');
+  expect(shared).toContain('overflow: hidden');
+  expect(shared).toContain('min-width: 14px');
+});

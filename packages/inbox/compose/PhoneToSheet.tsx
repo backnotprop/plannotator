@@ -4,7 +4,8 @@
  * same rules (whoItems.ts):
  *
  * - "Running sessions": one flat list, newest first, every one (no "N more running"); two lines each, "Claude Code ·
- *   deploy-notes" over "harbor · Working", the start time at the right. A check on the one To names.
+ *   deploy-notes" over "harbor · Working", the start time at the right. A check on the one To names. Two rows that
+ *   would read the same name their folder (or computer) after the project (`whoTwins`, the who panel's rule).
  * - A foot that stays put under the list: "New session in <project>" over one row of quiet agent buttons (mark and
  *   full name). Another computer's agents that can't start there say why under them, in core's words.
  * - Two or more computers: chips choose the computer (approval "inbox-launcher-machine-switch"); typing looks across
@@ -22,7 +23,7 @@ import { HostMark, Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
 import { HERE, type ToMachine } from './toMachines';
-import { whoItems, whoOn, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
+import { whoItems, whoOn, whoTwins, type WhoSession, type WhoStart, type WhoStartGroup } from './whoItems';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export function PhoneToSheet({
@@ -98,6 +99,8 @@ export function PhoneToSheet({
   const agentsId = (i: number) => `ib-to-agents-${uid}-${i}`;
   const hlGroup = hl >= 0 && options[hl] && 'type' in options[hl]! ? items.groups.findIndex((g) => g.starts.some((x) => x.key === options[hl]!.key)) : -1;
   const isOn = (key: string, item: WhoSession | WhoStart) => whoOn(key, item, selected, typing);
+  // Two rows that would read the same name their folder (or computer) after the project, as the who panel's do.
+  const twins = useMemo(() => whoTwins(items.sessions), [items.sessions]);
   useLayoutEffect(() => {
     if (hlId) document.getElementById(hlId)?.scrollIntoView?.({ block: 'nearest' });
   }, [hlId]);
@@ -160,6 +163,7 @@ export function PhoneToSheet({
             const asleep = s.machine.asleep;
             const state = asleep ? 'asleep' : busyWord(target);
             const on = isOn(s.key, s);
+            const twin = twins.get(s.key);
             return (
               <SheetRow
                 key={s.key}
@@ -167,13 +171,13 @@ export function PhoneToSheet({
                 host={target.host}
                 agent={target.session}
                 title={target.label ? `${agent} · ${target.label}` : agent}
-                detail={`${target.project.name}${state ? ` · ${state}` : ''}`}
+                detail={`${target.project.name}${twin ? ` · ${twin}` : ''}${state ? ` · ${state}` : ''}`}
                 selected={on}
                 highlighted={!asleep && hlKey !== null && options[hl]?.key === s.key}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
                 end={on ? <Icon name="check" size={18} className="ib-sheet-check" /> : time ? <span className="ib-cp-stend">{time}</span> : null}
-                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}${state ? `, ${state}` : ''}`}
+                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${twin ? `, ${twin}` : ''}${time ? `, started ${time}` : ''}${state ? `, ${state}` : ''}`}
                 attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': s.machine.key, 'data-session-label': target.label ? '' : undefined }}
                 onClick={() => pick(s)}
               />

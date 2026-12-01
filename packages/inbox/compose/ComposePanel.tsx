@@ -251,10 +251,13 @@ export function PanelRow({
   );
 }
 
-/** A column's caption (the who panel's "Running sessions", a Herdr column's "Herdr space"): slim, muted, sentence case. */
-export function PanelCaption({ children }: { children: ReactNode }) {
+/**
+ * A column's caption (the who panel's "Running sessions", a Herdr column's "Herdr space"): slim, muted, sentence case.
+ * `wrap`: it takes a second line rather than cut a word (the who panel's "New session in <project> on <computer>").
+ */
+export function PanelCaption({ children, wrap = false }: { children: ReactNode; wrap?: boolean }) {
   return (
-    <div className="ib-pnl-cap" aria-hidden="true">
+    <div className={wrap ? 'ib-pnl-cap ib-pnl-capwrap' : 'ib-pnl-cap'} aria-hidden="true">
       {children}
     </div>
   );
