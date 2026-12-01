@@ -146,7 +146,8 @@ async function composeTo(page: Page, phone: boolean, session: string, onPicker?:
   const to = dialog.locator(phone ? '.ib-cp-foot [data-compose-to]' : '.ib-cp-tobtn');
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
   await to.click();
-  await expect(dialog.locator('[role="listbox"] > [role="option"]')).toHaveCount(6, { timeout: 20_000 });
+  // The running sessions (the who panel, or a phone's sheet; its new-session agents are options too, not counted).
+  await expect(dialog.locator('[role="listbox"] > [role="option"][data-compose-session]')).toHaveCount(6, { timeout: 20_000 });
   if (onPicker) await onPicker();
   await dialog.locator(`[data-compose-session="${session}"]`).click();
   await expect(to).toHaveAttribute('data-compose-to', session);
@@ -305,7 +306,8 @@ for (const width of [390, 320]) {
         // The sheet on a phone: every session's whole detail, never cut (it wraps under the title; a row grows for it).
         const sheet = dialog.locator('[data-compose-to-sheet]');
         const sheetBox = (await sheet.boundingBox())!;
-        const options = sheet.locator('[role="listbox"] > [role="option"]');
+        // The running sessions' rows ("<agent> · <label>" over "<project> · <state>"); the foot's agent buttons are not rows.
+        const options = sheet.locator('[role="listbox"] > [role="option"][data-compose-session]');
         const shown: string[] = [];
         const details = new Map<string, string>();
         for (const option of await options.all()) {
