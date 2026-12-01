@@ -251,6 +251,12 @@ interface SeenSession {
   /** When, by its connection's clock, the word above last changed (INBOX_BLOCKED_AT_FIELD); absent from an older connection. */
   blockedSaid?: number;
   /**
+   * The `idle_since` its last busy word carried (its connection's last idle start, ms), and when that word came (this
+   * Inbox's clock): an idle word whose `idle_since` is not newer was said before that busy one (STALE_IDLE_MS).
+   * Absent: the busy word carried none.
+   */
+  busySaid?: { idleSince: number; at: number };
+  /**
    * A session the Inbox wakes itself, with no connection that polls (Codex:
    * `codex queue`; packages/server/inbox-codex-wake.ts): seen from its MCP
    * calls, live while it called within `INBOX_WAKE_ONLY_LIVE_MS` and its
@@ -398,6 +404,15 @@ function readsAsYou(label: string): boolean {
 const iso = (ms: number) => new Date(ms).toISOString();
 const finiteMs = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
 
+/**
+ * How long after a busy word an idle word that is not newer than it (its `idle_since` no later than the busy word's)
+ * is taken as said before it, and dropped. A poll built idle just before a turn began can land after the turn's busy
+ * `state` event (it waits on its project's root first); taken as it came, the session read idle for a second after
+ * busy was seen, and a routine's run read "didn't finish". Bounded, so an idle word from another process that took
+ * the session over (its own `idle_since`, maybe older) still stands once the busy one has gone quiet.
+ */
+export const STALE_IDLE_MS = 5_000;
+
 export function createInboxLiveSessions(options: {
   store: InboxStore;
   serverSession: string;
@@ -534,12 +549,17 @@ export function createInboxLiveSessions(options: {
 
   const applyState = (entry: SeenSession, body: Record<string, unknown>, at: number) => {
     if (typeof body.busy !== "boolean") return;
+    const said = finiteMs(body.idle_since);
     if (body.busy) {
+      entry.busySaid = said === null ? undefined : { idleSince: said, at };
       if (entry.busy !== true) entry.busySince = at;
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
-      entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (finiteMs(body.idle_since) ?? at);
+      // Said before the busy word that stands (STALE_IDLE_MS): that turn is still the latest word.
+      const mark = entry.busy === true ? entry.busySaid : undefined;
+      if (said !== null && mark && said <= mark.idleSince && at - mark.at < STALE_IDLE_MS) return;
+      entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;
       setDeliveryFlags(entry, false, entry.sendNow);
