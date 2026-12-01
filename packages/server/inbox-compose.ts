@@ -85,7 +85,7 @@ export function createInboxCompose(options: {
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
   /**
-   * Swarm (experimental, inbox-swarm-route.ts): New message's other agents (`tags`, each `{ host, session, machine? }`),
+   * Squad (experimental, inbox-squad-route.ts): New message's other agents (`tags`, each `{ host, session, machine? }`),
    * resolved as a reply's tags are (this computer's and a linked one's). Absent, or answering null: `tags` is refused.
    */
   severalAgents?: () => ((value: unknown) => InboxTag[]) | null;
@@ -214,7 +214,7 @@ export function createInboxCompose(options: {
     if (!target) {
       throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
     }
-    // New message's other agents (Swarm): checked before anything is written; refused while the switch is off.
+    // New message's other agents (Squad): checked before anything is written; refused while the switch is off.
     const resolveTags = body.tags === undefined || body.tags === null ? null : (options.severalAgents?.() ?? null);
     if ((body.tags ?? null) !== null && !resolveTags) throw new InboxError("validation_error", "tags: not taken in a New message.", { field: "tags" });
     const picks = resolveTags ? resolveTags(body.tags).filter((tag) => tag.session !== target.session) : [];
@@ -261,7 +261,7 @@ export function createInboxCompose(options: {
         decision_ask: body.decision_ask === true,
         // Settings -> Rows' ask box: the agent also receives how to change the rows (INBOX_ROWS_ASK_BLOCK).
         rows_ask: body.rows_ask === true,
-        // New message's other agents (Swarm): one thread, each agent handed it with its own delivery.
+        // New message's other agents (Squad): one thread, each agent handed it with its own delivery.
         ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
         sent_from: sentFrom,

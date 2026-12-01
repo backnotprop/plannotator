@@ -25,7 +25,7 @@ import { AgentMark, AgentPill } from './AgentPill';
 import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
 import { SwipeToRemove } from './SwipeToRemove';
-import { SwarmToButton } from '../swarm/SwarmToButton';
+import { SquadToButton } from '../squad/SquadToButton';
 
 
 const AtSign = () => (
@@ -77,9 +77,9 @@ export function PhoneReplyRecipient({
   /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
   max?: number;
   /**
-   * A swarm thread (swarm/useThreadSwarm.tsx `useSwarmReply`, its rules swarm/swarmReplyPicks.ts): a row's tap ticks it
+   * A squad thread (squad/useThreadSquad.tsx `useSquadReply`, its rules squad/squadReplyPicks.ts): a row's tap ticks it
    * in or out and the sheet stays open, under its `head` ("Select all"); several agents show as New message's
-   * several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
+   * several-agents button (squad/SquadToButton.tsx). Absent: as ever.
    */
   many?: RecipientPicks;
 }) {
@@ -108,7 +108,7 @@ export function PhoneReplyRecipient({
       ) : chosen.length === 1 ? (
         <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
       ) : many ? (
-        <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
+        <SquadToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (
         <AgentMark {...control} host={first.host} agent={first.session} count={chosen.length} />
       )}
@@ -148,8 +148,8 @@ export function PhoneReplyRecipient({
             }
             const title = titleOf(row);
             const named = names.get(row.session) ?? { name: title ?? row.label, added: null, detail: undefined };
-            // A swarm thread: a row that can be ticked ticks; an ended one, or one on an older Plannotator, is main's.
-            const swarmTick = many?.ticks(row) ? many : undefined;
+            // A squad thread: a row that can be ticked ticks; an ended one, or one on an older Plannotator, is main's.
+            const squadTick = many?.ticks(row) ? many : undefined;
             const offers = renameOffers(rename, row);
             if (offers && renames.renaming === row.session) {
               // Rename…: the sidebar's agent name field in the title's place (thread/recipientRename.tsx). Still the
@@ -163,7 +163,7 @@ export function PhoneReplyRecipient({
                 </div>
               );
             }
-            const tick = !onToggle || swarmTick ? (
+            const tick = !onToggle || squadTick ? (
               <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
                 <Icon name="check" size={13} />
               </span>
@@ -193,10 +193,10 @@ export function PhoneReplyRecipient({
                 titleAdded={named.added}
                 detail={named.detail}
                 selected={on}
-                disabled={swarmTick ? !swarmTick.can(row) : row.alone === false}
+                disabled={squadTick ? !squadTick.can(row) : row.alone === false}
                 attrs={{ 'data-recipient-row': row.session }}
-                // A swarm thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
-                onClick={() => (swarmTick ? swarmTick.onRow(row) : onOnly(row))}
+                // A squad thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
+                onClick={() => (squadTick ? squadTick.onRow(row) : onOnly(row))}
                 end={
                   offers ? (
                     <>

@@ -2,7 +2,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import './glowStars.css';
 
 /**
- * The lit look: a glow around one control and a few small stars drifting behind it (glowStars.css), the Swarm badge's
+ * The lit look: a glow around one control and a few small stars drifting behind it (glowStars.css), the Squad badge's
  * "on" look as a shared piece. Wrap the control and give it the class `GLOW_FACE` for the badge's gradient face:
  *
  *   <GlowStars><a className={`${GLOW_FACE} …`}>See the launch</a></GlowStars>

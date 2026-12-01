@@ -178,7 +178,7 @@ export interface ReplyBoxRecipients {
 
 /**
  * A list where a tap on a row ticks it in or out and the list stays open, the host's rules deciding what a tap does
- * (the Inbox: a swarm thread). Only a row that `ticks` is a checkbox, its circle only showing the row's tick; any other
+ * (the Inbox: a squad thread). Only a row that `ticks` is a checkbox, its circle only showing the row's tick; any other
  * row keeps its own tap (that agent alone). `head` is the host's own row over the others (the Inbox: "Select all").
  */
 export interface RecipientPicks {

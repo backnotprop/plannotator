@@ -71,8 +71,8 @@ import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBl
 import { THREAD_NAME_TAKEN, threadNameHolder, type ThreadNameHolder } from './threadNameHolder';
 import { BoardChip } from './BoardChip';
 import { ThreadPill } from './ThreadPill';
-import { useSwarmPicks } from '../swarm/useSwarmPicks';
-import { useSwarmSwitch } from '../swarm/swarmOn';
+import { useSquadPicks } from '../squad/useSquadPicks';
+import { useSquadSwitch } from '../squad/squadOn';
 import { registerReloadFlush } from '../stalePage';
 import {
   DRAFT_TOO_LONG,
@@ -875,8 +875,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(box && 'thread_name_auto' in named ? { thread_name_numbered: true as const } : {}),
         ...(draft ? { draft_id: draft.id } : {}),
         ...(boardChip && boardRequest ? { board_request: true as const } : {}),
-        // Swarm: the other agents picked ride `tags` (never through the tour's or another machine's forward).
-        ...(transport ? {} : swarm.send),
+        // Squad: the other agents picked ride `tags` (never through the tour's or another machine's forward).
+        ...(transport ? {} : squad.send),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
@@ -1273,7 +1273,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         </StartNameField>
       )}
       {tipCard}
-      {swarm.row}
+      {squad.row}
       {start && (
         <span className="ib-cp-startin">
           <span className="ib-cp-in">in</span>
@@ -1347,7 +1347,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     setStartPick(null);
     setPicker(false);
     setError(null);
-    if (picker) afterPicker(); // Swarm's phone list (swarm/useSwarmPicks.tsx) can stay open and keep the focus.
+    if (picker) afterPicker(); // Squad's phone list (squad/useSquadPicks.tsx) can stay open and keep the focus.
   };
   const closePicker = () => {
     setPicker(false);
@@ -1364,9 +1364,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent]);
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
-  const swarmOn = useSwarmSwitch();
-  const swarm = useSwarmPicks({
-    on: swarmOn && !transport && !box,
+  const squadOn = useSquadSwitch();
+  const squad = useSquadPicks({
+    on: squadOn && !transport && !box,
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
     starting: start ? { machineKey: start.machine ?? HERE, name: start.name } : null,
     machines: toMachines,
@@ -1545,7 +1545,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             <Icon name="cube" size={20} />
           </button>
         )}
-        {swarm.phoneTo(phoneTo)}
+        {squad.phoneTo(phoneTo)}
         {phone && noSkills && (
           <span className="ib-cp-hint" data-compose-hint="">
             No skills are installed
@@ -1705,7 +1705,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       )}
       {launchChoice.menu()}
       {startsIn.menu()}
-      {swarm.picker}
+      {squad.picker}
       {folderMenu && start && launch && (
         <FolderMenu
           projects={launch.projects}

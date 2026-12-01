@@ -1,5 +1,5 @@
 /**
- * A Sent row whose latest message only its tagged agents get (Swarm's Add an agent: the person's `/swarm` to the agent
+ * A Sent row whose latest message only its tagged agents get (Squad's Add an agent: the person's `/squad` to the agent
  * added, no owner). What this catches: the row's words naming the thread's first agent ("To Claude Code") for a message
  * that went to Pi alone, while a plain Sent row of a thread the person started still names its agent.
  */

@@ -177,7 +177,7 @@ describe("a far tag for a cloud agent paired here", () => {
   });
 });
 
-describe("a Ship note to a session on a linked computer, with Swarm off", () => {
+describe("a Ship note to a session on a linked computer, with Squad off", () => {
   const ship = { type: "reply", id: MSG(7), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: "PR #12: CI failed on lint.", url: "http://studio/", moved: true, notice: SHIP_NOTE_WAKE_INSTRUCTION };
   const wake = (command: Record<string, unknown>): FarWake =>
     ({ reply_id: MSG(7), thread_id: MSG(1), session: CLOUD, host: "cloud-other", machine: STUDIO, received_at: "2026-11-24T09:00:00.000Z", command: farWakeCommand(command, { reply_id: MSG(7), thread_id: MSG(1) }, "http://laptop/")! }) as FarWake;
@@ -191,7 +191,7 @@ describe("a Ship note to a session on a linked computer, with Swarm off", () => 
 
   test("goes to a cloud agent with its body alone (as that computer's own cloud wake sends it); a ghost notice keeps its line", () => {
     expect(farWakeItem(wake(ship)).body).toBe("PR #12: CI failed on lint.");
-    expect(farWakeItem(wake({ ...ship, notice: "Codex wrote in the swarm's ghost thread." })).body).toBe("Codex wrote in the swarm's ghost thread.\n\nPR #12: CI failed on lint.");
+    expect(farWakeItem(wake({ ...ship, notice: "Codex wrote in the squad's ghost thread." })).body).toBe("Codex wrote in the squad's ghost thread.\n\nPR #12: CI failed on lint.");
   });
 });
 

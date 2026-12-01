@@ -18,7 +18,7 @@
  * With `rename` (the owner's pick "Rename in the thread", 2026-11-30), each agent row has a ⋯ before its Remove, whose
  * one item, Rename…, puts the host's field in the name's place (RecipientRowMenu.tsx, useRowRename.ts).
  *
- * With `many` (`RecipientPicks`; the Inbox's swarm thread), a tap on a row that `ticks` ticks it in or out and the list
+ * With `many` (`RecipientPicks`; the Inbox's squad thread), a tap on a row that `ticks` ticks it in or out and the list
  * stays open, the row the checkbox and its circle only showing it, under the host's `head` row.
  *
  * The rules are recipientRules.ts; the host owns the choice and Send (in the

@@ -389,7 +389,7 @@ export function sentRecipientsWords(recipients: readonly { host: string | null; 
 
 /**
  * A Sent row whose latest message only its tagged agents get (no owner among `recipients`, the core's `inboxTagsOnly`:
- * Swarm's Add an agent): "To <them>", never the thread's first agent. Null for any other row.
+ * Squad's Add an agent): "To <them>", never the thread's first agent. Null for any other row.
  */
 export function tagsOnlyToWords(recipients: readonly { host: string | null; name?: string | null; owner: boolean }[] | null | undefined): string | null {
   if (!recipients || recipients.length === 0 || recipients.some((r) => r.owner)) return null;

@@ -1,5 +1,5 @@
 /*
- * The lit look (GlowStars.tsx): the Swarm badge's "on" look as a shared piece. A soft glow around one control, its face
+ * The lit look (GlowStars.tsx): the Squad badge's "on" look as a shared piece. A soft glow around one control, its face
  * in the badge's gradient, and a few small stars drifting behind it. The stars sit behind the face, so they never
  * cover its label; their layer reaches 20 px past the top, right and bottom edges and never past the left one (where
  * a neighbouring button sits), and clips them there, so they never cause a scrollbar or a layout shift.

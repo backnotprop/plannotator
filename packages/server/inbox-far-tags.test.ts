@@ -140,7 +140,7 @@ describe("the @ list on the thread's computer", () => {
     };
     const first = await readAgain();
     expect(await readAgain()).toBe(first);
-    // Laptop restarted without its Pi: a swarm member there is no longer idle.
+    // Laptop restarted without its Pi: a squad member there is no longer idle.
     sessions = [laptopAgent];
     const gone = await readAgain();
     expect(gone).not.toBe(first);

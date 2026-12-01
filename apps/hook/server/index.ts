@@ -271,7 +271,7 @@ import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
-import { runInboxSwarmCommand } from "./inbox-swarm-command";
+import { runInboxSquadCommand } from "./inbox-squad-command";
 import { isInboxSquadCommand } from "./inbox-squad-alias";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
@@ -512,18 +512,18 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
-// `plannotator inbox squad <join|propose|say|doing|status|leave>`: a squad's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
+// `plannotator inbox squad <join|propose|say|doing|status|leave>`: a squad's agents, a thin client over the Inbox's `/api/inbox/squad` (inbox-squad-command.ts).
 // The old word is a silent alias (inbox-squad-alias.ts).
 {
   const args = rawArgs;
   if (isInboxSquadCommand(args)) {
-    const swarmDataDir = getPlannotatorDataDir();
+    const squadDataDir = getPlannotatorDataDir();
     process.exit(
-      await runInboxSwarmCommand(args.slice(2), {
+      await runInboxSquadCommand(args.slice(2), {
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         env: process.env,
         askAiChild: isAskAiChild(process.env),
-        ensureRunning: () => ensureInboxRunning(swarmDataDir),
+        ensureRunning: () => ensureInboxRunning(squadDataDir),
       }),
     );
   }

@@ -13,7 +13,7 @@ import { inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-ty
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
-import { swarmNoticeOf } from "./inbox-swarm-wake";
+import { squadNoticeOf } from "./inbox-squad-wake";
 
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
@@ -77,7 +77,7 @@ export function createInboxCloudWake(options: {
     }
   };
 
-  // The gap and the backoff are a thread's; in a ghost thread (Swarm) each member's own, as its wake state is.
+  // The gap and the backoff are a thread's; in a ghost thread (Squad) each member's own, as its wake state is.
   const slotOf = (threadId: string, session: string) => (store.ghostParentOf(threadId) ? `${threadId} ${session}` : threadId);
 
   const lastWakeOf = (threadId: string, session: string): number => {
@@ -107,10 +107,10 @@ export function createInboxCloudWake(options: {
   };
 
   // Where the person wrote it, when away from this computer (inbox-sent-from.ts): the one line under their words.
-  // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them.
+  // Words in a ghost thread (Squad): its notice line first, as every other connection hands them.
   const wakeItem = (item: InboxMessage): InboxCloudWakeItem => {
     const from = inboxSentFromLine(item);
-    const notice = swarmNoticeOf(store, item);
+    const notice = squadNoticeOf(store, item);
     const body = from ? `${item.body}\n\n${from}` : item.body;
     return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0 };
   };
@@ -194,7 +194,7 @@ export function createInboxCloudWake(options: {
     for (const [session, all] of pending) {
       const agent = agents.agent(session);
       if (!agent || !hasCloudWake(agent)) continue;
-      // Each item's wake state for this agent: a message's, or, in a ghost thread (Swarm), this member's own (its tag's),
+      // Each item's wake state for this agent: a message's, or, in a ghost thread (Squad), this member's own (its tag's),
       // so a second cloud member's wake never overwrites the first one's. `wakeOf` reads the item as listed, `wakeNow` now.
       const wakeOf = (item: InboxMessage) => store.cloudWakeOf(item, session);
       const wakeNow = (item: InboxMessage) => {
@@ -263,7 +263,7 @@ export function createInboxCloudWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    // An agent's words in a ghost thread (Swarm) wake the members they tag, as a person's do.
+    // An agent's words in a ghost thread (Squad) wake the members they tag, as a person's do.
     if (message.author.kind !== "person" && !store.isGhostSay(message)) return;
     if (queued) return;
     queued = true;

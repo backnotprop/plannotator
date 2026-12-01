@@ -245,7 +245,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
   const onPersonMessage = (record: InboxMessage) => {
-    // An agent's words in a ghost thread go to its far members as a person's do (Swarm, store.ts `isGhostSay`).
+    // An agent's words in a ghost thread go to its far members as a person's do (Squad, store.ts `isGhostSay`).
     if (record.author.kind !== "person" && !store.isGhostSay(record)) return;
     const members = store.farSessions(record.thread_id);
     for (const [session, member] of members) {
@@ -349,8 +349,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   /**
    * The linked computers' agents as last read, as a window shows them (who is live there and whether each works: a
-   * swarm member's state, inbox-swarm-context.ts): it moves only when one of those does, so the delivery watch in
-   * inbox.ts tells the windows, which then read their swarm's thread again.
+   * squad member's state, inbox-squad-context.ts): it moves only when one of those does, so the delivery watch in
+   * inbox.ts tells the windows, which then read their squad's thread again.
    */
   const liveSignature = (): string =>
     [...agents.entries()]
