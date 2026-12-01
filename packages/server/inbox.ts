@@ -1517,6 +1517,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // (PLANNOTATOR_TEST_FORGE_STATES), so pictures and tests never run gh or glab.
   const threadPullStates = createThreadPullStates({
     store,
+    stores,
     refCards,
     ...(options.refRunner ? { run: options.refRunner } : {}),
     fixture: options.threadPullFixture ?? threadPullFixtureFromEnv(),
@@ -1589,7 +1590,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullThreadLookup = (): ((key: string) => string | null) => {
     const owners = pullOwners.all();
     const coupled = new Map<string, string>();
-    for (const record of store.allThreadPulls()) if (!coupled.has(record.pull)) coupled.set(record.pull, record.thread_id);
+    for (const record of stores.everywhere("feed").flatMap((one) => one.allThreadPulls())) if (!coupled.has(record.pull)) coupled.set(record.pull, record.thread_id);
     return (key) => pullThreads.get(key)?.thread_id ?? owners.get(key)?.thread_id ?? coupled.get(key) ?? null;
   };
   /** The hidden PRs, each with its thread (as hidden, else as now). */
@@ -1690,6 +1691,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Branch reviews (inbox-branch-service.ts): agents report a branch ready for review; nothing in it runs by itself.
   const branchService = createInboxBranchService({
     store,
+    stores,
     dataDir,
     runtime: gitRuntime,
     on: () => branchReviewsOn(),
@@ -1745,9 +1747,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullOwnable = () => {
     const reviewed = new Set(reviewIndex.threads().map((thread) => thread.thread_id));
     return (threadId: string) => {
-      if (store.message(threadId)?.taken_back_at) return false;
+      const home = stores.forThread(threadId);
+      if (home.message(threadId)?.taken_back_at) return false;
       if (reviewed.has(threadId)) return true;
-      const row = store.listRow(threadId);
+      const row = home.listRow(threadId);
       return !row || !inboxRowArchived(row);
     };
   };
@@ -1758,13 +1761,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullStates = createInboxPullStates({ run: options.refRunner, onLand: (record, forget) => pullOwners.land(record, forget) });
   const pullLinkStore: InboxPullLinkStore = {
     threadsOf: (id) => store.threadsOf(id),
-    threadMessageIds: (id) => store.threadMessageIds(id),
-    message: (id) => store.message(id),
-    messageSeq: (id) => store.messageCursor(id),
-    threadSubject: (id) => store.threadSubject(id),
+    threadMessageIds: (id) => stores.forThread(id).threadMessageIds(id),
+    message: (id) => stores.forMessage(id).message(id),
+    messageSeq: (id) => stores.forMessage(id).messageCursor(id),
+    threadSubject: (id) => stores.forThread(id).threadSubject(id),
     threadProject: (id) => {
-      const root = store.message(id);
-      return root && root.thread_id === id ? store.canonicalProjectId(root.project_id) : null;
+      const home = stores.forThread(id);
+      const root = home.message(id);
+      return root && root.thread_id === id ? home.canonicalProjectId(root.project_id) : null;
     },
     // An agent that sent with a wake and polls no more is marked ended in the stack view (`live` is set up below).
     sessionLive: (session) => live.isSessionLive(session),
@@ -6244,6 +6248,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const threadPullsRoute = createThreadPullsRoute({
     store,
+    stores,
     states: threadPullStates,
     serverSession,
     json,
@@ -7007,8 +7012,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const input = pullHiddenBodyOf(body);
-        const inPlay = input.threads.length > 0 ? threadPullsInPlay(store.allThreadPulls()) : null;
-        const threadIds = [...new Set(input.threads.map((id) => store.message(id)?.thread_id ?? id))];
+        const inPlay = input.threads.length > 0 ? threadPullsInPlay(stores.everywhere("feed").flatMap((one) => one.allThreadPulls())) : null;
+        const threadIds = [...new Set(input.threads.map((id) => stores.forMessage(id).message(id)?.thread_id ?? id))];
         const fromThreads = threadIds.flatMap((id) => [...(inPlay?.get(id)?.values() ?? [])]);
         const threadOf = input.hide.length > 0 ? pullThreadLookup() : () => null;
         // Hidden one by one (`atOf`): a PR in a hidden repository is hidden for itself too, so its thread can leave the list.
@@ -7240,7 +7245,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Only the person's own read (not a linked machine's) tries a failed branch judgment once more.
         const started = new Map<string, InboxReviewStart>(await branchService.started(fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM));
         for (const [threadId, start] of pullOwners.started()) {
-          const row = store.listRow(threadId);
+          const row = stores.forThread(threadId).listRow(threadId);
           if (row && !inboxRowArchived(row)) started.set(threadId, { ...start, name: row.thread_name ?? row.subject });
         }
         const allOwners = new Map([...branchOwners, ...pullOwners.all()]);

@@ -19,6 +19,7 @@ import {
 import { inboxGitRemoteKey } from "@plannotator/core/inbox-git-url";
 import { inboxRowArchived, type InboxProject, type InboxPull, type InboxReviewStart } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxRouter } from "@plannotator/shared/inbox/stores";
 import type { ReviewGitRuntime } from "@plannotator/shared/review-core";
 import { branchHeadHere, commitContains, createInboxBranchReports, offlineGitTooOld, pushedHere, readBranchDiff, readReportedBranch } from "./inbox-branch-reports";
 import type { InboxBranchMcp } from "./inbox-mcp-branch";
@@ -29,6 +30,8 @@ const UNREACHABLE_RECHECK_MS = 60_000;
 
 export interface InboxBranchServiceOptions {
   store: InboxStore;
+  /** Every Inbox (multiple Inboxes): a report's thread is read in the Inbox holding it. Absent: `store` alone. */
+  stores?: Pick<InboxRouter, "forThread">;
   dataDir: string;
   runtime: ReviewGitRuntime;
   on: () => boolean;
@@ -134,7 +137,7 @@ export function createInboxBranchService(options: InboxBranchServiceOptions) {
   /** The reports whose thread is listed and not archived: a deleted or archived thread's report has no row. */
   const listed = (): { report: InboxBranchReport; name: string | null }[] =>
     reports.list().flatMap((report) => {
-      const row = store.listRow(report.thread_id);
+      const row = (options.stores?.forThread(report.thread_id) ?? store).listRow(report.thread_id);
       return row && !inboxRowArchived(row) ? [{ report, name: row.thread_name ?? row.subject }] : [];
     });
 
