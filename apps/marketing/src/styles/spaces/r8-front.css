@@ -310,9 +310,9 @@ div.sfd-r8 .sfd .cfl.id {
     align-self: flex-start;
   }
 }
-/* Below 360px the sentence beside the logo broke into three or four short lines: put the logo
+/* Below 390px the sentence beside the logo broke into three or four short lines: put the logo
    on its own row and the sentence under it, at the row's 16px inset. */
-@media (max-width: 359px) {
+@media (max-width: 389.98px) {
   div.sfd-r8 .sfd .cf {
     flex-direction: column;
     align-items: flex-start;
