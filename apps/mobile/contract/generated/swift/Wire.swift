@@ -4429,12 +4429,13 @@ public struct InboxDraft: Codable, Hashable, Sendable {
   public var pulls: InboxDraftPulls?
   public var boardRequest: Bool?
   public var start: InboxDraftStart?
+  public var startIn: InboxDraftStartIn?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["v", "id", "created_at", "updated_at", "body", "to", "project", "files", "thread_name", "card", "pulls", "board_request", "start"]
+  static let knownKeys: Set<String> = ["v", "id", "created_at", "updated_at", "body", "to", "project", "files", "thread_name", "card", "pulls", "board_request", "start", "start_in"]
 
-  public init(v: Double, id: String, createdAt: String, updatedAt: String, body: String, to: InboxDraftTo? = nil, project: InboxDraftProject? = nil, files: [InboxDraftFile], threadName: String? = nil, card: InboxDraftCard? = nil, pulls: InboxDraftPulls? = nil, boardRequest: Bool? = nil, start: InboxDraftStart? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(v: Double, id: String, createdAt: String, updatedAt: String, body: String, to: InboxDraftTo? = nil, project: InboxDraftProject? = nil, files: [InboxDraftFile], threadName: String? = nil, card: InboxDraftCard? = nil, pulls: InboxDraftPulls? = nil, boardRequest: Bool? = nil, start: InboxDraftStart? = nil, startIn: InboxDraftStartIn? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.v = v
     self.id = id
     self.createdAt = createdAt
@@ -4448,6 +4449,7 @@ public struct InboxDraft: Codable, Hashable, Sendable {
     self.pulls = pulls
     self.boardRequest = boardRequest
     self.start = start
+    self.startIn = startIn
     self.unknownFields = unknownFields
   }
 
@@ -4466,6 +4468,7 @@ public struct InboxDraft: Codable, Hashable, Sendable {
     self.pulls = try c.decodeIfPresent(InboxDraftPulls.self, forKey: WireKey("pulls"))
     self.boardRequest = try c.decodeIfPresent(Bool.self, forKey: WireKey("board_request"))
     self.start = try c.decodeIfPresent(InboxDraftStart.self, forKey: WireKey("start"))
+    self.startIn = try c.decodeIfPresent(InboxDraftStartIn.self, forKey: WireKey("start_in"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -4484,6 +4487,7 @@ public struct InboxDraft: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.pulls, forKey: WireKey("pulls"))
     try c.encodeIfPresent(self.boardRequest, forKey: WireKey("board_request"))
     try c.encodeIfPresent(self.start, forKey: WireKey("start"))
+    try c.encodeIfPresent(self.startIn, forKey: WireKey("start_in"))
     try WireKey.write(unknownFields, to: &c)
   }
 }
@@ -4760,6 +4764,40 @@ public struct InboxDraftStartClone: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.branch, forKey: WireKey("branch"))
     try WireKey.write(unknownFields, to: &c)
   }
+}
+
+public enum InboxDraftStartIn: Codable, Hashable, Sendable, RawRepresentable {
+  case inbox
+  case orca
+  case rex
+  case t3
+  /// A value this app does not know (a newer Inbox).
+  case unknown(String)
+
+  public static let known: [InboxDraftStartIn] = [.inbox, .orca, .rex, .t3]
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "inbox": self = .inbox
+    case "orca": self = .orca
+    case "rex": self = .rex
+    case "t3": self = .t3
+    default: self = .unknown(rawValue)
+    }
+  }
+
+  public var rawValue: String {
+    switch self {
+    case .inbox: return "inbox"
+    case .orca: return "orca"
+    case .rex: return "rex"
+    case .t3: return "t3"
+    case .unknown(let value): return value
+    }
+  }
+
+  public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+  public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
 
 /// From `packages/core/inbox-types.ts`.
