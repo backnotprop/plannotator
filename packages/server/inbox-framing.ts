@@ -111,7 +111,7 @@ function resolveFrameAncestors(value: unknown, key: string, validate: (entry: un
     const origin = validate(entry);
     if (origin === null) {
       const shown = JSON.stringify(typeof entry === "string" ? entry.slice(0, 120) : entry) ?? String(entry);
-      const hint = key === "inboxFrameAncestors" ? 'List exact origins of an app on this computer, such as "app://myapp" or "http://localhost:5173".' : 'List exact HTTPS origins with a DNS host name, such as "https://example.com".';
+      const hint = key === "inboxFrameAncestors" ? 'List exact origins of an app on this computer, such as app://myapp or http://localhost:5173' : 'List exact HTTPS origins with a DNS host name, such as https://example.com';
       warn(`Inbox: config.json ${key}: ${shown} is not used. ${hint}\n`);
       continue;
     }

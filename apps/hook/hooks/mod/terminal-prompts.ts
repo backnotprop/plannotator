@@ -15,8 +15,8 @@
  * once is never shown. Never the tool's input, its command or the question's words.
  *
  * A permission is told only in a process that has seen `tool.run` fire (`runSeen`): its end is the call's run, and
- * where the engine never delivers that event to the mod (Claude Code before 2.1.326, or a guard that sends it past the
- * user tier) the prompt would read as "asking" for the whole run of the approved tool. There, no permission is told
+ * where the engine never delivers that event to the mod (a guard that sends it past the user tier; a Claude Code before
+ * 2.1.326 has no `tool.run` at all) the prompt would read as "asking" for the whole run of the approved tool. There, no permission is told
  * at all (an under-claim). A question needs no `tool.run`: it ends when its call settles.
  */
 import type { InboxBlockedKind } from './inbox-contract'

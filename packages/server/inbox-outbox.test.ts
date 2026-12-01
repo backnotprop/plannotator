@@ -8,9 +8,9 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { doorRouteNames, doorWriteRoutes } from "./inbox-devices";
+import { doorRouteNames, doorRouteOf, doorWriteRoutes } from "./inbox-devices";
 import { outboxView, startsAgentThere } from "./inbox-machines";
-import { classifyAnswer, DOOR_WRITES, doorRefusesBare, doorWriteKind, forwardsNow, InboxOutbox, OUTBOX_KEEP_SETTLED_MS, OUTBOX_MAX_SERVER_ERRORS, replyIsStale, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
+import { classifyAnswer, DOOR_WRITE_POLICY, DOOR_WRITES, doorRefusesBare, doorWriteKind, forwardsNow, InboxOutbox, OUTBOX_KEEP_SETTLED_MS, OUTBOX_MAX_SERVER_ERRORS, replyIsStale, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 
 const B = "ibx_01K00000000000000000000000";
 const C = "ibx_01K00000000000000000000001";
@@ -128,6 +128,22 @@ describe("an unlink keeps what was not sent", () => {
     expect(reopened.notices().map((entry) => entry.key)).toEqual(["k1"]);
     reopened.dismiss("k1");
     expect(InboxOutbox.open(dir, () => clock).list(B)).toEqual([]);
+  });
+});
+
+describe("amend: a write folded into one that waits (a canvas save)", () => {
+  test("only a set write is amended: an append (a reply) throws and keeps its words, a canvas save takes the new body", () => {
+    const outbox = InboxOutbox.open(dataDir());
+    outbox.submit(B, "messages/m1/reply", reply("k1"));
+    expect(() => outbox.amend("k1", reply("k1", "other words"))).toThrow(/only a set write/);
+    expect(outbox.get("k1")!.body.words).toBe("yes");
+    outbox.submit(B, "threads/t1/canvas", { idempotency_key: "c1", partial: true, scene: { elements: [] } });
+    expect(outbox.amend("c1", { partial: true, scene: { elements: [{ id: "a" }] } })!.body).toEqual({ partial: true, scene: { elements: [{ id: "a" }] }, idempotency_key: "c1" });
+  });
+
+  test("the forward's route policy names only door writes, and folds only a set", () => {
+    expect(Object.keys(DOOR_WRITE_POLICY).filter((name) => !(name in DOOR_WRITES))).toEqual([]);
+    expect(Object.entries(DOOR_WRITE_POLICY).filter(([name, policy]) => policy.fold && DOOR_WRITES[name] !== "set")).toEqual([]);
   });
 });
 
@@ -256,6 +272,74 @@ describe("rule 3: refused answers leave the outbox", () => {
     expect(outbox.notices().map((e) => [e.key, e.notice!.kind])).toEqual([["k1", "refused"]]);
     outbox.dismiss("k1");
     expect(outbox.notices()).toHaveLength(0);
+  });
+});
+
+describe("a held reply goes only on top of the held picks and marks it carries", () => {
+  const pick = (key: string, question: string, revision: number) => ({ idempotency_key: key, questions: [{ key: question, revision, answer: { selected: ["A"] } }] });
+  const answered = (key: string, questions: { key: string; revision: number; message_id?: string }[], actions: { key: string }[] = []) => ({ idempotency_key: key, words: "", questions, ...(actions.length > 0 ? { actions } : {}) });
+  const conflict: OutboxAnswer = { status: 409, body: { code: "question_revision_conflict", error: "This question changed on Laptop." } };
+
+  test("a held pick refused there takes the reply that names its question with it, never sent; later writes still go, in order", async () => {
+    const dir = dataDir();
+    let outbox = InboxOutbox.open(dir);
+    // While Laptop is away: A picked here on q (revision 3), then Send names q at the revision that pick makes there.
+    outbox.submit(B, "messages/m1/picks", pick("k-pick", "q", 3));
+    outbox.submit(B, "messages/m1/reply", answered("k-reply", [{ key: "q", revision: 4 }]));
+    outbox.submit(B, "threads/t1/read", { idempotency_key: "k-read" });
+    // Another question's answer, and another message's: they do not rely on that pick.
+    outbox.submit(B, "messages/m1/reply", answered("k-other", [{ key: "q2", revision: 1 }]));
+    outbox.submit(B, "messages/m2/reply", answered("k-m2", [{ key: "q", revision: 4 }]));
+    // A restart in between: what it relies on is kept with it.
+    outbox = InboxOutbox.open(dir);
+    // Laptop is back: B was picked there meanwhile (q at 4 there), so the pick is refused.
+    const answers = owner(conflict, ok);
+    expect(await outbox.drain(B, answers.send)).toBe("empty");
+    expect(answers.sent).toEqual(["k-pick", "k-read", "k-other", "k-m2"]);
+    const held = outbox.get("k-reply")!;
+    expect(held.state).toBe("refused");
+    expect(held.left).toBe(false);
+    // Refused with the pick's own answer, so the person is told why, as for the pick.
+    expect([held.status, held.answer]).toEqual([409, conflict!.body]);
+    expect(outbox.notices().map((e) => e.key)).toEqual(["k-pick", "k-reply"]);
+    // Try again goes under a new key, from the thread as it is now: nothing waits, so nothing takes it with it.
+    outbox.submit(B, "messages/m1/reply", answered("k-again", [{ key: "q", revision: 4 }]));
+    await outbox.drain(B, owner(ok).send);
+    expect(outbox.get("k-again")!.state).toBe("delivered");
+  });
+
+  test("a held pick delivered there: the reply goes after it", async () => {
+    const outbox = InboxOutbox.open(dataDir());
+    outbox.submit(B, "messages/m1/picks", pick("k-pick", "q", 3));
+    // A pick on an earlier message of the same session, named with its message.
+    outbox.submit(B, "messages/m0/picks", pick("k-pick0", "q0", 0));
+    outbox.submit(B, "messages/m1/reply", answered("k-reply", [{ key: "q", revision: 4 }, { key: "q0", revision: 1, message_id: "m0" }]));
+    const answers = owner(ok);
+    await outbox.drain(B, answers.send);
+    expect(answers.sent).toEqual(["k-pick", "k-pick0", "k-reply"]);
+    expect(outbox.get("k-reply")!.state).toBe("delivered");
+  });
+
+  test("a held pick on another message's question, refused, takes the reply that names it there", async () => {
+    const outbox = InboxOutbox.open(dataDir());
+    outbox.submit(B, "messages/m0/picks", pick("k-pick0", "q0", 0));
+    outbox.submit(B, "messages/m1/reply", answered("k-reply", [{ key: "q0", revision: 1, message_id: "m0" }]));
+    const answers = owner(conflict, ok);
+    await outbox.drain(B, answers.send);
+    expect(answers.sent).toEqual(["k-pick0"]);
+    expect(outbox.get("k-reply")!.state).toBe("refused");
+  });
+
+  test("an action item's held mark taken back before it left takes the reply carrying that item with it", async () => {
+    const outbox = InboxOutbox.open(dataDir());
+    outbox.submit(B, "messages/m1/actions/a-0123abcd", { idempotency_key: "k-mark", outcome: "done" });
+    outbox.submit(B, "messages/m1/reply", answered("k-reply", [], [{ key: "a-0123abcd" }]));
+    outbox.cancel("k-mark");
+    const answers = owner(ok);
+    await outbox.drain(B, answers.send);
+    expect(answers.sent).toEqual([]);
+    const held = outbox.get("k-reply")!;
+    expect([held.state, held.notice?.kind]).toEqual(["refused", "refused"]);
   });
 });
 
@@ -410,6 +494,15 @@ describe("rule 11: late words are refused by what the person saw", () => {
   });
 });
 
+describe("Re-ask all is this Inbox's own: the door does not take it", () => {
+  test("a phone or a linked machine asking POST threads/:id/reask finds no route; the per-message Re-ask is still there", () => {
+    for (const machine of [false, true]) {
+      expect(doorRouteOf("POST", "threads/msg_01K7000000000000000000ABCD/reask", machine)).toBeNull();
+      expect(doorRouteOf("POST", "messages/msg_01K7000000000000000000ABCD/reask", machine)?.windowPath).toBe("/api/inbox/messages/msg_01K7000000000000000000ABCD/reask");
+    }
+  });
+});
+
 describe("rule 8: every door write is classified, and only small JSON is held", () => {
   /** The door's POST routes in words, each `(a|b|c)` of plain words split into one name per word. */
   const doorWrites = () =>
@@ -429,9 +522,10 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     const files = Object.entries(DOOR_WRITES)
       .filter(([, kind]) => kind === "file")
       .map(([name]) => name);
+    // A route's pattern in the table's words: `threads\/([^/]+)\/canvas\/files` is `threads/:id/canvas/files`.
     const raw = doorWriteRoutes()
       .filter((route) => route.raw)
-      .map((route) => `POST ${route.route.replace(/^\^|\$$/g, "")}`);
+      .map((route) => `POST ${route.route.replace(/^\^|\$$/g, "").replaceAll("([^/]+)", ":id").replaceAll("\\/", "/")}`);
     expect(files.sort()).toEqual(raw.sort());
   });
 
@@ -510,5 +604,25 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     const outbox = InboxOutbox.open(dataDir());
     expect(() => outbox.submit(B, "messages/m1/reply", { idempotency_key: "big", words: "x".repeat(300 * 1024) })).toThrow(/at most/);
     expect(outbox.list(B)).toHaveLength(0);
+  });
+});
+
+describe("a file's comment held for another machine (the window's comment row relies on both)", () => {
+  const comment = (key: string, text: string) => ({ idempotency_key: key, attachment_id: "att_1", version: "current", annotation: { id: "ann_a", type: "COMMENT", text } });
+
+  test("the same key while queued answers its entry and queues nothing; the same id under a new key is sent after it, in order", async () => {
+    const outbox = InboxOutbox.open(dataDir());
+    const first = outbox.submit(B, "annotations", comment("k1", "The legend is cut off."));
+    const again = outbox.submit(B, "annotations", comment("k1", "The legend is cut off."));
+    expect([first.fresh, again.fresh, again.entry.key, again.entry.state]).toEqual([true, false, "k1", "queued"]);
+    expect(outbox.list(B)).toHaveLength(1);
+    outbox.submit(B, "annotations", comment("k2", "The legend and the scale are cut off."));
+    const laptop = owner(ok);
+    await outbox.drain(B, laptop.send);
+    expect(laptop.sent).toEqual(["k1", "k2"]);
+    expect(outbox.list(B).map((entry) => [entry.key, entry.state, (entry.body.annotation as { text: string }).text])).toEqual([
+      ["k1", "delivered", "The legend is cut off."],
+      ["k2", "delivered", "The legend and the scale are cut off."],
+    ]);
   });
 });

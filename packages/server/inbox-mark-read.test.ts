@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxListRow, InboxListSection, InboxQuestion } from "@plannotator/core/inbox-types";
-import { INBOX_REOPENED_HEADING, INBOX_SET_ASIDE_HEADING } from "@plannotator/core/inbox-questions";
+import { INBOX_REOPENED_HEADING, INBOX_SET_ASIDE_HEADING, inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -213,7 +213,7 @@ describe("POST /api/inbox/messages/:id/reply with a skip list (approval inbox-ex
 });
 
 describe("POST /api/inbox/messages/:id/reply with words only (approval inbox-words-only-reply)", () => {
-  const STILL_OPEN = "No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.";
+  const STILL_OPEN = `No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`;
 
   test("Keep open: the question stays open and read_thread hands the agent the words and the still-open line", async () => {
     const { server, client, threadId, messageId } = await setup();

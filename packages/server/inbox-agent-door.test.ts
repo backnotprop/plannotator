@@ -111,31 +111,32 @@ describe("the agent door", () => {
     expect((await w.door(phoneToken, "read_thread", {})).code).toBe("device_not_an_agent");
   });
 
-  test("a routine (the person's /create-routine in its thread) is refused with why: it would run an agent on the person's computer", async () => {
+  test("a routine is the person's switch, not the door's: with Routines off it is no action, as for a local agent (inbox-agent-door-parity.test.ts: on)", async () => {
     const w = await world();
     const { pairing } = await w.pair();
-    const refused = await w.door(pairing.token, "routine", { op: "create", name: "Dependency check", prompt: "Check.", schedule: null });
-    expect(refused.error).toBe("tool_not_allowed: routine: a routine runs an agent on the person's computer, and you run elsewhere, so nothing was written. Tell the person to make it in Routines in the Inbox, or to ask an agent on their computer.");
+    const answer = await w.door(pairing.token, "routine", { op: "create", name: "Dependency check", prompt: "Check.", schedule: null });
+    expect(answer.error).toStartWith("tool_not_allowed: routine is not an Inbox action.");
   });
 
-  test("it cannot set its identity or name a folder; a path is refused and uploaded bytes are attached", async () => {
+  test("it cannot set its identity; it names a project's folder; a file path is refused and nothing of it is kept; uploaded bytes are attached", async () => {
     const w = await world();
     const { agent, pairing } = await w.pair("claude-routine", "Fixer");
     for (const [field, code] of [
       ["agent_session", "identity_forced"],
       ["agent_name", "identity_forced"],
       ["agent_host", "identity_forced"],
-      ["project_path", "path_refused"],
       ["_meta", "validation_error"],
     ] as const) {
-      expect((await w.door(pairing.token, "send_message", { body: "Hi", [field]: field === "project_path" ? "/" : "ses-pi" })).error).toStartWith(`${code}:`);
+      expect((await w.door(pairing.token, "send_message", { body: "Hi", [field]: "ses-pi" })).error).toStartWith(`${code}:`);
     }
-    expect((await w.door(pairing.token, "submit_guide", { guide: { title: "T", sections: [] }, walkthrough: true })).error).toStartWith("path_refused:");
-    expect((await w.door(pairing.token, "read_thread", { project_path: w.project })).error).toStartWith("path_refused:");
+    // A project the Inbox has, named by its folder.
+    expect((await w.door(pairing.token, "read_thread", { project_path: w.project })).error).toBeNull();
+    // Its files are the bytes it sent: a path, to a file there or not, is refused, and nothing of that file is kept.
+    for (const path of [join(w.project, "secret.png"), join(w.project, "gone.txt")]) {
+      expect((await w.door(pairing.token, "send_message", { project_path: w.project, body: "See this.", attachments: [path] })).error).toBe("validation_error: attachments[0]: not a file sent to this computer.");
+    }
+    expect(filesUnder(w.dataDir).filter((file) => file.text.includes("not for the cloud"))).toEqual([]);
     const before = filesUnder(join(w.dataDir, "inbox")).filter((file) => /blobs|upload/.test(file.path)).length;
-    expect((await w.door(pairing.token, "send_message", { body: "See this.", attachments: [join(w.project, "secret.png")] })).error).toStartWith("attachment_path_refused:");
-    expect((await w.door(pairing.token, "send_message", { body: "See this.", attachments: ["../../../etc/hosts"] })).error).toStartWith("attachment_path_refused:");
-    expect((await w.door(pairing.token, "send_message", { body: "See ![it](secret.png)" })).error).toStartWith("image_path_refused:");
     expect((await w.door(pairing.token, "send_message", { body: "Big.", attachments: [{ name: "big.bin", data: Buffer.alloc(INBOX_AGENT_ATTACHMENTS_MAX_BYTES + 1).toString("base64") }] })).error).toStartWith("attachments_too_large:");
     expect(filesUnder(join(w.dataDir, "inbox")).filter((file) => /blobs|upload/.test(file.path)).length).toBe(before);
 

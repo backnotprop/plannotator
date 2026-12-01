@@ -3,9 +3,10 @@ import type { FileTreeRowDecorationContext, FileTreeRowParts, FileTreeSortEntry,
 import { FileTree as PierreFileTree, useFileTree } from '@pierre/trees/react';
 import type { FileTreeNode } from '../utils/buildFileTree';
 import type { DiffFile } from '../types';
-import { GROUP_ICONS, TreeRowMenu, ancestorsOf, countParts, fileRowParts, gitStatusFor, type FileRowState } from './treeRows';
+import { GROUP_ICONS, TreeRowMenu, ancestorsOf, countParts, fileRowParts, gitStatusFor, leadAtRoot, type FileRowState } from './treeRows';
 import { treeLook } from './treeLook';
 import { useTreeSearchKeys } from './treeSearchKeys';
+import { useTreeMemory, type TreeMemory } from './treeMemory';
 
 export interface ChangesTreeGroup {
   key: string;
@@ -31,6 +32,7 @@ export type ChangesTreePick = { via: 'focus' };
 
 interface ChangesTreeViewProps extends FileRowState {
   touch?: boolean;
+  searchAccessory?: React.ReactNode;
   tree: FileTreeNode[];
   groups: ChangesTreeGroup[] | null;
   initiallyFoldedGroups?: ReadonlySet<string>;
@@ -43,6 +45,7 @@ interface ChangesTreeViewProps extends FileRowState {
   onDoubleClickFile?: (index: number) => void;
   handleRef?: React.Ref<ChangesTreeHandle>;
   grouping?: string;
+  memory?: TreeMemory;
 }
 
 const NO_PATHS: ReadonlySet<string> = new Set();
@@ -230,6 +233,8 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
     },
   });
 
+  useTreeMemory(model, props.memory);
+
   const expandedOnce = useRef(false);
   if (!expandedOnce.current) {
     expandedOnce.current = true;
@@ -301,7 +306,7 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
 
   useEffect(() => {
     model.refreshRows();
-  }, [model, viewedFiles, annotationCounts, markdownPreviewedPaths, showViewedControls, props.threadCount]);
+  }, [model, viewedFiles, props.stagedFiles, annotationCounts, markdownPreviewedPaths, showViewedControls, props.threadCount, props.fileLead]);
 
   const openFocused = useCallback(() => {
     const focused = model.getFocusedPath();
@@ -309,7 +314,10 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
     const entry = focused ? l.entries.get(focused) : undefined;
     if (entry?.kind === 'file' && entry.file.path !== p.activePath && entry.file.path !== justPicked.current) p.onSelectFile(entry.index, { via: 'focus' });
   }, [model]);
-  const searchKeys = useTreeSearchKeys(model);
+  const searchKeys = useTreeSearchKeys(model, () => {
+    const { props: p, layout: l } = live.current;
+    return p.activePath ? l.treePathOf.get(p.activePath) ?? null : null;
+  });
 
   const focusing = useRef(false);
   useEffect(() => {
@@ -353,12 +361,18 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
     },
   }), [model, gitStatus, syncSelection]);
 
+  // A marked file at the root, outside any group: the tree makes room for its mark (treeLook).
+  const leadRoom = useMemo(() => !groups && leadAtRoot(tree.flatMap((node) => (node.type === 'file' ? [node.path] : [])), props.fileLead), [groups, tree, props.fileLead]);
+
   return (
     <PierreFileTree
       model={model}
+      header={props.searchAccessory}
       className="review-file-tree"
       data-changes-tree=""
+      data-review-tree-filter={props.searchAccessory ? '' : undefined}
       data-tree-grouping={props.grouping ?? 'none'}
+      data-lead-room={leadRoom ? '' : undefined}
       style={{ height: '100%' }}
       renderContextMenu={(item, context) => {
         const entry = live.current.layout.entries.get(item.path);

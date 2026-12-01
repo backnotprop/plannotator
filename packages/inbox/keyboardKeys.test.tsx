@@ -15,6 +15,7 @@ import type { GuideArtifact } from './artifacts';
 import { gridStep, laneStep, type Box } from './gridMove';
 import { archiveTarget, newPageKeys, refreshAction, refreshKey, refreshKind, type AppKeyPages, type RefreshView } from './keyboard/appKeys';
 import type { InboxListRow, InboxListSection, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn, expectFocusWithin } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ArtifactsView } = (hasDom ? await import('./components/ArtifactsView') : {}) as typeof import('./components/ArtifactsView');
@@ -115,27 +116,27 @@ test.skipIf(!hasDom)('arrow keys move focus between the Artifacts tiles, and onl
   });
   act(() => tiles[0]!.focus());
   press(tiles[0]!, 'ArrowRight');
-  expect(document.activeElement).toBe(tiles[1]!);
+  expectFocusOn(tiles[1], 'tile 2');
   press(tiles[1]!, 'ArrowDown');
-  expect(document.activeElement).toBe(tiles[4]!);
+  expectFocusOn(tiles[4], 'tile 5');
   press(tiles[4]!, 'Home');
-  expect(document.activeElement).toBe(tiles[0]!);
+  expectFocusOn(tiles[0], 'tile 1');
   press(tiles[0]!, 'End');
-  expect(document.activeElement).toBe(tiles[4]!);
+  expectFocusOn(tiles[4], 'tile 5');
   // With a modifier the arrows are the page's.
   press(tiles[4]!, 'ArrowLeft', { shiftKey: true });
-  expect(document.activeElement).toBe(tiles[4]!);
+  expectFocusOn(tiles[4], 'tile 5');
   // From the heading Shift+O lands on: ↓ → Home go to the first tile, End to the last, ↑ ← stay the page's.
   const heading = el.querySelector<HTMLElement>('#ib-art-h')!;
   for (const [key, to] of [['ArrowDown', 0], ['ArrowRight', 0], ['Home', 0], ['End', 4]] as const) {
     act(() => heading.focus());
     press(heading, key);
-    expect(document.activeElement).toBe(tiles[to]!);
+    expectFocusOn(tiles[to], `tile ${to + 1} after ${key}`);
   }
   for (const key of ['ArrowUp', 'ArrowLeft']) {
     act(() => heading.focus());
     press(heading, key);
-    expect(document.activeElement).toBe(heading);
+    expectFocusOn(heading, `the Artifacts heading after ${key}`);
   }
   // Outside the section (the page body), nothing moves.
   act(() => (document.activeElement as HTMLElement).blur());
@@ -154,7 +155,7 @@ test.skipIf(!hasDom)('H’s request opens the header ⋯ menu at Snooze’s time
   await frames();
   const menu = document.querySelector('[data-thread-snooze-menu]');
   expect(menu).not.toBeNull();
-  expect(document.activeElement).toBe(menu!.querySelector('[data-snooze-choice]'));
+  expectFocusOn(menu!.querySelector('[data-snooze-choice]'), 'the first snooze time');
   expect(picked).toEqual([]);
 });
 
@@ -194,7 +195,7 @@ test.skipIf(!hasDom)('Shift+F10 on a message’s head opens its ⋯ menu with fo
   await frames();
   const menu = document.querySelector('[data-message-menu="msg_1"]');
   expect(menu).not.toBeNull();
-  expect(menu!.contains(document.activeElement)).toBe(true);
+  expectFocusWithin(menu, "the message's ⋯ menu");
 });
 
 test('Shift+E archives the row the keyboard is on, else the open thread by its first message, never an archived one', () => {
@@ -353,7 +354,7 @@ test.skipIf(!hasDom)('Shift+F10 in a text field inside a message’s head is the
   press(field, 'F10', { shiftKey: true });
   await frames();
   expect(document.querySelector('[data-message-menu="msg_1"]')).toBeNull();
-  expect(document.activeElement).toBe(field);
+  expectFocusOn(field, 'the text field');
 });
 
 test('Shift+R runs the refresh of the page on screen, route by route; none where the page has no refresh', () => {
@@ -377,7 +378,6 @@ test('Shift+R runs the refresh of the page on screen, route by route; none where
     ['Drafts', { page: 'drafts' }, null],
     ['Settings', { page: 'settings' }, null],
     ['What’s new', { page: 'whats-new' }, null],
-    ['Shapes', { page: 'shapes' }, null],
     ['the tour', { page: 'tour', tourOn: true }, null],
   ];
   for (const [where, over, kind] of rows) expect([where, refreshKind({ ...base, ...over })]).toEqual([where, kind]);

@@ -47,16 +47,53 @@ export interface InboxScheduledThread {
   /** The agent session that made it, and the thread it asked from. */
   made_by?: { host: string; session: string; thread_id: string };
   /**
+   * What the person approved: the SHA-256 of its prompt, files, folder, agent, model, effort and schedule when they last
+   * turned it on (or changed it while it was as they approved it). A cloud agent runs it only while it still matches.
+   * Never on the wire.
+   */
+  approved_sha256?: string;
+  /**
    * Where the clock counts from (ISO): set when it is turned on or its schedule changes. A run or skip line the clock
    * writes counts too (its `due_at`), so this record is not written again at every due time.
    */
   handled_through: string | null;
+  /** A paired cloud agent made or changed it, and the person has not turned it on since: the window's notice and row mark. */
+  cloud_change?: InboxScheduledCloudChange;
   /** A one-time schedule after its run (or its skip): Done. */
   done_at?: string;
   /** Delete: the last line, and nothing reads it after. Its thread and past runs stay. */
   deleted_at?: string;
   created_at: string;
   updated_at: string;
+}
+
+/** The routine as it was before a cloud agent's change, in the words the window shows (the editor's "what changed"). */
+export interface InboxScheduledBefore {
+  name: string;
+  prompt: string;
+  schedule: InboxScheduledSchedule;
+  schedule_words: string;
+  if_missed: InboxScheduledIfMissed;
+  folder: InboxScheduledFolder;
+  folder_shown: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  attachments: string[];
+}
+
+/**
+ * A paired cloud agent's change that waits for the person: off until they turn it on, which clears it. Several changes
+ * before then are one: `by` and `at` are the newest, `before` what it was before the first (absent when the agent made
+ * it, `made`, or when it is not known: one handed back at start). `seen_at`: the person looked at this change.
+ */
+export interface InboxScheduledCloudChange {
+  /** The agent's name as the Inbox shows it. */
+  by: string;
+  at: string;
+  made?: true;
+  before?: InboxScheduledBefore;
+  seen_at?: string;
 }
 
 export type InboxScheduledSkipReason = "asleep" | "not_running" | "still_running" | "missed" | "late";
@@ -137,6 +174,8 @@ export interface InboxScheduledRow extends InboxScheduledThread {
   thread_name: string | null;
   /** The newest change line an agent wrote in its own thread: which change, by whom, when (the list row reads it while it is the latest). */
   last_change: { op: InboxScheduledChange["op"]; by: string; at: string } | null;
+  /** In the window's merged read (`?machines=1`): the linked computer it lives and runs on (`ibx_…`); absent for this one's. */
+  machine?: string;
 }
 
 /** `POST /api/inbox/scheduled/preview`: a schedule being edited, before it is saved. */

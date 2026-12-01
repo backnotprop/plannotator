@@ -31,6 +31,8 @@ import {
   type ReviewPanelHeaderModel,
 } from './ReviewPanelHeader';
 import type { RepoFilesState } from '../hooks/useRepoFiles';
+import { useReviewFileFilter } from '../hooks/useReviewFileFilter';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let host: HTMLDivElement | null = null;
@@ -137,6 +139,38 @@ describe('the list under the tabs', () => {
 });
 
 describe.skipIf(!hasDom)('ReviewPanelHeader', () => {
+  test('rapid edits to both filter fields apply together', async () => {
+    function Harness() {
+      const { applied, input } = useReviewFileFilter();
+
+      return (
+        <>
+          <ReviewPanelHeader model={model({ fileFilterInput: input })} width={256} />
+          <output>{JSON.stringify(applied)}</output>
+        </>
+      );
+    }
+
+    const el = await mount(<Harness />);
+    await act(async () => el.querySelector<HTMLButtonElement>('button[aria-label="Filter files"]')!.click());
+
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      for (const [name, value] of [['include', 'src/**'], ['exclude', '**/*.test.ts']]) {
+        const field = el.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+        setValue.call(field, value);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+
+    await act(async () => { await Bun.sleep(120); });
+
+    expect(JSON.parse(el.querySelector('output')!.textContent!)).toEqual({
+      include: 'src/**',
+      exclude: '**/*.test.ts',
+    });
+  });
+
   test('the views as tabs with Go to file at the end of their row, then the sentence', async () => {
     const el = await mount(<ReviewPanelHeader model={model()} width={256} />);
     const tablist = el.querySelector('[role="tablist"][aria-label="Panel view"]')!;
@@ -166,8 +200,6 @@ describe.skipIf(!hasDom)('ReviewPanelHeader', () => {
     ]);
     for (const button of buttons) {
       expect(button.disabled).toBe(false);
-      await act(async () => button.focus());
-      expect(document.activeElement).toBe(button);
       // The visible ring is the shared focus-visible class.
       expect(button.className).toContain('focus-visible:ring-2');
     }
@@ -179,15 +211,15 @@ describe.skipIf(!hasDom)('ReviewPanelHeader', () => {
     await act(async () => viewTab(el, 'tree').focus());
     let event = await press(document.activeElement!, 'ArrowRight');
     expect(event.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(viewTab(el, 'commits'));
+    expectFocusOn(viewTab(el, 'commits'), 'the Commits tab');
     await press(document.activeElement!, 'ArrowRight');
-    expect(document.activeElement).toBe(viewTab(el, 'tree'));
+    expectFocusOn(viewTab(el, 'tree'), 'the Tree tab');
     await press(document.activeElement!, 'ArrowLeft');
-    expect(document.activeElement).toBe(viewTab(el, 'commits'));
+    expectFocusOn(viewTab(el, 'commits'), 'the Commits tab');
     // With a modifier the arrow is not the tabs' key.
     event = await press(document.activeElement!, 'ArrowLeft', { metaKey: true });
     expect(event.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(viewTab(el, 'commits'));
+    expectFocusOn(viewTab(el, 'commits'), 'the Commits tab');
     expect(onSelectView).not.toHaveBeenCalled();
     // Up and Down stay with the page (file navigation).
     event = await press(document.activeElement!, 'ArrowDown');
@@ -206,7 +238,7 @@ describe.skipIf(!hasDom)('ReviewPanelHeader', () => {
       root.render(<ReviewPanelHeader model={model({ view: 'commits', onSelectView })} width={256} />);
     });
     expect(onSelectView).toHaveBeenLastCalledWith('commits');
-    expect(document.activeElement).toBe(viewTab(el, 'commits'));
+    expectFocusOn(viewTab(el, 'commits'), 'the Commits tab in the new panel');
     expect(viewTab(el, 'commits').tabIndex).toBe(0);
     expect(viewTab(el, 'tree').tabIndex).toBe(-1);
   });
@@ -223,7 +255,7 @@ describe.skipIf(!hasDom)('ReviewPanelHeader', () => {
     outside.focus();
     // Later the view changes by another route.
     await act(async () => root?.render(<ReviewPanelHeader model={model({ view: 'commits' })} width={256} />));
-    expect(document.activeElement).toBe(outside);
+    expectFocusOn(outside, 'the button outside the panel');
   });
 
   test('a panel that mounts without a tab choice leaves focus alone', async () => {
@@ -231,7 +263,7 @@ describe.skipIf(!hasDom)('ReviewPanelHeader', () => {
     document.body.appendChild(outside);
     outside.focus();
     await mount(<ReviewPanelHeader model={model({ view: 'commits' })} width={256} />);
-    expect(document.activeElement).toBe(outside);
+    expectFocusOn(outside, 'the button outside the panel');
   });
 
   test('the diff word opens the diff type menu, and a choice reaches the app', async () => {

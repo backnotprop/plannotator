@@ -23,19 +23,29 @@
  *    everything (the "paths built from parts" rows and the real-graph rows);
  *  - the smoke skipping a file the binary is built from, a manual preview's
  *    partial Semgrep scan reaching main's alerts or cancelling its scan, or
- *    deploy.yml taking a preview for a passed Test run.
+ *    deploy.yml taking a preview for a passed Test run;
+ *  - a push to main planning from anything but the last passed main commit
+ *    (deploy.yml's base), planning a range that changes more than the site and
+ *    docs, or planning at all when that base cannot be read (the "a push to
+ *    main" rows);
+ *  - a website-only change running an app test suite (Checks, a unit or DOM
+ *    lane, a gated job), the Website job not running the site's build, its
+ *    tests and the core guards, or a change to the site and a shared package it
+ *    imports (or any other app file) planning as website-only (the "a
+ *    website-only change" rows).
  */
-import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
-  CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, RUN_ALL, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
-  knownKind, listsCheckout, nativeAppFile, pathReasons, plan, preloadClosure, repoRoot, semgrepPlan, type Change, type Graph, type Node, type PathRead,
+  CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
+  knownKind, lastPassedSha, listsCheckout, nativeAppFile, pathReasons, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
+  type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { HEAVY_LANES, domList, laneNames } from './ci-test-lane';
 
-type Step = { name?: string; if?: string; run?: string };
+type Step = { name?: string; if?: string; run?: string; env?: Record<string, string> };
 type Job = { name?: string; if?: string; needs?: string | string[]; 'runs-on'?: string; outputs?: Record<string, string>; steps?: Step[] };
 type Workflow = { on: Record<string, { paths?: string[] } | null>; jobs: Record<string, Job> };
 const WF_DIR = join(repoRoot, '.github/workflows');
@@ -70,7 +80,10 @@ describe('every job', () => {
           expect(cond, id).not.toContain('labels');
           expect(cond, id).toBe('');
         } else if (kind === 'code') {
-          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode != 'docs' }}");
+          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}");
+        } else if (kind === 'site') {
+          // Only a plan that said `site`: a failed plan has no mode, and runs Checks and every lane instead.
+          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode == 'site' }}");
         } else if (kind === 'lanes') {
           expect(cond, id).toBe(`\${{ !cancelled() && needs.plan.outputs.${id}_lanes != '[]' }}`);
         } else if (kind === 'paths') {
@@ -201,8 +214,11 @@ function graph(): Graph {
     [HEAVY_FILE]: N(['packages/c/heavy.ts']),
     'packages/c/heavy.ts': N(),
     'tests/never-touch-the-real-inbox.test.ts': N([], { listsRepo: true }),
+    'apps/marketing/src/lib/site.ts': N(['packages/a/src.ts']),
+    'apps/marketing/site.test.ts': N(['apps/marketing/src/lib/site.ts'], { listsRepo: true }),
+    'packages/a/reads-site.test.ts': N([], { refs: ['apps/marketing/src/pages/index.astro'] }),
   };
-  return { files: [...Object.keys(g), 'packages/a/data.json', 'apps/x/SKILL.md'], graph: g };
+  return { files: [...Object.keys(g), 'packages/a/data.json', 'apps/x/SKILL.md', 'apps/marketing/src/pages/index.astro'], graph: g };
 }
 const ch = (path: string, status = 'M', added: string[] = [], removed: string[] = []): Change => ({ status, path, added, removed });
 const run = (changes: Change[], docsOnly = false) => plan(graph(), { changes, docsOnly });
@@ -315,6 +331,76 @@ describe('plan', () => {
     const gate = (p: ReturnType<typeof plan>, key: string) => p.gates.find((d) => d.key === key)!.run;
     expect(gate(plan(g, { changes: [ch('packages/b/other.ts')], docsOnly: false }), 'opencode')).toBe(false);
     expect(gate(plan(g, { changes: [ch('packages/ui/hooks/useFileBrowser.ts')], docsOnly: false }), 'file_browser')).toBe(true);
+  });
+});
+
+describe('a website-only change', () => {
+  test('only apps/marketing changed: the website plan, with every site test, the tests the change reaches and the guards; no app suite', () => {
+    const p = run([ch('apps/marketing/src/pages/index.astro')]);
+    expect(p.mode).toBe('site');
+    expect(p.site.unit).toEqual(['apps/marketing/site.test.ts', 'packages/a/reads-site.test.ts', ...SITE_GUARDS, ...CORE_GUARDS]);
+    expect(p.site.dom).toEqual([]);
+    // No Checks (the workflow reads the mode), no lane, no gated job; the tree-scanning tests stay out.
+    expect([...p.unit.lanes, ...p.dom.lanes, ...p.unit.files, ...p.dom.files]).toEqual([]);
+    expect(p.gates.every((d) => !d.run)).toBe(true);
+    expect(p.tests.map((t) => t.path)).not.toContain('tests/scan.test.ts');
+    // With docs, and with a site test changed, still the website plan.
+    expect(run([ch('apps/marketing/src/lib/site.ts'), ch('README.md'), ch('docs/guide.md')]).mode).toBe('site');
+    expect(run([ch('apps/marketing/site.test.ts')]).mode).toBe('site');
+  });
+
+  test('the site and app code: the full plan as before, never the website one', () => {
+    for (const other of ['packages/a/src.ts', 'packages/ui/shortcuts.ts', 'apps/skills/core/x/SKILL.md', 'apps/hook/server/index.ts', '.github/workflows/test.yml', 'bun.lock']) {
+      const p = run([ch('apps/marketing/src/pages/index.astro'), ch(other)]);
+      expect(p.mode, other).not.toBe('site');
+      expect(p.site, other).toEqual({ unit: [], dom: [] });
+    }
+    const mixed = run([ch('apps/marketing/src/lib/site.ts'), ch('packages/a/src.ts')]);
+    expect(mixed.mode).toBe('subset');
+    expect(mixed.unit.files).toEqual(expect.arrayContaining(['packages/a/mid.test.ts', 'tests/scan.test.ts']));
+    expect(websiteOnly([ch('docs/guide.md')]), 'docs alone are not the website').toBe(false);
+    expect(websiteOnly([]), 'nothing is not the website').toBe(false);
+  });
+
+  test('every safety valve still runs everything; a runtime site file or one that reaches a heavy lane plans as before', () => {
+    expect(run([ch('apps/marketing/package.json', 'M', ['"astro": "6"'], ['"astro": "5"'])]).mode).toBe('all');
+    expect(run([ch('apps/marketing/tsconfig.json')]).mode).toBe('all');
+    expect(run([ch('apps/marketing/src/lib/site.ts', 'D')]).mode).toBe('all');
+    expect(run([ch('apps/marketing/public/assets/icon-sets/v1/index.json')]).mode, 'the product fetches it').not.toBe('site');
+    const g = graph();
+    g.graph[HEAVY_FILE]!.refs.push('apps/marketing/src/pages/index.astro');
+    const heavy = plan(g, { changes: [ch('apps/marketing/src/pages/index.astro')], docsOnly: false });
+    expect(heavy.mode).toBe('subset');
+    expect(heavy.notes.join(' ')).toContain('a website-only change, but it reaches');
+    // A site change whose reached test starts a test.yml gated job keeps the ordinary plan, with that job.
+    const gated = graph();
+    gated.graph['packages/ui/hooks/useFileBrowser.test.tsx'] = N([], { refs: ['apps/marketing/src/pages/index.astro'] });
+    gated.files.push('packages/ui/hooks/useFileBrowser.test.tsx');
+    const viaGate = plan(gated, { changes: [ch('apps/marketing/src/pages/index.astro')], docsOnly: false });
+    expect(viaGate.mode).not.toBe('site');
+    expect(viaGate.gates.find((d) => d.key === 'file_browser')!.run).toBe(true);
+    expect(viaGate.notes.join(' ')).toContain('a website-only change, but it reaches file-browser DOM test');
+  });
+
+  test('the Website job and the site lane run the guards that scan every test file for a live endpoint', () => {
+    expect(SITE_GUARDS).toEqual(['tests/daily-ping-live-guard.test.ts', 'tests/feedback-live-url.test.ts', 'tests/spaces-host-pin.test.ts']);
+    for (const f of SITE_GUARDS) expect(existsSync(join(repoRoot, f)), f).toBe(true);
+    expect(SITE_GUARDS.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
+    expect(run([ch('apps/marketing/src/pages/index.astro')]).site.unit).toEqual(expect.arrayContaining(SITE_GUARDS));
+  });
+
+  test('test.yml: the Website job builds the site, then runs the plan\'s list in one lane, the DOM ones again', () => {
+    const job = workflow('test.yml').jobs.site!;
+    const runs = (job.steps ?? []).map((s) => s.run?.trim());
+    const build = runs.indexOf('bun run build:marketing');
+    const unit = (job.steps ?? []).findIndex((s) => s.run?.trim() === 'bun run scripts/ci-test-lane.ts unit-1');
+    const dom = (job.steps ?? []).findIndex((s) => s.run?.trim() === 'bun run scripts/ci-test-lane.ts dom-1');
+    expect(build >= 0 && build < unit && unit < dom).toBe(true);
+    expect(job.steps![unit]!.env).toEqual({ CI_AFFECTED_TESTS: '${{ needs.plan.outputs.site_tests }}', CI_AFFECTED_SHARDS: '1' });
+    expect(job.steps![dom]!.env).toEqual({ CI_AFFECTED_TESTS: '${{ needs.plan.outputs.site_dom_tests }}', CI_AFFECTED_SHARDS: '1' });
+    expect(job.steps![dom]!.if).toBe("needs.plan.outputs.site_dom_tests != '[]'");
+    expect(workflow('test.yml').jobs.plan!.outputs).toMatchObject({ site_tests: '${{ steps.plan.outputs.site_tests }}', site_dom_tests: '${{ steps.plan.outputs.site_dom_tests }}' });
+    expect(JSON.stringify(job)).not.toContain('secrets.');
   });
 });
 
@@ -544,6 +630,13 @@ describe('gates', () => {
     expect(win.install_ps1 || win.diagram_engine || win.pi_runtime).toBe(false);
   });
 
+  test('the Claude Code engine harness runs for the companion plugin and the marketplace that lists both plugins', () => {
+    expect(runs('test.yml', [ch('apps/hook-run/hooks/register.ts')]).claude_code_mod).toBe(true);
+    expect(runs('test.yml', [ch('.claude-plugin/marketplace.json')]).claude_code_mod).toBe(true);
+    expect(runs('test.yml', [ch('apps/hook/hooks/mod/register.ts')]).claude_code_mod).toBe(true);
+    expect(runs('test.yml', [ch('apps/marketing/src/x.astro')]).claude_code_mod).toBe(false);
+  });
+
   test('Trivy and zizmor run for .github, Trivy also for a manifest', () => {
     expect(runs('security.yml', [ch('.github/dependabot.yml')])).toEqual({ trivy: true, zizmor: true });
     expect(runs('security.yml', [ch('apps/x/package.json')])).toEqual({ trivy: true, zizmor: false });
@@ -558,6 +651,133 @@ describe('gates', () => {
     expect(semgrepPlan('subset', [ch('packages/a/we ird.ts')]).mode).toBe('full');
     expect(semgrepPlan('all', []).mode).toBe('full');
     expect(semgrepPlan('docs', [ch('README.md')]).mode).toBe('skip');
+  });
+});
+
+describe('a push to main', () => {
+  const RUN = 500;
+  const sha = (c: string) => c.repeat(40);
+
+  test("its base is the newest passed main run older than this one, as deploy.yml's BEFORE_SHA; anything else is no base", () => {
+    const runs = { workflow_runs: [{ id: 700, head_sha: sha('c') }, { id: RUN, head_sha: sha('b') }, { id: 420, head_sha: sha('a') }, { id: 300, head_sha: sha('9') }] };
+    expect(lastPassedSha(runs, RUN), 'a newer run and this one are left out').toBe(sha('a'));
+    expect(lastPassedSha({ workflow_runs: [{ id: 700, head_sha: sha('c') }] }, RUN), 'the first run on main').toBeNull();
+    expect(lastPassedSha({ workflow_runs: [{ id: 400, head_sha: 'main' }] }, RUN), 'not a commit id').toBeNull();
+    for (const odd of [null, {}, { workflow_runs: 'x' }, { message: 'Bad credentials' }]) expect(lastPassedSha(odd, RUN)).toBeNull();
+    // deploy.yml reads the same list and takes the same run, so the plan starts where the last deploy came from.
+    const deploy = readFileSync(join(WF_DIR, 'deploy.yml'), 'utf8');
+    expect(deploy).toContain(`repos/\${REPOSITORY}/${PASSED_MAIN_RUNS}`);
+    expect(deploy).toContain('BEFORE_SHA="$(jq -r "[.workflow_runs[] | select(.id < ${TEST_RUN_ID})] | first | .head_sha // empty" <<< "$RUNS")"');
+  });
+
+  test('only the marketing site, the docs and root Markdown are light; product code, skills, workflows and manifests are not', () => {
+    for (const f of ['apps/marketing/src/styles/spaces/page.css', 'apps/marketing/src/pages/index.astro', 'apps/marketing/public/assets/x.png', 'docs/agent-guides/inbox.md', 'adr/0001-x.md', 'README.md', 'AGENTS.md', 'LICENSE-MIT', '.github/assets/shot.png', 'apps/mobile/ios/App.swift']) {
+      expect(pushLight(f), f).toBe(true);
+    }
+    for (const f of ['packages/server/inbox.ts', 'apps/hook/server/index.ts', 'apps/skills/core/plannotator/SKILL.md', 'apps/opencode-plugin/commands/plannotator-review.md', 'packages/ui/README.md', '.github/workflows/test.yml', 'bun.lock', 'package.json', 'scripts/ci-affected.ts', 'apps/portal/index.html', 'apps/mobile/ios/ci.sh']) {
+      expect(pushLight(f), f).toBe(false);
+    }
+  });
+
+  test('a site file the product fetches at runtime is never light, so a picker miss cannot reach people through a light push', () => {
+    for (const f of [
+      'apps/marketing/public/assets/icon-sets/v1/index.json', 'apps/marketing/public/assets/decisions/v1/banner-dark.png',
+      'apps/marketing/public/assets/hosted/personal-agents-b-light.webp', 'apps/marketing/public/assets/inbox-film-poster.jpg',
+      'apps/marketing/public/assets/ask-this-session-poster.jpg', 'apps/marketing/public/assets/tui-herdr-lite-poster.jpg',
+      'apps/marketing/src/lib/inbox-cloud-agent.md', 'apps/marketing/src/lib/inbox-muse.md', 'apps/marketing/src/pages/[inbox]/muse.md.ts',
+    ]) expect(pushLight(f), f).toBe(false);
+    // Every plannotator.ai asset or agent page the shipped code names maps to a path that is not light
+    // (a new one fails here until PUSH_RUNTIME_SITE covers it). `${MEDIA_BASE_URL}/x` is the announcement dialogs' form.
+    const lines = Bun.spawnSync(['git', 'grep', '-h', '-E', 'https://plannotator\\.ai/(assets|inbox/[A-Za-z0-9-]+\\.md)|MEDIA_BASE_URL\\}/', '--', 'packages', 'apps', ':!apps/marketing', ':!*.test.*', ':!**/test/**', ':!**/tests/**'], { cwd: repoRoot }).stdout.toString();
+    const paths = new Set<string>();
+    for (const m of lines.matchAll(/https:\/\/plannotator\.ai\/assets\/([^"'`\s$]+)/g)) paths.add(`apps/marketing/public/assets/${m[1]}`);
+    for (const m of lines.matchAll(/MEDIA_BASE_URL\}\/([^"'`\s]+)/g)) paths.add(`apps/marketing/public/assets/${m[1]}`);
+    for (const m of lines.matchAll(/https:\/\/plannotator\.ai\/inbox\/([A-Za-z0-9-]+)\.md/g)) paths.add(`apps/marketing/src/lib/inbox-${m[1]}.md`).add(`apps/marketing/src/pages/[inbox]/${m[1]}.md.ts`);
+    expect(paths.size).toBeGreaterThan(5);
+    expect([...paths].filter((p) => pushLight(p))).toEqual([]);
+  });
+
+  // A throwaway main with history: base (code, site, docs), then the pushes.
+  const dir = mkdtempSync(join(tmpdir(), 'ci-affected-push-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'ci', GIT_AUTHOR_EMAIL: 'ci@example.invalid', GIT_COMMITTER_NAME: 'ci', GIT_COMMITTER_EMAIL: 'ci@example.invalid' };
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(['git', ...args], { cwd: dir, env: gitEnv });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.toString().trim();
+  };
+  let writes = 0;
+  const commit = (...files: string[]) => {
+    for (const f of files) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), `${f} ${writes++}\n`); }
+    git('add', '-A');
+    git('commit', '-q', '-m', files.join(' '));
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '-q', '-b', 'main');
+  const base = commit('packages/server/x.ts', 'apps/marketing/src/styles/page.css', 'docs/guide.md', 'README.md');
+  const site = commit('apps/marketing/src/styles/page.css');
+  const code = commit('packages/server/x.ts');
+  const site2 = commit('apps/marketing/src/styles/page.css');
+  const docs = commit('README.md', 'docs/guide.md');
+
+  /** The plan's view of a push of HEAD, with main's passed runs and the compare answer faked (no network, no gh). */
+  const at = async (head: string, passed: string | null, opts: { env?: Record<string, string>; compare?: string; fails?: boolean } = {}) => {
+    git('checkout', '-q', '--detach', head);
+    const calls: string[] = [];
+    const api: RepoApi = async (p) => {
+      calls.push(p);
+      if (opts.fails) throw new Error('GitHub API 502');
+      if (p === PASSED_MAIN_RUNS) return { workflow_runs: [{ id: RUN + 1, head_sha: head }, ...(passed ? [{ id: RUN - 1, head_sha: passed }] : [])] };
+      const [from, to] = p.replace(/^compare\//, '').split('...');
+      if (opts.compare) return { status: opts.compare };
+      return { status: from === to ? 'identical' : Bun.spawnSync(['git', 'merge-base', '--is-ancestor', from!, to!], { cwd: dir }).exitCode === 0 ? 'ahead' : 'behind' };
+    };
+    const env = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ID: String(RUN), ...opts.env } as NodeJS.ProcessEnv;
+    return { got: await pushChanges(env, api, dir), calls };
+  };
+
+  test('a site-only range plans from the last passed commit, over every commit since, never just the parent', async () => {
+    const one = (await at(site, base)).got;
+    expect(one).toMatchObject({ base, docsOnly: false, changes: [{ status: 'M', path: 'apps/marketing/src/styles/page.css' }] });
+    // site2's parent is code: a run that diffed from the parent would skip code's tests if code's own run was replaced.
+    const replaced = (await at(site2, site)).got;
+    expect('why' in replaced && replaced.why).toContain('packages/server/x.ts');
+    expect((await at(site2, code)).got).toMatchObject({ base: code, changes: [{ path: 'apps/marketing/src/styles/page.css' }] });
+    expect((await at(docs, site2)).got, 'docs only').toMatchObject({ docsOnly: true });
+  });
+
+  test('a code range runs everything, whichever commit holds the code', async () => {
+    for (const [head, passed] of [[code, site], [code, base], [site2, base], [docs, site]] as const) {
+      const got = (await at(head, passed)).got;
+      expect('why' in got && got.why, `${head.slice(0, 7)} from ${passed.slice(0, 7)}`).toContain('change more than the site and docs (packages/server/x.ts)');
+    }
+  });
+
+  test('no base, an API error, a rewritten history, CI_AFFECTED=off or another branch runs everything', async () => {
+    const why = async (...args: Parameters<typeof at>) => { const got = (await at(...args)).got; return 'why' in got ? got.why : 'planned'; };
+    expect(await why(site, null)).toContain('no earlier passed Test run');
+    expect(await why(site, base, { fails: true })).toContain('could not be read: GitHub API 502');
+    expect(await why(site, base, { compare: 'diverged' })).toContain('diverged');
+    expect(await why(site, site), 'the same commit again: an empty range').toContain('identical');
+    expect(await why(site, base, { env: { CI_AFFECTED: 'off' } })).toBe('the repo variable CI_AFFECTED is off');
+    expect(await why(site, base, { env: { GITHUB_REF: 'refs/heads/other' } })).toContain('not a pull_request run or a push to main');
+    expect(await why(site, base, { env: { GITHUB_RUN_ID: '' } })).toContain('without a run id');
+    expect((await at(site, base, { env: { CI_AFFECTED: 'off' } })).calls, 'off asks nothing').toEqual([]);
+  });
+
+  test('a light range still gets every safety valve of the plan', () => {
+    // pushChanges only lets the range through; plan() still runs everything on a manifest, a tsconfig or deleted code there.
+    expect(run([ch('apps/marketing/package.json', 'M', ['"astro": "6"'], ['"astro": "5"'])]).mode).toBe('all');
+    expect(run([ch('apps/marketing/tsconfig.json')]).mode).toBe('all');
+    expect(run([ch('apps/marketing/src/lib/x.ts', 'D')]).mode).toBe('all');
+  });
+
+  test('the plan job reads runs with a read-only token, handed only to the picker and only on a push', () => {
+    const job = workflow('test.yml').jobs.plan! as Job & { permissions?: Record<string, string> };
+    expect(job.permissions).toEqual({ contents: 'read', actions: 'read' });
+    const picker = job.steps!.find((s) => s.run?.includes('ci-affected.ts')) as Step & { env?: Record<string, string> };
+    expect(picker.env?.GH_TOKEN).toBe("${{ github.event_name == 'push' && github.token || '' }}");
+    for (const s of job.steps!) if (s !== picker) expect(JSON.stringify(s), s.name ?? s.run).not.toContain('github.token');
   });
 });
 
@@ -631,6 +851,29 @@ describe('the real graph', () => {
     for (const changed of ['packages/core/inbox-wire-models.ts', 'packages/core/inbox-types.ts', 'packages/core/inbox-scheduled-types.ts', 'packages/server/inbox-devices.ts', 'packages/core/inbox-delivery-line.ts', 'packages/inbox/api.ts', 'packages/inbox/sharedEvents.ts', 'packages/inbox/components/Thread.tsx', 'packages/ui/components/Viewer.tsx']) {
       expect(picks(changed), changed).toEqual([]);
     }
+  });
+
+  test('a site-only PR or push plans the Website job alone: every site test, no lane, no OpenCode 2 package, no mod harness, no UI smoke', () => {
+    const site = testFiles(g).filter((f) => f.startsWith('apps/marketing/'));
+    expect(site).toContain('apps/marketing/security-build.test.ts');
+    for (const path of ['apps/marketing/src/styles/spaces/page.css', 'apps/marketing/src/pages/workspaces/index.astro', 'apps/marketing/public/assets/x.png']) {
+      const p = plan(g, { changes: [ch(path)], docsOnly: false });
+      expect(p.mode, path).toBe('site');
+      expect([...p.unit.lanes, ...p.dom.lanes], path).toEqual([]);
+      expect(p.gates.filter((d) => d.run).map((d) => d.key), path).toEqual([]);
+      expect(p.site.unit, path).toEqual(expect.arrayContaining([...site, ...CORE_GUARDS]));
+      expect(p.site.unit.length, path).toBeLessThan(p.total / 20);
+    }
+  });
+
+  test('the site and a shared package it imports plan as app code: the ordinary plan, Checks and lanes included', () => {
+    const p = plan(g, { changes: [ch('apps/marketing/src/pages/index.astro'), ch('packages/ui/shortcuts/index.ts')], docsOnly: false });
+    expect(p.mode).not.toBe('site');
+    expect(p.unit.lanes.length).toBeGreaterThan(0);
+    expect(p.site).toEqual({ unit: [], dom: [] });
+    // As with no site file at all.
+    const alone = plan(g, { changes: [ch('packages/ui/shortcuts/index.ts')], docsOnly: false });
+    expect([p.mode, p.unit.lanes, p.dom.lanes]).toEqual([alone.mode, alone.unit.lanes, alone.dom.lanes]);
   });
 
   test('the tree-scanning set includes the guards that read the whole tree', () => {

@@ -4,7 +4,7 @@
  * the sheet has one scroll (the places scroll with Starred, Agents and Projects, and nothing else in it scrolls);
  * each heading shows how many rows its section holds and folds it through the sidebar's own cookie; "Showing only"
  * names what narrows the list, in full, and Clear goes back to everything; Search and New message are not in the
- * sheet; Settings, Feedback and light/dark share one row; and off a phone the sidebar is drawn as it always was.
+ * sheet; Settings, "?" (the Help menu, a bottom sheet) and light/dark share one row; and off a phone the sidebar is drawn as it always was.
  * A starred thread that is also an agent's thread staying in both sections: agents/agentsSection.test.tsx.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -218,19 +218,31 @@ test.skipIf(!hasDom)('"Showing only" names the project in full, Clear goes back 
   expect(one('[data-sheet-showing]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('Search and New message are not in the sheet on a phone; Settings, Feedback and light/dark share one row', () => {
-  draw();
+test.skipIf(!hasDom)('Search and New message are not in the sheet on a phone; the foot row is Settings, "?" and light/dark', () => {
+  draw({ onShortcuts: noop, version: '0.29.8' });
   expect(one('[data-open-search]')).toBeNull();
   expect(one('[data-open-compose]')).toBeNull();
   const foot = one('.ib-side-foot .ib-setrow')!;
-  expect(feedbackRows(foot)).toHaveLength(1);
-  expect(feedbackRows()).toHaveLength(1);
-  expect(foot.querySelector('[data-theme-toggle]')).not.toBeNull();
+  const parts = [...foot.querySelectorAll('button')].map((b) => (b.hasAttribute('data-help-button') ? '?' : b.hasAttribute('data-theme-toggle') ? 'theme' : b.textContent));
+  expect(parts).toEqual(['Settings', '?', 'theme']);
+  expect(foot.hasAttribute('data-sheet-foot')).toBe(true);
+  // Feedback is no row of its own any more: it is in the "?" menu.
+  expect(feedbackRows()).toHaveLength(0);
   // The way out at a width the sheet fills.
   expect(one('[data-sheet-close]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('off a phone the sidebar is as it was: the places above the scroll, no counts beside the headings, Feedback a row of its own', () => {
+test.skipIf(!hasDom)('on a phone "?" opens the Help menu as the bottom sheet, titled Help, without Keyboard shortcuts', async () => {
+  draw({ onShortcuts: noop, version: '0.29.8' });
+  await act(async () => one<HTMLButtonElement>('[data-help-button]')!.click());
+  const menu = one('[data-help-menu]')!;
+  expect(menu.closest('.ib-pm-pos')!.hasAttribute('data-phone')).toBe(true);
+  expect(menu.querySelector('.ib-pm-title')!.textContent).toBe('Help');
+  expect([...menu.querySelectorAll('[data-help-item]')].map((i) => i.getAttribute('data-help-item'))).toEqual(['whats-new', 'docs', 'feedback', 'questions']);
+  expect(menu.querySelector('[data-help-version]')!.textContent).toBe('Plannotator 0.29.8');
+});
+
+test.skipIf(!hasDom)('off a phone the sidebar is as it was: the places above the scroll, no counts beside the headings, no foot sheet row', () => {
   phone = false;
   draw({ projectId: 'prj_b' });
   const scroll = one('.ib-sidescroll')!;
@@ -239,14 +251,14 @@ test.skipIf(!hasDom)('off a phone the sidebar is as it was: the places above the
   // Search and New message lead the sidebar, as before.
   expect(one('[data-open-search]')).not.toBeNull();
   expect(one('[data-open-compose]')).not.toBeNull();
-  // The sections are the scroll's own children: no block around them, no row around Starred's heading.
-  expect(header('pinned').parentElement).toBe(scroll);
-  expect(one('.ib-pins')!.parentElement).toBe(scroll);
-  expect(one('.ib-projs')!.parentElement).toBe(scroll);
-  expect(document.querySelectorAll('[data-section-total], [data-sheet-showing], [data-sheet-close], .ib-sheet-sec, .ib-pin-sub')).toHaveLength(0);
-  // Feedback is its own row above Settings, not in Settings' row.
-  expect(feedbackRows(one('.ib-setrow')!)).toHaveLength(0);
-  expect(feedbackRows(one('.ib-side-foot')!)).toHaveLength(1);
+  // No counts beside the headings, no "Showing only", no close button, no words under a starred row. (Each section is a
+  // block with its heading in a row of its own at both widths, so the headings stick: sidebarStickyHeadings.test.tsx.)
+  expect(scroll.contains(header('pinned'))).toBe(true);
+  expect(document.querySelectorAll('[data-section-total], [data-sheet-showing], [data-sheet-close], .ib-pin-sub')).toHaveLength(0);
+  // No Feedback row: Settings' row holds the "?" (Help menu) and light/dark.
+  expect(feedbackRows()).toHaveLength(0);
+  expect(one('.ib-setrow [data-help-button]')).not.toBeNull();
+  expect(one('.ib-setrow')!.hasAttribute('data-sheet-foot')).toBe(false);
   // A folded Starred still says its waiting count to a screen reader only, as before.
   click(header('pinned'));
   expect(header('pinned').querySelector('.ib-n')?.textContent).toBe('3 waiting on you');

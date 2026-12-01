@@ -116,6 +116,15 @@ export function placeInView(body: HTMLElement, place: ThreadPlace): boolean {
   return r.top >= view.top - 1 && r.bottom <= view.bottom + 1;
 }
 
+/**
+ * Where a jump or a landing (a link to a message, a search result, a card's question) brings its element in the
+ * thread's view: centred, unless it is taller than the view, when its top comes in (centred, a message with many
+ * pictures would show only their middle, and not who sent it or what it asks).
+ */
+export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalPosition {
+  return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
+}
+
 /** Put the place back: its element at the same distance from the top of the view. False when the thread is not laid out. */
 export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
   if (body.clientHeight === 0 || !laidOut(body)) return false;

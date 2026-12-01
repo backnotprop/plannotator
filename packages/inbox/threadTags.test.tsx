@@ -17,6 +17,7 @@ import { canTagThread, filterTagRows, rowTagsHere, tagById, tagIdOn, tagListSumm
 import type { MachinesModel } from './machines';
 import { drawnSidebarItems } from './sidebarItems';
 import { sidebarMenuItems } from './components/SidebarMenu';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
@@ -295,13 +296,13 @@ test.skipIf(!hasDom)('`+` makes a tag from a field in the section: Enter makes i
   draw(<Section onCreate={onCreate} />);
   await press(document.querySelector('[data-tags-add]'));
   const field = document.querySelector<HTMLInputElement>('[data-tag-name-field]')!;
-  expect(document.activeElement).toBe(field);
+  expectFocusOn(field, 'the New tag field');
   expect(field.placeholder).toBe('New tag');
   await type(field, '  Billing  ');
   await key(field, 'Enter');
   await until(() => !document.querySelector('[data-tag-name-field]'), 'the field to close');
   expect(made).toEqual(['Billing']);
-  expect(document.activeElement).toBe(tagRow(WINDOWS.id));
+  expectFocusOn(tagRow(WINDOWS.id), "the made tag's row");
   await press(document.querySelector('[data-tags-add]'));
   await key(document.querySelector('[data-tag-name-field]')!, 'Escape');
   expect(document.querySelector('[data-tag-name-field]')).toBeNull();
@@ -424,7 +425,7 @@ test('one tag across machines: found by any machine’s id, written by this Inbo
 });
 
 test('Tags is in the sidebar’s menu and Customize only while the section is drawn, just above Agents', () => {
-  const base = { board: false, reviews: false, shape: false, usage: false, phone: false, agents: true };
+  const base = { board: false, reviews: false, usage: false, phone: false, agents: true };
   expect(drawnSidebarItems(base).has('tags')).toBe(false);
   const drawn = drawnSidebarItems({ ...base, tags: true });
   const items = sidebarMenuItems(INBOX_SIDEBAR_DEFAULT, drawn);

@@ -3,8 +3,8 @@
  * ruling 2026-10-12): the whole window (InboxApp) over a REAL Inbox server in
  * a temp data dir (its own process, tests/helpers/inbox-dom-server.ts), the
  * window's fetches carried to it over loopback. What is proved: archiving the
- * open thread keeps its row in place (shown archived) until the person leaves
- * the thread, then the row is gone from every section; Settings lists it with
+ * open thread takes its row out of every section at once and closes the
+ * thread (the owner, 2026-11-29); Settings lists it with
  * its project, agent and message count; Unarchive puts it back in the list
  * and opens it there; a deep link still opens an archived thread with
  * Unarchive in its foot; several projects group the rows under a header
@@ -195,7 +195,7 @@ test.skipIf(!hasDom)('Settings says when nothing is archived', async () => {
   expect(el.querySelector('[data-archived-project]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('archive the open thread: its row stays until the person leaves; Settings lists it; Unarchive puts it back and opens it', async () => {
+test.skipIf(!hasDom)('archive the open thread: its row leaves at once and the thread closes; Settings lists it; Unarchive puts it back and opens it', async () => {
   const world = worlds[0]!;
   const el = await renderApp(`#thread=${world.waiting}`);
   await until(() => listRow(el, world.waiting) !== null && el.querySelector('section.ib-pane [data-thread-more]') !== null, 'the thread and its row');
@@ -203,15 +203,11 @@ test.skipIf(!hasDom)('archive the open thread: its row stays until the person le
   const item = await archiveItem(el);
   expect(item.textContent).toContain('Archive thread');
   await act(async () => item.click());
-  await until(() => el.textContent?.includes('Archived. The next message from') ?? false, 'the archived foot');
-  // The person's own write never reorders the list while the thread is open: the row stays, shown archived.
-  const held = listRow(el, world.waiting)!;
-  expect(held).not.toBeNull();
-  expect(held.textContent).toContain('Archived');
-
-  act(() => (el.querySelector('.ib-phead [aria-label="Close the thread"]') as HTMLButtonElement).click());
+  // The row leaves at once (the owner, 2026-11-29), and the thread closes as its ✕ closes it.
   await until(() => listRow(el, world.waiting) === null, 'the row gone from the list');
-  // Gone from every section, Quiet included; the rest of the world is still there.
+  await until(() => !window.location.hash.includes('thread=') && el.querySelector('section.ib-pane [data-thread-more]') === null, 'the thread closed');
+  // Gone from every section, Quiet included, never left faded; the rest of the world is still there.
+  expect(el.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
   expect(listRow(el, world.stopped)).not.toBeNull();
 
   await go('#settings/archived');
@@ -243,19 +239,32 @@ test.skipIf(!hasDom)('Archive lives in the header ⋯ menu, not the header: it a
   expect(item.textContent).toContain('Archive thread');
   expect(item.getAttribute('role')).toBe('menuitem');
   await act(async () => item.click());
-  await until(() => el.textContent?.includes('Archived. The next message from') ?? false, 'the archived foot');
+  // Archived, the thread closes and its row leaves the list at once.
+  await until(() => !window.location.hash.includes('thread=') && el.querySelector('section.ib-pane [data-thread-more]') === null, 'the thread closed');
+  expect(listRow(el, world.stopped)).toBeNull();
   expect((await loopback('/api/inbox/threads/archived')).text).toContain(world.stopped);
 
-  // The same item now says Unarchive.
-  expect((await archiveItem(el)).textContent).toContain('Unarchive thread');
-  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-
-  // The toast's Undo puts it back.
+  // The toast's Undo puts it back in the list, and opens nothing.
   await until(() => el.querySelector('[data-toast-undo]') !== null, 'the toast Undo');
   await act(async () => (el.querySelector('[data-toast-undo]') as HTMLButtonElement).click());
-  await until(() => !(el.textContent?.includes('Archived. The next message from') ?? false), 'the thread back');
+  await until(() => listRow(el, world.stopped) !== null, 'the row back');
+  expect(window.location.hash).not.toContain('thread=');
   const archived = JSON.parse((await loopback('/api/inbox/threads/archived')).text) as { total: number };
   expect(archived.total).toBe(0);
+
+  // An archived thread opened again (its link): the same item says Unarchive, and it puts the thread back.
+  await setArchived(world.stopped, true);
+  try {
+    await go(`#thread=${world.stopped}`);
+    await until(() => el.textContent?.includes('Archived. The next message from') ?? false, 'the archived foot');
+    const unarchive = await archiveItem(el);
+    expect(unarchive.textContent).toContain('Unarchive thread');
+    await act(async () => unarchive.click());
+    await until(() => !(el.textContent?.includes('Archived. The next message from') ?? false), 'the thread back');
+    expect(window.location.hash).toContain(`thread=${world.stopped}`);
+  } finally {
+    await setArchived(world.stopped, false);
+  }
 });
 
 test.skipIf(!hasDom)('a deep link opens an archived thread with Unarchive in its foot, and the list leaves it out', async () => {
