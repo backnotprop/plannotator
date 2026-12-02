@@ -5728,7 +5728,7 @@ export class InboxStore {
       }
       // Mark read closed it: Move back reopens it, pick included.
       if (record.set_aside) {
-        throw new InboxError("question_set_aside", `Question ${entry.key} was closed when the thread was marked read; move the thread back to answer it.`, { key: entry.key });
+        throw new InboxError("question_set_aside", `Question ${entry.key} was closed when the thread was marked read; mark it unread to answer it.`, { key: entry.key });
       }
       if (record.revision !== entry.revision) {
         throw refusalError({ code: "question_revision_conflict", key: entry.key, current_revision: record.revision });
