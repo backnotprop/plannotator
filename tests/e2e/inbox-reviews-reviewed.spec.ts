@@ -15,7 +15,7 @@
  *
  * Shots land in PLANNOTATOR_E2E_PROOF_DIR/reviewed.
  */
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, request, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -80,6 +80,8 @@ let pulls: Pull[] = [RECEIPT, EXPORT];
 let url = '';
 let root = '';
 let marks: { keys: unknown; on: unknown }[] = [];
+/** The spec's own reads of the Inbox: not the page's `page.request`, which dies with the page's context (see `realMarks`). */
+let api: APIRequestContext;
 
 test.describe.configure({ mode: 'serial' });
 test.use({ actionTimeout: 20_000 });
@@ -117,18 +119,21 @@ test.beforeAll(async () => {
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(dataDir);
   url = started.stdout.trim();
+  api = await request.newContext();
 });
 
 test.afterAll(async () => {
+  await api?.dispose();
   await removeInboxScratch();
 });
 
 /**
  * The Inbox's own marks, as its list answer carries them (the rows are the spec's; with no project nothing is asked of
- * the fake forge). `page.request` is never answered by the page's routes.
+ * the fake forge). The page's routes call this too, so it reads through the spec's own `api`, never the page's routes,
+ * and not `page.request`, whose answers are disposed with the page's context while a route handler may still read one.
  */
-async function realMarks(page: Page): Promise<Record<string, unknown>> {
-  const answer = await page.request.get(`${url}api/inbox/pulls`);
+async function realMarks(): Promise<Record<string, unknown>> {
+  const answer = await api.get(`${url}api/inbox/pulls`);
   const json = (await answer.json()) as { marked_reviewed?: Record<string, unknown> };
   return json.marked_reviewed ?? {};
 }
@@ -141,11 +146,11 @@ async function open(browser: Browser): Promise<{ context: BrowserContext; page: 
   const board = () => ({ fetched_at: ago(60_000), hosts: [{ cli: 'gh', host: 'github.com', login: 'charlie-dunn' }], pulls, links: {}, projects: PROJECTS, cards: {}, clis: { gh: 'signed_in' }, unsigned: [] });
   await page.route(
     (u) => u.pathname === '/api/inbox/pulls',
-    async (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { ...board(), marked_reviewed: await realMarks(page) } }) : route.continue()),
+    async (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { ...board(), marked_reviewed: await realMarks() } }) : route.continue()),
   );
   await page.route(
     (u) => u.pathname === '/api/inbox/reviews',
-    async (route) => route.fulfill({ json: { fetched_at: ago(60_000), hosts: board().hosts, rows: pulls.map(row), projects: PROJECTS, marked_reviewed: await realMarks(page) } }),
+    async (route) => route.fulfill({ json: { fetched_at: ago(60_000), hosts: board().hosts, rows: pulls.map(row), projects: PROJECTS, marked_reviewed: await realMarks() } }),
   );
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/inbox/pulls/reviewed') {
@@ -189,7 +194,7 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     await expect(receipt.locator('.ib-rvr-end .ib-rvr-rv')).toHaveCount(0);
     expect(await titleLeft()).toBe(titleBefore);
     await expect.poll(() => marks).toEqual([{ keys: [RECEIPT.key], on: true }]);
-    await expect.poll(async () => Object.keys(await realMarks(page))).toEqual([RECEIPT.key]);
+    await expect.poll(async () => Object.keys(await realMarks())).toEqual([RECEIPT.key]);
     expect(await group()).toBe(groupBefore);
     const after = (await receipt.boundingBox())!;
     expect([after.x, after.y]).toEqual([before.x, before.y]);
@@ -227,9 +232,11 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     await expect(front).toHaveCount(0);
     await expect(receipt.locator('.ib-rvr-mark [data-card-mark-kind="pr"]')).toHaveCount(1);
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(async () => Object.keys(await realMarks(page))).toEqual([]);
+    await expect.poll(async () => Object.keys(await realMarks())).toEqual([]);
   } finally {
     pulls = [RECEIPT, EXPORT];
+    // Routes off first, waiting for a handler still running, so none reads or answers after the context is gone.
+    await page.unrouteAll({ behavior: 'wait' });
     await context.close();
   }
 });
