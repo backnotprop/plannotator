@@ -10449,6 +10449,8 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-pc-menu .ib-pmi .ib-pmi-n { padding-left: 12px; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-pc-tick { flex: none; display: grid; place-items: center; width: 16px; }
 .ib-pc-menu .ib-pmi .ib-pc-tick .ib-ic { width: 14px; height: 14px; stroke-width: 2; color: currentColor; }
+/* A row with no count (Recent activity): its tick at the row's end, under the others'. */
+.ib-pc-menu .ib-pmi-l + .ib-pc-tick { margin-left: auto; }
 .ib-prlist .ib-lbody { display: flex; flex-direction: column; }
 .ib-pr-empty { padding: 18px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; }
 .ib-pr-empty p { margin: 0 0 4px; }
