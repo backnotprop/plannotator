@@ -335,4 +335,22 @@ describe('rows from the engine', () => {
     const pyOthers = ['def beta():', '    return 1', '', '', 'def gamma():', '    return 2'];
     expect((await named('a.py', lines(...py('alpha'), '', '', ...pyOthers), lines(...pyOthers, '', '', ...py('first')))).filter((row) => row[3] !== 'moved')).toEqual([moved]);
   });
+
+  test('TypeScript: a block moved between a function and the module is never called a rename of the function', async () => {
+    const named = async (path: string, before: string, after: string) => {
+      const result = await semanticDiffFile(languageForPath(path)!, before, after, path);
+      return semDiffRows(path, result.semanticOperations, before, after).changes.map((c) => [c.entityType, c.oldEntityName, c.entityName, c.changeType]);
+    };
+    const z = ['export function z() {', '  return 0;', '}'];
+    // A multi-line const moved out of function a (which stays) to module level: it is the const, moved, not `a -> opts`.
+    const opts = ['const opts = {', '  retries: 3,', '  timeoutMs: 5000,', '  backoff: 2,', '  jitter: true,', '};'];
+    expect(await named('src/a.ts',
+      lines('export function a() {', ...opts.map((row) => `  ${row}`), '  return run(opts);', '}', '', ...z),
+      lines('export function a() {', '  return run(opts);', '}', '', ...z, '', ...opts))).toEqual([['variable', null, 'opts', 'moved & edited']]);
+    // A module-level arrow function moved into function b (which was there before) as a local: b is modified, not `helper -> b`.
+    const helper = ['const helper = (x: number) => {', '  const y = x * 2;', '  log(y);', '  return y + 1;', '};'];
+    expect(await named('src/b.ts',
+      lines(...helper, '', ...z, '', 'export function b() {', '  return 1;', '}'),
+      lines(...z, '', 'export function b() {', ...helper.map((row) => `  ${row}`), '  return helper(1);', '}'))).toEqual([['function', null, 'b', 'modified']]);
+  });
 });

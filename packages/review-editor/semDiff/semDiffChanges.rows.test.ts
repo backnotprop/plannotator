@@ -20,6 +20,17 @@ describe('the Semantic diff list names each change by its declaration', () => {
     expect(result.changes.map((c) => [c.entityType, c.entityName])).toEqual([['function', 'total']]);
   });
 
+  test('statements moved out of a function that stays, into a new function, are that function moved and edited, never a rename of the old one', () => {
+    const before = ['def a(items):', '    total = len(items)', '    scaled = total * 2', '    return scaled', '', '', 'def z():', '    return 0'];
+    const after = ['def a(items):', '    return helper(items)', '', '', 'def z():', '    return 0', '', '', 'def helper(items):', '    total = len(items)', '    scaled = total * 3', '    return scaled'];
+    const result = rows('a.py', [op('movedWithEdit', [2, 4], [9, 12])], before, after);
+    expect(result.changes.map((c) => [c.entityType, c.oldEntityName, c.entityName, c.changeType])).toEqual([['function', null, 'helper', 'moved & edited']]);
+    // With `a` gone from the new text it is the rename it looks like.
+    const renamed = ['def z():', '    return 0', '', '', 'def helper(items):', '    total = len(items)', '    scaled = total * 3', '    return scaled'];
+    const gone = rows('a.py', [op('movedWithEdit', [2, 4], [5, 8]), op('deleted', [1, 1], null)], before, renamed);
+    expect(gone.changes.map((c) => [c.oldEntityName, c.entityName, c.changeType])).toEqual([['a', 'helper', 'moved & edited']]);
+  });
+
   test('a plain edit of a declaration the engine calls moved and edited is part of that row, which stays "moved & edited"', () => {
     const before = ['export function a() {', '  return 1;', '}', '', 'export function total(items) {', '  const n = items.length;', '  return n;', '}'];
     const after = ['export function total(items) {', '  const n = items.length + 1;', '  return n * 2;', '}', '', 'export function a() {', '  return 1;', '}'];

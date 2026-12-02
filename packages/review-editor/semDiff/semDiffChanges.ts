@@ -242,6 +242,8 @@ const kindWord = (kind: string) => (kind === 'other' ? '' : kind);
  * `extent`: for a row named by the declaration it sits in, that declaration's lines (in the old text when `old`).
  * `whole`: for a declaration added or deleted whole, its lines (in the old text when `old`).
  * `side`: for a plain edit, whether its operation only added lines or only deleted them.
+ * `renameFrom`: for a move named from the code, the old name it may be a rename of, and which side's first line must come apart whole for that.
+ * `movedInto`: for a move named by the declaration around it, that it came from another declaration.
  */
 type Folded = SemanticDiffChange & {
   folded: boolean;
@@ -250,6 +252,8 @@ type Folded = SemanticDiffChange & {
   extent?: LineRange & { old: boolean };
   whole?: LineRange & { old: boolean };
   side?: 'added' | 'deleted';
+  renameFrom?: { name: string; needs: 'old' | 'new' | null };
+  movedInto?: boolean;
 };
 
 /** Whether `part` only adds (or deletes) lines inside the declaration `row` adds (or deletes) whole: then it is part of that addition. */
@@ -417,6 +421,21 @@ export function semDiffRows(
   const newLines = newText.split('\n');
   const oldSigil = sigilFor(oldFilePath ?? filePath);
   const newSigil = sigilFor(filePath);
+  // The names each side declares, read once and only when a move asks.
+  const declaredNames: { old?: Set<string>; new?: Set<string> } = {};
+  const declares = (which: 'old' | 'new', name: string) => {
+    let names = declaredNames[which];
+    if (!names) {
+      const lines = which === 'old' ? oldLines : newLines;
+      names = new Set();
+      for (let line = 1; line <= lines.length; line++) {
+        const found = ownerName(lines, line, typed);
+        if (found) names.add(found);
+      }
+      declaredNames[which] = names;
+    }
+    return names.has(name);
+  };
   const rows: Folded[] = operations.flatMap((op, index): Folded[] => {
     const link = links.find((candidate) => candidate.operationIndex === index);
     const linked = link ? { origin: 'second-opinion' as const, band: link.band, model: link.model, candidateId: link.candidateId } : {};
@@ -520,12 +539,17 @@ export function semDiffRows(
       : (plain || moving) && !helper && ownLine != null && declaredName(name, typed)
         ? declarationAt(ownerLines, ownLine, typed, declaredName(name, typed)!)
         : null;
-    // A move that starts at the declaration's own first line on either side names it on both: a function moved and renamed reads `old -> new`.
-    // Statements moved from one function into another (neither side starts at a declaration) are not a rename.
+    // A move that starts at a declaration's own first line on one side may be that declaration renamed (`old -> new`), but only
+    // when the old name is declared nowhere in the new text and the new name nowhere in the old, and, where the other side starts
+    // inside a declaration, that declaration's first line comes apart, deleted or added whole (checked when joining, below).
+    // Statements moved from one function into another (neither side starts at a declaration) are never a rename.
     const oldAround = moving && oldRange ? enclosing(oldLines, oldFirst.line, typed) : null;
     const oldOwnName = moving && oldRange && oldFirst.line != null ? oldAround?.name ?? ownerName(oldLines, oldFirst.line, typed) : null;
     const newOwnName = owner ?? declaredName(name, typed);
-    const movedFrom = oldOwnName && newOwnName && oldOwnName !== newOwnName && (!around || !oldAround) ? oldOwnName : null;
+    const renameFrom = oldOwnName && newOwnName && oldOwnName !== newOwnName && (!around || !oldAround)
+      && !declares('new', oldOwnName) && !declares('old', newOwnName)
+      ? { name: oldOwnName, needs: oldAround ? 'old' as const : around ? 'new' as const : null }
+      : null;
     const orphan = plain && !owner && !helper && !declaredName(name, typed) && !link;
     return [{
       entityId: null,
@@ -535,10 +559,12 @@ export function semDiffRows(
       ...(ownerDeclaration?.container && { container: ownerDeclaration.container }),
       ...(side && { side }),
       entityName: owner ?? named(name),
-      oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : movedFrom,
+      oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
       ...place,
       ...linked,
       folded: owner !== null && !link,
+      ...(renameFrom && { renameFrom }),
+      ...(moving && owner && oldOwnName && oldOwnName !== owner && { movedInto: true }),
       ...(orphan && { orphan: true }),
       ...(around && { extent: { old: !newRange, ...declarationExtent(ownerLines, around.line) } }),
     }];
@@ -567,10 +593,11 @@ export function semDiffRows(
   const joined = new Set<Folded>();
   for (const move of rows) {
     if (move.orphan || !MOVE_ROWS.has(move.changeType)) continue;
+    const sides = new Set<'old' | 'new'>();
     for (const part of rows) {
       const whole = part.whole;
       if (!whole || part.named || joined.has(part) || part.changeType !== (whole.old ? 'deleted' : 'added')) continue;
-      if (part.entityName !== (whole.old ? move.oldEntityName ?? move.entityName : move.entityName)) continue;
+      if (part.entityName !== (whole.old ? move.renameFrom?.name ?? move.oldEntityName ?? move.entityName : move.entityName)) continue;
       const [start, end] = whole.old ? [move.oldStartLine, move.oldEndLine] : [move.startLine, move.endLine];
       if (start == null || end == null || start > whole.end || end < whole.start) continue;
       const type = move.changeType;
@@ -578,7 +605,13 @@ export function semDiffRows(
       move.changeType = type;
       if (!move.container && part.container) move.container = part.container;
       joined.add(part);
+      sides.add(whole.old ? 'old' : 'new');
     }
+    // The rename stands only when the declaration it came from (or went into) came apart whole; else lines moved
+    // into another declaration make that declaration modified, and a move to a declaration of its own keeps its name.
+    const rename = move.renameFrom;
+    if (rename && (rename.needs == null || sides.has(rename.needs))) move.oldEntityName = rename.name;
+    else if (move.movedInto) move.changeType = 'modified';
   }
   // Overloads (two `add` methods in one class) share a key: rows whose declarations start on different lines stay apart.
   type Place = { new?: number; old?: number };
@@ -664,5 +697,5 @@ export function semDiffRows(
     if (!kept && !row.candidateId) byName.set(key, [...(byName.get(key) ?? []), row]);
     out.push(row);
   }
-  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, extent: _extent, whole: _whole, side: _side, ...change }) => change), orphans };
+  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, extent: _extent, whole: _whole, side: _side, renameFrom: _renameFrom, movedInto: _movedInto, ...change }) => change), orphans };
 }
