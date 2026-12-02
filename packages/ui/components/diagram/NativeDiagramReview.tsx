@@ -15,8 +15,7 @@ import {
 } from './nativeDiagramDrawing';
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
 import { onCommentDraftsReset } from '../../utils/commentDraftStore';
-import { FRAME_FIT, frameFitAt, frameHeight, pageRoom } from './nativeDiagramFrame';
-import type { FitWidth } from './useDiagramViewport';
+import { FRAME_FIT, frameHeight, pageRoom } from './nativeDiagramFrame';
 import './nativeDiagramReview.css';
 
 export type { NativeDiagramAnchor, NativeDiagramComment, NativeDiagramFileReference } from './nativeDiagramDrawing';
@@ -235,8 +234,6 @@ function Loader(props: NativeDiagramReviewProps) {
   }, [props.source]);
 
   const [height, setHeight] = useState<number | undefined>(undefined);
-  // The fit band at the frame's width: a narrow frame's touch-sized strip is taller (frameFitAt).
-  const [fit, setFit] = useState<FitWidth>(FRAME_FIT);
   useLayoutEffect(() => {
     const element = host.current;
     const frame = props.frame;
@@ -246,7 +243,6 @@ function Loader(props: NativeDiagramReviewProps) {
       if (!element.clientWidth) return;
       const next = frameHeight(element.clientWidth, content, frame === 'page' ? pageRoom(element).room : Infinity);
       setHeight(prev => prev === next ? prev : next);
-      setFit(frameFitAt(element.clientWidth));
     };
     measure();
     const view = element.ownerDocument.defaultView;
@@ -280,7 +276,7 @@ function Loader(props: NativeDiagramReviewProps) {
       <button type="button" className="ndr-poster" data-diagram-expand="" aria-label="Expand diagram" aria-describedby={posterTitleId} title="Expand diagram"
         onClick={props.poster}>{picture && <img src={picture} alt="" draggable={false} width={drawing.diagram.width} height={drawing.diagram.height} />}</button>
     </>
-    : drawing ? <ReviewSurface {...props} drawing={drawing} parts={parts} fit={fit} /> : error
+    : drawing ? <ReviewSurface {...props} drawing={drawing} parts={parts} /> : error
       ? <div className="ndr-status" role="alert"><strong>Couldn’t draw the diagram</strong><p>{error}</p></div>
       : <div className="ndr-status" role="status">Drawing diagram…</div>}
   </section>;
@@ -308,7 +304,7 @@ function PinsMoved({ where, onMove }: { where: string; onMove: () => void }) {
 }
 
 function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
-  selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, compactCard, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove, fit }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart>; fit: FitWidth }) {
+  selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, compactCard, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
   const chrome = useFrameChrome();
@@ -662,7 +658,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     onPointerDownCapture={e => { stopTimers(); chrome.handlers.onPointerDownCapture(e); }}>
     <DiagramCanvas svgNode={svg} dimmed={false} targetSelector="[data-native-hit]" onSvgRoot={noop} onHoverElement={noop}
       wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent
-      fitWidth={frame ? fit : undefined}
+      fitWidth={frame ? FRAME_FIT : undefined}
       stripEnd={onExpand && <Button type="button" variant="ghost" size="icon" className="size-7" data-diagram-expand=""
         aria-label="Expand diagram" title="Expand diagram" onClick={onExpand}><Maximize aria-hidden="true" /></Button>}
       ariaLabel={`Diagram canvas. Drag or use arrow keys to pan. ${inline ? 'Pinch' : 'Scroll'} or use plus and minus to zoom. Press 0 to fit. Tab to a part to review it.`}

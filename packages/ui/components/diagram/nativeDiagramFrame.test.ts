@@ -7,7 +7,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FRAME_FIT, FRAME_MIN_HEIGHT, FRAME_NARROW_MAX, frameFit, frameFitAt, frameHeight } from './nativeDiagramFrame';
+import { FRAME_FIT, FRAME_MIN_HEIGHT, FRAME_NARROW_MAX, frameFit, frameHeight } from './nativeDiagramFrame';
 import { fitWidthInHost } from './useDiagramViewport';
 
 const shapes = {
@@ -22,12 +22,11 @@ const MESSAGE_MAX = 512;
 test('the frame is as tall as the drawing at the frame’s width, plus the margin and the controls band', () => {
   // The harbor drawing as the renderer draws it (1353 x 721) and a wide one, in a message, beside a thread, on a phone.
   const harborDrawn = { width: 1353, height: 721 };
-  // (Beside a thread and on a phone the band is the touch-sized strip's, 20 px taller.)
-  expect(widths.map(w => frameFit(w, harborDrawn).height)).toEqual([405, 258, 250]);
-  expect(widths.map(w => frameHeight(w, harborDrawn, MESSAGE_MAX))).toEqual([405, 258, 250]);
-  expect(widths.map(w => frameFit(w, shapes.wide).height)).toEqual([221, 161, 158]);
+  expect(widths.map(w => frameFit(w, harborDrawn).height)).toEqual([425, 258, 250]);
+  expect(widths.map(w => frameHeight(w, harborDrawn, MESSAGE_MAX))).toEqual([425, 258, 250]);
+  expect(widths.map(w => frameFit(w, shapes.wide).height)).toEqual([241, 161, 158]);
   // Flatter than the minimum beside a thread and on a phone: the frame keeps room for a note.
-  expect(widths.map(w => frameHeight(w, shapes.wide, MESSAGE_MAX))).toEqual([221, FRAME_MIN_HEIGHT, FRAME_MIN_HEIGHT]);
+  expect(widths.map(w => frameHeight(w, shapes.wide, MESSAGE_MAX))).toEqual([241, FRAME_MIN_HEIGHT, FRAME_MIN_HEIGHT]);
   // A tall drawing stops at the message's maximum.
   expect(frameHeight(686, shapes.tall, MESSAGE_MAX)).toBe(MESSAGE_MAX);
   // The old frame was a fixed 512 px whatever the shape: a wide drawing in a message now takes well under half of it.
@@ -38,7 +37,7 @@ test('the drawing opens fitted to the frame’s width, with the same margin at i
   for (const content of [shapes.harbor, shapes.wide]) {
     for (const width of widths) {
       const height = frameHeight(width, content, MESSAGE_MAX);
-      const fit = frameFitAt(width);
+      const fit = FRAME_FIT;
       const view = fitWidthInHost({ width, height }, content, fit);
       const right = width - (view.x + content.width * view.scale);
       expect(view.x).toBeCloseTo(fit.pad, 5);
@@ -64,7 +63,7 @@ test('a drawing taller than the maximum keeps its width fit, starts at its top, 
 test('Fit, once asked for, shows the whole of a drawing taller than its frame, in the room above the controls band', () => {
   for (const width of widths) {
     const height = frameHeight(width, shapes.tall, MESSAGE_MAX);
-    const fit = frameFitAt(width);
+    const fit = FRAME_FIT;
     const first = fitWidthInHost({ width, height }, shapes.tall, fit);
     const whole = fitWidthInHost({ width, height }, shapes.tall, fit, true);
     expect(first.y + shapes.tall.height * first.scale).toBeGreaterThan(height - fit.bottom);
@@ -75,7 +74,7 @@ test('Fit, once asked for, shows the whole of a drawing taller than its frame, i
   // A drawing the frame already hugs looks the same either way: Fit does not jump.
   for (const width of widths) {
     const height = frameHeight(width, shapes.harbor, MESSAGE_MAX);
-    const fit = frameFitAt(width);
+    const fit = FRAME_FIT;
     expect(fitWidthInHost({ width, height }, shapes.harbor, fit, true)).toEqual(fitWidthInHost({ width, height }, shapes.harbor, fit));
   }
 });
@@ -101,9 +100,9 @@ test('a narrow frame keeps the drawing clear of its touch-sized zoom strip, as t
   expect(narrowAt).toBeGreaterThan(-1);
   const narrow = band(css.slice(css.indexOf('.ndr [data-diagram-zoom-strip], .ndr .ndr-ask-button {', narrowAt)));
   expect(narrow).toBeGreaterThan(wide);
-  expect(frameFitAt(FRAME_NARROW_MAX + 1).bottom).toBeGreaterThanOrEqual(wide);
+  expect(FRAME_FIT.bottom).toBeGreaterThanOrEqual(wide);
   for (const width of [FRAME_NARROW_MAX, 390, 358]) {
-    const fit = frameFitAt(width);
+    const fit = FRAME_FIT;
     expect(fit.bottom).toBeGreaterThanOrEqual(narrow);
     for (const content of [shapes.harbor, shapes.wide, { width: 300, height: 200 }]) {
       const height = frameHeight(width, content, MESSAGE_MAX);
