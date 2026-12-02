@@ -4,12 +4,13 @@
  *
  * Failures to catch: Ask AI or its drawer back on a thread's drawing; Reply missing where the thread view lends its
  * reply box, or shown where it does not; the quote not naming the part first, or losing the drawing's file; Side's
- * action going without its source.
+ * action going without its source, or, for a drawing in a message's words, without the person's comment on the part.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState, InboxThread } from '@plannotator/core/inbox-types';
+import type { Annotation } from '@plannotator/ui/types';
 import type { NativeDiagramPartScope } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
 import { diagramPartActions, diagramPartQuote } from './diagramPartActions';
 
@@ -64,6 +65,39 @@ describe.if(hasDom)('a diagram attached to a thread’s message', () => {
     root = null;
     host?.remove();
     document.body.innerHTML = '';
+  });
+
+  test('a drawing in a message’s words: Side carries the person’s comment on the part’s words, as before', async () => {
+    const { MessageBody } = await import('../components/Thread');
+    const { NativeDiagramBlock } = await import('@plannotator/ui/components/diagram/NativeDiagramBlock');
+    const { NativeDiagramBlockContext } = await import('@plannotator/ui/components/diagram/nativeDiagramEnabled');
+    const spec = JSON.stringify({ id: 'delivery-flow', title: 'Delivery pipeline', columns: [
+      { id: 'queue', title: 'Queue', refs: [{ kind: 'file', title: 'Queue implementation', path: 'src/queue.ts', start: 1 }] },
+      { id: 'worker', title: 'Worker' },
+    ] });
+    const message = {
+      id: 'msg_01K7DIAGRAMSIDE0000000001', project_id: 'prj_1', thread_id: 'msg_01K7DIAGRAMSIDE0000000001', reply_to: null,
+      author: { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' }, subject: 'Delivery', subject_question: null,
+      body: `Here is the flow from the Queue.\n\n\`\`\`plannotator-diagram\n${spec}\n\`\`\`\n`, created_at: '2026-12-02T10:00:00.000Z',
+      resolved_at: null, idempotency_key: null, attachments: [], questions: [],
+    } as unknown as Parameters<typeof MessageBody>[0]['message'];
+    const comment = { id: 'ann_1', blockId: 'block-0', startOffset: 0, endOffset: 5, type: 'COMMENT', text: 'Too slow under load', originalText: 'Queue', createdA: 1 } as unknown as Annotation;
+    const sides: [string, string | undefined][] = [];
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(<NativeDiagramBlockContext.Provider value={NativeDiagramBlock}>
+      <MessageBody message={message} projectRoot="/work" onOpenAttachment={() => {}} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null}
+        comments={{ annotations: [comment], onSave: async () => true, onSide: (words, source) => void sides.push([words, source]) }} />
+    </NativeDiagramBlockContext.Provider>));
+    const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent === name);
+    for (let i = 0; i < 200 && !button('panel Queue, 1 reference'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    await act(async () => button('panel Queue, 1 reference')!.click());
+    const side = [...host.querySelectorAll<HTMLButtonElement>('.ndr-card .ndr-actions button')].find(b => b.getAttribute('aria-label')?.startsWith('Side'))!;
+    await act(async () => side.click());
+    expect(sides).toHaveLength(1);
+    expect(sides[0]![0]).toBe('Queue');
+    expect(sides[0]![1]).toContain(`[Quoted from Claude Code's message ${message.id}`);
+    expect(sides[0]![1]).toContain('The person\'s comment on these words: "Too slow under load"');
   });
 
   test('offers Reply, which quotes the part into the reply box, and no Ask AI', async () => {

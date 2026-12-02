@@ -4,7 +4,7 @@
  * Reply, which quotes the part into the reply box as ↩ quotes words selected in a message, and, where the thread has
  * one, Side, which puts the part's title in the Side chat's box as the selection bar's Side does.
  */
-import type { NativeDiagramBlockPartAction } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
+import type { NativeDiagramBlockPartAction, NativeDiagramPartScope } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
 import { Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import { diagramPartQuote } from './diagramPartQuote';
 import type { SideButton } from './sideButton';
@@ -30,9 +30,11 @@ export interface DiagramPartRoutes {
 /**
  * A thread's actions on a diagram's part; undefined when the thread offers none. `provenance`: where the drawing came
  * from ('' for a drawing in the quoted message itself, which the quote already names); `sideProvenance`: the same for
- * Side, whose chat does not name the message.
+ * Side, whose chat does not name the message; given the part, as a message's source names the person's comments on
+ * the part's words (`messageSideSource`).
  */
-export function diagramPartActions(provenance: string, { quote, side, sideButton }: DiagramPartRoutes, sideProvenance = provenance): NativeDiagramBlockPartAction[] | undefined {
+export function diagramPartActions(provenance: string, { quote, side, sideButton }: DiagramPartRoutes,
+  sideProvenance: string | ((scope: NativeDiagramPartScope) => string) = provenance): NativeDiagramBlockPartAction[] | undefined {
   const actions: NativeDiagramBlockPartAction[] = [];
   // ↩'s own words: its tooltip and accessible name on every message (MessageHead), and the button that opens the box.
   if (quote) actions.push({ label: 'Reply', icon: <Icon name="reply" size={15} />, onPart: (scope) => quote(diagramPartQuote(scope, provenance)) });
@@ -41,7 +43,8 @@ export function diagramPartActions(provenance: string, { quote, side, sideButton
       label: sideButton?.label ?? 'Side chat', icon: sideButton?.icon ?? <SideBubbles />, iconOnly: true,
       // The chat window opens over the drawing (AskChat): the part's card, and a drawing opened large, stay under it.
       relatedSurface: '[data-chat-window]',
-      onPart: (scope) => side(scope.part.title, [sideProvenance, scope.detail].filter(Boolean).join('\n')),
+      onPart: (scope) => side(scope.part.title,
+        [typeof sideProvenance === 'function' ? sideProvenance(scope) : sideProvenance, scope.detail].filter(Boolean).join('\n')),
     });
   }
   return actions.length ? actions : undefined;

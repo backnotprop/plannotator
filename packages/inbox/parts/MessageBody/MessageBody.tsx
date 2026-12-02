@@ -198,7 +198,8 @@ export function MessageBody({
         questionTextComments={comments !== undefined}
         suggestComment={comments?.suggest}
         diagramPartActions={diagramPartActions('', { quote: diagramQuote, side: comments?.onSide ?? diagramSide, sideButton },
-          messageSideSource(message, { selected: '', blockId: '', blocks, annotations: commentList }))}
+          // As before: the source names the person's comments on the part's words (main's diagramAsk, context.text).
+          scope => messageSideSource(message, { selected: scope.text, blockId: '', blocks, annotations: commentList }))}
         renderExpandedDiagramFile={diagramFileReader(diagramThreadId, message.id)}
         onOpenDiagramFile={refsOn ? (ref) => openFileRefRef.current?.({ from: 'root', path: ref.path, line: ref.start, lineEnd: ref.end }) : undefined}
         onSide={comments?.onSide ? side : undefined}
