@@ -54,8 +54,8 @@ export function formatSummary(data: SemanticDiffOkResponse): string {
   if (summary.reordered > 0) parts.push(`${summary.reordered} reordered`);
   for (const kind of MORE_KINDS) {
     const count = data.changes.filter((change) => change.changeType === kind).length;
-    // In the row's own words ("moved, edited"), so the summary names what the rows say.
-    if (count > 0) parts.push(`${count} ${statusWord(kind)}`);
+    // In the row's own words, except "moved, edited", which in a comma list would read as two kinds.
+    if (count > 0) parts.push(`${count} ${kind === 'moved & edited' ? kind : statusWord(kind)}`);
   }
   if (summary.binary > 0) parts.push(`${summary.binary} binary`);
   if (summary.orphan > 0) parts.push(`${summary.orphan} orphans`);
