@@ -159,6 +159,36 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view()).toEqual(fit);
   });
 
+  /** Unmounts the drawing, then counts the animation frames anything asks for over `ms`. */
+  async function framesAfterUnmount(ms: number) {
+    await act(async () => root!.unmount());
+    root = null;
+    let asked = 0;
+    const raf = window.requestAnimationFrame;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => { asked++; return raf(callback); }) as typeof raf;
+    restore.push(() => { window.requestAnimationFrame = raf; });
+    await new Promise(r => setTimeout(r, ms));
+    return asked;
+  }
+
+  test('an unmount during an ease stops it: no frame runs after', async () => {
+    await review();
+    await key('+');
+    expect(await framesAfterUnmount(120)).toBe(0);
+  });
+
+  test('an unmount during a coast stops it: no frame runs after', async () => {
+    await review();
+    await zoomIn();
+    await act(async () => { pointer('pointerdown', empty(), 600, 300); });
+    for (let i = 1; i <= 8; i++) {
+      await act(async () => { pointer('pointermove', empty(), 600 - i * 12, 300); });
+      await act(() => new Promise(r => setTimeout(r, 6)));
+    }
+    await act(async () => { pointer('pointerup', empty(), 504, 300); });
+    expect(await framesAfterUnmount(150)).toBe(0);
+  });
+
   test('two clicks far apart in time are two clicks, not a double click', async () => {
     restore.push(preferReducedMotion());
     await review();

@@ -179,8 +179,8 @@ export interface DiagramCamera {
   readonly panIntoView: (rect: ScreenRect) => void;
   /** Shows a box of the drawing (its units) at a readable size, eased (`viewForBox`). */
   readonly zoomToBox: (box: CameraBox) => void;
-  /** New input: an ease or a coast stops where it is. */
-  readonly interrupt: () => void;
+  /** New input: an ease, a coast or a wheel's pending settle stops where it is. Says which it stopped, if any. */
+  readonly interrupt: () => 'ease' | 'coast' | 'wheel' | null;
   /** The hand let go of a pan: past a bound it springs back, else a throw coasts; at rest otherwise. */
   readonly release: (samples: readonly PanSample[]) => void;
   /** A wheel's pan or zoom, at once; the wheel's end (a pause) springs a drawing past a bound back. */
@@ -216,9 +216,10 @@ export function useDiagramViewport(
   const listenersRef = useRef(new Set<(view: Viewport) => void>());
   const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // An ease under way (where it is going, so a step pressed meanwhile builds on it) or a coast.
-  const easeRef = useRef<{ frame: number; to: Viewport } | null>(null);
-  const coastRef = useRef<number | null>(null);
+  // An ease under way (where it is going, so a step pressed meanwhile builds on it) or a coast, each with the window
+  // whose frame it waits on: an unmount's cleanup runs after React has let go of the host, so the window is kept here.
+  const easeRef = useRef<{ frame: number; to: Viewport; win: Window } | null>(null);
+  const coastRef = useRef<{ frame: number; win: Window } | null>(null);
   // The host's size, as last measured (a resize, a fit): the bounds are judged against it without a layout per move.
   const frameRef = useRef<ContentSize | null>(null);
 
@@ -249,20 +250,33 @@ export function useDiagramViewport(
     else commitLater();
   }, [commit, commitLater, write]);
 
-  const stopMotion = useCallback(() => {
-    const view = hostRef.current?.ownerDocument.defaultView;
-    const moving = easeRef.current !== null || coastRef.current !== null;
-    if (easeRef.current) view?.cancelAnimationFrame(easeRef.current.frame);
-    if (coastRef.current !== null) view?.cancelAnimationFrame(coastRef.current);
+  /** Cancels an ease's or a coast's next frame. What was under way, if anything. */
+  const cancelFrames = useCallback((): 'ease' | 'coast' | null => {
+    const ease = easeRef.current;
+    const glide = coastRef.current;
+    if (ease) ease.win.cancelAnimationFrame(ease.frame);
+    if (glide) glide.win.cancelAnimationFrame(glide.frame);
     easeRef.current = null;
     coastRef.current = null;
+    return glide ? 'coast' : ease ? 'ease' : null;
+  }, []);
+  /** Stops an ease, a coast or a wheel's pending settle where it is. What it stopped, if anything. */
+  const stopMotion = useCallback((): 'ease' | 'coast' | 'wheel' | null => {
+    const stopped = cancelFrames();
+    const settling = settleTimer.current !== undefined;
     clearTimeout(settleTimer.current);
-    if (moving && motionRef.current?.commitAtRest) commitLater();
-  }, [commitLater, hostRef]);
+    settleTimer.current = undefined;
+    if (stopped && motionRef.current?.commitAtRest) commitLater();
+    return stopped ?? (settling ? 'wheel' : null);
+  }, [cancelFrames, commitLater]);
+  // Unmounted: no frame, no settle and no commit runs after.
   useEffect(() => () => {
-    stopMotion();
+    cancelFrames();
+    clearTimeout(settleTimer.current);
     clearTimeout(restTimer.current);
-  }, [stopMotion]);
+    settleTimer.current = undefined;
+    restTimer.current = undefined;
+  }, [cancelFrames]);
 
   const frameSize = useCallback((): ContentSize | null => {
     if (frameRef.current) return frameRef.current;
@@ -294,9 +308,9 @@ export function useDiagramViewport(
         return;
       }
       setViewport(interpolateView(from, target, easeOutCubic(elapsed / duration)));
-      easeRef.current = { frame: view.requestAnimationFrame(step), to: target };
+      easeRef.current = { frame: view.requestAnimationFrame(step), to: target, win: view };
     };
-    easeRef.current = { frame: view.requestAnimationFrame(step), to: target };
+    easeRef.current = { frame: view.requestAnimationFrame(step), to: target, win: view };
   }, [hostRef, setViewport, stopMotion]);
   /** Where the camera is going: an ease's end, else where it is. */
   const base = () => easeRef.current?.to ?? liveRef.current;
@@ -486,6 +500,7 @@ export function useDiagramViewport(
   // The end of a wheel (or a pinch's last finger): a drawing past a bound springs back; else the camera rests here.
   const settle = useCallback(() => {
     clearTimeout(settleTimer.current);
+    settleTimer.current = undefined;
     const target = bounded(liveRef.current);
     if (target !== liveRef.current) easeTo(target, SPRING_BACK_MS);
     else if (motionRef.current?.commitAtRest) commit();
@@ -533,9 +548,9 @@ export function useDiagramViewport(
         return;
       }
       setViewport(next.view);
-      coastRef.current = view.requestAnimationFrame(step);
+      coastRef.current = { frame: view.requestAnimationFrame(step), win: view };
     };
-    coastRef.current = view.requestAnimationFrame(step);
+    coastRef.current = { frame: view.requestAnimationFrame(step), win: view };
   }, [commit, easeTo, frameSize, hostRef, setViewport, stopMotion]);
 
   const subscribe = useCallback((listener: (view: Viewport) => void) => {
