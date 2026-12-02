@@ -237,7 +237,7 @@ import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
 import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
-import { DraftsPage } from './compose/DraftsPage';
+import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
 import { BoardPage } from './board/BoardPage';
 import { useBoardWrites } from './board/boardWrites';
 import { PullsPage, pullsPageAddress, ReviewsOff } from './pulls/PullsPage';
@@ -2298,7 +2298,7 @@ function Inbox() {
         return;
       }
     }
-    setDrafts((current) => current.filter((d) => d.id !== draft.id));
+    setDrafts(draftThrownAway(draft.id));
     // The row held focus (its delete button): the next row takes it.
     if (hadFocus) pendingFocus.current = { opener: null, next };
     void refreshDrafts();

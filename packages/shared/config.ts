@@ -326,6 +326,12 @@ export interface PlannotatorConfig {
    */
   autoUpdate?: boolean;
   /**
+   * Anonymous daily usage totals (packages/shared/usage-report.ts): false turns
+   * them off (Settings → About → Privacy). Default: on. DO_NOT_TRACK,
+   * NO_ANON_PING and CI turn them off whatever this says; nothing turns them on.
+   */
+  usageMetrics?: boolean;
+  /**
    * Update notices: whether Plannotator asks GitHub (every few minutes per machine,
    * from the machine, never the browser) whether a newer stable release
    * exists, and tells you in the Inbox, the review windows and the terminal.

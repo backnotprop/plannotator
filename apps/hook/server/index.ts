@@ -102,6 +102,7 @@ import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
+import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
 import {
   startAnnotateServer as startAnnotateServerUnguarded,
   handleAnnotateServerReady,
@@ -1196,7 +1197,12 @@ function registerCliSession(info: SessionInfo): void {
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.
   const pingTool = cliDailyPingTool(info.mode, args[0]);
-  if (pingTool) scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+  if (pingTool) {
+    scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+    // Usage totals (packages/shared/usage-report.ts): this tool ran today; send any past day's report in the background.
+    noteUsageGroup(usageGroupOfTool(pingTool), { version: getCliVersion() });
+    scheduleUsageReport({ version: getCliVersion() });
+  }
 }
 
 // Route fatal signals through process.exit() so "exit" handlers run — by
