@@ -68,10 +68,17 @@ describe.if(hasDom)('diagram canvas motion', () => {
     target.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
   const key = (k: string) => act(async () => { canvas().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
   const wait = (ms: number) => act(() => new Promise(r => setTimeout(r, ms)));
+  // At Fit the drawing fits the frame, so the bounds hold it still; zoomed in it is far larger than the frame and free
+  // to move.
+  const zoomIn = async () => {
+    for (let i = 0; i < 8; i++) await key('+');
+    await wait(300);
+  };
 
   test('a drag moves the drawing with no React render per move, and renders once it lets go', async () => {
     restore.push(preferReducedMotion());
     await review();
+    await zoomIn();
     const start = view();
     const before = commits;
     await act(async () => {
@@ -115,6 +122,7 @@ describe.if(hasDom)('diagram canvas motion', () => {
 
   test('a throw coasts after it lets go, and stops at once on the next touch', async () => {
     await review();
+    await zoomIn();
     await act(async () => { pointer('pointerdown', empty(), 600, 300); });
     for (let i = 1; i <= 8; i++) {
       await act(async () => { pointer('pointermove', empty(), 600 - i * 12, 300); });

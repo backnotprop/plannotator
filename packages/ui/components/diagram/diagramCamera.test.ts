@@ -9,9 +9,10 @@ import {
   clampView,
   coast,
   easeOutCubic,
+  EDGE_AIR_PX,
+  EDGE_GAP_SHARE,
   EDGE_STRETCH_PX,
   interpolateView,
-  KEEP_IN_FRAME_PX,
   MOMENTUM_DECAY_MS,
   MOMENTUM_MAX_SPEED,
   outOfBounds,
@@ -77,12 +78,32 @@ describe('wheel', () => {
 });
 
 describe('bounds', () => {
-  test('at least 80 px of the drawing stays in the frame, or all of a drawing smaller than that', () => {
-    expect(axisRange(2400, 1200)).toEqual([KEEP_IN_FRAME_PX - 2400, 1200 - KEEP_IN_FRAME_PX]);
+  test('a drawing smaller than the frame rests whole inside it', () => {
     expect(axisRange(50, 1200)).toEqual([0, 1150]);
+    expect(axisRange(1200, 1200)).toEqual([0, 0]);
+    // The whole drawing at a third of its size, thrown far right and far up: it rests against those edges, all in view.
+    const small = clampView({ x: 3012, y: -5000, scale: 1 / 3 }, content, frame);
+    expect(small.x + content.width / 3).toBeCloseTo(frame.width, 6);
+    expect(small.y).toBe(0);
+  });
+
+  test('a drawing larger than the frame leaves at most a quarter of the frame empty past its edge', () => {
+    expect(axisRange(2400, 1200)).toEqual([1200 * (1 - EDGE_GAP_SHARE) - 2400, 1200 * EDGE_GAP_SHARE]);
+    // Thrown right and up: the left edge rests a quarter in, the bottom edge a quarter up from the frame's bottom.
     const thrown = clampView({ x: 3012, y: -5000, scale: 1 }, content, frame);
-    expect(thrown.x + 0).toBe(frame.width - KEEP_IN_FRAME_PX);
-    expect(thrown.y + content.height).toBe(KEEP_IN_FRAME_PX);
+    expect(thrown.x).toBe(frame.width * EDGE_GAP_SHARE);
+    expect(thrown.y + content.height).toBe(frame.height * (1 - EDGE_GAP_SHARE));
+    // The frame is never more than a quarter empty, however hard it was thrown, on either side.
+    for (const x of [-1e5, -3000, 0, 1e5]) {
+      const v = clampView({ x, y: 0, scale: 1 }, content, frame);
+      const empty = Math.max(0, v.x) + Math.max(0, frame.width - (v.x + content.width));
+      expect(empty).toBeLessThanOrEqual(frame.width * EDGE_GAP_SHARE);
+    }
+  });
+
+  test('just larger than the frame, it may move only a little (the air a Fit leaves), not a quarter at once', () => {
+    expect(axisRange(1210, 1200)).toEqual([1200 - EDGE_AIR_PX - 1210, EDGE_AIR_PX]);
+    expect(axisRange(1300, 1200)).toEqual([1200 - 100 - 1300, 100]);
   });
 
   test('inside the bounds a pan is 1:1', () => {
@@ -91,7 +112,7 @@ describe('bounds', () => {
   });
 
   test('past a bound the drawing resists more the further it goes, and never goes more than the stretch past', () => {
-    const edge = frame.width - KEEP_IN_FRAME_PX;
+    const edge = frame.width * EDGE_GAP_SHARE;
     let view: CameraView = { x: edge, y: 0, scale: 1 };
     const overs: number[] = [];
     for (let i = 0; i < 50; i++) {
@@ -109,6 +130,14 @@ describe('bounds', () => {
     // Bringing the hand back retraces the same path: the stretch is a function of how far the hand went.
     for (let i = 0; i < 50; i++) view = panWithin(view, -40, 0, content, frame);
     expect(view.x).toBeCloseTo(edge, 6);
+  });
+
+  test('a view a program put far past a bound (a reveal) does not jump on the next drag: back toward the bounds is 1:1', () => {
+    const edge = frame.width * EDGE_GAP_SHARE;
+    const revealed: CameraView = { x: edge + 400, y: 0, scale: 1 };
+    expect(panWithin(revealed, 10, 0, content, frame).x).toBe(edge + 400);
+    expect(panWithin(revealed, -30, 0, content, frame).x).toBe(edge + 370);
+    expect(outOfBounds(revealed, content, frame)).toBe(true);
   });
 });
 
@@ -178,7 +207,7 @@ describe('momentum', () => {
   });
 
   test('a coast stops at a bound, never past it', () => {
-    const edge = frame.width - KEEP_IN_FRAME_PX;
+    const edge = frame.width * EDGE_GAP_SHARE;
     let view: CameraView = { x: edge - 50, y: 0, scale: 1 };
     let v = { vx: 4, vy: 0 };
     for (let i = 0; i < 100; i++) {
@@ -214,6 +243,18 @@ describe('zoom to a part', () => {
     expect(view.scale).toBe(1);
     expect(view.x + panel.x).toBe(PART_ZOOM_PAD_PX);
     expect(view.y + panel.y).toBe(PART_ZOOM_PAD_PX);
+  });
+
+  test('a part in the drawing\'s corner comes as near the centre as the bounds allow, and stays in view', () => {
+    const corner = { x: 0, y: 0, w: 200, h: 100 };
+    const view = clampView(viewForBox(corner, frame, 8), content, frame);
+    expect(view.scale).toBe(PART_ZOOM_MAX);
+    // Moved toward the centre by a quarter of the frame on each axis (the most empty space allowed)…
+    expect(view.x).toBe(frame.width * EDGE_GAP_SHARE);
+    expect(view.y).toBe(frame.height * EDGE_GAP_SHARE);
+    // …and whole in the frame.
+    expect(view.x + corner.w * view.scale).toBeLessThanOrEqual(frame.width);
+    expect(view.y + corner.h * view.scale).toBeLessThanOrEqual(frame.height);
   });
 });
 

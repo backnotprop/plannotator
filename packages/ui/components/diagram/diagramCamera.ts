@@ -63,17 +63,23 @@ export function wheelIntent(event: WheelLike, mode: CameraWheelMode, pageHeight:
 // Bounds: the drawing can never be lost.
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** At least this much of the drawing (or all of it, when it is smaller) stays inside the frame on each axis. */
-export const KEEP_IN_FRAME_PX = 80;
+/** A drawing larger than the frame may rest with at most this share of the frame empty past its edge. */
+export const EDGE_GAP_SHARE = 0.25;
+/** …and always at least this much (the air a Fit leaves around a drawing only a little larger than the frame). */
+export const EDGE_AIR_PX = 32;
 /** Past a bound the drawing still follows the hand, ever more slowly: however far it is pushed, it goes at most this
  * far past (a rubber band), and springs back on release. */
 export const EDGE_STRETCH_PX = 120;
 
-/** Where the drawing's near edge may stand on one axis: from showing only its far `keep` px at the frame's start to
- * showing only its near `keep` px at the frame's end. */
-export function axisRange(drawn: number, frame: number, keep = KEEP_IN_FRAME_PX): readonly [number, number] {
-  const k = Math.max(0, Math.min(keep, drawn, frame));
-  return [k - drawn, frame - k];
+/**
+ * Where the drawing's near edge may rest on one axis. A drawing that fits stays whole inside the frame. A larger one
+ * may leave empty space past an edge only up to `EDGE_GAP_SHARE` of the frame, growing to that from `EDGE_AIR_PX` as the
+ * drawing outgrows the frame (so the rule does not jump as a zoom crosses the frame's size).
+ */
+export function axisRange(drawn: number, frame: number): readonly [number, number] {
+  if (drawn <= frame) return [0, frame - drawn];
+  const gap = Math.min(frame * EDGE_GAP_SHARE, Math.max(drawn - frame, EDGE_AIR_PX));
+  return [frame - gap - drawn, gap];
 }
 
 function stretch(over: number): number {
@@ -122,14 +128,20 @@ export function outOfBounds(view: CameraView, content: CameraSize, frame: Camera
   return clampView(view, content, frame) !== view;
 }
 
+function panAxis(shown: number, d: number, range: readonly [number, number]): number {
+  const [min, max] = range;
+  // Further out than a stretch can reach: a program-made move put it there (a reveal, a note making room). It does not
+  // jump to the stretch's edge: it follows the hand 1:1 back toward the bounds, and does not go further out.
+  const far = EDGE_STRETCH_PX * 0.95;
+  if (shown > max + far) return d < 0 ? shown + d : shown;
+  if (shown < min - far) return d > 0 ? shown + d : shown;
+  return softAxis(rawAxis(shown, range) + d, range);
+}
+
 /** A hand-made pan by `dx`, `dy`: 1:1 inside the bounds, with resistance past them. */
 export function panWithin(view: CameraView, dx: number, dy: number, content: CameraSize, frame: CameraSize): CameraView {
   const r = ranges(view, content, frame);
-  return {
-    ...view,
-    x: softAxis(rawAxis(view.x, r.x) + dx, r.x),
-    y: softAxis(rawAxis(view.y, r.y) + dy, r.y),
-  };
+  return { ...view, x: panAxis(view.x, dx, r.x), y: panAxis(view.y, dy, r.y) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
