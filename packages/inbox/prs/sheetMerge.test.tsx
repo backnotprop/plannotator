@@ -349,3 +349,35 @@ test('Approve N: asks once like Merge, then approves each others’ PR at the he
   expect(pickedTiles()).toEqual([key(5), key(8), key(20, 'northwind/web')].sort());
   expect(refreshed).toEqual([1]);
 });
+
+test("a phone's one-row sheet keeps Merge · Review · Hide · Close with Close last and no Approve; the desktop bar has Approve; an Approve armed wide drops on the phone", () => {
+  if (!hasDom) return;
+  globalThis.fetch = (async () => new Promise<Response>(() => {})) as unknown as typeof fetch;
+  // #20 is a contributor's PR waiting on the person; #7 is the person's own, green and approved.
+  const model = { ...MODEL, pulls: MODEL.pulls.map((p) => (p.number === 20 ? { ...p, mine: false, requested: true, author: 'bob-tully', review: 'review_required' as const, approved_by: null } : p)) };
+  const controls = (inside: string) =>
+    [...$(inside)!.children].map((el) => ['merge', 'approve', 'review', 'hide', 'close'].find((verb) => (el as HTMLElement).hasAttribute(`data-pr-${verb}`)) ?? el.className);
+  const { redraw } = draw({ model, phone: true, mode: 'page' });
+  click($('[data-pr-select="select"]')!);
+  click(tile(key(20, 'northwind/web')));
+  expect(controls('.ib-prs-pickrow')).toEqual(['review', 'hide', 'close']);
+  click(tile(key(7)));
+  expect(controls('.ib-prs-pickrow')).toEqual(['merge', 'review', 'hide', 'close']);
+  expect($('[data-pr-approve]')).toBeNull();
+
+  // The same picks on a desktop: Approve 1 beside Merge 1, in the bar.
+  redraw({ model, phone: false });
+  expect(controls('.ib-prs-acts')).toEqual(['ib-prs-picked', 'merge', 'approve', 'review', 'hide', 'close']);
+  expect($('[data-pr-approve]')!.textContent).toBe('Approve 1');
+  click($('[data-pr-approve]')!);
+  expect($('[data-pr-approve]')!.textContent).toBe('Confirm');
+
+  // Narrowed to a phone while armed: no approval list or words stay on the sheet, and nothing can be confirmed.
+  redraw({ model, phone: true });
+  expect(controls('.ib-prs-pickrow')).toEqual(['merge', 'review', 'hide', 'close']);
+  expect($('[data-pr-merge-list]')).toBeNull();
+  expect($('[data-pr-merge-hint]')?.textContent ?? '').not.toContain('approve');
+  // Wide again: Approve asks afresh.
+  redraw({ model, phone: false });
+  expect($('[data-pr-approve]')!.textContent).toBe('Approve 1');
+});

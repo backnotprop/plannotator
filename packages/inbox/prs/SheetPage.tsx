@@ -459,7 +459,9 @@ export function SheetPage(props: SheetPageProps) {
   const mergeTargets = targetsOf(plan.merge);
   const picksChanged = (bulk.at === 'confirm' || bulk.at === 'report' || bulk.at === 'reviewed') && bulk.keys !== chosenKey;
   const targetsChanged = bulk.at === 'confirm' && bulk.targets !== (bulk.verb === 'approve' ? targetsOf(approving.approve) : mergeTargets);
-  const live: BulkPhase = picksChanged || targetsChanged ? { at: 'idle' } : bulk;
+  // A phone's sheet has no Approve (its one row keeps main's set): an Approve armed on a wider window drops with it.
+  const approveGone = phone && bulk.at === 'confirm' && bulk.verb === 'approve';
+  const live: BulkPhase = picksChanged || targetsChanged || approveGone ? { at: 'idle' } : bulk;
   const run = useBulkRun();
   const busy = live.at === 'running' || run !== null;
   useEffect(() => {
@@ -863,7 +865,8 @@ export function SheetPage(props: SheetPageProps) {
         {confirmOf('merge') ? (phone ? 'Confirm' : 'Confirm merge') : `Merge ${plan.merge.length}`}
       </button>
     ) : null;
-  // Approve N, after Merge N: the same two clicks (the green Confirm), as the PR page approves one.
+  // Approve N, after Merge N: the same two clicks (the green Confirm), as the PR page approves one. The desktop bar only:
+  // a phone's one-row sheet has no room for it (Close must stay short of the corner).
   const approveControl = !busy && approving.approve.length > 0 && (
     <button type="button" className="ib-prs-btn" data-merge={confirmOf('approve') ? 'confirm' : undefined} aria-describedby={confirmOf('approve') ? confirmId : undefined} onClick={pressApprove} onKeyDown={deliberate.onKeyDown} data-pr-approve={confirmOf('approve') ? 'confirm' : 'approve'}>
       {confirmOf('approve') ? 'Confirm' : `Approve ${approving.approve.length}`}
@@ -1145,7 +1148,6 @@ export function SheetPage(props: SheetPageProps) {
           {mergeList}
           <div className="ib-prs-pickrow">
             {mergeControl}
-            {approveControl}
             {reviewControl}
             {hideControl}
             {closeControl}
