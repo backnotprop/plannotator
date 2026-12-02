@@ -442,7 +442,7 @@ describe("Starts in: Rex sessions, against a Rex server", () => {
     return { list: () => places.list("rex", project), check: (session: string) => places.check({ rex_session: session }, project) };
   }
 
-  test("Rex answers session.attach_all without its sessions: they are read from session.list, and can be picked", async () => {
+  test("Rex answers session.attach_all without its sessions, or with none: they are read from session.list, and can be picked", async () => {
     const fake = startFakeRex();
     cleanup.push(() => fake.stop());
     const theirs = fake.addSession("ledger-ops", "zsh");
@@ -454,7 +454,11 @@ describe("Starts in: Rex sessions, against a Rex server", () => {
     // A `sessions` list of another shape (no `session_id`).
     fake.setAnswer("session.attach_all", { sessions: [{ id: theirs.session, name: "ledger-ops" }] });
     expect((await list()).places.map((p) => p.place)).toEqual([{ rex_session: theirs.session }]);
-    expect(fake.methods().filter((m) => m === "session.list")).toHaveLength(3);
+    // An empty `sessions` (the reply's shape was never seen from a real Rex), while session.list lists one.
+    fake.setAnswer("session.attach_all", { sessions: [] });
+    expect((await list()).places.map((p) => p.place)).toEqual([{ rex_session: theirs.session }]);
+    await check(theirs.session);
+    expect(fake.methods().filter((m) => m === "session.list")).toHaveLength(5);
   }, 20_000);
 
   test("Rex lists its sessions in neither answer: the list couldn't be read (a pick is kept), never 'no sessions'; an empty list is none", async () => {
@@ -471,11 +475,17 @@ describe("Starts in: Rex sessions, against a Rex server", () => {
     fake.setAnswer("session.list", null);
     fake.setRefusal("session.list", { code: "method_not_found", message: "unknown method session.list", status: 404 });
     expect(await list()).toEqual({ start_in: "rex", places: [], unavailable: true });
-    // Rex saying it has no sessions is an answer: nothing to pick, and session.list is not asked.
+    // Rex saying it has no sessions, with session.list asked too and not contradicting it: nothing to pick.
     fake.setAnswer("session.attach_all", { sessions: [] });
     const asked = fake.methods().filter((m) => m === "session.list").length;
     expect(await list()).toEqual({ start_in: "rex", places: [] });
     await expect(check(theirs.session)).rejects.toMatchObject({ code: "place_unavailable" });
-    expect(fake.methods().filter((m) => m === "session.list").length).toBe(asked);
+    expect(fake.methods().filter((m) => m === "session.list").length).toBe(asked + 2);
+    // session.list saying none, after an attach_all answer with no `sessions`: nothing to pick.
+    fake.setRefusal("session.list", null);
+    fake.setAnswer("session.attach_all", {});
+    fake.setAnswer("session.list", { sessions: [] });
+    expect(await list()).toEqual({ start_in: "rex", places: [] });
+    await expect(check(theirs.session)).rejects.toMatchObject({ code: "place_unavailable" });
   }, 20_000);
 });

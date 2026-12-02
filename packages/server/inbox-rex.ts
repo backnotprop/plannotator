@@ -809,11 +809,11 @@ export function createInboxRex(options: InboxRexOptions) {
     /**
      * New message's "Starts in" list of sessions (approval "starts-in-places"): every Rex session, the person's own
      * too, asked only when the person opens that list. Rex's answer to `session.attach_all` (the call every read
-     * connection makes), or to `session.list` when Rex refuses that call (an older Rex) or answers it without a
-     * `sessions` list of `session:<uuid>` ids (its reply's shape was never seen from a real Rex), a read of its own
-     * within `timeoutMs` (never refused for the background reads' slow spell). An empty `sessions` is Rex saying it
-     * has none. Null when Rex isn't here, is another account's, didn't answer in time, or listed its sessions in
-     * neither answer.
+     * connection makes), or to `session.list` when Rex refuses that call (an older Rex) or its answer names no
+     * `session:<uuid>` session (its reply's shape was never seen from a real Rex: no `sessions`, another shape, or an
+     * empty one), a read of its own within `timeoutMs` (never refused for the background reads' slow spell). An empty
+     * `sessions` in either answer, with no sessions in the other, is Rex saying it has none. Null when Rex isn't here,
+     * is another account's, didn't answer in time, or gave a `sessions` list in neither answer.
      */
     async sessions(projectKey: string, timeoutMs: number = INBOX_REX_SESSIONS_READ_MS): Promise<InboxRexListedSession[] | null> {
       if (socketPath() !== null && !socketOwn()) return null;
@@ -832,18 +832,21 @@ export function createInboxRex(options: InboxRexOptions) {
         return listed.length > 0 || all.length === 0 ? listed : null;
       };
       return await read(async (rex) => {
+        let attached: InboxRexListedSession[] | null = null;
         try {
-          const listed = listOf(await rex.call("session.attach_all", { event_scope: "session" }));
-          if (listed) return listed;
+          attached = listOf(await rex.call("session.attach_all", { event_scope: "session" }));
+          if (attached && attached.length > 0) return attached;
         } catch (error) {
           if (!(error instanceof RexCallError)) throw error;
         }
+        let listed: InboxRexListedSession[] | null = null;
         try {
-          return listOf(await rex.call("session.list", {}));
+          listed = listOf(await rex.call("session.list", {}));
         } catch (error) {
           if (!(error instanceof RexCallError)) throw error;
-          return null;
         }
+        // session.list's answer when it gave a list (sessions, or none); else attach_all's empty one; else unread.
+        return listed ?? attached;
       }, timeoutMs);
     },
 
