@@ -197,6 +197,20 @@ export interface InboxPullsAnswer {
   hidden?: InboxPullHidden[];
   /** The repositories hidden (every PR in them left out): Hidden lists them too. Absent from an older Inbox. */
   hidden_repos?: InboxRepoHidden[];
+  /**
+   * The PRs the person marked reviewed on this machine (server's inbox-pull-reviewed.ts), by key: the window's only.
+   * Absent from an older Inbox and from a linked machine's read.
+   */
+  marked_reviewed?: Record<string, InboxPullReviewedMark>;
+}
+
+/**
+ * The person's Reviewed mark on a PR (not a review on the forge, not a review thread): when, ISO, and the head commit
+ * it was made at (null when unknown). A PR whose head is another now has new commits since.
+ */
+export interface InboxPullReviewedMark {
+  at: string;
+  sha: string | null;
 }
 
 /** A PR the person hid from their lists: nothing is done on the forge. `at`: when, ISO. */

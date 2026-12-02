@@ -25199,6 +25199,20 @@
       }
     },
     {
+      "id": "undecided-window-api-inbox-pulls-reviewed",
+      "title": "window:/api/inbox/pulls/reviewed",
+      "surface": [
+        "window:/api/inbox/pulls/reviewed"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-02",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-door-get-threads-id-swarm",
       "title": "door:GET threads/:id/swarm",
       "surface": [

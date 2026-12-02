@@ -1,7 +1,8 @@
 /**
  * "Show last sent": the person's latest send per thread on a real store in a temp dir (`InboxStore.personLastSent`,
  * core inbox-last-sent.ts). Failures to catch: an agent's message, a 👍 (and the note that carries it) or a Re-ask's
- * absence moving the send; answers with no words read as nothing; the newer of two sends not winning; a taken-back
+ * absence moving the send; answers with no words read as nothing; a reply that only carries comments read as nothing
+ * (then the window showed the agent's later words) or as the Inbox's feedback words; the newer of two sends not winning; a taken-back
  * message still read; the Inbox's `:::run` / `:::secret` note read as a send; a list read with nothing changed walking
  * the messages again, or a new send not read; and `last_sent` leaking onto `store.listRow` / `store.listRows`, which agents read through
  * (only the window's and the phone's rows carry it: packages/server/inbox.ts `withActed`).
@@ -71,6 +72,19 @@ describe("the person's last send in a thread", () => {
     clock.now = START + 2 * MIN;
     store.sendReply(again.id, { idempotency_key: "a2", words: "Tell Charlie Dunn first.", questions: [{ key: q!.key, revision: q!.revision, answer: { v: 1, key: q!.key, kind: q!.kind as "single", prompt: q!.prompt, selected: ["Yes"] } }] });
     expect(store.personLastSent(again.thread_id)).toEqual({ at: at(START + 2 * MIN), text: "Answered 1 question. Tell Charlie Dunn first." });
+  });
+
+  test("a reply that only comments on the agent's message, with a question left open, reads as the comment, also after the agent answers it", () => {
+    const { store, clock, ask } = setup();
+    const asked = ask("A correction to the history table.\n\n:::question\nShip it now?\n\n- [ ] Yes\n- [ ] No\n:::");
+    store.saveMessageAnnotation(asked.id, { id: "ann-1", blockId: "block-0", startOffset: 2, endOffset: 12, type: "COMMENT", text: "Newest first, please.", originalText: "correction", createdA: 1 });
+    clock.now = START + MIN;
+    const feedback = '# Feedback on your messages\n\nThe following feedback is on the text of your messages in this thread.\n\n## Feedback on your message\n\n### 1. Feedback on: "correction"\n> Newest first, please.\n\n---';
+    store.sendReply(asked.id, { idempotency_key: "c1", feedback, annotation_ids: ["ann-1"] });
+    expect(store.personLastSent(asked.thread_id)).toEqual({ at: at(START + MIN), text: "Newest first, please." });
+    clock.now = START + 5 * MIN;
+    store.sendMessage({ project_id: asked.project_id, author: AGENT, reply_to: asked.id, body: "Agreed, and it is going: newest first." });
+    expect(store.personLastSent(asked.thread_id)).toEqual({ at: at(START + MIN), text: "Newest first, please." });
   });
 
   test("a New message the person started is a send", () => {

@@ -28,6 +28,7 @@ import { useHeldReviews } from './heldReviews';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar } from '../components/HeldNoticeLine';
 import { heldCountLine } from '../newsWords';
 import { useShowListNotices } from './listNotices';
+import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, useReviewedMarks } from './reviewedMarks';
 
 /** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and keys. */
 const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
@@ -171,8 +172,8 @@ function HiddenFold({
 }
 
 /**
- * Reviews' rows' right-click menu (and the menu key, Shift+F10; a long press on a phone): Hide, on a row about open
- * PRs or an open layer's row (that one PR). The list's body is its trigger (`className`, `.ib-lbody`), so the bands
+ * Reviews' rows' right-click menu (and the menu key, Shift+F10; a long press on a phone): Mark reviewed or Mark not
+ * reviewed, Ship, Hide, on a row about open PRs or an open layer's row (that one PR). The list's body is its trigger (`className`, `.ib-lbody`), so the bands
  * stay its direct children.
  */
 export function ReviewsMenu({
@@ -180,6 +181,7 @@ export function ReviewsMenu({
   links,
   phone,
   onHide,
+  onMarkReviewed,
   onTarget,
   className,
   busy,
@@ -191,10 +193,12 @@ export function ReviewsMenu({
   phone: boolean;
   /** Absent: no menu, the browser's own. */
   onHide?: (pulls: InboxPull[]) => void;
+  /** Mark the row's open PRs reviewed (`on`) or not (reviewedMarks.ts), first in the menu. Absent: no such items. */
+  onMarkReviewed?: (pulls: InboxPull[], on: boolean) => void;
   onTarget: (id: string | null) => void;
   className: string;
   busy?: boolean;
-  /** Ship (ShipMenu.tsx), first in the menu of a row about one open PR. Absent: no Ship. */
+  /** Ship (ShipMenu.tsx), after Mark reviewed in the menu of a row about one open PR. Absent: no Ship. */
   ship?: ShipHandlers;
   children: React.ReactNode;
 }) {
@@ -224,6 +228,8 @@ export function ReviewsMenu({
   const target = menu.targetId ? (hideable.get(menu.targetId) ?? null) : null;
   const targetId = target ? menu.targetId! : null;
   const targetPulls = target?.pulls ?? [];
+  // Mark reviewed / Mark not reviewed (reviewedMarks.ts): over the row's open PRs, a stack's every open layer.
+  const choices = markChoices(targetPulls, useReviewedMarks());
   const title = target?.title ?? 'Review';
   const shipTo = target && ship ? shipTarget(target.row, target.pulls, ship.repoProjects) : null;
   const shipNow = shipTo ? (ship?.ships.get(shipTo.pull.key) ?? null) : null;
@@ -251,6 +257,19 @@ export function ReviewsMenu({
                 <div className="ib-pm-title" dir="auto" aria-hidden="true">
                   {title}
                 </div>
+                {onMarkReviewed && choices.mark && (
+                  <Menu.Item className="ib-pmi" label={MARK_REVIEWED} onClick={() => onMarkReviewed(targetPulls, true)} data-reviews-mark="on">
+                    <Icon name="checkCircle" size={15} />
+                    {MARK_REVIEWED}
+                  </Menu.Item>
+                )}
+                {onMarkReviewed && choices.unmark && (
+                  <Menu.Item className="ib-pmi" label={MARK_NOT_REVIEWED} onClick={() => onMarkReviewed(targetPulls, false)} data-reviews-mark="off">
+                    <Icon name="x" size={15} />
+                    {MARK_NOT_REVIEWED}
+                  </Menu.Item>
+                )}
+                {onMarkReviewed && <Menu.Separator className="ib-pm-sep" />}
                 {shipTo && ship && (
                   <ShipMenuItems
                     shipping={shipping}

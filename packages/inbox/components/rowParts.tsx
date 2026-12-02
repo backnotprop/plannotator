@@ -98,7 +98,7 @@ export const RowTimeBy = createContext<((row: InboxListRow) => string) | null>(n
  */
 const RowPreviewBy = createContext<((row: InboxListRow) => string | null) | null>(null);
 
-/** The row's preview from its list (`RowPreviewBy`), or null: then the row's own (InboxList.tsx `previewOf`). */
+/** The row's preview from its list (`RowPreviewBy`; '' is none at all), or null: then the row's own (InboxList.tsx `previewOf`). */
 export function useListPreview(row: InboxListRow): string | null {
   return useContext(RowPreviewBy)?.(row) ?? null;
 }

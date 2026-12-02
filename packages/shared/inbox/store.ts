@@ -9030,10 +9030,17 @@ export class InboxStore {
     let sent: InboxRowLastSent | null = null;
     for (let i = ids.length - 1; i >= 0 && !sent; i--) {
       const message = this.messages.get(ids[i]!);
-      if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message]);
+      if (message && !message.taken_back_at && isInboxPersonSend(message)) sent = inboxLastSent([message], (id) => this.sentCommentWords(threadId, id));
     }
     this.lastSends.set(threadId, { version, sent });
     return sent;
+  }
+
+  /** The words of the comments a reply carried, oldest first: read for a send with no words of its own (`personLastSent`). */
+  private sentCommentWords(threadId: string, replyId: string): string[] {
+    const carried = [...this.annotations.values()].filter((record) => record.thread_id === threadId && record.sent_reply_id === replyId && record.removed_at === null);
+    carried.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return carried.flatMap((record) => (typeof record.annotation.text === "string" && record.annotation.text.trim() ? [record.annotation.text] : []));
   }
 
   /** A message first applied at `seq`: its session's latest, when it is an agent's and the newest of that session's. */
