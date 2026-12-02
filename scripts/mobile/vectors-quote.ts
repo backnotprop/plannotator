@@ -4,11 +4,14 @@
  * it with a blank line); the window leaves it out when it draws the reply (`withoutInboxReplyQuoteLead`) and shows a
  * quiet line instead. ↩ quotes a whole message only when an agent wrote after it (packages/inbox/replyQuote.ts
  * `arrowQuotesWhole`), and what ↩ does to the reply box (`arrowReply`: the quote it leaves and the agent it aims at).
- * The store quotes a whole message as its excerpt (`inboxReplyQuoteExcerpt`). The phone draws and decides the same;
+ * The store quotes a whole message as its excerpt (`inboxReplyQuoteExcerpt`). A diagram's part quoted into a reply
+ * shows on its quote line as "Part · Drawing" (packages/core/inbox-diagram-part-quote.ts `inboxDiagramPartQuoteShown`),
+ * not as the words its agent gets. The phone draws and decides the same;
  * this suite holds it to the window's own functions.
  * scripts/mobile/vectors.ts writes vectors/quote.json from it.
  */
 import { inboxReplyQuoteExcerpt, inboxReplyQuoteLead, withoutInboxReplyQuoteLead, type InboxReplyQuoteWhose } from '../../packages/core/inbox-reply-quote';
+import { inboxDiagramPartQuote, inboxDiagramPartQuoteShown, type InboxDiagramPartQuoteScope } from '../../packages/core/inbox-diagram-part-quote';
 import type { InboxMessageWire } from '../../packages/core/inbox-types';
 import { arrowQuotesWhole, arrowReply } from '../../packages/inbox/replyQuote';
 import { readRepoText } from './lib';
@@ -30,6 +33,10 @@ type Fixture = {
   arrows: string[];
   /** Messages quoted whole. */
   excerpts: { kind: 'agent' | 'person'; body: string }[];
+  /** Diagram parts quoted into a reply (`inboxDiagramPartQuote`). */
+  parts: { scope: InboxDiagramPartQuoteScope; provenance: string }[];
+  /** Words a person selected, which the quote line shows in quotes. */
+  selections: string[];
 };
 
 /** The words a person selected, in the arrow cases. */
@@ -60,5 +67,10 @@ export function quoteVectors(about: string): unknown {
     return { shape, presses: presses.map((p) => ({ ...p, quote: p.quote === undefined ? 'keep' : p.quote })) };
   });
   const excerpts = fixture.excerpts.map((message) => ({ ...message, excerpt: inboxReplyQuoteExcerpt({ author: { kind: message.kind }, body: message.body }) }));
-  return { about, leads, bodies, threads, selected: SELECTED, arrows, excerpts };
+  // A quote's words and what its line shows: a diagram's part as "Part · Drawing", any other words (null) in quotes.
+  const lines = [...fixture.parts.map((p) => inboxDiagramPartQuote(p.scope, p.provenance)), ...fixture.selections].map((words) => ({
+    words,
+    part: inboxDiagramPartQuoteShown(words),
+  }));
+  return { about, leads, bodies, threads, selected: SELECTED, arrows, excerpts, lines };
 }

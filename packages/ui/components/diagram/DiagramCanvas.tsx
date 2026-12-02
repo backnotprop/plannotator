@@ -136,6 +136,7 @@ export function DiagramCanvas({
   fitMaxScale,
   controlsReserve,
   fitWidth,
+  stripEnd,
 }: {
   /** The last good render's sanitized svg root, or null before the first. */
   svgNode: SVGSVGElement | null;
@@ -175,6 +176,8 @@ export function DiagramCanvas({
   controlsReserve?: ControlsReserve;
   /** Opt-in: Fit fits the host's width (`fitWidthInHost`), for a host whose box hugs the drawing. Absent: as before. */
   fitWidth?: FitWidth;
+  /** Opt-in: a host's own control at the end of the zoom strip (for example, open the drawing large). */
+  stripEnd?: ReactNode;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -594,6 +597,7 @@ export function DiagramCanvas({
         >
           <Plus aria-hidden="true" />
         </Button>
+        {stripEnd}
       </div>
     </div>
   );

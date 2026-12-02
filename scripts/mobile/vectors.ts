@@ -371,7 +371,7 @@ export async function generateVectors(): Promise<Output[]> {
     },
     {
       path: VECTORS.quote,
-      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole).', QUOTE_FIXTURE))),
+      text: jsonText(quoteVectors(about('The lead the Inbox writes in front of a quoting reply\'s words (inboxReplyQuoteLead), each body with it and what the window draws of it (withoutInboxReplyQuoteLead), and in each thread which messages ↩ quotes whole (arrowQuotesWhole), and what a quote\'s line shows for a diagram\'s part (inboxDiagramPartQuoteShown).', QUOTE_FIXTURE))),
     },
     {
       path: VECTORS.writing,
