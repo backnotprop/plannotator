@@ -87,6 +87,10 @@
   /* Floating panes (--ib-soft-panes): gutters, corners, the panes' shadow, no rules between them. */
   --ib-gutter-s: var(--ib-soft-panes) 4px;
   --ib-gutter: var(--ib-gutter-s, 0px);
+  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side).
+     The window's right edge has no gutter: the pane against it runs to the edge with square right corners (below). */
+  --ib-pane-gap-s: var(--ib-soft-panes) 8px;
+  --ib-pane-gap: var(--ib-pane-gap-s, 0px);
   --ib-pane-r-s: var(--ib-soft-panes) var(--ib-lr-pane);
   --ib-pane-r: var(--ib-pane-r-s, 0px);
   --ib-pane-shadow-s: var(--ib-soft-panes) var(--ib-pane-shadow-soft);
@@ -1045,7 +1049,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 }
 
 /* main list */
-.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: var(--ib-gutter); gap: var(--ib-gutter); }
+.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: var(--ib-gutter) 0 var(--ib-gutter) var(--ib-gutter); gap: var(--ib-pane-gap); }
 /* Each pane is a card on the ground: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
 .ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); min-height: 0; }
 /* Each takes the card's colour under the panes switch. Off, today's: the thread pane its own card, a file the
@@ -1056,19 +1060,24 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    Settings, Drafts and What's new scroll themselves, which clips them to their corners already. */
 .ib-main > :is(.ib-pane, .ib-view:not(.ib-full), .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { overflow: var(--ib-clip-s, visible); }
 .ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 var(--ib-pane-r) var(--ib-pane-r); }
+/* The pane against the window's right edge (the last one drawn: the list alone, a thread, a file beside it, a page) runs
+   to the edge: square right corners, and its ring falls past the edge, so no line doubles the window's. With "Threads
+   side by side" on, the thread's place (panes/paneKeeper.tsx PaneDock) stays last even with no thread in it, and draws
+   nothing then (its pane node is empty): the pane before it, the list or the empty thread panel, is the one at the edge. */
+.ib-main > :last-child, .ib-main > :has(+ .ib-panehost:last-child > .ib-panedock:empty), :where(.ib-main > .ib-panehost:last-child) > .ib-panedock > :last-child, .ib-main > .ib-listcol:is(:last-child, :has(+ .ib-panehost:last-child > .ib-panedock:empty)) > .ib-lbody { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .ib-listcol { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .ib-listcol.ib-narrow { flex: none; width: 380px; border-right: 1px solid var(--ib-pane-line); }
 /* Beside a thread, off phones, the column has the sidebar's resize edge
    (shell/ListColumnEdge.tsx sets its width): never narrower than 380px, and
    never so wide that the thread pane gets less than 480px. min-width wins
    when the window has room for neither. */
-.ib-listcol.ib-resizable { position: relative; min-width: 380px; max-width: calc(100% - 480px - var(--ib-gutter)); }
-/* The edge sits in the middle of the gutter between the two panes. */
-.ib-listcol > .ib-listedge { position: absolute; top: 0; bottom: 0; right: calc(var(--ib-gutter) / -2); z-index: 5; display: flex; }
+.ib-listcol.ib-resizable { position: relative; min-width: 380px; max-width: calc(100% - 480px - var(--ib-pane-gap)); }
+/* The edge sits in the middle of the gap between the two panes. */
+.ib-listcol > .ib-listedge { position: absolute; top: 0; bottom: 0; right: calc(var(--ib-pane-gap) / -2); z-index: 5; display: flex; }
 /* Its grab area lies on the thread pane's side of the line (the sidebar's is
    centred on it), so a classic scrollbar at the list's right edge stays
    grabbable all the way across. */
-.ib-listedge .ib-handle-hit { left: calc(var(--ib-gutter) / -2); right: calc(-12px + var(--ib-gutter) / 2); }
+.ib-listedge .ib-handle-hit { left: calc(var(--ib-pane-gap) / -2); right: calc(-12px + var(--ib-pane-gap) / 2); }
 /* Its focus track stays centred on the line, but only draws: it never takes the pointer from the scrollbar. */
 .ib-listedge .ib-handle-track { pointer-events: none; }
 .ib-lhead { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 22px 0 max(22px, var(--ib-controls-left, 0px)); flex: none; }
