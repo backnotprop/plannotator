@@ -319,6 +319,42 @@ test("the diff display switch and a file's switch in its sem chip each bring bac
   }
 });
 
+test("a file's own tab draws its moves as All changes does, and its switch is the one All changes has", async () => {
+  const session = await review();
+  try {
+    const { context, page } = await open(browser, session.url);
+    await expect(note(page, 'semantic')).toHaveCount(2, { timeout: 30_000 });
+    await page.getByRole('treeitem', { name: /users\.ts/ }).first().click();
+    const fileTab = page.locator('[data-pane-tab="review-diff"]').filter({ hasText: 'users.ts' }).first();
+    await expect(fileTab).toHaveAttribute('aria-selected', 'true');
+    const chip = page.locator('[data-semantic-note]:visible');
+    await expect(chip).toHaveAttribute('data-semantic-note', 'semantic', { timeout: 30_000 });
+    await expect(chip).toHaveAttribute('aria-label', /1 moved, 1 moved & edited$/);
+    await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines').first()).toBeVisible();
+    await shot(page, 'file-tab-semantic');
+
+    // Off in the tab: the tab is plain, and so is the file in All changes.
+    await flip(page, chip);
+    await expect(chip).toHaveAttribute('data-semantic-note', 'off');
+    await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-pane-tab="review-all-files"]').first().click();
+    const usersChip = page.locator('[data-file-header]').filter({ hasText: 'users.ts' }).first().locator('[data-semantic-note]');
+    await expect(usersChip).toHaveAttribute('data-semantic-note', 'off');
+
+    // On again in All changes: on in the tab.
+    await flip(page, usersChip);
+    await expect(usersChip).toHaveAttribute('data-semantic-note', 'semantic');
+    await page.keyboard.press('Escape');
+    await fileTab.click();
+    await expect(chip).toHaveAttribute('data-semantic-note', 'semantic');
+    await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines').first()).toBeVisible();
+    await context.close();
+  } finally {
+    await session.close();
+  }
+});
+
 test("a file's sem chip keeps its popover open while its switch flips the file, by mouse and by a tap on a phone", async () => {
   const session = await review();
   try {
