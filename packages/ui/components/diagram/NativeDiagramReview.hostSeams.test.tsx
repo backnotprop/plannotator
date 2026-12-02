@@ -203,6 +203,42 @@ describe.if(hasDom)('native diagram review: host seams', () => {
     expect(pin(drafted.id)?.getAttribute('aria-label')).toBe('Comment 1 on Server');
   });
 
+  test('host composer with Ask AI: a bare part’s click still opens its card, with Comment (to the host) and Ask AI', async () => {
+    const block = fence('block-0', source);
+    let draft: HostDraft | null = null;
+    const asked: string[] = [];
+    await render(<NativeDiagramBlock block={block} annotations={[]} notes="host" onHostDraft={d => { draft = d; }}
+      onAskAI={(question, context) => { asked.push(`${context?.text}: ${question}`); }} />);
+    await until(() => !!host.querySelector('[data-native-focus]'), 'the drawing');
+    // Server has no references and no summary; the host's box cannot hold Ask AI, so the card opens as on main.
+    await act(async () => buttonNamed('panel Server')!.click());
+    const card = host.querySelector('.ndr-card')!;
+    expect(card).not.toBeNull();
+    expect([...card.querySelectorAll('.ndr-actions button')].map(b => b.textContent)).toEqual(['Comment', 'Ask AI']);
+    expect(draft).toBeNull();
+    await act(async () => buttonNamed('Comment', card)!.click());
+    expect(draft!.annotation.diagramAnchor).toMatchObject({ id: 'server' });
+    await act(async () => draft!.cancel());
+    await act(async () => buttonNamed('panel Server')!.click());
+    await act(async () => buttonNamed('Ask AI', host.querySelector('.ndr-card')!)!.click());
+    expect(host.querySelector('[role=dialog][aria-label="Ask AI"]')).not.toBeNull();
+  });
+
+  test('host composer through the Viewer (onNativeDiagramHostDraft) with the document’s Ask AI: a bare part keeps Ask AI', async () => {
+    const drafts: (HostDraft | null)[] = [];
+    await render(<NativeDiagramProvider>
+      <Viewer blocks={[fence('block-0', source)]} markdown={`\`\`\`plannotator-diagram\n${source}\n\`\`\``} annotations={[]} onAddAnnotation={() => {}}
+        onSelectAnnotation={() => {}} selectedAnnotationId={null} mode="selection"
+        nativeDiagramNotes="host" onNativeDiagramHostDraft={d => drafts.push(d)} onAskAI={() => {}} />
+    </NativeDiagramProvider>);
+    await until(() => !!host.querySelector('[data-native-focus]'), 'the drawing');
+    await act(async () => buttonNamed('panel Server')!.click());
+    const card = host.querySelector('.ndr-card')!;
+    expect(card).not.toBeNull();
+    expect([...card.querySelectorAll('.ndr-actions button')].map(b => b.textContent)).toEqual(['Comment', 'Ask AI']);
+    expect(drafts.filter(Boolean)).toHaveLength(0);
+  });
+
   test('absent options: a pin opens its note with Edit in the frame and its markup is today’s', async () => {
     let edited = '';
     await review({ onEditComment: (id, text) => { edited = id + text; } });

@@ -400,7 +400,10 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     const part = parts.get(partKey(anchor));
     // A part with no references and no summary has nothing to show but its title: a click starts its comment. Not
     // under a finger: the editor would raise a phone's keyboard on a tap meant to look, so the card shows as before.
-    if (part && !part.refs.length && !part.summary && writer && !chrome.finger()) {
+    // The frame's own editor keeps the card's other actions as icons; a host's composer cannot, so where the card
+    // offers more than Comment (Ask AI, a host's actions) it still opens there.
+    const more = !!onAskAI || !!partActions?.length;
+    if (part && !part.refs.length && !part.summary && writer && !chrome.finger() && (writer === 'frame' || !more)) {
       onSelectComment?.(null);
       if (writer === 'host') {
         handedOff.current = partKey(anchor);
