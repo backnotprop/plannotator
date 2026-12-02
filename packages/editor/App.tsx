@@ -55,11 +55,14 @@ import { ExportModal } from '@plannotator/ui/components/ExportModal';
 import { ImportModal } from '@plannotator/ui/components/ImportModal';
 import { ConfirmDialog } from '@plannotator/ui/components/ConfirmDialog';
 import { Annotation, AnnotationType, Block, EditorMode, type CodeAnnotation, type DocumentRenderAs, type InputMethod, type ImageAttachment, type ActionsLabelMode } from '@plannotator/ui/types';
+import { NativeDiagramProvider } from '@plannotator/ui/components/diagram/NativeDiagramProvider';
 import { ThemeProvider } from '@plannotator/ui/components/ThemeProvider';
 import { RefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/utils/refCard';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { linearLinkCardProvider } from '@plannotator/ui/utils/linearLinkCards';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { Tooltip, TooltipProvider } from '@plannotator/ui/components/Tooltip';
 import { AnnotationToolstrip } from '@plannotator/ui/components/AnnotationToolstrip';
 import { StickyHeaderLane } from '@plannotator/ui/components/StickyHeaderLane';
@@ -92,7 +95,8 @@ import { getDefaultNotesApp } from '@plannotator/ui/utils/defaultNotesApp';
 import { agentSwitchTargetLabel, getAgentSwitchDefaults, getAgentSwitchSettings, getEffectiveAgentName } from '@plannotator/ui/utils/agentSwitch';
 import { adoptServerSession, currentServerSession, noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '@plannotator/ui/utils/serverSession';
 import { aiChatStorageKey } from '@plannotator/ui/utils/aiChatPersistence';
-import { assertSendOk, PLAN_REVISED_CODE, refusalCode, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { assertSendOk, decisionSendSignal, PLAN_REVISED_CODE, refusalCode, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { SharedEventSource } from '@plannotator/ui/utils/sharedEventSource';
 import { dismissSendFailureToast, sendSettled, sendStarted, showSendFailureToast } from '@plannotator/ui/components/SendFailureToast';
 import { ServerSessionReplacedBanner } from '@plannotator/ui/components/ServerSessionReplacedBanner';
 import { getPlanSaveSettings } from '@plannotator/ui/utils/planSave';
@@ -166,6 +170,10 @@ import {
 import { useScrollKeyRouting } from '@plannotator/ui/hooks/useScrollKeyRouting';
 import { useOverlayViewport } from '@plannotator/ui/hooks/useOverlayViewport';
 import { useCompactTouchLayout, useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
+import { useEdgeSwipe } from '@plannotator/ui/hooks/useEdgeSwipe';
+import { usePanelDrag } from '@plannotator/ui/hooks/usePanelDrag';
+import { usePanelPresence } from '@plannotator/ui/hooks/usePanelPresence';
+import { usePanelScrollLock } from '@plannotator/ui/hooks/usePanelScrollLock';
 import { useViewportEnvironment } from '@plannotator/ui/hooks/useViewportEnvironment';
 import {
   getPermissionModeSettings,
@@ -381,6 +389,8 @@ import {
 import { pickRestoredSingleFileDraftToDisplay } from './draftRestoreSelection';
 import { scrollableEditSurface } from './editScroll';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 // Plannotator's own plan review and annotate: the selection toolbar's Copy
 // copies rich text, and on a touch screen the toolbar sits below the selection
@@ -964,6 +974,7 @@ const App: React.FC = () => {
   const [compactPlanSurface, setCompactPlanSurface] = useState<CompactPlanSurface>(COMPACT_PLAN_ARTIFACT);
   const compactPlanSurfaceTriggerRef = useRef<HTMLElement | null>(null);
   const [compactNavigatorTab, setCompactNavigatorTab] = useState<SidebarTab>('toc');
+  const navigationScrollPositions = useRef(new Map<string, number>());
   const [compactPendingFilePath, setCompactPendingFilePath] = useState<string | null>(null);
   const compactPendingFileRef = useRef<string | null>(null);
   const isCompactNavigatorOpen = isCompactTouchLayout && compactPlanSurface.type === 'navigator';
@@ -974,6 +985,17 @@ const App: React.FC = () => {
   const isCompactAnnotationsOpen = isCompactTouchLayout && compactPlanSurface.type === 'annotations';
   const isCompactAIOpen = isCompactTouchLayout && compactPlanSurface.type === 'ai';
   const isCompactReviewOpen = isCompactTouchLayout && compactPlanSurface.type === 'review';
+  const navigatorSelector = '#pn-compact-plan-navigator';
+  const navigatorDrag = usePanelDrag({
+    selector: navigatorSelector,
+    onClose: () => closeCompactNavigator(),
+  });
+  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, isCompactTouchLayout);
+  const annotationsPresence = usePanelPresence(isCompactAnnotationsOpen, isCompactTouchLayout);
+  const aiPresence = usePanelPresence(isCompactAIOpen, isCompactTouchLayout);
+  usePanelScrollLock(isCompactTouchLayout && (
+    navigatorPresence.present || annotationsPresence.present || aiPresence.present || isCompactReviewOpen
+  ));
   const effectivePanelOpen = shouldPresentDesktopPlanPanel(isCompactTouchLayout, isPanelOpen);
 
   // Resolved high, not at render time, because `isRightPanelVisible` is what
@@ -1463,7 +1485,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!isPlanDiffActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !isImeCompositionKey(e)) {
         setIsPlanDiffActive(false);
       }
     };
@@ -2832,8 +2854,12 @@ const App: React.FC = () => {
     if (!isApiMode || isSharedSession) return;
     setRefCardTransport(refCardRouteTransport('/api/ref'));
     const removeLinearCards = registerRefCardProvider(linearLinkCardProvider);
+    const removeProfileCards = registerRefCardProvider(profileLinkCardProvider);
+    const removeXCards = registerRefCardProvider(xProfileCardProvider);
     return () => {
       removeLinearCards();
+      removeProfileCards();
+      removeXCards();
       setRefCardTransport(null);
     };
   }, [isApiMode, isSharedSession]);
@@ -3873,7 +3899,7 @@ const App: React.FC = () => {
 
     const dirs = sourceWatchSubscription.dirs;
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
-    const source = new EventSource(`/api/reference/files/stream?${sourceWatchSubscription.query}`);
+    const source = new SharedEventSource(`/api/reference/files/stream?${sourceWatchSubscription.query}`);
 
     const schedule = (dir?: string) => {
       const key = dir ?? '*';
@@ -4242,7 +4268,7 @@ const App: React.FC = () => {
     if (typeof EventSource === 'undefined') return;
     if (!shouldConnectAnnotateClientLease({ annotateMode, isSharedSession, submitted, clientLease })) return;
 
-    const stream = openAnnotateClientLeaseStream(EventSource);
+    const stream = openAnnotateClientLeaseStream(SharedEventSource);
     return () => stream.close();
   }, [annotateMode, isSharedSession, submitted, clientLease]);
 
@@ -4705,8 +4731,10 @@ const App: React.FC = () => {
       }
       sentFeedback = body.feedback;
 
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(body)),
       }).catch(throwUnreachable);
@@ -4750,8 +4778,10 @@ const App: React.FC = () => {
       const planSaveSettings = getPlanSaveSettings();
       const payload = getCurrentFeedbackPayload(checkedSavedFileChanges);
       sentPayload = payload;
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/deny'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession({
           draftGeneration: getDraftGeneration(),
@@ -4871,8 +4901,10 @@ const App: React.FC = () => {
         // host that must not start an agent turn for it can tell (#1701).
         ...(isEmptyFeedbackSentinel(feedback) ? { nothingToSend: true } : {}),
       };
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/feedback'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(body)),
       }).catch(throwUnreachable);
@@ -4935,8 +4967,10 @@ const App: React.FC = () => {
         ? getCurrentFeedbackPayload(checkedSavedFileChanges)
         : '';
       sentFeedback = feedback;
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(buildAnnotateApprovalBody({
           supported: approvalNotesSupported,
@@ -4975,6 +5009,7 @@ const App: React.FC = () => {
   const handleAnnotateExit = useCallback(async () => {
     setIsExiting(true);
     try {
+      flushToolbarCounts();
       const res = await fetch(withDraftClient(withServerSessionQuery(withDraftGeneration('/api/exit'))), { method: 'POST' });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
@@ -7337,6 +7372,17 @@ const App: React.FC = () => {
     ? compactNavigatorTab
     : (compactNavigatorTabs[0] ?? 'toc');
 
+  useEdgeSwipe({
+    enabled: isCompactTouchLayout && (compactNavigatorAvailable || isCompactAnnotationsOpen || isCompactAIOpen)
+      && compactPlanSurface.type !== 'review' && !goalSetupMode,
+    drag: { left: navigatorDrag.gesture },
+    panel: isCompactNavigatorOpen ? {
+      side: 'left', selector: navigatorSelector, onClose: closeCompactNavigator, trackDrag: true,
+    } : isCompactAnnotationsOpen || isCompactAIOpen ? {
+      side: 'right', selector: `#pn-compact-plan-${compactPlanSurface.type}`, onClose: closeCompactPlanSurface,
+    } : undefined,
+  });
+
   useEffect(() => {
     if (isCompactNavigatorOpen && !compactNavigatorAvailable) {
       closeCompactNavigator(false);
@@ -7408,6 +7454,8 @@ const App: React.FC = () => {
     return (
       <SidebarContainer
         presentation={presentation}
+        closing={compact && navigatorPresence.closing}
+        scrollPositions={compact ? navigationScrollPositions.current : undefined}
         activeTab={compact ? effectiveCompactNavigatorTab : sidebar.activeTab}
         onTabChange={handleNavigatorTabChange}
         onClose={compact ? closeCompactNavigator : sidebar.close}
@@ -7592,12 +7640,14 @@ const App: React.FC = () => {
 
   return (
     <ThemeProvider defaultTheme="dark" manageFavicon>
+      <NativeDiagramProvider>
       <TooltipProvider disableHoverableContent>
       <div
         ref={refCardRootRef}
         data-print-region="root"
         data-pn-browser-canvas={browserCanvas}
         data-pn-compact-touch-layout={usesDocumentScroll ? 'true' : undefined}
+        data-pn-swipe-surface={usesDocumentScroll || undefined}
         data-pn-document-scroll={usesDocumentScroll ? 'true' : undefined}
         className={`pn-app-viewport flex flex-col ${usesDocumentScroll ? 'overflow-visible' : 'overflow-hidden'} ${browserCanvas === 'card' ? 'bg-card' : 'bg-background'}`}
       >
@@ -7701,11 +7751,12 @@ const App: React.FC = () => {
             viewport, which makes every "jump to heading" tap a silent no-op. */}
         <ScrollViewportProvider viewport={scrollViewport}>
 
-        {isCompactNavigatorOpen && compactNavigatorAvailable && renderPlanSidebar('overlay')}
+        {navigatorPresence.present && compactNavigatorAvailable && renderPlanSidebar('overlay')}
 
-        {isCompactAnnotationsOpen && (
+        {annotationsPresence.present && (
           <CompactPlanStage
             id="pn-compact-plan-annotations"
+            closing={annotationsPresence.closing}
             title="Annotations"
             subtitle={compactDocumentTitle}
             count={feedbackAnnotationCount}
@@ -7717,9 +7768,10 @@ const App: React.FC = () => {
           </CompactPlanStage>
         )}
 
-        {isCompactAIOpen && canUseAskAI && (
+        {aiPresence.present && canUseAskAI && (
           <CompactPlanStage
             id="pn-compact-plan-ai"
+            closing={aiPresence.closing}
             title="Ask AI"
             subtitle={compactDocumentTitle}
             count={visibleAIMessages.length}
@@ -7734,6 +7786,7 @@ const App: React.FC = () => {
         {isCompactReviewOpen && compactReviewActions.length > 0 && (
           <CompactPlanStage
             id="pn-compact-plan-review"
+            animated={false}
             title="Review"
             subtitle={compactDocumentTitle}
             onClose={closeCompactPlanSurface}
@@ -8195,6 +8248,11 @@ const App: React.FC = () => {
                     maxWidth={annotateReaderMaxWidth}
                     onOpenLinkedDoc={handleOpenLinkedDoc}
                     onOpenCodeFile={codeFilePopout.open}
+                    onOpenDiagramFile={!projectRoot || !isApiMode ? undefined : (ref) => {
+                      const path = `${projectRoot.replace(/[\\/]$/, '')}/${ref.path}`;
+                      if (/\.(?:mdx?|adoc|asciidoc|html?|diagram\.json)$/i.test(ref.path)) handleOpenLinkedDoc(path);
+                      else codeFilePopout.open(path + (ref.start ? `:${ref.start}${ref.end ? `-${ref.end}` : ''}` : ''));
+                    }}
                     linkedDocInfo={
                       linkedDocHook.isActive
                         ? {
@@ -8606,6 +8664,7 @@ const App: React.FC = () => {
         />
       </div>
       </TooltipProvider>
+      </NativeDiagramProvider>
     </ThemeProvider>
   );
 };

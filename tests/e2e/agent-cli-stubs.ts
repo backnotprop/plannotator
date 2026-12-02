@@ -49,6 +49,8 @@ export const AGENT_CLIS = [
   'cswap',
   // Not an agent: T3 Code's command, through which the Inbox puts a reply into a T3 thread.
   't3',
+  // Not an agent: Orca's command (`orca-ide` on Linux), through which the Inbox starts and reaches a chat in Orca.
+  'orca', 'orca-ide',
 ] as const;
 
 /** Marks the runner's PATH as already guarded (the folder), so a second config load adds nothing. */

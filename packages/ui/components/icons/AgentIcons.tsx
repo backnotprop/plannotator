@@ -8,6 +8,7 @@ import { useId } from 'react';
 import type React from 'react';
 import { MUSE_MARK_GRADIENT, MUSE_MARK_PATH, MUSE_MARK_STOPS } from './museMark';
 import { HERMES_AGENT_MASK_DARK, HERMES_AGENT_MASK_LIGHT } from './hermesAgentMask';
+import { CLINE_BOT_PATHS } from './clineMark';
 
 const HERMES_AGENT_STYLE = {
   '--ib-hermes-light': `url("${HERMES_AGENT_MASK_LIGHT}")`,
@@ -68,6 +69,17 @@ export function CopilotIcon({ className }: { className?: string }) {
   );
 }
 
+// Cline's bot (clineMark.ts), in currentColor like OpenCodeIcon.
+export function ClineIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 112 112" className={className} xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" data-mark="cline">
+      {CLINE_BOT_PATHS.map((d) => (
+        <path key={d} d={d} fill="currentColor" />
+      ))}
+    </svg>
+  );
+}
+
 // Cursor brand mark — from packages/ui/components/icons/app/cursor.svg
 // (black rounded square + white cursor facet).
 export function CursorIcon({ className }: { className?: string }) {
@@ -98,6 +110,20 @@ export function T3Icon({ className }: { className?: string }) {
     <svg viewBox="12.7 15.5 100 100" className={className} xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" data-mark="t3">
       <path
         d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+// Orca's mark: the one path of Orca's own logo (github.com/stablyai/orca, resources/logo.svg at 2d4f43d8e8, MIT,
+// "Copyright (c) 2026 Lovecast Inc."). White there, so currentColor here; the shape itself unchanged, its group's
+// translate folded into the viewBox, which is cropped to the shape so it reads at 16px.
+export function OrcaIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="6.67 70.67 318.6 202.67" className={className} xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" data-mark="orca">
+      <path
+        d="m 177.81311,248.33334 c 23.82304,-41.29793 40.54045,-66.84626 49.51207,-75.66667 6.81685,-6.70196 10.07373,-8.7374 20.07265,-12.54475 34.57822,-13.16655 61.04674,-26.78733 72.37222,-37.24295 9.62924,-8.88966 9.34286,-9.01142 -23.43671,-9.964 -35.71756,-1.03796 -43.72989,0.42119 -62.17546,11.323 -16.72118,9.88265 -34.20103,30.11225 -42.74704,49.47157 -2.57353,5.82985 -14.81294,44.3056 -27.96399,87.90747 -2.86036,9.48343 -3.02466,11.71633 -0.86213,11.71633 0.44382,0 7.29659,-11.25 15.22839,-25 z m -65.14644,-8.32267 C 120,239.3326 130.5,237.50979 136,235.95998 c 5.5,-1.5498 12.25,-3.13783 15,-3.52895 2.75,-0.39111 5,-0.95485 5,-1.25275 0,-0.29789 2.15135,-7.58487 4.78078,-16.19328 8.49209,-27.80201 12.21334,-40.41629 21.13747,-71.65166 4.81891,-16.86667 11.23502,-39.185 14.25802,-49.596301 5.12803,-17.66103 5.74763,-23.07037 2.64253,-23.07037 -1.84887,0 -4.07048,6.908293 -16.72243,52.000001 -21.78975,77.65896 -20.80806,74.74393 -26.84794,79.72251 -7.5925,6.25838 -25.03916,14.82524 -36.10856,17.73044 -17.0947,4.48656 -33.410599,3.86724 -53.116765,-2.01622 -18.569242,-5.54403 -23.142662,-5.80284 -33.639754,-1.9037 -5.875424,2.18242 -9.864152,5.04363 -16.716684,11.99127 -4.95,5.0187 -9.0000001,10.02884 -9.0000001,11.13364 0,1.75174 5.9276921,2.00299 46.3333351,1.96383 25.483334,-0.0247 52.333338,-0.59969 59.666668,-1.27777 z M 252.69513,104.63708 c 12.18267,-3.48651 15.77304,-7.895503 9.63821,-11.835773 -10.19296,-6.546726 -36.19849,-1.77301 -41.19436,7.561863 -1.2556,2.3461 -0.98698,3.2037 1.68353,5.375 2.69471,2.19098 4.59991,2.47691 12.53928,1.88189 5.14899,-0.3859 12.94899,-1.72824 17.33334,-2.98298 z"
         fill="currentColor"
       />
     </svg>

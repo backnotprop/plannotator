@@ -20,16 +20,21 @@ name: Inbox window e2e
 # draft storage they share (annotate-*.spec.ts, plan-linked-doc-drafts.spec.ts)
 # have specs here too.
 #
-# When it runs (the owner, 2026-11-08):
+# When it runs (the owner, 2026-11-08 and 2026-12-01: "A short smoke run on
+# every push, and the full 16 parts only when a PR is marked ready to merge"):
 #  - On main, every two hours (`schedule`), only when main's head has had no
 #    full run yet: the head job (scripts/ci-e2e-main.ts head) skips the run
 #    quietly otherwise. A release dispatches it on its bump commit.
 #  - By hand (`workflow_dispatch`), on main or on a PR's branch.
-#  - On a PR, only with the `ci:e2e` label (or `ci:e2e-all`), for a risky PR,
-#    and then only when the Inbox, the ui and the guide viewer it composes, the
+#  - On a PR, only once it is marked ready to merge: the `ci:e2e` label (or
+#    `ci:e2e-all`). A push alone never starts it. Adding the label starts a run;
+#    each later push to the still-labelled PR starts a new one and cancels the
+#    older (only the newest head's run survives); removing the label cancels
+#    the run in progress and starts nothing. Draft or not, the label decides.
+#    And only when the Inbox, the ui and the guide viewer it composes, the
 #    plan editor, the plan and annotate servers, the binary entry or the build
-#    could have changed. A PR that touches these paths runs the smoke slice
-#    instead (browser-smoke.yml, which reads this path list).
+#    could have changed. Every push to a PR runs the short smoke instead
+#    (browser-smoke.yml, which reads this path list, and e2e-slice.yml).
 # The Pi servers are not listed: these specs drive only the compiled Bun
 # binary, and test.yml runs the Pi mirrors of the same scenarios.
 #
@@ -63,7 +68,8 @@ on:
   pull_request:
     branches:
       - main
-    types: [opened, synchronize, reopened, labeled]
+    # `unlabeled`: removing `ci:e2e` cancels the PR's run (concurrency below).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - 'packages/inbox/**'
       - 'apps/inbox/**'
@@ -134,11 +140,14 @@ permissions:
   contents: read
 
 # One run per PR: a newer push cancels the older run. Adding `ci:e2e` or
-# `ci:e2e-all` to a PR starts a run in the PR's group. Adding any other label
-# starts a run that skips every job; it gets a group of its own so it cannot
-# cancel the real one. Scheduled and manual runs each get a group of their own.
+# `ci:e2e-all` to a PR starts a run in the PR's group. Removing one of them,
+# when the PR has neither left, starts a run in the PR's group that skips every
+# job: it cancels the run in progress. Adding or removing any other label (or
+# removing one of the two while the other stays) starts a run that skips every
+# job; it gets a group of its own so it cannot cancel the real one. Scheduled
+# and manual runs each get a group of their own.
 concurrency:
-  group: inbox-e2e-${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:e2e' && github.event.label.name != 'ci:e2e-all' && format('run-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: inbox-e2e-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && (github.event.label.name != 'ci:e2e' && github.event.label.name != 'ci:e2e-all' || github.event.action == 'unlabeled' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all'))) && format('run-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -176,8 +185,9 @@ jobs:
     needs: [head]
     # A scheduled run goes on unless the head job says main's head already had
     # a full run (a failed lookup lets it go on); a manual run always; a PR only
-    # with `ci:e2e` or `ci:e2e-all`, and on a label event only for those two.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all')) }}
+    # with `ci:e2e` or `ci:e2e-all`; on a label event only when one of those two
+    # was added, never when a label was removed.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -221,7 +231,7 @@ jobs:
     name: Inbox window (plan the shards)
     needs: [head]
     # The build job's condition.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all')) }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -532,13 +542,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # On a PR that asked for the full browser suite (`ci:e2e`, `ci:e2e-all`). A
-  # skipped job counts as passed elsewhere, so this job passes only when every
-  # PR job above ran and succeeded.
+  # On a PR marked ready to merge (`ci:e2e`, `ci:e2e-all`). A skipped job
+  # counts as passed elsewhere, so this job passes only when every PR job above
+  # ran and succeeded. On a PR without the label it is skipped, never pending
+  # (main has no branch protection or required check, 2026-12-01).
   full-ci:
     name: Full CI (all green)
     needs: [build, plan, inbox-window-e2e]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' || github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

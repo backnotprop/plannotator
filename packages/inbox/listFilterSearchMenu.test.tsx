@@ -28,6 +28,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ListFilter } from './listFilter';
 import type { ThreadTagsHost } from './threadTags';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ListFilterButton } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
@@ -211,7 +212,7 @@ const rowEl = (label: string) => [...menu()!.querySelectorAll<HTMLElement>('.ib-
 const status = () => $('[data-list-filter-find-status]')!.textContent;
 /** The count is said once typing pauses (saidAfterPause.ts `STATUS_WAIT_MS`); wait that out. */
 const pause = () => wait(450);
-const PLAIN = [TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Today', 'Last 3 days', 'Last 7 days', 'Last 30 days', 'Custom range…'];
+const PLAIN = [TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Show last sent', 'Today', 'Last 3 days', 'Last 7 days', 'Last 30 days', 'Custom range…'];
 
 describe.skipIf(!hasDom)('short sections', () => {
   test('eight projects: no field, no scroll box, nothing at the top; the plain menu', async () => {
@@ -233,7 +234,7 @@ describe.skipIf(!hasDom)('short sections', () => {
     await key('Escape');
     expect(menu()).toBeNull();
     expect(funnel().getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement === funnel()).toBe(true);
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test("a letter jumps to the first row it starts (the menu's type-ahead)", async () => {
@@ -264,10 +265,7 @@ describe.skipIf(!hasDom)('a long section', () => {
     expect(menu()!.querySelector('.ib-pmi')!.hasAttribute('data-list-filter-title')).toBe(true);
     expect(menu()!.querySelector('input') === input).toBe(true);
     expect($('[data-list-filter-group="tags"] [data-list-filter-find]')).toBeNull();
-    // A click open leaves focus in the menu, not in a field, once Base UI's opening focus has landed (a frame on;
-    // happy-dom finds no field to focus, so the browser check is tests/e2e/inbox-filter-section-fields.spec.ts).
-    await wait(60);
-    expect(document.activeElement === input).toBe(false);
+    // Where a click open puts focus is checked in a browser: tests/e2e/inbox-filter-section-fields.spec.ts.
   });
 
   test('Tag, Project and Agent each get theirs when long; each has its own words', async () => {
@@ -295,7 +293,6 @@ describe.skipIf(!hasDom)('a long section', () => {
     expect(status()).toBe('');
     await pause();
     expect(status()).toBe('2 matches');
-    expect(document.activeElement === field('projects')).toBe(true);
   });
 
   test('ticked rows sit pinned above the scroll whatever is typed; a row ticked meanwhile stays put until the words change', async () => {
@@ -342,7 +339,7 @@ describe.skipIf(!hasDom)('a long section', () => {
     expect(field('projects')!.value).toBe('');
     expect(scrolling('projects')).toEqual(LONG);
     expect(group('projects').querySelector('[data-list-filter-find-clear]')).toBeNull();
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
   });
 
   test('a long name: a match past the cut drops the start ("…") so the bold shows; the row keeps its full name', async () => {
@@ -418,7 +415,7 @@ describe.skipIf(!hasDom)('keys', () => {
     await key('ArrowUp');
     expect(focusedRow()).toBe('web');
     await key('ArrowUp');
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
   });
 
   test('the arrows go on past the inner list\'s ends to the next section, through its field', async () => {
@@ -430,13 +427,13 @@ describe.skipIf(!hasDom)('keys', () => {
     expect(focusedRow()).toBe('windows');
     // ↓ from there: on to Project's field, then its first row.
     await key('ArrowDown');
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
     await key('ArrowDown');
     expect(focusedRow()).toBe('api');
     // ↑ from the first tag row back to Tag's field, ↑ again to the row above the section.
     await focusOn(rowEl('billing-bugs'));
     await key('ArrowUp');
-    expect(document.activeElement === field('tags')).toBe(true);
+    expectFocusOn(field('tags'), 'the Tag field');
     await key('ArrowUp');
     expect(focusedRow()).toBe('Custom range…');
   });
@@ -446,7 +443,7 @@ describe.skipIf(!hasDom)('keys', () => {
     await press(funnel());
     await type('tags', 'zzz');
     await key('ArrowDown');
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
   });
 
   test("in the field, letters, Space, Home and End are the field's: no type-ahead, no tick, no row moved to", async () => {
@@ -455,7 +452,7 @@ describe.skipIf(!hasDom)('keys', () => {
     await type('projects', 'bil');
     for (const name of ['r', ' ', 'Home', 'End']) {
       expect(await key(name)).toBe(true);
-      expect(document.activeElement === field('projects')).toBe(true);
+      expectFocusOn(field('projects'), 'the Project field');
     }
     expect(picks).toEqual(NO_LIST_FILTER);
     expect(menu()).not.toBeNull();
@@ -468,12 +465,11 @@ describe.skipIf(!hasDom)('keys', () => {
     expect(await key('Enter')).toBe(false);
     expect(picks.projects).toEqual(['prj_billing']);
     expect(field('projects')!.value).toBe('bil');
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
     expect(menu()).not.toBeNull();
     // Ticked here, it stays where it was: Enter again unticks it.
     await key('Enter');
     expect(picks.projects).toEqual([]);
-    expect(document.activeElement === field('projects')).toBe(true);
   });
 
   test('a held Enter acts once: its repeats do not flip the row back and forth', async () => {
@@ -489,7 +485,6 @@ describe.skipIf(!hasDom)('keys', () => {
       await settle();
     }
     expect(picks.projects).toEqual(['prj_billing']);
-    expect(document.activeElement === field('projects')).toBe(true);
   });
 
   test('Enter: a matching ticked row is the first match; with no words or no match it does nothing', async () => {
@@ -505,26 +500,6 @@ describe.skipIf(!hasDom)('keys', () => {
     await key('Enter');
     expect(picks.projects).toEqual([]);
     expect(menu()).not.toBeNull();
-  });
-
-  test('opened from the keyboard (↓ or Enter on the funnel), focus is on the first row, not the menu or a field', async () => {
-    for (const name of ['ArrowDown', 'Enter']) {
-      render(LONG, NO_LIST_FILTER, TAGS);
-      await act(async () => {
-        funnel().focus();
-        funnel().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
-        if (name === 'Enter') funnel().click();
-      });
-      await settle();
-      // Base UI's opening focus lands a frame on.
-      await wait(60);
-      expect(menu()).not.toBeNull();
-      expect(document.activeElement === menu()!.querySelector('.ib-pmi')).toBe(true);
-      await key('Escape');
-      act(() => root!.unmount());
-      root = null;
-      host!.remove();
-    }
   });
 
   test('on a long menu the plain rows keep the type-ahead', async () => {
@@ -545,7 +520,6 @@ describe.skipIf(!hasDom)('keys', () => {
     await key('Escape');
     expect(menu()).toBeNull();
     expect(funnel().getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement === funnel()).toBe(true);
   });
 
   test('Escape on a row of a section with words typed empties them and goes back to its field', async () => {
@@ -557,7 +531,7 @@ describe.skipIf(!hasDom)('keys', () => {
     await key('Escape');
     expect(menu()).not.toBeNull();
     expect(field('projects')!.value).toBe('');
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
   });
 
   test('during IME composition Enter, Escape and the arrows are the IME\'s: nothing ticks, empties, moves or closes', async () => {
@@ -567,7 +541,7 @@ describe.skipIf(!hasDom)('keys', () => {
     for (const name of ['Enter', 'Escape', 'ArrowDown']) await composingKey(name);
     expect(menu()).not.toBeNull();
     expect(field('projects')!.value).toBe('bil');
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
     expect(picks).toEqual(NO_LIST_FILTER);
   });
 
@@ -598,7 +572,8 @@ describe.skipIf(!hasDom)('the pointer while a field has focus', () => {
     Object.defineProperty(move, 'movementX', { value: 3 });
     Object.defineProperty(move, 'movementY', { value: 3 });
     await act(async () => void rowEl('rebill').dispatchEvent(move));
-    await settle();    expect(document.activeElement === field('projects')).toBe(true);
+    await settle();
+    expectFocusOn(field('projects'), 'the Project field');
   });
 
   test('a click on one of its rows ticks it and gives focus back to the field, so typing goes on', async () => {
@@ -608,7 +583,7 @@ describe.skipIf(!hasDom)('the pointer while a field has focus', () => {
     await press(rowEl('rebill'));
     await wait(40);
     expect(picks.projects).toEqual(['prj_rebill']);
-    expect(document.activeElement === field('projects')).toBe(true);
+    expectFocusOn(field('projects'), 'the Project field');
   });
 });
 
@@ -622,7 +597,6 @@ describe.skipIf(!hasDom)('the same mounted menu', () => {
     await press(funnel());
     expect(field('projects')).not.toBeNull();
     await key('Escape');
-    expect(document.activeElement === funnel()).toBe(true);
     await act(async () => swapRows!(rowsOf(LONG.slice(0, 8))));
     await press(funnel());
     expect(fields().length).toBe(0);

@@ -29,6 +29,7 @@ import { join, resolve } from 'node:path';
 import type { InboxMessage, InboxReplyDraft, InboxUpload } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -332,7 +333,7 @@ test.skipIf(!hasDom)('the reply draft keeps the tile; after a reload it is back,
   act(() => (tile.querySelector('[data-pasted-put-back]') as HTMLButtonElement).click());
   await until(() => pastedTiles(el).length === 0, 'the words back');
   expect(again.value).toBe(`Hi. ${BEFORE}${LOG}${AFTER}`);
-  expect(document.activeElement).toBe(again);
+  expectFocusOn(again, 'the reply box');
   expect(again.selectionStart).toBe(`Hi. ${BEFORE}${LOG}`.length);
   // The draft holds the words alone now.
   await until(async () => {

@@ -244,8 +244,12 @@ test('a part in the thread and in the popout takes a comment; the draft survives
   await shot(page, '03-desktop-reply-list');
   await row.locator('button').first().click();
   await expect(mermaid).toHaveClass(/ib-q-target/);
-  await expect(mermaid.locator('[data-diagram-mark] .animate-pulse')).toHaveCount(1);
-  await expect(mermaid.locator('[data-diagram-mark] .animate-pulse')).toHaveCount(0);
+  // The part is pointed at: its ring pulses (motion is not reduced here), then stops.
+  // Read from the computed animation, not a class name: the pulse is Tailwind's motion-safe variant.
+  const pulsingRings = () =>
+    mermaid.locator('[data-diagram-mark] > div').evaluateAll((rings) => rings.filter((ring) => getComputedStyle(ring).animationName !== 'none').length);
+  await expect.poll(pulsingRings).toBe(1);
+  await expect.poll(pulsingRings).toBe(0);
 
   // Send: the agent reads which part each comment is on.
   if (await page.locator('.ib-annpop').count()) await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
@@ -293,11 +297,14 @@ test("the person's own message takes a comment on a diagram part (approval inbox
   await expect(composer(page)).toHaveCount(0);
 
   // Archived: the agent's message before the archive takes none either.
-  // Archive is in the header's ⋯ menu (no header button); the foot then names the archive.
+  // Archive is in the header's ⋯ menu (no header button); archiving closes the thread (the owner, 2026-11-29),
+  // so it is opened again by its link, where the foot names the archive.
   await page.locator('section.ib-pane [data-thread-more]').click();
   await page.getByRole('menuitem', { name: 'Archive thread' }).click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
+  await expect(page.locator('section.ib-pane [data-thread-more]')).toHaveCount(0);
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
   await page.reload();
+  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
   await page.locator(`[data-message-article="${id}"] [data-fold-head]`).first().click();
   await expect(message(page, id).locator('[data-diagram-svg] svg').first()).toBeVisible();
   await expect(message(page, id)).not.toHaveAttribute('data-text-comments', '');

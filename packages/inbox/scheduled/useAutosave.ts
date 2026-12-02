@@ -46,8 +46,11 @@ export const fieldsOf = (row: InboxScheduledRow): ScheduledFields => ({
   attachments: row.attachments,
 });
 
-/** As the server keeps it: a name's spaces folded, a prompt trimmed. */
-const norm = (key: Key, value: unknown) => (key === 'name' ? String(value ?? '').trim().replace(/\s+/g, ' ') : key === 'prompt' ? String(value ?? '').trim() : JSON.stringify(value ?? null));
+/** A model or effort is cleared by sending "" (the server's `optionalToken`): an `undefined` would drop out of the body. */
+const CLEARABLE: Key[] = ['model', 'effort'];
+/** As the server keeps it: a name's spaces folded, a prompt trimmed, a cleared model or effort none. */
+const norm = (key: Key, value: unknown) =>
+  key === 'name' ? String(value ?? '').trim().replace(/\s+/g, ' ') : key === 'prompt' ? String(value ?? '').trim() : JSON.stringify((CLEARABLE.includes(key) ? value || null : value) ?? null);
 const json = (value: unknown) => JSON.stringify(value ?? null);
 const keysOf = (...all: Partial<ScheduledFields>[]) => [...new Set(all.flatMap((f) => Object.keys(f)))] as Key[];
 const TYPED: Key[] = ['name', 'prompt'];
@@ -59,7 +62,8 @@ function withKept(id: string | null, fields: ScheduledFields): ScheduledFields {
   const kept = id ? readKeptEdits(id) : null;
   if (!kept) return fields;
   const next = { ...fields };
-  for (const k of keysOf(kept.fields)) if (json(fields[k]) === json(kept.was[k])) Object.assign(next, { [k]: kept.fields[k] });
+  // A cleared model or effort was kept as "": the field shows none, as Runs as leaves it.
+  for (const k of keysOf(kept.fields)) if (json(fields[k]) === json(kept.was[k])) Object.assign(next, { [k]: CLEARABLE.includes(k) && !kept.fields[k] ? undefined : kept.fields[k] });
   return next;
 }
 
@@ -126,7 +130,7 @@ export function useAutosave(opts: {
       if ((k === 'name' || k === 'prompt') && !d[k].trim()) continue;
       if (live.current.held(k, d)) continue;
       if (auto && TYPED.includes(k) && holding()) continue;
-      Object.assign(out, { [k]: d[k] });
+      Object.assign(out, { [k]: CLEARABLE.includes(k) && !d[k] ? '' : d[k] });
     }
     return out;
   };

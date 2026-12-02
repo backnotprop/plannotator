@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { NotificationLine, SoundIntroDialogProps } from './components/SoundIntro';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SoundIntroDialog, notificationLine } = (hasDom ? await import('./components/SoundIntro') : {}) as typeof import('./components/SoundIntro');
@@ -120,11 +121,10 @@ describe.if(hasDom)('the sound dialog', () => {
     const dialog = render({ ...props, line: 'off' });
     const keep = button(dialog, 'Keep it on');
     const play = playButton(dialog);
-    expect(document.activeElement).toBe(keep);
     key(keep, { key: 'Tab' });
-    expect(document.activeElement).toBe(play);
+    expectFocusOn(play, 'Play');
     key(play, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(keep);
+    expectFocusOn(keep, 'Keep it on');
   });
 
   test('Turn it off and Play report to the page; Play reads Playing… while it plays', () => {

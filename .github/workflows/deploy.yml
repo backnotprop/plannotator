@@ -9,18 +9,21 @@ name: Deploy
 #
 # The site lane: a push to main that touches apps/marketing/ also starts this
 # workflow (push, this repository only; never a PR). The site-lane job decides
-# whether every commit since the last main commit whose Test run passed (the
-# base detect-changes diffs from) changes only the marketing site, and docs the
-# site is not built from (scripts/site-lane.ts). If so, it runs the site's own
-# checks (install, build, every test under apps/marketing/ with
-# security-build.test.ts, and the tests the change reaches, as a PR's plan picks
-# them) and then the same deploy-marketing job publishes the pushed commit,
-# without waiting for Test. Anything else the site is built from (the shared
-# packages and skills it imports, the lockfile, a manifest), a site file the
-# product fetches at runtime (PUSH_RUNTIME_SITE in scripts/ci-affected.ts), any
-# other path, or a base it cannot read leaves the push to the path above. The
-# repo variable SITE_LANE=off turns the lane off. A failed lane is a failed
-# Deploy run on the commit and publishes nothing; Test is not touched by it.
+# whether, since the last main commit whose Test run passed (the base
+# detect-changes diffs from), the tree changed the marketing site and nothing
+# else the site is built from (scripts/site-lane.ts). App code the site does
+# not read may be in the range: Test checks it on its own run, and the site
+# does not wait for it. If so, it runs the site's own checks (install, build,
+# every test under apps/marketing/ with security-build.test.ts, and the tests
+# the change reaches, as a website-only PR's plan picks them) and then the same
+# deploy-marketing job publishes the pushed commit, without waiting for Test.
+# A file outside apps/marketing the site's build reads (the shared packages and
+# skills it imports), what installs or publishes it (the lockfile, a manifest,
+# patches, this file), a site file the product fetches at runtime
+# (PUSH_RUNTIME_SITE in scripts/ci-affected.ts), or a base it cannot read leaves
+# the push to the path above. The repo variable SITE_LANE=off turns the lane
+# off. A failed lane is a failed Deploy run on the commit and publishes
+# nothing; Test is not touched by it.
 #
 # Both paths reach one deploy-marketing job: one definition, one concurrency
 # group. Before it syncs, scripts/site-deploy.ts reads the commit live now (a
@@ -168,12 +171,13 @@ jobs:
             echo "waitlist=$(changed '^apps/waitlist-service/')"
           } >> "$GITHUB_OUTPUT"
 
-  # A push to main that touches the site: is everything since the last passed
-  # Test run site-only (scripts/site-lane.ts), and do the site's own checks
-  # pass? Then deploy-marketing publishes the pushed commit. No secrets and no
-  # environment here: the token reads Test's runs and GitHub's compare, and
-  # only the deciding step gets it. Not site-only ends green with a notice
-  # saying why; a failed check fails the run and nothing is published.
+  # A push to main that touches the site: did nothing the site is built from
+  # but the site change since the last passed Test run (scripts/site-lane.ts),
+  # and do the site's own checks pass? Then deploy-marketing publishes the
+  # pushed commit. No secrets and no environment here: the token reads Test's
+  # runs and GitHub's compare, and only the deciding step gets it. Not
+  # site-only ends green with a notice saying why; a failed check fails the run
+  # and nothing is published.
   site-lane:
     name: Site lane (site-only push, the site's own checks)
     if: >-
@@ -197,22 +201,21 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # Before the install: a push that is not site-only stops here, in seconds.
-      - name: Is every commit since the last passed Test run site-only?
+      # The install and Pi's copies first: the range step reads the import
+      # graph to tell what the site's build reads outside its folder.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Pi extension shared copies
+        run: bash apps/pi-extension/vendor.sh
+
+      - name: Did only the site change, of what it is built from, since the last passed Test run?
         id: range
         env:
           GH_TOKEN: ${{ github.token }}
           SITE_LANE: ${{ vars.SITE_LANE }}
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
         run: bun run scripts/site-lane.ts range
-
-      - name: Install dependencies
-        if: steps.range.outputs.eligible == 'true'
-        run: bun install --frozen-lockfile
-
-      - name: Generate Pi extension shared copies
-        if: steps.range.outputs.eligible == 'true'
-        run: bash apps/pi-extension/vendor.sh
 
       - name: Pick the site's tests
         id: tests

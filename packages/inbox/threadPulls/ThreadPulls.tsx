@@ -36,14 +36,17 @@ import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS, RefCardView } from '@plannotator/
 import { forgetRefCard, loadRefCard } from '@plannotator/ui/utils/refCard';
 import { cardProblem } from '@plannotator/core/problem-words';
 import { PullProblems, pullProblems } from './PullProblems';
-import { inboxApi } from '../api';
+import { inboxApi, InboxHeldError } from '../api';
+import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { OPEN_IN_REVIEWS } from '../pulls/refCardReviews';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
-import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, type PullReviewLink } from './model';
+import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { heardPullCard, useShownWithLive } from './liveState';
 
 const WIDTH = 400;
 const EDGE = 12;
@@ -241,7 +244,7 @@ function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { 
   // Escape closes (focus back on the anchor), and so do a press outside, a scroll outside and a resize.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || isImeCompositionKey(e)) return;
       e.preventDefault();
       e.stopPropagation();
       onClose(true);
@@ -329,7 +332,10 @@ function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet, revie
     lastCode.current = problemCode;
     let live = true;
     loadRefCard(pull.url, target)
-      .then((answer) => live && setResult(answer))
+      .then((answer) => {
+        heardPullCard(pull.pull, answer);
+        if (live) setResult(answer);
+      })
       .catch(() => live && setResult(null));
     return () => {
       live = false;
@@ -415,13 +421,36 @@ function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link:
   );
 }
 
+/**
+ * Post decisions on one PR: a quiet link-style action with a small icon, as "Open review thread" draws (the owner,
+ * 2026-12-01: the filled button "takes up way too much absurd space"). The toast says how it went.
+ */
+function PostDecisionsAction({ pull, onPost, className }: { pull: InboxThreadPullWire; onPost: (ref: string) => void; className: string }) {
+  return (
+    <button type="button" className={`ib-prpop-postact ${className}`} aria-label={`Post decisions on ${pull.ref}`} data-pr-post={pull.ref} onClick={() => onPost(pull.ref)}>
+      <span className="ib-prpop-rv-ic" aria-hidden="true">
+        <Icon name="send" size={14} />
+      </span>
+      <span className="ib-prpop-rv-w">Post decisions</span>
+    </button>
+  );
+}
+
 function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pull: InboxThreadPullWire; oneRepo: boolean; onRemove?: (pull: InboxThreadPullWire) => void; onPost?: (ref: string) => void; review?: PullReviewLinks }) {
   const extras = pullExtras(pull);
   const onPost = canPostDecisionsOn(pull) ? offeredPost : undefined;
   const link = review?.linkOf(pull) ?? null;
   const titleId = useId();
+  const removeButton = onRemove && (
+    <button type="button" className="ib-prpop-rm" aria-label={`Remove ${shortOf(pull)} from this thread`} data-pr-remove={pull.ref} onClick={() => onRemove(pull)}>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  );
+  const reviewLine = link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />;
   return (
-    <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined}>
+    <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined} data-acts={onPost ? '' : undefined}>
       <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer">
         <span className="ib-prpop-ic">
           <RefMarkIcon kind="pr" state={pull.state} size={16} />
@@ -442,19 +471,22 @@ function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pul
           </span>
         </span>
       </a>
-      {onPost && (
-        <button type="button" className="ib-prpop-tbtn ib-prpop-post" aria-label={`Post decisions on ${pull.ref}`} data-pr-post={pull.ref} onClick={() => onPost(pull.ref)}>
-          Post decisions
-        </button>
+      {onPost ? (
+        // The row's last line: Open review thread (when there is one), then Post decisions; the title keeps line 1 up
+        // to the ×. The × comes last for Tab and stays at line 1's end (CSS `order`).
+        <>
+          <div className="ib-prpop-lastline">
+            {reviewLine}
+            <PostDecisionsAction pull={pull} onPost={onPost} className="ib-prpop-post" />
+          </div>
+          {removeButton}
+        </>
+      ) : (
+        <>
+          {removeButton}
+          {reviewLine}
+        </>
       )}
-      {onRemove && (
-        <button type="button" className="ib-prpop-rm" aria-label={`Remove ${shortOf(pull)} from this thread`} data-pr-remove={pull.ref} onClick={() => onRemove(pull)}>
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
-        </button>
-      )}
-      {link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />}
     </li>
   );
 }
@@ -496,7 +528,7 @@ function PullsList({ answer, onRemove, onPost, review }: { answer: InboxThreadPu
 
 /**
  * The card's body: the PRs (one: the hover card; several: the list), then the person's edit, an Add field and,
- * after a removal, its Undo. `onPost` (a thread with question cards): a Post decisions row on each PR. `postOnAdd`
+ * after a removal, its Undo. `onPost` (a thread with question cards): Post decisions on each PR's last line. `postOnAdd`
  * (Export decisions › Post on a pull request › Add a pull request…): the first PR added gets the post, and the card
  * closes for its toast. `review`: each open PR's "Open review thread" (the thread header's list only).
  */
@@ -530,45 +562,60 @@ export function PullsCard({
 }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // a change held for the thread's linked computer: a status until it confirms
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<InboxThreadPullWire | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (adding) input.current?.focus({ preventScroll: true });
   }, [adding]);
-  const change = async (body: { add?: string[]; remove?: string[] }): Promise<InboxThreadPullsAnswer | null> => {
+  // While a change is on its way to the linked computer the buttons stay busy: a second press would send it again.
+  const locked = busy || held.waiting;
+  // What the card is open for now: an Add that lands late posts only if it is still open for that post.
+  const live = useRef({ postOnAdd, onPost, onClose });
+  live.current = { postOnAdd, onPost, onClose };
+  const opened = useRef(0);
+  useEffect(() => void (opened.current += 1), [adding, postOnAdd]);
+  /** One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it). */
+  const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}) => {
+    if (locked) return;
     setBusy(true);
     setError(null);
-    try {
-      const next = await inboxApi.changeThreadPulls(threadId, body);
+    const landed = (next: InboxThreadPullsAnswer) => {
       onAnswer(next);
-      return next;
+      then(next);
+    };
+    try {
+      landed(await inboxApi.changeThreadPulls(threadId, body));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
-      return null;
+      // Held for the linked computer: a status where the error goes; once it took it, its answer is the list (seen
+      // only through a whole outbox read, no answer: the list is read again, the one shown stays meanwhile).
+      if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => void (answer == null ? inboxApi.threadPulls(threadId).then(landed, () => {}) : landed(threadPullsOf(answer))) });
+      else setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
     } finally {
       setBusy(false);
     }
   };
   // By the row's URL, which keeps its host: its short text (`group/project!45`) can name another row of the thread.
-  const remove = async (pull: InboxThreadPullWire) => {
-    if (await change({ remove: [pull.url] })) setRemoved(pull);
-  };
+  const remove = (pull: InboxThreadPullWire) => change({ remove: [pull.url] }, () => setRemoved(pull));
   const add = async () => {
+    const typed = text;
     const refs = text.split(/[\s,]+/).filter(Boolean);
     if (refs.length === 0) return;
     const before = new Set((answer?.pulls ?? []).map((pull) => pull.pull));
-    const next = await change({ add: refs });
-    if (next) {
-      setText('');
+    const pressed = opened.current;
+    await change({ add: refs }, (next) => {
+      const now = live.current;
+      // Words typed since (a change that landed late) stay.
+      setText((now) => (now === typed ? '' : now));
       setRemoved(null);
       // Added to post on it: the post goes on the first PR that is new here (or the one named, already on the thread).
       const target = next.pulls.find((pull) => !before.has(pull.pull)) ?? next.pulls.find((pull) => refs.includes(pull.ref));
-      if (postOnAdd && onPost && target) {
-        onPost(target.ref);
-        onClose();
+      if (pressed === opened.current && now.postOnAdd && now.onPost && target) {
+        now.onPost(target.ref);
+        now.onClose();
       }
-    }
+    });
   };
   const pulls = answer?.pulls ?? [];
   return (
@@ -595,23 +642,15 @@ export function PullsCard({
         </div>
       )}
       <div className="ib-prpop-edit" data-pr-edit="">
-        {pulls.length === 1 && onPost && canPostDecisionsOn(pulls[0]!) && (
-          <button type="button" className="ib-prpop-tbtn ib-prpop-post1" aria-label={`Post decisions on ${pulls[0]!.ref}`} data-pr-post={pulls[0]!.ref} onClick={() => onPost(pulls[0]!.ref)}>
-            Post decisions
-          </button>
-        )}
+        {pulls.length === 1 && onPost && canPostDecisionsOn(pulls[0]!) && <PostDecisionsAction pull={pulls[0]!} onPost={onPost} className="ib-prpop-post1" />}
         {removed && (
           <div className="ib-prpop-undo" role="status" data-pr-removed={removed.ref}>
             <span className="min-w-0 flex-1 truncate">Removed {shortOf(removed)}</span>
             <button
               type="button"
               className="ib-prpop-tbtn"
-              disabled={busy}
-              onClick={() =>
-                void change({ add: [removed.url] }).then((ok) => {
-                  if (ok) setRemoved(null);
-                })
-              }
+              disabled={locked}
+              onClick={() => void change({ add: [removed.url] }, () => setRemoved(null))}
               data-pr-undo=""
             >
               Undo
@@ -631,27 +670,27 @@ export function PullsCard({
             value={text}
             onChange={(e) => {
               setText(e.target.value);
-              setError(null);
+              setError((line) => (held.isHeld(line) ? line : null));
             }}
             placeholder="Add a PR: owner/repo#123 or its link"
             aria-label="Add a pull request to this thread"
-            aria-invalid={error ? true : undefined}
+            aria-invalid={error && !held.isHeld(error) ? true : undefined}
             spellCheck={false}
             autoCapitalize="off"
             autoCorrect="off"
             data-pr-add-input=""
           />
-          <button type="submit" className="ib-prpop-tbtn" disabled={busy || text.trim() === ''} data-pr-add="">
+          <button type="submit" className="ib-prpop-tbtn" disabled={locked || text.trim() === ''} data-pr-add="">
             Add
           </button>
         </form>
-        {error && (
+        {held.view(error, (text) => (
           <div className="ib-prpop-err" role="alert" data-pr-error="">
-            {error}
+            {text}
           </div>
-        )}
+        ))}
         {pulls.length === 1 && (
-          <button type="button" className="ib-prpop-tbtn ib-prpop-rm1" disabled={busy} onClick={() => void remove(pulls[0]!)} data-pr-remove={pulls[0]!.ref}>
+          <button type="button" className="ib-prpop-tbtn ib-prpop-rm1" disabled={locked} onClick={() => void remove(pulls[0]!)} data-pr-remove={pulls[0]!.ref}>
             Remove {shortOf(pulls[0]!)} from this thread
           </button>
         )}
@@ -670,9 +709,13 @@ export function PullsCard({
  * opens the card after the hover card's delay; on a touch screen a tap opens the sheet instead of the thread.
  */
 export function RowPullsMark({ threadId, summary }: { threadId: string; summary: InboxThreadPullsSummary | undefined }) {
+  // Most rows have no PR: they set up no card (its hooks were eleven per row, on all ~2,200 rows a large Inbox mounts).
+  return summary ? <RowPullsMarkShown threadId={threadId} summary={summary} /> : null;
+}
+
+function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: InboxThreadPullsSummary }) {
   const { open, setOpen, hover, cardHover, close } = usePopover();
   const { answer, failed, retrying, setAnswer, retry } = useThreadPulls(threadId, !!open);
-  if (!summary) return null;
   // Once read, the card's answer is the newest (the row's summary follows on the next list read).
   const shown = (answer && pullsSummaryOf(answer)) ?? summary;
   const words = pullsMarkWords(shown, labelOfKey(shown.headline.key));
@@ -716,11 +759,16 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
   const button = useRef<HTMLButtonElement>(null);
   // The thread is open: its PRs are read now (states older than 30 s again), and on every change.
   const { answer, failed, retrying, setAnswer, reload, retry } = useThreadPulls(threadId, true);
-  const shown = (answer && pullsSummaryOf(answer)) ?? summary;
+  const shown = useShownWithLive(threadId, (answer && pullsSummaryOf(answer)) ?? summary, answer);
   const known = answer?.pulls.length;
   useEffect(() => {
     if (summary && known !== undefined && summary.count !== known) reload();
   }, [summary?.count, known]);
+  // The row's summary came with another state for a PR than the last read: read again, so the button follows it.
+  const readState = answer?.pulls.find((p) => p.pull === summary?.headline.key)?.state;
+  useEffect(() => {
+    if (summary && readState !== undefined && summary.headline.state !== readState) reload();
+  }, [summary?.headline.key, summary?.headline.state]);
   useEffect(() => {
     if (adding && button.current) setOpen({ anchor: button.current, sheet: isPhone(), pinned: true });
   }, [adding, setOpen]);

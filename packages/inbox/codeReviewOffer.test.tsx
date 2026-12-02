@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
@@ -324,21 +325,21 @@ describe.skipIf(!hasDom)("Code review's offer on day 0", () => {
     const notNow = d.querySelector<HTMLButtonElement>('[data-code-review-offer-close]')!;
     const tab = (shiftKey = false) => act(() => void (document.activeElement ?? d).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })));
     // First focus on the dialog itself (the approved Card: its name is read, no ring, Enter turns nothing on).
-    expect(document.activeElement).toBe(d);
+    expectFocusOn(d, 'the dialog');
     // Tab goes in at the first button, Shift+Tab at the last; from the edges it wraps, never out.
     tab();
-    expect(document.activeElement).toBe(notNow);
+    expectFocusOn(notNow, 'Not now (Tab from the dialog)');
     tab(true);
-    expect(document.activeElement).toBe(on);
+    expectFocusOn(on, 'Turn on (Shift+Tab wraps)');
     tab();
-    expect(document.activeElement).toBe(notNow);
+    expectFocusOn(notNow, 'Not now (Tab wraps)');
     act(() => d.focus());
     tab(true);
-    expect(document.activeElement).toBe(on);
+    expectFocusOn(on, 'Turn on (Shift+Tab from the dialog)');
     // The art is decoration only.
     expect(d.querySelector('.ib-cro-art')!.getAttribute('aria-hidden')).toBe('true');
     act(() => notNow.click());
-    expect(document.activeElement).toBe(document.querySelector('[data-opener]'));
+    expectFocusOn(document.querySelector('[data-opener]'), 'the opener');
   });
 });
 
@@ -356,7 +357,7 @@ describe.skipIf(!hasDom)('focus on a fresh load', () => {
       await until(() => dialog() !== null);
       act(() => way(dialog()!));
       expect(dialog()).toBeNull();
-      expect(document.activeElement).toBe(document.querySelector('.ib-main h1'));
+      expectFocusOn(document.querySelector('.ib-main h1'), "the page's heading");
     });
   }
 });

@@ -517,3 +517,6 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prs-rhide:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-prtb-gin .ib-prs-rhide { margin-left: auto; }
 .ib-prs-sum > .ib-prs-in { color: var(--foreground); }
+/* Reviews' Docket view on (pulls/DocketMark.tsx): its mark and word lead the head line. */
+.ib-prs-sum > .ib-prs-dk { display: inline-flex; align-items: center; gap: 5px; }
+.ib-prs-sum > .ib-prs-dk > svg.ib-ic { flex: none; color: var(--muted-foreground); }

@@ -95,6 +95,7 @@ import { drawnStackWith, hiddenIn, useKeptStack } from './keptStack';
 import { forgeSaid, loneStack, missingWords, unreadWords, useRoutePull, withForgeState } from './routePull';
 import { pageOffersPost } from './pageState';
 import { shutWord } from './stateWord';
+import { useUnsentPaneWords } from './paneWords';
 
 // `#guide-reader` is packages/inbox/guide/GuideReader.tsx (package.json `imports`).
 /** The file rail's width: dragged and kept. */
@@ -775,7 +776,7 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
     if (filesSheet) closeFiles();
   };
   const pickScope = (next: 'changes' | 'all') => {
-    if (railRef.current?.contains(document.activeElement)) focusScopeWhenLost(railRef.current, next);
+    if (next !== (allFiles ? 'all' : 'changes') && railRef.current?.contains(document.activeElement)) focusScopeWhenLost(railRef.current, next);
     setTreeScope(next);
     if (next === 'changes') setRepoOpen(null);
   };
@@ -828,6 +829,8 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  // Escape never closes the diff over a verdict's notes (paneWords.ts).
+  useUnsentPaneWords(Object.values(notes).some((note) => note.trim() !== ''));
   const keys = useRef(new VerdictKeys());
   const mounted = useRef(true);
   useEffect(() => {

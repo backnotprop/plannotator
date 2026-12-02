@@ -66,6 +66,14 @@ describe('event: capabilities', () => {
     expect(hear(JSON.stringify({ split_view: { on: true } }), OFF).reread).toBe(false);
   });
 
+  test('the message rail hidden, then shown, in another window: the window follows from the frame alone; a frame without it leaves it', () => {
+    const hid = hear(JSON.stringify({ thread_ticks: { on: false } }), { ...OFF, thread_ticks: { on: true } } as Held);
+    expect(hid.reread).toBe(false);
+    expect((hid.settings as { thread_ticks?: unknown }).thread_ticks).toEqual({ on: false });
+    expect((hear(JSON.stringify({ board: { on: true }, steps: { on: true } }), hid.settings).settings as { thread_ticks?: unknown }).thread_ticks).toEqual({ on: false });
+    expect((hear(JSON.stringify({ thread_ticks: { on: true } }), hid.settings).settings as { thread_ticks?: unknown }).thread_ticks).toEqual({ on: true });
+  });
+
   test('a frame without the Board leaves it; a malformed Board value is not applied', () => {
     const on = { ...OFF, board: { on: true } };
     expect(hear(JSON.stringify({ steps: { on: false } }), on).settings).toEqual({ ...on, steps: { on: false } });
@@ -103,5 +111,14 @@ describe('event: capabilities', () => {
     expect((hear(JSON.stringify({ board: { on: true }, steps: { on: true } }), on.settings).settings as { experimental?: unknown }).experimental).toEqual({ decision_mode: { on: false, env: null }, grid: { on: true, env: null } });
     // A malformed one is not applied.
     expect((hear(JSON.stringify({ board: { on: false }, experimental: { grid: { on: true } } }), before).settings as { experimental?: unknown }).experimental).toEqual((before as { experimental?: unknown }).experimental);
+  });
+
+  test('Swarm turned in another window or on a linked computer: this window takes it, and a Grid turn keeps it on', () => {
+    const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
+    const before = { ...OFF, experimental: off } as Held;
+    const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, swarm: { on: true, env: null } } }), before);
+    expect((on.settings as { experimental?: { swarm?: unknown } }).experimental?.swarm).toEqual({ on: true, env: null });
+    const grid = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } } }), on.settings);
+    expect((grid.settings as { experimental?: unknown }).experimental).toEqual({ ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } });
   });
 });
