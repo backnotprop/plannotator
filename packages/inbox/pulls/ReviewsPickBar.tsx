@@ -32,6 +32,8 @@ import { approveOne, closeOne, marksBeforeClose, mergeOne, pullsRan, reopenClose
 import { closedToast, CLOSE_UNDO_MS, runningWords, type RunOutcome } from '../prs/bulkClose';
 import { keepClosed } from '../prs/closedUndo';
 import { BulkConfirmList } from '../prs/BulkConfirmList';
+import { useBarFit } from '../prs/useBarFit';
+import { DocketGlyph } from './DocketMark';
 import { ADD_TO_DOCKET, changeDocketWithToast, docketChoices, DOCKET_WORD, REMOVE_FROM_DOCKET, rowOpenPulls, useDocket } from './docket';
 import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, markReviewedWithToast, useReviewedMarks } from './reviewedMarks';
 import { hideWords } from './ReviewsList';
@@ -191,6 +193,12 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     </button>
   );
   const docketPressed = !docketing.add && docketing.remove;
+  // One row however narrow the column (prs/useBarFit.ts, measured on the bar): Docket goes into the ⋯ first, then the
+  // buttons draw tighter (reviewPicks.css).
+  const barRef = useRef<HTMLDivElement>(null);
+  const acts = n > 0 && !run;
+  const fit = useBarFit(barRef, !phone && acts, `${n} ${approve.approve.length} ${merge.merge.length} ${docketing.add || docketing.remove} ${confirming?.verb ?? ''}`);
+  const docketInMore = !phone && fit !== 'full';
   const docketButton = (className: string) =>
     (docketing.add || docketing.remove) && (
       <Tip content={docketPressed ? REMOVE_FROM_DOCKET : ADD_TO_DOCKET}>
@@ -208,6 +216,13 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side={phone ? 'top' : 'bottom'} align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
           <Menu.Popup className="ib-pm" aria-label={`${formatCount(n)} selected`} data-reviews-bulk-menu="">
+            {/* A bar too narrow for Docket (a 380 px column, a three-digit count, the window's controls): it is here. */}
+            {docketInMore && (docketing.add || docketing.remove) && (
+              <Menu.Item className="ib-pmi" label={docketPressed ? REMOVE_FROM_DOCKET : ADD_TO_DOCKET} onClick={() => void changeDocketWithToast(pulls, !docketPressed, onToast)} data-reviews-bulk="docket">
+                {docketPressed ? <Icon name="x" size={15} /> : <DocketGlyph size={15} />}
+                {docketPressed ? REMOVE_FROM_DOCKET : ADD_TO_DOCKET}
+              </Menu.Item>
+            )}
             {marking.mark && (
               <Menu.Item className="ib-pmi" label={MARK_REVIEWED} onClick={() => void markReviewedWithToast(pulls, true, onToast)} data-reviews-bulk="reviewed">
                 <Icon name="checkCircle" size={15} />
@@ -256,7 +271,6 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
       />
     </div>
   );
-  const acts = n > 0 && !run;
   const running = run && (
     <span className="ib-prs-merging" role="status" data-reviews-running={run.verb}>
       {runningWords(run.verb, run.done, run.total)}
@@ -264,7 +278,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
   );
   return (
     <>
-      <div className="ib-lhead ib-pickbar ib-rvpick" role="toolbar" aria-label="Selected pull requests" data-reviews-pick-bar="">
+      <div ref={barRef} className="ib-lhead ib-pickbar ib-rvpick" role="toolbar" aria-label="Selected pull requests" data-reviews-pick-bar="">
         <PickBox state={picks.drawnState} label="Select all" onPick={() => !run && picks.pickDrawn()} />
         <span ref={countRef} className="ib-pick-n" role="status" tabIndex={-1} data-reviews-pick-count={n}>
           {n > 0 && (phone ? `${formatCount(n)} selected` : <>{formatCount(n)}<span className="ib-sr"> selected</span></>)}
@@ -272,7 +286,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
         {!phone && running}
         {!phone && acts && (
           <>
-            {docketButton('ib-pick-btn')}
+            {!docketInMore && docketButton('ib-pick-btn')}
             {approve.approve.length > 0 && confirmButton('approve', 'Approve', 'ib-pick-btn')}
             {merge.merge.length > 0 && confirmButton('merge', 'Merge', 'ib-pick-btn')}
             {more('ib-pick-btn ib-pick-ico', <Icon name="dots" size={16} />)}

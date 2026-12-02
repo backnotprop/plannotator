@@ -53,6 +53,17 @@ export function useBulkRun(): BulkRun | null {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** The Inbox's words for a request that never got an answer (CloudflareSetup.tsx's), never the browser's own. */
+export const UNREACHED_WORDS = 'Could not reach this Inbox.';
+
+/** Why one PR of a run did not go: the server's or the forge's words; a request with no answer, the Inbox's. */
+function whyNot(verb: BulkVerb, cause: unknown): string {
+  if (cause instanceof InboxApiError) return cause.message || (verb === 'merge' ? 'The merge didn’t go.' : 'It didn’t go.');
+  // fetch's own failure ("Failed to fetch", "Load failed", "NetworkError…"): no answer came.
+  if (cause instanceof TypeError) return UNREACHED_WORDS;
+  return cause instanceof Error && cause.message ? cause.message : verb === 'merge' ? 'The merge didn’t go.' : 'It didn’t go.';
+}
+
 /**
  * Each PR in turn, after any run before it; a refusal keeps its words (and code) and is never sent again by itself.
  * `went`: a PR the action took; `step`: the run reached the n-th of its PRs.
@@ -71,7 +82,7 @@ export function runEach(verb: BulkVerb, list: readonly InboxPull[], send: (pull:
           outcomes.push({ pull, ok: true });
           went?.(pull);
         } catch (cause) {
-          outcomes.push({ pull, ok: false, why: cause instanceof Error && cause.message ? cause.message : verb === 'merge' ? 'The merge didn’t go.' : 'It didn’t go.', code: cause instanceof InboxApiError ? cause.code : undefined });
+          outcomes.push({ pull, ok: false, why: whyNot(verb, cause), code: cause instanceof InboxApiError ? cause.code : undefined });
         }
       }
     } finally {

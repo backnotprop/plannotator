@@ -16,9 +16,9 @@
 .ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]::before,
 .ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]:hover::before { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%) !important; }
 .ib-prlist[data-reviews-picking] .ib-mrow.ib-prrow[data-reviews-failed] { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%); }
-.ib-rvr-fail { display: block; flex: 0 1 auto; min-width: min(8em, 26%); max-width: 60%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
-/* The words are why the row is still picked: the title gives way first (the words take up to 60% of the line). */
-.ib-prrow[data-reviews-failed] .ib-rvr-t { flex-shrink: 3; min-width: min(6em, 25%); }
+.ib-rvr-fail { display: block; flex: 0 100 auto; min-width: 3em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
+/* The title keeps at least half the row; the words give way first, cut with "…" (the whole words are their title). */
+.ib-prrow[data-reviews-failed] .ib-rvr-t { flex-shrink: 1; min-width: 50%; }
 .ib-prrow[data-reviews-failed] .ib-rvr-end { margin-left: 0; }
 
 /* An open group's box, over its heading's left in the rows' box column; its label then starts where the titles do. */
@@ -36,9 +36,15 @@
 :is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
 :is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm]:hover { background: color-mix(in oklch, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
 .ib-pm .ib-pmi.ib-rvpick-danger { color: var(--destructive); }
+/* One row however narrow (useBarFit's steps, measured on the bar): Docket goes into the ⋯ first, then the buttons and
+   the gaps draw tighter. */
+.ib-prlist .ib-lhead.ib-rvpick:not([data-fit='full']) .ib-pick-btn[data-reviews-bulk='docket'] { display: none; }
+.ib-prlist .ib-lhead.ib-rvpick:is([data-fit='review'], [data-fit='icon']) { gap: 4px; }
+.ib-prlist .ib-lhead.ib-rvpick:is([data-fit='review'], [data-fit='icon']) .ib-pick-btn:not(.ib-pick-ico) { padding: 0 8px; }
+.ib-prlist .ib-lhead.ib-rvpick:is([data-fit='review'], [data-fit='icon']) .ib-pick-n { margin: 0 2px; }
 
 /* Approve's and Merge's confirm: a note floating under the bar, over the rows, until the second click or any other. */
-.ib-rvpick-note { position: absolute; top: calc(100% - 2px); left: 8px; right: 8px; z-index: 20; display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.35)); }
+.ib-rvpick-note { position: absolute; top: calc(100% - 2px); left: 8px; right: 8px; z-index: 20; display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.35)); max-height: min(50vh, 340px); overflow-y: auto; overscroll-behavior: contain; }
 .ib-rvpick-say { margin: 0; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.4; color: var(--muted-foreground); }
 .ib-rvpick-say > b { color: var(--foreground); font-weight: 600; }
 .ib-rvpick-note .ib-prs-mlist { font-size: var(--ib-fs-12-5, 12.5px); }

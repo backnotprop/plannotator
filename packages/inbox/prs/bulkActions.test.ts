@@ -41,6 +41,14 @@ test('one PR at a time, and a second run waits for the first to finish; a refusa
   expect((await second).map((o) => o.ok)).toEqual([true]);
 });
 
+test("a request with no answer says the Inbox's words, never the browser's", async () => {
+  const outcomes = await runEach('approve', [pull(1), pull(2)], async (p) => {
+    if (p.number === 1) throw new TypeError('Failed to fetch');
+    throw new TypeError('Load failed');
+  });
+  expect(outcomes.map((o) => (o.ok ? 'ok' : o.why))).toEqual(['Could not reach this Inbox.', 'Could not reach this Inbox.']);
+});
+
 test('the summary toast: what went by number, how many stay; nothing went says only what stays', () => {
   expect(runToast('merge', [pull(412), pull(228)], 2)).toEqual({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#412, #228 · 2 not merged, still selected' });
   expect(runToast('approve', [pull(9)], 0)).toEqual({ icon: 'check', lead: 'Approved 1 pull request', detail: '#9' });
