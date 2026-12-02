@@ -29,6 +29,9 @@ export function placeNativeNote(pin: ScreenRect, part: ScreenRect, width: number
   // A pin that stands just outside the part's corner: the note can also open beside or under that pin.
   for (const y of ys) candidates.push({ left: pin.left + pin.width + gap, top: y });
   for (const x of xs) candidates.push({ left: x, top: pin.top + pin.height + gap }, { left: x, top: pin.top - height - gap });
+  // A frame that hugs its drawing can be too short for the note under or over its part: the frame's head, past the
+  // parts between, may be the one place off the neighbours' words.
+  for (const x of xs) candidates.push({ left: x, top: edge });
 
   let best = { left: edge, top: edge };
   let bestScore = Infinity, bestCovered = Infinity;
