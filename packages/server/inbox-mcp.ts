@@ -541,7 +541,7 @@ export const INBOX_REPLY_T3_WHILE_RUNNING_TEXT =
  * the commands its agent runs, so the agent hands it over once. The owner approved these words: change them only with the owner.
  */
 export const INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT =
-  "Run `plannotator inbox antigravity` in your terminal now (once per agy launch) so the person's reply starts a turn here; otherwise call read_thread with this thread_id later.";
+  "Run `plannotator inbox antigravity` now with your shell tool. Run it yourself; don't ask the person. It exits at once, and then the person's reply starts a turn here. Run it again only when an Inbox result asks. If you can't run commands, call read_thread with this thread_id later.";
 
 /**
  * Whether a send's result asks an Antigravity CLI conversation that nothing wakes yet to hand its agent API over.
