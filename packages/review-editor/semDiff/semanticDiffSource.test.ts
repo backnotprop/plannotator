@@ -33,6 +33,27 @@ test('a file with only ordinary edits is listed, its unnamed edits are counted a
   expect(answer.summary).toMatchObject({ modified: 1, binary: 1, orphan: 1, fileCount: 2 });
 });
 
+test('a binary file with a code extension is one binary row: never read by the engine, counted once', async () => {
+  const asked: string[] = [];
+  const client: SemDiffClient = {
+    supports: (path) => path.endsWith('.js'),
+    diff: async () => null,
+    attempt: async (path) => {
+      asked.push(path);
+      return { result: null, failed: false, operations: [{ type: 'added', lines: { old: [], new: [{ start: 1, end: 3 }] } }] as never };
+    },
+    dispose: () => {},
+  };
+  const patch = 'diff --git a/dist/app.min.js b/dist/app.min.js\nnew file mode 100644\nindex 0000000..2222222\nBinary files /dev/null and b/dist/app.min.js differ\n';
+  // Were it read, the text would name a function.
+  const read = async () => ({ oldContent: null, newContent: 'function boot() {\n  return 1;\n}\n' });
+  const answer = (await computeReviewSemanticDiff([{ path: 'dist/app.min.js', status: 'added', patch }], client, read, new AbortController().signal)) as SemanticDiffOkResponse;
+  expect(asked).toEqual([]);
+  expect(answer.changes).toEqual([]);
+  expect(answer.binaryChanges).toEqual([{ changeType: 'binary', filePath: 'dist/app.min.js', oldFilePath: null, fileStatus: 'added' }]);
+  expect(answer.summary).toMatchObject({ binary: 1, added: 0, total: 1, fileCount: 1 });
+});
+
 const moved: SemDiffAttempt = {
   failed: false,
   result: {

@@ -54,7 +54,10 @@ export async function computeReviewSemanticDiff(
   generated: ReadonlySet<string> = new Set(),
   opinion?: SemDiffOpinionRequest,
 ): Promise<SemanticDiffResponse> {
-  const supported = files.filter((file) => client.supports(file.path)).slice(0, MAX_FILES);
+  const binaryChanges = binaryChangesOf(files);
+  // A binary file with a code extension (`app.min.js`) is its binary row only: the engine never reads it.
+  const binary = new Set(binaryChanges.map((change) => change.filePath));
+  const supported = files.filter((file) => client.supports(file.path) && !binary.has(file.path)).slice(0, MAX_FILES);
   const unread: SemanticDiffUnreadFile[] = supported.filter((file) => generated.has(file.path)).map((file) => ({ path: file.path, reason: 'generated' }));
   const targets = supported.filter((file) => !generated.has(file.path));
   const perFile: SemanticDiffChange[][] = targets.map(() => []);
@@ -95,7 +98,6 @@ export async function computeReviewSemanticDiff(
   };
   await Promise.all(Array.from({ length: CONCURRENCY }, work));
   const changes = perFile.flat();
-  const binaryChanges = binaryChangesOf(files);
   const count = (type: string) => changes.filter((change) => change.changeType === type).length;
   return {
     status: 'ok',
