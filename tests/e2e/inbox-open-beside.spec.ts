@@ -265,6 +265,9 @@ test('with the switch on and no thread open, the list alone runs to the window e
       const style = getComputedStyle(el);
       return { tl: style.borderTopLeftRadius, tr: style.borderTopRightRadius, br: style.borderBottomRightRadius, right: Math.round(el.getBoundingClientRect().right) };
     });
+  // Sent before the page loads: a thread that arrives later waits behind the list's "N new" (held.ts), and the
+  // `#thread=` below is a same-page hash change, not a reload, so its row would not be drawn.
+  const [a] = await freshPair('edge');
   // The thread's place stays last in `.ib-main` with nothing in it (panes/paneKeeper.tsx PaneDock): the list is still the pane at the edge.
   await page.goto(on.url);
   await expect(page.locator('.ib-listcol .ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
@@ -274,7 +277,6 @@ test('with the switch on and no thread open, the list alone runs to the window e
   expect(alone).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
   expect((await corners('.ib-listcol > .ib-lbody')).br).toBe('0px');
   // A thread open: it is the pane at the edge, and the list's right corners are round again.
-  const [a] = await freshPair('edge');
   await openThread(page, on, a);
   expect((await corners('.ib-listcol')).tr).toBe(alone.tl);
   expect(await corners('.ib-layout > [data-layout-pane]')).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
