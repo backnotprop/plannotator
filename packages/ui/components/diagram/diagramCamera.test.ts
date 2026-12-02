@@ -17,6 +17,7 @@ import {
   keepSlack,
   latchedWheelIntent,
   NO_SLACK,
+  WHEEL_SWITCH_EVENTS,
   overshoot,
   MOMENTUM_DECAY_MS,
   MOMENTUM_MAX_TRAVEL_PX,
@@ -109,7 +110,8 @@ describe('wheel', () => {
     });
 
     test('inline, an event the page cannot be stopped from scrolling with is the page’s, and so is the rest of its gesture', () => {
-      const intents = run('modifier', [{ t: 0, deltaX: 40, deltaY: 2, cancelable: false }, { t: 16, deltaX: 40, deltaY: 2 }]);
+      // The browser sends the rest of such a gesture as it sent its first event: not to be held.
+      const intents = run('modifier', [{ t: 0, deltaX: 40, deltaY: 2, cancelable: false }, { t: 16, deltaX: 40, deltaY: 2, cancelable: false }]);
       expect(intents.map(i => i.kind)).toEqual(['page', 'page']);
     });
 
@@ -161,6 +163,45 @@ describe('wheel', () => {
       expect(intents.slice(0, 3).map(i => i.kind)).toEqual(['page', 'page', 'pan']);
       const slow = run('modifier', [...events(0, 10, 16, 0, 30), ...events(176, 2, 90, 30, 1)]).slice(10);
       expect(slow.map(i => i.kind)).toEqual(['page', 'pan']);
+    });
+
+    /**
+     * Gestures as Chrome sends them: each one's first event can be held; if the page was left to scroll with it (not
+     * held), every later event of that gesture cannot be. What each event did, per gesture.
+     */
+    const chrome = (gestures: { t0: number; count: number; every: number; deltaX: number; deltaY: number }[]) => {
+      let latch: WheelLatch | null = null;
+      return gestures.map(({ t0, count, every, deltaX, deltaY }) => {
+        let held = true;
+        return Array.from({ length: count }, (_, i) => {
+          const out = latchedWheelIntent({ ...wheel({ deltaX, deltaY }), cancelable: i === 0 || held }, 'modifier', 800, latch, t0 + i * every);
+          latch = out.latch;
+          if (i === 0) held = out.intent.kind !== 'page';
+          return out.intent.kind;
+        });
+      });
+    };
+
+    test('in Chrome, a sideways swipe just after a page scroll and its momentum pans from its first event (was: a dead swipe)', () => {
+      // A scroll down and its momentum tail, then the fingers land and swipe sideways 150 ms after its last event.
+      const [scroll, swipe] = chrome([
+        { t0: 0, count: 50, every: 16, deltaX: 0, deltaY: 20 },
+        { t0: 49 * 16 + 150, count: 20, every: 16, deltaX: 30, deltaY: 1 },
+      ]);
+      expect(scroll!.every(kind => kind === 'page')).toBe(true);
+      expect(swipe!.every(kind => kind === 'pan')).toBe(true);
+    });
+
+    test('in Chrome, a vertical scroll just after a pan still reaches the page', () => {
+      const [pan, down] = chrome([
+        { t0: 0, count: 20, every: 16, deltaX: 30, deltaY: 1 },
+        { t0: 19 * 16 + 150, count: 20, every: 16, deltaX: 0, deltaY: 30 },
+      ]);
+      expect(pan!.every(kind => kind === 'pan')).toBe(true);
+      const firstPage = down!.indexOf('page');
+      expect(firstPage).toBeGreaterThanOrEqual(0);
+      expect(firstPage).toBeLessThan(WHEEL_SWITCH_EVENTS);
+      expect(down!.slice(firstPage).every(kind => kind === 'page')).toBe(true);
     });
 
     test('a pinch zooms whatever the gesture was; the screen-owning canvas keeps the per-event rule', () => {

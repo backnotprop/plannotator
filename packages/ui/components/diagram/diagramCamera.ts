@@ -60,11 +60,13 @@ export function wheelIntent(event: WheelLike, mode: CameraWheelMode, pageHeight:
 }
 
 /** What a wheel gesture over an inline canvas started as, kept until `until`: `WHEEL_LATCH_MS` after its last event
- * that agreed with it. `against`: a run of events clearly the other way (how many, and when the run began). */
+ * that agreed with it. `against`: a run of events clearly the other way (how many, and when the run began). `passive`:
+ * its last event could not be held (`cancelable` false). */
 export interface WheelLatch {
   readonly kind: 'page' | 'pan';
   readonly until: number;
   readonly against?: { readonly count: number; readonly since: number };
+  readonly passive?: boolean;
 }
 
 /** An event is clearly the other way when its main axis is at least this many times the other… */
@@ -81,8 +83,11 @@ export const WHEEL_SWITCH_MS = 80;
  * and a run of events clearly the other way (`WHEEL_SWITCH_EVENTS` of them, or `WHEEL_SWITCH_MS`) switches it at once:
  * a page scroll's long momentum tail never holds a sideways swipe, and a pan's never holds a page scroll.
  * An inline event the page may not be stopped from scrolling with (`cancelable` false: the browser already scrolls the
- * page) is the page's, and one that starts a gesture makes the gesture the page's. A pinch and Ctrl/Cmd+wheel zoom
- * whatever the gesture was. A canvas that owns the screen keeps the per-event rule, cancelable or not.
+ * page) is the page's, and one that starts a gesture makes the gesture the page's. An event that can be held after ones
+ * that could not starts a new gesture, judged afresh: Chrome lets no event of a gesture be held once its first was left
+ * to the page, so a swipe just after a page scroll's momentum is never judged by the scroll (it would neither pan nor
+ * scroll). A pinch and Ctrl/Cmd+wheel zoom whatever the gesture was. A canvas that owns the screen keeps the per-event
+ * rule, cancelable or not.
  */
 export function latchedWheelIntent(
   event: WheelLike & { readonly cancelable: boolean },
@@ -92,8 +97,9 @@ export function latchedWheelIntent(
   now: number,
 ): { readonly intent: WheelIntent; readonly latch: WheelLatch | null } {
   if (mode !== 'modifier') return { intent: wheelIntent(event, mode, pageHeight), latch: null };
-  const held = latch !== null && now < latch.until ? latch : null;
-  if (!event.cancelable) return { intent: { kind: 'page' }, latch: held ?? { kind: 'page', until: now + WHEEL_LATCH_MS } };
+  const live = latch !== null && now < latch.until ? latch : null;
+  if (!event.cancelable) return { intent: { kind: 'page' }, latch: { ...(live ?? { kind: 'page', until: now + WHEEL_LATCH_MS }), passive: true } };
+  const held = live?.passive ? null : live;
   const intent = wheelIntent(event, mode, pageHeight);
   if (event.ctrlKey || event.metaKey) return { intent, latch: held };
   const { dx, dy } = wheelTravel(event, pageHeight);
