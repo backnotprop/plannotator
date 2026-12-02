@@ -4,6 +4,7 @@ import { inboxApi } from '../api';
 import { rememberFarBranches } from './branchReviews';
 import { onHiddenWritten, pullsShown, reviewsShown, settleHidden, useHiddenChanges } from './hiddenPulls';
 import { takeReviewedMarks } from './reviewedMarks';
+import { takeDocket } from './docket';
 import { REVIEWS_AFTER_STORE_MAX_MS, REVIEWS_AFTER_STORE_MS } from '../app/boot';
 import { useKeptState } from '../data/keptState';
 
@@ -92,6 +93,7 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
           setModel(answer);
           settleHidden(answer.hidden, Date.now(), answer.hidden_repos);
           takeReviewedMarks(rows.marked_reviewed ?? answer.marked_reviewed);
+          takeDocket(rows.docket ?? answer.docket);
           // A linked machine's reported branch: its thread opens there (Branch reviews).
           rememberFarBranches(rows);
           // The same rows keep the held answer (most reads are the server's cache): what reads them draws nothing new.
@@ -190,6 +192,7 @@ export function usePulls(enabled: boolean, counted = false, othersView = false):
         // Nothing read since the Inbox started (`cold`): the next read of the list brings them.
         if (controller.signal.aborted || 'cold' in rows) return;
         takeReviewedMarks(rows.marked_reviewed);
+        takeDocket(rows.docket);
         rememberFarBranches(rows);
         keepReviews(rows);
       },

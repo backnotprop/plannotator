@@ -29,6 +29,8 @@ import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar } from '../components/Hel
 import { heldCountLine } from '../newsWords';
 import { useShowListNotices } from './listNotices';
 import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, useReviewedMarks } from './reviewedMarks';
+import { ADD_TO_DOCKET, docketChoices, REMOVE_FROM_DOCKET, useDocket } from './docket';
+import { DocketGlyph } from './DocketMark';
 
 /** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and keys. */
 const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
@@ -172,8 +174,8 @@ function HiddenFold({
 }
 
 /**
- * Reviews' rows' right-click menu (and the menu key, Shift+F10; a long press on a phone): Mark reviewed or Mark not
- * reviewed, Ship, Hide, on a row about open PRs or an open layer's row (that one PR). The list's body is its trigger (`className`, `.ib-lbody`), so the bands
+ * Reviews' rows' right-click menu (and the menu key, Shift+F10; a long press on a phone): Add to docket or Remove from
+ * docket (docket.ts), Mark reviewed or Mark not reviewed, Ship, Hide, on a row about open PRs or an open layer's row (that one PR). The list's body is its trigger (`className`, `.ib-lbody`), so the bands
  * stay its direct children.
  */
 export function ReviewsMenu({
@@ -182,6 +184,7 @@ export function ReviewsMenu({
   phone,
   onHide,
   onMarkReviewed,
+  onDocket,
   onTarget,
   className,
   busy,
@@ -195,6 +198,8 @@ export function ReviewsMenu({
   onHide?: (pulls: InboxPull[]) => void;
   /** Mark the row's open PRs reviewed (`on`) or not (reviewedMarks.ts), first in the menu. Absent: no such items. */
   onMarkReviewed?: (pulls: InboxPull[], on: boolean) => void;
+  /** Put the row's open PRs in the docket (`on`) or take them out (docket.ts), first in the menu. Absent: no such items. */
+  onDocket?: (pulls: InboxPull[], on: boolean) => void;
   onTarget: (id: string | null) => void;
   className: string;
   busy?: boolean;
@@ -230,6 +235,8 @@ export function ReviewsMenu({
   const targetPulls = target?.pulls ?? [];
   // Mark reviewed / Mark not reviewed (reviewedMarks.ts): over the row's open PRs, a stack's every open layer.
   const choices = markChoices(targetPulls, useReviewedMarks());
+  // Add to docket / Remove from docket (docket.ts): over the same PRs.
+  const docketing = docketChoices(targetPulls, useDocket());
   const title = target?.title ?? 'Review';
   const shipTo = target && ship ? shipTarget(target.row, target.pulls, ship.repoProjects) : null;
   const shipNow = shipTo ? (ship?.ships.get(shipTo.pull.key) ?? null) : null;
@@ -257,6 +264,18 @@ export function ReviewsMenu({
                 <div className="ib-pm-title" dir="auto" aria-hidden="true">
                   {title}
                 </div>
+                {onDocket && docketing.add && (
+                  <Menu.Item className="ib-pmi" label={ADD_TO_DOCKET} onClick={() => onDocket(targetPulls, true)} data-reviews-docket="on">
+                    <DocketGlyph size={15} />
+                    {ADD_TO_DOCKET}
+                  </Menu.Item>
+                )}
+                {onDocket && docketing.remove && (
+                  <Menu.Item className="ib-pmi" label={REMOVE_FROM_DOCKET} onClick={() => onDocket(targetPulls, false)} data-reviews-docket="off">
+                    <Icon name="x" size={15} />
+                    {REMOVE_FROM_DOCKET}
+                  </Menu.Item>
+                )}
                 {onMarkReviewed && choices.mark && (
                   <Menu.Item className="ib-pmi" label={MARK_REVIEWED} onClick={() => onMarkReviewed(targetPulls, true)} data-reviews-mark="on">
                     <Icon name="checkCircle" size={15} />
@@ -269,7 +288,7 @@ export function ReviewsMenu({
                     {MARK_NOT_REVIEWED}
                   </Menu.Item>
                 )}
-                {onMarkReviewed && <Menu.Separator className="ib-pm-sep" />}
+                {(onMarkReviewed || onDocket) && <Menu.Separator className="ib-pm-sep" />}
                 {shipTo && ship && (
                   <ShipMenuItems
                     shipping={shipping}
@@ -598,7 +617,7 @@ export function ReviewsList({
       return (
         <div className="ib-pr-empty" data-pulls-empty={`view-${filter}`}>
           <p className="ib-pr-empty-h">{empty.head}</p>
-          {[empty.line, ...notices.map((n) => n.line)].map((line) => (
+          {[...(empty.line ? [empty.line] : []), ...notices.map((n) => n.line)].map((line) => (
             <p key={line}>{line}</p>
           ))}
           {hiddenFold}

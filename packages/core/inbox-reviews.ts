@@ -22,7 +22,7 @@
  */
 
 import { sameCommit, type InboxBranchReportRow } from "./inbox-branch-reports";
-import { inboxPullIsOpen, inboxPullLongLived, inboxPullRefOfKey, inboxPullRefOfUrl, type InboxPull, type InboxPullHidden, type InboxPullReviewedMark, type InboxRepoHidden, type InboxPullHost, type InboxPullLink, type InboxPullReason, type InboxPullStack } from "./inbox-pulls";
+import { inboxPullIsOpen, inboxPullLongLived, inboxPullRefOfKey, inboxPullRefOfUrl, type InboxPull, type InboxPullHidden, type InboxPullDocketEntry, type InboxPullReviewedMark, type InboxRepoHidden, type InboxPullHost, type InboxPullLink, type InboxPullReason, type InboxPullStack } from "./inbox-pulls";
 import type { InboxReviewVerdict } from "./inbox-review";
 import type { InboxShipMergedPull } from "./inbox-ship";
 
@@ -396,6 +396,8 @@ export interface InboxReviewsAnswer {
   hidden_repos?: InboxRepoHidden[];
   /** The PRs the person marked reviewed (as `InboxPullsAnswer.marked_reviewed`). Absent from an older Inbox. */
   marked_reviewed?: Record<string, InboxPullReviewedMark>;
+  /** The person's docket (as `InboxPullsAnswer.docket`). Absent from an older Inbox. */
+  docket?: Record<string, InboxPullDocketEntry>;
 }
 
 /**

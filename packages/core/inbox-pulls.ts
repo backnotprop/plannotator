@@ -202,6 +202,16 @@ export interface InboxPullsAnswer {
    * Absent from an older Inbox and from a linked machine's read.
    */
   marked_reviewed?: Record<string, InboxPullReviewedMark>;
+  /**
+   * The person's docket on this machine (server's inbox-pull-docket.ts): the PRs they put in it, by key, with when.
+   * The window's only; absent from an older Inbox and from a linked machine's read.
+   */
+  docket?: Record<string, InboxPullDocketEntry>;
+}
+
+/** A PR in the person's docket: when it was put in, ISO. */
+export interface InboxPullDocketEntry {
+  at: string;
 }
 
 /**

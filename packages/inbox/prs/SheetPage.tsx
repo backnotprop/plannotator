@@ -26,6 +26,9 @@ import { inboxApi } from '../api';
 import { InboxApiError } from '../apiError';
 import { forgeName, hostName } from '../pulls/labels';
 import { pullsEmptyWords, pullsNotices } from '../pulls/notices';
+import { pullFilterEmptyWords } from '../pulls/model';
+import { DOCKET_WORD } from '../pulls/docket';
+import { DocketGlyph } from '../pulls/DocketMark';
 import { useListNoticeKeys } from '../pulls/listNotices';
 import { usePullRisk } from '../pulls/usePullRisk';
 import { Named, Person } from '../pulls/Face';
@@ -100,6 +103,8 @@ export interface SheetPageProps {
   onOpenThread?: (threadId: string) => void;
   /** Reviews' project filter's name, when one is on: `model` is already that project's (`boardInProject`). */
   projectName?: string | null;
+  /** Reviews' Docket view is on: `model` is already the docket's (`boardInDocket`); the head line starts with "Docket". */
+  docket?: boolean;
   /** Reviews' project filter (its id): picks the board no longer holds are dropped when it changes. */
   project?: string | null;
 }
@@ -723,9 +728,9 @@ export function SheetPage(props: SheetPageProps) {
   } else if (empty) {
     body = (
       <div className="ib-prs-empty">
-        <h2>{empty.kind === 'nothing' ? (props.projectName ? `Nothing open in ${props.projectName}` : 'Nothing open') : empty.head}</h2>
+        <h2>{empty.kind === 'nothing' ? (props.docket ? pullFilterEmptyWords('docket').head : props.projectName ? `Nothing open in ${props.projectName}` : 'Nothing open') : empty.head}</h2>
         {(empty.kind === 'nothing'
-          ? [props.projectName ? 'Clear the project filter in Reviews to see every repository.' : 'Pull requests that ask for your review, that are yours or that are assigned to you show here, from any repository, with every open one in your projects.']
+          ? props.docket ? [] : [props.projectName ? 'Clear the project filter in Reviews to see every repository.' :'Pull requests that ask for your review, that are yours or that are assigned to you show here, from any repository, with every open one in your projects.']
           : empty.lines
         ).map(
           (line) => (
@@ -993,6 +998,12 @@ export function SheetPage(props: SheetPageProps) {
           {/* Nothing listed: the empty words below say so; "0 open in 0 repositories" would only repeat them. */}
           {head && (head.open > 0 || head.landedWeek > 0) && (
             <p className="ib-prs-sum" data-pr-summary="">
+              {props.docket && (
+                <span className="ib-prs-in ib-prs-dk" data-pr-summary-docket="">
+                  <DocketGlyph size={14} />
+                  {DOCKET_WORD}
+                </span>
+              )}
               {props.projectName && (
                 <span className="ib-prs-in" dir="auto" data-pr-summary-project="">
                   In {props.projectName}

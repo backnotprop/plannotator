@@ -173,10 +173,10 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     const groupBefore = await group();
     const before = (await receipt.boundingBox())!;
 
-    // 1. The menu leads with Mark reviewed; a press marks it at once.
+    // 1. The menu offers Mark reviewed after Add to docket; a press marks it at once.
     await receipt.click({ button: 'right' });
     const menu = page.locator('[data-reviews-menu]');
-    await expect(menu.locator('[role="menuitem"]').first()).toHaveText('Mark reviewed');
+    await expect(menu.locator('[role="menuitem"]').nth(1)).toHaveText('Mark reviewed');
     await expect(menu.locator('[data-reviews-mark="off"]')).toHaveCount(0);
     await menu.locator('[data-reviews-mark="on"]').click();
     await expect(receipt).toHaveAttribute('data-reviewed-look', 'reviewed');
@@ -198,7 +198,7 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     await expect(receipt).toHaveAttribute('data-reviewed-look', 'new_commits', { timeout: 30_000 });
     await expect(receipt.locator('.ib-rvr-rv')).toHaveText(/New commits$/);
     await receipt.click({ button: 'right' });
-    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Mark reviewed', 'Mark not reviewed', 'Ship', 'Hide pull request']);
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Mark not reviewed', 'Ship', 'Hide pull request']);
     await shot(page, '02-menu.png');
     await page.keyboard.press('Escape');
 

@@ -8,13 +8,13 @@
  * layer. On a phone, where opening a row covers the list, every row has two lines, about 56px: the title's, and under
  * it the status words in their colours, Medium or Low, the repository and number (`PhoneLine`).
  *
- * A screen reader hears a closed row once, in this order: its mark's state, the title, the risk, failing checks, the
+ * A screen reader hears a closed row once, in this order: Docket (in the person's docket, DocketMark.tsx), its mark's state, the title, the risk, failing checks, the
  * agent, Reviewed or New commits (the person's mark, ReviewedMark.tsx), the status words, the number and repository,
  * the age.
  */
 import type { InboxPull, InboxPullLink, InboxPullRiskAutoRun, InboxPullRiskJudgment, InboxPullStack, InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
-import { inboxPullLabel } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullLabel } from '@plannotator/core/inbox-types';
 import { HostMark, Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
 import { Tip } from '../components/Tip';
@@ -35,6 +35,8 @@ import { shipLook, type InboxShipView } from '@plannotator/core/inbox-pull-hando
 import { ShipMark, ShipWater, ShipWords } from './ShipRow';
 import { PULL_STATE_WORD } from './stateWord';
 import { ReviewedStatus, usePullReviewedLook, useRowReviewedLook } from './ReviewedMark';
+import { rowInDocket, useDocket } from './docket';
+import { DocketRowMark } from './DocketMark';
 
 /**
  * The PR author's profile picture (the person's own PRs too; a stack's bottom layer's author), read through the
@@ -226,11 +228,14 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const markWords = line.kind === 'pr' ? prStateWords(prState, platform) : line.kind === 'stack' && !wide ? `A stack of ${layers} ${pullNounWord(platform)}s` : null;
   // The person's Reviewed mark (reviewedMarks.ts): every open PR of the row marked. It never moves the row.
   const marked = useRowReviewedLook(row);
+  // In the person's docket (docket.ts): any open PR of the row. Its mark goes at the front, before the PR's own.
+  const docketed = rowInDocket(row, useDocket());
   return (
     <button
       type="button"
       className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow${row.move === 'on_you' && row.reviewed ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}`}
       data-reviewed-look={marked ?? undefined}
+      data-docket={docketed ? '' : undefined}
       onClick={onOpen}
       onPointerEnter={(event) => titleWhenCut(event, title)}
       aria-current={selected ? 'true' : undefined}
@@ -249,6 +254,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
     >
       {ship && look && look !== 'merged' && <ShipWater ship={ship} />}
       <span className="ib-rvr-l1">
+        {docketed && <DocketRowMark />}
         <span className="ib-rvr-mark" aria-hidden="true">
           {look === 'shipping' || look === 'stuck' ? (
             <ShipMark />
@@ -382,11 +388,14 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
   const failing = live && layer.checks === 'failure';
   const twoLine = phone;
   const marked = usePullReviewedLook(layer);
+  const docket = useDocket();
+  const docketed = inboxPullIsOpen(layer) && Object.hasOwn(docket, layer.key);
   return (
     <button
       type="button"
       className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow ib-rvr-child${selected ? ' ib-sel' : ''}`}
       data-reviewed-look={marked ?? undefined}
+      data-docket={docketed ? '' : undefined}
       onClick={onOpen}
       onPointerEnter={(event) => titleWhenCut(event, layer.title)}
       aria-current={selected ? 'true' : undefined}
@@ -400,6 +409,7 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
       {/* The tree line from the stack down to this layer: an element of the row, so it is always drawn on it. */}
       <span className="ib-rvr-tree" aria-hidden="true" data-reviews-tree="" />
       <span className="ib-rvr-l1">
+        {docketed && <DocketRowMark />}
         <span className="ib-rvr-mark" aria-hidden="true">
           {look === 'shipping' || look === 'stuck' ? (
             <ShipMark />
