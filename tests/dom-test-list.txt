@@ -33,6 +33,7 @@ packages/ui/components/inbox-thread/reply/openSkillsFromBox.dom.test.tsx
 packages/ui/components/Viewer.vimMode.integration.test.tsx
 packages/ui/components/CodeFilePopout.lineScroll.test.tsx
 packages/ui/components/CodeFilePopout.windowsPath.test.tsx
+packages/ui/components/CodeFilePopout.cutPrerender.test.tsx
 packages/ui/components/CodeFilePopout.commentCard.test.tsx
 packages/ui/components/CodeFilePopout.commentFolds.test.tsx
 packages/ui/hooks/useVimSelection.test.tsx
@@ -180,6 +181,7 @@ packages/inbox/cardPanelLinks.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
 packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx
+packages/inbox/boardList.test.tsx
 packages/inbox/hashtagPicker.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
@@ -246,6 +248,7 @@ packages/inbox/threadPanel.test.tsx
 packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx
 packages/inbox/listRecentView.test.tsx
+packages/inbox/listSentView.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
@@ -528,6 +531,7 @@ packages/review-editor/utils/stitchTokenIdentifier.test.ts
 packages/review-editor/utils/diffSelection.test.ts
 packages/review-editor/utils/diffSelectionForeignNode.test.ts
 packages/review-editor/utils/diffRowsForeignNode.test.ts
+packages/review-editor/utils/longLineDrawnWhole.test.ts
 packages/review-editor/hooks/useAutoViewed.test.tsx
 packages/review-editor/hooks/useHiddenViewedFiles.hook.test.tsx
 packages/review-editor/hooks/useReviewProgress.test.tsx
@@ -808,6 +812,8 @@ packages/inbox/pulls/pullDetails.test.tsx
 packages/inbox/prs/checksTurn.test.tsx
 packages/inbox/guideGlobalComment.test.tsx
 packages/inbox/guideRefCards.test.tsx
+packages/inbox/profileCards.test.tsx
+packages/inbox/mentionLinks.test.tsx
 packages/inbox/guideChapterDiagram.test.tsx
 packages/inbox/guideOverviewMermaid.test.tsx
 packages/inbox/guideExpandContext.test.tsx
@@ -821,6 +827,8 @@ packages/inbox/pulls/pullAllFiles.test.tsx
 packages/inbox/pulls/face.test.tsx
 packages/inbox/pulls/lineThreads.test.tsx
 packages/inbox/pulls/usePulls.test.tsx
+packages/inbox/pulls/reviewsHold.test.tsx
+packages/inbox/pulls/paneReplyEscape.test.tsx
 packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx

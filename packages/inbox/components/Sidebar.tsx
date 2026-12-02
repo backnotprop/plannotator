@@ -76,7 +76,7 @@ export interface SidebarProps {
   /** The agent the list shows (an agent's filter, its row in Agents, `#agent=<id>`) and its row's name, or null. */
   agentFilter?: { id: string; name: string } | null;
   /**
-   * Linked machines (machines.ts): in the Agents section above Projects, each machine's agents under its name, this
+   * Linked machines (machines.ts): in the Agents section above Tags and Projects, each machine's agents under its name, this
    * machine first; a machine's name is a filter of the list as a project is.
    */
   machines?: MachinesModel;
@@ -95,7 +95,7 @@ export interface SidebarProps {
    */
   agentRows?: readonly InboxListRow[];
   /**
-   * The Tags section (approval "inbox-thread-tags", TagsSection.tsx), under Starred: drawn while `shown` (a tag holds
+   * The Tags section (approval "inbox-thread-tags", TagsSection.tsx), under Agents: drawn while `shown` (a tag holds
    * a thread, or the person made one). Absent (an Inbox that keeps no tags, the tour): no section.
    */
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
@@ -386,7 +386,7 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const target = event.target instanceof Element && asideRef.current?.contains(event.target) ? event.target : null;
-      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('.ib-projs') ? 'projects' : null;
+      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
     };
     document.addEventListener('focusin', track);
     return () => document.removeEventListener('focusin', track);
@@ -756,39 +756,7 @@ export function Sidebar(props: SidebarProps) {
             </section>
           </>,
         )}
-        {tagsShown && props.tags && sheetSection('tags',
-          <TagsSection
-            tags={props.tags.tags}
-            waiting={props.tags.waiting}
-            tagId={props.page === 'inbox' ? props.tags.tagId : null}
-            closed={tagsClosed}
-            onToggle={() => fold('tags')}
-            labelId={tagsLabelId}
-            bodyId={tagsBodyId}
-            header={
-              <SectionHeader
-                section="tags"
-                id={tagsLabelId}
-                controls={tagsBodyId}
-                label="Tags"
-                iconNode={<TagIcon className="ib-ic" />}
-                open={!tagsClosed}
-                count={0}
-                total={phone ? props.tags.tags.length : undefined}
-                onToggle={() => fold('tags')}
-              />
-            }
-            phone={phone}
-            pick={pick}
-            onOpen={props.tags.onOpen}
-            onCreate={props.tags.onCreate}
-            onRename={props.tags.onRename}
-            onDelete={props.tags.onDelete}
-            colours={props.tags.colours}
-            activity={props.tags.activity}
-            announce={props.announce}
-          />,
-        )}
+        {/* Agents above Tags (the owner, 2026-12-01): Starred, Agents, Tags, Projects, on a computer and a phone alike. */}
         {agentsShown && (
           <AgentsSection
             machines={props.machines ?? NO_MACHINES}
@@ -828,6 +796,39 @@ export function Sidebar(props: SidebarProps) {
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
           />
+        )}
+        {tagsShown && props.tags && sheetSection('tags',
+          <TagsSection
+            tags={props.tags.tags}
+            waiting={props.tags.waiting}
+            tagId={props.page === 'inbox' ? props.tags.tagId : null}
+            closed={tagsClosed}
+            onToggle={() => fold('tags')}
+            labelId={tagsLabelId}
+            bodyId={tagsBodyId}
+            header={
+              <SectionHeader
+                section="tags"
+                id={tagsLabelId}
+                controls={tagsBodyId}
+                label="Tags"
+                iconNode={<TagIcon className="ib-ic" />}
+                open={!tagsClosed}
+                count={0}
+                total={phone ? props.tags.tags.length : undefined}
+                onToggle={() => fold('tags')}
+              />
+            }
+            phone={phone}
+            pick={pick}
+            onOpen={props.tags.onOpen}
+            onCreate={props.tags.onCreate}
+            onRename={props.tags.onRename}
+            onDelete={props.tags.onDelete}
+            colours={props.tags.colours}
+            activity={props.tags.activity}
+            announce={props.announce}
+          />,
         )}
         {projectsShown && sheetSection('projects',
         <>

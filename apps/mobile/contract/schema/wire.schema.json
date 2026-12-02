@@ -4180,6 +4180,9 @@
         "acted_at": {
           "type": "string"
         },
+        "last_sent": {
+          "$ref": "#/$defs/InboxRowLastSent"
+        },
         "tags": {
           "type": "array",
           "items": {
@@ -4851,6 +4854,9 @@
             "type": "string"
           }
         },
+        "reopen_held_at": {
+          "type": "string"
+        },
         "not_marked": {
           "type": "array",
           "items": {
@@ -5183,6 +5189,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "run_note": {
+          "type": "boolean",
+          "const": true
         },
         "subject_question": {
           "anyOf": [
@@ -6867,6 +6877,23 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-delivery.ts"
+    },
+    "InboxRowLastSent": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxRowPriority": {
       "type": "object",

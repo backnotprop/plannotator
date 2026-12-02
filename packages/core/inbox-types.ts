@@ -718,6 +718,12 @@ export interface InboxMessage {
    */
   reopened?: string[];
   /**
+   * On a root: when Mark unread reopened questions the agent was told were set aside. Their reopened note is held
+   * until the Undo window has passed (store `tellSetAside`), then names only those still open or picked; saved here
+   * so a stop or an archive inside the window does not lose it. Dropped once nothing is owed. Absent otherwise.
+   */
+  reopen_held_at?: string;
+  /**
    * On a person's note: the questions a linked computer's held message asked to mark answered in the
    * person's reply that could no longer be marked when it arrived. Absent on every other message.
    */
@@ -949,6 +955,12 @@ export interface InboxMessage {
    * Absent on every other message.
    */
   action_report?: string[];
+  /**
+   * On a person's message the Inbox wrote about a `:::run` the person ran or a `:::secret` they saved (the store's
+   * `appendPersonNote`): true. Delivered like any reply, but the words are the Inbox's, so it is never the person's
+   * "last sent" (inbox-last-sent.ts). Absent on every other message and on older records.
+   */
+  run_note?: true;
   /**
    * On a thread's root whose subject the agent did not give: the question
    * (`<message id>/<key>`) the subject was derived from, so the thread's
@@ -2250,6 +2262,12 @@ export const INBOX_RECENT_ACTIVITY_HOURS = 8;
 /** How long acted.json keeps a time: longer than the view shows, so the view's reach can change without losing the record. */
 export const INBOX_ACTED_KEPT_DAYS = 30;
 
+/** `InboxListRow.last_sent` (core inbox-last-sent.ts): when the person last sent something in the thread, and its line. */
+export interface InboxRowLastSent {
+  at: string;
+  text: string;
+}
+
 /**
  * One row of the list: a thread (owner ruling 2026-10-07, "a row is a
  * thread"), with its project as a label and a filter, placed in its section.
@@ -2312,6 +2330,13 @@ export interface InboxListRow extends InboxThreadSummary {
    * older Inbox).
    */
   acted_at?: string;
+  /**
+   * The person's latest send in the thread (core inbox-last-sent.ts: their reply or New message, never the Inbox's
+   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's "Show last sent"
+   * view sorts by it and shows it. Like `acted_at`, only on the list model the window and the phone read, never on
+   * anything an agent reads; absent when the person never sent anything there (or from an older Inbox).
+   */
+  last_sent?: InboxRowLastSent;
   /**
    * The live tags the thread is in (approval "inbox-thread-tags"), `ini_` ids, oldest tag first; absent when none.
    * Like `pinned_at`, only on the list model the window and the phone read, never on anything an agent reads.
@@ -4101,8 +4126,11 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `canvases`; inbox-canvas.ts in the server). Not yet its writes: a window offers no pen on its threads until then.
  * `thread-name`: its threads are renamed from a linked machine's window (`threads/:id/name`), so that window offers
  * Rename… on them.
+ * `unread-ends-read`: its `threads/:id/mark-unread` ends a Mark read too (the owner, 2026-12-01) and takes `undo` and
+ * `look_only`. To a machine without it a window sends `unread` first, then `mark-unread`, and undoes with a look and
+ * a Mark read (packages/inbox/undoMarkUnread.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

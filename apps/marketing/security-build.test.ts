@@ -175,7 +175,7 @@ describe('the Spaces header on the built pages', () => {
   }
 
   // The front page carries its own header (src/components/spaces/r8/front.html): the name,
-  // Open source (a drop-down; the button's star count is part of that markup, not the snapshot),
+  // Open source (a drop-down; the button's star count and label are filled from the snapshot),
   // Pricing and Book a call.
   test('workspaces/index.html: home, Open source, Pricing and Book a call, at their addresses', async () => {
     const { links } = await header('workspaces/index.html');
@@ -209,6 +209,18 @@ describe('the Spaces header on the built pages', () => {
     expect(front.rows.length).toBe(REPOS.length);
     expect(front.rows).toEqual(pricing.rows);
     for (const row of front.rows) expect(row.attrs).toContain('data-menu-item');
+  });
+
+  // The owner saw the button say 22.2k (typed into front.html) while the drop-down said 20,436.
+  test("workspaces/index.html: the button's star count and label are the committed snapshot's", async () => {
+    const { html } = await header('workspaces/index.html');
+    const front = await ossDropDown('workspaces/index.html');
+    const menu = ossMenu(readOssStars(await readFile(join(marketingRoot, 'src/data/oss-stars.json'), 'utf8')));
+    expect(menu.count).not.toBeNull();
+    expect(front.triggerText).toContain(`<b>${menu.count}</b>`);
+    expect(front.trigger).toContain(`aria-label="${menu.label}"`);
+    expect(html).toContain(menu.summary!);
+    expect(html).not.toContain('<!--spaces-oss-');
   });
 
   // Without scripts/spaces/header.js on the page the button would open nothing.

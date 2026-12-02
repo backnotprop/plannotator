@@ -92,7 +92,8 @@ export { inboxHasUnsent };
 export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECTIONS)[number]["id"] {
   if (row.resolved_at !== null && row.back_from_archive !== true) return "quiet";
   const unsent = inboxHasUnsent(row.unsent);
-  // Mark unread took the look back from a Mark read that still stands (store.markUnread): its news is new again.
+  // The look was taken back from a Mark read that still stands (store.takeLookBack: Mark all as read's Undo, or older
+  // data from before Mark unread ended the Mark read too): its news is new again.
   if (row.read_at != null && row.unseen > 0) return "new";
   // Re-ask first: while its note waits on the agent, unsent work never moves the row (approval "inbox-reask").
   if (row.read_at != null) return unsent && row.reask_pending !== true ? "new" : "quiet";

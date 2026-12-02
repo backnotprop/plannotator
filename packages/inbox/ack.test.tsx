@@ -255,17 +255,23 @@ test.skipIf(!hasDom)('after the person replies, Looks good is gone: the reply is
   expect((await serverRow(thread)).section).toBe('sent');
 }, 30_000);
 
-test.skipIf(!hasDom)('Move back withdraws the 👍: the button releases and the pill goes', async () => {
+test.skipIf(!hasDom)('Mark unread in ⋯ on the read a 👍 made brings the thread back and keeps the 👍', async () => {
   const thread = world.news[1]!;
   const el = await renderApp(`#thread=${thread}`);
   await until(() => ackButton(el) !== null, 'the Looks good button');
   act(() => ackButton(el)!.click());
   await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'true', 'the pressed button');
-  act(() => (el.querySelector('[data-move-back]') as HTMLButtonElement).click());
-  await until(() => ackButton(el)?.getAttribute('aria-pressed') === 'false', 'the button released');
-  expect(el.querySelector('[data-ack-pill]')).toBeNull();
-  expect((await serverMessages(thread)).at(-1)!.ack).toBeNull();
-  expect((await serverRow(thread)).read_at ?? null).toBeNull();
+  await until(async () => ((await serverRow(thread)).read_at ?? null) !== null, 'the read the 👍 made');
+  await act(async () => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click());
+  await until(() => document.querySelector('[data-thread-menu] [data-thread-unread-item]') !== null, 'Mark unread in ⋯');
+  // The read draws no bar in the thread, and ⋯ has no Move back (the owner, 2026-12-01): Mark unread is the way back.
+  expect(el.querySelector('section.ib-pane')!.textContent).not.toContain('It stays out of the top');
+  expect(document.querySelector('[data-thread-menu]')!.textContent).not.toContain('Move back');
+  await act(async () => document.querySelector<HTMLElement>('[data-thread-menu] [data-thread-unread-item]')!.click());
+  await until(async () => ((await serverRow(thread)).read_at ?? null) === null, 'the read ended');
+  expect((await serverRow(thread)).unread).toBe(true);
+  // The person did not take the 👍 back: it stays (clicking it again, or its Undo, is how it goes).
+  expect((await serverMessages(thread)).at(-1)!.ack).not.toBeNull();
 }, 30_000);
 
 test.skipIf(!hasDom)('the pressed button takes it back; the line says each state on its way to the agent', async () => {

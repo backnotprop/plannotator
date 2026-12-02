@@ -1468,6 +1468,16 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
    which a stuck box never reaches, and the list jumped (418 px in a 900 px window). */
 .ib-lbody:has(> .ib-notice-stick) { scroll-padding-top: var(--ib-held-pad); }
 .ib-notice-stick > .ib-notice { scroll-margin-top: calc(-1 * var(--ib-held-pad)); }
+/* Reviews' held line ("7 new, 2 gone Show", ReviewsList.tsx; the owner's pick, 2026-12-01: "C · Quiet line with an
+   icon"): one slim line, no fill or border, muted words after the footer's refresh mark, Show in the accent straight
+   after them. The words start on the group headers' left edge. Reviews only: the Inbox list's line keeps its look.
+   `--ib-held-h` is the line's 30 px and the 4 px under it. */
+.ib-prlist { --ib-held-h: 34px; }
+.ib-prlist .ib-notice-stick { padding-bottom: 4px; }
+.ib-prlist .ib-notice { height: 30px; padding: 0 12px; gap: 6px; background: none; border: 0; border-radius: 6px; margin-bottom: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-weight: 400; }
+.ib-prlist .ib-notice > svg { color: var(--muted-foreground); }
+.ib-prlist .ib-notice b { margin-left: 2px; color: var(--primary); font-weight: 500; }
+.ib-prlist .ib-notice:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 12px); }
 /* "Inbox updated to X · Reload" (StalePageNotice, stalePage.ts): the "N new · Show" line, its words one button (Reload)
    and a × beside them. The line's own padding moves into the buttons, so each fills its height. */
@@ -3831,6 +3841,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 56px); }
   /* Two lines: 10 + 44 + 8 + 44 + 10. */
   .ib-listcol:has(.ib-notice-stick[data-lines="2"]) { --ib-held-h: 116px; }
+  /* Reviews' quiet line on a phone: the same 10 / 12 px box and 44 px row to press, no fill or border. */
+  .ib-prlist { --ib-held-h: 64px; }
+  .ib-prlist .ib-notice-stick { padding: 10px 12px; }
+  .ib-prlist .ib-notice-stick > .ib-notice { padding: 0 4px; }
   /* The stale page notice's ×: a finger's width. */
   .pn-inbox .ib-stale .ib-stale-x { width: 44px; }
   .ib-askline { margin: 10px 12px; }
@@ -7502,6 +7516,13 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lane-dot[data-col="in_review"] { background: var(--warning, oklch(0.75 0.15 85)); }
 .ib-lane-dot[data-col="done"] { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-lane-dot[data-col="dropped"] { background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+.ib-smark { flex: none; display: inline-flex; color: var(--muted-foreground); }
+.ib-smark > svg { display: block; }
+.ib-smark:is([data-col="todo"], [data-col="in_progress"]) { color: var(--primary); }
+.ib-smark[data-col="in_review"] { color: var(--warning, oklch(0.75 0.15 85)); }
+.ib-smark[data-col="done"] { color: var(--success, oklch(0.6 0.15 150)); }
+.ib-smark[data-col="dropped"] { color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+@media (forced-colors: active) { .ib-smark { color: CanvasText; } }
 .ib-lane-cards { list-style: none; margin: 0; padding: 2px 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .ib-lane-empty { margin: 0; padding: 4px 14px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 
@@ -7643,6 +7664,33 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-bgroup .ib-bcard:hover { box-shadow: none; }
 .ib-bgroup .ib-bcard { padding: 12px 16px; }
 .ib-bgroup .ib-bcard:has(.ib-bc-main:focus-visible) { border-radius: 10px; }
+.ib-blayout { flex: none; }
+.pn-inbox .ib-blayout[data-compact] .ib-seg-o { width: 30px; padding: 0; justify-content: center; }
+.pn-inbox .ib-bhead[data-compact] .ib-bnew { width: 30px; padding: 0; justify-content: center; }
+.ib-bmain > .ib-blrows { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 0 24px 14px; container-type: inline-size; }
+.ib-blgroup { border-radius: var(--ib-lr-lg, 10px); }
+.ib-blgroup[data-drop] { box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--primary) 45%, transparent); }
+.ib-blgroup[data-over] { background: color-mix(in oklab, var(--primary) 9%, transparent); box-shadow: inset 0 0 0 2px var(--primary); }
+.ib-blgroup-h { margin: 0; }
+.ib-blgroup-h :is(button, .ib-blgroup-hs) { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); font-weight: 600; text-align: left; }
+.ib-blgroup-h button { cursor: pointer; }
+.ib-blgroup-h .ib-blgroup-hs { padding-left: 30px; }
+.ib-blgroup-h button:hover { background: var(--ib-hover); }
+.ib-blgroup-h button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-blgroup-h button > svg { flex: none; color: var(--muted-foreground); }
+.ib-blgroup-rows { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.ib-bpage .ib-bcard.ib-brow { flex-direction: row; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 0 10px 0 30px; overflow: hidden; border-radius: 7px; background: transparent; box-shadow: none; }
+.ib-bpage .ib-bcard.ib-brow:hover, .ib-bpage .ib-bcard.ib-brow[data-menu] { background: var(--ib-hover); box-shadow: none; }
+.ib-bpage .ib-bcard.ib-brow[data-open] { background: color-mix(in oklab, var(--primary) 13%, transparent); box-shadow: none; }
+.ib-bpage .ib-brow.ib-bcard .ib-bc-main { display: block; flex: 0 1 auto; min-width: 4em; max-height: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.4; -webkit-line-clamp: none; line-clamp: none; }
+.ib-bpage .ib-brow.ib-bcard .ib-bc-t { white-space: nowrap; overflow-wrap: normal; }
+.ib-brow-state { flex: 0 1000 auto; min-width: 3em; display: flex; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-brow-state .ib-bc-line { flex: 0 1 auto; }
+.ib-brow-sp { flex: 1 1 0; min-width: 0; }
+.ib-brow-proj { flex: 0 0 auto; min-width: 0; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.ib-bpage .ib-brow .ib-bc-meta { flex: none; float: none; height: auto; margin: 0; }
+@container (max-width: 560px) { .ib-brow-proj { max-width: 6em; } }
+@container (max-width: 420px) { .ib-brow-proj { display: none; } }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-bhead { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 8px; border-bottom: 1px solid var(--ib-hair); }
   .ib-bhead h1 { font-size: var(--ib-fs-22, 22px); }
@@ -10401,6 +10449,8 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-pc-menu .ib-pmi .ib-pmi-n { padding-left: 12px; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-pc-tick { flex: none; display: grid; place-items: center; width: 16px; }
 .ib-pc-menu .ib-pmi .ib-pc-tick .ib-ic { width: 14px; height: 14px; stroke-width: 2; color: currentColor; }
+/* A row with no count (Recent activity): its tick at the row's end, under the others'. */
+.ib-pc-menu .ib-pmi-l + .ib-pc-tick { margin-left: auto; }
 .ib-prlist .ib-lbody { display: flex; flex-direction: column; }
 .ib-pr-empty { padding: 18px 14px; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; }
 .ib-pr-empty p { margin: 0 0 4px; }
