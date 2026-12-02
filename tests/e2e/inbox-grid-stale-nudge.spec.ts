@@ -398,7 +398,9 @@ test('reduced motion: none of Grid\'s own animations runs, pointed at or not', a
   test.setTimeout(60_000);
   const page = await open(browser, { reducedMotion: 'reduce' });
   // Grid's own: its CSS animations (`ib-grid-*`) and the Web Animations gridMotion.ts starts (a sliding line, heading
-  // or "N more"). The sidebar's agent marks and anything else on the page are not Grid's. Each
+  // or "N more"). The sidebar's agent marks and anything else on the page are not Grid's, and neither is the 150 ms
+  // colour fade every element gets from the theme (packages/ui/theme.css, `* { transition-property: color, … }`): a
+  // line's hover background fading in and out moves nothing. Any other transition on a Grid element still counts. Each
   // one running is named (its kind, name and target), so a failure says what moved.
   const moving = () =>
     page.evaluate(() =>
@@ -406,6 +408,7 @@ test('reduced motion: none of Grid\'s own animations runs, pointed at or not', a
         .getAnimations()
         .filter((a) => {
           if (a.playState !== 'running') return false;
+          if (a instanceof CSSTransition && ['color', 'background-color', 'border-color', 'box-shadow'].includes(a.transitionProperty)) return false;
           if ((a as CSSAnimation).animationName?.startsWith('ib-grid')) return true;
           const target = (a.effect as KeyframeEffect | null)?.target as Element | null;
           return !!target?.matches('.ib-grid-mk, [data-grid-line], [data-grid-group] > .ib-grid-gh, [data-grid-group] > .ib-grid-door');
