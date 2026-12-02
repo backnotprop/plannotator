@@ -711,6 +711,8 @@ interface HostAnswer {
   refused_url?: string;
   /** The rows kept from a refused search's earlier answers (`keptForFailed`), by key: when each was last read. */
   carried?: Record<string, number>;
+  /** Hidden repositories whose rows this read read no details of: shown again, the answer is read again. */
+  undetailed?: string[];
 }
 
 /** A host's last good Others answer: every open PR of the repositories it searched. */
@@ -798,9 +800,10 @@ export interface InboxPulls {
      * to (requested of them, theirs, assigned to them), plus every open PR of the projects' repositories as always.
      * `wait`: a read the person's own lists are due is waited for even with an answer to show (a caller that needs the
      * forge's answer now, as a code hover needs a PR's head); else that answer is served at once and the read lands on
-     * a later list.
+     * a later list. `hosts`: hosts asked even with none of their repositories here (every one hidden): the host still
+     * answers, from the person's own lists, so the list never reads as signed out.
      */
-    options?: { refresh?: boolean; others?: boolean; everywhere?: boolean; wait?: boolean },
+    options?: { refresh?: boolean; others?: boolean; everywhere?: boolean; wait?: boolean; hosts?: readonly string[] },
   ): Promise<{ fetched_at: string | null; hosts: InboxPullHost[]; pulls: InboxPull[]; clis: Partial<Record<RefCli, InboxPullCliState>>; unsigned: string[] }>;
   /** The projects' repositories (`host/owner/repo`, lowercased) whose every open PR that list answer holds, Others' included. */
   othersCovered(listed: object): readonly string[];
@@ -1273,6 +1276,12 @@ export function createInboxPulls(
     gitRun?: PullGitRunner;
     now?: () => number;
     hidden?: (key: string) => boolean;
+    /**
+     * A repository the person hid (`inboxPullRepoKey`): the caller leaves it out of the repositories it lists, and the
+     * person's own PRs in it that the searches not scoped to any repository bring get no details read
+     * (inbox-pull-hidden-reads.ts).
+     */
+    repoHidden?: (repo: string) => boolean;
     dir?: string;
     /** Whether the lists may be kept on disk now (Code review is on): asked before each write, so a read still running when it is turned off never writes them back. */
     keepOn?: () => boolean;
@@ -1739,11 +1748,18 @@ export function createInboxPulls(
 
   /**
    * Read the details of the open rows these searches hold and lay them on (a row whose details fail keeps its last,
-   * else its earlier answer's row's: `carryDetails`). Details not read write one line to the log.
+   * else its earlier answer's row's: `carryDetails`). Details not read write one line to the log. A row of a hidden
+   * repository gets none read; its repository goes in `skipped`.
    */
-  const layDetails = async (host: string, cli: RefCli, pages: GithubPager, list: "own" | "others", health: ReadHealth, from?: readonly number[]): Promise<void> => {
+  const layDetails = async (host: string, cli: RefCli, pages: GithubPager, list: "own" | "others", health: ReadHealth, from?: readonly number[], skipped?: Set<string>): Promise<void> => {
     const rows = pages.searches.flatMap((s, i) => s.nodes.slice(from?.[i] ?? 0));
-    const wanted = rows.filter((n) => n.state === "OPEN" && nodeIdOf(n));
+    const hiddenRepo = (n: Record<string, unknown>) => {
+      const repo = inboxPullRepoKey(host, str(obj(n.repository).nameWithOwner));
+      if (!options.repoHidden?.(repo)) return false;
+      skipped?.add(repo);
+      return true;
+    };
+    const wanted = rows.filter((n) => n.state === "OPEN" && nodeIdOf(n) && !hiddenRepo(n));
     const t = performance.now();
     const { details, rate, failed, missing } = wanted.length > 0 ? await readGithubDetails(listCall(cli), host, wanted.map((n) => nodeIdOf(n)!)) : { details: new Map(), rate: null, failed: null, missing: 0 };
     for (const node of rows) detailsKeep.lay(node, details.get(nodeIdOf(node) ?? ""));
@@ -1779,7 +1795,8 @@ export function createInboxPulls(
     const unanswered = pages.searches.filter((s) => s.failed);
     if (first.failed) log(healthLogLine({ list: "own", host, kind: failureKind(first.failed, "unavailable"), ms: performance.now() - started, health: state.health, groups: unanswered.length }));
     const lostOf = (mine: (s: SearchPages) => boolean) => new Set(unanswered.filter(mine).flatMap(searchRepos));
-    await layDetails(host, "gh", pages, "own", state.health);
+    const undetailed = new Set<string>();
+    await layDetails(host, "gh", pages, "own", state.health, undefined, undetailed);
     const isEvery = (alias: string) => alias.startsWith("every");
     const kindOf = (alias: string) => OWN_KINDS.find((k) => alias.replace(/\d+$/, "").toLowerCase().endsWith(k)) ?? "merged";
     /** The searches as one answer, each kind's groups together, for the parser: its rows, flags and counts as ever. */
@@ -1817,8 +1834,9 @@ export function createInboxPulls(
       const wideRows = oncePerKey([...wideFresh, ...notReachedYet(wide.answer?.pulls, wideFresh, tailOf(wideOf)), ...wideKept.rows]);
       // A search GitHub refused: its rows are the last read, and the list says not every PR was read.
       const refusedOf = (mine: (s: SearchPages) => boolean, kept: Record<string, number>) => ({ ...refusedUrl(host, pages.searches.filter(mine)), ...(Object.keys(kept).length > 0 ? { carried: kept } : {}) });
-      state.answer = { at, login: parsed.login, pulls: ownRows, avatars: { ...parsedWide.avatars, ...parsed.avatars }, scoped, repos: reposKey, ...(ownCut && parsed.capped ? { capped: parsed.capped, cut_url: searchPageUrl(host, "gh", ownCut.query) } : {}), ...refusedOf(() => true, ownKept.carried) };
-      wide.answer = { at, login: parsedWide.login, pulls: wideRows, avatars: parsedWide.avatars, scoped: false, repos: "", ...(wideCut && parsedWide.capped ? { capped: parsedWide.capped, cut_url: searchPageUrl(host, "gh", wideCut.query) } : {}), ...refusedOf(wideOf, wideKept.carried) };
+      const skipped = undetailed.size > 0 ? { undetailed: [...undetailed] } : {};
+      state.answer = { at, login: parsed.login, pulls: ownRows, avatars: { ...parsedWide.avatars, ...parsed.avatars }, scoped, repos: reposKey, ...(ownCut && parsed.capped ? { capped: parsed.capped, cut_url: searchPageUrl(host, "gh", ownCut.query) } : {}), ...refusedOf(() => true, ownKept.carried), ...skipped };
+      wide.answer = { at, login: parsedWide.login, pulls: wideRows, avatars: parsedWide.avatars, scoped: false, repos: "", ...(wideCut && parsedWide.capped ? { capped: parsedWide.capped, cut_url: searchPageUrl(host, "gh", wideCut.query) } : {}), ...refusedOf(wideOf, wideKept.carried), ...skipped };
       noteSuccess(state.health);
       if (done) keep(host, state);
       return true;
@@ -1836,7 +1854,7 @@ export function createInboxPulls(
     const background = (async () => {
       const t = performance.now();
       const rest = await pages.more(Number.POSITIVE_INFINITY);
-      await layDetails(host, "gh", pages, "own", state.health, firstRead);
+      await layDetails(host, "gh", pages, "own", state.health, firstRead, undetailed);
       publish(true);
       if (rest.failed) log(healthLogLine({ list: "own", host, kind: failureKind(rest.failed, "unavailable"), ms: performance.now() - t, health: state.health, partial: true }));
     })()
@@ -2035,13 +2053,14 @@ export function createInboxPulls(
   };
 
   return {
-    async list(repos, { refresh = false, others: eager = false, everywhere = false, wait = false } = {}) {
+    async list(repos, { refresh = false, others: eager = false, everywhere = false, wait = false, hosts: alsoHosts = [] } = {}) {
       const wanted = new Set(repos.map((r) => inboxPullRepoKey(r.host, r.repo)));
       const byHost = new Map<string, InboxPullRepo[]>();
       for (const repo of repos) {
         const host = repo.host.toLowerCase();
         byHost.set(host, [...(byHost.get(host) ?? []), repo]);
       }
+      for (const host of alsoHosts) if (!byHost.has(host.toLowerCase())) byHost.set(host.toLowerCase(), []);
       const asked: { host: string; state: HostState; own: OwnState; reposKey: string }[] = [];
       const unsigned: string[] = [];
       const cliStates: Partial<Record<RefCli, InboxPullCliState>> = {};
@@ -2087,9 +2106,11 @@ export function createInboxPulls(
           // show (this Inbox's, or one kept from before a restart) is served at once and the read lands on a later list
           // (`others_pending` meanwhile): a slow or unreachable forge never holds the page. Only a list with nothing
           // to show waits for its read.
+          // An answer that read no details of a repository hidden then, shown again now, is read again too.
+          const shownAgain = (answer: HostAnswer | null) => !!answer?.undetailed?.some((repo) => !options.repoHidden?.(repo));
           const ownDue = everywhere
-            ? due(own.answer, state.health, refresh)
-            : due(state.answer, state.health, refresh) || (!!state.answer && state.answer.repos !== reposKey && backoffAllows(state.health, now(), false));
+            ? due(own.answer, state.health, refresh) || (shownAgain(own.answer) && backoffAllows(state.health, now(), false))
+            : due(state.answer, state.health, refresh) || (!!state.answer && (state.answer.repos !== reposKey || shownAgain(state.answer)) && backoffAllows(state.health, now(), false));
           if (ownDue) {
             const job = read(host, cli, state, repoNames);
             if (!own.answer || wait) await job;

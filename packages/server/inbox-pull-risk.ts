@@ -308,6 +308,10 @@ export interface PullRiskOptions {
   now?: () => number;
   onJudged?: (pull: InboxPull, level: InboxPullRiskJudgment["level"], earlier: PullRiskEarlier) => void;
   autoRuns?: () => Record<string, InboxPullRiskAutoRun>;
+  /** A PR the person hid (itself or its repository): never judged nor listed. */
+  hidden?: (key: string) => boolean;
+  /** A repository the person hid (`inboxPullRepoKey`): never covered. */
+  repoHidden?: (repo: string) => boolean;
 }
 
 function settingsOf(value: unknown): PullRiskSettings {
@@ -555,15 +559,20 @@ export function createPullRisk(options: PullRiskOptions): PullRisk {
       const one = rules && pull.head_sha ? load().get(pull.key) : undefined;
       return one && one.head === pull.head_sha && one.base === pull.base && one.rules === hashOf(rules) ? one.level : null;
     },
-    assess(pulls, read = {}) {
-      const repos = new Set(read.covered ?? []);
+    assess(given, read = {}) {
+      // Only what the person is shown: a hidden PR, or one of a hidden repository, is never judged, never listed for
+      // the automatic agents, and its repository is never covered (inbox-pull-hidden-reads.ts).
+      const shown = (pull: InboxPull) => !options.hidden?.(pull.key);
+      const pulls = options.hidden ? given.filter(shown) : given;
+      const repos = new Set((read.covered ?? []).filter((repo) => !options.repoHidden?.(repo)));
       if (read.board) {
         const named = new Set([...repos, ...pulls.map((pull) => inboxPullRepoKey(pull.host, pull.repo))]);
-        listed = [...listed.filter((pull) => !named.has(inboxPullRepoKey(pull.host, pull.repo))), ...pulls];
+        listed = [...listed.filter((pull) => !named.has(inboxPullRepoKey(pull.host, pull.repo)) && shown(pull)), ...pulls];
         for (const repo of named) {
           if (repos.has(repo)) covered.add(repo);
           else covered.delete(repo);
         }
+        for (const repo of covered) if (options.repoHidden?.(repo)) covered.delete(repo);
       } else {
         listed = pulls;
         covered = repos;

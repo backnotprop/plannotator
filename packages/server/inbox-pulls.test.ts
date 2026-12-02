@@ -816,6 +816,55 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
     expect((await threadRows(w.base)).some((row) => row.thread_id === handed)).toBe(true);
   });
 
+  /** The forge calls from `from` on that name the repository: a search scoped to it, or a read of one of its PRs. */
+  const naming = (w: { forge: Forge }, from = 0) => w.forge.calls.slice(from).filter((c) => c.args.some((a) => a.includes("repo:northwind/billing-svc") || a.includes("repos/northwind/billing-svc/")));
+  const untilRead = async (w: { pulls: (query?: string) => Promise<Response> }, query: string) => {
+    let answer = await listed(w, query);
+    for (let i = 0; i < 100 && answer.hosts.some((h) => h.others_pending); i++) {
+      await Bun.sleep(10);
+      answer = await listed(w, query);
+    }
+    return answer;
+  };
+
+  test("a hidden repository is not read: the board's, the list's and Reviews' reads name it nowhere and judge none of its PRs; Show again reads it again", async () => {
+    const runs: RiskRun[] = [];
+    const w = await world({
+      codeReview: true,
+      answer: everywhere(),
+      config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
+      pullRisk: { run: async (run) => (runs.push(run), { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
+    });
+    await w.send("Starting on the billing service.", "first");
+    const REPO = "github.com/northwind/billing-svc";
+    expect((await call(w.base, { hide_repos: [{ key: REPO, label: "billing-svc" }] })).status).toBe(200);
+    const board = await untilRead(w, "?everywhere=1");
+    await untilRead(w, "");
+    const rows = await reviews(w.base);
+    await Bun.sleep(100);
+    expect(naming(w)).toEqual([]);
+    expect(runs).toEqual([]);
+    expect(board.pulls.some((p) => p.key.startsWith(`${REPO}#`))).toBe(false);
+    expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith(`${REPO}#`)))).toBe(false);
+    expect(rows.hidden_repos?.map((r) => r.key)).toEqual([REPO]);
+
+    expect((await call(w.base, { show_repos: [REPO] })).status).toBe(200);
+    const back = w.forge.calls.length;
+    const again = await untilRead(w, "?everywhere=1");
+    expect(naming(w, back).length).toBeGreaterThan(0);
+    expect(again.pulls.some((p) => p.key === KEY)).toBe(true);
+  });
+
+  test("a PR hidden on its own: its repository is still read", async () => {
+    const w = await world({ codeReview: true, answer: everywhere() });
+    await w.send("Starting on the billing service.", "first");
+    expect((await call(w.base, { hide: [{ key: KEY, title: "PR 412", url: "https://github.com/northwind/billing-svc/pull/412" }] })).status).toBe(200);
+    const rows = await reviews(w.base);
+    expect(naming(w).length).toBeGreaterThan(0);
+    expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith("github.com/northwind/billing-svc#") && k !== KEY))).toBe(true);
+    expect(rows.rows.some((row) => row.pull_keys.includes(KEY))).toBe(false);
+  });
+
   test("the Inbox list: a pinned thread is never left out", async () => {
     const { w, handed } = await handedAndHidden();
     const pin = await fetch(`${w.base}/api/inbox/threads/${handed}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pinned: true }) });
