@@ -3932,7 +3932,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       const rect = index === -1 ? null : spots[index].el?.getBoundingClientRect();
       if (rect && rect.bottom > view.top && rect.top < view.bottom) current = index;
     }
-    const target = resolveChangeJump(spots.map((spot) => spot.placement), direction, current);
+    const target = resolveChangeJump(spots.map((spot) => spot.placement), direction, current, spots.map((spot) => spot.el));
     // No change that way: leave the key to anyone else.
     if (target == null) return false;
     const spot = spots[target];

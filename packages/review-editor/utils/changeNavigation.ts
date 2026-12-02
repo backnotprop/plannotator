@@ -59,15 +59,24 @@ export type ChangePlacement = 'before' | 'at' | 'after';
  * scroll could put it (the last change of a file cannot always reach the
  * middle). Without it, the next change is the first one past the reading line
  * and the previous one the last before it. Null at either end.
+ *
+ * `landings`, where given, is what each change lands on (its row, or the closed
+ * moved block holding it). Stepping from `current` passes over a change that
+ * lands where `current` already is, so a block holding two changes never makes
+ * a press that goes nowhere.
  */
 export function resolveChangeJump(
   placements: readonly ChangePlacement[],
   direction: 'next' | 'prev',
   current: number | null,
+  landings?: readonly unknown[],
 ): number | null {
   if (placements.length === 0) return null;
   if (current != null && current >= 0 && current < placements.length) {
-    const target = direction === 'next' ? current + 1 : current - 1;
+    const step = direction === 'next' ? 1 : -1;
+    const here = landings?.[current];
+    let target = current + step;
+    while (here != null && target >= 0 && target < placements.length && landings![target] === here) target += step;
     return target >= 0 && target < placements.length ? target : null;
   }
   if (direction === 'next') {
@@ -111,7 +120,10 @@ export function placementOf(
  * row whatever line type it is drawn with: a semantic diff draws a changed line that no operation
  * covers (a blank line between moved blocks) as `context`. A change that starts inside a closed
  * moved block has no row of its own: Pierre draws the block as one fold row ("Moved N lines",
- * `data-semantic-fold`, its unified rows in `data-row-range` "first,last"), which then stands for it.
+ * `data-semantic-fold`), which then stands for it. The fold is matched by the old lines it hides
+ * (`data-semantic-fold-start` / `-end`, both included): they mean the same in split and unified,
+ * where its `data-row-range` does not (split rows in split view, unified rows in unified). Every row
+ * a fold hides is an old line, so only a change that starts with removed lines can start in one.
  */
 export function findChangeElement(root: ParentNode, change: DiffChange): HTMLElement | null {
   const selector = `[data-line-type][data-line-index^="${change.unifiedIndex},"]`;
@@ -119,10 +131,12 @@ export function findChangeElement(root: ParentNode, change: DiffChange): HTMLEle
     const el = searchRoot.querySelector?.(selector);
     if (el instanceof HTMLElement) return el;
   }
+  if (change.side !== 'deletions') return null;
   for (const searchRoot of getSearchRoots(root)) {
-    for (const fold of searchRoot.querySelectorAll?.('[data-semantic-fold][data-row-range]') ?? []) {
-      const [first, last] = (fold.getAttribute('data-row-range') ?? '').split(',').map((n) => Number.parseInt(n, 10));
-      if (fold instanceof HTMLElement && first! <= change.unifiedIndex && change.unifiedIndex <= (Number.isFinite(last) ? last! : first!)) return fold;
+    for (const fold of searchRoot.querySelectorAll?.('[data-semantic-fold][data-semantic-fold-start]') ?? []) {
+      const start = Number.parseInt(fold.getAttribute('data-semantic-fold-start') ?? '', 10);
+      const end = Number.parseInt(fold.getAttribute('data-semantic-fold-end') ?? '', 10);
+      if (fold instanceof HTMLElement && start <= change.lineNumber && change.lineNumber <= (Number.isFinite(end) ? end : start)) return fold;
     }
   }
   return null;

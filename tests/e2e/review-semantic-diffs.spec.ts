@@ -93,11 +93,15 @@ function git(cwd: string, ...args: string[]) {
 // A long function moved from the top of the file to its end, past twelve short ones: the engine
 // pairs the short ones as moved, so the removed run starts on a blank line no operation covers
 // (drawn as context) just above twelve closed moved blocks, and the file is taller than the view.
+// Thirty edited lines above it put the split rows behind the unified ones from there on (the review
+// draws split by default), so a closed block is only found by the old lines it hides.
 const MOOR_STEPS = Array.from({ length: 40 }, (_, i) => `  if (berth.lines > ${i + 1}) log('mooring line ${i + 1}', berth.id);`).join('\n');
 const MOOR = `export function moorVessel(berth: { id: string; lines: number }) {\n${MOOR_STEPS}\n  return { berth: berth.id, moored: true };\n}\n`;
 const SLACK = Array.from({ length: 12 }, (_, i) => `export function slackLine${i + 1}(metres: number) {\n  return metres - ${i + 1};\n}\n`).join('\n');
-const MOORINGS_BEFORE = `import { log } from './log';\n\n${MOOR}\n${SLACK}`;
-const MOORINGS_AFTER = `import { log } from './log';\n\n${SLACK}\n${MOOR}`;
+const KNOTS_BEFORE = Array.from({ length: 30 }, (_, i) => `export const knot${i} = ${i};`).join('\n');
+const KNOTS_AFTER = Array.from({ length: 30 }, (_, i) => `export const knot${i} = ${i * 7 + 100};`).join('\n');
+const MOORINGS_BEFORE = `import { log } from './log';\n${KNOTS_BEFORE}\n\n${MOOR}\n${SLACK}`;
+const MOORINGS_AFTER = `import { log } from './log';\n${KNOTS_AFTER}\n\n${SLACK}\n${MOOR}`;
 
 /** `extra`: more files, path -> [before, after], for a case that needs them (the others' counts stay). */
 function makeRepo(root: string, extra: Record<string, [string, string]> = {}): string {
@@ -384,7 +388,9 @@ test("N and Shift+N in a file's own tab drawn semantically reach the removed run
       return el ? Math.round(el.scrollTop) : -1;
     });
     expect(await scrollTop()).toBe(0);
-    // The moved-in functions at the top, then the removed run below the first screen, then nothing further.
+    // The edited lines at the top, the moved-in functions below them, then the removed run below the
+    // first screen, then nothing further.
+    await page.keyboard.press('n');
     await page.keyboard.press('n');
     await page.keyboard.press('n');
     await expect.poll(scrollTop).toBeGreaterThan(300);
@@ -398,6 +404,10 @@ test("N and Shift+N in a file's own tab drawn semantically reach the removed run
     await page.keyboard.press('n');
     await page.waitForTimeout(300);
     expect(await scrollTop()).toBe(end);
+    // Back to the moved-in functions, then the edited lines at the top.
+    await page.keyboard.press('Shift+N');
+    await expect.poll(scrollTop).toBeLessThan(end);
+    await expect.poll(scrollTop).toBeGreaterThan(0);
     await page.keyboard.press('Shift+N');
     await expect.poll(scrollTop).toBe(0);
     await context.close();

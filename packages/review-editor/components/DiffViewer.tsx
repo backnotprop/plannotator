@@ -1061,7 +1061,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     const cursorEl = cursor != null ? elements[cursor] : null;
     const cursorRect = cursorEl?.getBoundingClientRect();
     const cursorOnScreen = !!cursorRect && cursorRect.bottom > view.top && cursorRect.top < view.bottom;
-    let target = resolveChangeJump(placements, direction, cursorOnScreen ? cursor : null);
+    let target = resolveChangeJump(placements, direction, cursorOnScreen ? cursor : null, elements);
     // A change with nothing on screen to land on is stepped over, never a key that stops working.
     while (target != null && !elements[target]) {
       const further = direction === 'next' ? target + 1 : target - 1;

@@ -26,6 +26,7 @@ interface Drawn {
   semanticFolds?: { old: LineRange }[];
   hunks?: {
     unifiedLineStart: number;
+    splitLineStart: number;
     deletionStart: number;
     additionStart: number;
     hunkContent: ({ type: 'context'; lines: number } | { type: 'change'; deletions: number; additions: number })[];
@@ -35,44 +36,59 @@ let drawn: Drawn | null = null;
 
 /**
  * The rows the stand-in paints, with the attributes the fork (vendor/pierre-diffs, sem.12) writes,
- * as read from the running review: one row per line with its unified index (`data-line-index`
- * "u,u"); in a semantic drawing a changed line takes its operation's type (`change-moved`) and one
- * that no operation covers (a blank line between moved blocks) is drawn `context`; a closed moved
- * block is ONE fold row with no line index, its old lines in `data-semantic-fold-start/-end` and
- * its unified rows in `data-row-range` "first,last". `data-row` is its place on screen (ROW px each).
+ * as read from the running review and its source (dist/layout/DiffLayout.js): one row per line with
+ * its unified and split index (`data-line-index` "u,s"); in a semantic drawing a changed line takes
+ * its operation's type (`change-moved`) and one that no operation covers (a blank line between moved
+ * blocks) is drawn `context`; a closed moved block is ONE fold row with no line index, its old lines
+ * in `data-semantic-fold-start/-end` and its rows in `data-row-range` "first,last": unified rows in
+ * unified view, SPLIT rows in split view. `data-row` is its place on screen (ROW px each): in split
+ * view a change's removed and added lines sit side by side, the fold taking one row of its side.
  */
-function paintRows(fileDiff: Drawn) {
+function paintRows(fileDiff: Drawn, diffStyle: 'split' | 'unified' = 'split') {
   type Row = Record<string, string | number>;
   const rows: Row[] = [];
   const folds = new Map<number, Row>();
   const operations = fileDiff.semanticOperations ?? [];
+  const split = diffStyle === 'split';
   const typed = (side: 'old' | 'new', line: number, plain: string) => {
     if (operations.length === 0) return plain;
     const op = operations.find((o) => o.lines[side].some((r) => line >= r.start && line <= r.end));
     return !op ? 'context' : op.type === 'moved' ? 'change-moved' : 'change-edited';
   };
+  let visual = 0;
   for (const hunk of fileDiff.hunks ?? []) {
     let unified = hunk.unifiedLineStart;
+    let splitRow = hunk.splitLineStart;
     let oldLine = hunk.deletionStart;
     let newLine = hunk.additionStart;
     for (const content of hunk.hunkContent) {
       if (content.type === 'context') {
-        for (let i = 0; i < content.lines; i += 1, unified += 1, oldLine += 1, newLine += 1) rows.push({ 'data-line-type': 'context', 'data-line-index': `${unified},${unified}` });
+        for (let i = 0; i < content.lines; i += 1, unified += 1, splitRow += 1, oldLine += 1, newLine += 1) {
+          rows.push({ 'data-line-type': 'context', 'data-line-index': `${unified},${splitRow}`, 'data-row': visual++ });
+        }
         continue;
       }
+      const start = visual;
+      let deletionRows = 0;
       for (let i = 0; i < content.deletions; i += 1, unified += 1, oldLine += 1) {
+        const at = split ? splitRow + i : unified;
         const fold = fileDiff.semanticFolds?.find((f) => oldLine >= f.old.start && oldLine <= f.old.end);
-        if (!fold) rows.push({ 'data-line-type': typed('old', oldLine, 'change-deletion'), 'data-line-index': `${unified},${unified}` });
+        if (!fold) rows.push({ 'data-line-type': typed('old', oldLine, 'change-deletion'), 'data-line-index': `${unified},${splitRow + i}`, 'data-row': start + deletionRows++ });
         else if (!folds.has(fold.old.start)) {
-          const row: Row = { 'data-semantic-fold': '', 'data-semantic-fold-start': fold.old.start, 'data-semantic-fold-end': fold.old.end, 'data-semantic-fold-toggle': fold.old.start, 'data-line-type': 'change-moved', 'data-row-range': `${unified},${unified}` };
+          const row: Row = { 'data-semantic-fold': '', 'data-semantic-fold-start': fold.old.start, 'data-semantic-fold-end': fold.old.end, 'data-semantic-fold-toggle': fold.old.start, 'data-line-type': 'change-moved', 'data-row-range': `${at},${at}`, 'data-row': start + deletionRows++ };
           folds.set(fold.old.start, row);
           rows.push(row);
-        } else folds.get(fold.old.start)!['data-row-range'] = `${String(folds.get(fold.old.start)!['data-row-range']).split(',')[0]},${unified}`;
+        } else folds.get(fold.old.start)!['data-row-range'] = `${String(folds.get(fold.old.start)!['data-row-range']).split(',')[0]},${at}`;
       }
-      for (let i = 0; i < content.additions; i += 1, unified += 1, newLine += 1) rows.push({ 'data-line-type': typed('new', newLine, 'change-addition'), 'data-line-index': `${unified},${unified}` });
+      const additionsFrom = split ? start : start + deletionRows;
+      for (let i = 0; i < content.additions; i += 1, unified += 1, newLine += 1) {
+        rows.push({ 'data-line-type': typed('new', newLine, 'change-addition'), 'data-line-index': `${unified},${splitRow + i}`, 'data-row': additionsFrom + i });
+      }
+      visual = split ? start + Math.max(deletionRows, content.additions) : additionsFrom + content.additions;
+      splitRow += Math.max(content.deletions, content.additions);
     }
   }
-  return <div data-stand-in-rows>{rows.map((props, visual) => <div key={visual} data-row={visual} {...props} />)}</div>;
+  return <div data-stand-in-rows>{rows.map((props, i) => <div key={i} {...props} />)}</div>;
 }
 
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
@@ -91,9 +107,9 @@ mock.module('../hooks/usePierreTheme', () => ({
 
 mock.module('@pierre/diffs/react', () => ({
   ...realPierreDiffsReact,
-  FileDiff: function MockFileDiff({ fileDiff }: { fileDiff: Drawn }) {
+  FileDiff: function MockFileDiff({ fileDiff, options }: { fileDiff: Drawn; options?: { diffStyle?: 'split' | 'unified' } }) {
     drawn = fileDiff;
-    return paintRows(fileDiff);
+    return paintRows(fileDiff, options?.diffStyle);
   },
 }));
 
@@ -512,6 +528,53 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
       }
       expect(back).toEqual([centred(10), centred(3), centred(0)]);
     });
+
+    // The same tools with three edited header lines above the moved block: in split view the rows above
+    // it pair up, so its split rows (its `data-row-range` there) fall behind its unified ones.
+    const DRIFT = 'src/rigging.ts';
+    const DRIFT_OLD = '// harbor tools, v1\n// owner: Ada Novak\n// port: north\n\nexport function dropAnchor(depth: number) {\n  return depth * 3;\n}\n\nexport function chainLength(depth: number) {\n  return depth * 2;\n}\n\nexport function hoistSail(knots: number) {\n  return knots > 20;\n}\n';
+    const DRIFT_NEW = '// harbor tools, v2\n// owner: Bob Tully\n// port: south\n\nexport function chainLength(depth: number) {\n  return depth * 2;\n}\n\nexport function hoistSail(knots: number) {\n  return knots > 25;\n}\n\nexport function dropAnchor(depth: number) {\n  return depth * 3;\n}\n';
+    const DRIFT_HUNK = '@@ -1,15 +1,15 @@\n-// harbor tools, v1\n-// owner: Ada Novak\n-// port: north\n+// harbor tools, v2\n+// owner: Bob Tully\n+// port: south\n \n-export function dropAnchor(depth: number) {\n-  return depth * 3;\n-}\n-\n export function chainLength(depth: number) {\n   return depth * 2;\n }\n \n export function hoistSail(knots: number) {\n-  return knots > 20;\n+  return knots > 25;\n }\n+\n+export function dropAnchor(depth: number) {\n+  return depth * 3;\n+}\n';
+    const DRIFT_PATCH = `diff --git a/${DRIFT} b/${DRIFT}\nindex 51c2e0a..9b1d7f3 100644\n--- a/${DRIFT}\n+++ b/${DRIFT}\n${DRIFT_HUNK}`;
+    const DRIFT_MOVED: SemDiffResult = {
+      semanticOperations: [{ type: 'moved', lines: { old: [{ start: 5, end: 7, spanIndex: 0 }], new: [{ start: 13, end: 15, spanIndex: 0 }] } }] as never,
+      semanticFolds: [{ old: { start: 5, end: 7 }, operations: [0], counts: { moved: 3, edited: 0, removed: 0 } }] as never,
+      patch: `diff --git a/${DRIFT} b/${DRIFT}\n--- a/${DRIFT}\n+++ b/${DRIFT}\n${DRIFT_HUNK}`,
+      summary: { counts: { moved: 1 } } as never,
+    };
+    // Where each change lands on screen: the header's removed lines, the fold, hoistSail's line, dropAnchor added.
+    const DRIFT_STOPS = {
+      // Removed and added side by side: header 0..2, blank 3, the fold 4, a removed blank 5, five context, hoistSail 11, } 12, added 13..16.
+      split: { stops: [0, 4, 11, 13], rows: 17 },
+      // Header removed 0..2 and added 3..5, blank 6, the fold 7, a removed blank 8, five context, hoistSail -/+ 14, 15, } 16, added 17..20.
+      unified: { stops: [0, 7, 14, 17], rows: 21 },
+    } as const;
+
+    for (const layout of ['split', 'unified'] as const) {
+      test(`with edited lines above the closed moved block, N and Shift+N land on it in ${layout} view`, async () => {
+        const { stops: want, rows } = DRIFT_STOPS[layout];
+        scrollHeight = rows * ROW;
+        const { client } = fakeClient(DRIFT_MOVED);
+        await mount({ patch: DRIFT_PATCH, filePath: DRIFT, diffStyle: layout, changeNavigation: true, semDiffClient: client, semanticChoices: createSemanticChoices() }, { old: DRIFT_OLD, new: DRIFT_NEW });
+        expect(await waitUntil(isSemantic)).toBe(true);
+        const fold = document.querySelector('[data-semantic-fold]')!;
+        expect(Number(fold.getAttribute('data-row'))).toBe(want[1]);
+        // The trap: in split view the fold's row range is split rows, behind the unified row its change starts on (7).
+        expect(fold.getAttribute('data-row-range')).toBe(layout === 'split' ? '4,6' : '7,9');
+        const stops: number[] = [];
+        for (let i = 0; i < 4; i += 1) {
+          await press();
+          stops.push(scrollTop);
+        }
+        expect(stops).toEqual(want.map(centred));
+        const back: number[] = [];
+        for (let i = 0; i < 3; i += 1) {
+          await press(true);
+          back.push(scrollTop);
+        }
+        expect(back).toEqual([want[2], want[1], want[0]].map(centred));
+      });
+    }
 
     test('the switch flipped at the end of the file keeps the place: the length is held while the file redraws', async () => {
       const { client } = fakeClient();
