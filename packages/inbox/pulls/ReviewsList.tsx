@@ -31,6 +31,7 @@ import { useShowListNotices } from './listNotices';
 import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, useReviewedMarks } from './reviewedMarks';
 import { ADD_TO_DOCKET, docketChoices, REMOVE_FROM_DOCKET, useDocket } from './docket';
 import { DocketGlyph } from './DocketMark';
+import { ReviewGroupBox } from './reviewPicks';
 
 /** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and keys. */
 const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
@@ -185,12 +186,18 @@ export function ReviewsMenu({
   onHide,
   onMarkReviewed,
   onDocket,
+  onSelect,
+  onClickCapture,
   onTarget,
   className,
   busy,
   ship,
   children,
 }: {
+  /** Start picking with this row picked (reviewPicks.tsx), after Mark reviewed in the menu. Absent: no Select. */
+  onSelect?: (rowId: string) => void;
+  /** A click on the list before its rows hear it: a pick while picking (reviewPicks.tsx). */
+  onClickCapture?: (event: React.MouseEvent) => void;
   rows: readonly InboxReviewRow[];
   links: InboxPullsAnswer['links'];
   phone: boolean;
@@ -252,7 +259,7 @@ export function ReviewsMenu({
   };
   return (
     <ContextMenu.Root {...menu.root}>
-      <ContextMenu.Trigger ref={body} className={className} aria-busy={busy ? true : undefined} {...menu.trigger}>
+      <ContextMenu.Trigger ref={body} className={className} aria-busy={busy ? true : undefined} onClickCapture={onClickCapture} {...menu.trigger}>
         <ListBody.Provider value={body}>{children}</ListBody.Provider>
       </ContextMenu.Trigger>
       <ContextMenu.Portal container={portal ?? undefined}>
@@ -288,7 +295,14 @@ export function ReviewsMenu({
                     {MARK_NOT_REVIEWED}
                   </Menu.Item>
                 )}
-                {(onMarkReviewed || onDocket) && <Menu.Separator className="ib-pm-sep" />}
+                {/* Picking starts with this row picked (reviewPicks.tsx); a layer's row picks its stack's. */}
+                {onSelect && (
+                  <Menu.Item className="ib-pmi" label="Select" onClick={() => onSelect(target.row.id)} data-reviews-select="">
+                    <Icon name="todoOpen" size={15} />
+                    Select
+                  </Menu.Item>
+                )}
+                {(onMarkReviewed || onDocket || onSelect) && <Menu.Separator className="ib-pm-sep" />}
                 {shipTo && ship && (
                   <ShipMenuItems
                     shipping={shipping}
@@ -646,13 +660,13 @@ export function ReviewsList({
     <>
       {newsBar}
       {notice}
-      <ReviewGroup label="On you" name="on_you" count={groups.on_you.length}>{groups.on_you.map(draw)}</ReviewGroup>
-      <ReviewGroup label="With your agents" name="agents" count={groups.agents.length}>{groups.agents.map(draw)}</ReviewGroup>
-      <ReviewGroup label="Ready to land" name="ready" count={groups.ready.length}>{groups.ready.map(draw)}</ReviewGroup>
-      <ReviewGroup label="Waiting on others" name="waiting" count={groups.waiting.length} fold={{ open: waitingOpen, onToggle: () => toggle('waiting') }}>
+      <ReviewGroup label="On you" name="on_you" count={groups.on_you.length} box={<ReviewGroupBox rows={groups.on_you} label="On you" />}>{groups.on_you.map(draw)}</ReviewGroup>
+      <ReviewGroup label="With your agents" name="agents" count={groups.agents.length} box={<ReviewGroupBox rows={groups.agents} label="With your agents" />}>{groups.agents.map(draw)}</ReviewGroup>
+      <ReviewGroup label="Ready to land" name="ready" count={groups.ready.length} box={<ReviewGroupBox rows={groups.ready} label="Ready to land" />}>{groups.ready.map(draw)}</ReviewGroup>
+      <ReviewGroup label="Waiting on others" name="waiting" count={groups.waiting.length} fold={{ open: waitingOpen, onToggle: () => toggle('waiting') }} box={<ReviewGroupBox rows={groups.waiting} label="Waiting on others" />}>
         {groups.waiting.map(draw)}
       </ReviewGroup>
-      <ReviewGroup label="Open, not reviewed" name="not_reviewed" count={groups.not_reviewed.length} fold={{ open: listedOpen, onToggle: () => toggle('not_reviewed') }}>
+      <ReviewGroup label="Open, not reviewed" name="not_reviewed" count={groups.not_reviewed.length} fold={{ open: listedOpen, onToggle: () => toggle('not_reviewed') }} box={<ReviewGroupBox rows={groups.not_reviewed} label="Open, not reviewed" />}>
         {groups.not_reviewed.map(draw)}
       </ReviewGroup>
       {notJudgedLine}

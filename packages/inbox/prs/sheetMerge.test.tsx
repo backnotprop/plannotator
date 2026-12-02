@@ -19,6 +19,7 @@ import type { SheetPageProps } from './SheetPage';
 const hasDom = typeof document !== 'undefined';
 const { SheetPage } = (hasDom ? await import('./SheetPage') : {}) as typeof import('./SheetPage');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
+const { forgetBulkRuns } = (hasDom ? await import('./bulkActions') : {}) as typeof import('./bulkActions');
 
 const NOW = Date.parse('2026-11-09T12:00:00Z');
 
@@ -100,6 +101,8 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  // A test may leave a merge unanswered: the window's one run at a time (bulkActions.ts) starts clean.
+  forgetBulkRuns();
 });
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -255,4 +258,44 @@ test('picks a linked machine merges: the confirm says which machine merges them;
   pickFive();
   click($('[data-pr-merge]')!);
   expect($('[data-pr-merge-hint]')!.textContent).toBe('Click again to merge 3 pull requests. A merge can’t be undone. Mini merges #5, #7 with its own sign-in.');
+});
+
+test('Approve N: asks once like Merge, then approves each others’ PR at the head seen through the review route; the person’s own and a linked machine’s stay picked with why', async () => {
+  if (!hasDom) return;
+  const MINI = 'ibx_01K0000000000000000000000B';
+  const reviews: { key: string; head_sha: string; action: unknown; answer: (status: number, body: Record<string, unknown>) => void }[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!String(url).endsWith('/pulls/review') || init?.method !== 'POST') return Response.json({});
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    return new Promise<Response>((resolve) => reviews.push({ key: body.key, head_sha: body.head_sha, action: body.action, answer: (status, answer) => resolve(Response.json(answer, { status })) }));
+  }) as unknown as typeof fetch;
+  // #7 and #20 are someone else's; #8 the person's own; #5 someone else's on Mini.
+  const others = (n: number) => n === 7 || n === 20 || n === 5;
+  const { refreshed } = draw({ model: { ...MODEL, pulls: MODEL.pulls.map((p) => (others(p.number) ? { ...p, mine: false, requested: true, author: 'bob-tully', ...(p.number === 5 ? { machine: MINI } : {}) } : p)), machines: { [MINI]: { read_at: null, pending: false, name: 'Mini' } } } });
+  click($('[data-pr-select="select"]')!);
+  for (const k of [key(5), key(7), key(8), key(20, 'northwind/web')]) click(tile(k));
+  expect($('[data-pr-approve]')!.textContent).toBe('Approve 2');
+
+  click($('[data-pr-approve]')!);
+  expect(reviews).toEqual([]);
+  expect($('[data-pr-approve]')!.textContent).toBe('Confirm');
+  // Merge stays as it was (#8's checks fail): only one confirm is open.
+  expect($('[data-pr-merge]')!.textContent).toBe('Merge 3');
+  expect($('[data-pr-merge-hint]')!.textContent).toBe('Click again to approve 2 pull requests. An approval can’t be taken back here.');
+  expect(rows('merge')).toEqual(['#7Change 7', '#20Change 20']);
+  expect(rows('skip')).toEqual(['#5 Approve it on Mini.', '#8 You can\'t approve your own pull request on GitHub.']);
+
+  click($('[data-pr-approve]')!);
+  expect(reviews.map((r) => [r.key, r.head_sha, r.action])).toEqual([[key(7), pull(7).head_sha, 'approve']]);
+  expect($('[data-pr-merging]')!.textContent).toBe('Approving 1 of 2…');
+  reviews[0]!.answer(200, { ok: true, prUrl: pull(7).url, submission: { status: 'complete' } });
+  await settle();
+  reviews[1]!.answer(422, { error: 'GitHub: Can not approve your own pull request', code: 'pull_review_failed' });
+  await settle();
+
+  expect(reviews).toHaveLength(2);
+  expect(rows('approved')).toEqual(['Approved #7.']);
+  expect(rows('refused')).toEqual(['#20 GitHub: Can not approve your own pull request']);
+  expect(pickedTiles()).toEqual([key(5), key(8), key(20, 'northwind/web')].sort());
+  expect(refreshed).toEqual([1]);
 });

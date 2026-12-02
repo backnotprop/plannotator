@@ -1,0 +1,316 @@
+/**
+ * Picking Reviews' rows and the picks' bar (reviewPicks.tsx, ReviewsPickBar.tsx, prs/bulkActions.ts). What regresses:
+ *  - Select missing from a row's menu, or picking moving a title: the box must take the PR icon's slot, nothing added
+ *    before it; a click opening a row while picking; Shift's range, a group's box or Escape not doing what the thread
+ *    list's do;
+ *  - Approve or Merge going on the first click, going to any route but the single action's, at any head but the one
+ *    the window showed, or more than once per PR; an approval not marking the PR reviewed; the person's own PR approved;
+ *  - a stack's upper layer merged before the one under it; a refusal leaving the picks, or losing its words; what went
+ *    staying picked; the summary toast not counting both;
+ *  - a second action, or a pick, starting while a run goes;
+ *  - Close asking first, or its toast's Undo not reopening what it closed.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No gh: the window's fetch is stubbed.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act, useRef } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
+import type { InboxToastModel } from '../components/Toast';
+
+const hasDom = typeof document !== 'undefined';
+const { ReviewsList, ReviewsMenu, reviewLinksOf } = (hasDom ? await import('./ReviewsList') : {}) as typeof import('./ReviewsList');
+const { ReviewsPickBar } = (hasDom ? await import('./ReviewsPickBar') : {}) as typeof import('./ReviewsPickBar');
+const { ReviewPicksContext, useReviewPicks } = (hasDom ? await import('./reviewPicks') : {}) as typeof import('./reviewPicks');
+const marks = (hasDom ? await import('./reviewedMarks') : {}) as typeof import('./reviewedMarks');
+const docket = (hasDom ? await import('./docket') : {}) as typeof import('./docket');
+const { forgetBulkRuns } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
+const { forgetClosed } = (hasDom ? await import('../prs/closedUndo') : {}) as typeof import('../prs/closedUndo');
+const { reviewsOfPulls } = (hasDom ? await import('./reviewsTestState') : {}) as typeof import('./reviewsTestState');
+
+const head = (n: number) => String(n).padStart(40, 'a');
+const key = (n: number) => `github.com/harbor/api#${n}`;
+
+function pull(number: number, fields: Partial<InboxPull> = {}): InboxPull {
+  const repo = 'harbor/api';
+  return {
+    key: key(number),
+    platform: 'github',
+    host: 'github.com',
+    repo,
+    number,
+    url: `https://github.com/${repo}/pull/${number}`,
+    title: `Change ${number}`,
+    author: 'bob-tully',
+    mine: false,
+    requested: true,
+    state: 'open',
+    base: 'main',
+    head: `b${number}`,
+    head_repo: repo,
+    head_sha: head(number),
+    additions: number,
+    deletions: 1,
+    files: 1,
+    review: null,
+    approved_by: null,
+    reviewers: ['charlie-dunn'],
+    checks: 'success',
+    conflicts: false,
+    updated_at: `2026-12-02T09:0${number}:00.000Z`,
+    merged_at: null,
+    ...fields,
+  };
+}
+
+// #5 and #6 are a stack (#6 on #5's branch); #7 and #8 ask for the person's review; #9 is the person's own.
+const MODEL: InboxPullsAnswer = {
+  fetched_at: '2026-12-02T11:59:00.000Z',
+  hosts: [{ cli: 'gh', host: 'github.com', login: 'charlie-dunn' }],
+  pulls: [pull(5), pull(6, { base: 'b5' }), pull(7), pull(8), pull(9, { mine: true, requested: false, review: 'approved' })],
+  links: {},
+  projects: { 'github.com/harbor/api': ['prj_harbor'] },
+  cards: {},
+  clis: { gh: 'signed_in' },
+  unsigned: [],
+  hidden: [],
+};
+
+let sent: { path: string; body: Record<string, unknown>; answer: (status: number, body: Record<string, unknown>) => void }[] = [];
+let toasts: Omit<InboxToastModel, 'id'>[] = [];
+let ran = 0;
+let opened: string[] = [];
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let savedFetch: typeof fetch;
+
+beforeEach(() => {
+  if (!hasDom) return;
+  sent = [];
+  toasts = [];
+  ran = 0;
+  opened = [];
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({});
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    return new Promise<Response>((resolve) => {
+      sent.push({ path: new URL(String(url), 'http://x').pathname, body, answer: (status, answer) => resolve(Response.json(answer, { status })) });
+    });
+  }) as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  globalThis.fetch = savedFetch;
+  marks.forgetReviewedMarks();
+  docket.forgetDocket();
+  forgetBulkRuns();
+  forgetClosed();
+});
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const $$ = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+const answer = hasDom ? reviewsOfPulls(MODEL) : null;
+const rowOf = (n: number) => answer!.rows.find((r) => r.pull_keys.includes(key(n)))!;
+const rowEl = (n: number) => $(`[data-reviews-row="${rowOf(n).id}"]`)!;
+const picked = () => $$('[data-reviews-row][aria-pressed="true"]').map((el) => answer!.rows.find((r) => r.id === el.getAttribute('data-reviews-row'))!.pull_keys.map((k) => Number(k.split('#')[1])).join('+'));
+const click = (el: Element, init: MouseEventInit = {}) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
+const bulk = (name: string) => $(`[data-reviews-pick-bar] [data-reviews-bulk="${name}"]`);
+const failWords = (n: number) => rowEl(n).querySelector('[data-reviews-fail-words]')?.textContent?.replace(/^, /, '') ?? null;
+
+/** The page's list with its picks, as PullsPage wires them. */
+function Page() {
+  const col = useRef<HTMLElement>(null);
+  const picks = useReviewPicks(answer!.rows, 'all', col);
+  return (
+    <section ref={col} className="ib-listcol ib-narrow ib-prlist" data-reviews-picking={picks.view.on ? '' : undefined}>
+      {picks.view.on && <ReviewsPickBar picks={picks} model={MODEL} phone={false} onToast={(toast) => toasts.push(toast)} onRan={() => (ran += 1)} onHide={async () => true} />}
+      <ReviewsMenu className="ib-lbody" rows={answer!.rows} links={reviewLinksOf(MODEL, answer!)} phone={false} onTarget={() => {}} onHide={() => {}} onMarkReviewed={() => {}} onDocket={() => {}} onSelect={picks.start} onClickCapture={picks.onClickCapture}>
+        <ReviewPicksContext.Provider value={picks.view}>
+          <ReviewsList answer={answer!} model={MODEL} rows={answer!.rows} filter="all" projectNames={new Map()} selected={null} phone={false} onOpen={(row) => opened.push(row.id)} onNew={() => {}} />
+        </ReviewPicksContext.Provider>
+      </ReviewsMenu>
+    </section>
+  );
+}
+
+function mount() {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(<div className="pn-inbox"><Page /></div>));
+  // #9 (the person's own, asking no one) is in the folded Open, not reviewed: unfold it.
+  const fold = $('[data-reviews-fold="not_reviewed"]')!;
+  if (fold.getAttribute('aria-expanded') !== 'true') act(() => fold.click());
+}
+
+async function selectFromMenu(n: number) {
+  await act(async () => {
+    rowEl(n).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
+  });
+  await act(async () => $('[data-reviews-select]')!.click());
+}
+
+async function openMore() {
+  const more = bulk('more')!;
+  act(() => {
+    more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    more.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    more.click();
+  });
+  await settle();
+}
+
+test('Select in a row’s menu starts picking with that row; the box takes the PR icon’s slot; a click picks, Shift a range, a group’s box its rows; Escape ends it', async () => {
+  if (!hasDom) return;
+  mount();
+  const lineOf = (n: number) => rowEl(n).querySelector('.ib-rvr-l1')!;
+  const before = [5, 7, 8, 9].map((n) => [...lineOf(n).children].map((el) => el.className));
+  await act(async () => {
+    rowEl(7).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
+  });
+  expect($$('[data-reviews-menu] [role="menuitem"]').map((item) => item.textContent)).toEqual(['Add to docket', 'Mark reviewed', 'Select', 'Hide pull request']);
+  await act(async () => $('[data-reviews-select]')!.click());
+
+  expect($('[data-reviews-pick-bar]')).not.toBeNull();
+  expect(picked()).toEqual(['7']);
+  // Every row's line has the same parts in the same order: the box is inside the slot, where the PR's icon was.
+  expect([5, 7, 8, 9].map((n) => [...lineOf(n).children].map((el) => el.className))).toEqual(before);
+  expect(lineOf(7).querySelector('.ib-rvr-mark > .ib-pick-mark')!.hasAttribute('data-on')).toBe(true);
+  expect(lineOf(8).querySelector('.ib-rvr-mark > .ib-pick-mark')!.hasAttribute('data-on')).toBe(false);
+  expect(lineOf(8).querySelector('[data-card-mark-kind="pr"]')).toBeNull();
+
+  // A click picks and opens nothing; Shift and a click picks the range from the last one pressed.
+  click(rowEl(7));
+  expect(picked()).toEqual([]);
+  click(rowEl(5));
+  const order = $$('[data-reviews-row]').map((el) => el.getAttribute('data-reviews-row'));
+  const last = $$('[data-reviews-row]').at(-1)!;
+  click(last, { shiftKey: true });
+  expect(picked()).toHaveLength(order.indexOf(last.getAttribute('data-reviews-row')) - order.indexOf(rowOf(5).id) + 1);
+  expect(opened).toEqual([]);
+
+  // A group's box: all of its rows, then none.
+  const group = rowEl(7).closest('[data-pulls-group]')!;
+  const box = group.querySelector<HTMLElement>(':scope > .ib-pick-box')!;
+  expect(box.getAttribute('aria-label')).toBe(`Select all in ${group.getAttribute('aria-label')}`);
+  click(box);
+  click(box);
+  expect(group.querySelectorAll('[data-reviews-row][aria-pressed="true"]')).toHaveLength(0);
+
+  act(() => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect($('[data-reviews-pick-bar]')).toBeNull();
+  expect($('.ib-pick-mark')).toBeNull();
+  click(rowEl(8));
+  expect(opened).toEqual([rowOf(8).id]);
+  // ⌘ and a click starts picking too.
+  click(rowEl(8), { metaKey: true });
+  expect(picked()).toEqual(['8']);
+});
+
+test('Approve asks once, then approves each PR through the review route at the head shown, marks it reviewed; the person’s own PR stays with the PR page’s words', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(7);
+  click(rowEl(9));
+  expect(bulk('approve')!.textContent).toBe('Approve');
+  click(bulk('approve')!);
+  expect(sent).toEqual([]);
+  expect(bulk('approve')!.textContent).toBe('Confirm');
+  expect($('[data-reviews-confirm="approve"] .ib-rvpick-say')!.textContent).toBe('Click again to approve 1 pull request. An approval can’t be taken back here.');
+  expect($$('[data-reviews-confirm] [data-pr-merge-row]').map((li) => li.textContent)).toEqual(['#7Change 7', '#9 You can\'t approve your own pull request on GitHub.']);
+
+  click(bulk('approve')!);
+  expect(sent.map((s) => s.path)).toEqual(['/api/inbox/pulls/review']);
+  expect(sent[0]!.body).toMatchObject({ key: key(7), action: 'approve', head_sha: head(7), body: '', fileComments: [] });
+  await act(async () => sent[0]!.answer(200, { ok: true, prUrl: pull(7).url, submission: { status: 'complete' } }));
+  await settle();
+
+  expect(sent).toHaveLength(1);
+  expect(marks.reviewedMarksNow()[key(7)]?.sha).toBe(head(7));
+  expect(picked()).toEqual(['9']);
+  expect(failWords(9)).toBe('You can\'t approve your own pull request on GitHub.');
+  expect(rowEl(9).hasAttribute('data-reviews-failed')).toBe(true);
+  expect(toasts.at(-1)).toMatchObject({ lead: 'Approved 1 pull request', detail: '#7 · 1 not approved, still selected' });
+  expect(ran).toBe(1);
+});
+
+test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusals stay picked with the forge’s words; nothing else starts meanwhile', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(5);
+  click(rowEl(7));
+  click(rowEl(8));
+  click(bulk('merge')!);
+  expect(sent).toEqual([]);
+  expect($('[data-reviews-confirm="merge"] .ib-rvpick-say')!.textContent).toBe('Click again to merge 3 pull requests. A merge can’t be undone.');
+  expect($$('[data-reviews-confirm] [data-pr-merge-row="skip"]').map((li) => li.textContent)).toEqual(['#6 can’t merge now: it lands after #5.']);
+  click(bulk('merge')!);
+
+  // In the list's order (#8, #7, then the stack's #5): the first now, each next after the one before answers.
+  expect(sent.map((s) => [s.path, s.body.key, s.body.head_sha, s.body.confirmed])).toEqual([['/api/inbox/pulls/merge', key(8), head(8), true]]);
+  // While it runs: how far it is, no other action, Done held, and a press picks nothing.
+  expect($('[data-reviews-running]')!.textContent).toBe('Merging 1 of 3…');
+  expect(bulk('approve')).toBeNull();
+  expect(bulk('merge')).toBeNull();
+  expect($('[data-reviews-pick-done]')!.hasAttribute('disabled')).toBe(true);
+  click(rowEl(9));
+  expect(picked()).not.toContain('9');
+
+  await act(async () => sent[0]!.answer(200, { ok: true, key: key(8), method: 'merge', url: '' }));
+  await settle();
+  expect(sent.map((s) => s.body.key)).toEqual([key(8), key(7)]);
+  await act(async () => sent[1]!.answer(409, { error: 'GitHub won’t merge it now: the branch is behind its base.', code: 'pull_not_mergeable' }));
+  await settle();
+  await act(async () => sent[2]!.answer(200, { ok: true, key: key(5), method: 'merge', url: '' }));
+  await settle();
+
+  expect(sent.map((s) => s.body.key)).toEqual([key(8), key(7), key(5)]);
+  expect(picked().sort()).toEqual(['5+6', '7']);
+  expect(failWords(7)).toBe('GitHub won’t merge it now: the branch is behind its base.');
+  expect(failWords(5)).toBe('#6 Not merged: it lands after #5.');
+  expect(failWords(8)).toBeNull();
+  expect(toasts.at(-1)).toMatchObject({ icon: 'check', lead: 'Merged 2 pull requests', detail: '#8, #5 · 2 not merged, still selected' });
+  expect(ran).toBe(1);
+  // The next pick lets the words go.
+  click(rowEl(8));
+  expect(failWords(7)).toBeNull();
+});
+
+test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reopens exactly those', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(7);
+  click(rowEl(8));
+  await openMore();
+  expect($$('[data-reviews-bulk-menu] [role="menuitem"]').map((item) => item.textContent)).toEqual(['Mark reviewed', 'Hide 2 pull requests', 'Close 2']);
+  await act(async () => $('[data-reviews-bulk-menu] [data-reviews-bulk="close"]')!.click());
+  expect(sent.map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/close', key(8)]]);
+  await act(async () => sent[0]!.answer(200, { ok: true, key: key(8), url: '' }));
+  await settle();
+  await act(async () => sent[1]!.answer(200, { ok: true, key: key(7), url: '' }));
+  await settle();
+  const toast = toasts.at(-1)!;
+  expect(toast.lead).toBe('Closed 2');
+  expect(picked()).toEqual([]);
+
+  act(() => toast.onUndo!());
+  await settle();
+  expect(sent.slice(2).map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/reopen', key(8)]]);
+  await act(async () => sent[2]!.answer(200, { ok: true, key: key(8), url: '' }));
+  await settle();
+  await act(async () => sent[3]!.answer(200, { ok: true, key: key(7), url: '' }));
+  await settle();
+  expect(sent).toHaveLength(4);
+  expect(toasts.at(-1)!.lead).toBe('Reopened 2');
+});
