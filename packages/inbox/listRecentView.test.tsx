@@ -4,8 +4,9 @@
  * reads, drawn by the real InboxList with its real filter button.
  *
  * What this catches: the view counted as a filter (the funnel's badge or its "N active" name, the other menu rows'
- * counts moved by it, the folded Snoozed band's count cut by it); a count or a tick on its menu row, the row moved from
- * under Not seen, or the menu left open after it; the view written to the filter's cookie, or a saved `recent: true`
+ * counts moved by it, the folded Snoozed band's count cut by it); a count on its menu row, the row moved from under Not
+ * seen, or the menu left open after it; the row not ticked and checked while the view is on (or ticked while off), or
+ * its pick then not leaving the view as Done does; the funnel looking idle while the view is on; the view written to the filter's cookie, or a saved `recent: true`
  * from 0.29 opening someone's Inbox stuck in it; the view lost when a thread opens or closes, or kept after leaving the
  * list for another place in the sidebar (or found on again on coming back); Done or Escape not leaving it, Escape
  * leaving it while a thread is still open (the thread closes first), or from a field or a key something else used;
@@ -215,7 +216,7 @@ async function turnOn() {
 }
 
 describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
-  test("its menu row sits under Not seen with no count and no tick; a pick closes the menu and the bar shows; no badge, no cookie, no other count moves", async () => {
+  test("its menu row sits under Not seen with no count, unticked while off; a pick closes the menu and the bar shows; no badge, no cookie, no other count moves", async () => {
     draw();
     await press(funnel());
     const before = menuRows();
@@ -225,6 +226,8 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     const recentRow = $('[data-list-filter-menu] [data-list-filter-recent]')!;
     expect(recentRow.querySelector('.ib-pmi-n')).toBeNull();
     expect(recentRow.querySelector('.ib-pc-tick svg')).toBeNull();
+    expect(recentRow.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(recentRow.getAttribute('aria-checked')).toBe('false');
 
     await press(recentRow);
     expect(menu()).toBeNull();
@@ -237,15 +240,36 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(bands()).toEqual(['snoozed']);
     expect(bandCount('snoozed')).toBe('1');
-    // Not a filter: no badge, the funnel's name and colour at rest, nothing written.
+    // Not a filter: no badge and no "N active", nothing written; the funnel takes the accent colour, so it never looks idle.
     expect(badge()).toBeNull();
     expect(funnel().getAttribute('aria-label')).toBe('Filter');
-    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect(funnel().hasAttribute('data-set')).toBe(true);
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
-    // The menu again: every count as it was, the row still with none and no tick.
+    // The menu again: every count as it was, the row still with none, now ticked and checked for a screen reader.
     await press(funnel());
     expect(menuRows()).toEqual(before);
-    expect($('[data-list-filter-menu] [data-list-filter-recent] .ib-pc-tick svg')).toBeNull();
+    const onRow = $('[data-list-filter-menu] [data-list-filter-recent]')!;
+    expect(onRow.querySelector('.ib-pc-tick svg')).not.toBeNull();
+    expect(onRow.getAttribute('aria-checked')).toBe('true');
+  });
+
+  test('picked while on, its row leaves the view as Done does: the menu closes, focus on the funnel, the list as it was; reopened, unticked', async () => {
+    draw();
+    await turnOn();
+    expect(bar()).not.toBeNull();
+    await press(funnel());
+    await press($('[data-list-filter-menu] [data-list-filter-recent]')!);
+    expect(menu()).toBeNull();
+    expect(bar()).toBeNull();
+    expectFocusOn(funnel(), 'the filter funnel');
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
+    await press(funnel());
+    const row = $('[data-list-filter-menu] [data-list-filter-recent]')!;
+    expect(row.getAttribute('aria-checked')).toBe('false');
+    expect(row.querySelector('.ib-pc-tick svg')).toBeNull();
   });
 
   test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; Done is a real button that leaves it, focus on the funnel", async () => {

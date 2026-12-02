@@ -6,6 +6,7 @@
 // drop or reorder either line.
 import '@plannotator/ui/utils/math-eager';
 import '@plannotator/ui/utils/identity-tater';
+import { countToolbarAction, flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { primeImageSizes, type ImageSizes } from './components/image-diff/imageSizes';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { type Origin, getAgentName } from '@plannotator/shared/agents';
@@ -39,6 +40,8 @@ import { RefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/utils/refCard';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { linearLinkCardProvider } from '@plannotator/ui/utils/linearLinkCards';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { CompletionOverlay } from '@plannotator/ui/components/CompletionOverlay';
 import { useStarAskDoneScreen } from '@plannotator/ui/components/StarAskDoneScreen';
 import { useLaunchAnnouncement } from '@plannotator/ui/components/LaunchAnnouncement';
@@ -937,6 +940,10 @@ const ReviewApp: React.FC = () => {
   // Linear issue links get Linear's card too (ui linearLinkCards; the server reads them with the Linear API key,
   // and without one the link stays plain). Nothing is asked until the transport below is installed.
   useEffect(() => registerRefCardProvider(linearLinkCardProvider), []);
+  // A person's or an organisation's link on GitHub or GitLab: their card, only once the forge answered (ui profileLinkCards).
+  useEffect(() => registerRefCardProvider(profileLinkCardProvider), []);
+  // An X profile link: a small card from the link alone, nothing fetched (ui xProfileCards).
+  useEffect(() => registerRefCardProvider(xProfileCardProvider), []);
 
   // Settings → General → "Hide the repository owner": the tab title and the
   // header's repository label; the header's hover keeps the full owner/repo.
@@ -3301,6 +3308,7 @@ const ReviewApp: React.FC = () => {
   const handleAddFileCommentForFile = useCallback((filePath: string, text: string, images?: ImageAttachment[]) => {
     const newAnnotation = newFileComment({ id: generateId(), filePath, text, images, createdAt: Date.now(), author: identity });
     if (!newAnnotation) return;
+    countToolbarAction('file_comment');
     addCodeAnnotationsWithHistory([withPRContext(newAnnotation)]);
   }, [identity, withPRContext, addCodeAnnotationsWithHistory]);
 
@@ -4999,6 +5007,7 @@ const ReviewApp: React.FC = () => {
       const agentSwitchSettings = getAgentSwitchSettings('review');
       const effectiveAgent = getEffectiveAgentName(agentSwitchSettings);
 
+      flushToolbarCounts();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
         signal: decisionSendSignal(),
@@ -5043,6 +5052,7 @@ const ReviewApp: React.FC = () => {
     setIsExiting(true);
     try {
       await flushReviewProgress();
+      flushToolbarCounts();
       const res = await fetch(withServerSessionQuery(`${exitUrl}draftGeneration=${getDraftGeneration()}`), { method: 'POST' });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
@@ -5071,6 +5081,7 @@ const ReviewApp: React.FC = () => {
     sendStarted();
     try {
       await flushReviewProgress();
+      flushToolbarCounts();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
         signal: decisionSendSignal(),
@@ -5201,6 +5212,7 @@ const ReviewApp: React.FC = () => {
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);
+    countToolbarAction('global_comment');
     return true;
   }, [identity, addCodeAnnotationsWithHistory, busyWithDecision, submitted, localDraftTarget]);
 
@@ -5394,6 +5406,7 @@ const ReviewApp: React.FC = () => {
           ? `Changes requested on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`
           : `${mrLabel === 'MR' ? 'Merge request' : 'Pull request'} reviewed on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`;
       await flushReviewProgress();
+      flushToolbarCounts();
       fetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

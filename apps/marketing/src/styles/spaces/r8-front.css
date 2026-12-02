@@ -289,6 +289,21 @@ div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
   }
 }
 
+/* The pull request section's hand note, "Did we stick to the decisions?", is longer than the old
+   "...the plan?". At 1181px and up 36px keeps its "?" clear of the right rail (at 38px it touched it).
+   Below, the size follows the width so the down-arrow beside it stays on screen (33px at 390).
+   At every width, so it lives here and not in the desktop-only front-art.css. */
+@media (min-width: 1181px) {
+  div.sfd-r8 .sfd .g6b .ask .note {
+    font-size: 36px;
+  }
+}
+@media (max-width: 1180px) {
+  div.sfd-r8 .sfd .g6 .ask .note {
+    font-size: min(38px, calc((100vw - 84px) / 9.2));
+  }
+}
+
 /* The hero sentence's column at every width: wider than the page's 440px. Change the width here only.
    On narrow windows the column is simply as wide as the window allows. */
 div.sfd-r8 .hero .lede {
@@ -340,4 +355,66 @@ div.sfd-r8 .pin .mk img {
   width: 14px;
   height: 14px;
   max-width: none;
+}
+
+/* The cycling "The plan" word (.pw, front-r11.js). Every number of its motion is here: the
+   script reads --pw-step and --pw-hold (milliseconds) and no longer sets the width's duration.
+   The leaving word fades and rises; the arriving one starts a little later and rises in from
+   below, so the two barely overlap. A word that is neither .on nor .out rests below, hidden,
+   and jumps there with no transition (that is the reset after .out, and it is invisible).
+   The slot clips only top and bottom (its padding-block included), so a word may overhang
+   left and right while the width (on .fit slots) makes its one move: earlier and shorter when the next word is wider.
+   overflow-y: clip needs Safari 16+; older Safari drops it and the words fade unclipped.
+   The hold may end before the arriving word does: by then the leaving word is at opacity 0. */
+div.sfd-r8 .sfd .pw {
+  --pw-leave-rise: 0.4em; /* the leaving word rises this far */
+  --pw-arrive-from: 0.2em; /* the arriving word starts this far below (less, so its descenders stay inside the bottom clip) */
+  --pw-out-ms: 260ms;
+  --pw-out-ease: cubic-bezier(.4, 0, 1, 1);
+  --pw-in-delay: 200ms;
+  --pw-in-ms: 520ms;
+  --pw-in-ease: cubic-bezier(.22, .61, .36, 1);
+  --pw-w-delay: 160ms; /* narrower next word */
+  --pw-w-ms: 240ms;
+  --pw-w-ease: ease-in-out;
+  --pw-grow-delay: 80ms; /* wider next word (data-w="grow") */
+  --pw-grow-ms: 200ms;
+  --pw-step: 2800;
+  --pw-hold: 700;
+  overflow: visible; /* both axes first: where clip is unknown, y must not stay the pack's hidden (x would turn auto) */
+  overflow-y: clip;
+}
+div.sfd-r8 .sfd .pw[data-w="grow"] {
+  --pw-w-delay: var(--pw-grow-delay);
+  --pw-w-ms: var(--pw-grow-ms);
+}
+div.sfd-r8 .sfd .pw.fit {
+  transition: width var(--pw-w-ms) var(--pw-w-ease) var(--pw-w-delay);
+}
+div.sfd-r8 .sfd .pw > span {
+  opacity: 0;
+  transform: translateY(var(--pw-arrive-from));
+  transition: none;
+}
+div.sfd-r8 .sfd .pw > span.on {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--pw-in-ms) var(--pw-in-ease) var(--pw-in-delay),
+    transform var(--pw-in-ms) var(--pw-in-ease) var(--pw-in-delay);
+}
+div.sfd-r8 .sfd .pw > span.out {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--pw-leave-rise)));
+  transition: opacity var(--pw-out-ms) var(--pw-out-ease), transform var(--pw-out-ms) var(--pw-out-ease);
+}
+/* Still mode and reduced motion stay without motion (the pack's own rules, at a weight above the ones above). */
+div.sfd-r8.still .sfd .pw.pw,
+div.sfd-r8.still .sfd .pw > span:is(*, .on, .out) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  div.sfd-r8 .sfd .pw.pw,
+  div.sfd-r8 .sfd .pw > span:is(*, .on, .out) {
+    transition: none;
+  }
 }

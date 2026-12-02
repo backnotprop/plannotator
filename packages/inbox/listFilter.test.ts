@@ -38,6 +38,7 @@ import { routineHold, routineThreadTest, routineThreadsState } from './listFilte
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { clearedFrom } from './components/ListFilter';
 import { setStorageBackend, resetStorageBackend, getItem } from '@plannotator/ui/utils/storage';
+import { resetUsageCountsForTests } from './usageApi';
 
 /** Local times, so the spans read the window's own days. */
 const at = (month: number, day: number, hour: number, minute = 0) => new Date(2026, month - 1, day, hour, minute).toISOString();
@@ -228,6 +229,8 @@ describe('remembered per browser', () => {
   afterEach(() => {
     resetStorageBackend();
     resetListFilterForTests();
+    // A written filter counts its kinds (usageApi.ts): the batch must not go out later, into another file's fake fetch.
+    resetUsageCountsForTests();
   });
 
   test('picks are written, read back, and removed when cleared', () => {

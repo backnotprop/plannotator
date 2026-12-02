@@ -554,7 +554,7 @@ async function moreMenu(el: HTMLElement): Promise<HTMLElement> {
 async function headerReads(el: HTMLElement): Promise<string[]> {
   if (!el.querySelector('section.ib-pane [data-thread-more]')) return [];
   const menu = await moreMenu(el);
-  const labels = [...menu.querySelectorAll('[data-thread-read-item], [data-thread-move-back-item], [data-thread-unread-item]')].map((item) => item.textContent?.trim() ?? '');
+  const labels = [...menu.querySelectorAll('[data-thread-read-item], [data-thread-unread-item]')].map((item) => item.textContent?.trim() ?? '');
   await act(async () => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click());
   await until(() => document.querySelector('[data-thread-menu]') === null, 'the ⋯ menu shut');
   return labels;
@@ -802,7 +802,7 @@ test.skipIf(!hasDom)('E pressed before the look reaches the server takes the sam
   seenGate = null;
   await movedNow(el, first, 'E after the look landed');
   expect(posted.filter((path) => path.endsWith('/read'))).toEqual([]);
-  // Never marked read (no Move back): read by opening, so the header's ⋯ offers Mark unread.
+  // Never marked read (no /read written): read by opening, so the header's ⋯ offers Mark unread.
   expect(await headerReads(el)).toEqual(['Mark unread']);
   expect(await serverSection(first)).toBe('quiet');
 });
@@ -822,7 +822,12 @@ test.skipIf(!hasDom)('a look that never lands holds Mark read back only so long:
   await until(() => toastEl()?.textContent?.includes('Marked read') === true, 'the toast');
   expect(toastEl()!.textContent).toContain('Moves to Quiet');
   expect(sectionOfRow(el, first)).toBe('new');
-  await until(async () => (await headerReads(el)).includes('Move back to the top'), 'Move back in the header ⋯');
+  // Marked read: the header's ⋯ offers Mark unread alone, the way back to the top (no Move back, the owner, 2026-12-01).
+  await until(async () => {
+    const model = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
+    return (model.sections.flatMap((s) => s.threads).find((t) => t.thread_id === first)?.read_at ?? null) !== null;
+  }, 'the Mark read on the server');
+  expect(await headerReads(el)).toEqual(['Mark unread']);
 }, 15_000);
 
 test.skipIf(!hasDom)('a row already in Quiet offers no Mark read: not in the header, on hover, in the menu, nor E', async () => {

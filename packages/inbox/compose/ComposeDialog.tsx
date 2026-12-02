@@ -94,7 +94,7 @@ import {
   folderProject,
   untildePath,
   SCRATCH_PICK,
-  sendThreadName,
+  sendThreadName, joinThreadKey,
   suggestThreadName,
   threadNameStateOf,
   type ThreadNameState,
@@ -462,7 +462,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
   const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
   // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
-  const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome } : null, request.draft?.start_in, phone, chosen !== null);
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -813,11 +813,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError('Wait for the files to finish uploading.');
       return;
     }
-    // Files wait on this computer: a new session on another machine can't take them yet.
-    if (start?.machine && files.files.some((file) => file.state !== 'refused')) {
-      setError(`Files can't go with a new session on ${startMachineName ?? 'another machine'} yet. Remove them to start it there.`);
-      return;
-    }
     // The chip's suggestion as it would be once typing settles: never one a moment old.
     const named = sendThreadName(nameState, nameState.edited ? '' : (reviewName ?? suggestThreadName(body, fileNames ? fileNames.split('\n') : [])));
     if ('error' in named) {
@@ -912,6 +907,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           // E9: what that machine does first when it's back.
           ...(start?.clone ? { first: `clones ${start.clone.slug}` } : start?.create ? { first: `makes ${start.project.name}` } : {}),
           draftId: draft?.id ?? null,
+          files: uploadIds,
           words: { body, ...(threadName ? { thread_name: threadName } : {}), ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}) },
         }));
       } else if (cause instanceof InboxApiError && cause.code === 'session_not_live') {
@@ -935,7 +931,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       } else if (cause instanceof InboxApiError && cause.code === 'project_unresolved') {
         // git did not answer in time (#1919): the server's words are for an agent; the person presses Send again.
         setError('Could not tell which project that session works in: git did not answer in time. Nothing was sent; press Send again.');
-      } else setError(cause instanceof InboxApiError ? cause.message : 'The message was not sent. Send again to retry.');
+      } else setError(cause instanceof InboxApiError ? (startsIn.refused(cause.code), cause.message) : 'The message was not sent. Send again to retry.');
     } finally {
       setBusy(null);
     }
@@ -964,7 +960,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       const words = body.trim();
       const feedback = withSkillsBlock('', await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE));
       await inboxApi.reply(holder.messageId, {
-        idempotency_key: sendKey.current,
+        idempotency_key: joinThreadKey(sendKey.current),
         words,
         questions: [],
         ...(feedback ? { feedback } : {}),
@@ -1008,7 +1004,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
           }
         : null;
-    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...(keptStart ? { start: keptStart } : {}), ...(startsIn.kept ? { start_in: startsIn.kept } : {}) };
+    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...(keptStart ? { start: keptStart } : {}), ...startsIn.draft };
   };
   const save = async (base?: string | null): Promise<DraftView | null> => {
     if (empty) return null;

@@ -3,7 +3,8 @@
  * what the recent threads are in a sorted order, but an easy way to exit out of it, too… I wouldn't want it to be a
  * permanent filter"; design A of the mocks: a slim bar above the list with Done, RecentViewBar.tsx).
  *
- * - Turned on from the filter menu's "Recent activity" row (ListFilter.tsx: no count, no tick; the menu closes).
+ * - Turned on from the filter menu's "Recent activity" row (ListFilter.tsx: no count; the menu closes). The row is
+ *   ticked while the view is on, and picking it then leaves the view as the bar's Done does.
  * - While on, the list is the threads the person acted in during the last `RECENT_ACTIVITY_HOURS` hours, newest
  *   first by that act (listFilterRecent.ts: the rule, the order and how it holds), within whatever the filter's real
  *   picks keep. The folded Snoozed band is not the view's: its rows and count stay the filter's.

@@ -460,12 +460,35 @@
     "InboxDraftStartClone": [
       "url"
     ],
+    "InboxDraftStartPlace": [
+      "name",
+      "place"
+    ],
     "InboxDraftTo": [
       "host",
       "project_name",
       "project_root",
       "session",
       "started_at"
+    ],
+    "InboxGridNudge": [
+      "quiet_from"
+    ],
+    "InboxGridNudgeRow": [
+      "agent",
+      "last",
+      "seq",
+      "taken",
+      "to"
+    ],
+    "InboxGridNudgeRowAgent": [
+      "host",
+      "session"
+    ],
+    "InboxGridNudgeRowLast": [
+      "answered_at",
+      "at",
+      "quiet_from"
     ],
     "InboxGuideCommentTarget": [
       "file",
@@ -837,6 +860,10 @@
       "host",
       "name"
     ],
+    "InboxRowLastSent": [
+      "at",
+      "text"
+    ],
     "InboxRowPriority": [
       "ask",
       "at",
@@ -917,6 +944,9 @@
     "InboxSkillReaction": [
       "emoji",
       "skill"
+    ],
+    "InboxStartPlaceT3Worktree": [
+      "base"
     ],
     "InboxSupersededBy": [
       "key",

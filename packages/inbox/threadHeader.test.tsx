@@ -279,11 +279,11 @@ for (const phone of [false, true]) {
     expect(menuItems(await openMore()).slice(3, 5)).toEqual(['Star thread', 'Remove from Priority']);
   });
 
-  test.skipIf(!hasDom)(`${where} offers every read action: Move back to the top when marked read, Mark read and Mark unread on a seen update held in New`, async () => {
+  test.skipIf(!hasDom)(`${where} offers every read action: Mark unread first and no Move back when marked read, Mark read and Mark unread on a seen update held in New`, async () => {
     await render(MARKED, phone);
-    expect(menuItems(await openMore()).slice(0, 4)).toEqual(['Move back to the top', 'Mark unread', 'Snooze', '—']);
-    await press(threadMenu()!.querySelector('[data-thread-move-back-item]')!);
-    expect(calls).toEqual(['move back']);
+    expect(menuItems(await openMore()).slice(0, 3)).toEqual(['Mark unread', 'Snooze', '—']);
+    await press(threadMenu()!.querySelector('[data-thread-unread-item]')!);
+    expect(calls).toEqual(['mark unread']);
     act(() => root!.unmount());
     host!.remove();
     calls.length = 0;
@@ -349,7 +349,7 @@ test.skipIf(!hasDom)("desktop: ⋯ › Snooze's times snooze; Pick a time's list
 });
 
 test.skipIf(!hasDom)('desktop: a Snooze leaves the read action as it was; Escape closes the menu, never the thread', async () => {
-  for (const [state, first] of [[WAITING, 'Mark read'], [MARKED, 'Move back to the top']] as const) {
+  for (const [state, first] of [[WAITING, 'Mark read'], [MARKED, 'Mark unread']] as const) {
     await render(state);
     await press((await openTimes()).querySelector('[data-snooze-choice]')!);
     await until(() => !threadMenu(), 'the menu to close');

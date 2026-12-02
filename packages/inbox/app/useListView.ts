@@ -18,6 +18,7 @@ import { withLiveTagPicks } from '../listFilterTags';
 import { routineHold, useRoutineThreads } from '../listFilterRoutines';
 import { useRecentActivity } from '../listFilterRecent';
 import { leaveRecentView, recentViewSections, recentViewShown, useRecentView, useRecentViewLeaves } from '../listRecentView';
+import { leaveSentView, sentViewShown, useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
 import { useRecentActs } from '../recentActs';
@@ -138,8 +139,14 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useRecentViewLeaves(viewPlace);
   const recentView = useRecentView(viewPlace);
   const recent = useRecentActivity(recentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
+  // "Show last sent", Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
+  // in, one list, newest send first, within the filter's picks. The two never show together.
+  useSentViewLeaves(viewPlace);
+  const sentView = useSentView(viewPlace);
+  const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
   const recentHeld = (listed: InboxListSection[]) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
+    if (lastSent.held) return lastSent.held(listed, kept);
     // Read at the last whole sort's clock: a row aging past the hours meanwhile stays until the next one.
     return recent.held ? recentViewSections(listed, kept, recent.held, recent.at) : kept;
   };
@@ -149,10 +156,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
       // The Tag picks keep a thread tagged itself or in a tagged project (projectTags.ts).
       listHeld ? filterList(sections).map((section) => ({ ...section, threads: [] })) : recentHeld(filterList(sections)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the day: a new one reads the spans again.
-    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, recent.at],
+    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, recent.at, lastSent.held],
   );
-  /** The sort InboxList reads: Recent activity's places while it is on, which also draws List's one list whatever the view. */
-  const listSortShown = recent.sort;
+  /** The sort InboxList reads: either view's places while it is on, which also draws List's one list whatever the view. */
+  const listSortShown = lastSent.held ? lastSent.sort : recent.sort;
   /** The rows before the filter: its menu's counts and choices. */
   const listFilterRows = useMemo(() => {
     const drawn = listShown ?? shown;
@@ -166,12 +173,12 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   /** The filter's picks alone, before Recent activity's view (null while it is off: `listSections` is that). */
   const pickedSections = useMemo(() => {
     const drawn = listShown ?? shown;
-    return recentView && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
-  }, [recentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
+    return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
+  }, [recentView, sentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
   /** The filter left no row where the list holds some (the Snoozed band aside): "No threads match". */
   const listFilterEmpty = !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
-  /** Recent activity's view left no row (the filter's picks did): its own words. */
-  const recentEmpty = recentView && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
+  /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */
+  const recentEmpty = (recentView || sentView) && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   // The list's name: Inbox, or the project's window name (or the machine's, or the agent's); its back buttons read the same.
   const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
   // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
@@ -231,7 +238,7 @@ function layerShows(layer: Element): boolean {
  * Something else may own this Escape: a field, a layer showing anywhere (some listen on the window after App, so they
  * never get to mark the key used first), or a popup open from where focus is (a tooltip).
  */
-function escapeOwnedElsewhere(from: Element | null): boolean {
+export function escapeOwnedElsewhere(from: Element | null): boolean {
   if (modalOpen()) return true;
   if (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[aria-expanded="true"], [data-popup-open]'))) return true;
   return [...document.querySelectorAll(LAYERS)].some(layerShows);
@@ -239,12 +246,12 @@ function escapeOwnedElsewhere(from: Element | null): boolean {
 
 /**
  * Escape's last rung on the Inbox list (App's ladder, after an open thread closes; no shortcut of its own): Recent
- * activity's view goes. Not while something else may own the key or used it already, and not on a held key's repeats
- * (the press that closed a thread runs on no further). Focus that the swap back to the groups would drop goes to the
- * same thread's row where they draw it, else to the filter button.
+ * activity's view goes, or Show last sent's. Not while something else may own the key or used it already, and not on a
+ * held key's repeats (the press that closed a thread runs on no further). Focus that the swap back to the groups would
+ * drop goes to the same thread's row where they draw it, else to the filter button.
  */
 export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): void {
-  if (event.key !== 'Escape' || !recentViewShown() || listPlaceOf(route) === null || route.thread || route.file) return;
+  if (event.key !== 'Escape' || !(recentViewShown() || sentViewShown()) || listPlaceOf(route) === null || route.thread || route.file) return;
   if (event.defaultPrevented || event.repeat || isComposingKey(event)) return;
   const from = keyTarget(event);
   if (escapeOwnedElsewhere(from)) return;
@@ -252,7 +259,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   const column = from?.closest('.ib-listcol') ?? null;
   const row = from?.closest('[data-thread-id]')?.getAttribute('data-thread-id') ?? null;
   // Drawn now, so focus can follow before the frame paints.
-  flushSync(leaveRecentView);
+  flushSync(() => (leaveRecentView(), leaveSentView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
   const rows = row ? [...column.querySelectorAll<HTMLElement>(`.ib-lbody [data-thread-id="${CSS.escape(row)}"]`)] : [];

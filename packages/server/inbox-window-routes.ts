@@ -90,6 +90,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-thread-tags.ts',
   'packages/server/inbox-tidy.ts',
   'packages/server/inbox-tour.ts',
+  'packages/server/inbox-usage.ts',
   'packages/server/inbox-voice.ts',
   'packages/server/inbox-whats-new-images.ts',
   'packages/server/inbox-whats-new-seen.ts',

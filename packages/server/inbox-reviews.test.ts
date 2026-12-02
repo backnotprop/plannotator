@@ -325,8 +325,14 @@ describe("a teammate's PR assigned to the person, with no thread", () => {
     assigned.nodes = [pullOf("b".repeat(40))];
     try {
       setSystemTime(new Date(Date.now() + 120_000));
-      const read = await fetch(`${w.base}/api/inbox/reviews?refresh=1`);
-      expect(row891((await read.json()) as InboxReviewsAnswer)).toMatchObject({ move: "on_you", reason: "assigned" });
+      expect((await fetch(`${w.base}/api/inbox/reviews?refresh=1`)).status).toBe(200);
+      // The last answer is served while the read runs; the push shows once it lands.
+      let row = row891(await w.reviews());
+      for (let i = 0; i < 100 && row?.move !== "on_you"; i++) {
+        await new Promise((done) => setTimeout(done, 10));
+        row = row891(await w.reviews());
+      }
+      expect(row).toMatchObject({ move: "on_you", reason: "assigned" });
     } finally {
       setSystemTime();
     }

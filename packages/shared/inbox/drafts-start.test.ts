@@ -57,3 +57,16 @@ test("New message's Starts in for this message is kept with the draft; none is n
     expect(() => saveInboxDraft(dir, "drf_01ARZ3NDEKTSV4RRFFQ69G5FT8", { body: "x", start_in }, AT)).toThrow("start_in:");
   }
 });
+
+test("a place picked in Starts in is kept with its draft, only for the draft's own runtime", () => {
+  const id = "drf_01ARZ3NDEKTSV4RRFFQ69G5FT9";
+  const start_place = { place: { rex_session: "session:22222222-2222-4222-8222-222222222222" }, name: "ledger-ops" };
+  saveInboxDraft(dir, id, { body: "Keep the Thursday window.", start_in: "rex", start_place }, AT);
+  expect(readInboxDraft(dir, id)?.start_place).toEqual(start_place);
+  // Another runtime's place, none chosen, or a bad form: refused, the draft as it was.
+  for (const [start_in, place] of [["orca", start_place.place], [null, start_place.place], ["t3", { t3_worktree: { base: "-x" } }], ["orca", { orca_workspace: "wt-fix", rex_new_session: true }]] as const) {
+    expect(() => saveInboxDraft(dir, id, { body: "x", start_in, start_place: { place, name: "x" }, base: readInboxDraft(dir, id)!.updated_at }, AT)).toThrow("start_place:");
+  }
+  saveInboxDraft(dir, id, { body: "x", start_in: "rex", base: readInboxDraft(dir, id)!.updated_at }, AT);
+  expect(readInboxDraft(dir, id)).not.toHaveProperty("start_place");
+});

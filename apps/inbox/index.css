@@ -81,6 +81,7 @@
 @import "../../packages/inbox/plans/plans.css";
 @import "../../packages/inbox/plans/planHeader.css";
 @import "../../packages/inbox/grid/grid.css";
+@import "../../packages/inbox/grid/grid-motion.css";
 /* Swarm (packages/inbox/swarm/): its pieces, and the Swarm badge with its motion. */
 @import "../../packages/inbox/swarm/swarm.css";
 @import "../../packages/inbox/swarm/swarmBadge.css";

@@ -22,6 +22,7 @@ import {
   INBOX_CARD_LIVE_COLUMNS,
   inboxAgentName,
   inboxCardLine,
+  inboxCardPriorityOf,
   inboxGroupWaitsOnPerson,
   isInboxCardDropUnseen,
   isInboxCardPersonColumn,
@@ -33,6 +34,7 @@ import {
   type InboxCardHistoryEntry,
   type InboxAuthor,
   type InboxCardColumn,
+  type InboxCardPriority,
   type InboxCardWire,
 } from '@plannotator/core/inbox-types';
 
@@ -40,6 +42,8 @@ import type { ForgeRefCardData } from '@plannotator/core/forge-ref-card';
 import { projectNames } from '../search/model';
 import { cardInTag, projectTagMap } from '../projectTags';
 import type { ProjectFolder } from '../api';
+import type { TagsAcross } from '../tagsAcross';
+import { byPriority, priorityLabel, priorityLabelPart } from './cardPriority';
 /** The projects as the list gives them, for their tags (projectTags.ts). */
 type TaggedProjects = readonly Pick<ProjectFolder, 'id' | 'tags'>[];
 
@@ -186,7 +190,7 @@ export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.n
     cards: cards
       .filter((card) => (column === 'done' ? inDoneLane(card, now) : card.column === column))
       .map((card, index) => ({ card, index }))
-      .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || a.index - b.index)
+      .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || byPriority(column, a.card, b.card) || a.index - b.index)
       .map(({ card }) => card),
   }));
 }
@@ -221,6 +225,7 @@ export function newCardProject(
 
 /** Under this page width the Board's Project chip sits on a row of its own under the header (BoardPage). */
 export const BOARD_FILTER_ROW_BELOW = 880;
+export const BOARD_HEAD_COMPACT_BELOW = 720;
 
 /** A lane's least width, and the gap between lanes (inbox.css `.ib-lane`, `.ib-blanes`). */
 export const BOARD_LANE_MIN = 188;
@@ -316,7 +321,7 @@ export function boardProjectNames(
 }
 
 /** A move the person makes on a card (the window's route `POST /api/inbox/cards/:id`). */
-export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' };
+export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' } | { op: 'priority'; priority: InboxCardPriority | null };
 
 /** One item of a card's right-click menu. */
 export type CardMenuItem =
@@ -498,6 +503,12 @@ export function historyWords(
       return entry.initiative
         ? { before: 'Tag: ', bold: initiativeNameOf(entry.initiative) ?? 'a deleted tag', after: ` by ${by}`, quote: null }
         : { before: `Tag cleared by ${by}`, bold: null, after: '', quote: null };
+    case 'priority': {
+      const priority = inboxCardPriorityOf(entry);
+      if (entry.priority === null) return { before: `Priority cleared by ${by}`, bold: null, after: '', quote: null };
+      if (priority) return { before: 'Priority: ', bold: priorityLabel(priority), after: ` by ${by}`, quote: null };
+      return { before: `Changed by ${by}`, bold: null, after: '', quote: null };
+    }
     case 'created':
       return { before: `Created by ${by}`, bold: null, after: '', quote: null };
     case 'sent':
@@ -580,8 +591,26 @@ export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Da
   const line = cardLine(card);
   if (line) parts.push(line.you ? `You: ${line.text}` : line.text);
   parts.push(INBOX_CARD_COLUMN_LABELS[card.column]);
+  const priority = priorityLabelPart(card);
+  if (priority) parts.push(priority);
   const age = cardAge(card.heard_at, now).long;
   if (age) parts.push(`last heard ${age}`);
   if (unread) parts.push(`new from ${cardOwnerName(card)}`);
   return parts.join('. ');
+}
+
+/**
+ * The tags the Board offers: one per name across the linked machines, and an initiative of this Inbox's the list has
+ * not read yet. A card's tag is this Inbox's copy, whose id the merged tag carries when this Inbox holds one.
+ */
+export function boardTags(across: TagsAcross | null, own: InboxInitiative[]): InboxInitiative[] {
+  if (!across) return own;
+  const known = new Set(across.tags.flatMap((tag) => [tag.id, ...Object.values(tag.machines ?? {})]));
+  return [...across.tags, ...own.filter((i) => !known.has(i.id))];
+}
+
+/** The opened card's: every initiative of this Inbox's, deleted ones too (its history names them), and the linked machines' tags. */
+export function cardInitiatives(own: readonly InboxInitiative[], offered: readonly InboxInitiative[]): InboxInitiative[] {
+  const ids = new Set(own.map((i) => i.id));
+  return [...own, ...offered.filter((i) => !ids.has(i.id))];
 }

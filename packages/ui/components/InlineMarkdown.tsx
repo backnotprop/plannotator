@@ -592,9 +592,12 @@ export const SourceLikeInlineContext = createContext<boolean>(false);
 /**
  * Whether an `@name` links to the repo host's user page when a repo is
  * known. Provided by `Viewer` from `refRepo.users`; absent (true), it links
- * as always. False: the `@name` draws as it does with no repo known.
+ * as always. False: the `@name` draws as it does with no repo known. A
+ * function: the host names each `@name`'s link itself (null: no link, drawn
+ * as with no repo known), repo or not.
  */
-export const RefUserLinksContext = createContext<boolean>(true);
+export const RefUserLinksContext = createContext<RefUserLinks>(true);
+export type RefUserLinks = boolean | ((handle: string) => string | null);
 
 export function setDigitHexIssueRefs(on: boolean): void {
   digitHexIssueRefs = on;
@@ -1269,7 +1272,7 @@ export const InlineMarkdown: React.FC<{
       match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
       if (match) {
         const handle = match[1];
-        const href = refUserLinks ? refLinks?.user(handle) ?? null : null;
+        const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;
         const label = `@${handle}`;
         parts.push(
           href ? (

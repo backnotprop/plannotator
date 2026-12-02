@@ -24,6 +24,7 @@ import { inboxHasUnsent, inboxRowArchived } from '@plannotator/core/inbox-types'
 import { rowLabel, ScheduledBadge } from '../scheduled/rowLook';
 import { DraftLabel, rowUnsent, unsentWords } from './DraftLabel';
 import { rowTimeIso, rowWait } from '../rowDelivery';
+import { previewForSort } from '../listSentView';
 import { UndeliveredBadge, useMinuteClock } from './Undelivered';
 import { TimeWithTick } from './DeliveryTick';
 import { ActionBadge, QuestionMark, WaitCard, badgeDescription, rowHasBadge, rowMarks, type RowMarks } from './RowBadge';
@@ -92,8 +93,19 @@ export function SnoozedUntil({ row }: { row: InboxListRow }) {
 export const RowTimeBy = createContext<((row: InboxListRow) => string) | null>(null);
 
 /**
+ * The grey preview a list's rows show in place of their own, or null. Show last sent's (listSentView.ts): the person's
+ * last message, under the list sorted by it. A row it gives none (an Archived group's row never sent in) keeps its own.
+ */
+const RowPreviewBy = createContext<((row: InboxListRow) => string | null) | null>(null);
+
+/** The row's preview from its list (`RowPreviewBy`), or null: then the row's own (InboxList.tsx `previewOf`). */
+export function useListPreview(row: InboxListRow): string | null {
+  return useContext(RowPreviewBy)?.(row) ?? null;
+}
+
+/**
  * Around a list's rows: their tooltips mounted on first use (`LazyRowTips`, RowTip.tsx), the time they show
- * (`RowTimeBy`), and what every row reads from a store, read once for the list: the session names their slots and
+ * (`RowTimeBy`) and their preview (`RowPreviewBy`), and what every row reads from a store, read once for the list: the session names their slots and
  * agent tiles show (`RowSlotNames`, RowSlot.tsx), their letter marks (`ListRowMarks`, letterMarks.tsx) and the
  * agents' Rex marks and faces on their icons (`ListRexMarksScope`, agents/rexMark.tsx; `ListAgentFacesScope`,
  * agents/listFaces.tsx).
@@ -102,13 +114,15 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
   return (
     <LazyRowTips.Provider value={true}>
       <RowTimeBy.Provider value={timeBy ?? null}>
-        <RowSlotNames>
-          <ListRowMarks>
-            <ListRexMarksScope>
-              <ListAgentFacesScope>{children}</ListAgentFacesScope>
-            </ListRexMarksScope>
-          </ListRowMarks>
-        </RowSlotNames>
+        <RowPreviewBy.Provider value={previewForSort(timeBy)}>
+          <RowSlotNames>
+            <ListRowMarks>
+              <ListRexMarksScope>
+                <ListAgentFacesScope>{children}</ListAgentFacesScope>
+              </ListRexMarksScope>
+            </ListRowMarks>
+          </RowSlotNames>
+        </RowPreviewBy.Provider>
       </RowTimeBy.Provider>
     </LazyRowTips.Provider>
   );

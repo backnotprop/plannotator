@@ -17,7 +17,7 @@ import { codexQueueMessage } from "../../packages/server/inbox-codex-wake";
 import { createInboxDebugLog } from "../../packages/server/inbox-debug-log";
 import { createInboxLaunch } from "../../packages/server/inbox-launch";
 import type { LaunchHost, LaunchHostContext } from "../../packages/server/inbox-launch-host";
-import type { InboxRexOpened } from "../../packages/server/inbox-rex";
+import type { InboxRexListedSession, InboxRexOpened, InboxRexOpenRequest } from "../../packages/server/inbox-rex";
 import { createT3Local } from "../../packages/server/inbox-t3-local";
 import { createInboxT3Wake } from "../../packages/server/inbox-t3-wake";
 import { makeFakeT3Home, startFakeT3, type FakeT3, type FakeT3UsedThread } from "./fake-t3";
@@ -139,6 +139,12 @@ export interface T3LaunchOptions {
   rexCommands?: true;
   /** What the Rex stand-in's last read said (`attachedKnown`, read with no read of its own; null: not known), or a real `attachedKnown` to ask; absent: it has no such answer. */
   rexKnown?: boolean | null | (() => boolean | null);
+  /** What the Rex stand-in lists for "Starts in" (`sessions`, by the project's key; null: Rex didn't answer); absent: it has no list. */
+  rexSessions?: (key: string) => InboxRexListedSession[] | null;
+  /** What the Rex stand-in's `open` answers (default: a tab made): another answer, or a real Inbox Rex's against a fake Rex server. */
+  rexOpen?: (request: InboxRexOpenRequest) => Promise<InboxRexOpened>;
+  /** How long "Starts in"'s lists wait (a test makes it short). */
+  placesWaitMs?: number;
   /** T3's projects (default: the Inbox project's folder, unless `known` is false); `parent` names the folder holding it. */
   t3Projects?: (at: { shop: string; parent: string }) => string[];
   /** Linked git checkouts T3 sees (see fake-t3.ts `checkouts`), by the same names. */
@@ -216,15 +222,17 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands), backgroundHost("pi", "Pi", background, undefined, options.rexCommands)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
       ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
+      ...(options.placesWaitMs ? { placesWaitMs: options.placesWaitMs } : {}),
       ...(options.orcaSessionsOf ? { orcaSessionsOf: options.orcaSessionsOf } : {}),
       ...(options.rex
         ? {
             rex: {
-              open: async (request) => (rexOpens.push(request), rexOpened),
+              open: async (request) => (rexOpens.push(request), options.rexOpen ? await options.rexOpen(request) : rexOpened),
               appAttachedNow: async () => true,
               paneGone: async () => false,
               closePane: async () => "closed" as const,
               ...(options.rexKnown !== undefined ? { attachedKnown: typeof options.rexKnown === "function" ? options.rexKnown : () => (options.rexKnown as boolean | null) } : {}),
+              ...(options.rexSessions ? { sessions: async (key: string) => options.rexSessions!(key) } : {}),
             },
           }
         : {}),

@@ -424,10 +424,11 @@ test('one tag across machines: found by any machine’s id, written by this Inbo
   expect(tagNamed(tags, 'RELEASE')).toBe(release);
 });
 
-test('Tags is in the sidebar’s menu and Customize only while the section is drawn, just above Agents', () => {
+test('Tags is in the sidebar’s menu and Customize only while the section is drawn, between Agents and Projects', () => {
   const base = { board: false, reviews: false, usage: false, phone: false, agents: true };
   expect(drawnSidebarItems(base).has('tags')).toBe(false);
   const drawn = drawnSidebarItems({ ...base, tags: true });
   const items = sidebarMenuItems(INBOX_SIDEBAR_DEFAULT, drawn);
-  expect(items.indexOf('tags')).toBe(items.indexOf('agents') - 1);
+  // The menu lists the sections as the sidebar draws them: Starred, Agents, Tags, Projects.
+  expect(items.filter((item) => ['starred', 'agents', 'tags', 'projects'].includes(item))).toEqual(['starred', 'agents', 'tags', 'projects']);
 });

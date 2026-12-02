@@ -187,6 +187,8 @@ function parseDiagramSvgDetached(svg: string): SVGSVGElement | null {
     HTML_INTEGRATION_POINTS: { foreignobject: true },
     RETURN_DOM_FRAGMENT: true,
   });
+  // DOMPurify returns null when it cannot parse the input at all.
+  if (fragment === null) return null;
   return fragment.querySelector('svg');
 }
 

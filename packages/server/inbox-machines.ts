@@ -45,7 +45,7 @@ import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-re
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
-import type { OutboxFile } from "./inbox-outbox-files";
+import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
 import { inboxForwardedPlace } from "./inbox-sent-from";
 import { createMachineBranches } from "./inbox-machine-branches";
@@ -65,6 +65,7 @@ import { createFarDecisions } from "./inbox-decisions-merged";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
+import { gridNudgeHeld } from "./inbox-grid-nudge";
 import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE, LINK_THROUGH_OFFER_ROUTE, LINK_THROUGH_ROUTES, LINK_THROUGH_WINDOW_ONLY, linkThroughAsks } from "./inbox-link-through";
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
@@ -169,10 +170,12 @@ export interface InboxMachinesContext {
   reactionsSaid?: (value: SharedReactions) => void;
   /** A linked computer's list was read, one that keeps the one set (mark `capability-set`): this Inbox takes each newer flip. */
   capabilitySetSaid?: (value: CapabilitySet) => void;
-  /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks, and `clock_ms` shown. */
+  /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks. */
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
   canvasOn?: () => boolean;
+  /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
   sentFrom?: (req: Request, via: "local" | "tailnet") => InboxSentFrom | null;
   /** Tests: the links' clocks. */
@@ -438,8 +441,11 @@ async function noDrawing(peer: PeerLink, job: string, mermaid: boolean): Promise
     // Away again: its job runs out on its own.
   }
 }
-/** Another machine's folder names, for "Another folder on <machine>…" (remote launch), and where it would clone a URL. */
-const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check"]);
+/**
+ * Another machine's folder names, for "Another folder on <machine>…" (remote launch), where it would clone a URL, and
+ * the places its runtimes list for "Starts in" (read there, by that machine's Orca, Rex or git).
+ */
+const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check", "launch/places"]);
 /** A file a message names, read on another machine (approval "inbox-file-refs-open-viewer"): its view, its bytes. */
 const FILE_READ_ROUTE = /^open-in\//;
 /**
@@ -680,7 +686,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         update: peer ? updateView(peer) : null,
         launch: peer?.launch ?? null,
         message_deletions: peer?.messageDeletions ?? false,
-        ...(context.gridOn?.() && peer?.list?.clock_ms ? { clock_ms: peer.list.clock_ms } : {}),
+        // Grid on or off: the Inbox list's Nudge reads a linked thread's quiet length on this computer's clock.
+        ...(peer?.list?.clock_ms ? { clock_ms: peer.list.clock_ms } : {}),
       } satisfies MachineView;
     }),
   ];
@@ -772,6 +779,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       onDeliveries: ({ sessions, agents, labels }) => emit({ event: "deliveries", data: { ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(labels ? { labels: true } : {}) } }),
       onRevoked: () => forget(link.id),
+      onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,
       canvasOn: context.canvasOn,
     });
@@ -1271,14 +1279,21 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // A time already gone when it is asked for is the asker's to hear now. One that goes by in the queue is for that machine to settle.
     if (SNOOZE_ROUTE.test(route) && !outbox.get(String(body.idempotency_key)) && inboxSnoozeRefusal(body.until) === "past") throw new InboxError("snooze_past", "That time has passed.", { field: "until" });
     // The window names the thread a write is about, so a held answer shows even where that thread cannot open.
-    const named = req.headers.get("X-Plannotator-Thread")?.trim() ?? "";
+    // Grid's Nudge names its thread in its key (inbox-grid-nudge.ts); one for a thread already waiting for that machine is
+    // the answer to a second (another window, a later turn, a reload): a thread is nudged once while its computer is away.
+    const nudge = body.nudge !== undefined && REPLY_ROUTE.test(route) ? gridNudgeHeld(outbox.list(machine, "pending"), String(body.idempotency_key ?? "")) : null;
+    if (nudge?.held) return outboxAnswer(nudge.held, false);
+    const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);
     // A write that folds (`fold`: a canvas save) while one of its route waits and never left: folded into that one
     // (inbox-canvas-fold.ts), so what the person draws while that machine is away is one entry, from any window.
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     const folded = policy.fold && key !== "" && !outbox.get(key) ? foldIntoWaiting(machine, route, body) : null;
-    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place);
+    // Files New message uploaded here (it does whatever its To says) go with its write, as a held answer's do: through
+    // that machine's `uploads` route with this link's token, held with the write while it is away (inbox-outbox-files.ts).
+    const files = folded ? [] : windowOutboxFiles(outbox.storeDir, route, body);
+    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files });
     // A reply that carries a draft still waiting to land there: the draft shown here settles with it.
     if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, named, body, entry.key);
     if (peer.state === "online") peer.flush();

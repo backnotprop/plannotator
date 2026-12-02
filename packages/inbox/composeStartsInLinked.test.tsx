@@ -51,6 +51,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
+let placesAsked: string[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -58,6 +59,7 @@ beforeEach(() => {
   resetMachineLaunchesForTests();
   setSelfMachine(STUDIO);
   posts = [];
+  placesAsked = [];
   laptopStartIn = { default: 'inbox', places: places({ orca: false, rex: false, t3: false }) };
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -69,6 +71,10 @@ beforeEach(() => {
         return Response.json({ thread_id: 'msg_01ARZ3NDEKTSV4RRFFQ69G5FT1' });
       }
       return Response.json({});
+    }
+    if (path.includes('/launch/places?')) {
+      placesAsked.push(path);
+      return Response.json({ start_in: 'orca', places: [{ place: { orca_workspace: 'wt-auth' }, name: 'fern-api-auth' }] });
     }
     if (path.startsWith('/api/inbox/machines')) return Response.json({ self: STUDIO, machines: [view(STUDIO, 'Studio', { self: true, launch: null }), view(LAPTOP, 'Laptop')] });
     if (/^\/api\/inbox\/m\/ibx_\w+\/sessions/.test(path)) return Response.json({ serverSession: 't', home: '/Users/laptop', projects: [], launch: laptopLaunch() });
@@ -205,4 +211,23 @@ test.skipIf(!hasDom)('an older linked Inbox (no start_in in its block): no contr
   await until(() => posts.length === 1, 'the Send');
   expect(posts[0]!.path).toBe(`/api/inbox/m/${LAPTOP}/messages`);
   expect((posts[0]!.body.to as { launch: Record<string, unknown> }).launch).not.toHaveProperty('start_in');
+});
+
+test.skipIf(!hasDom)("Laptop's places are read on Laptop, through the forward, only when its list is opened; the Send through Laptop carries the pick", async () => {
+  laptopStartIn = { default: 'orca', places: places({ orca: true, rex: false, t3: false }), lists: true };
+  await open();
+  await startOn(LAPTOP);
+  await until(() => text(BUTTON) === 'Starts in Orca', "Laptop's setting");
+  click(inDialog(BUTTON));
+  expect(placesAsked).toEqual([]);
+  click(inDialog('[data-compose-starts-in-choose]'));
+  await until(() => inDialog('[data-compose-starts-in-place-row]') !== null, "Laptop's workspaces");
+  expect(placesAsked).toEqual([`/api/inbox/m/${LAPTOP}/launch/places?start_in=orca&project=prj_fa`]);
+  click(inDialog('[data-compose-starts-in-place-row]'));
+  expect(text(BUTTON)).toBe('Starts in Orca · fern-api-auth');
+  write('Bump the fern-api client.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => posts.length === 1, 'the Send');
+  expect(posts[0]!.path).toBe(`/api/inbox/m/${LAPTOP}/messages`);
+  expect((posts[0]!.body.to as { launch: Record<string, unknown> }).launch).toMatchObject({ start_in: 'orca', place: { orca_workspace: 'wt-auth' } });
 });

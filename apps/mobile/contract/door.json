@@ -2594,6 +2594,22 @@
       "relay": true
     },
     {
+      "name": "GET launch/places",
+      "method": "GET",
+      "path": "launch/places",
+      "params": [],
+      "call": "getLaunchPlaces",
+      "window": "/api/inbox/launch/places",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET scheduled",
       "method": "GET",
       "path": "scheduled",

@@ -3080,6 +3080,9 @@
             "t3"
           ],
           "x-open": true
+        },
+        "start_place": {
+          "$ref": "#/$defs/InboxDraftStartPlace"
         }
       },
       "required": [
@@ -3217,6 +3220,23 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxDraftStartPlace": {
+      "type": "object",
+      "properties": {
+        "place": {
+          "$ref": "#/$defs/InboxStartPlace"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "place",
+        "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxDraftTo": {
       "type": "object",
       "properties": {
@@ -3263,6 +3283,116 @@
         "project_root",
         "project_name",
         "started_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxGridNudge": {
+      "type": "object",
+      "properties": {
+        "quiet_from": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string",
+          "enum": [
+            "list"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "quiet_from"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxGridNudgeRow": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "session": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host",
+                "session"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taken": {
+          "type": "number"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "quiet_from": {
+                  "type": "string"
+                },
+                "answered_at": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "at",
+                "quiet_from",
+                "answered_at"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quiet_from": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "to",
+        "seq",
+        "agent",
+        "taken",
+        "last"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -3763,6 +3893,9 @@
         "missing": {
           "type": "boolean",
           "const": true
+        },
+        "workspace": {
+          "type": "string"
         }
       },
       "additionalProperties": true,
@@ -3903,6 +4036,9 @@
         },
         "block": {
           "type": "string"
+        },
+        "place": {
+          "type": "string"
         }
       },
       "additionalProperties": true,
@@ -3931,6 +4067,9 @@
           "type": "string"
         },
         "declined_effort": {
+          "type": "string"
+        },
+        "worktree": {
           "type": "string"
         }
       },
@@ -4041,6 +4180,9 @@
         "acted_at": {
           "type": "string"
         },
+        "last_sent": {
+          "$ref": "#/$defs/InboxRowLastSent"
+        },
         "tags": {
           "type": "array",
           "items": {
@@ -4134,6 +4276,9 @@
             "at"
           ],
           "additionalProperties": true
+        },
+        "grid_nudge": {
+          "$ref": "#/$defs/InboxGridNudgeRow"
         },
         "hide_pulls": {
           "type": "array",
@@ -4712,6 +4857,9 @@
             "type": "string"
           }
         },
+        "reopen_held_at": {
+          "type": "string"
+        },
         "not_marked": {
           "type": "array",
           "items": {
@@ -5049,6 +5197,10 @@
             "type": "string"
           }
         },
+        "run_note": {
+          "type": "boolean",
+          "const": true
+        },
         "subject_question": {
           "anyOf": [
             {
@@ -5332,6 +5484,9 @@
         },
         "skill_reaction": {
           "$ref": "#/$defs/InboxSkillReaction"
+        },
+        "nudge": {
+          "$ref": "#/$defs/InboxGridNudge"
         }
       },
       "required": [
@@ -6731,6 +6886,23 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-delivery.ts"
     },
+    "InboxRowLastSent": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxRowPriority": {
       "type": "object",
       "properties": {
@@ -7422,6 +7594,69 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxStartPlace": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "orca_workspace": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "orca_workspace"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rex_session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rex_session"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rex_new_session": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "rex_new_session"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t3_worktree": {
+              "type": "object",
+              "properties": {
+                "base": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "base"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "t3_worktree"
+          ],
+          "additionalProperties": true
+        }
+      ],
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxSupersededBy": {
       "type": "object",
       "properties": {
@@ -8025,6 +8260,9 @@
               "type": "null"
             }
           ]
+        },
+        "checks_at": {
+          "type": "string"
         },
         "review": {
           "anyOf": [
