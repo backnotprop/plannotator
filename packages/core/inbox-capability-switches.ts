@@ -30,10 +30,21 @@ export type InboxCapabilitySwitchKey = (typeof INBOX_CAPABILITY_SWITCHES)[number
 export const INBOX_SYSTEM_SWITCH_SHOWN: boolean = false;
 
 /**
- * The switches an agent may list and turn: exactly those a person sees in Settings → Capabilities, Experimental
- * included. A hidden one (System, while `INBOX_SYSTEM_SWITCH_SHOWN` is false) is not among them.
+ * Whether agents are told of Swarm (docs/agent-guides/inbox-swarm.md). It ships hidden: experimental, off by default,
+ * with no announcement (the owner, 2026-12-02), so `plannotator inbox capability` neither lists nor turns it and
+ * `plannotator inbox --help` does not name it; the person turns it in Settings → Capabilities → Experimental, as Grid.
+ * Set it to true when Swarm is announced.
  */
-export const INBOX_CAPABILITY_AGENT_SWITCHES = INBOX_CAPABILITY_SWITCHES.filter((s) => s.key !== "system" || INBOX_SYSTEM_SWITCH_SHOWN);
+export const INBOX_SWARM_AGENT_SWITCH_SHOWN: boolean = false;
+
+/**
+ * The switches an agent may list and turn: exactly those a person sees in Settings → Capabilities, Experimental
+ * included. A hidden one (System, while `INBOX_SYSTEM_SWITCH_SHOWN` is false; Swarm, while
+ * `INBOX_SWARM_AGENT_SWITCH_SHOWN` is false) is not among them.
+ */
+export const INBOX_CAPABILITY_AGENT_SWITCHES = INBOX_CAPABILITY_SWITCHES.filter(
+  (s) => (s.key !== "system" || INBOX_SYSTEM_SWITCH_SHOWN) && (s.key !== "swarm" || INBOX_SWARM_AGENT_SWITCH_SHOWN),
+);
 
 export type InboxCapabilityAgentId = (typeof INBOX_CAPABILITY_SWITCHES)[number]["agent"];
 

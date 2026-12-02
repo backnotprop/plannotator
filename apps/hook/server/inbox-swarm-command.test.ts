@@ -6,6 +6,7 @@
  */
 import { expect, test } from "bun:test";
 import { INBOX_AGENT_WRITE_ACTIONS } from "@plannotator/shared/inbox/agent-relay-client";
+import { SWARM_WORDS } from "@plannotator/shared/inbox/swarm";
 import { INBOX_MCP_TOOLS } from "@plannotator/server/inbox-mcp";
 import { INBOX_TOOL_ACTIONS } from "../hooks/mod/inbox-contract";
 import { INBOX_DEFAULT_TOOLS } from "../hooks/mod/inbox-default-tools";
@@ -78,6 +79,14 @@ test("a refusal is stderr with its code, never stdout; an Inbox without the rout
   const old = inbox(() => ({ status: 404, json: { error: "Not found" } }));
   expect(await runInboxSwarmCommand(["status"], old.deps)).toBe(1);
   expect(old.err.join("")).toStartWith("inbox_needs_update:");
+});
+
+test("Swarm off (the default): every subcommand is refused with the Inbox's own words, nothing on stdout", async () => {
+  // The Inbox's answer while the experimental switch is off (packages/server/inbox-swarm-route.ts `swarmRoute`).
+  for (const argv of [["join", "msg_1"], ["propose", "- Codex: Prices"], ["doing", "x"], ["status"], ["say", "x"], ["leave"]]) {
+    const off = inbox(() => ({ status: 409, json: { code: "swarm_off", error: SWARM_WORDS.off } }));
+    expect([argv, await runInboxSwarmCommand(argv, off.deps), off.out, off.err.join("")]).toEqual([argv, 1, [], `swarm_off: ${SWARM_WORDS.off}\n`]);
+  }
 });
 
 test("a shell that names no agent session is refused before anything is asked", async () => {
