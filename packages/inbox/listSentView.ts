@@ -85,8 +85,12 @@ export function useSentViewLeaves(place: string | null): void {
 /** A row's place and time while the view is on (`ListSort.by`): when the person last sent something there. */
 export const sentAt = (row: InboxListRow): string => row.last_sent?.at ?? '';
 
-/** A row's grey preview while the view is on: the person's last message, no "You:" (everything shown is theirs). */
-export const sentPreview = (row: InboxListRow): string | null => row.last_sent?.text.trim() || null;
+/**
+ * A row's grey preview while the view is on: the person's last message, no "You:" (everything shown is theirs). A send
+ * with no line (an older linked Inbox's comments-only reply) shows none: never the thread's latest message in its
+ * place, which may be the agent's reply after it. Null only for a row with no send (an Archived group's): its own.
+ */
+export const sentPreview = (row: InboxListRow): string | null => (row.last_sent ? row.last_sent.text.trim() : null);
 
 /** The view's sorts (`useLastSent`'s `by`), so the rows they place can show the last send as their preview too. */
 const sentBys = new WeakSet<(row: InboxListRow) => string>();

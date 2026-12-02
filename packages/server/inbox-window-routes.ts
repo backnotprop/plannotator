@@ -70,6 +70,8 @@ export const ROUTE_FILES = [
   'packages/server/inbox-power-up.ts',
   'packages/server/inbox-priority.ts',
   'packages/server/inbox-project-tags.ts',
+  'packages/server/inbox-pull-docket.ts',
+  'packages/server/inbox-pull-reviewed.ts',
   'packages/server/inbox-reply-drafts.ts',
   'packages/server/inbox-resume-saved.ts',
   'packages/server/inbox-run-routes.ts',
