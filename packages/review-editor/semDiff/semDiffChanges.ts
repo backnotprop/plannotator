@@ -421,15 +421,15 @@ export function semDiffRows(
   const newLines = newText.split('\n');
   const oldSigil = sigilFor(oldFilePath ?? filePath);
   const newSigil = sigilFor(filePath);
-  // The names each side declares, read once and only when a move asks.
+  // The names each side declares anywhere, locals included (a name the other side keeps as a local is not gone, so a move
+  // to or from it is no rename): read once per side, one line at a time, and only when a move asks.
   const declaredNames: { old?: Set<string>; new?: Set<string> } = {};
   const declares = (which: 'old' | 'new', name: string) => {
     let names = declaredNames[which];
     if (!names) {
-      const lines = which === 'old' ? oldLines : newLines;
       names = new Set();
-      for (let line = 1; line <= lines.length; line++) {
-        const found = ownerName(lines, line, typed);
+      for (const line of which === 'old' ? oldLines : newLines) {
+        const found = declaredName(line, typed);
         if (found) names.add(found);
       }
       declaredNames[which] = names;
@@ -540,7 +540,7 @@ export function semDiffRows(
         ? declarationAt(ownerLines, ownLine, typed, declaredName(name, typed)!)
         : null;
     // A move that starts at a declaration's own first line on one side may be that declaration renamed (`old -> new`), but only
-    // when the old name is declared nowhere in the new text and the new name nowhere in the old, and, where the other side starts
+    // when the old name is declared nowhere in the new text and the new name nowhere in the old (not even as a local), and, where the other side starts
     // inside a declaration, that declaration's first line comes apart, deleted or added whole (checked when joining, below).
     // Statements moved from one function into another (neither side starts at a declaration) are never a rename.
     const oldAround = moving && oldRange ? enclosing(oldLines, oldFirst.line, typed) : null;
@@ -608,10 +608,11 @@ export function semDiffRows(
       sides.add(whole.old ? 'old' : 'new');
     }
     // The rename stands only when the declaration it came from (or went into) came apart whole; else lines moved
-    // into another declaration make that declaration modified, and a move to a declaration of its own keeps its name.
+    // into another declaration that was there before make that declaration modified (one added whole with them is
+    // that declaration moved and edited), and a move to a declaration of its own keeps its name.
     const rename = move.renameFrom;
     if (rename && (rename.needs == null || sides.has(rename.needs))) move.oldEntityName = rename.name;
-    else if (move.movedInto) move.changeType = 'modified';
+    else if (move.movedInto && !sides.has('new')) move.changeType = 'modified';
   }
   // Overloads (two `add` methods in one class) share a key: rows whose declarations start on different lines stay apart.
   type Place = { new?: number; old?: number };
