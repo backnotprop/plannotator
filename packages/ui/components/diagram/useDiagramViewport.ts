@@ -264,14 +264,24 @@ export function useDiagramViewport(
   const handRef = useRef(false);
   // The drawing's and the frame's sizes the view was last placed or kept for (`sizesKey`).
   const sizedRef = useRef('');
+  // The nudge of a note that is open (`nudgeBy`), until its undo runs: the one place a rest is not held to `inSight`.
+  const nudgeRef = useRef<object | null>(null);
+  /** Where the camera may rest: never with less of the drawing in the frame than `inSight` keeps (slack a reveal left can
+   * grow past that through a zoom), unless a note's nudge has it. As is without a laid-out host and a drawing. */
+  const sighted = useCallback((view: Viewport): Viewport => {
+    const size = contentRef.current;
+    const frame = frameSize();
+    return size && frame && !nudgeRef.current ? inSight(view, size, frame) : view;
+  }, [frameSize]);
 
   /**
    * Puts `next` on screen now; React hears of it now, or with `commitAtRest` at rest (`rest`: this move is a rest).
    * `slack`: `'keep'` for the hand's moves and what carries them on (a coast, a spring back), which only use up the
    * slack a program left; absent for a program-made move, which leaves as slack how far past the bounds it put the view
-   * (only a reveal or a note goes past them: a reveal only as far as `seen` allows).
+   * (only a reveal or a note goes past them: a reveal only as far as `seen` allows). A rest is held in sight (`sighted`).
    */
-  const setViewport = useCallback((next: Viewport, rest = false, slack?: 'keep') => {
+  const setViewport = useCallback((view: Viewport, rest = false, slack?: 'keep') => {
+    const next = rest ? sighted(view) : view;
     const size = contentRef.current;
     const frame = frameSize();
     slackRef.current = !size || !frame ? NO_SLACK
@@ -282,7 +292,7 @@ export function useDiagramViewport(
     for (const listener of listenersRef.current) listener(next);
     if (!motionRef.current?.commitAtRest || rest) commit();
     else commitLater();
-  }, [commit, commitLater, frameSize, write]);
+  }, [commit, commitLater, frameSize, sighted, write]);
 
   /** Cancels an ease's or a coast's next frame. What was under way, if anything. */
   const cancelFrames = useCallback((): 'ease' | 'coast' | null => {
@@ -522,14 +532,18 @@ export function useDiagramViewport(
 
   // A move made for the person, not by them (a note making room): a resize still refits, and a double tap still zooms
   // in. It is instant, and goes the whole way: the note asks only for what shows its part beside it, so it is not held
-  // back (`inSight`), which would leave some of the part under the note and the note asking again. The returned undo
-  // moves the view back and says so, unless something has moved it since.
+  // back (`inSight`), which would leave some of the part under the note and the note asking again; nor is a rest while
+  // the note is open. The returned undo (the note closing) moves the view back and says so, unless something has moved
+  // it since.
   const nudgeBy = useCallback((dx: number, dy: number) => {
     stopMotion();
     const current = liveRef.current;
+    const nudge = {};
+    nudgeRef.current = nudge;
     setViewport({ ...current, x: current.x + dx, y: current.y + dy }, true);
     const at = movesRef.current;
     return () => {
+      if (nudgeRef.current === nudge) nudgeRef.current = null;
       if (movesRef.current !== at) return false;
       setViewport(current, true);
       return true;
@@ -563,12 +577,13 @@ export function useDiagramViewport(
     easeTo(bounded(viewForBox(box, frame, ZOOM_MAX)));
   }, [bounded, easeTo, frameSize]);
 
-  /** Where the camera comes to rest from `view` when the hand lets go: inside the bounds, or the slack a program left. */
+  /** Where the camera comes to rest from `view` when the hand lets go: inside the bounds, or the slack a program left,
+   * and in sight (`sighted`). */
   const rested = useCallback((view: Viewport): Viewport => {
     const size = contentRef.current;
     const frame = frameSize();
-    return size && frame ? clampView(view, size, frame, slackRef.current) : view;
-  }, [frameSize]);
+    return size && frame ? sighted(clampView(view, size, frame, slackRef.current)) : view;
+  }, [frameSize, sighted]);
 
   // The end of a wheel (or a pinch's last finger): a drawing past a bound springs back; else the camera rests here.
   const settle = useCallback(() => {

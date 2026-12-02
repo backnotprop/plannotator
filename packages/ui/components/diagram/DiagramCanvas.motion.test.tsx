@@ -408,6 +408,34 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view().x).toBeCloseTo(axisRange(900 * scale, FRAME.width)[0], 5);
   });
 
+  test('a reveal far past a bound, then a big zoom about the empty space beside the drawing: it comes to rest with the drawing in sight (was: 0 px of it)', async () => {
+    frame = { width: 800, height: 600 };
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 820 400');
+    let handle: DiagramCanvasHandle | null = null;
+    await render(<DiagramCanvas svgNode={svg} targetSelector="[data-part]" dimmed={false} onSvgRoot={() => {}} onHoverElement={() => {}}
+      onClickElement={() => {}} onEscape={() => 'pass'} liveOverlay overlay={h => { handle = h; return null; }} fitMaxScale={1} />, '[data-diagram-svg] svg');
+    const shown = () => { const v = view(); return Math.min(frame.width, v.x + 820 * v.scale) - Math.max(0, v.x); };
+    // A part far off to the left asks to be shown: held back with 120 px of the drawing at the frame's right edge.
+    await act(async () => { handle!.panIntoView({ left: -3000, top: 200, width: 40, height: 40 }); });
+    await wait(300);
+    expect(view().x).toBeCloseTo(frame.width - 120, 5);
+    // A pinch about the frame's left edge, in the empty space left of the drawing, zooming in about four times.
+    // (happy-dom's WheelEvent keeps neither the modifier keys nor the pointer: set as a browser sets them.)
+    const pinch = () => {
+      const event = new WheelEvent('wheel', { deltaY: -25, bubbles: true, cancelable: true });
+      for (const [k, value] of Object.entries({ ctrlKey: true, clientX: 5, clientY: 300 })) Object.defineProperty(event, k, { value });
+      canvas().dispatchEvent(event);
+    };
+    const before = view().scale;
+    await act(async () => { for (let i = 0; i < 6; i++) pinch(); });
+    expect(view().scale).toBeGreaterThan(before * 4);
+    expect(shown()).toBeLessThan(120);
+    // Once the pinch ends, the drawing comes to rest in sight again.
+    await wait(600);
+    expect(shown()).toBeGreaterThanOrEqual(120 - 1e-6);
+  });
+
   test('a click in a coast’s slow tail, where the drawing looks still, stops it and is a click', async () => {
     const clicked: (Element | null)[] = [];
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
