@@ -58,16 +58,22 @@ function copySelection(): Element | null {
   range.selectNodeContents(words);
   const rects = Range.prototype.getClientRects;
   const animate = HTMLElement.prototype.animate;
+  const frame = window.requestAnimationFrame;
+  const frames: FrameRequestCallback[] = [];
   // happy-dom lays nothing out and runs no animations: one measured line, and animations that never end.
   Range.prototype.getClientRects = () => [{ left: 10, right: 210, top: 100, bottom: 120, width: 200, height: 20, x: 10, y: 100 }] as unknown as DOMRectList;
   HTMLElement.prototype.animate = (() => ({ finished: new Promise(() => {}), cancel() {} })) as unknown as typeof animate;
+  // The light is drawn in the frame after the copy: run that frame here.
+  window.requestAnimationFrame = (cb: FrameRequestCallback) => frames.push(cb);
   try {
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
     words.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }));
+    for (const cb of frames.splice(0)) cb(performance.now());
   } finally {
     Range.prototype.getClientRects = rects;
     HTMLElement.prototype.animate = animate;
+    window.requestAnimationFrame = frame;
   }
   return document.querySelector(`[${shimmer.COPY_SHIMMER_ATTR}]`);
 }

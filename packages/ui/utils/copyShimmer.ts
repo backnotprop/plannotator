@@ -16,6 +16,12 @@
  * stay dark). With reduced motion nothing travels: the highlight brightens
  * once, evenly, and settles.
  *
+ * Nothing is written to the page during the copy event: the browser turns the
+ * selection into the clipboard's text after the handlers return, so a node
+ * added then could be copied with it. The handler only checks the copy and
+ * keeps copies of the selection's ranges; the measuring and the layer come in
+ * the next animation frame, the band's start delay shortened by the wait.
+ *
  * Off by default (a host that does not opt in sees nothing new). Plannotator's
  * own apps pass `configurePlannotatorUI({ copyShimmer: true })`.
  */
@@ -29,10 +35,24 @@ interface Box {
   b: number;
 }
 
+interface Seg extends Box {
+  /** The element whose hit test says the piece is not covered (its text's block). */
+  owner?: Element;
+}
+
 interface Line extends Box {
   /** The block the line's text sits in: lines of one block join into one surface. */
   block: Element | null;
-  segs: Box[];
+  segs: Seg[];
+  /** The widest space on the line (the newline or wrap space the engine highlights after it). */
+  space?: number;
+}
+
+interface Measured {
+  rect: DOMRect;
+  el: Element;
+  block: Element | null;
+  metrics?: Metrics;
 }
 
 /** Marks the layer while it plays (and names its geometry for tests). */
@@ -45,9 +65,21 @@ export const COPY_SHIMMER_SWEEP_MS = 200;
 /** Reduced motion: one even brighten that settles in this long. */
 export const COPY_SHIMMER_REDUCED_MS = 300;
 
-/** More text pieces than this (a select-all of a long page) and the copy plays nothing. */
-const MAX_TEXT_PIECES = 400;
-/** More visible line pieces than this and the copy plays nothing. */
+/*
+ * Caps, so a select-all of a long page costs little and plays nothing. The
+ * early ones bound the work before anything is merged: at most twice
+ * MAX_TEXT_PIECES text nodes walked, MAX_TEXT_CHARS characters measured (one
+ * long <pre> is one text node), MAX_RECTS client rects. The last is the one a
+ * person sees: the visible line pieces after a line's touching rects (the
+ * spans of syntax colour) are merged into one.
+ */
+/** More text pieces than this (about ten syntax tokens a line over 200 lines) and the copy plays nothing. */
+const MAX_TEXT_PIECES = 2000;
+/** More selected characters than this and the copy plays nothing. */
+const MAX_TEXT_CHARS = 40_000;
+/** More client rects than this, before merging, and the copy plays nothing. */
+const MAX_RECTS = 2000;
+/** More visible line pieces than this, after merging per line, and the copy plays nothing. */
 const MAX_SEGMENTS = 200;
 
 /** The host turned the shimmer on (`configurePlannotatorUI({ copyShimmer })`). */
@@ -57,7 +89,9 @@ let personOn = true;
 /** Both: the shimmer plays only while this is true. */
 let enabled = false;
 let listening = false;
-let playing: { owner: Element; end: () => void } | null = null;
+let playing: { end: () => void } | null = null;
+/** A copy's light waiting for its frame (a newer copy, or turning it off, cancels it). */
+let pending: { cancel: () => void } | null = null;
 
 /** Turn the shimmer on or off for this page (installs or removes one `copy` listener on `window`). */
 export function setCopyShimmer(on: boolean): void {
@@ -85,9 +119,11 @@ function apply(): void {
     // (rich copy) is never seen at all.
     window.addEventListener('copy', onCopy);
     listening = true;
-  } else if (!on && listening) {
-    window.removeEventListener('copy', onCopy);
+  } else if (!on) {
+    if (listening) window.removeEventListener('copy', onCopy);
     listening = false;
+    pending?.cancel();
+    pending = null;
     endShimmer();
   }
 }
@@ -95,6 +131,11 @@ function apply(): void {
 /** Whether the shimmer plays now: the host turned it on and the person has not turned it off. */
 export function getCopyShimmer(): boolean {
   return enabled;
+}
+
+/** Whether the host turned the shimmer on, whatever the person's switch says (Settings shows the switch only then). */
+export function getCopyShimmerOffered(): boolean {
+  return hostOn;
 }
 
 export function resetCopyShimmer(): void {
@@ -115,19 +156,23 @@ export function resetCopyShimmer(): void {
  * the letters stay black. Reduced motion takes the layer's even brighten.
  */
 export function shimmerCopiedElements(elements: readonly Element[] | null | undefined): void {
-  if (!enabled || !elements || elements.length === 0) return;
+  if (!enabled || !elements || elements.length === 0 || elements.length > MAX_RECTS) return;
   try {
-    const rects: Array<{ rect: DOMRect; el: Element; block: null }> = [];
-    for (const el of elements) {
-      if (!el.isConnected) continue;
-      for (const rect of Array.from(el.getClientRects())) if (rect.width >= 1 && rect.height >= 1) rects.push({ rect, el, block: null });
-      if (rects.length > MAX_SEGMENTS) return;
-    }
-    if (rects.length === 0) return;
-    if (prefersReducedMotion()) play(rects, elements[0]!, 'boxes');
-    else playUnderMarks(elements.filter((el): el is HTMLElement => el instanceof HTMLElement && el.isConnected), rects, elements[0]!);
+    // Called inside the copy event: keep the list, draw in the next frame.
+    const marks = Array.from(elements);
+    later(now(), (copiedAt) => {
+      const connected = marks.filter((el) => el.isConnected);
+      const rects: Measured[] = [];
+      for (const el of connected) {
+        for (const rect of Array.from(el.getClientRects())) if (rect.width >= 1 && rect.height >= 1) rects.push({ rect, el, block: null });
+        if (rects.length > MAX_RECTS) return;
+      }
+      if (rects.length === 0) return;
+      if (prefersReducedMotion()) play(rects, connected[0]!, 'boxes', copiedAt);
+      else playUnderMarks(connected.filter((el): el is HTMLElement => el instanceof HTMLElement), rects, connected[0]!, copiedAt);
+    });
   } catch {
-    endShimmer();
+    // Nothing was written: the light is decoration.
   }
 }
 
@@ -135,14 +180,56 @@ function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function now(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+/**
+ * Runs `job` in the next animation frame, out of the copy event (see the top
+ * of this file). A newer copy replaces a job still waiting; a frame that comes
+ * after the light would have ended (a tab hidden at once) plays nothing; a
+ * throw ends whatever the job had started.
+ */
+function later(copiedAt: number, job: (copiedAt: number) => void): void {
+  pending?.cancel();
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    pending = null;
+    if (!enabled || now() - copiedAt > COPY_SHIMMER_DELAY_MS + COPY_SHIMMER_SWEEP_MS) return;
+    try {
+      job(copiedAt);
+    } catch {
+      endShimmer();
+    }
+  };
+  if (typeof window.requestAnimationFrame === 'function') {
+    const id = window.requestAnimationFrame(go);
+    pending = { cancel: () => { done = true; window.cancelAnimationFrame?.(id); } };
+  } else {
+    const id = window.setTimeout(go, 0);
+    pending = { cancel: () => { done = true; window.clearTimeout(id); } };
+  }
+}
+
+/** The band's start delay, less the time already gone since the copy, so the light starts when it always did. */
+function delaySince(copiedAt: number): number {
+  return Math.max(0, COPY_SHIMMER_DELAY_MS - (now() - copiedAt));
+}
+
 const MARK_PROPS = ['background-image', 'background-attachment', 'background-repeat', 'background-size', 'background-position'] as const;
 
-function playUnderMarks(marks: HTMLElement[], rects: Array<{ rect: DOMRect }>, from: Node): void {
+function playUnderMarks(marks: HTMLElement[], rects: Measured[], from: Node, copiedAt: number): void {
   endShimmer();
   if (marks.length === 0 || typeof HTMLElement.prototype.animate !== 'function') return;
   const area = visibleArea(from);
-  const seen = rects.map(({ rect }) => rect).filter((r) => r.right > area.l && r.left < area.r && r.bottom > area.t && r.top < area.b);
-  if (seen.length === 0) return;
+  const visible = rects.filter(({ rect: r }) => r.right > area.l && r.left < area.r && r.bottom > area.t && r.top < area.b);
+  if (visible.length === 0) return;
+  // The cap counts what the light covers: a line's touching rects (one per mark) are one piece.
+  const lines = linesOf(visible, 'boxes');
+  if (lines.reduce((n, line) => n + line.segs.length, 0) > MAX_SEGMENTS) return;
+  const seen = visible.map(({ rect }) => rect);
   const ox = Math.min(...seen.map((r) => r.left));
   const oy = Math.min(...seen.map((r) => r.top));
   const w = Math.max(...seen.map((r) => r.right)) - ox;
@@ -164,22 +251,10 @@ function playUnderMarks(marks: HTMLElement[], rects: Array<{ rect: DOMRect }>, f
   }
   const image = `linear-gradient(${angle}deg, ${stops.join(', ')})`;
   const saved = marks.map((el) => MARK_PROPS.map((p) => [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)] as const));
-  const animations: Animation[] = [];
-  marks.forEach((el) => {
-    el.style.setProperty('background-image', image);
-    el.style.setProperty('background-attachment', 'fixed');
-    el.style.setProperty('background-repeat', 'no-repeat');
-    el.style.setProperty('background-size', `${boxW}px ${h}px`);
-    el.style.setProperty('background-position', `${x0 - boxW / 2 + ox}px ${oy}px`);
-    animations.push(el.animate(
-      [{ backgroundPosition: `${x0 - boxW / 2 + ox}px ${oy}px` }, { backgroundPosition: `${x1 - boxW / 2 + ox}px ${oy}px` }],
-      { duration: COPY_SHIMMER_SWEEP_MS, delay: COPY_SHIMMER_DELAY_MS, easing: 'linear', fill: 'both' },
-    ));
-  });
   const marker = marks[0]!;
-  marker.setAttribute(COPY_SHIMMER_ATTR, 'marks');
-  marker.setAttribute('data-lines', String(seen.length));
-  run(animations, COPY_SHIMMER_DELAY_MS + COPY_SHIMMER_SWEEP_MS, marker, () => {
+  const delay = delaySince(copiedAt);
+  // The undo is registered before the first write: a throw from here on gives every mark its style back.
+  const { animations, settle } = begin(delay + COPY_SHIMMER_SWEEP_MS, () => {
     marker.removeAttribute(COPY_SHIMMER_ATTR);
     marker.removeAttribute('data-lines');
     marks.forEach((el, i) => MARK_PROPS.forEach((p, j) => {
@@ -188,29 +263,48 @@ function playUnderMarks(marks: HTMLElement[], rects: Array<{ rect: DOMRect }>, f
       else el.style.removeProperty(p);
     }));
   });
+  marker.setAttribute(COPY_SHIMMER_ATTR, 'marks');
+  marker.setAttribute('data-lines', String(lines.length));
+  marks.forEach((el) => {
+    el.style.setProperty('background-image', image);
+    el.style.setProperty('background-attachment', 'fixed');
+    el.style.setProperty('background-repeat', 'no-repeat');
+    el.style.setProperty('background-size', `${boxW}px ${h}px`);
+    el.style.setProperty('background-position', `${x0 - boxW / 2 + ox}px ${oy}px`);
+    animations.push(el.animate(
+      [{ backgroundPosition: `${x0 - boxW / 2 + ox}px ${oy}px` }, { backgroundPosition: `${x1 - boxW / 2 + ox}px ${oy}px` }],
+      { duration: COPY_SHIMMER_SWEEP_MS, delay, easing: 'linear', fill: 'both' },
+    ));
+  });
+  settle();
 }
 
 function onCopy(event: Event): void {
   if (!enabled) return;
   try {
+    // Reads only: nothing here writes to the page (see the top of this file).
     const selection = document.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
     // A field draws its own selection (and has no text rects in the page); a
     // contenteditable composer is being written in: neither shimmers.
     if (isEditable(event.target) || isEditable(document.activeElement)) return;
     const ranges: Range[] = [];
-    for (let i = 0; i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i));
+    for (let i = 0; i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i).cloneRange());
     if (ranges.some((range) => isEditable(range.commonAncestorContainer))) return;
     // Another handler wrote the clipboard itself: shimmer only when what it
     // wrote is still the selection's text (the Inbox keeps a cut file name
-    // whole), never for a Copy button's own text.
+    // whole), never for a Copy button's own text. The clipboard is readable
+    // only now, inside the event.
     if (event.defaultPrevented && !wroteTheSelection(event, selection)) return;
-    const pieces: Piece[] = [];
-    for (const range of ranges) if (!collectPieces(range, pieces)) return;
-    if (pieces.length === 0) return;
-    play(measurePieces(pieces), ranges[0]!.commonAncestorContainer, 'selection');
+    later(now(), (copiedAt) => {
+      const pieces: Piece[] = [];
+      const count = { chars: 0 };
+      for (const range of ranges) if (!collectPieces(range, pieces, count)) return;
+      if (pieces.length === 0) return;
+      play(measurePieces(pieces), ranges[0]!.commonAncestorContainer, 'selection', copiedAt);
+    });
   } catch {
-    endShimmer();
+    // Nothing was written: the light is decoration.
   }
 }
 
@@ -238,36 +332,40 @@ interface Piece {
   end: number;
 }
 
-/** The selected parts of the range's text nodes; false when there are too many. */
-function collectPieces(range: Range, out: Piece[]): boolean {
+/** The selected parts of the range's text nodes; false when there are too many, or too many characters. */
+function collectPieces(range: Range, out: Piece[], count: { chars: number }): boolean {
   if (range.collapsed) return true;
   const root = range.commonAncestorContainer;
+  const push = (piece: Piece) => {
+    out.push(piece);
+    count.chars += piece.end - piece.start;
+  };
   if (root.nodeType === Node.TEXT_NODE) {
-    out.push({ node: root as Text, start: range.startOffset, end: range.endOffset });
-    return true;
+    push({ node: root as Text, start: range.startOffset, end: range.endOffset });
+    return count.chars <= MAX_TEXT_CHARS;
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   // Start at the range's start rather than the top of a long container.
   const first = range.startContainer;
   if (first.nodeType === Node.TEXT_NODE) {
     walker.currentNode = first;
-    out.push({ node: first as Text, start: range.startOffset, end: first === range.endContainer ? range.endOffset : (first as Text).length });
+    push({ node: first as Text, start: range.startOffset, end: first === range.endContainer ? range.endOffset : (first as Text).length });
   } else if (root.contains(first)) {
     walker.currentNode = first;
   }
   let visited = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (++visited > MAX_TEXT_PIECES * 2 || out.length > MAX_TEXT_PIECES) return false;
+    if (++visited > MAX_TEXT_PIECES * 2 || out.length > MAX_TEXT_PIECES || count.chars > MAX_TEXT_CHARS) return false;
     // Past the range's end: done. Before its start (an element start's earlier children): skip.
     if (range.comparePoint(node, 0) > 0) break;
     if (!range.intersectsNode(node)) continue;
     const text = node as Text;
     const start = text === range.startContainer ? range.startOffset : 0;
     const end = text === range.endContainer ? range.endOffset : text.length;
-    if (end > start) out.push({ node: text, start, end });
+    if (end > start) push({ node: text, start, end });
     if (text === range.endContainer) break;
   }
-  return out.length <= MAX_TEXT_PIECES;
+  return out.length <= MAX_TEXT_PIECES && count.chars <= MAX_TEXT_CHARS;
 }
 
 interface Metrics {
@@ -277,17 +375,18 @@ interface Metrics {
   unselectable: boolean;
 }
 
-function measurePieces(pieces: Piece[]): Array<{ rect: DOMRect; el: Element; block: Element | null; metrics?: Metrics }> {
-  const cache = new Map<Element, Metrics>();
-  const out: Array<{ rect: DOMRect; el: Element; block: Element | null; metrics?: Metrics }> = [];
+/** The pieces' client rects; none when there are more than MAX_RECTS (merging comes later, in `linesOf`). */
+function measurePieces(pieces: Piece[]): Measured[] {
+  const caches: MetricCaches = { metrics: new Map(), blocks: new Map(), spaces: new Map() };
+  const out: Measured[] = [];
   const range = document.createRange();
   for (const piece of pieces) {
     const el = piece.node.parentElement;
     if (!el) continue;
-    let metrics = cache.get(el);
+    let metrics = caches.metrics.get(el);
     if (!metrics) {
-      metrics = metricsOf(el);
-      cache.set(el, metrics);
+      metrics = metricsOf(el, caches);
+      caches.metrics.set(el, metrics);
     }
     // Text the browser does not select (line numbers) gets no highlight, so no light.
     if (metrics.unselectable) continue;
@@ -296,36 +395,61 @@ function measurePieces(pieces: Piece[]): Array<{ rect: DOMRect; el: Element; blo
     for (const rect of Array.from(range.getClientRects())) {
       if (rect.width >= 1 && rect.height >= 1) out.push({ rect, el, block: metrics.block, metrics });
     }
-    if (out.length > MAX_SEGMENTS) return [];
+    if (out.length > MAX_RECTS) return [];
   }
   return out;
 }
 
+interface MetricCaches {
+  metrics: Map<Element, Metrics>;
+  /** Each element's block (a line of syntax spans asks for its line once). */
+  blocks: Map<Element, Element | null>;
+  /** A space's width per font. */
+  spaces: Map<string, number>;
+}
+
 let measureCanvas: CanvasRenderingContext2D | null | undefined;
 
-function metricsOf(el: Element): Metrics {
+function metricsOf(el: Element, caches: MetricCaches): Metrics {
   const style = getComputedStyle(el);
   const fontSize = parseFloat(style.fontSize) || 16;
   const lineHeight = parseFloat(style.lineHeight);
   const userSelect = style.userSelect || (style as unknown as Record<string, string>).webkitUserSelect;
-  let space = fontSize * 0.25;
-  try {
-    if (measureCanvas === undefined) measureCanvas = document.createElement('canvas').getContext('2d');
-    if (measureCanvas) {
-      measureCanvas.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const width = measureCanvas.measureText(' ').width;
-      if (width > 0) space = width;
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  let space = caches.spaces.get(font);
+  if (space === undefined) {
+    space = fontSize * 0.25;
+    try {
+      if (measureCanvas === undefined) measureCanvas = document.createElement('canvas').getContext('2d');
+      if (measureCanvas) {
+        measureCanvas.font = font;
+        const width = measureCanvas.measureText(' ').width;
+        if (width > 0) space = width;
+      }
+    } catch {
+      // keep the estimate
     }
-  } catch {
-    // keep the estimate
+    caches.spaces.set(font, space);
   }
+  return { lineHeight: Number.isFinite(lineHeight) ? lineHeight : NaN, space, block: blockOf(el, caches.blocks), unselectable: userSelect === 'none' };
+}
+
+/** The nearest ancestor (or `el`) that is not inline: the box the line's highlight belongs to. */
+function blockOf(el: Element, cache: Map<Element, Element | null>): Element | null {
+  const walked: Element[] = [];
   let block: Element | null = el;
   while (block && block !== document.body) {
+    if (cache.has(block)) {
+      block = cache.get(block)!;
+      break;
+    }
+    walked.push(block);
     const display = getComputedStyle(block).display;
     if (display && !display.startsWith('inline') && display !== 'contents') break;
     block = block.parentElement;
   }
-  return { lineHeight: Number.isFinite(lineHeight) ? lineHeight : NaN, space, block, unselectable: userSelect === 'none' };
+  for (const e of walked) cache.set(e, block);
+  return block;
 }
 
 function engineOf(): Engine {
@@ -341,11 +465,11 @@ function engineOf(): Engine {
  * runs a wrapped line to the block's edge; Gecko paints each line's text box
  * alone. A wrapped line's trailing space is highlighted in Blink and Gecko.
  */
-function linesOf(rects: Array<{ rect: DOMRect; block: Element | null; metrics?: Metrics }>, mode: 'selection' | 'boxes'): Line[] {
+function linesOf(rects: Measured[], mode: 'selection' | 'boxes'): Line[] {
   const engine = engineOf();
   const lines: Line[] = [];
   const sorted = [...rects].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-  for (const { rect, block, metrics } of sorted) {
+  for (const { rect, el, block, metrics } of sorted) {
     let t = rect.top;
     let b = rect.bottom;
     if (mode === 'selection' && engine === 'blink' && metrics && metrics.lineHeight > rect.height) {
@@ -354,7 +478,15 @@ function linesOf(rects: Array<{ rect: DOMRect; block: Element | null; metrics?: 
       b = mid + metrics.lineHeight / 2;
     }
     const mid = (rect.top + rect.bottom) / 2;
-    let line = lines.find((l) => l.block === block && mid > l.t && mid < l.b);
+    // Sorted by top, so the line is almost always the last one: search from the end.
+    let line: Line | undefined;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i]!;
+      if (l.block === block && mid > l.t && mid < l.b) {
+        line = l;
+        break;
+      }
+    }
     if (!line) {
       line = { l: rect.left, r: rect.right, t, b, block, segs: [] };
       lines.push(line);
@@ -369,23 +501,26 @@ function linesOf(rects: Array<{ rect: DOMRect; block: Element | null; metrics?: 
       seg.l = Math.min(seg.l, rect.left);
       seg.r = Math.max(seg.r, rect.right);
     } else {
-      line.segs.push({ l: rect.left, r: rect.right, t: 0, b: 0 });
+      // The hit test asks about the text's block (a line of syntax spans is one piece; the point may land on any of them).
+      line.segs.push({ l: rect.left, r: rect.right, t: 0, b: 0, owner: block ?? el });
     }
-    if (mode === 'selection' && metrics) (line as Line & { space?: number }).space = Math.max((line as Line & { space?: number }).space ?? 0, metrics.space);
+    if (mode === 'selection' && metrics) line.space = Math.max(line.space ?? 0, metrics.space);
   }
   lines.sort((a, b) => a.t - b.t);
   if (mode === 'selection') {
+    const rights = new Map<Element, number>();
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
       const next = lines[i + 1];
       const lastOfAll = !next;
       const rightmost = line.segs.reduce((a, s) => (s.r > a.r ? s : a), line.segs[0]!);
       if (!lastOfAll && engine === 'webkit' && line.block && next.block === line.block) {
-        const box = contentRight(line.block);
+        let box = rights.get(line.block);
+        if (box === undefined) rights.set(line.block, (box = contentRight(line.block)));
         if (box > rightmost.r) rightmost.r = box;
       } else if (!lastOfAll) {
         // The newline or wrap space after the line's last character (Blink paints it a hair short of a space).
-        rightmost.r += 0.95 * ((line as Line & { space?: number }).space ?? 0);
+        rightmost.r += 0.95 * (line.space ?? 0);
       }
       line.r = Math.max(line.r, rightmost.r);
       if (next && next.block === line.block && engine !== 'gecko') {
@@ -552,45 +687,50 @@ function toneOf(mode: 'selection' | 'boxes', el: Element): { deepen: boolean; co
   };
 }
 
-function play(rects: Array<{ rect: DOMRect; el: Element; block: Element | null; metrics?: Metrics }>, from: Node, mode: 'selection' | 'boxes'): void {
+function play(rects: Measured[], from: Node, mode: 'selection' | 'boxes', copiedAt: number): void {
   endShimmer();
-  if (rects.length === 0 || rects.length > MAX_SEGMENTS) return;
+  if (rects.length === 0 || rects.length > MAX_RECTS) return;
   if (typeof HTMLElement.prototype.animate !== 'function') return;
   const area = visibleArea(from);
   const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
   // Read everything first (rects, styles, hit tests), then write once.
-  const owners = new Map<Box, Element>();
-  const lines = linesOf(rects.map((r) => ({ ...r, metrics: r.metrics })), mode);
-  // A segment's owner for the hit test: its text's block (a line of syntax
-  // spans is one segment; the point may land on any of them), else the element.
-  rects.forEach(({ rect, el, block }) => {
-    for (const line of lines) for (const seg of line.segs) {
-      if (!owners.has(seg) && rect.left >= seg.l - 1 && rect.right <= seg.r + 40 && (rect.top + rect.bottom) / 2 > seg.t && (rect.top + rect.bottom) / 2 < seg.b) owners.set(seg, block ?? el);
-    }
-  });
-  const visibleLines: Line[] = [];
+  const lines = linesOf(rects, mode);
+  const inView: Array<{ line: Line; segs: Seg[] }> = [];
+  let count = 0;
   for (const line of lines) {
-    const segs: Box[] = [];
+    const segs: Seg[] = [];
     for (const seg of line.segs) {
       // Inward to whole device pixels: a row the highlight only half covers stays unlit (no hairline).
-      const clipped = {
+      const clipped: Seg = {
         l: Math.ceil(Math.max(seg.l, area.l) * dpr) / dpr,
         r: Math.floor(Math.min(seg.r, area.r) * dpr) / dpr,
         t: Math.ceil(Math.max(seg.t, area.t) * dpr) / dpr,
         b: Math.floor(Math.min(seg.b, area.b) * dpr) / dpr,
+        owner: seg.owner,
       };
       if (clipped.r - clipped.l < 1 || clipped.b - clipped.t < 1) continue;
-      const owner = owners.get(seg);
-      const cx = (clipped.l + clipped.r) / 2;
-      const cy = (clipped.t + clipped.b) / 2;
-      if (owner && !onTop(cx, cy, owner)) continue;
       segs.push(clipped);
     }
+    count += segs.length;
+    // The cap is on the merged pieces the light would cover, counted before any hit test.
+    if (count > MAX_SEGMENTS) return;
+    if (segs.length) inView.push({ line, segs });
+  }
+  const visibleLines: Line[] = [];
+  for (const { line, segs: candidates } of inView) {
+    // Something drawn over either end or the middle of a piece (a header, a
+    // menu, a popover over part of a line): that piece gets no light.
+    const segs = candidates.filter((seg) => {
+      if (!seg.owner) return true;
+      const y = (seg.t + seg.b) / 2;
+      const inset = Math.min(1, (seg.r - seg.l) / 4);
+      return [seg.l + inset, (seg.l + seg.r) / 2, seg.r - inset].every((x) => onTop(x, y, seg.owner!));
+    });
     if (segs.length) visibleLines.push({ ...line, t: Math.max(line.t, area.t), b: Math.min(line.b, area.b), segs });
   }
-  const segs = visibleLines.flatMap((l) => l.segs);
-  if (segs.length === 0 || segs.length > MAX_SEGMENTS) return;
-  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const segs: Box[] = visibleLines.flatMap((l) => l.segs);
+  if (segs.length === 0) return;
+  const reduced = prefersReducedMotion();
   const { deepen: light, color } = toneOf(mode, rects[0]!.el);
   const lineHeight = Math.max(...visibleLines.map((l) => l.b - l.t));
 
@@ -616,9 +756,13 @@ function play(rects: Array<{ rect: DOMRect; el: Element; block: Element | null; 
     contain: 'strict',
     mixBlendMode: light ? 'multiply' : 'normal',
   } satisfies Partial<CSSStyleDeclaration>);
+  // Safari and WKWebView may ignore the unprefixed one: the layer is never part of a selection.
+  layer.style.setProperty('-webkit-user-select', 'none');
   setMask(layer, shapeMask(segs, ox, oy, w, h), '100% 100%');
 
-  const animations: Animation[] = [];
+  const delay = delaySince(copiedAt);
+  // The undo is registered before the layer goes into the page: a throw from here on takes it out again.
+  const { animations, settle } = begin(reduced ? COPY_SHIMMER_REDUCED_MS : delay + COPY_SHIMMER_SWEEP_MS, () => layer.remove());
   if (reduced) {
     const flat = document.createElement('div');
     Object.assign(flat.style, { position: 'absolute', inset: '0', background: color, opacity: '0' });
@@ -665,16 +809,22 @@ function play(rects: Array<{ rect: DOMRect; el: Element; block: Element | null; 
     for (const [t, width] of tracks) {
       animations.push(t.animate(
         [{ transform: `translateX(${from - width}px)` }, { transform: `translateX(${to - width}px)` }],
-        { duration: COPY_SHIMMER_SWEEP_MS, delay: COPY_SHIMMER_DELAY_MS, easing: 'linear', fill: 'both' },
+        { duration: COPY_SHIMMER_SWEEP_MS, delay, easing: 'linear', fill: 'both' },
       ));
     }
   }
-
-  run(animations, reduced ? COPY_SHIMMER_REDUCED_MS : COPY_SHIMMER_DELAY_MS + COPY_SHIMMER_SWEEP_MS, layer, () => layer.remove());
+  settle();
 }
 
-/** Ends the effect when its animations finish (or a moment after, whatever happens), and on scroll, resize, a press or the page hiding. */
-function run(animations: Animation[], total: number, owner: Element, cleanup: () => void): void {
+/**
+ * Starts an effect: from now on `endShimmer` (a newer copy, the switch, a
+ * throw) and its own end run `cleanup` and cancel the animations pushed to the
+ * returned list. Call it before the first write to the page. It ends a moment
+ * after `total` whatever happens, and on scroll, resize, a press or the page
+ * hiding; `settle()`, called once they are all pushed, ends it as soon as they finish.
+ */
+function begin(total: number, cleanup: () => void): { animations: Animation[]; settle: () => void } {
+  const animations: Animation[] = [];
   let ended = false;
   const timer = window.setTimeout(() => stop(), total + 400);
   const stop = () => {
@@ -697,15 +847,19 @@ function run(animations: Animation[], total: number, owner: Element, cleanup: ()
     } catch {
       // nothing more to undo
     }
-    if (playing?.owner === owner) playing = null;
+    if (playing?.end === stop) playing = null;
   };
   // The light is fixed to the viewport: a scroll would leave it behind, so it ends.
   window.addEventListener('scroll', stop, { capture: true, passive: true });
   window.addEventListener('resize', stop);
   window.addEventListener('pointerdown', stop, { capture: true, passive: true });
   document.addEventListener('visibilitychange', stop);
-  playing = { owner, end: stop };
-  Promise.all(animations.map((a) => a.finished)).then(stop, stop);
+  playing = { end: stop };
+  return {
+    animations,
+    // Ends as soon as every animation has finished (or one was cancelled).
+    settle: () => void Promise.all(animations.map((a) => a.finished)).then(stop, stop),
+  };
 }
 
 function endShimmer(): void {

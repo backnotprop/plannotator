@@ -85,7 +85,7 @@ Keep the action buttons (Approve, Send Feedback, Export) pinned to the top of th
 
 ### Copy shimmer
 
-When you copy selected text, a band of light crosses its highlight once. On by default. Code review has this switch under General, and the Plannotator Inbox under Settings → General → Appearance; one choice covers all of them. It is kept in your browser, not in `config.json`.
+When you copy selected text, a band of light crosses its highlight once. On by default. Code review has this switch under General, and the Plannotator Inbox under Settings → General → Appearance; one choice covers all of them. It is kept in your browser, not in `config.json`. Shared links do not play it.
 
 ### Tater Mode
 

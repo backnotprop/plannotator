@@ -31,15 +31,34 @@ interface FakeAnimation {
   cancelled: boolean;
 }
 
-/** Text rects from each span's `data-y` (one 20px line each), animations that finish when told. */
+let frames: FrameRequestCallback[] = [];
+
+/** Runs the animation frames asked for so far (the shimmer draws in the frame after the copy). */
+function flush(): void {
+  const due = frames;
+  frames = [];
+  for (const cb of due) cb(performance.now());
+}
+
+/**
+ * Text rects from each span's `data-y` (one 20px line each; `data-x` / `data-w`
+ * for a token's place on its line, else 10 and 100), animations that finish
+ * when told, animation frames that run on `flush()`.
+ */
 function stage(html: string): FakeAnimation[] {
   document.body.innerHTML = html;
   const animations: FakeAnimation[] = [];
+  frames = [];
+  override(window, 'requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+  override(window, 'cancelAnimationFrame', () => {});
   override(Range.prototype, 'getClientRects', function (this: Range) {
-    const y = this.startContainer.parentElement?.getAttribute('data-y');
+    const parent = this.startContainer.parentElement;
+    const y = parent?.getAttribute('data-y');
     if (y == null || this.collapsed) return [];
     const top = Number(y);
-    return [{ left: 10, right: 110, top, bottom: top + 20, width: 100, height: 20, x: 10, y: top }];
+    const left = Number(parent!.getAttribute('data-x') ?? 10);
+    const width = Number(parent!.getAttribute('data-w') ?? 100);
+    return [{ left, right: left + width, top, bottom: top + 20, width, height: 20, x: left, y: top }];
   });
   override(HTMLElement.prototype, 'animate', function (this: HTMLElement, keyframes: Keyframe[]) {
     let finish = () => {};
@@ -89,6 +108,7 @@ describe('copy shimmer', () => {
     setCopyShimmer(true);
     selectSpans('a', 'c');
     const { event, writes } = copy(document.getElementById('b')!);
+    flush();
 
     const drawn = layer();
     expect(drawn?.getAttribute(COPY_SHIMMER_ATTR)).toBe('sweep');
@@ -109,12 +129,14 @@ describe('copy shimmer', () => {
     stage(`${THREE_LINES}<input id="f" value="hello">`);
     setCopyShimmer(true);
     copy();
+    flush();
     expect(layer()).toBeNull();
 
     selectSpans('a', 'c');
     const field = document.getElementById('f') as HTMLInputElement;
     field.focus();
     copy(field);
+    flush();
     expect(layer()).toBeNull();
   });
 
@@ -124,6 +146,7 @@ describe('copy shimmer', () => {
     setCopyShimmer(true);
     selectSpans('a', 'c');
     copy();
+    flush();
 
     expect(layer()?.getAttribute(COPY_SHIMMER_ATTR)).toBe('reduced');
     expect(animations.length).toBeGreaterThan(0);
@@ -135,6 +158,7 @@ describe('copy shimmer', () => {
     setCopyShimmer(true);
     selectSpans('a', 'c');
     copy(document.body, (event) => event.preventDefault());
+    flush();
     expect(layer()).toBeNull();
   });
 
@@ -148,6 +172,7 @@ describe('copy shimmer', () => {
     window.addEventListener('error', onError);
     restorers.push(() => window.removeEventListener('error', onError));
     const { event } = copy();
+    flush();
     expect(errors).toEqual([]);
     expect(event.defaultPrevented).toBe(false);
     expect(layer()).toBeNull();
@@ -157,6 +182,7 @@ describe('copy shimmer', () => {
     stage(THREE_LINES);
     selectSpans('a', 'c');
     copy();
+    flush();
     expect(layer()).toBeNull();
   });
 
@@ -169,6 +195,7 @@ describe('copy shimmer', () => {
     });
     setCopyShimmer(true);
     shimmerCopiedElements(marks);
+    flush();
 
     for (const m of marks) {
       expect(m.style.getPropertyValue('background-image')).toContain('linear-gradient');
@@ -213,11 +240,13 @@ describe('the person\'s switch', () => {
 
     selectSpans('a', 'a');
     copy();
+    flush();
     expect(layer()).toBeNull();
 
     const mark = document.getElementById('m')!;
     override(mark, 'getClientRects', () => [{ left: 10, right: 110, top: 100, bottom: 120, width: 100, height: 20, x: 10, y: 100 }]);
     shimmerCopiedElements([mark]);
+    flush();
     expect(mark.style.getPropertyValue('background-image')).toBe('');
   });
 
@@ -226,11 +255,13 @@ describe('the person\'s switch', () => {
     setCopyShimmer(true);
     selectSpans('a', 'c');
     copy();
+    flush();
     expect(layer()).not.toBeNull();
 
     setCopyShimmerPreference(false);
     setCopyShimmerPreference(true);
     copy();
+    flush();
     expect(layer()).not.toBeNull();
   });
 
@@ -240,10 +271,198 @@ describe('the person\'s switch', () => {
     const listeners = watchCopyListeners();
     selectSpans('a', 'c');
     copy();
+    flush();
     expect(layer()).not.toBeNull();
 
     setCopyShimmerPreference(false);
     expect(layer()).toBeNull();
     expect(listeners.removed).toBe(1);
+  });
+
+  test.skipIf(!hasDom)('turning it off between the copy and its frame draws nothing', () => {
+    stage(THREE_LINES);
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    copy();
+    setCopyShimmerPreference(false);
+    flush();
+    expect(layer()).toBeNull();
+  });
+});
+
+/** Every change to the page from now until `take()`: childList, attributes, text, the whole tree. */
+function watchPage() {
+  const observer = new MutationObserver(() => {});
+  observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  restorers.push(() => observer.disconnect());
+  return { take: () => observer.takeRecords() };
+}
+
+describe('the copy itself', () => {
+  test.skipIf(!hasDom)('nothing is written to the page while the copy event runs: the layer comes in the next frame', () => {
+    stage(THREE_LINES);
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    const before = document.body.innerHTML;
+    const page = watchPage();
+
+    copy(document.getElementById('b')!);
+    // What the browser serialises for the clipboard is the page right after the handlers return.
+    expect(page.take()).toEqual([]);
+    expect(document.body.innerHTML).toBe(before);
+    expect(layer()).toBeNull();
+
+    flush();
+    expect(layer()).not.toBeNull();
+    // The watcher does see writes: the frame's are recorded.
+    expect(page.take().length).toBeGreaterThan(0);
+  });
+
+  test.skipIf(!hasDom)('pending marks are not restyled while the copy event runs either', () => {
+    stage('<p><mark id="m1">alpha</mark> <mark id="m2">beta</mark></p>');
+    const marks = [document.getElementById('m1')!, document.getElementById('m2')!];
+    override(HTMLElement.prototype, 'getClientRects', function (this: HTMLElement) {
+      const top = this.id === 'm1' ? 100 : 125;
+      return [{ left: 10, right: 110, top, bottom: top + 20, width: 100, height: 20, x: 10, y: top }];
+    });
+    setCopyShimmer(true);
+    const page = watchPage();
+    // As useHighlightCopy calls it: inside a copy listener, after it wrote the clipboard.
+    copy(document.body, () => shimmerCopiedElements(marks));
+    expect(page.take()).toEqual([]);
+    expect(marks[0]!.getAttribute('style')).toBeNull();
+
+    flush();
+    expect(marks[0]!.style.getPropertyValue('background-image')).toContain('linear-gradient');
+    expect(page.take().length).toBeGreaterThan(0);
+  });
+
+  test.skipIf(!hasDom)('a throw after the layer went in takes it out again: the page is as before', () => {
+    stage(THREE_LINES);
+    // animate() runs after the layer is in the page.
+    override(HTMLElement.prototype, 'animate', () => { throw new Error('boom'); });
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    const before = document.body.innerHTML;
+    copy();
+    expect(() => flush()).not.toThrow();
+    expect(layer()).toBeNull();
+    expect(document.body.innerHTML).toBe(before);
+  });
+
+  test.skipIf(!hasDom)('a throw after the marks were restyled gives them their own style back', () => {
+    stage('<p><mark id="m1" style="color: black">alpha</mark> <mark id="m2">beta</mark></p>');
+    const marks = [document.getElementById('m1')!, document.getElementById('m2')!];
+    override(HTMLElement.prototype, 'getClientRects', function (this: HTMLElement) {
+      const top = this.id === 'm1' ? 100 : 125;
+      return [{ left: 10, right: 110, top, bottom: top + 20, width: 100, height: 20, x: 10, y: top }];
+    });
+    let calls = 0;
+    // The first mark is restyled and animated, the second throws mid-way.
+    override(HTMLElement.prototype, 'animate', () => {
+      if (++calls > 1) throw new Error('boom');
+      return { finished: new Promise(() => {}), cancel() {} };
+    });
+    setCopyShimmer(true);
+    shimmerCopiedElements(marks);
+    expect(() => flush()).not.toThrow();
+    expect(calls).toBe(2);
+    for (const m of marks) {
+      for (const p of ['background-image', 'background-attachment', 'background-repeat', 'background-size', 'background-position']) {
+        expect(m.style.getPropertyValue(p)).toBe('');
+      }
+      expect(m.hasAttribute(COPY_SHIMMER_ATTR)).toBe(false);
+      expect(m.hasAttribute('data-lines')).toBe(false);
+    }
+    expect(marks[0]!.style.getPropertyValue('color')).toBe('black');
+  });
+});
+
+describe('what plays', () => {
+  test.skipIf(!hasDom)('syntax-highlighted code (many tokens a line) plays: the cap counts merged lines, not tokens', () => {
+    // 12 lines of 20 touching tokens: 240 rects, 12 line pieces.
+    const lines = Array.from({ length: 12 }, (_, line) =>
+      `<div>${Array.from({ length: 20 }, (_, tok) => `<span id="t${line}-${tok}" data-y="${100 + line * 20}" data-x="${10 + tok * 8}" data-w="8">x</span>`).join('')}</div>`,
+    ).join('');
+    stage(`<pre>${lines}</pre>`);
+    setCopyShimmer(true);
+    selectSpans('t0-0', 't11-19');
+    copy();
+    flush();
+    expect(layer()?.getAttribute('data-lines')).toBe('12');
+  });
+
+  test.skipIf(!hasDom)('more than 200 visible line pieces play nothing', () => {
+    override(window, 'innerHeight', 20_000);
+    const lines = Array.from({ length: 201 }, (_, i) => `<div><span id="l${i}" data-y="${100 + i * 20}">line</span></div>`).join('');
+    stage(lines);
+    setCopyShimmer(true);
+    selectSpans('l0', 'l200');
+    copy();
+    flush();
+    expect(layer()).toBeNull();
+  });
+
+  test.skipIf(!hasDom)('a popover over one end of a line leaves that line unlit, not just one over its middle', () => {
+    stage(`${THREE_LINES}<div id="popover"></div>`);
+    const popover = document.getElementById('popover')!;
+    // Over the right end of the middle line only: its centre is clear.
+    override(document, 'elementFromPoint', (x: number, y: number) => (y > 125 && y < 145 && x > 100 ? popover : null));
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    copy();
+    flush();
+    expect(layer()?.getAttribute('data-lines')).toBe('2');
+  });
+});
+
+describe('ending', () => {
+  test.skipIf(!hasDom)('a second copy mid-light leaves one layer, ends the first, and cleans up', async () => {
+    const animations = stage(THREE_LINES);
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    copy();
+    flush();
+    const first = layer();
+    const firstAnimations = [...animations];
+    expect(first).not.toBeNull();
+
+    copy();
+    flush();
+    expect(document.querySelectorAll(`[${COPY_SHIMMER_ATTR}]`).length).toBe(1);
+    expect(first!.isConnected).toBe(false);
+    for (const a of firstAnimations) expect(a.cancelled).toBe(true);
+
+    for (const a of animations) a.finish();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(layer()).toBeNull();
+  });
+
+  test.skipIf(!hasDom)('two copies in one frame draw once', () => {
+    stage(THREE_LINES);
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    copy();
+    copy();
+    flush();
+    expect(document.querySelectorAll(`[${COPY_SHIMMER_ATTR}]`).length).toBe(1);
+  });
+
+  test.skipIf(!hasDom)('a scroll or a press ends the light at once', () => {
+    stage(THREE_LINES);
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    copy();
+    flush();
+    expect(layer()).not.toBeNull();
+    document.body.dispatchEvent(new Event('scroll'));
+    expect(layer()).toBeNull();
+
+    copy();
+    flush();
+    expect(layer()).not.toBeNull();
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(layer()).toBeNull();
   });
 });

@@ -100,6 +100,7 @@ import { CLASSIC_REVIEW_SETTINGS_CONTROLS } from './settings/reviewSettingsContr
 import { SEM_DIFF_OPINION_SETTINGS_ROUTE } from './settings/PowerUpSettings';
 import { REVIEW_SETTINGS_TAB_LABEL } from './settings/reviewSettingsWords';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
+import { getCopyShimmerOffered } from '../utils/copyShimmer';
 
 // Kept for hosts that imported them from here; Settings → Reviews owns them now.
 export { TOKEN_HOVER_TRIGGER_OPTIONS, TOKEN_HOVER_DELAY_OPTIONS, type TokenHoverDelayOption } from './settings/reviewSettingsWords';
@@ -725,6 +726,8 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
   const enterSavesComment = useConfigValue('enterSavesComment');
   const hideRepoOwner = useConfigValue('hideRepoOwner');
   const copyShimmer = useConfigValue('copyShimmer');
+  // The switch only where the host plays the shimmer (not the share portal): elsewhere it would do nothing.
+  const copyShimmerOffered = getCopyShimmerOffered();
   const vimHudEnabled = useConfigValue('vimHudEnabled');
   const vimHudKeyPanelEnabled = useConfigValue('vimHudKeyPanelEnabled');
   const agentTerminalSide = useConfigValue('agentTerminalSide');
@@ -1214,7 +1217,7 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                     {/* Copy shimmer (utils/copyShimmer): code review has no
                         Display tab, so the switch plan review keeps in Display
                         is here. One cookie for every surface. */}
-                    {mode === 'review' && (
+                    {mode === 'review' && copyShimmerOffered && (
                       <>
                         <div className="border-t border-border" />
                         <div data-copy-shimmer-setting="true">
@@ -1222,7 +1225,7 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                             checked={copyShimmer}
                             onChange={(v) => configStore.set('copyShimmer', v)}
                             label="Copy shimmer"
-                            description="A band of light crosses the highlight when you copy"
+                            description="A band of light crosses the highlight when you copy."
                           />
                         </div>
                       </>
@@ -1816,33 +1819,37 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
 
                     <div className="border-t border-border" />
 
-                    {/* Copy shimmer (utils/copyShimmer): on by default, cookie-only */}
-                    <div className="flex items-center justify-between" data-copy-shimmer-setting>
-                      <div>
-                        <div className="text-sm font-medium">Copy shimmer</div>
-                        <div className="text-xs text-muted-foreground">
-                          A band of light crosses the highlight when you copy
+                    {/* Copy shimmer (utils/copyShimmer): on by default, cookie-only; not where the host has no shimmer (the share portal) */}
+                    {copyShimmerOffered && (
+                      <>
+                        <div className="flex items-center justify-between" data-copy-shimmer-setting>
+                          <div>
+                            <div className="text-sm font-medium">Copy shimmer</div>
+                            <div className="text-xs text-muted-foreground">
+                              A band of light crosses the highlight when you copy
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-label="Copy shimmer"
+                            aria-checked={copyShimmer}
+                            onClick={() => configStore.set('copyShimmer', !copyShimmer)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              copyShimmer ? 'bg-primary' : 'bg-muted'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                                copyShimmer ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-label="Copy shimmer"
-                        aria-checked={copyShimmer}
-                        onClick={() => configStore.set('copyShimmer', !copyShimmer)}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                          copyShimmer ? 'bg-primary' : 'bg-muted'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                            copyShimmer ? 'translate-x-6' : 'translate-x-1'
-                          }`}
-                        />
-                      </button>
-                    </div>
 
-                    <div className="border-t border-border" />
+                        <div className="border-t border-border" />
+                      </>
+                    )}
 
                     {/* Tater Mode */}
                     <div className="flex items-center justify-between">
