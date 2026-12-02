@@ -209,13 +209,24 @@ export async function discoverInboxTools(
   return tools.length > 0 ? tools : null;
 }
 
-/** An agent's `project_path` as an existing folder's realpath (relative to `cwd` unless absolute), or null. */
-export function inboxProjectDir(cwd: string, given: string): string | null {
+/**
+ * The folder an agent's `project_path` names (relative to `cwd` unless
+ * absolute): its realpath, or null only when it is definitely no folder (it
+ * does not exist, or is a file). The working folder itself (`.`, or `cwd`
+ * with or without a trailing separator) is taken as it is, unchecked. When the
+ * check fails any other way, the path goes on unchecked and the Inbox judges it.
+ */
+export function inboxProjectDir(cwd: string, given: string, realpath: (path: string) => string = realpathSync): string | null {
+  const here = cwd.length > 1 ? cwd.replace(/[\\/]+$/, "") : cwd;
+  const named = given.length > 1 ? given.replace(/[\\/]+$/, "") : given;
+  if (named === "." || named === here) return cwd;
+  const path = isAbsolute(given) ? given : resolve(cwd, given);
   try {
-    const real = realpathSync(isAbsolute(given) ? given : resolve(cwd, given));
+    const real = realpath(path);
     return statSync(real).isDirectory() ? real : null;
-  } catch {
-    return null;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : path;
   }
 }
 
@@ -260,7 +271,7 @@ export class InboxAgentConnection {
     });
     if ("error" in call) return { text: call.error, isError: true };
     if (call.projectPath !== undefined) {
-      // The agent named the project: an existing folder, relative to the working folder, or nothing reaches the Inbox.
+      // The agent named the project, relative to the working folder. A path that is definitely no folder is refused here.
       const resolved = inboxProjectDir(at.cwd, call.projectPath);
       if (!resolved) return { text: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.`, isError: true };
       call.arguments.project_path = resolved;

@@ -3,13 +3,15 @@
  * project_path, against a real Inbox in this process: the thread lands in the
  * named project and relative attachments resolve against it; a path that is
  * not an existing folder is refused before the Inbox is reached (with the
- * Inbox stopped, its start command never runs).
+ * Inbox stopped, its start command never runs). The working folder is taken
+ * without reading the disk, and a check that fails for another reason lets the path
+ * through for the Inbox to judge.
  */
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverInboxTools, InboxAgentConnection } from "@plannotator/shared/inbox/agent-link";
+import { discoverInboxTools, InboxAgentConnection, inboxProjectDir } from "@plannotator/shared/inbox/agent-link";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -82,4 +84,42 @@ test("a project_path that is not an existing folder is refused before the Inbox 
   // A good path does reach for the Inbox (and starts it, here the fake that only marks).
   await connection.callTool({ action: "send_message", body: "x", project_path: "../api" }, at);
   expect(existsSync(w.marker)).toBe(true);
+});
+
+test("project_path naming the working folder (\".\", or cwd with a trailing slash) files there without looking at the disk", async () => {
+  const w = world();
+  const server = await startInboxServer({ dataDir: w.dataDir });
+  servers.push(server);
+  const tools = (await discoverInboxTools(w.dataDir))!;
+  const connection = new InboxAgentConnection({ dataDir: w.dataDir, host: "pi", agentName: "Pi", tools, command: w.command });
+  const at = { sessionId: "ses_notes", cwd: w.notes };
+  for (const given of [".", `${w.notes}/`, w.notes]) {
+    const sent = await connection.callTool({ action: "send_message", body: `From ${given}.` , project_path: given }, at);
+    expect(sent.isError, given).toBe(false);
+    expect(await threadRoot(server, JSON.parse(sent.text.slice(sent.text.indexOf("{"))).thread_id)).toBe(w.notes);
+  }
+
+  const looked: string[] = [];
+  const look = (path: string) => {
+    looked.push(path);
+    return path;
+  };
+  for (const given of [".", "./", w.notes, `${w.notes}/`]) expect(inboxProjectDir(w.notes, given, look), given).toBe(w.notes);
+  expect(looked).toEqual([]);
+});
+
+test("only a folder that does not exist is refused: a check that fails another way passes the path on", () => {
+  const w = world();
+  expect(inboxProjectDir(w.notes, "../missing")).toBeNull();
+  expect(inboxProjectDir(w.notes, join(w.repo, "scripts", "replay.sh"))).toBeNull();
+  expect(inboxProjectDir(w.notes, "../api")).toBe(w.repo);
+
+  const failing = (code: string) => () => {
+    throw Object.assign(new Error(`${code}: the check failed`), { code });
+  };
+  for (const code of ["EACCES", "EIO", "ETIMEDOUT"]) {
+    expect(inboxProjectDir(w.notes, "../api", failing(code)), code).toBe(join(w.root, "api"));
+    expect(inboxProjectDir(w.notes, w.repo, failing(code)), code).toBe(w.repo);
+  }
+  expect(inboxProjectDir(w.notes, "../api", failing("ENOENT"))).toBeNull();
 });

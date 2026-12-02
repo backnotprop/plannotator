@@ -57,7 +57,7 @@
 
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
-import { isAbsolutePath } from './paths'
+import { isAbsolutePath, trimTrailingSeparators } from './paths'
 import { shellArgv } from './shell'
 import {
   INBOX_ASK_POLL_FIELD,
@@ -1046,6 +1046,24 @@ export function inboxProjectDirArgv(cwd: string, given: string): string[] {
   return shellArgv('inbox-project', INBOX_PROJECT_DIR_SCRIPT, 'plannotator-inbox-project', [cwd, given])
 }
 
+/**
+ * The folder an agent's `project_path` names, or null only when it is
+ * definitely no folder (the script's exit 3). The working folder itself (`.`,
+ * or `cwd` with or without a trailing separator) is taken as it is, unchecked. When the
+ * check could not run or did not finish, the path goes on as given (absolute)
+ * or under `cwd` (relative), and the Inbox judges it.
+ */
+export async function inboxProjectPath(host: Pick<Host, 'run'>, cwd: string, given: string): Promise<string | null> {
+  const here = trimTrailingSeparators(cwd)
+  if (isAbsolutePath(cwd) && (trimTrailingSeparators(given) === '.' || trimTrailingSeparators(given) === here)) return cwd
+  const dir = await host.run(inboxProjectDirArgv(cwd, given), { timeoutMs: 5_000 }).catch(() => null)
+  if (dir?.exitCode === 3) return null
+  const checked = dir?.exitCode === 0 ? dir.stdout.replace(/\r?\n$/, '') : ''
+  if (isAbsolutePath(checked)) return checked
+  if (isAbsolutePath(given)) return given
+  return isAbsolutePath(cwd) ? `${here === '/' ? '' : here}/${given}` : null
+}
+
 async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: { message?: string } } | null> {
   const response = await host.fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
@@ -1492,11 +1510,9 @@ export class InboxLink {
     if ('error' in call) return { deny: call.error }
     let workingFolder: string | undefined
     if (call.projectPath !== undefined) {
-      // The agent named the project: an existing folder, relative to the working folder, or nothing reaches the Inbox.
-      // Its relative paths stay relative to that folder, as before.
-      const dir = await this.host.run(inboxProjectDirArgv(cwd, call.projectPath), { timeoutMs: 5_000 }).catch(() => null)
-      const resolved = dir?.exitCode === 0 ? dir.stdout.replace(/\r?\n$/, '') : ''
-      if (!isAbsolutePath(resolved)) return { deny: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.` }
+      // The agent named the project, relative to the working folder. Its relative paths stay relative to that folder.
+      const resolved = await inboxProjectPath(this.host, cwd, call.projectPath)
+      if (resolved === null) return { deny: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.` }
       call.arguments.project_path = resolved
     } else if (isAbsolutePath(cwd) && cwd !== project && INBOX_WORKING_FOLDER_ACTIONS.has(call.name)) {
       // The project stays where the session started, the agent works here: its relative paths resolve here, as they did
