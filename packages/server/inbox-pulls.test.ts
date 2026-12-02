@@ -2598,6 +2598,23 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     expect((await mark({ keys: [], on: true })).status).toBe(422);
   });
 
+  test("the docket (POST /pulls/docket): put in, carried by both lists, kept in the file, taken out", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).docket).toEqual({});
+    const change = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/pulls/docket`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const added = await change({ keys: [PR412], on: true });
+    expect(added.status).toBe(200);
+    expect(Object.keys(((await added.json()) as { docket: Record<string, { at: string }> }).docket)).toEqual([PR412]);
+    expect(Object.keys(((await (await w.pulls()).json()) as InboxPullsAnswer).docket!)).toEqual([PR412]);
+    expect(Object.keys(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).docket!)).toEqual([PR412]);
+    expect(Object.keys(JSON.parse(readFileSync(join(w.dataDir, "inbox", "pull-docket.json"), "utf8")).docket)).toEqual([PR412]);
+    expect((await change({ keys: [PR412], on: false })).status).toBe(200);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).docket).toEqual({});
+    expect((await change({ keys: [PR412] })).status).toBe(422);
+  });
+
   test("a second review at the same head with the same main comment but another line comment posts (200)", async () => {
     const w = await world({ codeReview: true });
     await w.send("Ready.", "posting");

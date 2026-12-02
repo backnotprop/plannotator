@@ -227,6 +227,7 @@
   "inbox-review-risk-bars.spec.ts": 30,
   "inbox-review-selection-bar.spec.ts": 39,
   "inbox-review-stays-open.spec.ts": 120,
+  "inbox-reviews-docket.spec.ts": 20,
   "inbox-reviews-on-this-computer.spec.ts": 8,
   "inbox-reviews-open-any-branch.spec.ts": 10,
   "inbox-reviews-reviewed.spec.ts": 18,

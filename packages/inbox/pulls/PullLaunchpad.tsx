@@ -15,6 +15,7 @@ import { latestPictureItPage } from './usePictureItAsk';
 import { useLaunchpadThread } from './useLaunchpadThread';
 import { shutWord } from './stateWord';
 import { ReviewedToggle } from './ReviewedMark';
+import { DocketToggle } from './DocketMark';
 import type { Toast } from './hiddenPulls';
 
 export interface LaunchpadStart {
@@ -60,7 +61,7 @@ export function PullPaneBack({ phone, stacked, onClose }: { phone: boolean; stac
 
 /**
  * The PR's bar: the way back (a phone, a covering pane), the PR's mark, number and repository, Open on GitHub, the
- * Reviewed toggle (an open PR's, ReviewedMark.tsx), Hide, Close.
+ * Docket and Reviewed toggles (an open PR's, DocketMark.tsx and ReviewedMark.tsx), Hide, Close.
  * The launchpad's, and an empty thread's for the PR (Start a thread, `PullThreadStart`). A phone's bar gives way as a
  * thread's header does (headFit.ts): `‹ Reviews` shows its chevron alone before the PR's number and repository (its
  * subject) lose their room.
@@ -88,6 +89,7 @@ export function PullBar({ stack, pr, phone, stacked, onClose, onHide, onToast }:
         <Icon name="external" size={15} />
         {phone ? <span className="ib-sr">Open on {forge}</span> : `Open on ${forge}`}
       </a>
+      <DocketToggle pr={pr} phone={phone} onToast={onToast} />
       <ReviewedToggle pr={pr} phone={phone} onToast={onToast} />
       {onHide && (
         <Tip content={`Hide from your lists. It stays open on ${forge}.`}>
