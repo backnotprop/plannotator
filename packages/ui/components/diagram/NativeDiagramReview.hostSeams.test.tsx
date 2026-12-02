@@ -228,7 +228,7 @@ describe.if(hasDom)('native diagram review: host seams', () => {
     const drafts: (HostDraft | null)[] = [];
     await render(<NativeDiagramProvider>
       <Viewer blocks={[fence('block-0', source)]} markdown={`\`\`\`plannotator-diagram\n${source}\n\`\`\``} annotations={[]} onAddAnnotation={() => {}}
-        onSelectAnnotation={() => {}} selectedAnnotationId={null} mode="selection"
+        onSelectAnnotation={() => {}} selectedAnnotationId={null} mode="selection" taterMode={false}
         nativeDiagramNotes="host" onNativeDiagramHostDraft={d => drafts.push(d)} onAskAI={() => {}} />
     </NativeDiagramProvider>);
     await until(() => !!host.querySelector('[data-native-focus]'), 'the drawing');
