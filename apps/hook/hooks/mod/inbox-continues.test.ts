@@ -282,6 +282,51 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(state.runs).toBe(2)
   })
 
+  test('after a deep look times out a recent hand-over can still be found', async () => {
+    const dir = project({ [A]: turn(A, 'One.'), [B]: compacted(B) })
+    const { host, state } = realHost()
+    let timeouts = 0
+    const found = new TranscriptContinuedIn({
+      now: host.now,
+      run: async (argv) => {
+        if (Number(argv.at(-2)) > 1024 * 1024) {
+          timeouts += 1
+          throw new Error('timed out')
+        }
+        return host.run(argv)
+      },
+    }, B, async () => [join(dir, `${B}.jsonl`)])
+
+    expect(await found.read()).toEqual([])
+    writeFileSync(join(dir, `${A}.jsonl`), turn(A, 'One.') + handover(A, B))
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([A])
+    expect(timeouts).toBe(1)
+  })
+
+  test('a deep look can find a buried hand-over once the cooldown ends', async () => {
+    const later = line({ type: 'system', content: 'x'.repeat(4_000) }).repeat(300)
+    const dir = project({ [A]: handover(A, B) + later, [B]: compacted(B) })
+    const { host, state } = realHost()
+    let firstLook = true
+    const found = new TranscriptContinuedIn({
+      now: host.now,
+      run: async (argv) => {
+        if (firstLook) {
+          firstLook = false
+          return { exitCode: 124, stdout: '', stderr: '' }
+        }
+        return host.run(argv)
+      },
+    }, B, async () => [join(dir, `${B}.jsonl`)])
+
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([])
+    state.now += 60 * 60_000
+    expect(await found.read()).toEqual([A])
+  })
+
   test('only the end of a long transcript is read, and a folder that is not there is nothing', async () => {
     const dir = project({ [A]: turn(A, 'x'.repeat(3 * 1024 * 1024)) + reply(A, 'Two.') + handover(A, B), [B]: compacted(B) })
     expect(await finder(dir, B).found.read()).toEqual([A])
