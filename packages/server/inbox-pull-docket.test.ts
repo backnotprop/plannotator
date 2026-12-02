@@ -73,6 +73,21 @@ describe("the docket a machine keeps", () => {
     expect(Object.keys(createInboxPullDocket(dataDir).all()).sort()).toEqual([keys[2]!, keys[3]!].sort());
   });
 
+  test("a thread's stored PR record settles only when it was read after the PR went in (a reopened PR stays)", () => {
+    const dataDir = scratch();
+    const docket = createInboxPullDocket(dataDir);
+    docket.change({ keys: [KEY], on: true }, at("2026-12-02T10:00:00Z"));
+    // Read closed before the PR was reopened and put in: the record is old news, the PR stays, read after read.
+    expect(docket.settle([{ key: KEY, state: "closed", seen_at: "2026-12-01T08:00:00Z" }])).toBe(false);
+    expect(docket.settle([{ key: KEY, state: "closed", seen_at: "2026-12-02T10:00:00Z" }])).toBe(false);
+    // Never read: nothing known.
+    expect(docket.settle([{ key: KEY, state: "closed", seen_at: null }])).toBe(false);
+    expect(Object.keys(createInboxPullDocket(dataDir).all())).toEqual([KEY]);
+    // Read after it went in, merged or closed: it leaves.
+    expect(docket.settle([{ key: KEY, state: "merged", seen_at: "2026-12-02T11:00:00Z" }])).toBe(true);
+    expect(createInboxPullDocket(dataDir).all()).toEqual({});
+  });
+
   test("past the limit the oldest go", () => {
     const docket = createInboxPullDocket(scratch());
     const base = Date.parse("2026-12-01T00:00:00Z");

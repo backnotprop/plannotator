@@ -5,18 +5,19 @@
  * docket is written to the running Inbox for real (`POST /api/inbox/pulls/docket`), so a reload proves it was kept.
  * `gh` and `glab` are fakes first on PATH that answer nothing, so no forge is reached and the real CLIs never run.
  *
- *  1. The row's menu leads with Add to docket; a press shows the docket mark at the row's front at once, and the
- *     titles of the rows in and out of the docket stay in one column (01-added).
+ *  1. The row's menu leads with Add to docket; a press shows the docket mark at once, in the PR icon's place (its
+ *     slot), named "Docket", and nothing moves: the slots and the titles of the rows in and out of the docket stay in
+ *     one column (01-added).
  *  2. A reload: still in the docket (kept by the Inbox).
  *  3. Filter → Docket (first in the menu): only the docket's rows; the line reads "Docket · 0 of 1 reviewed"; the
  *     board beside the list shows only the docket's PR and its head starts with "Docket"; the address keeps it
  *     (02-docket-view).
- *  4. Mark reviewed: "1 of 1 reviewed".
+ *  4. Mark reviewed: "1 of 1 reviewed"; the mark is named "Docket · Reviewed", the Reviewed look a dot on it.
  *  5. The PR page's Docket toggle: pressed; pressing takes it out, and the Docket view says "Nothing in your docket"
  *     (03-empty).
- *  6. A stack, one layer put in: unfolded, that layer's mark sits left of the tree line, in the stack row's column, and
- *     the layers' titles line up (04-stack-layer). On a phone, Reviews in the Docket view → Pull requests → Back comes
- *     back to the Docket view.
+ *  6. A stack, one layer put in: unfolded, that layer's mark sits in its PR icon's place, right of the tree line, in
+ *     the other layer's icon column, and the layers' titles line up (04-stack-layer). On a phone, Reviews in the Docket
+ *     view → Pull requests → Back comes back to the Docket view.
  *
  * Shots land in PLANNOTATOR_E2E_PROOF_DIR/docket.
  */
@@ -187,18 +188,19 @@ test('Add to docket, kept over a reload, the Docket view with the board beside i
     const exported = page.locator(`[data-reviews-row="${EXPORT.key}"]`);
     const menu = page.locator('[data-reviews-menu]');
 
-    // 1. The menu leads with Add to docket; a press puts the row in at once, its mark at the front.
+    // 1. The menu leads with Add to docket; a press puts the row in at once, its mark in the PR icon's place.
     await receipt.click({ button: 'right' });
     await expect(menu.locator('[role="menuitem"]').first()).toHaveText('Add to docket');
     await menu.locator('[data-reviews-docket="on"]').click();
-    await expect(receipt.locator('.ib-rvr-l1 > :first-child')).toHaveAttribute('data-docket-mark', '');
+    const slotMark = receipt.locator('.ib-rvr-l1 > .ib-rvr-mark > [data-docket-mark]');
+    await expect(slotMark).toHaveAttribute('aria-label', 'Docket');
+    await expect(receipt.locator('.ib-rvr-mark [data-card-mark-kind="pr"]')).toHaveCount(0);
     await expect(exported.locator('[data-docket-mark]')).toHaveCount(0);
     await expect.poll(() => writes).toEqual([{ keys: [RECEIPT.key], on: true }]);
     await expect.poll(async () => Object.keys((await real(page)).docket ?? {})).toEqual([RECEIPT.key]);
-    // The mark sits in front of the PR's own mark; the titles stay in one column.
-    const mark = (await receipt.locator('[data-docket-mark]').boundingBox())!;
-    const prMark = (await receipt.locator('.ib-rvr-mark').boundingBox())!;
-    expect(mark.x + mark.width).toBeLessThanOrEqual(prMark.x);
+    // Nothing moves: the slot and the title where the row out of the docket has its own.
+    const slotX = (row: typeof receipt) => row.locator('.ib-rvr-mark').evaluate((el) => Math.round(el.getBoundingClientRect().left));
+    expect(await slotX(receipt)).toBe(await slotX(exported));
     expect(await titleX(page, RECEIPT)).toBe(await titleX(page, EXPORT));
     await shot(page, '01-added.png');
 
@@ -224,6 +226,8 @@ test('Add to docket, kept over a reload, the Docket view with the board beside i
     await receipt.click({ button: 'right' });
     await menu.locator('[data-reviews-mark="on"]').click();
     await expect(page.locator('[data-pulls-scope]')).toHaveText(/1 of 1 reviewed/);
+    await expect(receipt.locator('[data-docket-mark]')).toHaveAttribute('aria-label', 'Docket · Reviewed');
+    await expect(receipt.locator('[data-docket-mark] [data-docket-dot="reviewed"]')).toHaveCount(1);
 
     // 5. The PR's page: the Docket toggle is pressed; pressing takes it out, and the view is empty.
     await receipt.click();
@@ -241,7 +245,7 @@ test('Add to docket, kept over a reload, the Docket view with the board beside i
   }
 });
 
-test('a stack with one layer in the docket: the layer’s mark clear of the tree line, titles in one column; a phone’s Back from the board keeps the Docket view', async ({ browser }) => {
+test('a stack with one layer in the docket: the layer’s mark in its PR icon’s place, clear of the tree line, titles in one column; a phone’s Back from the board keeps the Docket view', async ({ browser }) => {
   writes = [];
   pulls = [RECEIPT, EXPORT, SPLIT, PAGES];
   stacked = true;
@@ -254,16 +258,16 @@ test('a stack with one layer in the docket: the layer’s mark clear of the tree
     const bottom = page.locator(`[data-reviews-layer="${SPLIT.key}"]`);
     await top.click({ button: 'right' });
     await menu.locator('[data-reviews-docket="on"]').click();
-    await expect(top.locator('.ib-rvr-l1 > :first-child')).toHaveAttribute('data-docket-mark', '');
+    await expect(top.locator('.ib-rvr-l1 > .ib-rvr-mark > [data-docket-mark]')).toHaveAttribute('aria-label', 'Docket');
     await expect(bottom.locator('[data-docket-mark]')).toHaveCount(0);
-    await expect(page.locator(`[data-reviews-row="${PAGES.key}"] [data-docket-mark]`)).toHaveCount(1);
+    await expect(page.locator(`[data-reviews-row="${PAGES.key}"] .ib-rvr-l1 > .ib-rvr-mark > [data-docket-mark]`)).toHaveCount(1);
     await expect.poll(async () => Object.keys((await real(page)).docket ?? {})).toEqual([PAGES.key]);
-    // The layer's mark sits left of the tree line, in the same column as the stack row's mark; the titles line up.
+    // The layer's mark sits in its PR icon's slot, right of the tree line, in the other layer's icon column; the titles line up.
     const mark = (await top.locator('[data-docket-mark]').boundingBox())!;
     const tree = (await top.locator('[data-reviews-tree]').boundingBox())!;
-    const stackMark = (await page.locator(`[data-reviews-row="${PAGES.key}"] [data-docket-mark]`).boundingBox())!;
-    expect(mark.x + mark.width).toBeLessThanOrEqual(tree.x);
-    expect(Math.round(mark.x)).toBe(Math.round(stackMark.x));
+    const otherSlot = (await bottom.locator('.ib-rvr-mark').boundingBox())!;
+    expect(tree.x + tree.width).toBeLessThanOrEqual(mark.x);
+    expect(Math.round((await top.locator('.ib-rvr-mark').boundingBox())!.x)).toBe(Math.round(otherSlot.x));
     const layerTitle = (layer: typeof top) => layer.locator('.ib-rvr-t').evaluate((el) => Math.round(el.getBoundingClientRect().left));
     expect(await layerTitle(top)).toBe(await layerTitle(bottom));
     await shot(page, '04-stack-layer.png');

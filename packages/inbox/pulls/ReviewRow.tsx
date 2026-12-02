@@ -9,9 +9,10 @@
  * it the status words in their colours, Medium or Low, the repository and number (`PhoneLine`).
  *
  * A marked row (the person's Reviewed mark, ReviewedMark.tsx) shows a green check, or "New commits"' refresh mark, in
- * place of its PR's or stack's icon; a row in the person's docket shows the docket mark before that (DocketMark.tsx).
- * A screen reader hears a closed row once, in this order: Docket when in it, Reviewed or New commits when marked, its
- * mark's state, the title, the risk, failing checks, the agent, the status words, the number and repository, the age.
+ * place of its PR's or stack's icon; a row in the person's docket shows the docket's clipboard there instead, with a
+ * marked row's look as a dot on its corner (DocketMark.tsx). A shipping row's ship mark keeps the place.
+ * A screen reader hears a closed row once, in this order: "Docket" when in it ("Docket · Reviewed" or "Docket · New
+ * commits" when marked too), else Reviewed or New commits when marked, its mark's state, the title, the risk, failing checks, the agent, the status words, the number and repository, the age.
  */
 import type { InboxPull, InboxPullLink, InboxPullRiskAutoRun, InboxPullRiskJudgment, InboxPullStack, InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
@@ -36,7 +37,7 @@ import { shipLook, type InboxShipView } from '@plannotator/core/inbox-pull-hando
 import { ShipMark, ShipWater, ShipWords } from './ShipRow';
 import { PULL_STATE_WORD } from './stateWord';
 import { ReviewedMarkIcon, usePullReviewedLook, useRowReviewedLook } from './ReviewedMark';
-import { rowInDocket, useDocket } from './docket';
+import { DOCKET_WORD, rowInDocket, useDocket } from './docket';
 import { DocketRowMark } from './DocketMark';
 
 /**
@@ -231,8 +232,11 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   // the place of the PR's (or stack's) icon; a shipping row's ship mark keeps that place.
   const marked = useRowReviewedLook(row);
   const reviewedMark = look === 'shipping' || look === 'stuck' ? null : marked;
-  // In the person's docket (docket.ts): any open PR of the row. Its mark goes at the very front, before the PR's own.
+  // In the person's docket (docket.ts): any open PR of the row. Its clipboard takes the same place (a Reviewed mark
+  // becomes a dot on it); a shipping row's ship mark keeps that place, and a screen reader still hears "Docket".
   const docketed = rowInDocket(row, useDocket());
+  const shipMark = look === 'shipping' || look === 'stuck';
+  const docketMark = docketed && !shipMark;
   return (
     <button
       type="button"
@@ -257,10 +261,12 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
     >
       {ship && look && look !== 'merged' && <ShipWater ship={ship} />}
       <span className="ib-rvr-l1">
-        {docketed && <DocketRowMark />}
-        <span className="ib-rvr-mark" aria-hidden={reviewedMark ? undefined : 'true'}>
-          {look === 'shipping' || look === 'stuck' ? (
+        {docketed && shipMark && <span className="ib-sr">{DOCKET_WORD}, </span>}
+        <span className="ib-rvr-mark" aria-hidden={reviewedMark || docketMark ? undefined : 'true'}>
+          {shipMark ? (
             <ShipMark />
+          ) : docketMark ? (
+            <DocketRowMark reviewed={reviewedMark} />
           ) : reviewedMark ? (
             <ReviewedMarkIcon look={reviewedMark} size={line.kind === 'stack' ? 15 : 14} />
           ) : line.kind === 'stack' ? (
@@ -273,7 +279,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
             <Icon name={line.mark ?? 'laptop'} size={15} />
           )}
         </span>
-        {reviewedMark && <span className="ib-sr">, </span>}
+        {(reviewedMark || docketMark) && <span className="ib-sr">, </span>}
         {markWords && <span className="ib-sr">{markWords}, </span>}
         <Title text={title} />
         {ship && look === 'stuck' && <ShipWords ship={ship} now={now} />}
@@ -396,6 +402,8 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
   const reviewedMark = look === 'shipping' || look === 'stuck' ? null : marked;
   const docket = useDocket();
   const docketed = inboxPullIsOpen(layer) && Object.hasOwn(docket, layer.key);
+  const shipMark = look === 'shipping' || look === 'stuck';
+  const docketMark = docketed && !shipMark;
   return (
     <button
       type="button"
@@ -415,10 +423,12 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
       {/* The tree line from the stack down to this layer: an element of the row, so it is always drawn on it. */}
       <span className="ib-rvr-tree" aria-hidden="true" data-reviews-tree="" />
       <span className="ib-rvr-l1">
-        {docketed && <DocketRowMark />}
-        <span className="ib-rvr-mark" aria-hidden={reviewedMark ? undefined : 'true'}>
-          {look === 'shipping' || look === 'stuck' ? (
+        {docketed && shipMark && <span className="ib-sr">{DOCKET_WORD}, </span>}
+        <span className="ib-rvr-mark" aria-hidden={reviewedMark || docketMark ? undefined : 'true'}>
+          {shipMark ? (
             <ShipMark />
+          ) : docketMark ? (
+            <DocketRowMark reviewed={reviewedMark} />
           ) : reviewedMark ? (
             <ReviewedMarkIcon look={reviewedMark} size={14} />
           ) : (
@@ -427,7 +437,7 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
             </span>
           )}
         </span>
-        {reviewedMark && <span className="ib-sr">, </span>}
+        {(reviewedMark || docketMark) && <span className="ib-sr">, </span>}
         <span className="ib-sr">{prStateWords(layer.state, layer.platform)}, </span>
         <Title text={layer.title} />
         {ship && look === 'stuck' && <ShipWords ship={ship} now={now} />}

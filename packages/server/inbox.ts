@@ -1657,8 +1657,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const threadPullsInPlay = (records: readonly InboxThreadPull[]) => {
     const seen = records.map((record) => ({ key: record.pull, state: record.state === "unknown" ? ("open" as const) : record.state }));
     if (pullHidden.settle(seen)) pullHiddenChanged();
-    // The docket forgets a thread PR seen merged or closed the same way (a PR closed unmerged is never in the lists).
-    pullDocket.settle(seen);
+    // The docket forgets a thread PR seen merged or closed after it went in (a record can be older than a reopen).
+    pullDocket.settle(records.map((record, i) => ({ ...seen[i]!, seen_at: record.read_at })));
     const out = new Map<string, Map<string, PullToHide>>();
     const add = (threadId: string, pull: PullToHide) => {
       let pulls = out.get(threadId);

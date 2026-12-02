@@ -52,8 +52,12 @@ export interface InboxPullDocketStore {
   all(): Record<string, InboxPullDocketEntry>;
   /** Puts these PRs in (one already in keeps its time) or takes them out. */
   change(input: { keys: readonly string[]; on: boolean }, now: Date): Record<string, InboxPullDocketEntry>;
-  /** A read of the forges: a PR in the docket seen merged or closed leaves it. A PR the read does not list stays. */
-  settle(pulls: readonly Pick<InboxPull, "key" | "state">[]): boolean;
+  /**
+   * A read of the forges: a PR in the docket seen merged or closed leaves it. A PR the read does not list stays.
+   * `seen_at` (a thread's stored PR record's read time, which can be old): it settles only when read after the PR went
+   * in, so a PR reopened since its record was written is never taken out again. Absent: a read just now.
+   */
+  settle(pulls: readonly (Pick<InboxPull, "key" | "state"> & { seen_at?: string | null })[]): boolean;
 }
 
 export function createInboxPullDocket(dataDir: string): InboxPullDocketStore {
@@ -121,7 +125,12 @@ export function createInboxPullDocket(dataDir: string): InboxPullDocketStore {
       if (map.size === 0) return false;
       let changed = false;
       for (const pull of pulls) {
-        if ((pull.state === "merged" || pull.state === "closed") && map.delete(pull.key)) changed = true;
+        if (pull.state !== "merged" && pull.state !== "closed") continue;
+        const entry = map.get(pull.key);
+        if (!entry) continue;
+        if (pull.seen_at !== undefined && !(pull.seen_at !== null && Date.parse(pull.seen_at) > Date.parse(entry.at))) continue;
+        map.delete(pull.key);
+        changed = true;
       }
       if (changed) save(map);
       return changed;

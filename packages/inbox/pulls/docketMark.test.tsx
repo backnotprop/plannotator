@@ -3,7 +3,9 @@
  * over the list, the board beside it, and the PR page's toggle. What regresses:
  *  - the row menu not leading with Add to docket (then Mark reviewed), or its item writing anything but the row's open
  *    PRs with `on`; a refused write leaving the row in the docket without a word;
- *  - a row in the docket without its mark at the front (before the PR's own mark), or a row not in it with one;
+ *  - a row in the docket without its clipboard in the PR icon's place (the icon's slot, nothing added before it), or a
+ *    row not in it with one; its name not "Docket", "Docket · Reviewed" or "Docket · New commits" as the row's Reviewed
+ *    look is; the PR's state words no longer said; a stack's or a layer's row not drawn the same way;
  *  - the Docket view showing rows not in it, an empty docket saying anything but "Nothing in your docket";
  *  - the line over the list not saying "Docket · N of M reviewed";
  *  - the board beside the list not following the Docket view, or following it when another view is on;
@@ -144,7 +146,10 @@ const openMenu = (n: number) =>
     rowEl(n)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
   });
 
-test('the row menu leads with Add to docket; a press puts the row in at once, its mark at the front, and sends its PR', async () => {
+/** A row's PR-icon slot: the docket's mark in it (in place of the PR's icon), else null. */
+const slotMark = (row: Element) => row.querySelector('.ib-rvr-l1 > .ib-rvr-mark > [data-docket-mark]');
+
+test('the row menu leads with Add to docket; a press puts the row in at once, its mark in the PR icon’s place, and sends its PR', async () => {
   if (!hasDom) return;
   mount(<Reviews filter="all" />);
   expect($('[data-docket-mark]')).toBeNull();
@@ -152,11 +157,15 @@ test('the row menu leads with Add to docket; a press puts the row in at once, it
   expect($$('[data-reviews-menu] [role="menuitem"]').map((item) => item.textContent)).toEqual(['Add to docket', 'Mark reviewed', 'Hide pull request']);
   expect($('[data-reviews-docket="off"]')).toBeNull();
   await act(async () => $('[data-reviews-docket="on"]')!.click());
-  // At the front of the line, before the PR's own mark; the other rows have none.
+  // In the PR icon's slot, in its place (nothing before the slot); named, the PR's state still said; the other rows have none.
   const line = rowEl(7)!.querySelector('.ib-rvr-l1')!;
-  expect(line.firstElementChild!.hasAttribute('data-docket-mark')).toBe(true);
-  expect(line.firstElementChild!.nextElementSibling!.classList.contains('ib-rvr-mark')).toBe(true);
+  expect(line.firstElementChild!.classList.contains('ib-rvr-mark')).toBe(true);
+  expect(slotMark(rowEl(7)!)!.getAttribute('aria-label')).toBe('Docket');
+  expect(line.querySelector('.ib-rvr-mark')!.getAttribute('aria-hidden')).toBeNull();
+  expect(line.querySelector('.ib-rvr-mark [data-card-mark-kind="pr"]')).toBeNull();
+  expect(line.textContent).toContain('Open pull request');
   expect(rowEl(8)!.querySelector('[data-docket-mark]')).toBeNull();
+  expect(rowEl(8)!.querySelector('.ib-rvr-mark [data-card-mark-kind="pr"]')).not.toBeNull();
   expect(sent.map((s) => [new URL(s.url, 'http://x').pathname, s.body.keys, s.body.on])).toEqual([['/api/inbox/pulls/docket', [key(7)], true]]);
   await act(async () => sent[0]!.answer(200, { docket: { [key(7)]: IN } }));
   await settle();
@@ -166,6 +175,27 @@ test('the row menu leads with Add to docket; a press puts the row in at once, it
   await act(async () => $('[data-reviews-docket="off"]')!.click());
   expect(rowEl(7)!.querySelector('[data-docket-mark]')).toBeNull();
   expect(sent[1]!.body).toMatchObject({ keys: [key(7)], on: false });
+});
+
+test('a docket row also marked: the clipboard keeps the place, the Reviewed look a dot on it, named with both words', async () => {
+  if (!hasDom) return;
+  await act(async () => docket.takeDocket({ [key(7)]: IN, [key(8)]: IN }));
+  // 7 marked at its head now (Reviewed); 8 marked at an older head (New commits).
+  const mark = (sha: string) => ({ at: IN.at, sha });
+  await act(async () => marks.takeReviewedMarks({ [key(7)]: mark(head(7)), [key(8)]: mark('f'.repeat(40)) }));
+  mount(<Reviews filter="all" />);
+  for (const [n, look, word] of [[7, 'reviewed', 'Docket · Reviewed'], [8, 'new_commits', 'Docket · New commits']] as const) {
+    const front = slotMark(rowEl(n)!)!;
+    expect(front.getAttribute('aria-label')).toBe(word);
+    expect(front.querySelector('[data-docket-dot]')!.getAttribute('data-docket-dot')).toBe(look);
+    // One mark in the slot: the Reviewed mark's own check is not drawn beside it.
+    expect(rowEl(n)!.querySelector('.ib-rvr-rv')).toBeNull();
+    expect(rowEl(n)!.getAttribute('data-reviewed-look')).toBe(look);
+  }
+  // Out of the docket: its Reviewed look's own mark is back in the slot.
+  await act(async () => docket.takeDocket({ [key(7)]: IN }));
+  expect(rowEl(8)!.querySelector('[data-docket-mark]')).toBeNull();
+  expect(rowEl(8)!.querySelector('.ib-rvr-mark .ib-rvr-rv')!.getAttribute('aria-label')).toBe('New commits');
 });
 
 test('a refused change takes the row back out, and the toast says the server words', async () => {
@@ -198,7 +228,7 @@ test('while Others is still being read, the Docket view says it is reading, not 
   expect($('[data-pulls-empty="view-docket"]')).toBeNull();
 });
 
-test('a stack with one layer in the docket: the stack row has the mark; unfolded, only that layer row has its own', async () => {
+test('a stack with one layer in the docket: the stack row has the mark in its icon’s place; unfolded, only that layer row has its own', async () => {
   if (!hasDom) return;
   const stackedModel: InboxPullsAnswer = { ...MODEL, pulls: [pull(20), pull(21, { base: 'b20' })] };
   const stackedAnswer = reviewsOfPulls(stackedModel);
@@ -206,13 +236,18 @@ test('a stack with one layer in the docket: the stack row has the mark; unfolded
   expect(stackRow.pull_keys.sort()).toEqual([key(20), key(21)]);
   await act(async () => docket.takeDocket({ [key(21)]: IN }));
   mount(<ReviewsList answer={stackedAnswer} model={stackedModel} rows={stackedAnswer.rows} filter="all" projectNames={new Map()} selected={null} phone={false} onOpen={() => {}} onNew={() => {}} />);
-  expect($(`[data-reviews-row="${stackRow.id}"] .ib-rvr-l1`)!.firstElementChild!.hasAttribute('data-docket-mark')).toBe(true);
+  const stackEl = $(`[data-reviews-row="${stackRow.id}"]`)!;
+  expect(slotMark(stackEl)!.getAttribute('aria-label')).toBe('Docket');
+  // The stack's words are still said after it.
+  expect(stackEl.querySelector('.ib-rvr-l1')!.textContent).toContain('A stack of 2 pull requests');
   await act(async () => $(`[data-reviews-stack-toggle="${stackRow.id}"]`)!.click());
   const layer = (n: number) => $(`[data-reviews-layer="${key(n)}"]`)!;
-  // A layer's row (.ib-rvr-child, whose mark the stylesheet puts left of the tree line) leads with the mark.
+  // A layer's row: the mark in its PR icon's slot, the tree line before it untouched; the other layer keeps its PR icon.
   expect(layer(21).classList.contains('ib-rvr-child')).toBe(true);
-  expect(layer(21).querySelector('.ib-rvr-l1')!.firstElementChild!.hasAttribute('data-docket-mark')).toBe(true);
+  expect(slotMark(layer(21))!.getAttribute('aria-label')).toBe('Docket');
+  expect(layer(21).querySelector('.ib-rvr-l1')!.textContent).toContain('Open pull request');
   expect(layer(20).querySelector('[data-docket-mark]')).toBeNull();
+  expect(layer(20).querySelector('.ib-rvr-mark [data-card-mark-kind="pr"]')).not.toBeNull();
 });
 
 test('the line over the Docket view: "Docket · N of M reviewed" and its ×', () => {

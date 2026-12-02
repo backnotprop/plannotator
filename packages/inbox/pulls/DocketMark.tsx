@@ -1,17 +1,17 @@
 /**
- * The docket's look (docket.ts): its mark (a clipboard with a list, Lucide clipboard-list, ISC), drawn at the front of a
- * Reviews row in the docket, before the PR's own mark (the owner: "I think docket icon better up front"), and the PR
- * page's Docket toggle in its bar, beside Reviewed, pressed while the PR is in the docket.
+ * The docket's look (docket.ts): its mark (a clipboard with a list, Lucide clipboard-list, ISC) and the PR page's
+ * Docket toggle in its bar, beside Reviewed, pressed while the PR is in the docket.
  *
- * The front of the rows: while any row the list shows is in the docket, every row keeps the mark's room
- * (`.ib-prlist:has(.ib-rvr-dk)` in inbox.css), so titles and the PRs' marks stay in one column whether a row has the
- * mark or not; a layer's row draws it in the same first column, left of the tree line. With none in it, the rows are
- * drawn as they always were.
+ * A Reviews row in the docket shows the clipboard in its PR's (or stack's) icon's place, its 15px slot, as the Reviewed
+ * mark does (the owner's pick, 2026-12-02, "I · In the PR icon's place": nothing in the list moves). A row also marked
+ * Reviewed, or with New commits since, shows that look as a small dot on the clipboard's corner. A shipping row's ship
+ * mark keeps the place (ReviewRow.tsx).
  */
 import { inboxPullIsOpen, type InboxPull } from '@plannotator/core/inbox-types';
 import { Tip } from '../components/Tip';
 import { changeDocketWithToast, DOCKET_WORD, useDocket } from './docket';
 import type { Toast } from './hiddenPulls';
+import { NEW_COMMITS_WORD, REVIEWED_WORD, type ReviewedLook } from './reviewedMarks';
 
 const CLIPBOARD = 'M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1ZM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01';
 
@@ -24,13 +24,29 @@ export function DocketGlyph({ size }: { size?: number }) {
   );
 }
 
-/** At the front of a row in the docket; a screen reader hears "Docket" first. */
-export function DocketRowMark() {
+/** The words of a docket row's mark: its name and its tooltip ("Docket", "Docket · Reviewed", "Docket · New commits"). */
+export const docketMarkWord = (reviewed: ReviewedLook | null): string =>
+  reviewed ? `${DOCKET_WORD} · ${reviewed === 'reviewed' ? REVIEWED_WORD : NEW_COMMITS_WORD}` : DOCKET_WORD;
+
+/** The dot's glyph (10-unit view, white on the dot): the Reviewed check, or New commits' refresh. */
+const DOT_GLYPH: Record<ReviewedLook, string> = { reviewed: 'M2.7 5.2l1.6 1.6 3.1-3.4', new_commits: 'M7.4 3.6A2.7 2.7 0 1 0 7.6 6M7.6 1.9v1.9H5.7' };
+
+/** A docket row's mark, in the PR icon's place; `reviewed`: the row's Reviewed look, a dot on its corner. */
+export function DocketRowMark({ reviewed }: { reviewed: ReviewedLook | null }) {
+  const word = docketMarkWord(reviewed);
   return (
-    <span className="ib-rvr-dk" data-docket-mark="">
-      <DocketGlyph size={14} />
-      <span className="ib-sr">{DOCKET_WORD}, </span>
-    </span>
+    <Tip content={word}>
+      <span className="ib-rvr-dk" data-docket-mark="" role="img" aria-label={word}>
+        <DocketGlyph size={14} />
+        {reviewed && (
+          <span className="ib-rvr-dk-dot" data-docket-dot={reviewed} aria-hidden="true">
+            <svg viewBox="0 0 10 10" focusable="false">
+              <path d={DOT_GLYPH[reviewed]} />
+            </svg>
+          </span>
+        )}
+      </span>
+    </Tip>
   );
 }
 
