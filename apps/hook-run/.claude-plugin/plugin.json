@@ -1,7 +1,7 @@
 {
   "name": "plannotator-run",
   "description": "Helps the plannotator plugin open annotate, review and last on Claude Code 2.1.326 and later.",
-  "version": "0.29.11",
+  "version": "0.29.12",
   "author": {
     "name": "backnotprop"
   },
