@@ -2534,6 +2534,13 @@ describe("Mine, To review and Others (the list's filters)", () => {
 describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the end)", () => {
   const PR412 = "github.com/northwind/billing-svc#412";
   const SHA412 = "412".padStart(40, "a");
+  /** What the forge says of the PR now (an approval asks it first, as Merge does): open, at `sha`. */
+  const forgeHead = (w: { forge: Forge }, sha: string, endpoint = "repos/northwind/billing-svc/pulls/412") => {
+    w.forge.rest = (cli, args) =>
+      args.length === 4 && args[0] === "api" && args[3] === endpoint
+        ? { stdout: JSON.stringify(cli === "glab" ? { state: "opened", sha } : { state: "open", head: { sha } }), stderr: "", exitCode: 0 }
+        : null;
+  };
 
   test("GitHub: one review on the PR, pinned to the commit read, as the review app's provider posts it", async () => {
     const w = await world({ codeReview: true });
@@ -2557,6 +2564,7 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     await w.send("Ready.", "posting");
     await w.pulls();
     const review = { key: PR412, head_sha: SHA412, action: "approve", body: "Ship it." };
+    forgeHead(w, SHA412);
     expect((await w.review(review)).status).toBe(200);
     const again = await w.review(review);
     expect(again.status).toBe(409);
@@ -2572,11 +2580,33 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     await w.pulls();
     expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "One question." })).status).toBe(200);
     expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
+    forgeHead(w, SHA412);
     expect((await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" })).status).toBe(200);
     const marks = ((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!;
     expect(Object.keys(marks)).toEqual([PR412]);
     expect(marks[PR412]!.sha).toBe(SHA412);
     expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual(marks);
+  });
+
+  test("approve asks the forge first, as Merge does: a push since (even at the list's head), an older commit still on the PR, or a forge that can't say approves nothing and marks nothing", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    const pushed = "b".repeat(40);
+    forgeHead(w, pushed);
+    const moved = await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" });
+    expect(moved.status).toBe(409);
+    expect(await moved.json()).toMatchObject({ code: "pull_moved", error: "This pull request has new commits since you read it." });
+    expect(w.forge.calls.some((c) => c.args.length === 4 && c.args[3] === "repos/northwind/billing-svc/pulls/412")).toBe(true);
+    // An older commit GitHub would still take a review at: a comment posts there, an approval does not.
+    w.forge.prCommits = [SHA412, pushed];
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "On what I read." })).status).toBe(200);
+    expect(w.post.calls).toHaveLength(1);
+    w.forge.rest = undefined;
+    const unread = await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" });
+    expect(((await unread.json()) as { code: string }).code).toBe("pull_head_unknown");
+    expect(w.post.calls).toHaveLength(1);
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
   });
 
   test("Mark reviewed and Mark not reviewed (POST /pulls/reviewed): stamped with the commit the window showed over a newer list head, the list's head when it sent none, kept in the file, gone when taken off", async () => {
@@ -2682,6 +2712,7 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
       cmd === "glab" && args[1] === "projects/northwind%2Fdata%2Fledger/merge_requests/61" && args.length === 2
         ? { stdout: JSON.stringify({ diff_refs: { base_sha: "c".repeat(40), start_sha: "d".repeat(40), head_sha: sha } }), stderr: "", exitCode: 0 }
         : { stdout: "{}", stderr: "", exitCode: 0 };
+    forgeHead(w, sha, "projects/northwind%2Fdata%2Fledger/merge_requests/61");
     const res = await w.review({ key, head_sha: sha, action: "approve", body: "Looks right.", fileComments: [{ path: "ledger.py", line: 4, side: "RIGHT", body: "Nit." }] });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { submission: { status: string } }).submission.status).toBe("complete");

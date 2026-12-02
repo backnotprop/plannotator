@@ -38,7 +38,10 @@ import { ShipMark, ShipWater, ShipWords } from './ShipRow';
 import { PULL_STATE_WORD } from './stateWord';
 import { ReviewedMarkIcon, usePullReviewedLook, useRowReviewedLook } from './ReviewedMark';
 import { DOCKET_WORD, rowInDocket, useDocket } from './docket';
-import { DocketRowMark } from './DocketMark';
+import { DocketRowMark, docketMarkWord } from './DocketMark';
+import { NEW_COMMITS_WORD, REVIEWED_WORD } from './reviewedMarks';
+import { useRowPick } from './reviewPicks';
+import { PickMark } from '../components/PickBar';
 
 /**
  * The PR author's profile picture (the person's own PRs too; a stack's bottom layer's author), read through the
@@ -237,12 +240,17 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const docketed = rowInDocket(row, useDocket());
   const shipMark = look === 'shipping' || look === 'stuck';
   const docketMark = docketed && !shipMark;
+  // Picking (reviewPicks.tsx): the box takes the same place, so no title moves; the marks it covers are still said.
+  const pick = useRowPick(row);
+  const coveredWords = pick && (docketMark || reviewedMark) ? (docketMark ? docketMarkWord(reviewedMark) : reviewedMark === 'reviewed' ? REVIEWED_WORD : NEW_COMMITS_WORD) : null;
   return (
     <button
       type="button"
-      className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow${row.move === 'on_you' && row.reviewed ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}`}
+      className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow${row.move === 'on_you' && row.reviewed ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}${pick?.picked ? ' ib-picked' : ''}`}
       data-reviewed-look={marked ?? undefined}
       data-docket={docketed ? '' : undefined}
+      aria-pressed={pick ? pick.picked : undefined}
+      data-reviews-failed={pick?.failed ? '' : undefined}
       onClick={onOpen}
       onPointerEnter={(event) => titleWhenCut(event, title)}
       aria-current={selected ? 'true' : undefined}
@@ -262,8 +270,10 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
       {ship && look && look !== 'merged' && <ShipWater ship={ship} />}
       <span className="ib-rvr-l1">
         {docketed && shipMark && <span className="ib-sr">{DOCKET_WORD}, </span>}
-        <span className="ib-rvr-mark" aria-hidden={reviewedMark || docketMark ? undefined : 'true'}>
-          {shipMark ? (
+        <span className="ib-rvr-mark" aria-hidden={!pick && (reviewedMark || docketMark) ? undefined : 'true'}>
+          {pick ? (
+            <PickMark on={pick.picked} />
+          ) : shipMark ? (
             <ShipMark />
           ) : docketMark ? (
             <DocketRowMark reviewed={reviewedMark} />
@@ -279,10 +289,18 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
             <Icon name={line.mark ?? 'laptop'} size={15} />
           )}
         </span>
+        {coveredWords && <span className="ib-sr">{coveredWords}</span>}
         {(reviewedMark || docketMark) && <span className="ib-sr">, </span>}
         {markWords && <span className="ib-sr">{markWords}, </span>}
         <Title text={title} />
         {ship && look === 'stuck' && <ShipWords ship={ship} now={now} />}
+        {/* A pick a run left out or the forge refused: why, where Ship's stuck words go, in their look. */}
+        {pick?.failed && (
+          <span className="ib-rvr-fail" title={pick.failed} data-reviews-fail-words="">
+            <span className="ib-sr">, </span>
+            {pick.failed}
+          </span>
+        )}
         <span className="ib-rvr-end">
           {ship && look && look !== 'stuck' && <ShipWords ship={ship} now={now} />}
           {high && <RiskMark judgment={judged} />}
@@ -389,7 +407,7 @@ const layerStateWord = (layer: InboxPull) => (layer.state === 'open' ? null : <s
  * reached by Tab after the stack's count, shows its own risk and failing checks, and opens like any row: selected, its
  * second line (the author, the number and repository, Medium or Low).
  */
-function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, menu, ship, onOpen }: { layer: InboxPull; place: string; selected: boolean; phone: boolean; now: number; judgments: RiskJudgments; riskFailed: RiskFailures; menu: boolean; ship: InboxShipView | null; onOpen: () => void }) {
+function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, menu, ship, picked, onOpen }: { layer: InboxPull; place: string; selected: boolean; phone: boolean; now: number; judgments: RiskJudgments; riskFailed: RiskFailures; menu: boolean; ship: InboxShipView | null; picked: boolean | null; onOpen: () => void }) {
   const look = shipLook(ship, now);
   const live = layer.state === 'open' || layer.state === 'draft';
   const judged = live ? (judgments[layer.key] ?? null) : null;
@@ -407,9 +425,10 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
   return (
     <button
       type="button"
-      className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow ib-rvr-child${selected ? ' ib-sel' : ''}`}
+      className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow ib-rvr-child${selected ? ' ib-sel' : ''}${picked ? ' ib-picked' : ''}`}
       data-reviewed-look={marked ?? undefined}
       data-docket={docketed ? '' : undefined}
+      aria-pressed={picked ?? undefined}
       onClick={onOpen}
       onPointerEnter={(event) => titleWhenCut(event, layer.title)}
       aria-current={selected ? 'true' : undefined}
@@ -424,8 +443,10 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
       <span className="ib-rvr-tree" aria-hidden="true" data-reviews-tree="" />
       <span className="ib-rvr-l1">
         {docketed && shipMark && <span className="ib-sr">{DOCKET_WORD}, </span>}
-        <span className="ib-rvr-mark" aria-hidden={reviewedMark || docketMark ? undefined : 'true'}>
-          {shipMark ? (
+        <span className="ib-rvr-mark" aria-hidden={picked === null && (reviewedMark || docketMark) ? undefined : 'true'}>
+          {picked !== null ? (
+            <PickMark on={picked} />
+          ) : shipMark ? (
             <ShipMark />
           ) : docketMark ? (
             <DocketRowMark reviewed={reviewedMark} />
@@ -497,6 +518,8 @@ export function ReviewStack(props: ReviewRowProps & { open: boolean; onToggle: (
   const stack = row.stacks[0]!;
   const n = stack.layers.length;
   const noun = pullNounWord(stack.platform);
+  // Picking: a pick is the whole stack (its open layers), so each open layer's row shows its box with the stack's.
+  const pick = useRowPick(row);
   return (
     <div className="ib-rvr-stk" data-reviews-stack={row.id} data-open={open ? '' : undefined}>
       <ReviewRowItem {...props} count={n} />
@@ -526,6 +549,7 @@ export function ReviewStack(props: ReviewRowProps & { open: boolean; onToggle: (
               riskFailed={riskFailed}
               menu={menuItem === layerItem(layer.key)}
               ship={ships?.get(layer.key) ?? null}
+              picked={pick && inboxPullIsOpen(layer) ? pick.picked : null}
               onOpen={() => onOpenLayer(layer)}
             />
           ))}

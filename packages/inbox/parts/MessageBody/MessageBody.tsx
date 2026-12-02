@@ -34,7 +34,8 @@ import { useFileRefs } from './useFileRefs';
 import { useQuestionCards } from './useQuestionCards';
 import { diagramFileReader } from '../../components/DiagramFileReader';
 import { useDiagramQuestionRoutes } from '../../ask/DiagramThreadScope';
-import { diagramAsk, messageSideSource } from '../../ask/sideSource';
+import { messageSideSource } from '../../ask/sideSource';
+import { diagramPartActions } from '../../ask/diagramPartActions';
 import { useBodyComments } from './useBodyComments';
 import { useMentionLink } from '../../mentionLinks';
 import { useCommentPictures } from '../../commentPictures';
@@ -78,7 +79,7 @@ export function MessageBody({
   const refRepo = useRefRepo(repo);
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
   const refUserLink = useMentionLink(message.author, refRepo);
-  const { side: diagramSide, reply: diagramReply, threadId: diagramThreadId } = useDiagramQuestionRoutes(message.id);
+  const { side: diagramSide, quote: diagramQuote, threadId: diagramThreadId } = useDiagramQuestionRoutes(message.id);
   // The body's pictures are drawn whole in a box; a very long one shows its top with "Show all"
   // (images.ts fitMessageImage, inbox.css). A click on a picture still opens it in the viewer.
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -196,8 +197,11 @@ export function MessageBody({
         textDeletions={comments !== undefined && message.author.kind === 'agent'}
         questionTextComments={comments !== undefined}
         suggestComment={comments?.suggest}
-        onAskDiagramAI={diagramAsk(message.id, context => messageSideSource(message,
-          { selected: context.text ?? '', blockId: '', blocks, annotations: commentList }), comments?.onSide ?? diagramSide, diagramReply)}
+        // In a thread a drawing is a poster that opens large, where its parts' cards are small (the owner, 2026-12-02).
+        nativeDiagramPoster nativeDiagramCompactCard
+        diagramPartActions={diagramPartActions('', { quote: diagramQuote, side: comments?.onSide ?? diagramSide, sideButton },
+          // As before: the source names the person's comments on the part's words (main's diagramAsk, context.text).
+          scope => messageSideSource(message, { selected: scope.text, blockId: '', blocks, annotations: commentList }))}
         renderExpandedDiagramFile={diagramFileReader(diagramThreadId, message.id)}
         onOpenDiagramFile={refsOn ? (ref) => openFileRefRef.current?.({ from: 'root', path: ref.path, line: ref.start, lineEnd: ref.end }) : undefined}
         onSide={comments?.onSide ? side : undefined}

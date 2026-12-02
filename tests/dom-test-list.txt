@@ -498,6 +498,7 @@ packages/review-editor/components/AllFilesCodeView.lifecycle.test.tsx
 packages/review-editor/components/AllFilesCodeView.flushTrailing.test.tsx
 packages/review-editor/components/AllFilesCodeView.hostLineNotes.test.tsx
 packages/review-editor/components/AllFilesCodeView.hostSemantic.test.tsx
+packages/review-editor/components/AllFilesCodeView.semanticDrawGuard.test.tsx
 packages/review-editor/components/AllFilesCodeView.generated.test.tsx
 packages/review-editor/components/AllFilesCodeView.autoViewed.test.tsx
 packages/review-editor/components/AllFilesCodeView.imagePreview.test.tsx
@@ -836,6 +837,7 @@ packages/inbox/pulls/paneReplyEscape.test.tsx
 packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/reviewedMark.test.tsx
 packages/inbox/pulls/docketMark.test.tsx
+packages/inbox/pulls/reviewPicks.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
 packages/inbox/compose/reviewBoxAsksFirst.test.tsx
@@ -1062,6 +1064,15 @@ packages/inbox/grid/gridPage.test.tsx
 packages/inbox/grid/gridPicks.test.tsx
 packages/inbox/listNudge.test.tsx
 packages/inbox/titleFilter.test.tsx
+packages/inbox/swarm/swarmCompose.test.tsx
+packages/inbox/swarm/swarmPhoneList.test.tsx
+packages/inbox/swarm/swarmThread.test.tsx
+packages/inbox/swarm/swarmPlanCard.test.tsx
+packages/inbox/swarm/swarmSettings.test.tsx
+packages/inbox/swarm/swarmAddRemove.test.tsx
+packages/inbox/swarm/swarmReply.test.tsx
+packages/inbox/swarm/swarmHiddenWindow.test.tsx
+packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx
 packages/ui/components/LaunchDialog.test.tsx
@@ -1097,10 +1108,12 @@ packages/ui/components/comments/commentsView.dom.test.tsx
 packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
 packages/inbox/components/InlineDiagrams.test.tsx
+packages/inbox/ask/diagramPartActions.test.tsx
 packages/ui/components/commentDrafts.reset.test.tsx
 packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx

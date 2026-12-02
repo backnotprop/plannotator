@@ -56,7 +56,7 @@ export function ReferenceDetails({ part, onOpenFile, pin, index, setIndex }: {
 }
 
 /** Keep the card beside its part as the drawing moves. Its header can also be dragged clear of the drawing. */
-export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
+export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen, compact }: {
   anchor: ScreenRect;
   /** With `pinBounds`: the part the note is about, which the note opens beside and never covers. */
   part?: ScreenRect;
@@ -77,6 +77,8 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   onEnter: () => void;
   onLeave: () => void;
   keyboardOpen: boolean;
+  /** A small popover (`NativeDiagramReview`'s `compactCard`). */
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState({ width: 0, height: 0, roomWidth: 0, roomHeight: 0, controls: [] as ScreenRect[] });
@@ -139,7 +141,7 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   }, [pan, onPan]);
   useEffect(() => () => { unpan.current?.(); unpan.current = undefined; moved.current = { by: 0, times: 0 }; }, []);
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
-    data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
+    data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined} data-compact={compact || undefined}
     style={note ? { left: note.left, top: note.top } : { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}
     onWheelCapture={e => e.stopPropagation()} onPointerEnter={onEnter} onPointerLeave={onLeave}
     onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}
@@ -159,10 +161,20 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   </div>;
 }
 
-export function RefActions({ onComment, onAsk }: { onComment?: () => void; onAsk?: () => void }) {
-  if (!onComment && !onAsk) return null;
+/** A button of a part's card: its icon and words, or with `iconOnly` its icon, named by its words. */
+export interface CardAction { label: string; icon: ReactNode; iconOnly?: boolean; run: () => void }
+
+export function CardActionButton({ action }: { action: CardAction }) {
+  return action.iconOnly
+    ? <Button type="button" size="icon" variant="ghost" className="ndr-icon-action" aria-label={action.label} title={action.label} onClick={action.run}>{action.icon}</Button>
+    : <Button type="button" size="xs" variant="ghost" onClick={action.run}>{action.icon}{action.label}</Button>;
+}
+
+export function RefActions({ onComment, onAsk, actions = [] }: { onComment?: () => void; onAsk?: () => void; actions?: readonly CardAction[] }) {
+  if (!onComment && !onAsk && !actions.length) return null;
   return <div className="ndr-actions">
     {onComment && <Button size="xs" variant="ghost" onClick={onComment}><MessageCircle />Comment</Button>}
+    {actions.map(action => <CardActionButton key={action.label} action={action} />)}
     {onAsk && <Button size="xs" variant="ghost" onClick={onAsk}><SparklesIcon />Ask AI</Button>}
   </div>;
 }
@@ -195,8 +207,10 @@ export function SavedNote({ number, text, onEdit, onDelete, onDeleted, onClose }
   </div>;
 }
 
-export function TextEditor({ initial, label, ask, original, onSubmit, onDone, onCancel, onChange }: {
+export function TextEditor({ initial, label, ask, original, lead, onSubmit, onDone, onCancel, onChange }: {
   initial: string; label: string; ask?: 'side' | 'thread'; original?: string;
+  /** At the start of the editor's one row of buttons (the part's other actions, as icons). */
+  lead?: ReactNode;
   onSubmit: (body: string) => SubmitResult; onDone: (body: string) => void; onCancel: () => void; onChange?: (body: string) => void;
 }) {
   const [text, setText] = useState(initial);
@@ -239,6 +253,7 @@ export function TextEditor({ initial, label, ask, original, onSubmit, onDone, on
       }} />
     {error && <div className="ndr-error" role="alert">{error.message}</div>}
     <div className="ndr-editor-actions">
+      {lead && <span className="ndr-editor-lead">{lead}</span>}
       {!ask && <Button size="xs" variant="ghost" onClick={onCancel} type="button">Cancel</Button>}
       <Button size={ask === 'side' ? 'icon' : 'xs'} disabled={busy || error?.unavailable || !text.trim() || (text.trim() === original)} type="button" onClick={() => void submit()} aria-label={ask === 'side' ? 'Send question' : undefined}>
         {ask === 'thread' ? 'Send question to thread' : ask === 'side' ? <ArrowUp /> : original !== undefined ? 'Save' : 'Add comment'}
