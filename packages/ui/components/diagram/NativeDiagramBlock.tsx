@@ -179,8 +179,8 @@ export function NativeDiagramBlock({
       },
     });
   });
-  // The part handed over was let go before a word was written (a double click zooms to it): the draft closes, as any
-  // viewer's does (`onHostDraft(null)`); a host whose box already holds words keeps them.
+  // The part a click had just handed over was let go (a double click zooms to it): the draft ends, as any viewer's does
+  // (`onHostDraft(null)`). What the host's box does then is the host's.
   const cancelRequest = onHostDraft && (() => {
     hostDraftId.current = null;
     onHostDraft(null);

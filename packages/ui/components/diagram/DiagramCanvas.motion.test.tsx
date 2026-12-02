@@ -11,7 +11,7 @@ import { NativeDiagramReview } from './NativeDiagramReview';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { NativeDiagramBlock } from './NativeDiagramBlock';
 import type { Block, HostDraft } from '../../types';
-import { PART_ZOOM_MAX } from './diagramCamera';
+import { axisRange, PART_ZOOM_MAX } from './diagramCamera';
 
 /** Reduced motion, as the person's system would ask for it (happy-dom's device setting). Returns the restore. */
 function preferReducedMotion(): () => void {
@@ -37,12 +37,15 @@ describe.if(hasDom)('diagram canvas motion', () => {
   let host: HTMLElement;
   let commits = 0;
   const restore: (() => void)[] = [];
+  // The canvas's size now (a test may resize it: `resize`).
+  let frame = FRAME;
   beforeEach(() => {
     commits = 0;
+    frame = FRAME;
     // The canvas laid out as a browser would: 1000 × 600 at the page's corner.
     const original = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function (this: Element) {
-      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, ...FRAME }) : original.call(this);
+      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, ...frame }) : original.call(this);
     };
     restore.push(() => { Element.prototype.getBoundingClientRect = original; });
   });
@@ -313,6 +316,128 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view().x).toBeCloseTo(bound, 5);
   });
 
+  test('a reveal far past a bound keeps the drawing in sight, and a drag back from there is 1:1 and rests where it lets go', async () => {
+    const handle = await bareCanvas();
+    const fit = view();
+    // A part far off to the left asks to be shown: the drawing would go wholly out of the frame to the right.
+    await act(async () => { handle().panIntoView({ left: -3000, top: 200, width: 40, height: 40 }); });
+    await wait(300);
+    // Held back: 120 px of the drawing still shows at the frame's right edge.
+    expect(view().x).toBeCloseTo(FRAME.width - 120, 5);
+    expect(view().scale).toBe(fit.scale);
+    await act(async () => {
+      pointer('pointerdown', empty(), 500, 300);
+      for (let i = 1; i <= 5; i++) pointer('pointermove', empty(), 500 - i * 10, 300);
+      pointer('pointerup', empty(), 450, 300);
+    });
+    expect(view().x).toBeCloseTo(FRAME.width - 170, 5);
+    await wait(300);
+    expect(view().x).toBeCloseTo(FRAME.width - 170, 5);
+  });
+
+  /** Fakes the page's `ResizeObserver` so a test can resize the canvas (`frame`) and tell its observers. */
+  function observeResizes() {
+    const callbacks = new Set<ResizeObserverCallback>();
+    const was = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe() { callbacks.add(this.callback); }
+      unobserve() {}
+      disconnect() { callbacks.delete(this.callback); }
+    } as unknown as typeof ResizeObserver;
+    restore.push(() => { globalThis.ResizeObserver = was; });
+    return (size: { width: number; height: number }) => act(async () => {
+      frame = size;
+      for (const callback of [...callbacks]) callback([], {} as ResizeObserver);
+    });
+  }
+  /** The canvas alone with a `width` × `height` drawing, never fitted above its drawn size. */
+  const drawingOf = (width: number, height: number) => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    return <DiagramCanvas svgNode={svg} targetSelector="[data-part]" dimmed={false} onSvgRoot={() => {}} onHoverElement={() => {}}
+      onClickElement={() => {}} onEscape={() => 'pass'} liveOverlay overlay={() => null} fitMaxScale={1} />;
+  };
+  const dragBy = (dx: number, lift = true) => act(async () => {
+    pointer('pointerdown', empty(), 500, 300);
+    for (let i = 1; i <= 10; i++) pointer('pointermove', empty(), 500 + (dx * i) / 10, 300);
+    if (lift) pointer('pointerup', empty(), 500 + dx, 300);
+  });
+
+  test('a frame that narrows under a small drawing at its right bound brings it back inside (was: 0 px of it left in sight)', async () => {
+    restore.push(preferReducedMotion());
+    const resize = observeResizes();
+    frame = { width: 1200, height: 800 };
+    await render(drawingOf(300, 200), '[data-diagram-svg] svg');
+    // Fit: drawn size, centred (x 450). Dragged to its right bound (x 900), 1:1 inside the bounds.
+    expect(view()).toEqual({ x: 450, y: 300, scale: 1 });
+    await dragBy(450);
+    expect(view().x).toBeCloseTo(900, 5);
+    // The Source pane opens: the frame halves.
+    await resize({ width: 600, height: 800 });
+    expect(view().x).toBeCloseTo(300, 5);
+    // Nothing is left as room: a drag further right stretches and springs back to the bound.
+    await dragBy(50);
+    expect(view().x).toBeCloseTo(300, 5);
+  });
+
+  test('a resize while the hand holds the drawing does not move it under the hand; letting go brings it inside the bounds', async () => {
+    const resize = observeResizes();
+    frame = { width: 1200, height: 800 };
+    await render(drawingOf(300, 200), '[data-diagram-svg] svg');
+    await dragBy(450, false);
+    const held = view();
+    await resize({ width: 600, height: 800 });
+    expect(view()).toEqual(held);
+    await act(async () => { pointer('pointerup', empty(), 950, 300); });
+    await wait(400);
+    expect(view().x).toBeCloseTo(300, 5);
+  });
+
+  test('a drawing that gets narrower while zoomed to its right end comes back inside the bounds (was: 0 px in sight)', async () => {
+    restore.push(preferReducedMotion());
+    await render(drawingOf(1400, 200), '[data-diagram-svg] svg');
+    for (let i = 0; i < 6; i++) await key('+');
+    const { scale } = view();
+    // To its right end: pushed far left and let go, it springs back to the bound.
+    await dragBy(-6000);
+    expect(view().x).toBeCloseTo(axisRange(1400 * scale, FRAME.width)[0], 5);
+    // The draft preview draws it narrower.
+    await act(async () => { root!.render(<Profiler id="diagram" onRender={() => { commits++; }}>{drawingOf(900, 200)}</Profiler>); });
+    expect(view().scale).toBe(scale);
+    expect(view().x).toBeCloseTo(axisRange(900 * scale, FRAME.width)[0], 5);
+  });
+
+  test('a click in a coast’s slow tail, where the drawing looks still, stops it and is a click', async () => {
+    const clicked: (Element | null)[] = [];
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 2000 1200');
+    const node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    node.setAttribute('data-part', '');
+    svg.appendChild(node);
+    await render(<DiagramCanvas svgNode={svg} targetSelector="[data-part]" dimmed={false} onSvgRoot={() => {}} onHoverElement={() => {}}
+      onClickElement={(el) => { clicked.push(el); }} onEscape={() => 'pass'} liveOverlay overlay={() => null} />, '[data-diagram-svg] svg');
+    await zoomIn();
+    // A slow throw (0.375 px/ms): it coasts for about half a second, under 0.15 px/ms after about 180 ms.
+    const t0 = performance.now();
+    await act(async () => {
+      pointerAt('pointerdown', empty(), 600, 300, t0);
+      for (let i = 1; i <= 8; i++) pointerAt('pointermove', empty(), 600 - i * 3, 300, t0 + i * 8);
+      pointerAt('pointerup', empty(), 576, 300, t0 + 66);
+    });
+    const released = view();
+    await wait(300);
+    const tail = view();
+    expect(tail.x).toBeLessThan(released.x - 1);
+    await act(async () => { pointer('pointerdown', node, 300, 200); pointer('pointerup', node, 300, 200); });
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0] === node).toBe(true);
+    // And it has stopped.
+    const stopped = view();
+    await wait(100);
+    expect(view()).toEqual(stopped);
+  });
+
   /** Unmounts the drawing, then counts the animation frames anything asks for over `ms`. */
   async function framesAfterUnmount(ms: number) {
     await act(async () => root!.unmount());
@@ -443,6 +568,49 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(drafts).toHaveLength(2);
     expect(drafts[1]).toBeNull();
     expect(part(1).closest('[data-native-hit]')!.hasAttribute('data-selected')).toBe(false);
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('a host composer: a double click never lets go of a draft of the part that was open before it, and still zooms', async () => {
+    restore.push(preferReducedMotion());
+    const drafts: (HostDraft | null)[] = [];
+    const block: Block = { id: 'block-0', type: 'code', language: 'plannotator-diagram', content: source, order: 0, startLine: 1 };
+    await render(<NativeDiagramBlock block={block} annotations={[]} notes="host" onHostDraft={d => { drafts.push(d); }} />);
+    const fit = view();
+    // Handed to the host's composer long before (the person may be writing in it)…
+    await click(part(1), 300, 200);
+    await wait(400);
+    // …then a double click on the same part.
+    await click(part(1), 300, 200);
+    await click(part(1), 301, 200);
+    expect(drafts.length).toBeGreaterThan(0);
+    expect(drafts.includes(null)).toBe(false);
+    expect(part(1).closest('[data-native-hit]')!.getAttribute('data-selected')).toBe('pinned');
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('a host composer: a double click on a part drafted from its card’s Comment closes the card its first click opened, lets go of nothing, and zooms', async () => {
+    restore.push(preferReducedMotion());
+    const withRefs = JSON.stringify({ ...spec, columns: [
+      { id: 'client', title: 'Client', tiles: ['Browser', 'Phone'] },
+      { id: 'server', title: 'Server', tiles: ['API'], refs: [{ kind: 'link', title: 'Runbook', url: 'https://example.org/runbook' }] },
+    ] });
+    const drafts: (HostDraft | null)[] = [];
+    const block: Block = { id: 'block-0', type: 'code', language: 'plannotator-diagram', content: withRefs, order: 0, startLine: 1 };
+    await render(<NativeDiagramBlock block={block} annotations={[]} notes="host" onHostDraft={d => { drafts.push(d); }} />);
+    const fit = view();
+    const index = host.querySelector('[data-native-focus][aria-label*="reference"]')!.getAttribute('data-native-focus')!;
+    const server = () => host.querySelector(`[data-native-hit="${index}"] rect`)!;
+    await click(server(), 300, 200);
+    const comment = [...host.querySelectorAll<HTMLButtonElement>('.ndr-card button')].find(b => b.textContent?.trim() === 'Comment' || b.getAttribute('aria-label') === 'Comment')!;
+    await act(async () => { comment.click(); });
+    expect(drafts).toHaveLength(1);
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    await wait(400);
+    await click(server(), 300, 200);
+    await click(server(), 301, 200);
+    expect(drafts).toHaveLength(1);
+    expect(host.querySelector('.ndr-card')).toBeNull();
     expect(view().scale).toBeGreaterThan(fit.scale);
   });
 

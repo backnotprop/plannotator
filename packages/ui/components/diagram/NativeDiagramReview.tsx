@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS } from '../RefHoverCard';
+import { DOUBLE_TAP_MS } from '../imageZoom';
 import { SparklesIcon } from '../SparklesIcon';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { AskDrawer, CardActionButton, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type CardAction, type SubmitResult } from './NativeDiagramCard';
@@ -65,10 +66,12 @@ export interface NativeDiagramReviewProps {
   /** The host owns the writing surface (for example, a native phone composer). */
   onRequestComment?: (anchor: NativeDiagramAnchor) => void;
   /**
-   * Opt-in, with `onRequestComment`: the part a click handed to the host was let go before a word was written there (a
-   * double click on a part with nothing to show: its first click handed it over, its second zooms to it instead). The
-   * block reports it as its `HostDraft` closing (`onHostDraft(null)`), so the host's composer closes if it is still
-   * empty. Absent: a double click on such a part does not zoom, and the part stays with the host.
+   * Opt-in, with `onRequestComment`: the part a click handed to the host was let go (a double click on a part with
+   * nothing to show: its first click handed it over, its second, within the double-click time, zooms to it instead).
+   * Only ever for a hand-off made by that first click: a draft of the part that was open before is never let go here.
+   * The block reports it as `onHostDraft(null)`; what the host's composer does then is the host's (the Inbox's
+   * document surface only forgets the draft: its composer stays open, with any words). Absent: a double click on such a
+   * part does not zoom, and the part stays with the host.
    */
   onCancelRequest?: () => void;
   onCreateComment?: (anchor: NativeDiagramAnchor, text: string) => SubmitResult;
@@ -330,6 +333,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   const chrome = useFrameChrome();
   // A part handed straight to the host's composer: its echo in `selectedPart` opens no card.
   const handedOff = useRef<string | null>(null);
+  // A click that handed a part to the host anew (no draft of it was open before): which part, and when. Only a double
+  // click begun by that very click may let the draft go (`onCancelRequest`).
+  const freshHandOff = useRef<{ key: string; at: number } | null>(null);
   const canvas = useRef<DiagramCanvasHandle | null>(null);
   const [card, setCard] = useState<Card | null>(null);
   const [asking, setAsking] = useState(false);
@@ -447,7 +453,10 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     if (part && !part.refs.length && !part.summary && writer && !compactCard && !chrome.finger() && (writer === 'frame' || !more)) {
       onSelectComment?.(null);
       if (writer === 'host') {
-        handedOff.current = partKey(anchor);
+        const key = partKey(anchor);
+        const open = handedOff.current === key || (!!drafting && partKey(drafting) === key);
+        freshHandOff.current = open ? null : { key, at: Date.now() };
+        handedOff.current = key;
         setCard(null);
         onSelectPart?.(anchor);
         onRequestComment!(anchor);
@@ -744,11 +753,15 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent liveOverlay
       fitWidth={frame ? FRAME_FIT : undefined}
       // A double click on a part shows it at a readable size. What its first click opened closes for the view: the card,
-      // or the empty comment editor (in the frame, or handed to the host's composer). Words already written stay open.
+      // or the empty comment editor in the frame. A draft that first click handed to the host's composer is let go
+      // (`onCancelRequest`); a host draft that was open before it is never touched. Words already written stay open.
       onDoubleClickElement={hit => {
         const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
         if (!part) return;
-        const key = partKey(part);        if (handedOff.current === key || (drafting && partKey(drafting) === key)) {
+        const key = partKey(part);
+        const fresh = freshHandOff.current;
+        freshHandOff.current = null;
+        if (fresh?.key === key && handedOff.current === key && Date.now() - fresh.at <= DOUBLE_TAP_MS) {
           // The host holds it: without a way to let it go there, the view stays as the first click left it.
           if (!onCancelRequest) return;
           handedOff.current = null;
