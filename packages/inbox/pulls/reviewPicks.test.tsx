@@ -331,6 +331,46 @@ test('a double-click or a held Enter only arms Approve and Merge; a press of its
   expect(document.activeElement?.hasAttribute('data-reviews-pick-count')).toBe(true);
 });
 
+test('arming in a narrow column moves nothing: the bar keeps its step, Merge is Confirm’s width from the start, and the second press there confirms', async () => {
+  if (!hasDom) return;
+  // A column where the bar fits at its full step only while no button says "Confirm": measured again once armed, it
+  // would step down and Docket would go into the ⋯, sliding Merge left under the second press.
+  const owner = (name: 'scrollWidth' | 'clientWidth') => {
+    let proto: object | null = HTMLElement.prototype;
+    while (proto && !Object.getOwnPropertyDescriptor(proto, name)) proto = Object.getPrototypeOf(proto);
+    return proto!;
+  };
+  const saved = (['scrollWidth', 'clientWidth'] as const).map((name) => [name, owner(name), Object.getOwnPropertyDescriptor(owner(name), name)!] as const);
+  const isBar = (el: Element) => el.hasAttribute('data-reviews-pick-bar');
+  const wide = (el: Element) => (el.getAttribute('data-fit') === 'full' && (el.textContent ?? '').includes('Confirm') ? 320 : 290);
+  Object.defineProperty(owner('clientWidth'), 'clientWidth', { configurable: true, get(this: Element) { return isBar(this) ? 300 : saved[1]![2].get!.call(this); } });
+  Object.defineProperty(owner('scrollWidth'), 'scrollWidth', { configurable: true, get(this: Element) { return isBar(this) ? wide(this) : saved[0]![2].get!.call(this); } });
+  try {
+    mount();
+    await selectFromMenu(7);
+    const bar = $('[data-reviews-pick-bar]')!;
+    expect(bar.getAttribute('data-fit')).toBe('full');
+    expect(bulk('docket')).not.toBeNull();
+    const merge = bulk('merge')!;
+    const before = [...bar.children].map((el) => el.getAttribute('data-reviews-bulk') ?? el.className);
+    // Already as wide as the wider of "Merge" and "Confirm".
+    expect(merge.getAttribute('data-size-as')).toBe('Confirm');
+
+    click(merge);
+    expect(merge.textContent).toBe('Confirm');
+    expect(merge.getAttribute('data-size-as')).toBe('Merge');
+    expect(bar.getAttribute('data-fit')).toBe('full');
+    expect([...bar.children].map((el) => el.getAttribute('data-reviews-bulk') ?? el.className).filter((name) => name !== 'ib-rvpick-note')).toEqual(before);
+    expect(bulk('merge')).toBe(merge);
+
+    later();
+    click(merge);
+    expect(sent.map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/merge', key(7)]]);
+  } finally {
+    for (const [name, proto, descriptor] of saved) Object.defineProperty(proto, name, descriptor);
+  }
+});
+
 test('a confirm whose picks or heads change is dropped: changed back, it is not armed again', async () => {
   if (!hasDom) return;
   mount();

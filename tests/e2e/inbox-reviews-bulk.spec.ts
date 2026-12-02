@@ -194,7 +194,10 @@ test('pick from the row menu, nothing moves; Merge asks then goes one by one, a 
 
     // 2. Merge: asks first (a double-click's second click confirms nothing), then one at a time after a press of its
     //    own; the refusal stays picked with the forge's words.
-    await bulk('merge').dblclick();
+    //    Arming moves nothing: the second press goes where the first one went, not where Playwright finds Merge again.
+    const spot = (await bulk('merge').boundingBox())!;
+    const at = { x: spot.x + spot.width / 2, y: spot.y + spot.height / 2 };
+    await page.mouse.dblclick(at.x, at.y);
     const note = bar.locator('[data-reviews-confirm="merge"]');
     await expect(note.locator('.ib-rvpick-say')).toHaveText('Click again to merge 2 pull requests. A merge can’t be undone.');
     await expect(bulk('merge')).toHaveText('Confirm');
@@ -202,7 +205,8 @@ test('pick from the row menu, nothing moves; Merge asks then goes one by one, a 
     await shot(page, '02-merge-confirm.png');
     // The person's pause before the second press (no press within 500 ms of the first confirms).
     await page.waitForTimeout(600);
-    await bulk('merge').click();
+    expect(Math.round((await bulk('merge').boundingBox())!.x)).toBe(Math.round(spot.x));
+    await page.mouse.click(at.x, at.y);
     await expect.poll(() => asked).toEqual(['merge #614', 'merge #612']);
     await expect(rowOf(RECEIPT)).toHaveCount(0);
     await expect(rowOf(EXPORT)).toHaveAttribute('aria-pressed', 'true');

@@ -188,6 +188,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
       aria-describedby={confirming?.verb === verb ? 'ib-rvpick-note' : undefined}
       data-reviews-confirm-button=""
       data-reviews-bulk={verb}
+      data-size-as={confirming?.verb === verb ? label : 'Confirm'}
     >
       {confirming?.verb === verb ? 'Confirm' : label}
     </button>
@@ -197,7 +198,9 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
   // buttons draw tighter (reviewPicks.css).
   const barRef = useRef<HTMLDivElement>(null);
   const acts = n > 0 && !run;
-  const fit = useBarFit(barRef, !phone && acts, `${n} ${approve.approve.length} ${merge.merge.length} ${docketing.add || docketing.remove} ${confirming?.verb ?? ''}`);
+  // An armed confirm holds the bar as it was (the step, so Docket stays where it was; Approve and Merge already as wide
+  // as "Confirm"): the second press at the first one's spot is Confirm, never a neighbour.
+  const fit = useBarFit(barRef, !phone && acts, `${n} ${approve.approve.length} ${merge.merge.length} ${docketing.add || docketing.remove}`, !!confirming);
   const docketInMore = !phone && fit !== 'full';
   const docketButton = (className: string) =>
     (docketing.add || docketing.remove) && (

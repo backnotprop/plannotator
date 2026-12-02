@@ -36,6 +36,10 @@
 :is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
 :is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm]:hover { background: color-mix(in oklch, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
 .ib-pm .ib-pmi.ib-rvpick-danger { color: var(--destructive); }
+/* Approve and Merge are as wide as the wider of their word and "Confirm" from the start (a hidden, zero-high second
+   line, out of the button's name), so arming moves nothing: a second press where the first was is Confirm. */
+.ib-rvpick .ib-pick-btn[data-size-as] { flex-direction: column; gap: 0; }
+.ib-rvpick .ib-pick-btn[data-size-as]::after { content: attr(data-size-as); content: attr(data-size-as) / ''; height: 0; overflow: hidden; visibility: hidden; }
 /* One row however narrow (useBarFit's steps, measured on the bar): Docket goes into the ⋯ first, then the buttons and
    the gaps draw tighter. */
 .ib-prlist .ib-lhead.ib-rvpick:not([data-fit='full']) .ib-pick-btn[data-reviews-bulk='docket'] { display: none; }
