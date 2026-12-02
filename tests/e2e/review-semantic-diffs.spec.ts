@@ -79,6 +79,12 @@ const CONFIG_BEFORE = `export const config = {
 };
 `;
 
+// Only its import changes: a module-level edit the Semantic diff tab counts as an orphan and never lists, so its chip reads sem 0.
+const ENV_BEFORE = `import { defaults } from './defaults';
+
+export const env = { ...defaults };
+`;
+
 function git(cwd: string, ...args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
@@ -93,11 +99,13 @@ function makeRepo(root: string): string {
   writeFileSync(join(dir, 'src/users.ts'), USERS_BEFORE);
   writeFileSync(join(dir, 'src/tax.ts'), TAX_BEFORE);
   writeFileSync(join(dir, 'src/config.ts'), CONFIG_BEFORE);
+  writeFileSync(join(dir, 'src/env.ts'), ENV_BEFORE);
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'base');
   writeFileSync(join(dir, 'src/users.ts'), USERS_AFTER);
   writeFileSync(join(dir, 'src/tax.ts'), TAX_BEFORE.replace(/\brate\b/g, 'taxRate'));
   writeFileSync(join(dir, 'src/config.ts'), CONFIG_BEFORE.replace('retries: 3', 'retries: 5'));
+  writeFileSync(join(dir, 'src/env.ts'), ENV_BEFORE.replace("'./defaults'", "'./settings'"));
   return dir;
 }
 
@@ -241,6 +249,10 @@ test('the Semantic diff row opens its own tab that lists what the diff labels, p
     await expect(page.locator('[data-review-sidebar-tab="changes"]')).toHaveCount(0);
     const tab = page.locator('[data-pane] .semantic-diff-panel');
     await expect(tab.getByText('rate -> taxRate')).toBeVisible({ timeout: 15_000 });
+    // A file with only an ordinary edit is listed too; the import-only file is counted, not listed.
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'config.ts' }).locator('.semantic-diff-row')).toHaveText([/config\s*modified/]);
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'env.ts' })).toHaveCount(0);
+    await expect(tab.locator('.semantic-diff-summary')).toHaveText('Summary: 0 added, 1 modified, 0 deleted, 1 renamed, 1 moved, 1 moved & edited, 1 orphans across 4 files');
     const entry = tab.locator('.semantic-diff-row').filter({ hasText: 'saveUser' }).first();
     await entry.hover();
     const preview = page.locator('[data-code-snippet-preview="src/users.ts"]');

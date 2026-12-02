@@ -3,6 +3,36 @@ import type { SemanticDiffOkResponse } from '@plannotator/shared/semantic-diff-t
 import type { SemDiffAttempt, SemDiffClient } from './semDiffClient';
 import { computeReviewSemanticDiff, SEM_DIFF_MAX_CHARS } from './semanticDiffSource';
 
+test('a file with only ordinary edits is listed, its unnamed edits are counted as orphans, binary files are rows, and the summary counts them all', async () => {
+  const before = "import { db } from './db';\n\nexport function total(items) {\n  return items.length;\n}\n";
+  const after = "import { db, log } from './db';\n\nexport function total(items) {\n  return items.length + 1;\n}\n";
+  const client: SemDiffClient = {
+    supports: (path) => path.endsWith('.ts'),
+    diff: async () => null,
+    // What the engine answers for a file with nothing to draw: no result, its operations alongside.
+    attempt: async () => ({
+      result: null,
+      failed: false,
+      operations: [
+        { type: 'edited', lines: { old: [{ start: 1, end: 1 }], new: [{ start: 1, end: 1 }] } },
+        { type: 'edited', lines: { old: [{ start: 4, end: 4 }], new: [{ start: 4, end: 4 }] } },
+      ] as never,
+    }),
+    dispose: () => {},
+  };
+  const binary = (path: string) => `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\nBinary files a/${path} and b/${path} differ\n`;
+  const files = [
+    { path: 'src/total.ts', status: 'modified', patch: '@@ -1 +1 @@' },
+    { path: 'assets/logo.png', status: 'modified', patch: binary('assets/logo.png') },
+    { path: 'data/huge.bin', status: 'modified', patch: `${binary('data/huge.bin')}#plannotator-oversized-file\n` },
+    { path: 'docs/notes.toml', status: 'modified', patch: '@@ -1 +1 @@' },
+  ];
+  const answer = (await computeReviewSemanticDiff(files, client, async () => ({ oldContent: before, newContent: after }), new AbortController().signal)) as SemanticDiffOkResponse;
+  expect(answer.changes.map((change) => [change.filePath, change.entityName, change.changeType])).toEqual([['src/total.ts', 'total', 'modified']]);
+  expect(answer.binaryChanges).toEqual([{ changeType: 'binary', filePath: 'assets/logo.png', oldFilePath: null, fileStatus: 'modified' }]);
+  expect(answer.summary).toMatchObject({ modified: 1, binary: 1, orphan: 1, fileCount: 2 });
+});
+
 const moved: SemDiffAttempt = {
   failed: false,
   result: {

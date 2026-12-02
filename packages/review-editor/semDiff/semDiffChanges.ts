@@ -62,9 +62,8 @@ const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
 const LOCAL = /^\s+(?:const|let|var)\b|^\s*for\b/;
 const ownerName = (line: string, typed: boolean) => (LOCAL.test(line) ? null : declaredName(line, typed));
 
-function enclosingName(text: string, line: number | undefined, typed: boolean): string | null {
+function enclosingName(lines: readonly string[], line: number | undefined, typed: boolean): string | null {
   if (line == null) return null;
-  const lines = text.split('\n');
   const own = lines[line - 1] ?? '';
   if (ownerName(own, typed)) return null;
   let indent = own.trim() === '' ? Infinity : indentOf(own);
@@ -83,27 +82,63 @@ function enclosingName(text: string, line: number | undefined, typed: boolean): 
 
 const MEANINGLESS = /^[^\p{L}\p{N}_$]*$/u;
 
-function lineText(text: string, line: number | undefined): string {
+function lineText(lines: readonly string[], line: number | undefined): string {
   if (line == null) return '';
-  const value = text.split('\n')[line - 1]?.trim() ?? '';
+  const value = lines[line - 1]?.trim() ?? '';
   return value.length > MAX_NAME ? `${value.slice(0, MAX_NAME - 1)}…` : value;
 }
 
-function firstLine(text: string, line: number | undefined): string {
-  return lineText(text, line);
-}
+type LineRange = { start: number; end: number };
 
-function declarationLine(text: string, ranges: readonly { start: number; end: number }[]): string {
+/** The first line of an operation that holds anything: a block the engine reports often starts at the blank line above it. */
+function firstLine(lines: readonly string[], ranges: readonly LineRange[]): { text: string; line: number | undefined } {
   for (const range of ranges) {
     for (let line = range.start; line <= range.end && line < range.start + 40; line++) {
-      const value = lineText(text, line);
+      const text = lineText(lines, line);
+      if (text !== '') return { text, line };
+    }
+  }
+  return { text: '', line: ranges[0]?.start };
+}
+
+function declarationLine(lines: readonly string[], ranges: readonly LineRange[]): string {
+  for (const range of ranges) {
+    for (let line = range.start; line <= range.end && line < range.start + 40; line++) {
+      const value = lineText(lines, line);
       if (/\b(function|def|fn|func|fun|class)\b/.test(value)) return value;
     }
   }
   return '';
 }
 
-type Folded = SemanticDiffChange & { folded: boolean };
+/**
+ * The declaration an operation is about, when the engine names it (a later engine version carries
+ * `symbol` on each operation). Read defensively: the pinned engine has no such field.
+ */
+export interface OperationSymbol {
+  name: string;
+  kind: string;
+  oldName?: string;
+  container?: string;
+}
+
+export function operationSymbol(op: SemanticDiffOperation): OperationSymbol | null {
+  const symbol = (op as { symbol?: unknown }).symbol;
+  if (!symbol || typeof symbol !== 'object') return null;
+  const { name, kind, oldName, container } = symbol as Record<string, unknown>;
+  if (typeof name !== 'string' || name.trim() === '' || typeof kind !== 'string') return null;
+  return {
+    name,
+    kind,
+    ...(typeof oldName === 'string' && oldName !== '' && { oldName }),
+    ...(typeof container === 'string' && container !== '' && { container }),
+  };
+}
+
+/** `orphan`: a plain edit with no declaration to name it (an import, a module-level statement): counted, never listed. */
+type Folded = SemanticDiffChange & { folded: boolean; orphan?: boolean };
+
+const PLAIN = new Set<string>(['added', 'deleted', 'edited']);
 
 type Rename = { oldName: string; newName: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number };
 type TextRange = { start: { line: number; character: number }; end: { line: number; character: number } };
@@ -146,6 +181,22 @@ function mergeInto(target: Folded, change: Folded): void {
   target.structuralChange = target.structuralChange || change.structuralChange;
 }
 
+function declaredIn(lines: readonly string[], ranges: readonly LineRange[], typed: boolean): string | null {
+  for (const range of ranges) {
+    for (let line = range.start; line <= range.end && line < range.start + 40; line++) {
+      const name = declaredName(lines[line - 1] ?? '', typed);
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
+/** One file's rows for the Semantic diff list, and how many unnamed (module-level) edits it left out. */
+export interface SemDiffRows {
+  changes: SemanticDiffChange[];
+  orphans: number;
+}
+
 export function semDiffChanges(
   filePath: string,
   operations: SemanticDiffOperation[],
@@ -154,6 +205,17 @@ export function semDiffChanges(
   oldFilePath: string | null = null,
   links: readonly SecondOpinionLink[] = [],
 ): SemanticDiffChange[] {
+  return semDiffRows(filePath, operations, oldText, newText, oldFilePath, links).changes;
+}
+
+export function semDiffRows(
+  filePath: string,
+  operations: SemanticDiffOperation[],
+  oldText: string,
+  newText: string,
+  oldFilePath: string | null = null,
+  links: readonly SecondOpinionLink[] = [],
+): SemDiffRows {
   const typed = TYPED_FILE.test(filePath);
   const named = (line: string) => declaredName(line, typed) ?? line;
   const oldLines = oldText.split('\n');
@@ -186,20 +248,7 @@ export function semDiffChanges(
     const newRange = op.lines.new[0];
     const oldEnd = op.lines.old.at(-1)?.end ?? null;
     const newEnd = op.lines.new.at(-1)?.end ?? null;
-    const helper = op.type === 'extractedFunction'
-      ? declarationLine(newText, op.lines.new)
-      : op.type === 'inlinedFunction'
-        ? declarationLine(oldText, op.lines.old)
-        : '';
-    const name = helper || firstLine(newText, newRange?.start) || firstLine(oldText, oldRange?.start);
-    const oldName = firstLine(oldText, oldRange?.start);
-    const owner = helper || op.type === 'renamed' ? null : newRange ? enclosingName(newText, newRange.start, typed) : enclosingName(oldText, oldRange?.start, typed);
-    return [{
-      entityId: null,
-      changeType: CHANGE_TYPE[op.type] ?? 'modified',
-      entityType: '',
-      entityName: owner ?? named(name),
-      oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
+    const place = {
       filePath,
       oldFilePath,
       startLine: newRange?.start ?? null,
@@ -207,15 +256,59 @@ export function semDiffChanges(
       oldStartLine: oldRange?.start ?? null,
       oldEndLine: oldEnd,
       structuralChange: !SKIM_KINDS.includes(op.type),
+    };
+    const symbol = operationSymbol(op);
+    if (symbol) {
+      return [{
+        entityId: null,
+        changeType: CHANGE_TYPE[op.type] ?? 'modified',
+        entityType: symbol.kind,
+        entityName: symbol.name,
+        oldEntityName: symbol.oldName && symbol.oldName !== symbol.name ? symbol.oldName : null,
+        ...(symbol.container && { container: symbol.container }),
+        ...place,
+        ...linked,
+        folded: false,
+      }];
+    }
+    const helper = op.type === 'extractedFunction'
+      ? declarationLine(newLines, op.lines.new)
+      : op.type === 'inlinedFunction'
+        ? declarationLine(oldLines, op.lines.old)
+        : '';
+    const newFirst = firstLine(newLines, op.lines.new);
+    const oldFirst = firstLine(oldLines, op.lines.old);
+    const name = helper || newFirst.text || oldFirst.text;
+    const oldName = oldFirst.text;
+    const owner = helper || op.type === 'renamed' ? null : newRange ? enclosingName(newLines, newFirst.line, typed) : enclosingName(oldLines, oldFirst.line, typed);
+    const plain = PLAIN.has(op.type);
+    // A plain block that opens with a comment or a decorator is named by the declaration under it.
+    const declared = owner || helper || declaredName(name, typed) ? null : plain ? declaredIn(newRange ? newLines : oldLines, newRange ? op.lines.new : op.lines.old, typed) : null;
+    const orphan = plain && !owner && !helper && !declared && !declaredName(name, typed) && !link;
+    return [{
+      entityId: null,
+      // A statement added to or removed from a declaration edits that declaration.
+      changeType: owner && plain ? 'modified' : CHANGE_TYPE[op.type] ?? 'modified',
+      entityType: '',
+      entityName: owner ?? declared ?? named(name),
+      oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
+      ...place,
       ...linked,
       folded: owner !== null && !link,
+      ...(orphan && { orphan: true }),
     }];
   });
   const out: Folded[] = [];
   const byName = new Map<string, Folded>();
+  let orphans = 0;
   for (const row of rows) {
     if (MEANINGLESS.test(row.entityName.trim())) continue;
-    const kept = row.candidateId ? undefined : byName.get(row.entityName);
+    if (row.orphan) {
+      orphans++;
+      continue;
+    }
+    const key = `${row.container ?? ''}\0${row.entityName}`;
+    const kept = row.candidateId ? undefined : byName.get(key);
     if (kept && !kept.candidateId && (kept.folded || row.folded)) {
       mergeInto(kept, row);
       kept.folded = true;
@@ -227,8 +320,8 @@ export function semDiffChanges(
       kept.changeType = 'modified';
       continue;
     }
-    if (!kept && !row.candidateId) byName.set(row.entityName, row);
+    if (!kept && !row.candidateId) byName.set(key, row);
     out.push(row);
   }
-  return out.map(({ folded: _folded, ...change }) => change);
+  return { changes: out.map(({ folded: _folded, orphan: _orphan, ...change }) => change), orphans };
 }

@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test';
+import { semDiffRows } from './semDiffChanges';
+
+type Range = [number, number] | null;
+const op = (type: string, oldLines: Range, newLines: Range, extra: Record<string, unknown> = {}) =>
+  ({ type, lines: { old: oldLines ? [{ start: oldLines[0], end: oldLines[1] }] : [], new: newLines ? [{ start: newLines[0], end: newLines[1] }] : [] }, ...extra }) as never;
+const rows = (path: string, ops: never[], before: string[], after: string[]) => semDiffRows(path, ops, before.join('\n'), after.join('\n'));
+const named = (result: ReturnType<typeof semDiffRows>) => result.changes.map((c) => [c.entityName, c.changeType]);
+
+describe('the Semantic diff list names each change by its declaration', () => {
+  test("an operation that carries the engine's symbol shows its kind, its name, its old name and its container", () => {
+    const text = ['class Greeter {', '  greet() {', '    return 1;', '  }', '}'];
+    const result = rows('src/greeter.ts', [op('renamed', [2, 4], [2, 4], { symbol: { name: 'greet', kind: 'method', oldName: 'hello', container: 'Greeter' } })], text, text);
+    expect(result.changes.map((c) => [c.entityType, c.entityName, c.oldEntityName, c.container])).toEqual([['method', 'greet', 'hello', 'Greeter']]);
+  });
+
+  test('a symbol without a kind is not trusted: the row is named from the code as before', () => {
+    const text = ['export function total(items) {', '  return items.length;', '}'];
+    const result = rows('src/total.ts', [op('moved', [1, 3], [1, 3], { symbol: { name: 'wrong' } })], text, text);
+    expect(result.changes.map((c) => [c.entityType, c.entityName])).toEqual([['', 'total']]);
+  });
+
+  test('a block that starts with the blank line above it is named by its own declaration, not the one before it', () => {
+    const before = ['def late_fee(hours):', '    return 50 * hours'];
+    const after = [...before, '', '', 'def night_surcharge(hour):', '    return 25'];
+    expect(named(rows('ledger/fees.py', [op('added', null, [3, 6])], before, after))).toEqual([['night_surcharge', 'added']]);
+  });
+
+  test('a deleted function whose block starts with a blank line is still listed', () => {
+    const before = ['export function a() {', '  return 1;', '}', '', 'export function legacyCode(name: string) {', '  return name;', '}'];
+    const after = before.slice(0, 3);
+    expect(named(rows('src/codes.ts', [op('deleted', [4, 7], null)], before, after))).toEqual([['legacyCode', 'deleted']]);
+  });
+
+  test('statements added inside a method make the method modified, not added', () => {
+    const before = ['class Manifest:', '    def add(self, cargo):', '        self.items.append(cargo)'];
+    const after = ['class Manifest:', '    def add(self, cargo):', '        if cargo.weight <= 0:', '            raise ValueError("no weight")', '        self.items.append(cargo)'];
+    expect(named(rows('ledger/manifest.py', [op('added', null, [3, 4])], before, after))).toEqual([['add', 'modified']]);
+  });
+
+  test('a module-level edit with no declaration is counted, not listed; a block led by a comment is named by the declaration under it', () => {
+    const before = ["import { clock } from './clock';", '', 'export const A = 1;'];
+    const after = ["import { clock, tz } from './clock';", '', 'export const A = 1;', '', '// The spring tides.', 'export function springTide(day: number) {', '  return day % 14 === 0;', '}'];
+    const result = rows('src/tides.ts', [op('edited', [1, 1], [1, 1]), op('added', null, [4, 8])], before, after);
+    expect(named(result)).toEqual([['springTide', 'added']]);
+    expect(result.orphans).toBe(1);
+  });
+
+  test('a moved or renamed block with no declaration keeps its row: only plain edits become orphans', () => {
+    const text = ['describe("greeter", () => {', '  test("greets", () => {', '    expect(1).toBe(1);', '  });', '});'];
+    const result = rows('src/greeter.test.ts', [op('moved', [2, 2], [2, 2])], text, text);
+    expect(result.changes).toHaveLength(1);
+    expect(result.orphans).toBe(0);
+  });
+});

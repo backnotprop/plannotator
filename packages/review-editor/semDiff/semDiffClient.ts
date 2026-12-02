@@ -33,6 +33,11 @@ export interface SemDiffOpinionRequest {
 export interface SemDiffAttempt {
   result: SemDiffResult | null;
   failed: boolean;
+  /**
+   * The engine's operations when it answered but found nothing to draw (no move, rename or the like):
+   * `result` stays null so the diff draws nothing, while the Semantic diff list still names the plain edits.
+   */
+  operations?: SemanticDiffOperation[];
 }
 
 export interface SemDiffClient {
@@ -215,7 +220,7 @@ export function createSemDiffClient(options: SemDiffClientOptions): SemDiffClien
     }).then((reply) => {
       if (queuedBehind.get(key) === id) queuedBehind.delete(key);
       if (!reply || !reply.ok) return { result: null, failed: true };
-      if (!opinion && !hasSomethingToSay(reply.semanticOperations)) return { result: null, failed: false };
+      if (!opinion && !hasSomethingToSay(reply.semanticOperations)) return { result: null, failed: false, operations: reply.semanticOperations };
       return {
         result: {
           semanticOperations: reply.semanticOperations,

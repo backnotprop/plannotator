@@ -38,17 +38,26 @@ function unreadLine(data: SemanticDiffOkResponse): { text: string; detail: strin
   };
 }
 
-const SUMMARY_ORDER = ['moved', 'moved & edited', 'renamed', 'reformatted', 'extracted', 'inlined', 'reordered', 'modified', 'added', 'deleted'];
-const SUMMARY_WORD: Record<string, string> = { modified: 'edited' };
+/** Kinds the engine finds beyond the ones the summary always named, in their row words. */
+const MORE_KINDS = ['moved & edited', 'reformatted', 'extracted', 'inlined'];
 
-function formatSummary(data: SemanticDiffOkResponse): string {
-  const counts = new Map<string, number>();
-  for (const change of data.changes) counts.set(change.changeType, (counts.get(change.changeType) ?? 0) + 1);
-  const kinds = [...SUMMARY_ORDER.filter((kind) => counts.has(kind)), ...[...counts.keys()].filter((kind) => !SUMMARY_ORDER.includes(kind))];
-  const parts = kinds.map((kind) => `${counts.get(kind)} ${SUMMARY_WORD[kind] ?? kind}`);
-  if (data.summary.binary > 0) parts.push(`${data.summary.binary} binary`);
-  if (data.summary.orphan > 0) parts.push(`${data.summary.orphan} orphans`);
-  return `Summary: ${parts.join(', ') || 'nothing'} across ${data.summary.fileCount} files`;
+export function formatSummary(data: SemanticDiffOkResponse): string {
+  const summary = data.summary;
+  const parts = [
+    `${summary.added} added`,
+    `${summary.modified} modified`,
+    `${summary.deleted} deleted`,
+  ];
+  if (summary.renamed > 0) parts.push(`${summary.renamed} renamed`);
+  if (summary.moved > 0) parts.push(`${summary.moved} moved`);
+  if (summary.reordered > 0) parts.push(`${summary.reordered} reordered`);
+  for (const kind of MORE_KINDS) {
+    const count = data.changes.filter((change) => change.changeType === kind).length;
+    if (count > 0) parts.push(`${count} ${kind}`);
+  }
+  if (summary.binary > 0) parts.push(`${summary.binary} binary`);
+  if (summary.orphan > 0) parts.push(`${summary.orphan} orphans`);
+  return `Summary: ${parts.join(', ')} across ${summary.fileCount} files`;
 }
 
 function formatLoadError(error: Error): string {
@@ -188,11 +197,9 @@ export function ReviewSemanticDiffPanel() {
         ))}
 
         {loadState.status === 'empty' && (
-          <div className="semantic-diff-empty">
-            {data.unreadFiles?.length ? 'No moved, renamed, reformatted, extracted or inlined code in the files that could be read.' : 'No moved, renamed, reformatted, extracted or inlined code.'}
-          </div>
+          <div className="semantic-diff-empty">No semantic changes found.</div>
         )}
-        {loadState.status !== 'empty' && <div className="semantic-diff-summary">{formatSummary(data)}</div>}
+        <div className="semantic-diff-summary">{formatSummary(data)}</div>
         {unread && (
           <div className="semantic-diff-unread" title={unread.detail} data-semantic-unread={data.unreadFiles!.length}>
             {unread.text}

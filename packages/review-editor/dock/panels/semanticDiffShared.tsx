@@ -28,7 +28,7 @@ export function ChangeIcon({ changeType }: { changeType: string }) {
   return <Icon className={`semantic-diff-symbol semantic-diff-symbol-${getChangeClass(changeType)}`} size={14} strokeWidth={1.75} aria-hidden="true" />;
 }
 
-const SHORT_STATUS: Record<string, string> = { modified: 'edited', 'moved & edited': 'moved, edited' };
+const SHORT_STATUS: Record<string, string> = { 'moved & edited': 'moved, edited' };
 
 export function statusWord(changeType: string): string {
   return SHORT_STATUS[changeType] ?? changeType;
@@ -166,7 +166,10 @@ function SemanticDiffChangeRow({
       >
         <ChangeIcon changeType={change.changeType} />
         <span className="semantic-diff-kind">{change.entityType}</span>
-        <span className="semantic-diff-name">{getDisplayName(change)}</span>
+        <span className="semantic-diff-name">
+          {change.container && <span className="semantic-diff-container">{change.container}.</span>}
+          {getDisplayName(change)}
+        </span>
         <span className="semantic-diff-status" data-semantic-origin={linked ? 'second-opinion' : undefined}>
           {statusWord(change.changeType)}
           {linked && band ? ` · ${band}` : ''}

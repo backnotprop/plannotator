@@ -1,10 +1,27 @@
-import type { SemanticDiffChange, SemanticDiffResponse, SemanticDiffUnreadFile } from '@plannotator/shared/semantic-diff-types';
+import { isContentlessBinaryPatch, isOversizedReviewStubPatch } from '@plannotator/core/diff-paths';
+import type { SemanticDiffBinaryChange, SemanticDiffChange, SemanticDiffResponse, SemanticDiffUnreadFile } from '@plannotator/shared/semantic-diff-types';
 import type { SemDiffClient, SemDiffOpinionRequest } from './semDiffClient';
-import { semDiffChanges } from './semDiffChanges';
+import { semDiffRows } from './semDiffChanges';
 
 export interface SemanticDiffSourceFile {
   path: string;
   oldPath?: string | null;
+  /** The file's own patch: a binary one becomes a binary row. */
+  patch?: string;
+  /** added, deleted, renamed or modified, from the patch. */
+  status?: string;
+}
+
+/** Binary files in the patch, as the list's binary rows (a file the review declined to read for its size is not one). */
+export function binaryChangesOf(files: readonly SemanticDiffSourceFile[]): SemanticDiffBinaryChange[] {
+  return files
+    .filter((file) => file.patch != null && isContentlessBinaryPatch(file.patch) && !isOversizedReviewStubPatch(file.patch))
+    .map((file) => ({
+      changeType: 'binary' as const,
+      filePath: file.path,
+      oldFilePath: file.oldPath && file.oldPath !== file.path ? file.oldPath : null,
+      fileStatus: file.status ?? null,
+    }));
 }
 
 export type ReadFileContents = (
@@ -41,6 +58,7 @@ export async function computeReviewSemanticDiff(
   const unread: SemanticDiffUnreadFile[] = supported.filter((file) => generated.has(file.path)).map((file) => ({ path: file.path, reason: 'generated' }));
   const targets = supported.filter((file) => !generated.has(file.path));
   const perFile: SemanticDiffChange[][] = targets.map(() => []);
+  const orphansPerFile: number[] = targets.map(() => 0);
   let next = 0;
   const work = async () => {
     while (next < targets.length && !signal.aborted) {
@@ -62,29 +80,34 @@ export async function computeReviewSemanticDiff(
       const powered = opinion && !plain.failed ? await client.attempt(file.path, contents.oldContent, contents.newContent, signal, opinion) : null;
       const links = powered?.result?.secondOpinion?.state === 'ok' ? powered.result.secondOpinion.links : [];
       const result = links.length > 0 ? powered!.result : plain.result;
-      if (!result) continue;
-      perFile[index] = semDiffChanges(file.path, result.semanticOperations, contents.oldContent, contents.newContent, file.oldPath ?? null, links);
+      // Every file the engine read is listed, not only those with something to draw.
+      const operations = result?.semanticOperations ?? plain.operations;
+      if (!operations) continue;
+      const rows = semDiffRows(file.path, operations, contents.oldContent, contents.newContent, file.oldPath ?? null, links);
+      perFile[index] = rows.changes;
+      orphansPerFile[index] = rows.orphans;
     }
   };
   await Promise.all(Array.from({ length: CONCURRENCY }, work));
   const changes = perFile.flat();
+  const binaryChanges = binaryChangesOf(files);
   const count = (type: string) => changes.filter((change) => change.changeType === type).length;
   return {
     status: 'ok',
     summary: {
-      fileCount: perFile.filter((list) => list.length > 0).length,
+      fileCount: perFile.filter((list, index) => list.length > 0 || orphansPerFile[index]! > 0).length + binaryChanges.length,
       added: count('added'),
       modified: count('modified'),
       deleted: count('deleted'),
       moved: count('moved'),
       renamed: count('renamed'),
       reordered: count('reordered'),
-      binary: 0,
-      orphan: 0,
-      total: changes.length,
+      binary: binaryChanges.length,
+      orphan: orphansPerFile.reduce((sum, n) => sum + n, 0),
+      total: changes.length + binaryChanges.length,
     },
     changes,
-    binaryChanges: [],
+    binaryChanges,
     ...(unread.length > 0 && { unreadFiles: unread }),
   };
 }

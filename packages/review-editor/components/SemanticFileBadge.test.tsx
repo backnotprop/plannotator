@@ -79,6 +79,16 @@ describe('SemanticFileBadge', () => {
     expect([chip.title.includes('1 moved'), chip.getAttribute('aria-label')!.includes('1 moved')]).toEqual([true, true]);
   });
 
+  test.skipIf(!hasDom)('a file the diff draws nothing for still counts its listed rows on the chip and opens exactly those rows', async () => {
+    const plain = [change('total', 'modified'), change('springTide', 'added'), change('legacyCode', 'deleted')];
+    const chip = await draw(null, plain);
+    expect(chip.dataset.semanticFileBadge).toBe('3');
+    await act(async () => chip.click());
+    const rows = [...popover()!.querySelectorAll('.semantic-diff-row')].map((row) => row.querySelector('.semantic-diff-name')!.textContent);
+    expect(rows).toEqual(['total', 'springTide', 'legacyCode']);
+    expect(popover()!.querySelector('[data-semantic-switch]')).toBeNull();
+  });
+
   test.skipIf(!hasDom)('a file with fewer listed changes than noted kinds names both, so the count on the chip is explained', async () => {
     const chip = await draw({ status: 'semantic', summary: { counts: { moved: 3 } } as never }, [change('b', 'moved')]);
     expect(chip.textContent).toBe('sem1');

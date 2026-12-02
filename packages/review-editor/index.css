@@ -329,7 +329,8 @@ diffs-container {
 }
 
 .semantic-diff-kind,
-.semantic-diff-status {
+.semantic-diff-status,
+.semantic-diff-container {
   color: var(--muted-foreground);
 }
 
