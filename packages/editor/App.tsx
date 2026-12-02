@@ -396,7 +396,8 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 // (clear of iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true });
+// Copying selected text plays a light across its highlight once (utils/copyShimmer).
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true, copyShimmer: true });
 
 type NoteAutoSaveResults = {
   obsidian?: boolean;
