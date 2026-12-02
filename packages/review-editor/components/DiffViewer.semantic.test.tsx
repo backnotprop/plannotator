@@ -471,7 +471,8 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     let scrollHeight = 17 * ROW;
     // When set, the scroll length is the painted rows' plus any bottom padding in the page, as a browser's would be.
     let lengthFromRows = false;
-    const saved = { rect: HTMLElement.prototype.getBoundingClientRect, scrollTo: HTMLElement.prototype.scrollTo };
+    // Read in beforeEach: this body also runs in the unit lane, where the suite is skipped and there is no HTMLElement.
+    let saved!: { rect: typeof HTMLElement.prototype.getBoundingClientRect; scrollTo: typeof HTMLElement.prototype.scrollTo };
     const paddingOf = (el: Element | null) => Number.parseFloat((el as HTMLElement | null)?.style.paddingBottom ?? '') || 0;
     const allPadding = () => [...document.querySelectorAll('*')].reduce((sum, el) => sum + paddingOf(el), 0);
     const paintedLength = () => [...document.querySelectorAll('[data-stand-in-rows] > [data-row]')].reduce((most, row) => Math.max(most, Number(row.getAttribute('data-row')) + 1), 0) * ROW;
@@ -480,6 +481,7 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
       scrollTop = 0;
       scrollHeight = 17 * ROW;
       lengthFromRows = false;
+      saved = { rect: HTMLElement.prototype.getBoundingClientRect, scrollTo: HTMLElement.prototype.scrollTo };
       HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
         const at = this.getAttribute('data-row');
         const top = at == null ? 0 : Number(at) * ROW - scrollTop;
