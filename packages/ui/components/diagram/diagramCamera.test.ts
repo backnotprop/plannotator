@@ -13,6 +13,7 @@ import {
   EDGE_GAP_SHARE,
   EDGE_STRETCH_PX,
   interpolateView,
+  latchedWheelIntent,
   MOMENTUM_DECAY_MS,
   MOMENTUM_MAX_SPEED,
   outOfBounds,
@@ -24,8 +25,10 @@ import {
   viewForBox,
   wheelIntent,
   type CameraView,
+  type WheelLatch,
   type WheelLike,
 } from './diagramCamera';
+import { WHEEL_LATCH_MS } from '../imageZoom';
 
 const wheel = (init: Partial<WheelLike>): WheelLike => ({ deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, shiftKey: false, ...init });
 const content = { width: 2400, height: 1400 };
@@ -69,6 +72,49 @@ describe('wheel', () => {
     const big = wheelIntent(wheel({ deltaY: -1000, ctrlKey: true }), 'always', 800);
     expect(notch.kind === 'zoom' && notch.factor).toBeLessThan(1.3);
     expect(big.kind === 'zoom' && big.factor).toBe(notch.kind === 'zoom' && notch.factor);
+  });
+
+  describe('one wheel gesture keeps the meaning it started with, inline', () => {
+    type Step = Partial<WheelLike> & { t: number; cancelable?: boolean };
+    /** Runs a gesture's events through the latch; what each one did. */
+    const run = (mode: 'always' | 'modifier', steps: Step[]) => {
+      let latch: WheelLatch | null = null;
+      return steps.map(({ t, cancelable = true, ...init }) => {
+        const out = latchedWheelIntent({ ...wheel(init), cancelable }, mode, 800, latch, t);
+        latch = out.latch;
+        return out.intent;
+      });
+    };
+
+    test('a page scroll that drifts sideways at its end stays the page’s: the drawing never wobbles', () => {
+      // A two-finger scroll down the page, its last events more sideways than down (a trackpad's tail).
+      const intents = run('modifier', [
+        { t: 0, deltaX: 6, deltaY: 40 }, { t: 16, deltaX: 14, deltaY: 30 }, { t: 32, deltaX: 18, deltaY: 12 }, { t: 48, deltaX: 9, deltaY: 3 },
+      ]);
+      expect(intents.every(i => i.kind === 'page')).toBe(true);
+    });
+
+    test('a sideways pan stays a pan when it drifts down; its drift moves nothing and holds the page', () => {
+      const intents = run('modifier', [{ t: 0, deltaX: 40, deltaY: 3 }, { t: 16, deltaX: 10, deltaY: 30 }, { t: 32, deltaX: 0, deltaY: 20 }]);
+      expect(intents).toEqual([{ kind: 'pan', dx: -40, dy: 0 }, { kind: 'pan', dx: -10, dy: 0 }, { kind: 'pan', dx: -0, dy: 0 }]);
+    });
+
+    test('a new gesture after the wheel rests is judged afresh', () => {
+      const intents = run('modifier', [{ t: 0, deltaY: 40 }, { t: 16 + WHEEL_LATCH_MS, deltaX: 40, deltaY: 2 }]);
+      expect(intents.map(i => i.kind)).toEqual(['page', 'pan']);
+    });
+
+    test('an event the page cannot be stopped from scrolling with is the page’s, and so is the rest of its gesture', () => {
+      const intents = run('modifier', [{ t: 0, deltaX: 40, deltaY: 2, cancelable: false }, { t: 16, deltaX: 40, deltaY: 2 }]);
+      expect(intents.map(i => i.kind)).toEqual(['page', 'page']);
+      // Never held, even where the canvas owns the screen.
+      expect(run('always', [{ t: 0, deltaX: 40, deltaY: 30, cancelable: false }])[0]).toEqual({ kind: 'page' });
+    });
+
+    test('a pinch zooms whatever the gesture was; the screen-owning canvas keeps the per-event rule', () => {
+      expect(run('modifier', [{ t: 0, deltaY: 40 }, { t: 16, deltaY: -4, ctrlKey: true }])[1]!.kind).toBe('zoom');
+      expect(run('always', [{ t: 0, deltaY: 40 }, { t: 16, deltaX: 30, deltaY: 0 }])).toEqual([{ kind: 'pan', dx: -0, dy: -40 }, { kind: 'pan', dx: -30, dy: -0 }]);
+    });
   });
 
   test('a trackpad coming to rest is no move and does not hold the page', () => {

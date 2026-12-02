@@ -16,7 +16,7 @@ import { isMac, isModKeyHeld } from '../../utils/platform';
 import { Button } from '../ui/button';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX } from '../imageZoom';
 import { isDiagramControlEvent } from './diagramControls';
-import { wheelIntent, type CameraBox, type PanSample } from './diagramCamera';
+import { latchedWheelIntent, type CameraBox, type PanSample, type WheelLatch } from './diagramCamera';
 import { svgContentSize } from './svgContentSize';
 import {
   DRAG_THRESHOLD_PX,
@@ -249,16 +249,20 @@ export function DiagramCanvas({
   // so preventDefault there cannot stop the page from scrolling). The
   // listener holds the page's scroll only for a wheel it pans or zooms with:
   // under `modifier` a vertical wheel returns untouched and the page scrolls.
+  // One wheel gesture keeps the meaning it started with (`latchedWheelIntent`).
+  const wheelLatchRef = useRef<WheelLatch | null>(null);
   useEffect(() => {
     const host = hostRef.current;
     if (host === null) return;
     const onWheel = (event: WheelEvent) => {
+      const now = host.ownerDocument.defaultView?.performance.now() ?? Date.now();
       // The host's height only for a wheel that counts in pages (no layout read per event otherwise).
-      const intent = wheelIntent(event, wheelZoom, event.deltaMode === 2 ? host.clientHeight : 0);
+      const { intent, latch } = latchedWheelIntent(event, wheelZoom, event.deltaMode === 2 ? host.clientHeight : 0, wheelLatchRef.current, now);
+      wheelLatchRef.current = latch;
       if (intent.kind === 'page') return;
       event.preventDefault();
       if (intent.kind === 'zoom') wheelZoomBy(intent.factor, event.clientX, event.clientY);
-      else wheelPan(intent.dx, intent.dy);
+      else if (intent.dx !== 0 || intent.dy !== 0) wheelPan(intent.dx, intent.dy);
     };
     host.addEventListener('wheel', onWheel, { passive: false });
     return () => host.removeEventListener('wheel', onWheel);

@@ -159,6 +159,28 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view()).toEqual(fit);
   });
 
+  test('inline, a page scroll that drifts sideways scrolls the page and never moves the drawing; a sideways swipe stays a pan', async () => {
+    await render(<NativeDiagramReview source={source} inline onCreateComment={() => {}} />);
+    for (let i = 0; i < 200 && !host.querySelector('[data-native-focus]'); i++) await wait(10);
+    const wheel = (deltaX: number, deltaY: number) => {
+      const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true });
+      canvas().dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const start = view();
+    // A two-finger scroll down the page whose tail is more sideways than down.
+    const held: boolean[] = [];
+    await act(async () => { for (const [dx, dy] of [[6, 40], [14, 30], [18, 12], [9, 3]] as const) held.push(wheel(dx, dy)); });
+    expect(held).toEqual([false, false, false, false]);
+    expect(view()).toEqual(start);
+    await wait(300);
+    // A new gesture, sideways first: it pans, and its drift down still holds the page.
+    await act(async () => { held.splice(0, 4, wheel(40, 2), wheel(4, 30)); });
+    expect(held).toEqual([true, true]);
+    expect(view().x).toBeLessThan(start.x);
+    expect(view().y).toBe(start.y);
+  });
+
   /** Unmounts the drawing, then counts the animation frames anything asks for over `ms`. */
   async function framesAfterUnmount(ms: number) {
     await act(async () => root!.unmount());

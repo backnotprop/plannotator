@@ -30,6 +30,7 @@ import { __setMermaidRuntimeLoaderForTests, setMermaidRuntime } from '../utils/m
 import { parseMarkdownToBlocks } from '../utils/parser';
 import { DiagramAnchorClaims, DiagramAnchorClaimsContext } from './diagram/anchorClaims';
 import { MermaidBlock } from './MermaidBlock';
+import { WHEEL_LATCH_MS } from './imageZoom';
 import { drawMermaidFencesWithMermaid } from '../test-setup/mermaidEngine';
 
 // A stand-in Mermaid runtime draws here; Pele is DiagramBlock.engine.test.tsx's.
@@ -356,7 +357,9 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
     }
     expect(scaleOf(host!)).toBe(before);
     expect(inline.getAttribute('aria-label')).not.toMatch(/wheel/i);
-    // A sideways two-finger swipe is the drawing's: it pans, and the page does not go back a page.
+    // A sideways two-finger swipe is the drawing's: it pans, and the page does not go back a page. (A new gesture: the
+    // page scroll above keeps its meaning until the wheel rests.)
+    await act(() => new Promise((resolve) => setTimeout(resolve, WHEEL_LATCH_MS + 20)));
     {
       const x = xOf(host!);
       let event: WheelEvent | null = null;

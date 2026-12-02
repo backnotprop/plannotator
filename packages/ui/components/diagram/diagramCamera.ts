@@ -1,4 +1,4 @@
-import { wheelTravel, wheelZoomFactor } from '../imageZoom';
+import { WHEEL_LATCH_MS, wheelTravel, wheelZoomFactor } from '../imageZoom';
 
 /**
  * How the diagram canvas's camera moves, as pure functions (`useDiagramViewport` runs them): what a wheel means, how
@@ -57,6 +57,43 @@ export function wheelIntent(event: WheelLike, mode: CameraWheelMode, pageHeight:
   }
   if (Math.abs(dx) < WHEEL_DEAD_PX && Math.abs(dy) < WHEEL_DEAD_PX) return { kind: 'page' };
   return { kind: 'pan', dx: -dx, dy: -dy };
+}
+
+/** What a wheel gesture over an inline canvas started as, kept until the wheel rests `WHEEL_LATCH_MS`. */
+export interface WheelLatch {
+  readonly kind: 'page' | 'pan';
+  readonly until: number;
+}
+
+/**
+ * `wheelIntent`, with one wheel gesture keeping the meaning it started with (the image viewer's `WHEEL_LATCH_MS`). Inline
+ * (`modifier`), a gesture that started as the page's scroll stays the page's, so a slightly diagonal two-finger scroll
+ * never nudges the drawing sideways; one that started as a sideways pan stays a pan (its vertical drift moves nothing).
+ * An event the page may not be stopped from scrolling with (`cancelable` false: the browser already scrolls the page)
+ * is the page's, and so is the rest of its gesture. A pinch and Ctrl/Cmd+wheel zoom whatever the gesture was. A canvas
+ * that owns the screen keeps the per-event rule.
+ */
+export function latchedWheelIntent(
+  event: WheelLike & { readonly cancelable: boolean },
+  mode: CameraWheelMode,
+  pageHeight: number,
+  latch: WheelLatch | null,
+  now: number,
+): { readonly intent: WheelIntent; readonly latch: WheelLatch | null } {
+  const held = latch !== null && now < latch.until ? latch : null;
+  if (!event.cancelable) {
+    return { intent: { kind: 'page' }, latch: mode === 'modifier' ? { kind: 'page', until: now + WHEEL_LATCH_MS } : held };
+  }
+  const intent = wheelIntent(event, mode, pageHeight);
+  if (mode !== 'modifier' || event.ctrlKey || event.metaKey) return { intent, latch: held };
+  const { dx, dy } = wheelTravel(event, pageHeight);
+  const still = Math.abs(dx) < WHEEL_DEAD_PX && Math.abs(dy) < WHEEL_DEAD_PX;
+  if (held) {
+    const kept = still ? held : { kind: held.kind, until: now + WHEEL_LATCH_MS };
+    return { intent: held.kind === 'page' ? { kind: 'page' } : { kind: 'pan', dx: -dx, dy: 0 }, latch: kept };
+  }
+  if (still) return { intent, latch: null };
+  return { intent, latch: { kind: intent.kind === 'pan' ? 'pan' : 'page', until: now + WHEEL_LATCH_MS } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
