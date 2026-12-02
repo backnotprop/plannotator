@@ -18,7 +18,7 @@ import {
   NO_SLACK,
   overshoot,
   MOMENTUM_DECAY_MS,
-  MOMENTUM_MAX_SPEED,
+  MOMENTUM_MAX_TRAVEL_PX,
   outOfBounds,
   panWithin,
   PART_ZOOM_MAX,
@@ -279,7 +279,24 @@ describe('momentum', () => {
 
   test('a throw is measured, and capped so one flick cannot fling it away', () => {
     expect(releaseVelocity(samples(1.5), 1080).vx).toBeCloseTo(1.5, 6);
-    expect(releaseVelocity(samples(40), 1080).vx).toBeCloseTo(MOMENTUM_MAX_SPEED, 6);
+    expect(releaseVelocity(samples(40), 1080).vx).toBeCloseTo(MOMENTUM_MAX_TRAVEL_PX / MOMENTUM_DECAY_MS, 6);
+  });
+
+  test('the hardest flick coasts at most 400 px, and at most the frame’s width on a phone', () => {
+    const travel = (frameWidth: number) => {
+      let view: CameraView = { x: -1000, y: -300, scale: 1 };
+      let v = releaseVelocity(samples(40), 1080, frameWidth);
+      for (let i = 0; i < 400; i++) {
+        const next = coast(view, v, 16, { width: 1e5, height: 1e5 }, { width: frameWidth, height: 800 });
+        view = next.view;
+        v = next;
+        if (next.done) break;
+      }
+      return view.x + 1000;
+    };
+    expect(travel(1200)).toBeLessThanOrEqual(MOMENTUM_MAX_TRAVEL_PX);
+    expect(travel(1200)).toBeGreaterThan(MOMENTUM_MAX_TRAVEL_PX * 0.95);
+    expect(travel(390)).toBeLessThanOrEqual(390);
   });
 
   test('the coast slows by friction and stops, about a decay length from the release', () => {

@@ -257,17 +257,39 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view()).toEqual(released);
   });
 
-  test('a drawing a program moved past a bound (a note making room) follows the hand back 1:1, and does not jump when let go', async () => {
-    // The canvas alone, with a 2000 × 1200 drawing: at Fit (scale .46) it is 920 px wide in the 1000 px frame, x 40.
+  /** The canvas alone, with a 2000 × 1200 drawing: at Fit (scale .46) it is 920 px wide in the 1000 px frame, x 40. */
+  async function bareCanvas() {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 2000 1200');
     let handle: DiagramCanvasHandle | null = null;
     await render(<DiagramCanvas svgNode={svg} targetSelector="[data-part]" dimmed={false} onSvgRoot={() => {}} onHoverElement={() => {}}
       onClickElement={() => {}} onEscape={() => 'pass'} liveOverlay overlay={h => { handle = h; return null; }} />, '[data-diagram-svg] svg');
+    return () => handle!;
+  }
+
+  test('the hardest flick coasts at most 400 px, a nudge on from where the hand let go', async () => {
+    await bareCanvas();
+    // Zoomed in, the drawing has thousands of pixels of room either way.
+    await zoomIn();
+    const t0 = performance.now();
+    await act(async () => {
+      pointerAt('pointerdown', empty(), 900, 300, t0);
+      for (let i = 1; i <= 8; i++) pointerAt('pointermove', empty(), 900 - i * 80, 300, t0 + i * 8);
+      pointerAt('pointerup', empty(), 260, 300, t0 + 66);
+    });
+    const released = view();
+    await wait(1600);
+    const travel = released.x - view().x;
+    expect(travel).toBeGreaterThan(100);
+    expect(travel).toBeLessThanOrEqual(400);
+  });
+
+  test('a drawing a program moved past a bound (a note making room) follows the hand back 1:1, and does not jump when let go', async () => {
+    const handle = await bareCanvas();
     const fit = view();
     const bound = fit.x * 2;
     // A note makes room: the drawing goes 100 px past its right-hand bound.
-    await act(async () => { handle!.nudgeBy!(bound + 100 - fit.x, 0); });
+    await act(async () => { handle().nudgeBy!(bound + 100 - fit.x, 0); });
     expect(view().x).toBeCloseTo(bound + 100, 5);
     const drag = async (from: number, steps: number[], lift = true) => {
       await act(async () => {

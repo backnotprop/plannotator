@@ -562,7 +562,7 @@ export function useDiagramViewport(
       return;
     }
     // Judged at the lift's own time, not the handler's: on a busy page the handler runs late, and a flick still coasts.
-    let velocity = releaseVelocity(samples, at ?? view.performance.now());
+    let velocity = releaseVelocity(samples, at ?? view.performance.now(), frame.width);
     if ((velocity.vx === 0 && velocity.vy === 0) || prefersReducedMotion(view) || typeof view.requestAnimationFrame !== 'function') {
       if (motionRef.current?.commitAtRest) commit();
       return;

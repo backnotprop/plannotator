@@ -250,14 +250,15 @@ export function interpolateView(a: CameraView, b: CameraView, t: number): Camera
 // Momentum: a released pan coasts a little (pointer and touch drags; a wheel's own momentum is the system's).
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The coast slows by e every this many ms: a quick flick carries a hand's width, no more. */
+/** The coast slows by e every this many ms, so it travels its starting speed × this in all (`MOMENTUM_MAX_TRAVEL_PX`). */
 export const MOMENTUM_DECAY_MS = 200;
+/** However hard the flick, its coast carries the drawing at most this far, and at most the frame's width (a phone's
+ * 390 px): a nudge on from where the hand let go, never a fling. */
+export const MOMENTUM_MAX_TRAVEL_PX = 400;
 /** A release slower than this (px/ms) is a placement, not a throw: no coast. */
 export const MOMENTUM_MIN_SPEED = 0.3;
 /** The coast stops below this speed (px/ms). */
 export const MOMENTUM_STOP_SPEED = 0.03;
-/** The fastest throw counted (px/ms), so one flick cannot fling the drawing a screen away. */
-export const MOMENTUM_MAX_SPEED = 4;
 /** The release velocity is the hand's over its last this many ms (an older pause is not a throw). */
 export const MOMENTUM_WINDOW_MS = 80;
 
@@ -267,8 +268,11 @@ export interface PanSample {
   readonly y: number;
 }
 
-/** The hand's velocity at release, px/ms, from its recent samples; zero when it was not moving at the end. */
-export function releaseVelocity(samples: readonly PanSample[], now: number): { readonly vx: number; readonly vy: number } {
+/**
+ * The hand's velocity at release, px/ms, from its recent samples; zero when it was not moving at the end. With
+ * `frameWidth`, capped so the coast travels at most `MOMENTUM_MAX_TRAVEL_PX` and at most that width.
+ */
+export function releaseVelocity(samples: readonly PanSample[], now: number, frameWidth = Infinity): { readonly vx: number; readonly vy: number } {
   const recent = samples.filter((s) => now - s.t <= MOMENTUM_WINDOW_MS);
   const first = recent[0];
   const last = recent[recent.length - 1];
@@ -278,9 +282,11 @@ export function releaseVelocity(samples: readonly PanSample[], now: number): { r
   let vy = (last.y - first.y) / dt;
   const speed = Math.hypot(vx, vy);
   if (speed < MOMENTUM_MIN_SPEED) return { vx: 0, vy: 0 };
-  if (speed > MOMENTUM_MAX_SPEED) {
-    vx *= MOMENTUM_MAX_SPEED / speed;
-    vy *= MOMENTUM_MAX_SPEED / speed;
+  // The coast's whole travel is its starting speed × the decay time.
+  const top = Math.min(MOMENTUM_MAX_TRAVEL_PX, frameWidth) / MOMENTUM_DECAY_MS;
+  if (speed > top) {
+    vx *= top / speed;
+    vy *= top / speed;
   }
   return { vx, vy };
 }
