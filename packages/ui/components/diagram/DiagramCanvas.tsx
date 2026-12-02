@@ -209,10 +209,13 @@ export function DiagramCanvas({
     { wrapperRef, commitAtRest: liveOverlay },
   );
   const { fit, zoomBy, zoomStep, toggleZoom, panBy, panStep, nudgeBy, panIntoView, zoomToBox, interrupt, release, wheelPan, wheelZoom: wheelZoomBy, subscribe } = camera;
-  // The zoom read-out follows the camera without a render.
+  // The zoom read-out follows the camera without a render, and is written only when its number changes: a text written
+  // on every move (even the same) costs the page a style and layout pass per move.
   const percentRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => subscribe((view) => {
-    if (percentRef.current) percentRef.current.textContent = `${Math.round(view.scale * 100)}%`;
+    const text = percentRef.current?.firstChild;
+    const next = `${Math.round(view.scale * 100)}%`;
+    if (text instanceof Text && text.data !== next) text.data = next;
   }), [subscribe]);
 
   // Mount the sanitized node once per render and size the wrapper to the
@@ -651,7 +654,8 @@ export function DiagramCanvas({
         </Button>
         <Button type="button" variant="ghost" size="icon" className={showZoomPercent ? "h-7 w-auto gap-1 px-1.5" : "size-7"} aria-label="Fit diagram" title="Fit (0)" onClick={fit}>
           <Maximize2 aria-hidden="true" />
-          {showZoomPercent && <span ref={percentRef} className="font-mono text-xs">{Math.round(scale * 100)}%</span>}
+          {/* One text node (`${n}%`), which the camera rewrites in place. */}
+          {showZoomPercent && <span ref={percentRef} className="font-mono text-xs">{`${Math.round(scale * 100)}%`}</span>}
         </Button>
         <Button
           type="button"

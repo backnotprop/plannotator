@@ -531,8 +531,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     // Reads first, then writes: no layout forced between them.
     const box = root.querySelector<HTMLElement>('.ndr-card');
     const room = box && { width: root.clientWidth, height: root.clientHeight, w: box.offsetWidth, h: box.offsetHeight };
+    // The keyboard targets are invisible but for a focus ring: they follow only while one of them has the focus.
     const targets = root.querySelector<HTMLElement>('.ndr-targets');
-    if (targets && rendered.current) targets.style.transform = carry(rendered.current, view);
+    if (targets && rendered.current && targets.contains(root.ownerDocument.activeElement)) targets.style.transform = carry(rendered.current, view);
     // Only a zoom changes a badge (a pan carries it inside the drawing); an svg attribute written restyles it.
     if (view.scale !== badgeScale.current) {
       badgeScale.current = view.scale;
