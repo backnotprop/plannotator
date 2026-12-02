@@ -1428,6 +1428,7 @@ export const inboxApi = {
        * words; a newer, different draft from another window stays.
        */
       clear_draft?: string;
+      attachment_decision?: InboxMessage["attachment_decision"];
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
       review_verdict?: 'approved' | 'changes_requested';
       /**
@@ -2070,6 +2071,8 @@ export interface AttachmentsModel {
 
 /** One version of a file: its text, and for HTML the page as annotate serves it. */
 export interface AttachmentView {
+  /** Hash of the bytes that produced text, available for Inbox Markdown attachments. */
+  content_sha256?: string;
   serverSession: string;
   attachment: InboxAttachmentState;
   /** "current" or the sent version's sha256: the key annotations are stored under. */

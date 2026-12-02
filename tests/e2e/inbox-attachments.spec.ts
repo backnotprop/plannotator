@@ -1081,6 +1081,48 @@ test('Settings: the store size counts the sent files; delete thread removes its 
   expect(existsSync(join(world.dataDir, 'inbox', 'projects'))).toBe(true);
 });
 
+test('Markdown approval stays with the version read in the attachment pane', async () => {
+  const page = await world.context.newPage();
+  const path = join(world.billing, 'sign-off.md');
+  try {
+    writeFileSync(path, '# First draft');
+    const sent = await world.claude.send({ project_path: world.billing, body: 'Please review.', thread: 'sign-off', attachments: ['sign-off.md'] });
+    await page.goto(`${world.url}#thread=${sent.thread_id}`);
+    await page.getByRole('button', { name: 'Open sign-off.md' }).click();
+    const pane = page.locator('[data-attachment-pane]');
+    const approve = pane.getByRole('button', { name: 'Approve this version' });
+    const approved = pane.getByText('You approved this version.');
+    await expect(pane.locator('.ib-docscroll')).toContainText('First draft');
+
+    // Change the file after the click leaves the pane but before the owning Inbox handles it.
+    await page.route('**/api/inbox/messages/*/reply', async route => {
+      writeFileSync(path, '# Second draft');
+      await route.continue();
+    }, { times: 1 });
+    const response = page.waitForResponse(r => r.url().endsWith('/reply') && r.request().method() === 'POST');
+    await approve.click();
+    expect((await response).status()).toBe(409);
+    await expect(approved).toHaveCount(0);
+
+    await page.reload();
+    await expect(pane.locator('.ib-docscroll')).toContainText('Second draft');
+    await pane.getByRole('button', { name: 'View sent version' }).click();
+    await expect(pane.locator('.ib-docscroll')).toContainText('First draft');
+    await pane.getByRole('button', { name: 'Add a note' }).click();
+    await pane.getByRole('textbox', { name: 'Approval note' }).fill('Ready to implement.');
+    await approve.click();
+    await expect(approved).toBeVisible();
+    await page.reload();
+    await expect(approved).toBeVisible();
+    await pane.getByRole('button', { name: 'View current file' }).click();
+    await expect(pane.locator('.ib-docscroll')).toContainText('Second draft');
+    await expect(approve).toBeVisible();
+    await expect(approved).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
 test('no page errors along the way', async () => {
   // The prototype's own probe of the Inbox API is refused by design (its CORS error and the failed load).
   const probe = (e: string) => /from origin 'null' has been blocked by CORS policy/.test(e) || e === 'Failed to load resource: net::ERR_FAILED';

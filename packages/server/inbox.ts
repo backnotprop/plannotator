@@ -246,7 +246,7 @@ import { mergePull } from "@plannotator/shared/inbox-pull-merge";
 import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, type InboxGitRunner } from "./inbox-project-root";
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
-import { createInboxAttachmentRoutes } from "./inbox-attachments";
+import { checkedAttachmentApproval, createInboxAttachmentRoutes } from "./inbox-attachments";
 import { createInboxLiveSites, type InboxLiveBridgeSources, type InboxLiveSites } from "./inbox-live";
 import type { WebFraming } from "./inbox-web-prototypes";
 import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture } from "./inbox-message-images";
@@ -967,6 +967,7 @@ const ERROR_STATUS: Record<string, number> = {
   attachment_not_found: 404,
   attachment_missing: 404,
   attachment_changed_type: 409,
+  attachment_version_changed: 409,
   attachment_not_text: 415,
   attachment_not_image: 415,
   attachment_not_video: 415,
@@ -9078,11 +9079,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       /**
-       * Not a permission question, or the person's own call: a window's (the page's own Origin, this Host, and this
+       * Permission answers and attachment approvals require the person's own call: a window's (the page's own Origin and this
        * run's serverSession) or a paired device's through the device door (its token already checked).
        */
       const answeredFromWindow = (request: Request, body: Record<string, unknown>, target: InboxMessage | null | undefined): boolean => {
-        if (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session)) return true;
+        if (body.attachment_decision === undefined && (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session))) return true;
         // A linked machine answers for a press in a window there only (its Inbox checked it), never for an agent's call.
         const door = fromDeviceDoor.get(request);
         if (door) return door.platform !== MACHINE_PLATFORM || door.window;
@@ -9103,7 +9104,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const door = fromDeviceDoor.get(req);
           const from = door?.platform === MACHINE_PLATFORM ? machines.machineOfDevice(door.device_id) : null;
           if (from) return json({ error: `Update Plannotator on ${from.name} to answer from there.`, code: "window_only" }, 403);
-          return json({ error: "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
+          return json({ error: body.attachment_decision !== undefined ? "Approve the document in the Inbox window." : "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
         }
         switch (messageMatch[2]) {
           case "reopen": {
@@ -9127,6 +9128,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // with a connection that understands tags, or an MCP agent the Inbox knows; any other
             // is refused before anything is written. A replay answers what it wrote, as it was.
             const tagKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
+            const attachmentDecision = body.attachment_decision !== undefined && !store.replyByKey(messageId, tagKey)
+              ? await checkedAttachmentApproval(store, messageId, body.attachment_decision)
+              : undefined;
             const tagsNew = !(body.tags === undefined || body.tags === null || (tagKey && store.replyByKey(messageId, tagKey)));
             // A far session its computer's agents do not list (that computer restarted since `@` opened) is read there
             // once more: before the check below, so an agent's message written while it is read is not missed.
@@ -9194,6 +9198,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 feedback: typeof body.feedback === "string" ? body.feedback : undefined,
                 annotation_ids: body.annotation_ids as never,
                 viewing: body.viewing,
+                attachment_decision: attachmentDecision,
                 sent_from: sentFromOf(req, via, body),
                 // Sent from the thread's canvas: what they drew or picked, read from the stored scene, or from the reply's
                 // own scene file when the save of it never landed (inbox-canvas.ts).

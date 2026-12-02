@@ -588,6 +588,14 @@ export interface InboxReplySketch {
   reading: string;
 }
 
+/** A person's sign-off on the exact Markdown bytes shown in the attachment pane. */
+export interface InboxAttachmentDecision {
+  attachment_id: string;
+  content_sha256: string;
+  version: "current" | "sent";
+  decision: "approved";
+}
+
 export interface InboxReplyViewing {
   /** The open file's name. */
   name: string;
@@ -885,6 +893,7 @@ export interface InboxMessage {
    * Absent on every other message.
    */
   review_verdict?: InboxReviewVerdictRecord;
+  attachment_decision?: InboxAttachmentDecision;
   /**
    * The reviews (message ids) whose diff comments this person's reply carried
    * (code review in the Inbox), whichever message the reply answers. Set by

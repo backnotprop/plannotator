@@ -108,6 +108,31 @@ describe("a file a message names, on a linked machine's thread, two real Inboxes
       [B, A],
     ] as const;
 
+  test("a linked Inbox approves only the Markdown revision shown by its owning machine", async () => {
+    for (const [here, there] of both()) {
+      const name = "approval.md";
+      const path = join(there.w.project, name);
+      writeFileSync(path, "# Revision A");
+      const message = await agentNames(there, { attachments: [name] });
+      const remote = `/api/inbox/m/${there.id}`;
+      const { attachments } = await getJson(there, `/api/inbox/threads/${message.thread}/attachments`);
+      const file = attachments[0];
+      const url = `${remote}/attachments/${file.id}/view?version=current`;
+      const view = await (await windowGet(here, url)).json();
+      const { cursor } = await (await windowGet(here, `${remote}/threads/${message.thread}`)).json();
+      const send = (version: string) => windowPost(here, `${remote}/messages/${message.id}/reply`, {
+        idempotency_key: crypto.randomUUID(), seen_through_seq: cursor, questions: [], words: "",
+        attachment_decision: { attachment_id: file.id, version, content_sha256: view.content_sha256, decision: "approved" },
+      });
+      writeFileSync(path, "# Revision B");
+      const stale = await send("current");
+      expect(stale.status, await stale.text()).toBe(409);
+      const response = await send("sent");
+      expect(response.status).toBe(200);
+      expect((await response.json()).reply.attachment_decision.content_sha256).toBe(file.sent_sha256);
+    }
+  }, 30_000);
+
   test("native pin envelopes retain their anchors and replay their receipts through each linked door", async () => {
     for (const [here, there] of both()) {
       const remote = `/api/inbox/m/${there.id}`;

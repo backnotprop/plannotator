@@ -5533,6 +5533,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         onKeepView={() => pickView(currentView)}
         focusId={file!.focus}
         focusRequest={paneFocus}
+        approvedHashes={thread.messages.flatMap(({ attachment_decision: d }) =>
+          d?.attachment_id === openAttachment.id ? [d.content_sha256] : [])}
         fromPerson={thread.messages.find((m) => m.id === openAttachment.message_id)?.author.kind === 'person'}
         readOnly={fileReadOnly(thread.messages.find((m) => m.id === openAttachment.message_id) ?? root)}
         onSaved={saveRecord}
