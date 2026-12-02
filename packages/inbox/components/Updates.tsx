@@ -29,6 +29,7 @@ import { useBackdropClose } from '../parts/backdropClose';
 import { KnownLine, NotesMissing, ReleasesPanel, ReleasesSheet, TldrLedger, centerRow } from './WhatsNewReleases';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { useImeCancelHold } from '../shortcuts/imeCancelHold';
+import { AboutUsage } from './AboutUsage';
 
 type Update = NonNullable<InboxHealth['update']>;
 
@@ -1282,20 +1283,25 @@ export function AboutBlock({
 }
 
 /**
- * The daily ping (packages/shared/daily-ping.ts), in words. There is no switch:
- * NO_ANON_PING is the one way to turn it off, so it is the one named.
+ * The daily ping (packages/shared/daily-ping.ts) and the usage totals
+ * (packages/shared/usage-report.ts), in words, with the usage totals' switch
+ * and "See what's sent" (AboutUsage). The ping has no switch: NO_ANON_PING
+ * turns off both.
  */
 function AboutPrivacy() {
   return (
     <section className="ib-sgroup" aria-labelledby="ib-g-privacy" data-settings-privacy="">
       <h2 id="ib-g-privacy">Privacy</h2>
+      <AboutUsage />
       <p>
         Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
-        version, and how many weeks since this computer first used Plannotator. There&apos;s no ID and nothing about you or your work. It helps us see how many
-        people use Plannotator and where to put our effort.
+        version, and how many weeks since this computer first used Plannotator. With usage totals on, it also sends one report about the day before: which
+        features were on and how much each was used, as rough counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work: no names,
+        titles, tags, paths, searches or messages. It helps us see how many people use Plannotator and where to put our effort.
       </p>
       <p>
-        To turn it off, set <code>NO_ANON_PING=1</code> and restart Plannotator.{' '}
+        To turn usage totals off, use the switch above or set <code>DO_NOT_TRACK=1</code>. To turn off both the ping and usage totals, set{' '}
+        <code>NO_ANON_PING=1</code>. Restart Plannotator after changing an environment variable.{' '}
         <a className="ib-lnk" href="https://plannotator.ai/privacy" target="_blank" rel="noreferrer">
           Privacy policy
         </a>

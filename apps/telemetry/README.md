@@ -23,7 +23,7 @@ Nothing else: no IP address, no header, no `request.cf` field (country, city, ne
 - `GET /totals`: `{"days":[{"day","users","age_week":{"1":..},"versions":{"0.28.46":..},"tools":{"plan":..},"favicon":{"glass":..}}]}` for the last 90 days, public (`access-control-allow-origin: *`). Served from the Cache API (`caches.default`) for 5 minutes, so repeated GETs do not read D1. `users`, `age_week` and `versions` count computers (from `daily_total`); `tools` counts computers per tool (from `daily`); `favicon` counts computers per favicon (from `daily_favicon`), only from releases that send it, so it adds up to less than `users` while older releases still ping.
 - Anything else: `404`; a wrong method: `405`.
 
-## Usage reports (`POST /usage`, not sent by any release yet)
+## Usage reports (`POST /usage`)
 
 Once a UTC day, a Plannotator that has usage metrics on sends one report about a past day: which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json`. The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
 
@@ -43,17 +43,50 @@ What the Worker does see: one request holds all of one computer's facts for one 
 
 `GET /usage-totals`: `{"days":[{"day","groups":{"inbox":{"reports":42,"facts":{"caps.board":{"0":30,"1":12},…}},"plan":{"reports":"<5"}}}]}` for the last 90 days, public, cached 5 minutes under its own key. Every count under 5 (zero included) is shown as `"<5"`; when that hides exactly one value of a fact, the next smallest is hidden too, so subtraction cannot give it back; a group with fewer than 5 reports on a day shows only `"reports":"<5"`. `GET /totals` is unchanged.
 
-### To deploy (the owner runs these; nothing in CI or an agent session does)
+### To deploy (the owner or the ops orchestrator runs these; never CI)
 
-```sh
-cd apps/telemetry
-bunx wrangler d1 migrations list plannotator-ping --remote     # shows 0003_daily_usage.sql as not applied
-bunx wrangler d1 migrations apply plannotator-ping --remote    # adds daily_usage and daily_usage_reports
-bunx wrangler deploy                                           # the Worker with POST /usage and GET /usage-totals
-curl -s https://ping.plannotator.ai/usage-totals               # {"days":[]} until a release sends
-```
+Safe before any release sends: the migration only adds two tables, and the Worker only adds two routes (`/ping` and `/totals` answer exactly as before; their tests are unchanged). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
 
-Then, in a later release, the sending side is switched on (`USAGE_REPORT_SENDING` in `packages/shared/usage-report.ts`). The Worker must be deployed before any release sends.
+Run these in order, from `apps/telemetry`:
+
+1. Before: note today's ping totals, to compare after.
+   ```sh
+   curl -s https://ping.plannotator.ai/totals | head -c 300
+   ```
+   Expected: `{"days":[{"day":"…","users":…` (the live totals).
+
+2. See the pending migration.
+   ```sh
+   bunx wrangler d1 migrations list plannotator-ping --remote
+   ```
+   Expected: a table listing `0003_daily_usage.sql` as the one migration to apply (0001 and 0002 are already applied).
+
+3. Apply it.
+   ```sh
+   bunx wrangler d1 migrations apply plannotator-ping --remote
+   ```
+   Expected: a prompt to confirm, then `0003_daily_usage.sql` with status ✅.
+
+4. Confirm the tables exist (read-only).
+   ```sh
+   bunx wrangler d1 execute plannotator-ping --remote --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+   ```
+   Expected rows: `d1_migrations`, `daily`, `daily_favicon`, `daily_total`, `daily_usage`, `daily_usage_reports` (plus `_cf_KV` if D1 shows it).
+
+5. Deploy the Worker.
+   ```sh
+   bunx wrangler deploy
+   ```
+   Expected: `Uploaded plannotator-ping`, `Deployed plannotator-ping triggers`, `ping.plannotator.ai (custom domain)`.
+
+6. Check, after deploying:
+   ```sh
+   curl -s https://ping.plannotator.ai/usage-totals                  # {"days":[]} until a release sends
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://ping.plannotator.ai/usage -d '{}'    # 400: the route is live and strict
+   curl -s https://ping.plannotator.ai/totals | head -c 300          # the same shape as in step 1
+   ```
+
+Rollback: `bunx wrangler rollback` returns to the previous Worker (the two new tables can stay; nothing else reads them).
 
 Cost: a report writes one row per group plus one per non-zero fact (about 20 to 60 rows for a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
 

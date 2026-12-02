@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./agents": "./agents.ts",
+    "./usage-metrics": "./usage-metrics.ts",
     "./product-feedback": "./product-feedback.ts",
     "./diff-paths": "./diff-paths.ts",
     "./pierre-long-lines": "./pierre-long-lines.ts",

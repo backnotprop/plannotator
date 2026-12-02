@@ -102,6 +102,7 @@ import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
+import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
 import {
   startAnnotateServer as startAnnotateServerUnguarded,
   handleAnnotateServerReady,
@@ -565,6 +566,11 @@ const rawArgs = process.argv.slice(2);
   const args = rawArgs;
   if (args[0] === "feedback") {
     process.exit(await runFeedbackCommand(args.slice(1), { env: process.env, version: getCliVersion() ?? "dev" }));
+  }
+  // `plannotator usage --show` (usage-command.ts): prints yesterday's usage report; sends nothing.
+  if (args[0] === "usage") {
+    const { runUsageCommand } = await import("./usage-command");
+    process.exit(await runUsageCommand(args.slice(1), { version: getCliVersion() }));
   }
 }
 // T3 Code (opt-in, unreleased; HIDDEN_SUBCOMMANDS): `t3` is the connection's
@@ -1196,7 +1202,12 @@ function registerCliSession(info: SessionInfo): void {
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.
   const pingTool = cliDailyPingTool(info.mode, args[0]);
-  if (pingTool) scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+  if (pingTool) {
+    scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+    // Usage totals (packages/shared/usage-report.ts): this tool ran today; send any past day's report in the background.
+    noteUsageGroup(usageGroupOfTool(pingTool), { version: getCliVersion() });
+    scheduleUsageReport({ version: getCliVersion() });
+  }
 }
 
 // Route fatal signals through process.exit() so "exit" handlers run — by
