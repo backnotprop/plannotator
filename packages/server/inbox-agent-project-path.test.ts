@@ -4,8 +4,7 @@
  * named project and relative attachments resolve against it; a path that is
  * not an existing folder is refused before the Inbox is reached (with the
  * Inbox stopped, its start command never runs). The working folder is taken
- * without reading the disk, and a check that fails for another reason lets the path
- * through for the Inbox to judge.
+ * without reading the disk.
  */
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -108,18 +107,3 @@ test("project_path naming the working folder (\".\", or cwd with a trailing slas
   expect(looked).toEqual([]);
 });
 
-test("only a folder that does not exist is refused: a check that fails another way passes the path on", () => {
-  const w = world();
-  expect(inboxProjectDir(w.notes, "../missing")).toBeNull();
-  expect(inboxProjectDir(w.notes, join(w.repo, "scripts", "replay.sh"))).toBeNull();
-  expect(inboxProjectDir(w.notes, "../api")).toBe(w.repo);
-
-  const failing = (code: string) => () => {
-    throw Object.assign(new Error(`${code}: the check failed`), { code });
-  };
-  for (const code of ["EACCES", "EIO", "ETIMEDOUT"]) {
-    expect(inboxProjectDir(w.notes, "../api", failing(code)), code).toBe(join(w.root, "api"));
-    expect(inboxProjectDir(w.notes, w.repo, failing(code)), code).toBe(w.repo);
-  }
-  expect(inboxProjectDir(w.notes, "../api", failing("ENOENT"))).toBeNull();
-});

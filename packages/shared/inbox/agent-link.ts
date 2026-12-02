@@ -210,23 +210,18 @@ export async function discoverInboxTools(
 }
 
 /**
- * The folder an agent's `project_path` names (relative to `cwd` unless
- * absolute): its realpath, or null only when it is definitely no folder (it
- * does not exist, or is a file). The working folder itself (`.`, or `cwd`
- * with or without a trailing separator) is taken as it is, unchecked. When the
- * check fails any other way, the path goes on unchecked and the Inbox judges it.
+ * An agent's `project_path` as an existing folder's realpath (relative to
+ * `cwd` unless absolute), or null. The working folder itself (`.`, or `cwd`
+ * with or without a trailing separator) is taken as it is, without reading the disk.
  */
 export function inboxProjectDir(cwd: string, given: string, realpath: (path: string) => string = realpathSync): string | null {
-  const here = cwd.length > 1 ? cwd.replace(/[\\/]+$/, "") : cwd;
-  const named = given.length > 1 ? given.replace(/[\\/]+$/, "") : given;
-  if (named === "." || named === here) return cwd;
-  const path = isAbsolute(given) ? given : resolve(cwd, given);
+  const trim = (path: string) => (path.length > 1 ? path.replace(/[\\/]+$/, "") : path);
+  if ([".", trim(cwd)].includes(trim(given))) return cwd;
   try {
-    const real = realpath(path);
+    const real = realpath(isAbsolute(given) ? given : resolve(cwd, given));
     return statSync(real).isDirectory() ? real : null;
-  } catch (error) {
-    const code = (error as { code?: unknown } | null)?.code;
-    return code === "ENOENT" || code === "ENOTDIR" ? null : path;
+  } catch {
+    return null;
   }
 }
 
@@ -271,7 +266,7 @@ export class InboxAgentConnection {
     });
     if ("error" in call) return { text: call.error, isError: true };
     if (call.projectPath !== undefined) {
-      // The agent named the project, relative to the working folder. A path that is definitely no folder is refused here.
+      // The agent named the project: an existing folder, relative to the working folder, or nothing reaches the Inbox.
       const resolved = inboxProjectDir(at.cwd, call.projectPath);
       if (!resolved) return { text: `Invalid plannotator_inbox call: project_path ${call.projectPath} is not an existing folder.`, isError: true };
       call.arguments.project_path = resolved;

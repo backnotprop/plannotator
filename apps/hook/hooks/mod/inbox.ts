@@ -1047,21 +1047,15 @@ export function inboxProjectDirArgv(cwd: string, given: string): string[] {
 }
 
 /**
- * The folder an agent's `project_path` names, or null only when it is
- * definitely no folder (the script's exit 3). The working folder itself (`.`,
- * or `cwd` with or without a trailing separator) is taken as it is, unchecked. When the
- * check could not run or did not finish, the path goes on as given (absolute)
- * or under `cwd` (relative), and the Inbox judges it.
+ * The folder an agent's `project_path` names, or null when it is not an
+ * existing folder. The working folder itself (`.`, or `cwd` with or without
+ * a trailing separator) is taken as it is, without running the check.
  */
 export async function inboxProjectPath(host: Pick<Host, 'run'>, cwd: string, given: string): Promise<string | null> {
-  const here = trimTrailingSeparators(cwd)
-  if (isAbsolutePath(cwd) && (trimTrailingSeparators(given) === '.' || trimTrailingSeparators(given) === here)) return cwd
+  if (isAbsolutePath(cwd) && ['.', trimTrailingSeparators(cwd)].includes(trimTrailingSeparators(given))) return cwd
   const dir = await host.run(inboxProjectDirArgv(cwd, given), { timeoutMs: 5_000 }).catch(() => null)
-  if (dir?.exitCode === 3) return null
-  const checked = dir?.exitCode === 0 ? dir.stdout.replace(/\r?\n$/, '') : ''
-  if (isAbsolutePath(checked)) return checked
-  if (isAbsolutePath(given)) return given
-  return isAbsolutePath(cwd) ? `${here === '/' ? '' : here}/${given}` : null
+  const resolved = dir?.exitCode === 0 ? dir.stdout.replace(/\r?\n$/, '') : ''
+  return isAbsolutePath(resolved) ? resolved : null
 }
 
 async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: { message?: string } } | null> {

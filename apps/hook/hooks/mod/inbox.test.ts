@@ -542,22 +542,22 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(plainSent.attachments.map((a) => [a.name, a.kind])).toEqual([['minutes.md', 'markdown']])
     w.proof(`project_path "../refund-service" from ${notes} landed in ${w.project}; without it, also in ${w.project} (the session's folder), with notes/minutes.md attached`)
 
-    // The working folder itself is taken without the check. A check that cannot start lets the path through to the Inbox.
+    // The working folder itself is taken without the check.
     const checks: string[] = []
     session.host.onRun = (argv) => {
       if (!argv.some((arg) => arg.includes('plannotator-inbox-project'))) return
       checks.push(argv.join(' '))
       throw new Error('spawn failed')
     }
-    for (const [given, from] of [[`${w.project}/`, w.project], ['.', w.project], ['../refund-service', notes]] as const) {
-      const forwarded = await session.callInbox({ action: 'send_message', body: `Filed as ${given}.`, project_path: given }, from)
+    for (const given of [`${w.project}/`, '.']) {
+      const forwarded = await session.callInbox({ action: 'send_message', body: `Filed as ${given}.`, project_path: given }, w.project)
       if ('deny' in forwarded) throw new Error(forwarded.deny)
       const forwardedSent = JSON.parse(forwarded.text.slice(forwarded.text.indexOf('{'))) as { thread_id: string }
       expect((await thread(w, forwardedSent.thread_id)).project.root, given).toBe(w.project)
     }
-    expect(checks).toHaveLength(1)
+    expect(checks).toEqual([])
     session.host.onRun = () => undefined
-    w.proof(`project_path equal to the working folder ran no check; "../refund-service" with the check failing to start still landed in ${w.project}`)
+    w.proof(`project_path equal to the working folder ran no check and landed in ${w.project}`)
 
     expect(await killInbox(w)).toBe(first.pid)
     for (const bad of ['../missing', join(w.project, 'replay.sh'), 'two\nlines']) {
