@@ -603,7 +603,14 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
             onSelectComment?.(null);
           }} onClose={() => close()} /> : compactCard ? <div className="ndr-compact">
           {/* A small popover: the part's title, its references as links, its actions as icons (named by their words). */}
-          <strong className="ndr-compact-title" title={activePart.title}>{activePart.title}</strong>
+          <div className="ndr-compact-row">
+            <strong className="ndr-compact-title" title={activePart.title}>{activePart.title}</strong>
+            {card.pinned && <div className="ndr-compact-actions">
+              {cardActions(activePart).map(action => <CardActionButton key={action.label} action={{ ...action, iconOnly: true }} />)}
+              {writer && <CardActionButton action={{ label: 'Comment', icon: <MessageCircle />, iconOnly: true, run: startComment }} />}
+              {onAskAI && <CardActionButton action={{ label: 'Ask AI', icon: <SparklesIcon />, iconOnly: true, run: ask }} />}
+            </div>}
+          </div>
           {activePart.refs.length > 0 && <ul className="ndr-compact-refs" aria-label="References">{activePart.refs.map((ref, i) => <li key={i}>
             {ref.kind === 'link' || ref.url
               ? <a className="ndr-link" href={ref.url} target="_blank" rel="noopener noreferrer" title={ref.kind === 'file' ? ref.path : ref.url}>
@@ -612,11 +619,6 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
                 ? <button type="button" className="ndr-link" title={ref.path} onClick={() => onOpenFile(ref)}><Code2 aria-hidden="true" /><span>{ref.title}</span></button>
                 : <span className="ndr-link" title={ref.path}><Code2 aria-hidden="true" /><span>{ref.title}</span></span>}
           </li>)}</ul>}
-          {card.pinned && <div className="ndr-compact-actions">
-            {cardActions(activePart).map(action => <CardActionButton key={action.label} action={{ ...action, iconOnly: true }} />)}
-            {writer && <CardActionButton action={{ label: 'Comment', icon: <MessageCircle />, iconOnly: true, run: startComment }} />}
-            {onAskAI && <CardActionButton action={{ label: 'Ask AI', icon: <SparklesIcon />, iconOnly: true, run: ask }} />}
-          </div>}
         </div> : <>
           <div className="ndr-card-head">
             <strong>{activePart.title}</strong>

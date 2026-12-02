@@ -187,10 +187,12 @@ export function NativeDiagramBlock({
   });
   // A host's part action takes the person to the host's own surface: the drawing opened large closes first, unless the
   // action opens its surface over the drawing.
+  // Such an action puts the focus in the host's box: the pop-out's close leaves it there, not back on the drawing.
+  const handedOff = useRef(false);
   const actions = partActions?.map((action): NativeDiagramPartAction => ({ label: action.label, icon: action.icon, iconOnly: action.iconOnly,
     stays: !!action.relatedSurface,
     onPart: (context) => {
-      if (expanded && !action.relatedSurface) closeExpanded();
+      if (expanded && !action.relatedSurface) { handedOff.current = true; closeExpanded(); }
       action.onPart({ ...context, ...diagramPartScope(context), sourcePath });
     } }));
   const relatedSurface = onAskAI?.relatedSurface ?? partActions?.find(action => action.relatedSurface)?.relatedSurface;
@@ -222,6 +224,7 @@ export function NativeDiagramBlock({
         : <NativeDiagramReview {...viewer} inline={inline} frame={inline ? 'inline' : 'page'} className={inline ? "min-h-48 max-h-[min(65vh,32rem)]" : "min-h-48"} onPinsMove={onPinsMove && inlinePinsMove}
           onExpand={() => setExpanded(true)} />}
       {expanded && <PopoutDialog open title="Diagram" relatedSurface={relatedSurface} onClose={closeExpanded} container={popoutContainer}
+        returnFocus={partActions ? () => { const back = !handedOff.current; handedOff.current = false; return back; } : undefined}
         className="h-[calc(var(--pn-viewport-height,100dvh)-2rem)] w-[calc(100vw-2rem)] max-w-none"
         dataAttributes={{ 'data-diagram-popout': '', 'data-block-id': block.id }}>
         {showLatest && latestEdition ? latestEdition : expandedView}

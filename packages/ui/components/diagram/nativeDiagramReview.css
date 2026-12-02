@@ -107,17 +107,17 @@
 .ndr .ndr-icon-action:hover { color: var(--foreground); }
 .ndr .ndr-icon-action svg { width: 15px; height: 15px; }
 /* compactCard: a popover about a tooltip's size. Title on one line, references as links, actions as icons. */
-.ndr-card[data-compact] { width: auto; min-width: 140px; max-width: min(260px, calc(100% - 16px)); border-radius: 8px; box-shadow: 0 4px 16px -4px rgb(0 0 0 / .18), 0 1px 3px rgb(0 0 0 / .08); }
+.ndr-card[data-compact] { width: max-content; min-width: 0; max-width: min(260px, calc(100% - 16px)); border-radius: 8px; box-shadow: 0 4px 16px -4px rgb(0 0 0 / .18), 0 1px 3px rgb(0 0 0 / .08); }
 .ndr-card[data-compact][data-pinned] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent), 0 4px 16px -4px rgb(0 0 0 / .18); }
-.ndr-compact { display: grid; gap: 4px; padding: 6px 8px 4px; }
-.ndr-compact-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; line-height: 18px; }
-.ndr-compact-refs { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ndr-compact { display: grid; gap: 2px; padding: 3px 4px 3px 10px; }
+.ndr-compact-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ndr-compact-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; line-height: 18px; }.ndr-compact-refs { display: grid; gap: 2px; margin: 0; padding: 0 6px 4px 0; list-style: none; }
 .ndr-compact-refs .ndr-link { max-width: 100%; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; font: 500 12px/18px var(--font-sans); text-decoration: none; }
 .ndr-compact-refs .ndr-link:hover { text-decoration: underline; }
 .ndr-compact-refs span.ndr-link { color: var(--muted-foreground); cursor: default; }
 .ndr-compact-refs .ndr-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ndr-compact-refs .ndr-link svg { flex: none; width: 13px; height: 13px; }
-.ndr-compact-actions { display: flex; align-items: center; gap: 0; margin: 0 -4px; }
+.ndr-compact-actions { display: flex; flex: none; align-items: center; gap: 0; }
 .ndr-compact-actions .ndr-icon-action { width: 26px; height: 26px; }
 /* poster: the whole drawing as one picture that opens it large. */
 .ndr.ndr-poster-frame { height: auto; min-height: 0; max-height: none; }

@@ -5,7 +5,6 @@
  * one, Side, which puts the part's title in the Side chat's box as the selection bar's Side does.
  */
 import type { NativeDiagramBlockPartAction, NativeDiagramPartScope } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
-import { Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import { diagramPartQuote } from './diagramPartQuote';
 import type { SideButton } from './sideButton';
 
@@ -16,6 +15,16 @@ const SideBubbles = () => (
   <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
     <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
+  </svg>
+);
+
+/**
+ * ↩'s glyph (icons.tsx `reply`), drawn by itself: a drawing opened large portals out of the Inbox's styles (`.ib-ic`),
+ * where the shared icon would fill solid.
+ */
+const ReplyGlyph = () => (
+  <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
   </svg>
 );
 
@@ -37,7 +46,7 @@ export function diagramPartActions(provenance: string, { quote, side, sideButton
   sideProvenance: string | ((scope: NativeDiagramPartScope) => string) = provenance): NativeDiagramBlockPartAction[] | undefined {
   const actions: NativeDiagramBlockPartAction[] = [];
   // ↩'s own words: its tooltip and accessible name on every message (MessageHead), and the button that opens the box.
-  if (quote) actions.push({ label: 'Reply', icon: <Icon name="reply" size={15} />, onPart: (scope) => quote(diagramPartQuote(scope, provenance)) });
+  if (quote) actions.push({ label: 'Reply', icon: <ReplyGlyph />, onPart: (scope) => quote(diagramPartQuote(scope, provenance)) });
   if (side) {
     actions.push({
       label: sideButton?.label ?? 'Side chat', icon: sideButton?.icon ?? <SideBubbles />, iconOnly: true,
