@@ -84,7 +84,9 @@ import { RiskFilter } from './RiskFilter';
 import { COULD_NOT_RANK, RiskMark } from './RiskMark';
 import { RiskRulesDialog } from './RiskRulesDialog';
 import { usePullRisk } from './usePullRisk';
-import { RiskWaitingDialog } from './RiskWaitingDialog';
+import { RISK_ASKED, RiskWaitingDialog } from './RiskWaitingDialog';
+import { useClearUnfoundStack, useFocusBackToRow } from './paneClose';
+import { useUnsentPaneWords } from './paneWords';
 import { landsNextLayer, layerBaseWords, stackLink, startLayer } from './topology';
 import type { PullsState } from './usePulls';
 import type { SystemProjectRow } from '@plannotator/core/inbox-system';
@@ -208,7 +210,8 @@ export function PullsPage(given: PullsPageProps) {
   const riskFailed: RiskFailures = risk.answer?.failed ?? NO_FAILURES;
   const [riskFilter, setRiskFilter] = useState<RiskFilterValue>(readRiskFilter);
   const [rulesOpen, setRulesOpen] = useState(false);
-  const riskAsked = useRef(new Set<string>());
+  // The window's, not this page's: the page drawn again (a diff closed back to it) never asks about the same PRs again.
+  const riskAsked = { current: RISK_ASKED };
   /** The Reviews row whose menu is open (ReviewsMenu). */
   const [menuRow, setMenuRow] = useState<string | null>(null);
   const activeRisk = rulesSet ? riskFilter : 'all';
@@ -233,6 +236,9 @@ export function PullsPage(given: PullsPageProps) {
   }, [system?.open]);
   const projectName = props.project ? (props.projectNames.get(props.project) ?? offered.find((p) => p.id === props.project)?.name ?? null) : null;
   const shipping = useShipping(answer, phone, props.onToast, state.reload);
+  // A pane address the list never had is cleared once the read settles; a closed pane gives focus back to its row.
+  useClearUnfoundStack(props.stackId, open?.stack.id ?? null, model);
+  const opener = useFocusBackToRow(open?.stack.id ?? null, head);
 
   const list = (
     <section className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="">
@@ -326,8 +332,10 @@ export function PullsPage(given: PullsPageProps) {
             projectNames={props.projectNames}
             selected={props.threadId ?? listed?.stack.id ?? null}
             selectedLayer={selectedLayerOf(listed?.stack.id ?? null, props)}
+            held={!!props.threadId || !!open || !!localOpen}
             phone={phone}
             onOpen={(row) => {
+              opener.current = row.id;
               // One open PR opens its launchpad, reviewed or not; else a review its thread, a listed stack its page.
               const launchpad = reviewRowLaunchpad(row);
               if (launchpad) props.onOpenStack(launchpad);
@@ -499,7 +507,8 @@ function PullsFoot({ model, loading, error, onRefresh }: { model: InboxPullsAnsw
           <Icon name="refresh" size={14} />
         </button>
       </Tip>
-      <span className="ib-pr-foot-t" aria-live="polite" title={words || undefined} data-pulls-foot-words="">
+      {/* No live region: the time and a read's outcome change with every read, and a read is no news to announce. */}
+      <span className="ib-pr-foot-t" title={words || undefined} data-pulls-foot-words="">
         {words}
       </span>
     </div>
@@ -876,6 +885,9 @@ function StackReply({ link, agent, onOpenThread }: { link: InboxPullLink; agent:
   useEffect(() => {
     if (open) box.current?.focus();
   }, [open]);
+  // Escape never closes the pane over words in the open box (paneWords.ts). Cancelled, the box is shut and holds nothing
+  // back: Escape closes the pane and the words go with it, as they do by its ×.
+  useUnsentPaneWords(open && words.trim() !== '');
   const send = async () => {
     const text = words.trim();
     if (!text || sending || !link.last) return;

@@ -92,10 +92,15 @@ export function seenHeldInNew(row: Pick<InboxListRow, 'section' | 'resolved_at'>
  * header's ⋯ and on `E`. A seen update the list still holds in New takes it
  * too (the owner, 2026-11-02); its Mark read stays in the row menu and on
  * `E`. A phone has neither the row menu nor `E`, so its thread ⋯ sheet
- * offers Mark read and Mark unread there.
+ * offers Mark read and Mark unread there. A thread marked read always takes
+ * it: Mark unread is the way back to the top (the owner, 2026-12-01: "drop
+ * 'Move back to the top'; Mark unread brings the thread back up"), and the
+ * store ends the Mark read too.
  */
-export function canMarkUnread(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'unread' | 'sent'>): boolean {
-  if (row.resolved_at !== null || row.unread || row.unseen > 0) return false;
+export function canMarkUnread(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'unread' | 'sent' | 'read_at'>): boolean {
+  if (row.resolved_at !== null) return false;
+  if ((row.read_at ?? null) !== null) return true;
+  if (row.unread || row.unseen > 0) return false;
   return row.sent === null;
 }
 

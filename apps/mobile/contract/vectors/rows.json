@@ -374,7 +374,6 @@
         "copy-id",
         "snooze",
         "mark-unread",
-        "unread",
         "archive"
       ],
       "swipe": {

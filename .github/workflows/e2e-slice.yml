@@ -15,8 +15,9 @@ name: Browser slice
 #
 # The slice runs when a PR is ready for review: a draft runs the plan only (its
 # summary shows the slice), and marking it ready (`ready_for_review`) starts
-# the shards. An empty slice (a docs-only PR) skips the
-# shards, so the run is green in seconds.
+# the shards. The Test workflow's unit and DOM lanes follow the same rule on a
+# draft (test.yml, the draft-lanes trial). An empty slice (a docs-only PR)
+# skips the shards, so the run is green in seconds.
 #
 # Each shard is one job, as in browser-smoke.yml: the apps and the binary are
 # built on the runner while the Playwright image is pulled, then the shard's
