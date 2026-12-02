@@ -1283,30 +1283,15 @@ export function AboutBlock({
 }
 
 /**
- * The daily ping (packages/shared/daily-ping.ts) and the usage totals
- * (packages/shared/usage-report.ts), in words, with the usage totals' switch
- * and "See what's sent" (AboutUsage). The ping has no switch: NO_ANON_PING
- * turns off both.
+ * The usage totals' switch (packages/shared/usage-report.ts) and the privacy
+ * policy link (AboutUsage). The daily ping has no switch: NO_ANON_PING turns
+ * off both; the privacy policy says what each sends.
  */
 function AboutPrivacy() {
   return (
     <section className="ib-sgroup" aria-labelledby="ib-g-privacy" data-settings-privacy="">
       <h2 id="ib-g-privacy">Privacy</h2>
       <AboutUsage />
-      <p>
-        Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
-        version, and how many weeks since this computer first used Plannotator. With usage totals on, Plannotator also sends, a while later, which features
-        were on during a finished day and roughly how much each was used, as counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work:
-        no names, titles, tags, paths, searches or messages. Our server keeps only daily totals. It helps us see how many people use Plannotator and where to
-        put our effort.
-      </p>
-      <p>
-        To turn usage totals off, use the switch above or set <code>DO_NOT_TRACK=1</code>. To turn off both the ping and usage totals, set{' '}
-        <code>NO_ANON_PING=1</code>. Restart Plannotator after changing an environment variable.{' '}
-        <a className="ib-lnk" href="https://plannotator.ai/privacy" target="_blank" rel="noreferrer">
-          Privacy policy
-        </a>
-      </p>
     </section>
   );
 }
