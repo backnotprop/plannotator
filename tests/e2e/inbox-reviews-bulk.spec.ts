@@ -7,8 +7,9 @@
  *
  *  1. Select in a row's menu: the bar takes the list header's place in one row, and the box takes the PR icon's slot:
  *     no title moves (01-picked).
- *  2. Merge: the first click only asks, naming the count and that it can't be undone (02-merge-confirm); the second
- *     merges one PR after another at the heads shown. The refused PR stays picked with the forge's words on its row;
+ *  2. Merge: the first click only asks, naming the count and that it can't be undone (02-merge-confirm), and a
+ *     double-click's second click confirms nothing; a press of its own after a pause merges one PR after another at
+ *     the heads shown. The refused PR stays picked with the forge's words on its row;
  *     the merged one leaves; the toast counts both (03-after-merge).
  *  3. Approve: asks the same way, then approves through the review route; the row shows Reviewed.
  *  4. ⋯ → Close 1: closes at once (no confirm); the toast's Undo reopens it.
@@ -62,8 +63,9 @@ function pull(number: number, title: string, minutes: number) {
 }
 type Pull = ReturnType<typeof pull>;
 
-const RECEIPT = pull(614, 'Send a receipt after checkout', 10);
-const EXPORT = pull(612, 'Rate-limit the export endpoint', 20);
+// #614 and #612 are approved and green, so they can merge (#612's merge the forge refuses); #609 still needs a review.
+const RECEIPT = { ...pull(614, 'Send a receipt after checkout', 10), review: 'approved' };
+const EXPORT = { ...pull(612, 'Rate-limit the export endpoint', 20), review: 'approved' };
 const RETRY = pull(609, 'Retry the webhook once', 30);
 const PROJECTS = { 'github.com/harbor/fern-api': ['prj_fern'] };
 const REFUSAL = 'GitHub won’t merge it now: the branch is behind its base.';
@@ -190,18 +192,22 @@ test('pick from the row menu, nothing moves; Merge asks then goes one by one, a 
     expect(await leftOf(page, RECEIPT, '.ib-rvr-mark')).toBe(before.slot);
     await shot(page, '01-picked.png');
 
-    // 2. Merge: asks first, then one at a time; the refusal stays picked with the forge's words.
-    await bulk('merge').click();
+    // 2. Merge: asks first (a double-click's second click confirms nothing), then one at a time after a press of its
+    //    own; the refusal stays picked with the forge's words.
+    await bulk('merge').dblclick();
     const note = bar.locator('[data-reviews-confirm="merge"]');
     await expect(note.locator('.ib-rvpick-say')).toHaveText('Click again to merge 2 pull requests. A merge can’t be undone.');
     await expect(bulk('merge')).toHaveText('Confirm');
     expect(asked).toEqual([]);
     await shot(page, '02-merge-confirm.png');
+    // The person's pause before the second press (no press within 500 ms of the first confirms).
+    await page.waitForTimeout(600);
     await bulk('merge').click();
     await expect.poll(() => asked).toEqual(['merge #614', 'merge #612']);
     await expect(rowOf(RECEIPT)).toHaveCount(0);
     await expect(rowOf(EXPORT)).toHaveAttribute('aria-pressed', 'true');
-    await expect(rowOf(EXPORT).locator('[data-reviews-fail-words]')).toHaveText(REFUSAL);
+    await expect(rowOf(EXPORT).locator('[data-reviews-fail-words]')).toHaveAttribute('title', REFUSAL);
+    await expect(rowOf(EXPORT).locator('[data-reviews-fail-words]')).toContainText(REFUSAL);
     const toast = page.locator('[data-inbox-toast]').last();
     await expect(toast).toContainText('Merged 1 pull request');
     await expect(toast).toContainText('#614 · 1 not merged, still selected');
@@ -212,6 +218,7 @@ test('pick from the row menu, nothing moves; Merge asks then goes one by one, a 
     await rowOf(RETRY).click();
     await bulk('approve').click();
     await expect(bar.locator('[data-reviews-confirm="approve"] .ib-rvpick-say')).toHaveText('Click again to approve 1 pull request. An approval can’t be taken back here.');
+    await page.waitForTimeout(600);
     await bulk('approve').click();
     await expect.poll(() => asked.slice(2)).toEqual(['approve #609']);
     await expect(rowOf(RETRY)).toHaveAttribute('aria-pressed', 'false');
@@ -221,13 +228,13 @@ test('pick from the row menu, nothing moves; Merge asks then goes one by one, a 
     await bulk('more').click();
     await page.locator('[data-reviews-bulk-menu] [data-reviews-bulk="close"]').click();
     await expect.poll(() => asked.slice(3)).toEqual(['close #609']);
-    const closed = page.locator('[data-inbox-toast]').filter({ hasText: 'Closed 1' });
+    const closed = page.locator('[data-inbox-toast]').filter({ hasText: 'Closed #609' });
     await closed.locator('[data-toast-undo]').click();
     await expect.poll(() => asked.slice(4)).toEqual(['reopen #609']);
     await bar.locator('[data-reviews-pick-done]').click();
     await expect(bar).toHaveCount(0);
-    // Out of picking, the slot shows the approval's Reviewed mark again.
-    await expect(rowOf(RETRY).locator('.ib-rvr-mark [data-reviewed-look="reviewed"]')).toHaveCount(1);
+    // Out of picking, the row shows the approval's Reviewed mark again.
+    await expect(rowOf(RETRY)).toHaveAttribute('data-reviewed-look', 'reviewed');
   } finally {
     await context.close();
   }
