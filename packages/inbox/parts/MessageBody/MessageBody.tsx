@@ -197,6 +197,8 @@ export function MessageBody({
         textDeletions={comments !== undefined && message.author.kind === 'agent'}
         questionTextComments={comments !== undefined}
         suggestComment={comments?.suggest}
+        // In a thread a drawing is a poster that opens large, where its parts' cards are small (the owner, 2026-12-02).
+        nativeDiagramPoster nativeDiagramCompactCard
         diagramPartActions={diagramPartActions('', { quote: diagramQuote, side: comments?.onSide ?? diagramSide, sideButton },
           // As before: the source names the person's comments on the part's words (main's diagramAsk, context.text).
           scope => messageSideSource(message, { selected: scope.text, blockId: '', blocks, annotations: commentList }))}

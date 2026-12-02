@@ -56,7 +56,7 @@ export function ReferenceDetails({ part, onOpenFile, pin, index, setIndex }: {
 }
 
 /** Keep the card beside its part as the drawing moves. Its header can also be dragged clear of the drawing. */
-export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
+export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen, compact }: {
   anchor: ScreenRect;
   /** With `pinBounds`: the part the note is about, which the note opens beside and never covers. */
   part?: ScreenRect;
@@ -77,6 +77,8 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   onEnter: () => void;
   onLeave: () => void;
   keyboardOpen: boolean;
+  /** A small popover (`NativeDiagramReview`'s `compactCard`). */
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState({ width: 0, height: 0, roomWidth: 0, roomHeight: 0, controls: [] as ScreenRect[] });
@@ -139,7 +141,7 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   }, [pan, onPan]);
   useEffect(() => () => { unpan.current?.(); unpan.current = undefined; moved.current = { by: 0, times: 0 }; }, []);
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
-    data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
+    data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined} data-compact={compact || undefined}
     style={note ? { left: note.left, top: note.top } : { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}
     onWheelCapture={e => e.stopPropagation()} onPointerEnter={onEnter} onPointerLeave={onLeave}
     onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}

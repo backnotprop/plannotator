@@ -100,12 +100,19 @@ interface NativeDiagramBlockProps {
    * window), with its own scroll. `close` closes the pop-out. Absent: the pop-out is the drawing alone.
    */
   renderExpandedAside?: (close: () => void) => ReactNode;
+  /**
+   * Opt-in: on the page the drawing is a poster (`NativeDiagramReview`'s `poster`): one clean picture, one button that
+   * opens the pop-out, where all of the drawing's work happens. Absent: the interactive frame, as before.
+   */
+  poster?: boolean;
+  /** Opt-in: a part's card is a small popover (`NativeDiagramReview`'s `compactCard`), on the page and in the pop-out. */
+  compactCard?: boolean;
 }
 
 export function NativeDiagramBlock({
   block, annotations, selectedAnnotationId, onSelectAnnotation, onAddAnnotation,
   onEditAnnotation, onDeleteAnnotation, onAskAI, partActions, onOpenFile, onOpenLatest, latestEdition, expandedOnly, renderExpandedFile, sourcePath, onRestoreReport, onHostDraft, embedded = false,
-  match, notes, onPinsMove, popoutContainer, renderExpandedAside,
+  match, notes, onPinsMove, popoutContainer, renderExpandedAside, poster, compactCard,
 }: NativeDiagramBlockProps) {
   const [expanded, setExpanded] = useState(false);
   const [showLatest, setShowLatest] = useState(false);
@@ -200,7 +207,7 @@ export function NativeDiagramBlock({
       if (expanded && !renderExpandedFile) closeExpanded();
       onOpenFile(ref);
     }),
-    onResolutionChange: resolved, onOpenLatest, notes,
+    onResolutionChange: resolved, onOpenLatest, notes, compactCard,
   };
   const inline = embedded || block.diagramSourceLineOffset !== 0;
   const expandedView = <ExpandedView viewer={viewer} renderFile={renderExpandedFile}
@@ -210,8 +217,10 @@ export function NativeDiagramBlock({
   return (
     <div className="annotation-exclude my-5 relative" data-block-id={block.id} data-pinpoint-ignore="" data-diagram-block="plannotator-diagram" {...sourceLineAttrs(block)}>
       {/* The frame hugs the drawing at its width: in a message up to the old height, else up to the room left on screen. */}
-      <NativeDiagramReview {...viewer} inline={inline} frame={inline ? 'inline' : 'page'} className={inline ? "min-h-48 max-h-[min(65vh,32rem)]" : "min-h-48"} onPinsMove={onPinsMove && inlinePinsMove}
-        onExpand={() => setExpanded(true)} />
+      {poster
+        ? <NativeDiagramReview {...viewer} inline={inline} poster={() => setExpanded(true)} />
+        : <NativeDiagramReview {...viewer} inline={inline} frame={inline ? 'inline' : 'page'} className={inline ? "min-h-48 max-h-[min(65vh,32rem)]" : "min-h-48"} onPinsMove={onPinsMove && inlinePinsMove}
+          onExpand={() => setExpanded(true)} />}
       {expanded && <PopoutDialog open title="Diagram" relatedSurface={relatedSurface} onClose={closeExpanded} container={popoutContainer}
         className="h-[calc(var(--pn-viewport-height,100dvh)-2rem)] w-[calc(100vw-2rem)] max-w-none"
         dataAttributes={{ 'data-diagram-popout': '', 'data-block-id': block.id }}>

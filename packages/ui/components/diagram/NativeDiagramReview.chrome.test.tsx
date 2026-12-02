@@ -230,6 +230,49 @@ describe.if(hasDom)('native diagram chrome and commenting', () => {
     expect(host.querySelector('.ndr-card textarea')).not.toBeNull();
   });
 
+  test('poster: the whole drawing as one picture, one button that opens it large; nothing else on it', async () => {
+    const block = { id: 'block-0', type: 'code' as const, content: source, order: 0, startLine: 1 };
+    await render(<NativeDiagramBlock block={block} annotations={[]} onAddAnnotation={() => {}} onAskAI={() => {}} poster compactCard />);
+    await until(() => !!host.querySelector('.ndr-poster img'), 'the poster');
+    const poster = host.querySelector<HTMLButtonElement>('.ndr-poster')!;
+    expect(poster.tagName).toBe('BUTTON');
+    expect(poster.type).toBe('button');
+    expect(poster.getAttribute('aria-label')).toBe('Expand diagram');
+    expect(poster.querySelector('img')!.getAttribute('src')).toStartWith('blob:');
+    expect(host.querySelector('[data-native-focus], [data-diagram-zoom-strip], [data-native-ask], [data-native-ref-badge], .ndr-card')).toBeNull();
+    expect(host.querySelectorAll('button')).toHaveLength(1);
+    await act(async () => poster.click());
+    const popout = document.querySelector('[data-diagram-popout]')!;
+    await until(() => !!popout.querySelector('[data-native-focus]'), 'the drawing opened large');
+    // Large, it is the working drawing: its parts, its strip, and Ask AI where the host gives it.
+    expect(popout.querySelector('[data-diagram-zoom-strip]')).not.toBeNull();
+    expect(popout.querySelector('[data-native-ask]')).not.toBeNull();
+  });
+
+  test('compact card: title, references as links, actions as icons; a bare part gets the card, not its editor', async () => {
+    const parts: NativeDiagramPartContext[] = [];
+    const opened: string[] = [];
+    await review({ onCreateComment: () => {}, onOpenFile: ref => opened.push(ref.path), compactCard: true,
+      partActions: [{ label: 'Reply', icon: <svg />, onPart: c => parts.push(c) }] });
+    await press('panel Client, 2 references');
+    const card = host.querySelector<HTMLElement>('.ndr-card[data-compact]')!;
+    expect(card.querySelector('.ndr-compact-title')?.textContent).toBe('Client');
+    const links = [...card.querySelectorAll<HTMLElement>('.ndr-compact-refs .ndr-link')];
+    expect(links.map(l => [l.tagName, l.textContent])).toEqual([['BUTTON', 'Configuration'], ['A', 'Protocol']]);
+    expect(links[1]!.getAttribute('href')).toBe('https://example.org/protocol');
+    await act(async () => links[0]!.click());
+    expect(opened).toEqual(['src/config.ts']);
+    expect([...card.querySelectorAll('.ndr-compact-actions button')].map(b => [b.getAttribute('aria-label'), b.textContent])).toEqual([['Reply', ''], ['Comment', '']]);
+    expect(card.querySelector('.ndr-card-head, .ndr-references, .ndr-actions, .ndr-close')).toBeNull();
+    await press('panel Client, 2 references');
+    await press('panel Server');
+    const bare = host.querySelector<HTMLElement>('.ndr-card[data-compact]')!;
+    expect(bare.querySelector('textarea')).toBeNull();
+    await act(async () => buttonNamed('Comment', bare)!.click());
+    expect(host.querySelector('.ndr-card textarea')).not.toBeNull();
+    expect(host.querySelector('.ndr-card .ndr-card-head strong')?.textContent).toBe('Server');
+  });
+
   test('a host’s part action sits in the card after Comment and gets its part; without onAskAI there is no Ask AI', async () => {
     const parts: NativeDiagramPartContext[] = [];
     await review({ onCreateComment: () => {}, partActions: [{ label: 'Reply', icon: <svg />, onPart: c => parts.push(c) }] });

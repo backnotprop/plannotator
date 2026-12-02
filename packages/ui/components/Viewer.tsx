@@ -235,6 +235,13 @@ export interface ViewerProps {
    * quotes the part). With them the document's Ask AI is not offered on the diagram; `onAskDiagramAI` still is.
    */
   diagramPartActions?: readonly NativeDiagramBlockPartAction[];
+  /**
+   * Opt-in: a native diagram on the page is a poster, one clean picture that opens the drawing large on a press,
+   * where all of its work happens (`NativeDiagramBlock`'s `poster`). Absent: the interactive frame, as before.
+   */
+  nativeDiagramPoster?: boolean;
+  /** Opt-in: a native diagram part's card is a small popover (`NativeDiagramBlock`'s `compactCard`). Absent: as before. */
+  nativeDiagramCompactCard?: boolean;
   /** Opt-out: `false` keeps the page still when a Mermaid or Graphviz diagram's comment is selected (`DiagramBlock`'s `scrollOnSelect`). Absent: it scrolls into view, as before. */
   diagramScrollOnSelect?: boolean;
   /** Opens a diagram's repository-relative source reference in this document's host. */
@@ -1032,7 +1039,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   maxWidth,
   onOpenLinkedDoc,
   onOpenCodeFile,
-  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, diagramScrollOnSelect,
+  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, nativeDiagramPoster, nativeDiagramCompactCard, diagramScrollOnSelect,
   nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
   onNativeDiagramHostDraft,
   resolveLocalLink,
@@ -2305,6 +2312,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
                   onHostDraft={nativeHostDraft}
                   onAskAI={onAskDiagramAI ?? (selectionCommentsOn && !diagramPartActions ? onAskAI : undefined)} partActions={diagramPartActions}
+                  poster={nativeDiagramPoster} compactCard={nativeDiagramCompactCard}
                   sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
                   match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
                   onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}

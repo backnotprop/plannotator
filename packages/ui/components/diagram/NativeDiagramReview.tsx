@@ -1,5 +1,5 @@
 import type { DiagramPart, DiagramSpec } from '@plannotator/diagrams';
-import { Maximize, MessageCircleQuestion, Paperclip } from 'lucide-react';
+import { Code2, Link2, Maximize, MessageCircle, MessageCircleQuestion, Paperclip } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
@@ -67,6 +67,16 @@ export interface NativeDiagramReviewProps {
   partActions?: readonly NativeDiagramPartAction[];
   /** Opt-in: an "Expand diagram" button at the end of the zoom strip. */
   onExpand?: () => void;
+  /**
+   * Opt-in: a poster. The drawing is one clean picture fitted to its column, with no controls, badges, parts or card
+   * on it; the whole picture is one button, named "Expand diagram", that calls this (open it large). Absent: as before.
+   */
+  poster?: () => void;
+  /**
+   * Opt-in: a part's card is a small popover: its title on one line, its references as links, and its actions (the
+   * host's, then Comment) as icons. A part with nothing to show gets the same card, never its editor at once.
+   */
+  compactCard?: boolean;
   onOpenFile?: (ref: NativeDiagramFileReference) => void;
   onOpenLatest?: () => void;
   inline?: boolean;
@@ -148,6 +158,8 @@ function Loader(props: NativeDiagramReviewProps) {
   const descriptionId = useId();
   const host = useRef<HTMLElement>(null);
   const [drawing, setDrawing] = useState<Drawing | null>(null);
+  // The drawing's picture as it is painted now (a theme change paints it again): what a poster shows.
+  const [picture, setPicture] = useState<string | undefined>(undefined);
   const [error, setError] = useState('');
   useEffect(() => {
     const element = host.current;
@@ -198,6 +210,7 @@ function Loader(props: NativeDiagramReviewProps) {
           root = reviewSvg(diagram, next);
           setDrawing({ title: spec.title, assetId: spec.id, diagram, svg: root });
         }
+        setPicture(next);
         if (activeUrl) URL.revokeObjectURL(activeUrl);
         activeUrl = next;
         pendingUrl = undefined;
@@ -226,7 +239,7 @@ function Loader(props: NativeDiagramReviewProps) {
   useLayoutEffect(() => {
     const element = host.current;
     const frame = props.frame;
-    if (!frame || !drawing || !element) return;
+    if (!frame || !drawing || !element || props.poster) return;
     const content = { width: drawing.diagram.width, height: drawing.diagram.height };
     const measure = () => {
       if (!element.clientWidth) return;
@@ -242,7 +255,7 @@ function Loader(props: NativeDiagramReviewProps) {
     const watch = frame === 'page' ? pageRoom(element).watch : null;
     if (watch) observer?.observe(watch);
     return () => { observer?.disconnect(); view?.removeEventListener('resize', measure); };
-  }, [drawing, props.frame]);
+  }, [drawing, props.frame, props.poster]);
 
   const parts = useMemo(() => new Map(drawing?.diagram.parts.map(p => [partKey(p), p])), [drawing]);
   const resolution = useMemo(() => new Map((props.comments ?? NO_COMMENTS).map(c => [c.id, parts.has(partKey(c.anchor))])), [parts, props.comments]);
@@ -256,10 +269,13 @@ function Loader(props: NativeDiagramReviewProps) {
     props.onResolutionChange?.(resolution);
   }, [drawing, error, resolution, props.onResolutionChange]);
 
-  return <section ref={host} className={cn('ndr annotation-exclude', props.inline && 'ndr-inline', props.className)}
-    style={props.frame && height !== undefined ? { height } : undefined} aria-label={drawing?.title ?? 'Diagram'} aria-describedby={drawing ? descriptionId : undefined}>
+  return <section ref={host} className={cn('ndr annotation-exclude', props.inline && 'ndr-inline', props.poster && 'ndr-poster-frame', props.className)}
+    style={props.frame && !props.poster && height !== undefined ? { height } : undefined} aria-label={drawing?.title ?? 'Diagram'} aria-describedby={drawing ? descriptionId : undefined}>
     {drawing && <span className="sr-only" id={descriptionId}>{drawing.diagram.description}</span>}
-    {drawing ? <ReviewSurface {...props} drawing={drawing} parts={parts} fit={fit} /> : error
+    {/* A poster: the whole drawing as one clean picture, one button that opens it large, where it is worked with. */}
+    {drawing && props.poster ? <button type="button" className="ndr-poster" data-diagram-expand="" aria-label="Expand diagram" title="Expand diagram"
+      onClick={props.poster}>{picture && <img src={picture} alt="" draggable={false} width={drawing.diagram.width} height={drawing.diagram.height} />}</button>
+    : drawing ? <ReviewSurface {...props} drawing={drawing} parts={parts} fit={fit} /> : error
       ? <div className="ndr-status" role="alert"><strong>Couldn’t draw the diagram</strong><p>{error}</p></div>
       : <div className="ndr-status" role="status">Drawing diagram…</div>}
   </section>;
@@ -287,7 +303,7 @@ function PinsMoved({ where, onMove }: { where: string; onMove: () => void }) {
 }
 
 function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
-  selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove, fit }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart>; fit: FitWidth }) {
+  selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, compactCard, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove, fit }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart>; fit: FitWidth }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
   const chrome = useFrameChrome();
@@ -403,7 +419,8 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     // The frame's own editor keeps the card's other actions as icons; a host's composer cannot, so where the card
     // offers more than Comment (Ask AI, a host's actions) it still opens there.
     const more = !!onAskAI || !!partActions?.length;
-    if (part && !part.refs.length && !part.summary && writer && !chrome.finger() && (writer === 'frame' || !more)) {
+    // A compact card is already small, with Comment one press away: it opens for every part.
+    if (part && !part.refs.length && !part.summary && writer && !compactCard && !chrome.finger() && (writer === 'frame' || !more)) {
       onSelectComment?.(null);
       if (writer === 'host') {
         handedOff.current = partKey(anchor);
@@ -555,10 +572,10 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           return () => { setNotePanned(false); return undo(); };
         })}
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
-        pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
+        pinned={card.pinned} compact={compactCard && card.mode === 'references'} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
         {card.mode === 'write' ? <>
           {/* Opened straight from the part, the editor names it as its card would have. */}
-          {card.direct && !card.commentId && <div className="ndr-card-head">
+          {(card.direct || compactCard) && !card.commentId && <div className="ndr-card-head">
             <strong>{activePart.title}</strong>
             {activePart.from && activePart.to && <div className="ndr-ends">{activePart.from} → {activePart.to}</div>}
           </div>}
@@ -584,7 +601,23 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
             setNotice(`Comment deleted from ${activePart.title}`);
             setCard({ anchor: card.anchor, mode: 'references', pinned: true, keyboard: true });
             onSelectComment?.(null);
-          }} onClose={() => close()} /> : <>
+          }} onClose={() => close()} /> : compactCard ? <div className="ndr-compact">
+          {/* A small popover: the part's title, its references as links, its actions as icons (named by their words). */}
+          <strong className="ndr-compact-title" title={activePart.title}>{activePart.title}</strong>
+          {activePart.refs.length > 0 && <ul className="ndr-compact-refs" aria-label="References">{activePart.refs.map((ref, i) => <li key={i}>
+            {ref.kind === 'link' || ref.url
+              ? <a className="ndr-link" href={ref.url} target="_blank" rel="noopener noreferrer" title={ref.kind === 'file' ? ref.path : ref.url}>
+                {ref.kind === 'file' ? <Code2 aria-hidden="true" /> : <Link2 aria-hidden="true" />}<span>{ref.title}</span></a>
+              : onOpenFile
+                ? <button type="button" className="ndr-link" title={ref.path} onClick={() => onOpenFile(ref)}><Code2 aria-hidden="true" /><span>{ref.title}</span></button>
+                : <span className="ndr-link" title={ref.path}><Code2 aria-hidden="true" /><span>{ref.title}</span></span>}
+          </li>)}</ul>}
+          {card.pinned && <div className="ndr-compact-actions">
+            {cardActions(activePart).map(action => <CardActionButton key={action.label} action={{ ...action, iconOnly: true }} />)}
+            {writer && <CardActionButton action={{ label: 'Comment', icon: <MessageCircle />, iconOnly: true, run: startComment }} />}
+            {onAskAI && <CardActionButton action={{ label: 'Ask AI', icon: <SparklesIcon />, iconOnly: true, run: ask }} />}
+          </div>}
+        </div> : <>
           <div className="ndr-card-head">
             <strong>{activePart.title}</strong>
             {activePart.summary && <p className="ndr-summary">{activePart.summary}</p>}

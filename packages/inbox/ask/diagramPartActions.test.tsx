@@ -89,10 +89,13 @@ describe.if(hasDom)('a diagram attached to a thread’s message', () => {
       <MessageBody message={message} projectRoot="/work" onOpenAttachment={() => {}} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null}
         comments={{ annotations: [comment], onSave: async () => true, onSide: (words, source) => void sides.push([words, source]) }} />
     </NativeDiagramBlockContext.Provider>));
-    const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent === name);
+    const button = (name: string) => [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent === name);
+    // The thread's drawing is a poster: it opens large, where its parts are.
+    for (let i = 0; i < 200 && !host.querySelector('.ndr-poster'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    await act(async () => host.querySelector<HTMLButtonElement>('.ndr-poster')!.click());
     for (let i = 0; i < 200 && !button('panel Queue, 1 reference'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
     await act(async () => button('panel Queue, 1 reference')!.click());
-    const side = [...host.querySelectorAll<HTMLButtonElement>('.ndr-card .ndr-actions button')].find(b => b.getAttribute('aria-label')?.startsWith('Side'))!;
+    const side = [...document.querySelectorAll<HTMLButtonElement>('.ndr-card button')].find(b => b.getAttribute('aria-label')?.startsWith('Side'))!;
     await act(async () => side.click());
     expect(sides).toHaveLength(1);
     expect(sides[0]![0]).toBe('Queue');
@@ -134,19 +137,36 @@ describe.if(hasDom)('a diagram attached to a thread’s message', () => {
         </ThreadView>
       </DiagramThreadScope>
     </InboxFileSourceProvider>));
-    const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent === name);
-    for (let i = 0; i < 200 && !button('panel Queue, 1 reference'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    const button = (name: string, within: ParentNode = document) => [...within.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent === name);
+    const wait = async (check: () => unknown) => { for (let i = 0; i < 200 && !check(); i++) await act(() => new Promise(r => setTimeout(r, 10))); };
+    // In the thread: a poster, one button that opens the drawing large, with nothing on it (no parts, no Ask AI).
+    await wait(() => host.querySelector('.ndr-poster'));
+    const poster = host.querySelector<HTMLButtonElement>('.ndr-poster')!;
+    expect(poster.getAttribute('aria-label')).toBe('Expand diagram');
+    expect(host.querySelector('[data-native-focus], [data-diagram-zoom-strip], [data-native-ref-badge]')).toBeNull();
     expect(button('Ask AI')).toBeUndefined();
-    expect(host.querySelector('[data-native-ask]')).toBeNull();
-    await act(async () => button('panel Queue, 1 reference')!.click());
-    const card = host.querySelector('.ndr-card')!;
-    expect([...card.querySelectorAll('.ndr-actions button')].map(b => b.textContent)).toEqual(['Comment', 'Reply']);
-    await act(async () => button('Reply')!.click());
+    const open = async () => {
+      await act(async () => poster.click());
+      await wait(() => button('panel Queue, 1 reference'));
+      return document.querySelector('[data-diagram-popout]')!;
+    };
+    let popout = await open();
+    expect(popout.querySelector('[data-native-ask]')).toBeNull();
+    await act(async () => button('panel Queue, 1 reference', popout)!.click());
+    // The part's card is a small popover: its title, its file as a link, Reply and Comment as icons.
+    const card = popout.querySelector('.ndr-card[data-compact]')!;
+    expect(card.querySelector('.ndr-compact-title')?.textContent).toBe('Queue');
+    expect([...card.querySelectorAll('.ndr-compact-refs .ndr-link')].map(l => l.textContent)).toEqual(['Queue implementation']);
+    expect([...card.querySelectorAll('.ndr-compact-actions button')].map(b => [b.getAttribute('aria-label'), b.textContent])).toEqual([['Reply', ''], ['Comment', '']]);
+    expect(card.querySelector('.ndr-summary, .ndr-references')).toBeNull();
+    await act(async () => button('Reply', card)!.click());
     expect(quotes).toHaveLength(1);
     expect(quotes[0]![0]).toBe('msg_sender');
     expect(quotes[0]![1].split('\n').slice(0, 3)).toEqual(['panel: Queue (queue)', 'Diagram: Delivery pipeline', 'Asset: delivery-flow']);
     expect(quotes[0]![1]).toContain('Diagram file: /work/delivery.diagram.json');
-    expect(host.querySelector('.ndr-card')).toBeNull();
+    // The reply box is the thread's: the drawing opened large closes for it.
+    expect(document.querySelector('.ndr-card')).toBeNull();
+    expect(document.querySelector('[data-diagram-popout]')).toBeNull();
     // The reply box's quote line shows the part and its drawing, not the words the agent gets.
     const { ReplyQuoteLine } = await import('../components/ReplyQuote');
     const line = document.body.appendChild(document.createElement('div'));
@@ -158,10 +178,16 @@ describe.if(hasDom)('a diagram attached to a thread’s message', () => {
     expect(line.textContent).not.toContain('(queue)');
     await act(async () => lineRoot.unmount());
     line.remove();
-    // A part with nothing to show opens its editor at once; Reply is an icon in its row.
-    await act(async () => button('panel Worker')!.click());
-    expect(host.querySelector('.ndr-card textarea')).not.toBeNull();
-    expect(button('Reply')?.getAttribute('title')).toBe('Reply');
+    // A part with nothing to show gets the same small card, not its editor at once; its Comment opens the editor.
+    popout = await open();
+    await act(async () => button('panel Worker', popout)!.click());
+    const bare = popout.querySelector('.ndr-card[data-compact]')!;
+    expect(bare.querySelector('textarea')).toBeNull();
+    expect(bare.querySelector('.ndr-compact-refs')).toBeNull();
+    expect([...bare.querySelectorAll('.ndr-compact-actions button')].map(b => b.getAttribute('title'))).toEqual(['Reply', 'Comment']);
     expect(button('Ask AI')).toBeUndefined();
+    await act(async () => button('Comment', bare)!.click());
+    expect(popout.querySelector('.ndr-card textarea')).not.toBeNull();
+    expect(popout.querySelector('.ndr-card .ndr-card-head strong')?.textContent).toBe('Worker');
   });
 });

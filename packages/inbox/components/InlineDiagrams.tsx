@@ -76,7 +76,8 @@ function InlineDiagram({ renderBlock: NativeDiagramBlock, attachment, records, r
             records={records} readOnly={readOnly} onSaved={onSaved} onRemoved={onRemoved} onOpenFile={onOpenFile} onSide={onSide} /> : undefined}
           onOpenLatest={openLatest} onOpenFile={onOpenFile} sourcePath={attachment.path}
           partActions={diagramPartActions(diagramFileProvenance(attachment, view.version), { quote, side: onSide, sideButton })}
-          embedded />
+          // In a thread a drawing is a poster that opens large, where its parts' cards are small (the owner, 2026-12-02).
+          poster compactCard embedded />
       </Suspense>
     </LazyBlockBoundary>
   </div>;
