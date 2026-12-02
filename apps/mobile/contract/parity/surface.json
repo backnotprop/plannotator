@@ -477,6 +477,8 @@
       "/api/inbox/uploads/:id/image",
       "/api/inbox/uploads/:id/text",
       "/api/inbox/uploads/reuse",
+      "/api/inbox/usage",
+      "/api/inbox/usage/count",
       "/api/inbox/voice/intro",
       "/api/inbox/voice/key",
       "/api/inbox/voice/status",
