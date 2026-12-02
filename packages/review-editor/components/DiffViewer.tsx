@@ -634,6 +634,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     fileContents,
     plain: augmentedDiff,
     scroller: viewport,
+    content: diffContentRef,
     held: heldLines,
     paused: !!bodyOverride,
   });

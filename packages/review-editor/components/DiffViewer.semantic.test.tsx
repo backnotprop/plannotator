@@ -434,11 +434,17 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     const VIEW = 200;
     let scrollTop = 0;
     let scrollHeight = 17 * ROW;
+    // When set, the scroll length is the painted rows' plus any bottom padding in the page, as a browser's would be.
+    let lengthFromRows = false;
     const saved = { rect: HTMLElement.prototype.getBoundingClientRect, scrollTo: HTMLElement.prototype.scrollTo };
+    const paddingOf = (el: Element | null) => Number.parseFloat((el as HTMLElement | null)?.style.paddingBottom ?? '') || 0;
+    const allPadding = () => [...document.querySelectorAll('*')].reduce((sum, el) => sum + paddingOf(el), 0);
+    const paintedLength = () => [...document.querySelectorAll('[data-stand-in-rows] > [data-row]')].reduce((most, row) => Math.max(most, Number(row.getAttribute('data-row')) + 1), 0) * ROW;
 
     beforeEach(() => {
       scrollTop = 0;
       scrollHeight = 17 * ROW;
+      lengthFromRows = false;
       HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
         const at = this.getAttribute('data-row');
         const top = at == null ? 0 : Number(at) * ROW - scrollTop;
@@ -449,7 +455,7 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
         if (typeof options === 'object' && typeof options?.top === 'number') scrollTop = options.top;
       } as typeof HTMLElement.prototype.scrollTo;
       Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true, get: () => scrollTop, set: () => {} });
-      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => (lengthFromRows ? paintedLength() + allPadding() : scrollHeight) });
       Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => VIEW });
     });
 
@@ -576,18 +582,66 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
       });
     }
 
-    test('the switch flipped at the end of the file keeps the place: the length is held while the file redraws', async () => {
+    // The plain drawing of buoys.ts is 11 rows, the semantic one 9 (the moved block folded to one row).
+    const FILE_COMMENT: CodeAnnotation = {
+      id: 'f1', type: 'comment', scope: 'file', filePath: PATH, lineStart: 0, lineEnd: 0, side: 'new', text: 'Charlie Dunn: why move the buoys?', createdAt: 1,
+    };
+    const content = () => document.querySelector<HTMLElement>('[data-diff-content]')!;
+    const banner = () => content().previousElementSibling as HTMLElement | null;
+    // Which elements carry a bottom padding (the popover's focus guards carry a 0px one of their own).
+    const padded = () => [...document.querySelectorAll<HTMLElement>('*')].filter((el) => paddingOf(el) > 0);
+    const scrollTheTab = async (top: number) => {
+      scrollTop = top;
+      await act(async () => content().parentElement!.dispatchEvent(new Event('scroll')));
+    };
+    /** Drawn plain at the top, scrolled to the end, then switched on: the drawing comes out shorter, so the length is held. */
+    async function holdAtTheEnd(annotations: CodeAnnotation[] = []) {
+      lengthFromRows = true;
       const { client } = fakeClient();
-      await mount({ semDiffClient: client, semanticChoices: createSemanticChoices() });
+      await mount({ semDiffClient: client, semanticChoices: createSemanticChoices(), annotations });
       expect(await waitUntil(isSemantic)).toBe(true);
-      // Scrolled to the end of the file.
-      scrollTop = scrollHeight - VIEW;
-      // The diff's scroller padded at the bottom (the popover's focus guards carry a 0px padding of their own).
-      const padded = () => [...document.querySelectorAll<HTMLElement>('*')].some((el) => Number.parseFloat(el.style.paddingBottom) > 0);
-      expect(padded()).toBe(false);
       await flip();
       expect(isSemantic()).toBe(false);
-      expect(padded()).toBe(true);
+      expect(padded()).toEqual([]);
+      scrollTop = 11 * ROW - VIEW;
+      await flip();
+      expect(isSemantic()).toBe(true);
+      // Held, then trimmed once the height settles to what keeps the place reachable: 2 rows.
+      expect(await waitUntil(() => paddingOf(content()) === 2 * ROW)).toBe(true);
+      expect(padded()).toEqual([content()]);
+    }
+
+    test('the switch flipped at the end of the file keeps the place: the diff is padded while it redraws, and let go after a scroll up', async () => {
+      await holdAtTheEnd();
+      await scrollTheTab(0);
+      expect(padded()).toEqual([]);
+    });
+
+    test('with a file comment above the diff, the hold pads the diff itself, never the comment, and lets go of it', async () => {
+      await holdAtTheEnd([FILE_COMMENT]);
+      expect(banner()?.textContent).toContain('why move the buoys?');
+      expect(paddingOf(banner())).toBe(0);
+      await scrollTheTab(0);
+      expect(padded()).toEqual([]);
+    });
+
+    test('a hold is let go when the tab moves to another file', async () => {
+      await holdAtTheEnd([FILE_COMMENT]);
+      const other = 'src/anchors.ts';
+      await act(async () => root!.render(view({ semDiffClient: fakeClient().client, semanticChoices: createSemanticChoices(), filePath: other, patch: PATCH.replaceAll(PATH, other) })));
+      expect(padded()).toEqual([]);
+    });
+
+    test('a file comment added while the length is held leaves no padding behind on the next flip', async () => {
+      await holdAtTheEnd();
+      const choices = createSemanticChoices();
+      await act(async () => root!.render(view({ semDiffClient: fakeClient().client, semanticChoices: choices, annotations: [FILE_COMMENT] })));
+      expect(banner()?.textContent).toContain('why move the buoys?');
+      // Flipped again while the hold is live: it carries on on the diff, and settles to nothing as the file comes out longer.
+      await flip();
+      expect(isSemantic()).toBe(false);
+      expect(paddingOf(banner())).toBe(0);
+      expect(await waitUntil(() => padded().length === 0)).toBe(true);
     });
   });
 });

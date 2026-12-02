@@ -2,7 +2,7 @@
 const SETTLE_FRAMES = 10;
 
 /** Releases a held length; with `keep`, leaves the padding for the next hold to carry on from. */
-export type LengthHold = (keep?: boolean) => { px: number; height: number } | null;
+export type LengthHold = (keep?: boolean) => { px: number; height: number; root: HTMLElement } | null;
 
 /**
  * Keeps the person's place while a file is redrawn shorter (a moved block folded, or the plain
@@ -20,8 +20,11 @@ export function holdScrollLength(
   most: number,
 ): void {
   const held = store.current?.(true) ?? null;
+  // Padding is only ever left on the element that carries the hold on: never on one it no longer pads.
+  if (held && (held.root !== root || !page)) held.root.style.paddingBottom = '';
   if (!root || !page) return;
-  if (!held && !(page.scrollTop > 0 && page.scrollHeight - page.scrollTop - page.clientHeight < most)) return;
+  const padded = root;
+  if (!held &&!(page.scrollTop > 0 && page.scrollHeight - page.scrollTop - page.clientHeight < most)) return;
   const height = held?.height ?? page.scrollHeight;
   let px = (held?.px ?? 0) + most;
   root.style.paddingBottom = `${px}px`;
@@ -58,6 +61,6 @@ export function holdScrollLength(
     for (const type of gestures) document.removeEventListener(type, gesture, { capture: true });
     if (!keep) root.style.paddingBottom = '';
     store.current = null;
-    return settled && px === 0 ? null : { px, height };
+    return settled && px === 0 ? null : { px, height, root: padded };
   };
 }

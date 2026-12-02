@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { FileDiffMetadata } from '@pierre/diffs';
 import { useConfigValue } from '@plannotator/ui/config';
 import type { DiffFileStatus } from '../types';
@@ -26,6 +26,8 @@ interface Options {
   plain: FileDiffMetadata;
   /** The tab's scroller: scrolling it counts as reading. */
   scroller: HTMLElement | null;
+  /** The diff's own content inside the scroller (`[data-diff-content]`): a flip's length hold pads it. */
+  content: RefObject<HTMLElement | null>;
   /** Old-side lines a comment, note, AI marker or the selection sits on: a moved block holding one draws open. */
   held: readonly HeldRange[];
   /** The tab shows Current or Original, not the diff: the engine is not asked until the diff is back. */
@@ -40,7 +42,7 @@ interface Options {
  * renamed code" off, for a file the engine does not read, an added or deleted file, or without
  * whole texts that fit the patch (a static patch review): the plain diff, as before.
  */
-export function useSingleFileSemantic({ client, choices, filePath, oldPath, status, patch, fileContents, plain, scroller, held, paused = false }: Options): {
+export function useSingleFileSemantic({ client, choices, filePath, oldPath, status, patch, fileContents, plain, scroller, content, held, paused = false }: Options): {
   fileDiff: FileDiffMetadata;
   semantic: SemanticFileSwitch | undefined;
 } {
@@ -135,10 +137,10 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
   // drawing that comes out shorter does not pull the scroll up to the new end.
   const lengthRef = useRef<LengthHold | null>(null);
   const holdPlace = useCallback(() => {
-    // Padded inside the scroller: OverlayScrollbars sizes its viewport by its own padding.
-    const content = scroller?.firstElementChild instanceof HTMLElement ? scroller.firstElementChild : null;
-    holdScrollLength(lengthRef, content, scroller, scroller?.scrollHeight ?? 0);
-  }, [scroller]);
+    // The diff's own content is padded, never whatever comes first in the (native) scroller: a file
+    // comment's banner, a notice or a card can sit above the diff, and come and go during a hold.
+    holdScrollLength(lengthRef, content.current, scroller, scroller?.scrollHeight ?? 0);
+  }, [scroller, content]);
   useEffect(() => () => void lengthRef.current?.(), [scroller, key]);
 
   // The switch flipped in All changes: the tab follows.
