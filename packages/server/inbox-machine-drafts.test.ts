@@ -1097,6 +1097,38 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     expect(l.drafts.read(l.peer, l.far.thread)).toBeNull();
   });
 
+  test("a diagram part's Reply on a thread whose home is a linked machine: held while it sleeps, it lands with every word of the quote, and its agent gets them under the lead", async () => {
+    const l = linked();
+    const message = l.far.thread;
+    // As the window's Reply on a part writes it (packages/inbox/ask/diagramPartActions.tsx, diagramFileProvenance).
+    const words = inboxDiagramPartQuote(
+      { part: { kind: "panel", id: "cart", title: "Cart\n(v2)" }, title: "harbor: how a checkout moves", assetId: "5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10" },
+      `Diagram file: /work/harbor/checkout.diagram.json\nAttachment: att_01K7DIAGRAM0000000000000001\nMessage: ${message}\nVersion: ${"a".repeat(64)}`,
+    );
+    expect((await answerOf(await l.save({ body: "Why does the cart wait here?", base: null, quote: { of: message, words } }))).status).toBe(200);
+    expect(l.heldFiles()).toHaveLength(1);
+    await l.back();
+    const landed = l.far.store.replyDraft(l.far.thread)!;
+    expect(landed.quote).toEqual({ of: message, words });
+    expect(l.heldFiles()).toEqual([]);
+    // Sent there (the window's Send through the forward reaches that machine's store with the draft's quote).
+    const { reply } = l.far.store.sendReply(message, { words: landed.body, idempotency_key: "diagram-part-reply", quote: { ...landed.quote!, time: "10:04 AM" } });
+    expect(reply.quote).toEqual({ of: message, words });
+    expect(reply.body).toBe([
+      `Replying to these words in your message from 10:04 AM (${message}):`,
+      "> panel: Cart",
+      "> (v2) (cart)",
+      "> Diagram: harbor: how a checkout moves",
+      "> Asset: 5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10",
+      "> Diagram file: /work/harbor/checkout.diagram.json",
+      "> Attachment: att_01K7DIAGRAM0000000000000001",
+      `> Message: ${message}`,
+      `> Version: ${"a".repeat(64)}`,
+      "",
+      "Why does the cart wait here?",
+    ].join("\n"));
+  });
+
   test("Not sent: a diagram's part quote is named as the reply box names it, not by the ids and file its agent gets", () => {
     const words = inboxDiagramPartQuote(
       { part: { kind: "panel", id: "p1", title: "Cart\n(v2)" }, title: "harbor: checkout", assetId: "5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10" },
