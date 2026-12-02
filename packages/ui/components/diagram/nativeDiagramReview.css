@@ -58,7 +58,9 @@
 .ndr [data-diagram-zoom-strip] svg { width: 14px; height: 14px; }
 .ndr [data-diagram-zoom-strip] span { font-size: 11px; }
 /* At rest under a mouse the drawing stands alone: the strip shows while the pointer is over the frame or the keyboard is in it (useFrameChrome). */
-.ndr-surface[data-chrome=rest] [data-diagram-zoom-strip] { opacity: 0; }
+/* Hidden, it takes no pointer (a tap there reaches the drawing, not an unseen button); the keyboard still reaches it, and shows it. */
+.ndr-surface[data-chrome=rest] [data-diagram-zoom-strip] { opacity: 0; pointer-events: none; }
+.ndr-surface[data-chrome=rest] [data-diagram-zoom-strip]:focus-within { opacity: 1; pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) { .ndr [data-diagram-zoom-strip] { transition: none; } }
 .ndr .ndr-ask-button { right: max(8px, env(safe-area-inset-right)); z-index: 10; gap: 5px; padding: 0 9px; font-size: 12px; }
 .ndr .ndr-ask-button svg { width: 14px; height: 14px; }

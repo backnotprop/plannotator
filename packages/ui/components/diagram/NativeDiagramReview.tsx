@@ -398,8 +398,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     if (card?.pinned && !asking && (card.mode === 'references' || card.direct) && partKey(card.anchor) === partKey(anchor)) { close(keyboard); return; }
     setAsking(false);
     const part = parts.get(partKey(anchor));
-    // A part with no references and no summary has nothing to show but its title: a click starts its comment.
-    if (part && !part.refs.length && !part.summary && writer) {
+    // A part with no references and no summary has nothing to show but its title: a click starts its comment. Not
+    // under a finger: the editor would raise a phone's keyboard on a tap meant to look, so the card shows as before.
+    if (part && !part.refs.length && !part.summary && writer && !chrome.finger()) {
       onSelectComment?.(null);
       if (writer === 'host') {
         handedOff.current = partKey(anchor);
@@ -552,7 +553,13 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         })}
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
-        {card.mode === 'write' ? <TextEditor key={`${card.commentId ?? 'new'}:${draftEra}`} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
+        {card.mode === 'write' ? <>
+          {/* Opened straight from the part, the editor names it as its card would have. */}
+          {card.direct && !card.commentId && <div className="ndr-card-head">
+            <strong>{activePart.title}</strong>
+            {activePart.from && activePart.to && <div className="ndr-ends">{activePart.from} → {activePart.to}</div>}
+          </div>}
+          <TextEditor key={`${card.commentId ?? 'new'}:${draftEra}`} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
           // Opened straight from the part: its other actions stay one press away, as icons in the editor's row.
           lead={card.direct && !card.commentId ? <>
             {cardActions(activePart).map(action => <CardActionButton key={action.label} action={{ ...action, iconOnly: true }} />)}
@@ -565,7 +572,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           onDone={text => {
             focusSaved.current = { id: selectedComment?.id, previous: new Set(comments.map(c => c.id)), anchor: card.anchor, text };
             drafts.current.delete(commentKey); setNotice(`Comment saved on ${activePart.title}`); close(false);
-          }} /> :
+          }} /></> :
         card.mode === 'note' && selectedComment ? <SavedNote number={selectedComment.number ?? comments.indexOf(selectedComment) + 1} text={selectedComment.text}
           onEdit={onEditComment && (() => setCard({ ...card, mode: 'write' }))}
           onDelete={onDeleteComment && (() => onDeleteComment(selectedComment.id))}
@@ -609,7 +616,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       schedulePreview(part, part && pointerAnchor(part, hit, e));
     }}
     onPointerOut={e => { if (e.target instanceof Element && e.target.closest('[data-native-hit]')) leavePreview(); }}
-    onPointerDownCapture={stopTimers}>
+    onPointerDownCapture={e => { stopTimers(); chrome.handlers.onPointerDownCapture(e); }}>
     <DiagramCanvas svgNode={svg} dimmed={false} targetSelector="[data-native-hit]" onSvgRoot={noop} onHoverElement={noop}
       wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent
       fitWidth={frame ? fit : undefined}
