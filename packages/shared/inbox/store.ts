@@ -952,6 +952,11 @@ export class InboxStore {
    * from the log in seq order, like `resolvedSeq`; read by `threadNamers`.
    */
   private readonly readdressed = new Set<string>();
+  /**
+   * Mark unread's Undo on a thread marked read (`undoMarkUnread`): what it ended, kept in memory only for the
+   * notice's Undo window. A restart drops it, and the window's Undo falls back to a look and a new Mark read.
+   */
+  private readonly unreadUndo = new Map<string, { read_seq: number; read_at: string | null; seen_seq: number | null; seen_before_read: number | null | undefined; after_seq: number; closed: InboxQuestionRecord[] }>();
   private readonly questions = new Map<string, InboxQuestionRecord>();
   /** Each question's link before each reply that sent it, for a take-back of that reply (take-back.ts `InboxSentBefore`). */
   private readonly sentBefore: InboxSentBefore = new Map();
@@ -3237,9 +3242,11 @@ export class InboxStore {
    * that Mark read closed (not an earlier one's) exactly as they were, a
    * saved pick included (its revision goes up by one, so a pick in flight is
    * refused rather than lost). No write when nothing changes. An archived
-   * thread refuses.
+   * thread refuses. `keepAck` (Mark unread's move back): a 👍 standing on the
+   * Mark read stays, since the person did not take it back, and the reopened
+   * notes wait out the Undo window (`tellSetAside` writes them).
    */
-  markRead(threadId: string, read: boolean): InboxListRow {
+  markRead(threadId: string, read: boolean, keepAck = false): InboxListRow {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     // An archived thread refuses, except for what an agent wrote after the
@@ -3298,7 +3305,7 @@ export class InboxStore {
           );
         }
       } else if ((root.person_seen_seq ?? 0) < latestAgent) {
-        // Mark unread took the look back and the Mark read still stands: give the look back. A new Mark read
+        // The look was taken back (takeLookBack) and the Mark read still stands: give the look back. A new Mark read
         // here would lose the questions the standing one closed, which Move back reopens by its seq.
         this.appendMessage({ ...root, person_seen_seq: latestAgent }, this.stamp());
       }
@@ -3314,11 +3321,26 @@ export class InboxStore {
         // on a thread the person moved back to the top.
         // A delivered one stays: the agent has it, and the message takes no second one. A reaction on its own
         // (`standalone`) made no Mark read, so it stays too.
-        for (const message of members) {
+        for (const message of keepAck ? [] : members) {
           if (message.author.kind === "agent" && message.ack && !message.ack.standalone && root.person_read_seq != null && message.ack.read_seq === root.person_read_seq && this.ackDeliveredAt(message.ack) === null) {
             this.appendMessage({ ...message, ack: null }, at);
           }
         }
+        // The agent was already told not to wait on some of these: tell it
+        // they are open again, one note per asking message, so it does not
+        // go on believing it need not wait.
+        const told = this.toldSetAside(members);
+        const byMessage = new Map<string, InboxQuestionRecord[]>();
+        for (const record of closed) {
+          if (!told.has(record.id) || record.superseded_by) continue;
+          const list = byMessage.get(record.message_id) ?? [];
+          list.push(record);
+          byMessage.set(record.message_id, list);
+        }
+        // Mark unread's move back holds its reopened notes until its Undo window has passed (`tellSetAside`), so
+        // Mark unread then Undo tells the agent nothing; the hold is saved on the root (`reopen_held_at`). A move
+        // back while such notes are held keeps holding them.
+        const hold = keepAck || root.reopen_held_at != null;
         if (root.person_read_seq != null) {
           // While the read still holds (no message since), the look it counted
           // is taken back too, so news it hid is news again.
@@ -3331,6 +3353,7 @@ export class InboxStore {
               person_read_at: null,
               ...(restoreLook ? { person_seen_seq: root.person_seen_before_read } : {}),
               person_seen_before_read: undefined,
+              ...(keepAck && byMessage.size > 0 ? { reopen_held_at: at } : {}),
             },
             at,
           );
@@ -3351,18 +3374,7 @@ export class InboxStore {
             at,
           );
         }
-        // The agent was already told not to wait on some of these: tell it
-        // they are open again, one note per asking message, so it does not
-        // go on believing it need not wait.
-        const told = this.toldSetAside(members);
-        const byMessage = new Map<string, InboxQuestionRecord[]>();
-        for (const record of closed) {
-          if (!told.has(record.id) || record.superseded_by) continue;
-          const list = byMessage.get(record.message_id) ?? [];
-          list.push(record);
-          byMessage.set(record.message_id, list);
-        }
-        for (const message of members) {
+        for (const message of hold ? [] : members) {
           const reopened = byMessage.get(message.id);
           if (!reopened) continue;
           this.appendMessage(
@@ -3394,20 +3406,85 @@ export class InboxStore {
    * Mark unread (the owner's ask, 2026-10-31: "I need a way to mark a
    * message unread"): the thread's latest agent message counts as not looked
    * at again, so the row is New and bold, as if the person had not opened
-   * it. Only the look moves, and nothing is sent to any agent. A Mark read
-   * that stands is left alone: the questions it set aside stay closed (the
-   * agent is told about them as before), Move back, `markRead(id, false)`,
-   * still reopens them, and the next look puts the row back as read.
+   * it. On a thread marked read it is also the way back to the top (the
+   * owner, 2026-12-01, replacing Move back in the menus): the Mark read no
+   * longer stands, and what it closed is reopened as `markRead(id, false)`
+   * reopens it (the agent is told when it was told they were set aside), but
+   * a 👍 standing on that read stays: the person did not take it back. Before
+   * that, Mark unread left a standing Mark read alone (d5877c27fc).
    *
-   * `wrote` is false when there was nothing to make unread: no agent message,
-   * the person's own reply after the latest one (a reply is a look), or the
-   * latest one already new. `through_seq` is that latest agent message: a look
-   * capped there (`markSeen(id, through_seq)`) is the exact Undo, since it
-   * puts this look back and covers nothing that arrived since. Every archived
+   * `wrote` is false when there was nothing to change: no Mark read standing,
+   * and no agent message, the person's own reply after the latest one (a
+   * reply is a look), or the latest one already new. `through_seq` is that
+   * latest agent message: a look capped there (`markSeen(id, through_seq)`)
+   * puts this look back and covers nothing that arrived since (the window's
+   * Undo marks a thread that was read read again after it). Every archived
    * thread refuses, one that came back too: its Mark read sends it to the
    * archive, and the window offers Mark unread on none of them.
    */
   markUnread(threadId: string): { thread: InboxListRow; wrote: boolean; through_seq: number } {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
+    const read = root.person_read_seq != null && this.readAt(root) !== null;
+    const closed = read ? this.threadMessages(threadId).filter((m) => m.author.kind === "agent" && !this.closedByArchive(m)).flatMap((m) => this.questionRecords(m.id)).filter((r) => this.closedByThisRead(r, root)) : [];
+    if (read) this.markRead(threadId, false, true);
+    const look = this.takeLookBack(threadId);
+    if (read) {
+      this.unreadUndo.set(threadId, {
+        read_seq: root.person_read_seq!,
+        read_at: root.person_read_at ?? null,
+        seen_seq: root.person_seen_seq ?? null,
+        seen_before_read: root.person_seen_before_read,
+        after_seq: this.seq,
+        closed,
+      });
+    } else this.unreadUndo.delete(threadId);
+    return { ...look, wrote: look.wrote || read };
+  }
+
+  /**
+   * Mark unread's Undo on a thread it took out of Mark read (`{ undo: true }` on `/mark-unread`): the same Mark read
+   * back (its seq and time, so a 👍 standing on it is tied to it again), the look from before it, and the questions it
+   * had closed closed again as they were. A reopened note still held (`tellSetAside`) is then owed no more, so the
+   * agent is told nothing. A snooze is left as it is. `wrote` false when there is nothing to put back exactly: no Mark
+   * unread of a read thread in this run of the Inbox, or the thread changed since (a message, another read); the
+   * window then puts the look back and marks the thread read again.
+   */
+  undoMarkUnread(threadId: string): { thread: InboxListRow; wrote: boolean } {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const undo = this.unreadUndo.get(threadId);
+    this.unreadUndo.delete(threadId);
+    const row = () => {
+      const listed = this.listRow(threadId);
+      if (!listed) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+      return listed;
+    };
+    const members = this.threadMessages(threadId);
+    // Nothing since in the thread but what Mark unread wrote: the read it ended would hold again as it was.
+    const changed = members.some((m) => (this.messageSeq.get(m.id) ?? 0) > (undo?.after_seq ?? 0));
+    if (!undo || root.resolved_at !== null || root.person_read_seq != null || changed) return { thread: row(), wrote: false };
+    const at = this.stamp();
+    this.appendMessage(
+      { ...root, person_read_seq: undo.read_seq, person_read_at: undo.read_at, person_seen_seq: undo.seen_seq, person_seen_before_read: undo.seen_before_read, reopen_held_at: undefined },
+      at,
+    );
+    for (const record of undo.closed) {
+      const now = this.questions.get(record.id);
+      // Only a question as Mark unread left it: one picked or replaced since stays the person's.
+      if (!now || now.set_aside || now.superseded_by || now.revision !== record.revision + 1) continue;
+      this.appendQuestion({ ...record, revision: now.revision + 1 }, at);
+    }
+    return { thread: row(), wrote: true };
+  }
+
+  /**
+   * The look alone of Mark unread: the latest agent message is new again, a
+   * standing Mark read left as it is. Mark all as read's Undo uses it for the
+   * threads whose standing Mark read it only gave the look back to (`looked`).
+   */
+  takeLookBack(threadId: string): { thread: InboxListRow; wrote: boolean; through_seq: number } {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
@@ -3503,7 +3580,58 @@ export class InboxStore {
       this.appendMessage(note, at);
       notes.push(note);
     }
+    for (const { message, records } of this.heldReopened(threadId, afterMs)) {
+      const at = this.stamp();
+      const note: InboxMessage = {
+        id: inboxId("msg"),
+        project_id: message.project_id,
+        thread_id: message.thread_id,
+        reply_to: message.id,
+        author: { kind: "person" },
+        subject: null,
+        body: composeInboxReopenedBody(records),
+        created_at: at,
+        resolved_at: null,
+        idempotency_key: null,
+        reopened: records.map((r) => r.id),
+      };
+      this.appendMessage(note, at);
+      notes.push(note);
+    }
+    // Nothing owed any more, due or not (a clock stepped back leaves the hold in the future): the hold is dropped. An
+    // archived thread keeps it, for its Unarchive.
+    const held = this.messages.get(threadId)!;
+    if (held.reopen_held_at != null && held.resolved_at === null && this.heldReopened(threadId, null).length === 0) {
+      this.appendMessage({ ...held, reopen_held_at: undefined }, this.stamp());
+    }
     return notes;
+  }
+
+  /** The thread's held reopened notes (`reopen_held_at`) are due: held at least `afterMs` ago, the thread open. */
+  private reopenHeldDue(root: InboxMessage, afterMs: number): boolean {
+    return root.reopen_held_at != null && root.resolved_at === null && Date.parse(root.reopen_held_at) + afterMs <= this.now().getTime();
+  }
+
+  /**
+   * The questions Mark unread reopened that the agent was told were set aside, still waiting on the person (open, or
+   * picked and not sent: not answered since, not closed again by its Undo or a new Mark read, not replaced) once
+   * `afterMs` has passed since (null: whether due or not): each is owed a reopened note.
+   */
+  private heldReopened(threadId: string, afterMs: number | null): { message: InboxMessage; records: InboxQuestionRecord[] }[] {
+    const root = this.messages.get(threadId)!;
+    if (afterMs === null ? root.reopen_held_at == null || root.resolved_at !== null : !this.reopenHeldDue(root, afterMs)) return [];
+    const members = this.threadMessages(threadId);
+    const told = this.toldSetAside(members);
+    const out: { message: InboxMessage; records: InboxQuestionRecord[] }[] = [];
+    for (const message of members) {
+      if (message.author.kind !== "agent" || this.closedByArchive(message)) continue;
+      const records = this.questionRecords(message.id).filter((r) => {
+        const state = inboxQuestionState(r, false);
+        return told.has(r.id) && (state === "open" || state === "picked");
+      });
+      if (records.length > 0) out.push({ message, records });
+    }
+    return out;
   }
 
   /**
@@ -3548,7 +3676,8 @@ export class InboxStore {
     for (const threadId of this.threadMembers.keys()) {
       const root = this.messages.get(threadId);
       if (!root || root.thread_id !== threadId) continue;
-      if (this.untoldSetAside(threadId, afterMs).length > 0) out.push(threadId);
+      // A held reopened note is listed while its hold is saved, owed or not, so `tellSetAside` sends it or drops the hold.
+      if (this.untoldSetAside(threadId, afterMs).length > 0 || this.reopenHeldDue(root, afterMs)) out.push(threadId);
     }
     return out;
   }

@@ -1432,6 +1432,7 @@
       "InboxMessageWire.read_by_agent",
       "InboxMessageWire.reask",
       "InboxMessageWire.removed",
+      "InboxMessageWire.reopen_held_at",
       "InboxMessageWire.reopened",
       "InboxMessageWire.reply_thread",
       "InboxMessageWire.reply_to",

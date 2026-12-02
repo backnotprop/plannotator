@@ -224,7 +224,6 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
           onChanged={host.afterWrite}
           onTakenBack={(draft) => openTakenBack(draft, host.openCompose, host.afterWrite)}
-          readPending={host.rowPatches.get(thread.thread_id)?.read_at !== undefined}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);

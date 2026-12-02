@@ -164,7 +164,7 @@ export interface InboxListProps {
   lit?: ReadonlySet<string>;
   /**
    * The row's right-click menu (Copy link, Copy thread ID, Mark read or
-   * Move back, Archive). Absent: no menu, the browser's own.
+   * Mark unread, Archive). Absent: no menu, the browser's own.
    */
   onRowAction?: (row: InboxListRow, action: RowMenuAction) => unknown;
   /** The picks' actions (bulkWrites.ts): rows can be picked, from the row menu, the ⋮ or ⌘ / Shift and a click. Absent: no picking. */
