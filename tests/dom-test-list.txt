@@ -835,6 +835,7 @@ packages/inbox/pulls/paneReplyEscape.test.tsx
 packages/inbox/pulls/hidePulls.test.tsx
 packages/inbox/pulls/reviewedMark.test.tsx
 packages/inbox/pulls/docketMark.test.tsx
+packages/inbox/pulls/reviewPicks.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
 packages/inbox/compose/reviewBoxAsksFirst.test.tsx

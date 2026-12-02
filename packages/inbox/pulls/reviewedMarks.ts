@@ -153,6 +153,15 @@ export async function markReviewed(pulls: readonly MarkPull[], on: boolean, now 
   }
 }
 
+/**
+ * The server marked this PR reviewed itself: an approval from the Inbox marks it at the head approved (the review
+ * route). Shown at once, as a mark made here, until an answer says so too.
+ */
+export function takeApproved(pull: Pick<InboxPull, 'key'> & { head_sha?: string | null }, now = new Date()): void {
+  pending.set(pull.key, { mark: { at: now.toISOString(), sha: pull.head_sha?.toLowerCase() ?? null }, since: now.getTime() });
+  draw();
+}
+
 /** `markReviewed` for a press: no toast when it lands (the mark shows); a refusal is a warning toast in the server's words. */
 export async function markReviewedWithToast(pulls: readonly MarkPull[], on: boolean, toast: Toast | undefined): Promise<boolean> {
   try {

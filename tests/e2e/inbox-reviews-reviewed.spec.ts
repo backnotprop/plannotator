@@ -206,7 +206,7 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     await expect(front).toHaveAttribute('aria-label', 'New commits');
     await receipt.click({ button: 'right' });
     // No Ship here: it is offered only with an agent to ship with, and this Inbox has none (inbox-ship.spec.ts has one).
-    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Mark not reviewed', 'Hide pull request']);
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Mark not reviewed', 'Select', 'Hide pull request']);
     await shot(page, '02-menu.png');
     await page.keyboard.press('Escape');
 

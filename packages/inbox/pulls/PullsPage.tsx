@@ -96,6 +96,8 @@ import type { ReactNode } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import { focusWhenGone, hiddenLabel, hideWithUndo, itemsBy, showRepoWithToast, showWithToast } from './hiddenPulls';
 import { markReviewedWithToast, useReviewedMarks } from './reviewedMarks';
+import { ReviewPicksContext, useReviewPicks } from './reviewPicks';
+import { ReviewsPickBar } from './ReviewsPickBar';
 import { changeDocketWithToast, docketProgress, useDocket } from './docket';
 import { useKeptStack } from './keptStack';
 import { withShipState } from './routePull';
@@ -245,10 +247,21 @@ export function PullsPage(given: PullsPageProps) {
   // A pane address the list never had is cleared once the read settles; a closed pane gives focus back to its row.
   useClearUnfoundStack(props.stackId, open?.stack.id ?? null, model);
   const opener = useFocusBackToRow(open?.stack.id ?? null, head);
+  // Picking rows (reviewPicks.tsx): the header is the picks' bar meanwhile (ReviewsPickBar.tsx).
+  const col = useRef<HTMLElement>(null);
+  // Kept across renders: the picks read it, and a new list every render would draw every row again.
+  const listRows = useMemo(() => (model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS), [model, answer, ranked]);
+  const picks = useReviewPicks(listRows, `${props.filter}\n${props.project ?? ''}\n${activeRisk}`, col);
+  const hidePulls = (pulls: InboxPull[]) => {
+    // The PR open beside the list leaves with its row.
+    if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
+    return hideWithUndo(pulls, props.onToast);
+  };
 
   const list = (
-    <section className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="">
-      <div className="ib-lhead" ref={head}>
+    <section ref={col} className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="" data-reviews-picking={picks.view.on ? '' : undefined}>
+      {picks.view.on && model && <ReviewsPickBar picks={picks} model={model} phone={phone} onToast={props.onToast} onRan={state.refresh} onHide={hidePulls} />}
+      <div className="ib-lhead" ref={head} hidden={picks.view.on && !!model}>
         <SidebarTrigger />
         <h1 dir="auto" tabIndex={-1} data-pulls-heading="">
           Reviews
@@ -293,19 +306,18 @@ export function PullsPage(given: PullsPageProps) {
       <ReviewsMenu
         className="ib-lbody"
         busy={state.loading && !model}
-        rows={model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS}
+        rows={listRows}
         links={model && answer ? reviewLinksOf(model, answer) : NO_LINKS}
         phone={phone}
         onTarget={setMenuRow}
         ship={shipping.handlers}
-        onHide={(pulls) => {
-          // The PR open beside the list leaves with its row.
-          if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
-          void hideWithUndo(pulls, props.onToast);
-        }}
+        onHide={(pulls) => void hidePulls(pulls)}
         onMarkReviewed={(pulls, on) => void markReviewedWithToast(pulls, on, props.onToast)}
         onDocket={(pulls, on) => void changeDocketWithToast(pulls, on, props.onToast)}
+        onSelect={picks.start}
+        onClickCapture={picks.onClickCapture}
       >
+        <ReviewPicksContext.Provider value={picks.view}>
         {!model && state.error && (
           <div className="ib-error" role="alert" style={{ margin: '8px 2px' }}>
             {state.error}
@@ -362,6 +374,7 @@ export function PullsPage(given: PullsPageProps) {
             localGroup={(fold) => <OnThisComputer project={props.project} projectNames={props.projectNames} openKey={localOpenKey(localOpen)} phone={phone} readAgain={answer} fold={fold} onOpen={(what) => openLocal(what, phone)} />}
           />
         )}
+        </ReviewPicksContext.Provider>
       </ReviewsMenu>
       {shipping.log}
       <PullsFoot model={model} loading={state.loading} error={model ? state.error : null} onRefresh={state.refresh} />
