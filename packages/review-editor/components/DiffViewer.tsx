@@ -107,6 +107,8 @@ interface PierreDiffContentProps {
   onTokenClick?: (props: DiffTokenEventBaseProps, event: MouseEvent) => void;
   onTokenEnter?: (props: DiffTokenEventBaseProps, event: PointerEvent) => void;
   onTokenLeave?: (props: DiffTokenEventBaseProps, event: PointerEvent) => void;
+  /** Hands the semantic hook the fork's FileDiff after each render, so it guards its drawing (useSingleFileSemantic.ts). */
+  onPostRender: (node: HTMLElement, instance: object, phase: string) => void;
 }
 
 const PierreDiffContent = React.memo(({
@@ -129,6 +131,7 @@ const PierreDiffContent = React.memo(({
   onTokenClick,
   onTokenEnter,
   onTokenLeave,
+  onPostRender,
 }: PierreDiffContentProps) => {
   // Not `pendingSelection || undefined`: that leaves Pierre's last range, and
   // the gutter "+" with it, in place after Add, Cancel or Escape.
@@ -175,6 +178,7 @@ const PierreDiffContent = React.memo(({
         onTokenClick,
         onTokenEnter,
         onTokenLeave,
+        onPostRender,
       }}
       lineAnnotations={mergedAnnotations}
       selectedLines={selectedLines}
@@ -203,7 +207,8 @@ const PierreDiffContent = React.memo(({
   prev.renderAnnotation === next.renderAnnotation &&
   prev.onTokenClick === next.onTokenClick &&
   prev.onTokenEnter === next.onTokenEnter &&
-  prev.onTokenLeave === next.onTokenLeave
+  prev.onTokenLeave === next.onTokenLeave &&
+  prev.onPostRender === next.onPostRender
 ));
 
 interface DiffViewerProps {
@@ -624,7 +629,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     () => heldOldLines([...hostNoteAnnotations, ...aiLineAnnotations], annotations, pendingSelection),
     [hostNoteAnnotations, aiLineAnnotations, annotations, pendingSelection],
   );
-  const { fileDiff: drawnDiff, semantic: semanticSwitch } = useSingleFileSemantic({
+  const { fileDiff: drawnDiff, semantic: semanticSwitch, onPostRender: guardSemantic } = useSingleFileSemantic({
     client: semDiffClient,
     choices: semanticChoices,
     filePath,
@@ -1362,6 +1367,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                     onTokenClick={handleTokenClick}
                     onTokenEnter={handleTokenEnter}
                     onTokenLeave={handleTokenLeave}
+                    onPostRender={guardSemantic}
                   />
                 </div>
               </div>

@@ -1054,6 +1054,7 @@ packages/ui/utils/diagramLabelScrub.test.ts
 packages/ui/utils/diagramRemoteLoads.test.ts
 packages/review-editor/components/DiffViewer.selectionClears.test.tsx
 packages/review-editor/components/DiffViewer.semantic.test.tsx
+packages/review-editor/components/DiffViewer.semanticDrawGuard.test.tsx
 packages/ui/components/RefHoverCardClick.dom.test.tsx
 packages/ui/components/RefCardProseMark.dom.test.tsx
 packages/inbox/components/diffControlsWholeFile.test.tsx

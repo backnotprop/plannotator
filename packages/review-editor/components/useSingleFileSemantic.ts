@@ -6,6 +6,7 @@ import type { ReviewFileContents } from '../hooks/useFileContents';
 import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
 import { semanticChoiceKey, type SemanticChoices } from '../semDiff/semanticChoices';
 import { openHeldFolds, semanticFileDiff, type HeldRange } from '../semDiff/semanticDrawing';
+import { guardSemanticDrawing } from '../semDiff/guardSemanticDrawing';
 import type { SemanticFileSwitch } from './SemanticFileBadge';
 import { hashString } from '../utils/hashString';
 import { joinReading } from '../utils/readingEngaged';
@@ -45,6 +46,8 @@ interface Options {
 export function useSingleFileSemantic({ client, choices, filePath, oldPath, status, patch, fileContents, plain, scroller, content, held, paused = false }: Options): {
   fileDiff: FileDiffMetadata;
   semantic: SemanticFileSwitch | undefined;
+  /** Pierre's `onPostRender` for the tab's FileDiff: guards the fork instance's semantic drawing. Stable. */
+  onPostRender: (node: HTMLElement, instance: object, phase: string) => void;
 } {
   const enabled = useConfigValue('diffSemantic');
   const key = semanticChoiceKey(filePath, patch);
@@ -161,15 +164,47 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
     setState({ ...previous, on });
   }), [choices, key, holdPlace]);
 
+  // The fork threw while drawing this file's semantic diff (guardSemanticDrawing, as in All changes):
+  // said once in the console, the tab draws its plain diff (the chip as a result not shown in the
+  // diff), and that drawing (path, patch, engine's patch: its cache key) is not tried again. Never
+  // written into the shared choices: All changes guards its own drawing and falls back by itself.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const failedRef = useRef(new Set<string>());
   const landed = current && 'result' in current ? current : null;
-  const on = landed?.on === true;
+  const undrawable = landed != null && failed.has(landed.drawn.cacheKey ?? '');
+  const on = landed?.on === true && !undrawable;
+  // What Pierre is handed now, semantic: a throw is about this drawing.
+  const drawingRef = useRef<FileDiffMetadata | null>(null);
+  drawingRef.current = eligible && landed && on ? landed.drawn : null;
+  const filePathRef = useRef(filePath);
+  filePathRef.current = filePath;
+  const instanceRef = useRef<object | null>(null);
+  const drawFailed = useCallback((instance: object, error: unknown) => {
+    const drawing = drawingRef.current;
+    const failure = drawing?.cacheKey ?? '';
+    if (instance !== instanceRef.current || !drawing || failedRef.current.has(failure)) return;
+    failedRef.current.add(failure);
+    console.warn(`Semantic diff of ${filePathRef.current} could not be drawn; showing its plain diff: ${error instanceof Error ? error.message : String(error)}`);
+    queueMicrotask(() => setFailed(new Set(failedRef.current)));
+  }, []);
+  // The tab's FileDiff (the fork's React wrapper keeps its instance to itself) hands it over after
+  // every render, its first plain one included, so it is guarded before a semantic diff reaches it.
+  const onPostRender = useCallback((_node: HTMLElement, instance: object, phase: string) => {
+    if (phase === 'unmount') {
+      if (instanceRef.current === instance) instanceRef.current = null;
+      return;
+    }
+    instanceRef.current = instance;
+    guardSemanticDrawing(instance, drawFailed);
+  }, [drawFailed]);
+
   const onToggle = useCallback(() => {
     if (!landed) return;
-    const next = !landed.on;
+    const next = !on;
     holdPlace();
     setState((previous) => (previous && previous.key === landed.key && 'result' in previous ? { ...previous, on: next } : previous));
     choicesRef.current?.set(landed.key, next);
-  }, [landed, holdPlace]);
+  }, [landed, on, holdPlace]);
 
   // Same object while the same folds are open, so Pierre is handed a new diff only when the drawing changes.
   const openRef = useRef<{ source: FileDiffMetadata; diff: FileDiffMetadata } | null>(null);
@@ -188,5 +223,5 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
     return { state: { status: on ? 'semantic' : 'off', summary: landed.result.summary }, onToggle };
   }, [eligible, current, landed, on, onToggle]);
 
-  return { fileDiff, semantic };
+  return { fileDiff, semantic, onPostRender };
 }
