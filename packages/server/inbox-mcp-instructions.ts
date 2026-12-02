@@ -6,7 +6,7 @@
  */
 import type { InboxMcpTier } from "@plannotator/core/inbox-types";
 import { configuredInboxReminder, INBOX_REMINDER_HOSTS, type PlannotatorConfig } from "@plannotator/shared/config";
-import { INBOX_AGENT_RULES, INBOX_REMINDER_MAX_CHARS, inboxReminderCustomText, inboxReminderRulesText, INBOX_RULES_LEAD } from "@plannotator/shared/inbox/connection";
+import { INBOX_AGENT_RULES, INBOX_REMINDER_MAX_CHARS, inboxAgentWords, inboxReminderCustomText, inboxReminderRulesText, INBOX_RULES_LEAD, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 
 /**
  * Under Claude Code's 2,048-character cap on server instructions. Room for
@@ -25,7 +25,7 @@ const INBOX_MCP_INSTRUCTIONS_INTRO =
  * person's own rules or not.
  */
 const INBOX_MCP_INSTRUCTIONS_OWN_LINES = [
-  "- send_message posts markdown. With no reply_to or thread, a message starts a new thread; to add to a thread, reply_to its latest message (an id from the Inbox, never from memory) or use the same `thread` name. Question syntax: send_message's description.",
+  "- send_message posts markdown. With no reply_to or thread, a message starts a new thread; to add to a thread, reply_to its latest message (an id from the Inbox, never from memory) or use the same `thread` name. Question syntax: send_message's description; everything else: inbox_help.",
   "- attachments: files to open beside the thread (link one: `[the mock](mock.html)`); pictures go in the body, `![alt](path)`.",
 ];
 
@@ -225,7 +225,9 @@ export function inboxMcpSent(reminder: InboxMcpReminder | null, tier: InboxMcpTi
  * line is new or reworded, nothing is ever cut, and the result stays under the
  * tier's cap.
  */
-export function inboxMcpInstructions(reminder: InboxMcpReminder | null, tier: InboxMcpTier = "claude_code_old"): string {
+export function inboxMcpInstructions(reminder: InboxMcpReminder | null, tier: InboxMcpTier = "claude_code_old", words: InboxAgentWords = inboxAgentWords(null)): string {
+  // Code review only (inboxAgentWords): its rules in the full Inbox's place, and none of the person's reminder or rules (they ride the reminder, which is off).
+  if (!words.personText) return INBOX_MCP_INSTRUCTIONS.replace(INBOX_AGENT_RULES, words.rules);
   const sent = inboxMcpSent(reminder, tier);
   const parts = [...(sent.reminder ? [reminder!.custom!] : []), ...(sent.rules ? [rulesBlock(reminder!.rules!)] : [])];
   return parts.length === 0 ? INBOX_MCP_INSTRUCTIONS : withPersonText(parts.join("\n\n"), tier);

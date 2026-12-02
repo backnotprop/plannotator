@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { RUN_EVENT, RUN_MATCHER } from './early-run'
 import { PromptDropped, submitOrThrow } from './host'
 import { COMMANDS, INBOX_COMMAND } from './launch'
 import { PLAN_TOOL } from './plan'
@@ -65,10 +66,33 @@ describe('classic.PermissionRequest registration', () => {
   test('no classic.* glob or wildcard hook selects other tools\' permission prompts', () => {
     const hooks = registrations()
 
-    // The one glob is `tool.*`, the mod's tool.run hook (early-run.ts: an engine before 2.1.326 refuses a module
-    // naming tool.run), matched on Bash and the mod's own tool; never a classic event.
-    expect(hooks.map((hook) => hook.event).filter((event) => event === '*' || event.startsWith('!') || (event.endsWith('.*') && event !== 'tool.*'))).toEqual([])
-    expect(hooks.filter((hook) => hook.event === 'tool.*').map((hook) => Array.isArray((hook.matcher as { tool?: unknown } | undefined)?.tool))).toEqual([true])
+    // One glob: the run hook's `tool.*`, matched on Bash and the mod's tool (as in v0.29.8); none on classic.*.
+    expect(hooks.filter((hook) => hook.event === '*' || hook.event.startsWith('!') || hook.event.endsWith('*'))).toEqual([{ event: 'tool.*', matcher: RUN_MATCHER }])
+  })
+})
+
+// #3915: from Claude Code 2.1.329 the engine raises `tool.run` only for a hook
+// registered by that name, and Claude Code before 2.1.326 refuses a whole
+// module that names it. So the mod names no `tool.run` and loads on 2.1.287+;
+// the companion plugin (apps/hook-run) holds the one by-name hook. The engine
+// also reads a module's source and refuses it unless on()'s event is a string
+// literal (a constant like RUN_EVENT made 2.1.330 refuse the module).
+describe('tool.run registration', () => {
+  test('the mod: no tool.run hook, and the source names none', async () => {
+    expect(registrations().filter((hook) => hook.event === 'tool.run')).toHaveLength(0)
+    expect(RUN_EVENT).toBe('tool.run')
+    const source = await Bun.file(new URL('./register.ts', import.meta.url)).text()
+    expect(source).not.toMatch(/\bon\(\s*['"`]tool\.run['"`]/)
+    expect(source).not.toMatch(/\bon\(\s*RUN_EVENT\b/)
+  })
+
+  test('the companion: one hook, by name, as a string literal and a function literal', async () => {
+    const source = await Bun.file(new URL('../../../hook-run/hooks/register.ts', import.meta.url)).text()
+
+    expect(source.match(/\bon\(/g)).toHaveLength(1)
+    expect(source.match(/\bon\(\s*'tool\.run'\s*,\s*\{[^}]*\}\s*,\s*async \(\$/g)).toHaveLength(1)
+    // Self-contained: the harness loads its `register` as an inline plugin, and the engine reads each file a module imports.
+    expect(source).not.toMatch(/^\s*import\s/m)
   })
 })
 

@@ -22,6 +22,9 @@ import { checkServerSession, serverSessionMismatchBody } from "../generated/serv
 import { localImageContentType, localImageResponseHeaders } from "../generated/local-image.ts";
 import { annotateMediaAnswer } from "../generated/html-assets-node.ts";
 import { starAskRoute, starAskService, type StarAskSurface } from "../generated/star-ask.ts";
+import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "../generated/usage-report.ts";
+import type { UsageToolGroup } from "../generated/usage-metrics.ts";
+import { launchSwitchRoute, launchSwitchService } from "../generated/launch-switch.ts";
 import { piPingVersion } from "./daily-ping.ts";
 import { json, parseBody, send, toWebRequest } from "./helpers.ts";
 import { isSameOriginRequest } from "./request-origin-guard.ts";
@@ -61,12 +64,12 @@ function getExtension(filePath: string): string {
 	return filePath.slice(lastDot + 1).toLowerCase();
 }
 
-function validateImagePath(rawPath: string): {
+function validateImagePath(rawPath: string, cwd?: string): {
 	valid: boolean;
 	resolved: string;
 	error?: string;
 } {
-	const resolved = resolvePath(rawPath);
+	const resolved = cwd ? resolvePath(cwd, rawPath) : resolvePath(rawPath);
 	const ext = getExtension(resolved);
 
 	if (!ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
@@ -119,7 +122,8 @@ export function handleAnnotateMediaRequest(req: IncomingMessage, res: Res, url: 
 // session origin.
 const TEXT_HEADERS = localImageResponseHeaders("text/plain; charset=utf-8");
 
-export function handleImageRequest(res: Res, url: URL): void {
+/** `cwd`: the folder a relative `path` resolves against (the Pi session's); absent, the process's. */
+export function handleImageRequest(res: Res, url: URL, cwd?: string): void {
 	const imagePath = url.searchParams.get("path");
 	if (!imagePath) {
 		send(res, "Missing path parameter", 400, TEXT_HEADERS);
@@ -127,7 +131,7 @@ export function handleImageRequest(res: Res, url: URL): void {
 	}
 
 	const tryServePath = (candidate: string): boolean => {
-		const validation = validateImagePath(candidate);
+		const validation = validateImagePath(candidate, cwd);
 		if (!validation.valid) return false;
 		try {
 			if (!existsSync(validation.resolved)) return false;
@@ -155,7 +159,7 @@ export function handleImageRequest(res: Res, url: URL): void {
 		return;
 	}
 
-	const validation = validateImagePath(imagePath);
+	const validation = validateImagePath(imagePath, cwd);
 	if (!validation.valid) {
 		send(res, validation.error || "Invalid image path", 403, TEXT_HEADERS);
 		return;
@@ -452,6 +456,84 @@ export async function handleStarAskRequest(
 	if (!url.pathname.startsWith("/api/star-ask/")) return false;
 	const body = req.method === "POST" ? await parseBody(req) : undefined;
 	const answered = await starAskRoute(starAskService(() => piPingVersion() !== undefined), surface, req.method ?? "GET", url.pathname, body, { remote });
+	if (!answered) return false;
+	json(res, answered.body, answered.status);
+	return true;
+}
+
+/** The largest `/api/usage-count` body read (the Bun servers' USAGE_COUNT_MAX_BODY_BYTES). */
+const USAGE_COUNT_MAX_BODY_BYTES = 4096;
+
+/**
+ * The body as text, or null once it passes `max` bytes: the read stops there (the rest flows by unkept), so a body
+ * with no Content-Length (a chunked one) is never held whole. Never rejects.
+ */
+function readCappedBody(req: IncomingMessage, max: number): Promise<string | null> {
+	return new Promise((resolve) => {
+		const chunks: Buffer[] = [];
+		let size = 0;
+		let done = false;
+		const finish = (text: string | null) => {
+			if (done) return;
+			done = true;
+			chunks.length = 0;
+			resolve(text);
+		};
+		req.on("data", (chunk: Buffer | string) => {
+			if (done) return;
+			const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+			size += bytes.byteLength;
+			if (size > max) return finish(null);
+			chunks.push(bytes);
+		});
+		req.on("end", () => finish(Buffer.concat(chunks).toString("utf-8")));
+		req.on("error", () => finish(null));
+	});
+}
+
+/**
+ * The toolbar's counts for the anonymous usage totals (generated/usage-report.ts, the Bun servers' `handleUsageCount`):
+ * `POST /api/usage-count`, 204. Same origin only (another site's POST gets 403 and counts nothing); a body over
+ * USAGE_COUNT_MAX_BODY_BYTES is not read. Never throws; nothing at exit waits on it. False for any other path.
+ */
+export async function handleUsageCountRequest(req: IncomingMessage, res: import("node:http").ServerResponse, url: URL, group: UsageToolGroup): Promise<boolean> {
+	if (url.pathname !== USAGE_TOOL_COUNT_PATH) return false;
+	try {
+		if (req.method === "POST") {
+			if (!isSameOriginRequest(req)) {
+				json(res, crossOriginRefusalBody(), 403);
+				return true;
+			}
+			const declared = Number(req.headers["content-length"] ?? "0");
+			if (declared <= USAGE_COUNT_MAX_BODY_BYTES) {
+				// Never more than the cap is read, with or without a Content-Length (a chunked body included).
+				const text = await readCappedBody(req, USAGE_COUNT_MAX_BODY_BYTES);
+				if (text !== null) countToolUsage(group, JSON.parse(text));
+			}
+		}
+		res.writeHead(204);
+		res.end();
+	} catch {
+		// A count is never worth an error.
+		if (!res.headersSent) {
+			res.writeHead(204);
+			res.end();
+		}
+	}
+	return true;
+}
+
+/** This process's launch switch (generated/launch-switch.ts): a release is the published package (release CI's `release.json`). */
+export const piLaunchSwitch = () => launchSwitchService(() => piPingVersion() !== undefined);
+
+/**
+ * The launch switch's one-time dialog (generated/launch-switch.ts, the Bun servers' `handleLaunchSwitch`):
+ * `POST /api/launch-switch/claim`, `/shown` and `/answer`, answered from the kept copy only. False for any other path.
+ */
+export async function handleLaunchSwitchRequest(req: IncomingMessage, res: import("node:http").ServerResponse, url: URL): Promise<boolean> {
+	if (!url.pathname.startsWith("/api/launch-switch/")) return false;
+	const body = req.method === "POST" ? await parseBody(req) : undefined;
+	const answered = launchSwitchRoute(piLaunchSwitch(), req.method ?? "GET", url.pathname, body);
 	if (!answered) return false;
 	json(res, answered.body, answered.status);
 	return true;

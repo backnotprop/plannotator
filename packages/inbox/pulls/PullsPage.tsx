@@ -30,12 +30,13 @@
 import { reviewBoxPull, type ReviewBoxPull, type ReviewBoxRequest } from '../compose/reviewBox';
 import { OnThisComputer } from './OnThisComputer';
 import { LocalDiffPane } from './LocalDiffPane';
+import { LocalReview } from './LocalReview';
 import { closeLocal, openLocal } from './localNav';
 import { localOpenKey, type LocalOpen } from './localRoute';
 /** App's Reviews list reads PullsPage's address props through here (localRoute.ts). */
 export { pullsPageAddress } from './localRoute';
-import { forwardRef, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { type InboxPull, type InboxPullItem, type InboxPullLink, type InboxPullRiskJudgment, type InboxPullsAnswer, type InboxPullStack, type InboxReviewRow } from '@plannotator/core/inbox-types';
+import { forwardRef, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { inboxPullIsOpen, type InboxPull, type InboxPullItem, type InboxPullLink, type InboxPullRiskJudgment, type InboxPullsAnswer, type InboxPullStack, type InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { InboxApiError, inboxApi, type ProjectFolder } from '../api';
 import { Icon } from '../icons';
@@ -83,7 +84,9 @@ import { RiskFilter } from './RiskFilter';
 import { COULD_NOT_RANK, RiskMark } from './RiskMark';
 import { RiskRulesDialog } from './RiskRulesDialog';
 import { usePullRisk } from './usePullRisk';
-import { RiskWaitingDialog } from './RiskWaitingDialog';
+import { RISK_ASKED, RiskWaitingDialog } from './RiskWaitingDialog';
+import { useClearUnfoundStack, useFocusBackToRow } from './paneClose';
+import { useUnsentPaneWords } from './paneWords';
 import { landsNextLayer, layerBaseWords, stackLink, startLayer } from './topology';
 import type { PullsState } from './usePulls';
 import type { SystemProjectRow } from '@plannotator/core/inbox-system';
@@ -92,6 +95,10 @@ import { SystemPane } from '../system/SystemPane';
 import type { ReactNode } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import { focusWhenGone, hiddenLabel, hideWithUndo, itemsBy, showRepoWithToast, showWithToast } from './hiddenPulls';
+import { markReviewedWithToast } from './reviewedMarks';
+import { useKeptStack } from './keptStack';
+import { withShipState } from './routePull';
+import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** System in Reviews: present only while System shows (`systemShown`). */
 export interface PullsSystem {
@@ -188,10 +195,12 @@ export function PullsPage(given: PullsPageProps) {
   const { state, phone } = props;
   const groups = useMemo(() => (model ? pullGroups(model, props.project, props.filter) : null), [model, props.project, props.filter]);
   // A stack the address names opens even when the view leaves it out (a link like `view=mine&stack=…`): never a blank pane.
-  const open = useMemo(() => {
+  const found = useMemo(() => {
     if (!groups || !model || !props.stackId) return null;
     return findStack(groups, props.stackId) ?? (props.filter === 'all' ? null : findStack(pullGroups(model, props.project), props.stackId));
   }, [groups, model, props.stackId, props.filter, props.project]);
+  // The list no longer naming the open stack leaves its pane as it is, its draft too (keptStack.ts).
+  const open = useKeptStack(found, props.stackId, model);
   // The list a layer's diff closed back to (`#reviews&back=`, no stack open): that layer's stack is the open row.
   const listed = open ?? (groups && !props.stackId && props.layerId ? findStack(groups, props.layerId) : null);
   const rows = useMemo(() => (answer ? reviewRowsIn(answer, props.project, props.filter) : null), [answer, props.project, props.filter]);
@@ -202,7 +211,8 @@ export function PullsPage(given: PullsPageProps) {
   const riskFailed: RiskFailures = risk.answer?.failed ?? NO_FAILURES;
   const [riskFilter, setRiskFilter] = useState<RiskFilterValue>(readRiskFilter);
   const [rulesOpen, setRulesOpen] = useState(false);
-  const riskAsked = useRef(new Set<string>());
+  // The window's, not this page's: the page drawn again (a diff closed back to it) never asks about the same PRs again.
+  const riskAsked = { current: RISK_ASKED };
   /** The Reviews row whose menu is open (ReviewsMenu). */
   const [menuRow, setMenuRow] = useState<string | null>(null);
   const activeRisk = rulesSet ? riskFilter : 'all';
@@ -227,6 +237,9 @@ export function PullsPage(given: PullsPageProps) {
   }, [system?.open]);
   const projectName = props.project ? (props.projectNames.get(props.project) ?? offered.find((p) => p.id === props.project)?.name ?? null) : null;
   const shipping = useShipping(answer, phone, props.onToast, state.reload);
+  // A pane address the list never had is cleared once the read settles; a closed pane gives focus back to its row.
+  useClearUnfoundStack(props.stackId, open?.stack.id ?? null, model);
+  const opener = useFocusBackToRow(open?.stack.id ?? null, head);
 
   const list = (
     <section className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="">
@@ -285,6 +298,7 @@ export function PullsPage(given: PullsPageProps) {
           if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
           void hideWithUndo(pulls, props.onToast);
         }}
+        onMarkReviewed={(pulls, on) => void markReviewedWithToast(pulls, on, props.onToast)}
       >
         {!model && state.error && (
           <div className="ib-error" role="alert" style={{ margin: '8px 2px' }}>
@@ -320,8 +334,10 @@ export function PullsPage(given: PullsPageProps) {
             projectNames={props.projectNames}
             selected={props.threadId ?? listed?.stack.id ?? null}
             selectedLayer={selectedLayerOf(listed?.stack.id ?? null, props)}
+            held={!!props.threadId || !!open || !!localOpen}
             phone={phone}
             onOpen={(row) => {
+              opener.current = row.id;
               // One open PR opens its launchpad, reviewed or not; else a review its thread, a listed stack its page.
               const launchpad = reviewRowLaunchpad(row);
               if (launchpad) props.onOpenStack(launchpad);
@@ -377,7 +393,19 @@ export function PullsPage(given: PullsPageProps) {
         onOpenStack={(key) => props.onOpenStack(key)}
       />
     ) : null;
-  const localPane = localOpen ? (
+  // A row's uncommitted changes or branch (or the last commit): the review page a PR's Open the diff opens, in the
+  // list's place as that one is, with the person's own comments (LocalReview.tsx). A folder's whole work keeps the
+  // read-only pane: New review has no folder to send it to.
+  const localPane = localOpen && !localOpen.folder ? (
+    <LocalReview
+      key={localOpenKey(localOpen)}
+      open={localOpen}
+      projectName={props.projectNames.get(localOpen.project) ?? null}
+      phone={phone}
+      onClose={closeLocal}
+      onSend={props.onReviewLocal ? (comments, opener) => props.onReviewLocal!({ ...(localOpen.branch ? { branch: { name: localOpen.branch, projectId: localOpen.project } } : { project: localOpen.project, changes: localOpen.changes === 'last' ? 'last' : 'uncommitted' }), ...(comments.count > 0 ? { comments } : {}) }, opener) : undefined}
+    />
+  ) : localOpen ? (
     <LocalDiffPane
       key={localOpenKey(localOpen)}
       open={localOpen}
@@ -385,8 +413,6 @@ export function PullsPage(given: PullsPageProps) {
       phone={phone}
       stacked={!!props.stacked}
       onClose={closeLocal}
-      // A folder's whole work is no project's uncommitted changes nor a branch's diff: New review has no such work, so no button.
-      onReview={props.onReviewLocal && !localOpen.folder ? (opener) => props.onReviewLocal!(localOpen.branch ? { branch: { name: localOpen.branch, projectId: localOpen.project } } : { project: localOpen.project }, opener) : undefined}
     />
   ) : null;
   if (phone && open && model) {
@@ -396,7 +422,8 @@ export function PullsPage(given: PullsPageProps) {
       </ShipsContext.Provider>
     );
   }
-  if (phone && localPane) return localPane;
+  // The review page takes the list's place, as a PR's Open the diff does (App's PullReview); a folder's plain diff stays beside it.
+  if (localPane && (phone || !localOpen?.folder)) return localPane;
   if (phone && drawing) return drawing;
   return (
     <>
@@ -482,7 +509,8 @@ function PullsFoot({ model, loading, error, onRefresh }: { model: InboxPullsAnsw
           <Icon name="refresh" size={14} />
         </button>
       </Tip>
-      <span className="ib-pr-foot-t" aria-live="polite" title={words || undefined} data-pulls-foot-words="">
+      {/* No live region: the time and a read's outcome change with every read, and a read is no news to announce. */}
+      <span className="ib-pr-foot-t" title={words || undefined} data-pulls-foot-words="">
         {words}
       </span>
     </div>
@@ -491,7 +519,9 @@ function PullsFoot({ model, loading, error, onRefresh }: { model: InboxPullsAnsw
 
 function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPullsAnswer; judgments: RiskJudgments; riskFailed: RiskFailures; phone: boolean; onClose: () => void }) {
   const { item, model, phone, judgments, riskFailed } = props;
-  const stack = item.stack;
+  // A layer whose ship merged says merged here, as its Reviews row's "Merged <time>" does (the launchpad reads no forge).
+  const ships = useContext(ShipsContext)?.ships;
+  const stack = useMemo(() => withShipState(item.stack, ships), [item.stack, ships]);
   // The stack's one review thread: its lowest open linked layer's (`stackLink`), whoever else linked a layer above.
   const link = stackLink(stack, model.links);
   const agent = linkAgentName(link);
@@ -599,8 +629,10 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
         )}
       </>
     ) : null;
-  // One open PR opens its launchpad; a stack of several keeps this page.
-  if (stack.layers.length === 1 && start) {
+  // One open PR opens its launchpad; a stack of several keeps this page. One that merged or closed while its page was
+  // open (held: keptStack.ts) keeps its launchpad, its state mark the forge's, and a thread being started stays.
+  const lone = stack.layers.length === 1 ? (start ?? (open.length === 0 ? stack.layers[0]! : null)) : null;
+  if (lone) {
     const newReview = (opener: HTMLElement, ask?: 'picture_it') => props.onNewReview(reviewBoxPull(stack, { reviewed: false, thread_id: null, link, review: null }, model.links, projects), opener, ask);
     const hide = () => {
       // The pane closes onto a row that leaves with it: focus goes to the Reviews row now in its place.
@@ -608,13 +640,13 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
       const gone = list()?.querySelector(`[data-pulls-row="${CSS.escape(props.item.stack.id)}"]`)?.getAttribute('data-reviews-row');
       if (gone) focusWhenGone(itemsBy(list, 'data-reviews-row'), gone, () => document.querySelector<HTMLElement>('[data-pulls-heading]'));
       props.onClose();
-      void hideWithUndo([start], props.onToast);
+      void hideWithUndo([lone], props.onToast);
     };
-    if (drafting && canStartPullThread(start, link, projects)) {
+    if (drafting && (canStartPullThread(lone, link, projects) || !inboxPullIsOpen(lone))) {
       return (
         <PullThreadStart
           stack={stack}
-          pr={start}
+          pr={lone}
           projects={projects}
           phone={phone}
           stacked={!phone && !!props.stacked}
@@ -626,7 +658,7 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
             requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pulls-stack="${CSS.escape(stack.id)}"] [data-launch-go="start-thread"]`)?.focus());
           }}
           onGuide={canStart ? (opener) => newReview(opener) : null}
-          onDiff={() => props.onReview(stack.id, start.key, 'layer')}
+          onDiff={() => props.onReview(stack.id, lone.key, 'layer')}
           onStarted={(threadId, carried) => {
             props.state.reload();
             props.onOpenThread(threadId, true, carried || true);
@@ -642,7 +674,7 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
     return (
       <PullLaunchpad
         stack={stack}
-        pr={start}
+        pr={lone}
         link={link}
         mentioned={mentioned}
         phone={phone}
@@ -650,17 +682,18 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
         now={now}
         heading={heading}
         start={canStart ? { onStart: (opener) => newReview(opener), onPictureIt: (opener) => newReview(opener, 'picture_it') } : null}
-        startThread={canStartPullThread(start, link, projects) ? () => setDrafting(true) : null}
-        untiedThread={link ? null : untiedPullThread(start.key)}
+        startThread={canStartPullThread(lone, link, projects) ? () => setDrafting(true) : null}
+        untiedThread={link ? null : untiedPullThread(lone.key)}
         risk={riskLines}
-        ship={<PageShipLog pullKey={start.key} />}
+        ship={<PageShipLog pullKey={lone.key} />}
         onClose={props.onClose}
-        onDiff={() => props.onReview(stack.id, start.key, 'layer')}
+        onDiff={() => props.onReview(stack.id, lone.key, 'layer')}
         onThread={props.onOpenThread}
         onGuide={(thread, message) => (props.onOpenGuide ? props.onOpenGuide(thread, message) : props.onOpenThread(thread))}
         onPicture={(thread, page) => (props.onOpenPicture ? props.onOpenPicture(thread, page.attachment_id, page.message_id) : props.onOpenThread(thread))}
         onAsked={props.state.reload}
         onHide={hide}
+        onToast={props.onToast}
         foot={link?.last && !ended ? <StackReply key={link.thread_id} link={link} agent={agent ?? 'the agent'} onOpenThread={() => props.onOpenThread(link.thread_id)} /> : null}
       />
     );
@@ -855,6 +888,9 @@ function StackReply({ link, agent, onOpenThread }: { link: InboxPullLink; agent:
   useEffect(() => {
     if (open) box.current?.focus();
   }, [open]);
+  // Escape never closes the pane over words in the open box (paneWords.ts). Cancelled, the box is shut and holds nothing
+  // back: Escape closes the pane and the words go with it, as they do by its ×.
+  useUnsentPaneWords(open && words.trim() !== '');
   const send = async () => {
     const text = words.trim();
     if (!text || sending || !link.last) return;
@@ -886,6 +922,7 @@ function StackReply({ link, agent, onOpenThread }: { link: InboxPullLink; agent:
             aria-label={`Reply to ${agent}`}
             onChange={(event) => setWords(event.target.value)}
             onKeyDown={(event) => {
+              if (holdsImeEscape(event)) return;
               // The registry's Send (`inboxThreadShortcuts.send`, Mod+Enter), as the thread's reply box and compose match it.
               if (!event.nativeEvent.isComposing && resolveShortcutBindings(inboxThreadShortcuts.shortcuts.send).some((binding) => matchesShortcutBinding(event.nativeEvent, binding))) {
                 event.preventDefault();

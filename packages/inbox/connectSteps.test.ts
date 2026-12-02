@@ -5,7 +5,7 @@
  * MCP, and a locked tool is never offered as a step.
  */
 import { expect, test } from 'bun:test';
-import { INBOX_TOOL_COST, inboxToolCostText } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, INBOX_TOOL_COST, inboxToolCostText, type InboxAgentRow } from '@plannotator/core/inbox-types';
 import { MCP_DONE_NOTE, MCP_WAKE_LINE, WAKE_LINE, blockedText, mcpWakeLine, mcpWakingHostsHere, wakeLine, connectPlan, connectRowOf, doneNote, laterNote, stepEyebrow, stepText, stepTitle } from './connectSteps';
 import { SCENARIOS, agentsModel, missing, ready, toolOff, viaMcp } from './connectSteps.fixtures';
 
@@ -190,6 +190,21 @@ test('Claude Code mod off: the plugin gives no tool, so it is not connected and 
   expect(blockedText(plan, { skipped: [], toolEnv: null }).text).toContain('mod is turned off');
 });
 
+test('Claude Code too old for the mod: not connected, not offered, and the reason is the version, never "mod turned off"', () => {
+  // The shape GET /api/inbox/agents gives a `claude` on PATH older than the mod's floor (inbox-agents-claude-floor.test.ts).
+  const reason = 'Claude Code 2.1.280 is too old (the server reason, passed through).';
+  const old: Partial<InboxAgentRow> = { ...toolOff(), reach: { kind: 'tool', on: false, state: 'not_connected', path: null, locked: false, reason }, tool: { on: false, locked: false, mod_off: true } };
+  const row = connectRowOf({ ...agentsModel({}).agents[0]!, ...old });
+  expect(row?.state).toBe('tool-off');
+  expect(row?.chosenOff).toBe(true);
+  expect(laterNote(row!, { skipped: false, toolEnv: null })).toBe(`needs Claude Code ${CLAUDE_CODE_MOD_MIN_VERSION} or newer`);
+  const plan = connectPlan(agentsModel({ 'claude-code': old }));
+  expect(plan.steps.some((step) => step.id === 'claude-code')).toBe(false);
+  const why = blockedText(plan, { skipped: [], toolEnv: null }).text;
+  expect(why).toBe(reason);
+  expect(why).not.toContain('mod is turned off');
+});
+
 test('OpenCode 1 on PATH: the step names the version, and the row carries it for the plugin line', () => {
   const plan = connectPlan(agentsModel({ opencode: { ...missing('opencode'), plugin: { installed: false, generation: '1' } } }));
   expect(plan.next?.generation).toBe('1');
@@ -250,4 +265,33 @@ test('a Connect step for an MCP agent says it is not woken (Codex 0.149+ is: the
   const plan = connectPlan(agentsModel({ gemini: { detected: true, reach: { kind: 'mcp', on: false, state: 'not_connected', path: null, locked: false, reason: null } } }));
   expect(plan.next?.id).toBe('gemini');
   expect(stepText(plan.next!).text).toBe("Adds the Inbox's MCP server to Gemini CLI. Gemini CLI sees your replies when it checks the Inbox; it can't be woken.");
+});
+
+test("Oh My Pi without Plannotator's extension is a one-click Connect that installs it; with it, a ready extension", () => {
+  const notInstalled = { detected: true, reach: { kind: 'tool' as const, on: false, state: 'not_connected' as const, path: null, locked: false, reason: 'Turning this on runs omp plugin install @plannotator/pi-extension.' } };
+  const plan = connectPlan(agentsModel({ 'oh-my-pi': notInstalled }));
+  expect(plan.next?.id).toBe('oh-my-pi');
+  expect(plan.next?.state).toBe('connect');
+  expect(stepTitle(plan.next!)).toBe('Connect Oh My Pi');
+  expect(stepText(plan.next!).text).toBe("Installs Plannotator's extension in Oh My Pi with its own plugin command. Restart Oh My Pi once; then your replies arrive as a new turn on their own.");
+  const done = connectPlan(agentsModel({ 'oh-my-pi': { detected: true, reach: { kind: 'tool', on: true, state: 'connected', path: null, locked: false, reason: null } } }));
+  expect(ids(done.done)).toEqual(['oh-my-pi']);
+  expect(doneNote(done.done[0]!, { live: false, turnedOn: false })).toBe('extension');
+  // Its tool turned off (not by name): a step with no measured cost, never a crash on a missing one.
+  const off = connectPlan(agentsModel({ 'oh-my-pi': { detected: true, reach: { kind: 'tool', on: false, state: 'off', path: null, locked: false, reason: null } } }));
+  expect(off.next?.state).toBe('tool-off');
+  expect(stepText(off.next!).cost).toBeUndefined();
+});
+
+test('Oh My Pi with an extension the person pinned before its Inbox tool was on there: left to them, said why, no Connect step', () => {
+  const reason = "Plannotator's extension is pinned to 0.28.60 in Oh My Pi, a version with its Inbox tool off there by default. omp plugin install @plannotator/pi-extension moves it to the newest.";
+  const plan = connectPlan(agentsModel({ 'oh-my-pi': { detected: true, reach: { kind: 'tool', on: false, state: 'off', path: null, locked: false, reason } } }));
+  expect(plan.next).toBeNull();
+  expect(blockedText(plan, { skipped: [], toolEnv: null }).text).toContain("Oh My Pi has Plannotator's extension pinned to a version without the Inbox tool there (omp plugin install @plannotator/pi-extension moves it to the newest).");
+});
+
+test('Oh My Pi with a local build of the extension: left to the person, said as such, no Connect step', () => {
+  const plan = connectPlan(agentsModel({ 'oh-my-pi': { detected: true, reach: { kind: 'tool', on: false, state: 'off', path: null, locked: false, reason: 'A local build is installed in Oh My Pi, left as is.' } } }));
+  expect(plan.next).toBeNull();
+  expect(blockedText(plan, { skipped: [], toolEnv: null }).text).toContain("Oh My Pi has a local build of Plannotator's extension, left as is; its Inbox tool is off there.");
 });

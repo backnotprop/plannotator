@@ -26,6 +26,7 @@ import { inboxApi } from '../api';
 import { InboxApiError } from '../apiError';
 import { forgeName, hostName } from '../pulls/labels';
 import { pullsEmptyWords, pullsNotices } from '../pulls/notices';
+import { useListNoticeKeys } from '../pulls/listNotices';
 import { usePullRisk } from '../pulls/usePullRisk';
 import { Named, Person } from '../pulls/Face';
 import { facesOnce } from '../pulls/words';
@@ -113,6 +114,8 @@ interface Pop {
 
 const HOVER_OPEN_MS = 280;
 const HOVER_CLOSE_MS = 180;
+/** The table's sort in Reviews' pane: the window's while it is open, so a PR opened over the board and closed keeps it. */
+let paneSort: TableSort | null = null;
 /** How long "✓ Merged" stays in the popover before it closes and the PR leaves Open. */
 export const MERGED_SHOWN_MS = 1500;
 
@@ -178,7 +181,15 @@ export function SheetPage(props: SheetPageProps) {
     [props.risk, judgments],
   );
   const layout: SheetLayout = phone || !props.onLayout ? 'grid' : (props.layout ?? 'grid');
-  const [sort, setSort] = useState<TableSort | null>(null);
+  // Beside Reviews' list the board is drawn again each time a PR's pane closes: its table keeps the sort it had.
+  const inPane = props.mode === 'pane';
+  const [sort, setSortHere] = useState<TableSort | null>(() => (inPane ? paneSort : null));
+  const setSort = (next: (was: TableSort | null) => TableSort | null) =>
+    setSortHere((was) => {
+      const now = next(was);
+      if (inPane) paneSort = now;
+      return now;
+    });
   // The table's header sticks under the bar, whose height changes as it wraps.
   const barRef = useRef<HTMLDivElement>(null);
   const [barHeight, setBarHeight] = useState(0);
@@ -195,6 +206,8 @@ export function SheetPage(props: SheetPageProps) {
   const sheet = useMemo(() => (model ? sheetModel(model, now, risk) : null), [model, now, risk]);
   const merged = useMemo(() => (model && view === 'merged' ? mergedModel(model, now) : null), [model, now, view]);
   const notices = useMemo(() => (model ? pullsNotices(model) : []), [model]);
+  const listSays = useListNoticeKeys();
+  const boardNotices = inPane ? notices.filter((n) => !listSays.has(n.key)) : notices;
   const q = query.trim();
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -1072,9 +1085,10 @@ export function SheetPage(props: SheetPageProps) {
           </div>
         )}
         <ClosedLines onUndo={(batch) => undoClose(batch.id)} />
-        {model && notices.length > 0 && !empty && (
+        {/* Beside Reviews' list (`pane`) the lines the list says are left out: never the same line twice on a page. */}
+        {model && boardNotices.length > 0 && !empty && (
           <div className="ib-prs-notices">
-            {notices.map((n) => (
+            {boardNotices.map((n) => (
               <p key={n.key}>
                 {n.line}
                 {n.link && (

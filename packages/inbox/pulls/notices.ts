@@ -36,6 +36,13 @@ function clisFor(host: string): Cli[] {
 }
 
 /**
+ * A host (or hosts, `many`) that didn't answer: its last read shown, or its pull requests not. The list's line, and a
+ * PR's page with nothing of it to show (routePull.ts).
+ */
+export const unansweredLine = (names: string, shown: boolean, many = false): string =>
+  `${names} didn't answer; ${shown ? `showing ${many ? 'their' : 'its'} last read.` : `${many ? 'their' : 'its'} pull requests aren't shown.`}`;
+
+/**
  * Why the list may be missing pull requests, one notice per cause: a host that didn't answer or asked to slow down
  * (its last read shown when there is one, else its PRs are not), a host whose searches found more than one read takes
  * ("Showing 100 of 133" when the searches were limited to the projects' repositories, else that not every one was
@@ -55,7 +62,7 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
       const many = hosts.length > 1;
       const head = error === 'unavailable' ? `${names} didn't answer` : `${names} asked to slow down`;
       const tail = shown ? `showing ${many ? 'their' : 'its'} last read.` : `${many ? 'their' : 'its'} pull requests aren't shown.`;
-      out.push({ key: `${error}:${shown}`, head, line: `${head}; ${tail}${error === 'rate_limited' && !shown ? ' Try again in a minute.' : ''}` });
+      out.push({ key: `${error}:${shown}`, head, line: error === 'unavailable' ? unansweredLine(names, shown, many) : `${head}; ${tail}${!shown ? ' Try again in a minute.' : ''}` });
     }
   }
   // Others (every open PR of the projects' repositories) is a read of its own: it failed while the person's own lists
@@ -75,7 +82,9 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
     const ofOthers = h.capped.of === 'others';
     if (ofOthers && !othersShown) continue;
     const forge = h.cli === 'glab' ? 'GitLab' : 'GitHub';
-    const link = { href: forgeListUrl(h.host, h.cli), label: `Open on ${forge}` };
+    // The server's page of the search that stopped (an older Inbox sends none: the forge's own list then).
+    const href = h.capped.url && /^https:\/\//.test(h.capped.url) ? h.capped.url : forgeListUrl(h.host, h.cli);
+    const link = { href, label: `Open on ${forge}` };
     if (typeof h.capped.total === 'number') {
       if (h.capped.total <= h.capped.shown) continue;
       out.push({ key: `capped:${h.host}`, head: `Showing ${h.capped.shown} of ${h.capped.total}`, line: `Showing ${h.capped.shown} of ${h.capped.total} from ${h.host}`, link });
@@ -83,7 +92,8 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
       // How many are left out is not known: Others searched only the most active repositories, or the person's own
       // searches were not limited to the projects' repositories (and found more than one read takes).
       const noun = h.cli === 'glab' ? 'merge request' : 'pull request';
-      const line = ofOthers ? `Not every ${noun} on ${h.host} was read.` : `Not every ${noun} on ${h.host} was read: it has more than one read takes.`;
+      // `partly`: a search the forge refused (a renamed or deleted repository), not one past what a read takes.
+      const line = ofOthers || h.capped.partly ? `Not every ${noun} on ${h.host} was read.` : `Not every ${noun} on ${h.host} was read: it has more than one read takes.`;
       out.push({ key: `capped:${h.host}`, head: `Not every ${noun} was read`, line, link });
     }
   }

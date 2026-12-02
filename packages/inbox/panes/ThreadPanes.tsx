@@ -15,6 +15,7 @@ import { landAfterPaneClose, liveHost, quietDigest, quietHost, sameDigest, withP
 import { createPaneKeeper, PaneDock, PaneKeeperContext } from './paneKeeper';
 import { PaneMenuContext, type PaneMenu } from './PaneMenu';
 import type { WindowPanes } from './useRoutePanes';
+import { usePublishWindowOutbox } from '../windowOutbox';
 
 export { paneRoute } from './paneHosts';
 
@@ -58,6 +59,7 @@ function titleOf(host: ThreadPanesHost, thread: string | undefined): string {
 export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
   const { panes, layout } = windowPanes;
   const { route } = host;
+  usePublishWindowOutbox(host.outbox);
   const engine = windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
   const roomHidden = useRoomHidden(layout, engine && !host.fileOpen, (ids) => host.showToast(roomShrankToast(ids.flatMap((id) => layout.threads[id] ?? []), host.rowOf)));
   const ids = useMemo(() => L.panesOf(layout.root).map((pane) => pane.id), [layout.root]);

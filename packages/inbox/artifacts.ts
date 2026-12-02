@@ -26,9 +26,9 @@
  * Pure: no DOM, no fetch.
  */
 
-import type { InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxAttachmentState, InboxGuideRef, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isInboxAnnotatableKind } from '@plannotator/core/inbox-types';
-import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
+import { inboxArtifactEditions, inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
 import { inboxHtmlArtifactKey } from '@plannotator/core/inbox-html-blocks';
 import { agentName, whenTime } from './format';
 
@@ -59,6 +59,8 @@ export interface FileArtifact extends ArtifactOrigin {
    * this artifact, and the viewer's stepping counts it once.
    */
   alsoIds: readonly string[];
+  /** Attachment IDs of earlier sends, in order. The first is the pin key. */
+  previousEditions?: readonly string[];
 }
 
 /** A guided review: one per message that carries one; it opens the guide reader. */
@@ -87,7 +89,7 @@ export type Artifact = FileArtifact | GuideArtifact | HtmlArtifact;
 
 /** The key a tile and a list use: the file's id, `guide:<message id>`, or an html block's `html:<message id>:<hash>`. */
 export function artifactKey(artifact: Artifact): string {
-  return artifact.type === 'file' ? artifact.attachment.id : artifact.type === 'html' ? artifact.key : `guide:${artifact.messageId}`;
+  return artifact.type === 'file' ? artifact.previousEditions?.[0] ?? artifact.attachment.id : artifact.type === 'html' ? artifact.key : `guide:${artifact.messageId}`;
 }
 
 /** What a tile names an html block: its first heading, else "HTML block". */
@@ -126,6 +128,9 @@ function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at
  * review. An image both shown in the text and
  * attached to the same message (the same file on disk) is one artifact, the
  * one in the text, carrying the attached record's id in `alsoIds`. A file
+ * attached again by a later message (the same path), like a diagram's
+ * revisions, is one artifact: the newest send, at its message, the earlier
+ * sends in `previousEditions`. A file
  * whose message is not in the thread (it should not happen) goes last, so the
  * count always matches the records.
  */
@@ -176,6 +181,42 @@ export function threadArtifacts(
       out.push({ type: 'file', messageId: attachment.message_id, sender: 'the agent', sentAt: whenTime(attachment.sent_at), at: attachment.sent_at, fromPerson: false, host: null, attachment, inline, alsoIds: [] });
     }
   }
+  const authors = new Map(messages.map((message) => [message.id, message.author]));
+  // A diagram's revisions and a file attached again are one artifact, the newest send (core inboxArtifactEditions).
+  const revisions = inboxArtifactEditions(out.flatMap((item) => item.type === 'file'
+    ? [{ attachment: item.attachment, author: authors.get(item.messageId), inline: item.inline }] : []));
+  return out.flatMap((item): Artifact[] => {
+    if (item.type !== 'file') return [item];
+    const family = revisions.get(item.attachment.id);
+    if (!family) return [item];
+    return item.attachment.id === family.at(-1) ? [{ ...item, previousEditions: family.slice(0, -1) }] : [];
+  });
+}
+
+const linkAttachments = new WeakMap<readonly InboxMessageWire[], readonly InboxAttachment[]>();
+/** Per thread, the last answer and what it was made of: a thread that changed no file keeps its array. */
+const lastLinkAttachments = new Map<string, { said: string; out: readonly InboxAttachment[] }>();
+
+/**
+ * What a link in any message of a thread may open beyond its own message's files (links.ts
+ * `messageAttachmentForLink`, #4108): each file the thread's messages attached, once, as its newest send, as the
+ * Artifacts grid shows it. The same array while the files are the same, even when the messages are a new array (a
+ * reply came, a message was read): every message's links resolve through it, and a new array redraws every raw-HTML
+ * block of the thread (HtmlBlock), taking out and putting back the sound and video players in them.
+ */
+export function threadLinkAttachments(messages: readonly InboxMessageWire[]): readonly InboxAttachment[] {
+  let out = linkAttachments.get(messages);
+  if (!out) {
+    const newest = new Map<string, InboxAttachment>();
+    for (const message of messages) for (const attachment of message.attachments ?? []) newest.set(attachment.path, attachment);
+    out = [...newest.values()];
+    const thread = messages[0]?.thread_id ?? '';
+    const said = JSON.stringify(out);
+    const last = lastLinkAttachments.get(thread);
+    if (last?.said === said) out = last.out;
+    else lastLinkAttachments.set(thread, { said, out });
+    linkAttachments.set(messages, out);
+  }
   return out;
 }
 
@@ -198,9 +239,16 @@ export function artifactsNewestFirst(artifacts: readonly Artifact[]): Artifact[]
 export function artifactOfFile(artifacts: readonly Artifact[], attachmentId: string): FileArtifact | null {
   for (const artifact of artifacts) {
     if (artifact.type !== 'file') continue;
-    if (artifact.attachment.id === attachmentId || artifact.alsoIds.includes(attachmentId)) return artifact;
+    if (artifact.attachment.id === attachmentId || artifact.alsoIds.includes(attachmentId) || artifact.previousEditions?.includes(attachmentId)) return artifact;
   }
   return null;
+}
+
+/** From a sent message, offer the latest sent attachment only when the displayed edition is older. */
+export function latestDiagramFor(artifacts: readonly Artifact[], attachment: Pick<InboxAttachmentState, 'id' | 'sent_sha256'>): InboxAttachmentState | null {
+  const latest = artifactOfFile(artifacts, attachment.id);
+  // Only a diagram offers Open latest: a file attached again keeps its version chip (#4108).
+  return latest?.attachment.kind === 'plannotator-diagram' && latest.previousEditions?.includes(attachment.id) && latest.attachment.sent_sha256 !== attachment.sent_sha256 ? latest.attachment : null;
 }
 
 /** The pin key of an open file: its artifact's (the shown image's id for an attached twin), else its own id. */

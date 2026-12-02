@@ -11,6 +11,7 @@
  */
 
 import { ANNOTATE_CLIENT_LEASE_STREAM_PATH } from '@plannotator/shared/annotate-client-lease';
+import type { EventSourceCtorLike } from '@plannotator/ui/utils/sharedEventSource';
 
 export { ANNOTATE_CLIENT_LEASE_STREAM_PATH };
 
@@ -54,7 +55,7 @@ export interface AnnotateClientLeaseStream {
  * the server's ready/heartbeat comments only keep the stream alive.
  */
 export function openAnnotateClientLeaseStream(
-  EventSourceCtor: typeof EventSource,
+  EventSourceCtor: EventSourceCtorLike,
 ): AnnotateClientLeaseStream {
   const source = new EventSourceCtor(ANNOTATE_CLIENT_LEASE_STREAM_PATH);
   let closed = false;

@@ -314,6 +314,15 @@
       "updated_at",
       "version"
     ],
+    "InboxAnsweredInReply": [
+      "at",
+      "message_id",
+      "quote",
+      "reply_id"
+    ],
+    "InboxAnsweredInReplyRequest": [
+      "question"
+    ],
     "InboxAttachment": [
       "id",
       "kind",
@@ -451,12 +460,35 @@
     "InboxDraftStartClone": [
       "url"
     ],
+    "InboxDraftStartPlace": [
+      "name",
+      "place"
+    ],
     "InboxDraftTo": [
       "host",
       "project_name",
       "project_root",
       "session",
       "started_at"
+    ],
+    "InboxGridNudge": [
+      "quiet_from"
+    ],
+    "InboxGridNudgeRow": [
+      "agent",
+      "last",
+      "seq",
+      "taken",
+      "to"
+    ],
+    "InboxGridNudgeRowAgent": [
+      "host",
+      "session"
+    ],
+    "InboxGridNudgeRowLast": [
+      "answered_at",
+      "at",
+      "quiet_from"
     ],
     "InboxGuideCommentTarget": [
       "file",
@@ -517,6 +549,11 @@
     "InboxLaunchFrom": [
       "machine",
       "name"
+    ],
+    "InboxLaunchInner": [
+      "agent",
+      "model",
+      "provider"
     ],
     "InboxLaunchRecord": [
       "agent",
@@ -763,6 +800,12 @@
     "InboxReplyQuote": [
       "of"
     ],
+    "InboxReplySketch": [
+      "kind",
+      "reading",
+      "rev",
+      "things"
+    ],
     "InboxReplyViewing": [
       "message_id",
       "name"
@@ -816,6 +859,10 @@
     "InboxRowDeliveryAsking": [
       "host",
       "name"
+    ],
+    "InboxRowLastSent": [
+      "at",
+      "text"
     ],
     "InboxRowPriority": [
       "ask",
@@ -897,6 +944,9 @@
     "InboxSkillReaction": [
       "emoji",
       "skill"
+    ],
+    "InboxStartPlaceT3Worktree": [
+      "base"
     ],
     "InboxSupersededBy": [
       "key",
@@ -1060,6 +1110,10 @@
     "OutboxViewNotice": [
       "at",
       "kind"
+    ],
+    "OutboxViewViewed": [
+      "path",
+      "viewed"
     ],
     "ProjectFolder": [
       "created_at",

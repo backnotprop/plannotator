@@ -81,13 +81,6 @@ export function drawMessageHead(d: MessageHeadData) {
               </span>
             )}
           </Tip>
-          {message.skill_reaction ? (
-            // A skill emoji pressed (approval "inbox-reactions-every-message", item 8): the reply is this one line.
-            <span className="ib-fl-meta ib-fl-skr" data-skill-reaction={message.skill_reaction.skill}>
-              <span className="ib-skr-e">{message.skill_reaction.emoji}</span>
-              <span className="ib-skr-slash">/{message.skill_reaction.skill}</span>
-            </span>
-          ) : (
           <span className="ib-fl-meta">
             <span className="ib-fl-in" aria-hidden={hide}>
               in <bdi>{d.folder}</bdi>{' '}
@@ -103,6 +96,12 @@ export function drawMessageHead(d: MessageHeadData) {
                     {d.tagNames}
                   </span>
                 )}
+                {!isAgent && message.nudge && (
+                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
+                  <span className="ib-m-nudge" data-grid-nudge-mark="">
+                    <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
+                  </span>
+                )}
                 {!isAgent && message.board_request === true && (
                   <span className="ib-m-board" data-board-request="">
                     <span className="ib-to-sep">·</span>
@@ -115,7 +114,6 @@ export function drawMessageHead(d: MessageHeadData) {
             </span>
             {count && <span className="ib-fl-files">{count}</span>}
           </span>
-          )}
           <span className="ib-fl-chips" />
           <span className="ib-fl-tm">
             {isNew && <span className="ib-newtag">New</span>}

@@ -11,7 +11,7 @@ import { semanticNoteCount, semanticNoteParts, type SemanticFileState } from '..
 const CLOSE_DELAY_MS = 140;
 const BADGE = 'flex-none w-[4.25rem] h-6 inline-flex items-center justify-center gap-1 rounded font-mono text-[11px] leading-none text-muted-foreground';
 const NARROW_HIDDEN = '@max-[479px]/file-header:hidden';
-const REACH = 'relative before:absolute before:inset-x-0 before:-inset-y-2';
+const REACH = 'relative before:absolute before:inset-x-0 before:-inset-y-1';
 const REACH_COARSE = 'relative [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:inset-x-0 [@media(pointer:coarse)]:before:-inset-y-2';
 const COUNT = 'w-[3ch] py-px rounded-sm tabular-nums text-center';
 const TIGHT_CHIP = '@max-[339px]/file-header:w-auto @max-[339px]/file-header:px-1';

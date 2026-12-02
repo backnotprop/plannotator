@@ -4,7 +4,7 @@
  *
  *  - no Tags section until something is tagged;
  *  - right-click a row → Add tag → type a new name → Enter: the tag is made, the thread is in it, the toast says so,
- *    and the sidebar's Tags section appears under Starred, above Agents;
+ *    and the sidebar's Tags section appears under Agents, above Projects;
  *  - a second thread ticked into the same tag from its ⋯ menu; the menu stays open while ticking;
  *  - the tag's list (`#tag=`): its threads in the Inbox's groups, the header's "2 threads · 2 projects"; Remove from
  *    takes a thread out; Inbox leaves the list;
@@ -80,7 +80,7 @@ test.afterAll(async () => {
   }
 });
 
-test('Add tag from the row menu makes a tag and tags the thread; the Tags section appears above Agents', async () => {
+test('Add tag from the row menu makes a tag and tags the thread; the Tags section appears under Agents', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(rowButton(page, threads.notes)).toBeVisible();
@@ -104,7 +104,7 @@ test('Add tag from the row menu makes a tag and tags the thread; the Tags sectio
 
   await expect(tagRows(page)).toHaveText(['Release']);
   const headings = await page.locator('.ib-side-sec-l').allTextContents();
-  expect(headings.indexOf('Tags')).toBe(headings.indexOf('Agents') - 1);
+  expect(headings.indexOf('Tags')).toBe(headings.indexOf('Agents') + 1);
   expect(world.errors).toEqual([]);
 });
 

@@ -1,0 +1,160 @@
+import { useState } from 'react';
+import { StatusMark } from './StatusMark';
+import { PriorityMark } from './PriorityMark';
+import type { InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
+import { formatCount } from '../format';
+import { Icon } from '../icons';
+import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
+import { CardMeta, CardStateLine, cardFacts, type CardCommon } from './BoardCard';
+import { boardLanes } from './model';
+import { useCardDrag } from './useCardDrag';
+import type { BoardLayout } from './boardLayout';
+
+export interface BoardListProps extends CardCommon {
+  cards: readonly InboxCardWire[];
+  onMove: (card: InboxCardWire, column: InboxCardColumn) => void;
+}
+
+export function BoardList({ cards, onMove, ...common }: BoardListProps) {
+  const [folded, setFolded] = useState<ReadonlySet<InboxCardColumn>>(() => new Set(['done']));
+  const { dragging, zone, card: dragOf } = useCardDrag(onMove);
+  const toggle = (column: InboxCardColumn) =>
+    setFolded((current) => {
+      const next = new Set(current);
+      if (next.has(column)) next.delete(column);
+      else next.add(column);
+      return next;
+    });
+  return (
+    <div className="ib-blrows" data-board-list="" data-dragging={dragging ? '' : undefined}>
+      {boardLanes(cards, common.now).map((lane) => {
+        const opened = !folded.has(lane.column);
+        const id = `ib-blgroup-${lane.column}`;
+        const has = lane.cards.length > 0;
+        return (
+          <section key={lane.column} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.column} {...zone(lane.column)}>
+            <h2 className="ib-blgroup-h" id={`${id}-h`}>
+              {has ? (
+                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column)} data-board-list-fold={lane.column}>
+                  <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
+                  <GroupLabel column={lane.column} label={lane.label} count={lane.cards.length} />
+                </button>
+              ) : (
+                <span className="ib-blgroup-hs" data-board-list-empty={lane.column}>
+                  <GroupLabel column={lane.column} label={lane.label} count={0} />
+                </span>
+              )}
+            </h2>
+            {has && (
+              <ul id={id} className="ib-blgroup-rows" hidden={!opened}>
+                {lane.cards.map((card) => (
+                  <ListRow key={card.id} card={card} {...common} {...dragOf(card)} />
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function GroupLabel({ column, label, count }: { column: InboxCardColumn; label: string; count: number }) {
+  return (
+    <>
+      <StatusMark column={column} />
+      <span className="ib-lane-l">{label}</span>
+      <span className="ib-lane-n">{formatCount(count)}</span>
+    </>
+  );
+}
+
+const titleCut = (trigger: Element) => isTextCut(trigger.closest('.ib-bc-main'));
+
+function ListRow({
+  card,
+  draggable,
+  dragging,
+  onDragStart,
+  onDragEnd,
+  ...common
+}: CardCommon & {
+  card: InboxCardWire;
+  draggable: boolean;
+  dragging: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+}) {
+  const { openId, menuId, menuKeys, onOpen } = common;
+  const project = common.projectOfCard(card);
+  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null);
+  return (
+    <li
+      className="ib-bcard ib-brow"
+      data-card-id={card.id}
+      data-column={card.column}
+      data-unread={unread ? '' : undefined}
+      data-dragging={dragging ? '' : undefined}
+      data-open={openId === card.id ? '' : undefined}
+      data-menu={menuId === card.id ? '' : undefined}
+      data-sent={sent ? '' : undefined}
+      draggable={draggable}
+      onClick={(event) => {
+        if ((event.target as Element).closest('button, a')) return;
+        onOpen(card);
+      }}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', card.title);
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+    >
+      <PriorityMark card={card} slot />
+      <StatusMark column={card.column} />
+      <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
+        <Tip content={card.title} when={titleCut}>
+          <span className="ib-bc-t" dir="auto">
+            {card.title}
+          </span>
+        </Tip>
+      </button>
+      {hasLine && (
+        <span className="ib-brow-state">
+          <CardStateLine card={card} rowOf={common.rowOf} onOpenThread={common.onOpenThread} />
+        </span>
+      )}
+      <span className="ib-brow-sp" />
+      {project && (
+        <Tip content={project.root ? <ProjectTipText name={project.name} root={project.root} /> : project.name}>
+          <bdi className="ib-brow-proj" data-row-project="">
+            {project.name}
+          </bdi>
+        </Tip>
+      )}
+      <CardMeta card={card} mark={mark} now={common.now} priority={false} />
+    </li>
+  );
+}
+
+export function LayoutSwitch({ layout, onLayout, compact, labelledBy }: { layout: BoardLayout; onLayout: (layout: BoardLayout) => void; compact: boolean; labelledBy: string }) {
+  return (
+    <div className="ib-seg ib-seg-sm ib-blayout" role="group" aria-labelledby={labelledBy} data-compact={compact ? '' : undefined}>
+      {(['list', 'board'] as const).map((l) => {
+        const words = l === 'list' ? 'List' : 'Board';
+        const button = (
+          <button key={l} type="button" className="ib-seg-o" data-on={layout === l ? '' : undefined} aria-pressed={layout === l} aria-label={compact ? words : undefined} onClick={() => onLayout(l)} data-board-layout-pick={l}>
+            {compact ? <Icon name={l === 'list' ? 'contents' : 'board'} size={15} /> : words}
+          </button>
+        );
+        return compact ? (
+          <Tip key={l} content={words}>
+            {button}
+          </Tip>
+        ) : (
+          button
+        );
+      })}
+    </div>
+  );
+}

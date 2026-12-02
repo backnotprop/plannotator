@@ -279,7 +279,8 @@ test('Re-ask: the note waits Queued with Send now, the row is Sent, the agent ge
     },
     { wakes: true },
   );
-  await expect(pane.getByText('Here are the two that still need you.', { exact: false })).toBeVisible();
+  // In the message itself: the tick rail's hidden description of the person's message repeats these words.
+  await expect(pane.locator('[data-message-article]').getByText('Here are the two that still need you.', { exact: false })).toBeVisible();
   await expect.poll(() => sectionOf(world.threadId)).toBe('waiting');
   await expectNoReask(page);
   await shot(page, '3-reasked-1440', ['light']);

@@ -231,6 +231,8 @@ Pi-only installations that do not include the `plannotator` CLI should use:
 pi remove npm:@plannotator/pi-extension
 ```
 
+`plannotator uninstall` also removes the extension from Oh My Pi (`omp plugin uninstall @plannotator/pi-extension`), except a local build, which it leaves and names. If that fails, or `omp` is not on your `PATH`, it says so with the command and goes on.
+
 <details>
 <summary><strong>Installing behind a rate-limited IP</strong></summary>
 
@@ -375,7 +377,7 @@ Claude threads in T3 Code get the Inbox from the [Claude Code plugin](#claude-co
 plannotator t3 login --url <T3 MCP URL>
 ```
 
-For the MCP URL, open T3 **Settings → Environments**, open the environment's menu and choose **Copy MCP URL**. On T3's sign-in page, choose Supervised or higher, at least the mode your threads run in: Read only cannot send replies. A reply that waits for the sign-in says so in the Inbox. Only Claude threads in T3 get replies; Codex and other agents in T3 read the reply when they next check the Inbox.
+For the MCP URL, open T3 **Settings → Environments**, open the environment's menu and choose **Copy MCP URL**. On T3's sign-in page, choose Supervised or higher, at least the mode your threads run in: Read only cannot send replies. A reply that waits for the sign-in says so in the Inbox. Codex threads in T3 get replies too when T3 runs on the same computer as the Inbox (not on Windows), with no sign-in. Other agents in T3, and Codex threads when T3 runs on another computer, read the reply when they next check the Inbox.
 
 With the Claude Code mod off, or a Claude Code older than 2.1.287, the plugin adds no tool. Sign in as above and add the server for T3 threads instead: `claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3` (it shows its tools only inside T3 threads). `plannotator t3 --help` has the details.
 
@@ -469,13 +471,13 @@ See [Plannotator Meets Pi](/blog/plannotator-meets-pi) for the full walkthrough.
 
 ### Oh My Pi (OMP)
 
-[Oh My Pi](https://omp.sh) loads the Pi extension as an OMP plugin. Install it, then restart OMP:
+[Oh My Pi](https://omp.sh) loads the Pi extension as an OMP plugin. The installer above installs it in OMP when it finds `omp` on your `PATH`, and updates it each time you update Plannotator; `plannotator inbox` installs it too if it is still missing. Restart OMP (`/restart` in each open session) to load it. To do the same by hand:
 
 ```bash
 omp plugin install @plannotator/pi-extension
 ```
 
-To update it later, run `omp plugin upgrade @plannotator/pi-extension`.
+To update it by hand, run `omp plugin upgrade @plannotator/pi-extension`. A version you pinned in OMP (`omp plugin install @plannotator/pi-extension@0.28.60`), or a local build (`link:`, `file:`, a path or git), is left as it is; the installer says so. A run with `--version` pinned to an older release leaves OMP as it is: with no extension there, it prints the command that installs that version (OMP then keeps that exact version until you run `omp plugin install @plannotator/pi-extension`).
 
 Open reviews with the extension's commands: `/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`, and `/plannotator-plan-mode` for plan mode. Reviews opened this way can use **Ask this session**: Ask AI sends your question to the OMP session, and the answer streams back from it. Ask AI labels it "Ask this session · Pi".
 

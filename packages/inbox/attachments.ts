@@ -4,10 +4,10 @@
  * and the feedback text a Send carries after the picks.
  */
 
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
-import { shouldStripFrontmatter } from '@plannotator/core/annotatable';
+import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
@@ -30,9 +30,9 @@ import type { PrototypeNames } from './prototypes';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
-  const kind = readInboxAttachmentKind(kindValue);
+  const kind = inboxViewKind(kindValue, name);
   if (kind === 'html' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'file') return [];
-  if (kind === 'mermaid' || kind === 'graphviz') return diagramDocumentBlocks(text, kind);
+  if (isDiagramRenderKind(kind)) return diagramDocumentBlocks(text, kind);
   if (kind === 'code') return codeDocumentBlocks(text, name);
   return parseMarkdownToBlocks(text, shouldStripFrontmatter(name) ? undefined : { frontmatter: false });
 }
@@ -49,6 +49,7 @@ const CODE_VIEW_TEXT_EXTENSIONS = new Set(['log', 'yaml', 'yml', 'json', 'jsonc'
 /** The kind the window draws a file as: its stored kind, except data and log files, drawn as code. */
 export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxAttachmentKind {
   const kind = readInboxAttachmentKind(kindValue);
+  if ((kind === 'text' || kind === 'code') && diagramRenderKindForPath(name) === 'plannotator-diagram') return 'plannotator-diagram';
   if (kind !== 'text') return kind;
   const lower = name.toLowerCase();
   if (lower.endsWith('.env.example')) return 'code';
@@ -115,6 +116,12 @@ export function codeDocumentBlocks(text: string, name: string): Block[] {
       startLine: 1,
     },
   ];
+}
+
+export function fileCommentCounts(records: readonly InboxAnnotationRecord[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(record.path, (counts.get(record.path) ?? 0) + 1);
+  return counts;
 }
 
 export function annotationOf(record: InboxAnnotationRecord): Annotation {
@@ -551,7 +558,7 @@ export function guideFeedback(records: readonly InboxAnnotationRecord[]): string
     .join('\n\n');
 }
 
-const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
+export const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
 
 /**
  * The line under the heading. Without global comments it is as it always was;
@@ -623,7 +630,7 @@ export function isFileComment(record: InboxAnnotationRecord): boolean {
 
 /** The heading of comments on running apps (a question's prototypes), and what each section is ("this site"). */
 export const LIVE_SITE_FEEDBACK_HEADING = {
-  title: 'Feedback on your running app',
+  title: INBOX_LIVE_SITE_FEEDBACK_TITLE,
   intro:
     "The following feedback is on the running app your question's options named as prototypes, made on the live pages through Plannotator's local proxy, one section per prototype. Each comment names the page it was made on and the element it is on.",
   subject: 'site',

@@ -325,8 +325,14 @@ describe("a teammate's PR assigned to the person, with no thread", () => {
     assigned.nodes = [pullOf("b".repeat(40))];
     try {
       setSystemTime(new Date(Date.now() + 120_000));
-      const read = await fetch(`${w.base}/api/inbox/reviews?refresh=1`);
-      expect(row891((await read.json()) as InboxReviewsAnswer)).toMatchObject({ move: "on_you", reason: "assigned" });
+      expect((await fetch(`${w.base}/api/inbox/reviews?refresh=1`)).status).toBe(200);
+      // The last answer is served while the read runs; the push shows once it lands.
+      let row = row891(await w.reviews());
+      for (let i = 0; i < 100 && row?.move !== "on_you"; i++) {
+        await new Promise((done) => setTimeout(done, 10));
+        row = row891(await w.reviews());
+      }
+      expect(row).toMatchObject({ move: "on_you", reason: "assigned" });
     } finally {
       setSystemTime();
     }
@@ -942,14 +948,44 @@ describe("On this computer's routes (inbox-local-work.ts)", () => {
     await w.call("send_message", { body: "Working on retries." });
     writeFileSync(join(w.project, "retry.ts"), "export const retries = 3;\n");
     // An agent's program on this computer: no Origin, no Sec-Fetch-Site.
-    for (const path of ["/api/inbox/reviews/local", "/api/inbox/reviews/local/diff?project=x", "/api/inbox/reviews/local/refs", "/api/inbox/reviews/local/diff?folder=%2F"]) {
+    for (const path of ["/api/inbox/reviews/local", "/api/inbox/reviews/local/diff?project=x", "/api/inbox/reviews/local/refs", "/api/inbox/reviews/local/diff?folder=%2F", "/api/inbox/reviews/local/comments?project=x&changes=uncommitted"]) {
       const res = await fetch(`${w.base}${path}`);
-      expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([403, "window_only"]);
+      expect([path, res.status, ((await res.json()) as { code: string }).code]).toEqual([path, 403, "window_only"]);
       const cross = await fetch(`${w.base}${path}`, { headers: { Origin: "https://example.com", "Sec-Fetch-Site": "cross-site" } });
-      expect(cross.status).toBe(403);
+      expect([path, cross.status]).toEqual([path, 403]);
     }
-    const off = await fetch(`${w.base}/api/inbox/reviews/local`, { headers: sameOrigin });
-    expect([off.status, ((await off.json()) as { code: string }).code]).toEqual([409, "code_review_off"]);
+    // The person's comments are written the same way only: never by a program, never from another site.
+    const write = (headers: Record<string, string>) => fetch(`${w.base}/api/inbox/reviews/local/comments`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ project: "x", changes: "uncommitted", rev: 0, comments: [] }) });
+    expect([(await write({})).status, (await write({ Origin: "https://example.com", "Sec-Fetch-Site": "cross-site" })).status]).toEqual([403, 403]);
+    for (const path of ["/api/inbox/reviews/local", "/api/inbox/reviews/local/comments?project=x&changes=uncommitted"]) {
+      const off = await fetch(`${w.base}${path}`, { headers: sameOrigin });
+      expect([path, off.status, ((await off.json()) as { code: string }).code]).toEqual([path, 409, "code_review_off"]);
+    }
+    const offWrite = await write(sameOrigin);
+    expect([offWrite.status, ((await offWrite.json()) as { code: string }).code]).toEqual([409, "code_review_off"]);
+  });
+
+  test("the person's comments on local work: kept and read back by the window; `changes=last` with a branch refused", async () => {
+    const w = await world();
+    await w.setCodeReview(true);
+    await w.call("send_message", { body: "Working on retries." });
+    const projects = (await (await fetch(`${w.base}/api/inbox/projects`)).json()) as { projects: { id: string; root: string }[] };
+    const id = projects.projects.find((p) => p.root === w.project)!.id;
+    const write = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/reviews/local/comments`, { method: "POST", headers: { "Content-Type": "application/json", ...sameOrigin }, body: JSON.stringify(body) });
+    const comment = { id: "c1", type: "comment", scope: "general", filePath: "", lineStart: 0, lineEnd: 0, side: "new", text: "Retries need a cap.", createdAt: 1 };
+    const kept = await write({ project: id, changes: "uncommitted", rev: 0, comments: [comment] });
+    expect(kept.status).toBe(200);
+    const rev = ((await kept.json()) as { rev: number }).rev;
+    const read = (await (await fetch(`${w.base}/api/inbox/reviews/local/comments?project=${id}&changes=uncommitted`, { headers: sameOrigin })).json()) as { comments: { text: string }[]; rev: number };
+    expect([read.comments.map((c) => c.text), read.rev]).toEqual([["Retries need a cap."], rev]);
+    // Another window's write on the list before this one: refused, not written over.
+    const stale = await write({ project: id, changes: "uncommitted", rev: 0, comments: [] });
+    expect([stale.status, ((await stale.json()) as { code: string }).code]).toEqual([409, "local_review_stale"]);
+    for (const path of [`/api/inbox/reviews/local/comments?project=${id}&changes=last&branch=main`, `/api/inbox/reviews/local/diff?project=${id}&changes=last&branch=main`]) {
+      const res = await fetch(`${w.base}${path}`, { headers: sameOrigin });
+      expect([path, res.status]).toEqual([path, 400]);
+    }
+    expect((await write({ project: id, changes: "last", branch: "main", rev: 0, comments: [] })).status).toBe(400);
   });
 
   test("the window reads the project folder's uncommitted changes, and their diff; a bad branch name is refused", async () => {

@@ -26,16 +26,17 @@
  *    asked for a PR the list never named reaching the CLI.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_REPO_TTL_MS, inboxId, PULL_DETAILS_START, PULL_THREAD_STEP, type InboxPullHidden, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewsAnswer } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { INBOX_PULLS_GOOD_RECENT_MS } from "./inbox-pulls-health";
 import { startInboxServer, type InboxServer } from "./inbox";
 import {
   compareBranch,
-  createInboxPulls,
+  createInboxPulls as createReader,
   type InboxPulls,
   GITHUB_SEARCH_MAX_CHARS,
   githubPullSearches,
@@ -50,6 +51,7 @@ import {
   INBOX_PULLS_FRESH_MS,
   INBOX_PULLS_OTHERS_CALLS_MAX,
   INBOX_PULLS_OTHERS_DEADLINE_MS,
+  INBOX_PULLS_OTHERS_GROUPS_MAX,
   INBOX_PULLS_OTHERS_FRESH_MS,
   INBOX_PULLS_RATE_FLOOR,
   linkInboxPulls,
@@ -64,6 +66,18 @@ import type { RefRunner } from "./ref-cards";
 import type { PRRuntime } from "@plannotator/shared/pr-provider";
 import type { PullAvatarOptions } from "./inbox-pull-avatars";
 import type { PullRiskOptions, RiskRun } from "./inbox-pull-risk";
+
+/**
+ * The reader, its lists waiting for a due read: these tests are of what the forge answers now (a list with an answer
+ * to show otherwise serves it at once and its read lands later: inbox-pulls-reads.test.ts). The Inbox's own routes
+ * below use the real one.
+ */
+function createInboxPulls(...args: Parameters<typeof createReader>) {
+  const pulls = createReader(...args);
+  const list = pulls.list.bind(pulls);
+  pulls.list = (repos, options) => list(repos, { ...options, wait: true });
+  return pulls;
+}
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -310,11 +324,11 @@ const GL_MR = (iid: number, fields: Record<string, unknown> = {}) => ({
 });
 
 /** glab signed in to gitlab.com only; gh signed in nowhere. One MR, !61, by jun, asking dana for a review. */
-function gitlabForge(): Forge {
+function gitlabForge(mr = GL_MR(61)): Forge {
   const f: Forge = {
     calls: [],
     fail: null,
-    othersAnswer: { data: { currentUser: { username: "dana" }, p0: { mergeRequests: { count: 1, nodes: [GL_MR(61)] } } } },
+    othersAnswer: { data: { currentUser: { username: "dana" }, p0: { mergeRequests: { count: 1, nodes: [mr] } } } },
     othersFail: null,
     heads: null,
     bodies: {},
@@ -331,7 +345,7 @@ function gitlabForge(): Forge {
         return { stdout: JSON.stringify(f.othersAnswer), stderr: "", exitCode: 0 };
       }
       if (cli === "glab" && args.includes("graphql")) {
-        return { stdout: JSON.stringify({ data: { currentUser: { username: "dana", requested: { nodes: [GL_MR(61)] }, authored: { nodes: [] }, merged: { nodes: [] } } } }), stderr: "", exitCode: 0 };
+        return { stdout: JSON.stringify({ data: { currentUser: { username: "dana", requested: { nodes: [mr] }, authored: { nodes: [] }, merged: { nodes: [] } } } }), stderr: "", exitCode: 0 };
       }
       if (cli === "glab" && args[3]?.endsWith("/commits?per_page=100")) return { stdout: JSON.stringify((f.mrCommits ?? []).map((id) => ({ id }))), stderr: "", exitCode: 0 };
       if (cli === "glab" && args[3]?.endsWith("/versions?per_page=100")) return { stdout: JSON.stringify((f.mrVersions ?? []).map((head_commit_sha, id) => ({ id, head_commit_sha }))), stderr: "", exitCode: 0 };
@@ -649,8 +663,14 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
       answer.data.everyMerged = structuredClone(answer.data.merged);
       later();
       const before = w.forge.graphql().length;
-      const merged = await listed(w, "?refresh=1");
+      await listed(w, "?refresh=1");
       expect(w.forge.graphql().length).toBeGreaterThan(before);
+      // The last answer is served while the read runs; once it lands, the next list sees the PR merged.
+      let merged = await listed(w);
+      for (let i = 0; i < 100 && merged.hosts.some((h) => h.others_pending); i++) {
+        await new Promise((done) => setTimeout(done, 10));
+        merged = await listed(w);
+      }
       expect(merged.hidden ?? []).toEqual([]);
     } finally {
       setSystemTime();
@@ -885,6 +905,12 @@ describe("close and reopen (the board's Close and its Undo)", () => {
     try {
       await w.pulls();
       await w.pulls("?everywhere=1");
+      // The last answer is served while the read runs: list until it has landed (no read pending).
+      for (let i = 0; i < 100; i++) {
+        const shown = (await (await w.pulls()).json()) as InboxPullsAnswer;
+        if (!shown.hosts.some((h) => h.others_pending)) break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
       expect(await stateOf(w)).toBeUndefined();
       const reopened = await call(w.base, "reopen", { key: KEY });
       expect(reopened.status).toBe(200);
@@ -1268,7 +1294,8 @@ describe("the reader", () => {
     now += INBOX_PULLS_FRESH_MS;
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    expect(limited.hosts[0]!.error).toBe("rate_limited");
+    // One failure with a recent answer: the answer stands and nothing is told (inbox-pulls-health.ts).
+    expect(limited.hosts[0]!.error).toBeUndefined();
     expect(f.graphql()).toHaveLength(3);
     // Held: asked again only after the hold, even on a refresh.
     now += 31_000;
@@ -1718,6 +1745,151 @@ describe("the whole stack's diff (finding C and merged layers)", () => {
     });
   });
 
+  describe("a GitLab layer whose raw diff endpoint is missing", () => {
+    const endpoint = "projects/northwind%2Fdata%2Fledger/merge_requests/61";
+    const pagedEndpoint = `${endpoint}/diffs?per_page=100`;
+    const key = "gitlab.com/northwind/data/ledger#61:pull";
+    const head = "c".repeat(40);
+    const entry = (path: string) => ({
+      old_path: path, new_path: path, new_file: false, deleted_file: false, renamed_file: false,
+      diff: "@@ -1 +1 @@\n-before\n+after\n",
+    });
+    const pages = JSON.stringify([entry("ledger.py")]) + "\n" + JSON.stringify([entry("format.py")]);
+
+    async function layer(
+      { rawError = "glab: 404 Not Found (HTTP 404)", paged = pages, pagedError, listedHead = head, firstHead = head, lastHead = head, changesCount }:
+      { rawError?: string; paged?: string; pagedError?: string; listedHead?: string; firstHead?: string | null; lastHead?: string; changesCount?: string } = {},
+    ) {
+      const f = gitlabForge(GL_MR(61, { diffHeadSha: listedHead }));
+      let headReads = 0;
+      f.rest = (cli, args) => {
+        if (cli !== "glab" || args[2] !== "gitlab.com") return null;
+        if (args[3] === endpoint) {
+          const sha = headReads++ === 0 ? firstHead : lastHead;
+          const counted = changesCount === undefined ? {} : { changes_count: changesCount };
+          return sha
+            ? { stdout: JSON.stringify({ sha, state: "opened", description: "Adds the ledger.", ...counted }), stderr: "", exitCode: 0 }
+            : { stdout: "", stderr: "glab: 404 Not Found (HTTP 404)", exitCode: 1 };
+        }
+        if (args[3] === `${endpoint}/raw_diffs`) return { stdout: "", stderr: rawError, exitCode: 1 };
+        if (args[3] === pagedEndpoint) return { stdout: paged, stderr: pagedError ?? "", exitCode: pagedError ? 1 : 0 };
+        return null;
+      };
+      const pulls = createInboxPulls({ run: f.run });
+      await pulls.list([{ host: "gitlab.com", repo: "northwind/data/ledger", project_id: "prj_1" }]);
+      return {
+        diff: () => pulls.diff(key, "layer"),
+        pagedCalls: () => f.calls.filter(({ args }) => args[3] === pagedEndpoint),
+      };
+    }
+
+    test("reads both pages through the same glab host and preserves the reviewed head", async () => {
+      const { diff, pagedCalls } = await layer();
+      const answer = await diff();
+      expect(answer).toMatchObject({ head_sha: head, description: "Adds the ledger.", state: "open" });
+      for (const path of ["ledger.py", "format.py"]) {
+        expect(answer.patch).toContain(`diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`);
+      }
+      expect(pagedCalls()).toEqual([{ cli: "glab", args: ["api", "--hostname", "gitlab.com", pagedEndpoint, "--paginate"] }]);
+    });
+
+    test.each(["HTTP 401 Unauthorized", "HTTP 403 Forbidden", "HTTP 429 Too Many Requests"])(
+      "does not fall back on %s", async (rawError) => {
+        const { diff, pagedCalls } = await layer({ rawError });
+        await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+        expect(pagedCalls()).toEqual([]);
+      },
+    );
+
+    test.each(["ERROR: 404 Not Found", "glab: 404 Project Not Found (HTTP 404)", "error: HTTP 404: 404 Not Found (https://gitlab.com/api/v4/projects/northwind%2Fdata%2Fledger/merge_requests/61/raw_diffs)"])(
+      "falls back on %s", async (rawError) => {
+        const { diff, pagedCalls } = await layer({ rawError });
+        expect((await diff()).patch).toContain("diff --git a/format.py b/format.py\n");
+        expect(pagedCalls()).toHaveLength(1);
+      },
+    );
+
+    test("a repeated entry does not stand in for a missing file", async () => {
+      const { diff } = await layer({ paged: JSON.stringify([entry("ledger.py"), entry("ledger.py")]), changesCount: "2" });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+    });
+
+    test("does not read a second diff endpoint when the merge request itself is missing", async () => {
+      const { diff, pagedCalls } = await layer({ firstHead: null });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+      expect(pagedCalls()).toEqual([]);
+    });
+
+    test("the existing byte cap also applies to the paginated response", async () => {
+      const { diff } = await layer({ paged: "x".repeat(INBOX_PULL_DIFF_MAX_BYTES + 1) });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_too_large" });
+    });
+
+    test("rejects malformed or incomplete fallback results", async () => {
+      const heldBack = { ...entry("format.py"), diff: "", collapsed: true };
+      for (const paged of ["not JSON", JSON.stringify([entry("ledger.py")]), JSON.stringify([entry("ledger.py"), heldBack])]) {
+        const { diff } = await layer({ paged });
+        await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+      }
+    });
+
+    test("refuses an empty added file that an older GitLab may have held back", async () => {
+      const emptyAdded = { ...entry("seed.sql"), new_file: true, diff: "" };
+      const { diff } = await layer({ paged: JSON.stringify([entry("ledger.py"), emptyAdded]) });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+      const added = { ...entry("seed.sql"), new_file: true, diff: "@@ -0,0 +1 @@\n+insert into ledger\n" };
+      const complete = await layer({ paged: JSON.stringify([entry("ledger.py"), added]) });
+      expect((await complete.diff()).patch).toContain("+insert into ledger\n");
+    });
+
+    test("checks the count only against the head it describes", async () => {
+      const paged = JSON.stringify([entry("ledger.py")]);
+      const { diff } = await layer({ paged, listedHead: "b".repeat(40), changesCount: "1", rawError: "glab: Not Found (HTTP 404)" });
+      const answer = await diff();
+      expect(answer.head_sha).toBe(head);
+      expect(answer.patch).toContain("+after\n");
+    });
+
+    test("refuses when a push since the list leaves GitLab's own count short", async () => {
+      // The list (an older head) counted 2, which no longer applies; GitLab counts 3 for the head read now, 2 came.
+      const stale = await layer({ listedHead: "b".repeat(40), changesCount: "3" });
+      await expect(stale.diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+      // With no count for the head read now, nothing says every file came.
+      const uncounted = await layer({ listedHead: "b".repeat(40) });
+      await expect(uncounted.diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+      // GitLab's count is checked with the list's current one too.
+      const short = await layer({ changesCount: "3" });
+      await expect(short.diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+    });
+
+    test("refuses a merge request GitLab stopped storing files for", async () => {
+      const { diff } = await layer({ changesCount: "2+" });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+    });
+
+    test("refuses an empty renamed or deleted file that an older GitLab may have held back", async () => {
+      const renamed = { ...entry("ledger_v2.py"), old_path: "ledger.py", renamed_file: true, diff: "" };
+      const deleted = { ...entry("seed.sql"), deleted_file: true, diff: "" };
+      for (const held of [renamed, deleted]) {
+        const { diff } = await layer({ paged: JSON.stringify([entry("format.py"), held]) });
+        await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+      }
+      const withLines = { ...renamed, diff: "@@ -1 +1 @@\n-before\n+after\n" };
+      const complete = await layer({ paged: JSON.stringify([entry("format.py"), withLines]) });
+      expect((await complete.diff()).patch).toContain("rename from ledger.py\nrename to ledger_v2.py\n");
+    });
+
+    test("refuses when a page fails partway", async () => {
+      const { diff } = await layer({ paged: JSON.stringify([entry("ledger.py")]), pagedError: "glab: 500 Internal Server Error (HTTP 500)" });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+    });
+
+    test("refuses when the head moves during the paged read", async () => {
+      const { diff } = await layer({ lastHead: "d".repeat(40) });
+      await expect(diff()).rejects.toMatchObject({ code: "pull_diff_failed" });
+    });
+  });
+
   test("a diff past the cap is refused as too large", async () => {
     const f = forge();
     const run: typeof f.run = async (cli, args, env) =>
@@ -1738,7 +1910,7 @@ describe("the whole stack's diff (finding C and merged layers)", () => {
 describe("the worst case (break-ui on #2590)", () => {
   const repos = [{ host: "github.com", repo: "northwind/billing-svc", project_id: "prj_1" }];
 
-  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, a failure says when that answer was read", async () => {
+  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, failures keep it, told with that answer's time once sustained", async () => {
     let now = 1_000_000;
     const f = forge();
     // gh stopped at the list's time limit: nothing it said names a cause.
@@ -1755,7 +1927,16 @@ describe("the worst case (break-ui on #2590)", () => {
     f.fail = "GraphQL: API rate limit already exceeded for user ID 48213.";
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    expect(limited.hosts[0]).toMatchObject({ error: "rate_limited", last_read: readAt });
+    // Told only once sustained: three in a row (the host held meanwhile counts) and no answer in the last 10 minutes.
+    expect(limited.hosts[0]!.error).toBeUndefined();
+    expect(limited.hosts[0]!.last_read).toBeUndefined();
+    for (const wait of [60_000, 120_000, INBOX_PULLS_GOOD_RECENT_MS]) {
+      now += wait;
+      await pulls.list(repos);
+    }
+    const told = await pulls.list(repos);
+    expect(told.pulls).toHaveLength(3);
+    expect(told.hosts[0]).toMatchObject({ error: "rate_limited", last_read: readAt });
   });
 
   test("gh not installed is told apart from gh signed out; the host it would have asked is listed as unsigned", async () => {
@@ -1777,7 +1958,8 @@ describe("the worst case (break-ui on #2590)", () => {
     const listed = await createInboxPulls({ run: f.run }).list(repos);
     // The searches were limited to the project's repository (`repo:`): every PR they found is the project's.
     expect(f.graphql()[0]!.args.some((a) => a.startsWith("authored=") && a.includes(" repo:northwind/billing-svc"))).toBe(true);
-    expect(listed.hosts[0]!.capped).toEqual({ shown: 100, total: 133 });
+    // Its link: the cut search, on the project's own pull requests page.
+    expect(listed.hosts[0]!.capped).toEqual({ shown: 100, total: 133, url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=.*review-requested/) });
     // Nothing left out: no count said.
     expect(parseGithubPulls(JSON.stringify(GH_ANSWER), "github.com")!.capped).toBeUndefined();
     expect((await createInboxPulls({ run: forge().run }).list(repos)).hosts[0]!.capped).toBeUndefined();
@@ -2010,22 +2192,25 @@ describe("the worst case (break-ui on #2590)", () => {
 });
 
 describe("the searches (scoped to the projects' repositories)", () => {
-  test("repo: qualifiers while they fit, newest first; past GitHub's limit, unscoped", () => {
+  test("repo: qualifiers, newest first; past GitHub's limit, split into groups, never unscoped", () => {
     const own = githubPullSearches(Date.parse("2026-11-03T00:00:00Z"), ["northwind/billing-svc", "Northwind/Web-App"]);
-    for (const q of Object.values(own)) {
+    expect(own).toHaveLength(1);
+    for (const q of Object.values(own[0]!)) {
       expect(q).toContain("sort:updated-desc");
       expect(q).toContain("repo:northwind/billing-svc repo:northwind/web-app");
       expect(q.length).toBeLessThanOrEqual(GITHUB_SEARCH_MAX_CHARS);
     }
-    expect(own.assigned).toContain("assignee:@me");
+    expect(own[0]!.assigned).toContain("assignee:@me");
     const many = Array.from({ length: 12 }, (_, i) => `northwind/service-number-${i}`);
-    for (const q of Object.values(githubPullSearches(0, many))) expect(q).not.toContain("repo:");
+    const groups = githubPullSearches(0, many);
+    expect(groups.length).toBeGreaterThan(1);
+    for (const set of groups) for (const q of Object.values(set)) expect(q).toContain("repo:");
   });
 
-  test("Others: never unscoped, at most a few searches under GitHub's limit, the repositories in the order given (each once); none without repositories", () => {
+  test("Others: never unscoped, at most a dozen searches under GitHub's limit, the repositories in the order given (each once); none without repositories", () => {
     const many = Array.from({ length: 500 }, (_, i) => `northwind/service-number-${i}`);
     const { searches, covered } = githubOthersSearches(many);
-    expect(searches).toHaveLength(INBOX_PULLS_OTHERS_CALLS_MAX);
+    expect(searches).toHaveLength(INBOX_PULLS_OTHERS_GROUPS_MAX);
     const named: string[] = [];
     for (const q of searches) {
       expect(q.length).toBeLessThanOrEqual(GITHUB_SEARCH_MAX_CHARS);
@@ -2154,7 +2339,9 @@ describe("Mine, To review and Others (the list's filters)", () => {
     answer = withError;
     now += INBOX_PULLS_FRESH_MS;
     const failed = await pulls.list(repos);
-    expect(failed.hosts[0]!.error).toBe("unavailable");
+    // A failed read: the last answer stays (told only once sustained).
+    expect(failed.hosts[0]!.error).toBeUndefined();
+    expect(f.graphql()).toHaveLength(2);
     expect(failed.pulls).toHaveLength(3);
   });
 
@@ -2166,14 +2353,15 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const first = await listSettled(pulls, repos);
     expect(first.pulls.map((p) => p.number).sort()).toEqual([412, 413, 880, 900]);
 
-    // Others answers a GraphQL error: the own lists are read and shown; Others' last answer is kept and said.
+    // Others answers a GraphQL error: the own lists are read and shown; Others' last answer is kept (a recent one: no
+    // word of the failure until it is sustained).
     f.othersAnswer = { ...othersOf(1, []), errors: [{ type: "RESOURCE_LIMITS_EXCEEDED", message: "Resource limits exceeded" }] };
     now += INBOX_PULLS_OTHERS_FRESH_MS;
     const second = await listSettled(pulls, repos);
     expect(f.graphql()).toHaveLength(2);
     expect(f.others()).toHaveLength(2);
     expect(second.hosts[0]!.error).toBeUndefined();
-    expect(second.hosts[0]!).toMatchObject({ others_error: "unavailable", others_last_read: new Date(1_000_000).toISOString() });
+    expect(second.hosts[0]!.others_error).toBeUndefined();
     expect(second.pulls.map((p) => p.number).sort()).toEqual([412, 413, 880, 900]);
 
     // Others never answered at all: the own lists stand alone, and the host says Others is missing (no last read).
@@ -2215,7 +2403,7 @@ describe("Mine, To review and Others (the list's filters)", () => {
     }
   });
 
-  test("the whole Others read has one deadline: past it, Others is said as failed and its read can run again", async () => {
+  test("an Others call has its own deadline: past it, Others (never read) is said as failed and is not asked again within its backoff", async () => {
     const f = forge();
     let asked = 0;
     let letGo: () => void = () => {};
@@ -2276,16 +2464,17 @@ describe("Mine, To review and Others (the list's filters)", () => {
     expect(f.others()).toHaveLength(4);
   });
 
-  test("a big Others read is bounded: 500 repositories, one request of at most 3 searches, the most active repositories first", async () => {
+  test("a big Others read is bounded: 500 repositories, at most a dozen searches two to a call, the most active repositories first", async () => {
     const many = Array.from({ length: 500 }, (_, i) => ({ host: "github.com", repo: `northwind/service-number-${i}`, project_id: "prj_1" }));
     // The person's own PR is in the last repository by name: the most active, so it is searched first.
     const hot = many.at(-1)!.repo;
     const f = forge({ data: { viewer: { login: "dana" }, requested: { nodes: [] }, authored: { nodes: [ghPull(412, { repository: { nameWithOwner: hot }, url: `https://github.com/${hot}/pull/412` })] }, assigned: { nodes: [] }, merged: { nodes: [] } } });
     const listed = await listSettled(createInboxPulls({ run: f.run }), many);
     const others = f.others();
-    expect(others).toHaveLength(1);
-    const searches = others[0]!.args.filter((a) => /^others\d+=/.test(a));
-    expect(searches.length).toBeLessThanOrEqual(INBOX_PULLS_OTHERS_CALLS_MAX);
+    expect(others.length).toBeLessThanOrEqual(Math.ceil(INBOX_PULLS_OTHERS_GROUPS_MAX / 2));
+    for (const call of others) expect(call.args.filter((a) => /^others\d+=/.test(a)).length).toBeLessThanOrEqual(2);
+    const searches = others.flatMap((call) => call.args.filter((a) => /^others\d+=/.test(a)));
+    expect(searches.length).toBeLessThanOrEqual(INBOX_PULLS_OTHERS_GROUPS_MAX);
     expect(searches[0]).toContain(`repo:${hot} `);
     // Not every repository was read: how many open PRs there are is not known.
     // Only Others left PRs out: the person's own lists are whole (`of: "others"`).
@@ -2297,7 +2486,7 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const own = { data: { viewer: { login: "dana" }, requested: { nodes: [] }, authored: { nodes: [ghPull(412)] }, assigned: { nodes: [] }, merged: { nodes: [] } } };
     const f = forge(own);
     f.othersAnswer = othersOf(140, many);
-    expect((await listSettled(createInboxPulls({ run: f.run }), repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others" });
+    expect((await listSettled(createInboxPulls({ run: f.run }), repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others", url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=/) });
     const all = forge(own);
     all.othersAnswer = othersOf(2, [ghPull(900, { author: { login: "mei" } }), ghPull(412)]);
     expect((await listSettled(createInboxPulls({ run: all.run }), repos)).hosts[0]!.capped).toBeUndefined();
@@ -2309,11 +2498,13 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const f = forge(own);
     f.othersAnswer = othersOf(140, many);
     const pulls = createInboxPulls({ run: f.run });
-    expect((await listSettled(pulls, repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others" });
+    expect((await listSettled(pulls, repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others", url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=/) });
     f.othersFail = "HTTP 502: Bad Gateway";
     const more = [...repos, { host: "github.com", repo: "northwind/web-app", project_id: "prj_2" }];
     const after = await listSettled(pulls, more);
+    // The old set's answer holds nothing of the new project: its first failure is told, with no count from the old set.
     expect(after.hosts[0]!.others_error).toBe("unavailable");
+    expect(f.others()).toHaveLength(2);
     expect(after.hosts[0]!.capped).toBeUndefined();
   });
 
@@ -2328,7 +2519,8 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const held = await pulls.list(repos, { refresh: true, others: true });
     expect(f.graphql()).toHaveLength(1);
     expect(f.others()).toHaveLength(othersBefore);
-    expect(held.hosts[0]!.error).toBe("rate_limited");
+    // Held with a recent answer: the answer stands, told only once sustained.
+    expect(held.hosts[0]!.error).toBeUndefined();
     expect(held.pulls).toHaveLength(3);
     // Diffs are REST, not the GraphQL budget: still read.
     const diff = await pulls.diff("github.com/northwind/billing-svc#412", "layer");
@@ -2372,6 +2564,38 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     expect(w.post.calls).toHaveLength(1);
     expect((await w.review({ ...review, body: "Ship it, and watch the retries." })).status).toBe(200);
     expect(w.post.calls).toHaveLength(2);
+  });
+
+  test("approve marks it reviewed at the approved head (inbox-pull-reviewed.ts); a comment does not; the lists carry the mark", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "One question." })).status).toBe(200);
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" })).status).toBe(200);
+    const marks = ((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!;
+    expect(Object.keys(marks)).toEqual([PR412]);
+    expect(marks[PR412]!.sha).toBe(SHA412);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual(marks);
+  });
+
+  test("Mark reviewed and Mark not reviewed (POST /pulls/reviewed): stamped with the commit the window showed over a newer list head, the list's head when it sent none, kept in the file, gone when taken off", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    const mark = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/pulls/reviewed`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // The window still shows an older commit than the list now has: that one is marked, so the row reads New commits.
+    const seen = "f".repeat(40);
+    const on = await mark({ keys: [PR412], on: true, heads: { [PR412]: seen } });
+    expect(on.status).toBe(200);
+    expect(((await on.json()) as { marked_reviewed: Record<string, { sha: string }> }).marked_reviewed[PR412]!.sha).toBe(seen);
+    expect(Object.keys(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!)).toEqual([PR412]);
+    expect(JSON.parse(readFileSync(join(w.dataDir, "inbox", "pull-reviewed.json"), "utf8")).reviewed[PR412].sha).toBe(seen);
+    const bare = await mark({ keys: [PR412], on: true });
+    expect(((await bare.json()) as { marked_reviewed: Record<string, { sha: string }> }).marked_reviewed[PR412]!.sha).toBe(SHA412);
+    expect((await mark({ keys: [PR412], on: false })).status).toBe(200);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual({});
+    expect((await mark({ keys: [], on: true })).status).toBe(422);
   });
 
   test("a second review at the same head with the same main comment but another line comment posts (200)", async () => {

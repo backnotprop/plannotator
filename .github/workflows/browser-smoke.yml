@@ -1,9 +1,11 @@
 name: Browser smoke
 
 # The browser tier of a PR: a few Playwright specs that walk the Inbox's core
-# paths on the COMPILED binary, in about five minutes. The full browser suite
-# (Inbox window e2e, inbox-e2e.yml) runs on main every two hours instead, and on
-# a PR only on demand (the `ci:e2e` label, or a manual run on the branch).
+# paths on the COMPILED binary, in about five minutes, on each push whose
+# change can reach the binary or the app pages (the path gate below). The full
+# browser suite (Inbox window e2e, inbox-e2e.yml) runs on main every two hours
+# and on a release instead, and on a PR only once it is marked ready to merge
+# (the `ci:e2e` label), or by a manual run on the branch.
 #
 # On a PR it runs when the change can reach the binary or the app pages: a file
 # in the import closure of the binary entry and the app entries (SMOKE_ROOTS in

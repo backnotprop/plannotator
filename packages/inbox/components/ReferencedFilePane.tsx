@@ -8,8 +8,11 @@
  * (`inboxApi.attachReferencedFile`), saves the comment there, and the attachment opens in its place: from then on it is
  * commented, counted and sent like any attachment. A file the message already carries opens as that attachment.
  */
+import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
+import { diagramAsk } from '../ask/sideSource';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
+import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
 import { CodeFileView } from '@plannotator/ui/components/CodeFilePopout';
 import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
@@ -27,9 +30,11 @@ import { Icon } from '../icons';
 import { FileName } from './FileName';
 import { CopyFileButton } from './CopyFileButton';
 import { ImageAttachmentView } from './ImageAttachmentView';
+import { SkillFilePane } from './SkillFilePane';
 import { VideoAttachmentView } from './VideoAttachmentView';
 import { Tip } from './Tip';
 import type { FileRef } from '../fileRefs';
+import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -74,9 +79,21 @@ function standIn(view: Extract<ReferencedFileView, { found: true }>, messageId: 
   };
 }
 
-export function ReferencedFilePane({
+type ReferencedFilePaneProps = Parameters<typeof ReferencedFile>[0] & {
+  /** For a skill: the message that used it (`fileRef.messageId`), where it was written and what it carried. */
+  skillMessage?: Parameters<typeof SkillFilePane>[0]['message'];
+};
+
+/** A file the message names, or (`fileRef.skill`) a skill the person's message used, read only (SkillFilePane). */
+export function ReferencedFilePane({ skillMessage, ...props }: ReferencedFilePaneProps) {
+  if (props.fileRef.skill) return <SkillFilePane threadId={props.threadId} name={props.fileRef.path} message={skillMessage} phone={props.phone} full={props.full} onClose={props.onClose} />;
+  return <ReferencedFile {...props} />;
+}
+
+function ReferencedFile({
   threadId,
   fileRef,
+  inspect = false,
   phone,
   full,
   onOpen,
@@ -85,6 +102,8 @@ export function ReferencedFilePane({
 }: {
   threadId: string;
   fileRef: OpenFileRef;
+  /** Inspect the reference beside its diagram, including files already attached to the message. */
+  inspect?: boolean;
   agent?: string;
   phone: boolean;
   /** The window has room for the file only (a phone, a narrow window): it covers the thread. */
@@ -97,32 +116,33 @@ export function ReferencedFilePane({
 }) {
   const source = useInboxFileSource();
   const [view, setView] = useState<ReferencedFileView | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** The view could not be read (a network or server error): its words, never a claim about where the file is. */
+  const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId }), [threadId, fileRef.messageId]);
-  const key = `${fileRef.messageId}\u0000${fileRef.path}`;
+  const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId, ...(fileRef.from ? { from: fileRef.from } : {}) }), [threadId, fileRef.messageId, fileRef.from]);
+  const key = `${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
   const attachedRef = useRef(onAttached);
   attachedRef.current = onAttached;
   useEffect(() => {
     let live = true;
     setView(null);
-    setFailed(false);
+    setFailed(null);
     setError(null);
     inboxApi
       .referencedFile(scope, fileRef.path)
       .then((answer) => {
         if (!live) return;
         // The message carries this file already: it opens as that attachment, comments and all.
-        if (answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
+        if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
         else setView(answer);
       })
-      .catch(() => live && setFailed(true));
+      .catch((cause) => live && setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.'));
     return () => {
       live = false;
     };
     // `key` names the message and the path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, key]);
+  }, [threadId, key, inspect]);
 
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -170,7 +190,7 @@ export function ReferencedFilePane({
   const name = view?.name ?? fileRef.path.split('/').pop() ?? fileRef.path;
   const found = view?.found ? view : null;
   // A PR's version is shown: a comment attaches this computer's file, so it is taken only where that is the same text.
-  const writes = source.writes && !(found?.pull && !found.local_matches);
+  const writes = !inspect && source.writes && !(found?.pull && !found.local_matches);
   // Drawn as an attachment of that kind is (inboxViewKind): a log or data file as code, with its lines and their
   // numbers, so a comment made here anchors the same way once it is attached.
   const kind = found ? inboxViewKind(found.kind, found.name) : null;
@@ -188,8 +208,10 @@ export function ReferencedFilePane({
   const [armed, setArmed] = useState(!phone);
   const htmlComments = writes && !phone && kind === 'html';
 
-  const missing = failed || (view !== null && !view.found);
+  const missing = view !== null && !view.found;
   const reason = view && !view.found ? view.reason : 'missing';
+  const lookedIn = view && !view.found ? view.looked_in : undefined;
+  const short = fileNotFoundShort(name, lookedIn);
 
   return (
     <section
@@ -200,6 +222,7 @@ export function ReferencedFilePane({
       data-referenced-file={fileRef.path}
     >
       <div className="ib-vhead">
+        {inspect && <button type="button" className="ib-vlink" onClick={onClose}>Back to diagram</button>}
         {full && (
           <Tip content="Back to the thread">
             <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Back to the thread" data-ref-back="">
@@ -215,7 +238,7 @@ export function ReferencedFilePane({
         </span>
         <span className="ib-sp" />
         {htmlComments && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
-        {!full && (
+        {!full && !inspect && (
           <Tip content="Close">
             <button type="button" className="ib-iconbtn" onClick={onClose} aria-label={`Close ${name}`}>
               <Icon name="x" />
@@ -241,18 +264,34 @@ export function ReferencedFilePane({
               )}
             </div>
           )}
+          {failed && (
+            <div className="ib-error ib-view-error" role="alert" data-ref-failed="">
+              {failed}
+            </div>
+          )}
           {!view && !failed && <div className="ib-refwait" aria-hidden="true" />}
           {missing && (
             <div className="ib-refmissing" role="status" data-ref-missing={reason}>
               <span className="ib-refmissing-ic">
                 <Icon name="doc" size={22} />
               </span>
-              <span className="ib-refmissing-name">{fileRef.path}</span>
-              <span className="ib-refmissing-t">{reason === 'refused' ? 'does not show here.' : 'is not on this computer.'}</span>
+              {reason === 'refused' ? (
+                <>
+                  <span className="ib-refmissing-name">{fileRef.path}</span>
+                  <span className="ib-refmissing-t">does not show here.</span>
+                </>
+              ) : short ? (
+                <span className="ib-refmissing-t">{fileNotFoundSentence(name, lookedIn)}</span>
+              ) : (
+                <>
+                  <span className="ib-refmissing-name">{name}</span>
+                  <span className="ib-refmissing-t">{fileNotFoundWords(lookedIn!)}</span>
+                </>
+              )}
             </div>
           )}
-          {found && found.contents !== undefined && (kind === 'markdown' || kind === 'text') && (
-            <RefDocument key={key} text={found.contents} name={name} kind={kind} scope={scope} folder={folder} onOpenLink={openFromDoc} onComment={writes ? save : undefined} />
+          {found && found.contents !== undefined && (kind === 'markdown' || kind === 'text' || kind === 'plannotator-diagram') && (
+            <RefDocument key={key} text={found.contents} name={name} origin={found} kind={kind} scope={scope} folder={folder} onOpenLink={openFromDoc} onOpenDiagramFile={ref => onOpen({ messageId: fileRef.messageId, path: ref.path, from: 'root', line: ref.start, lineEnd: ref.end })} onComment={writes ? save : undefined} />
           )}
           {found && found.contents !== undefined && (kind === 'code' || kind === 'mermaid' || kind === 'graphviz') && (
             <div className="ib-codeview" data-code-view="">
@@ -322,7 +361,7 @@ export function ReferencedFilePane({
               )}
             </InboxFileSourceProvider>
           )}
-          {found && (found.tooLarge || (kind !== null && !['markdown', 'text', 'code', 'mermaid', 'graphviz', 'html', 'image', 'video'].includes(kind))) && (
+          {found && (found.tooLarge || (kind !== null && !['markdown', 'text', 'code', 'mermaid', 'graphviz', 'plannotator-diagram', 'html', 'image', 'video'].includes(kind))) && (
             <div className="ib-refmissing" role="status" data-ref-missing="kind">
               <span className="ib-refmissing-ic">
                 <Icon name="doc" size={22} />
@@ -340,23 +379,28 @@ export function ReferencedFilePane({
 /** A referenced document: its pictures and links from its own folder; a selection comments (`onComment`) when it may. */
 function RefDocument({
   text,
+  origin,
   name,
   kind,
   scope,
   folder,
+  onOpenDiagramFile,
   onOpenLink,
   onComment,
 }: {
   text: string;
   name: string;
-  kind: 'markdown' | 'text';
+  kind: 'markdown' | 'text' | 'plannotator-diagram';
+  origin: Extract<ReferencedFileView, { found: true }>;
   scope: ReferencedFileScope;
   folder: string;
   onOpenLink: (href: string) => void;
+  onOpenDiagramFile?: (ref: NativeDiagramFileReference) => void;
   onComment?: (annotation: Annotation) => Promise<boolean>;
 }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const viewer = useRef<ViewerHandle>(null);
+  const { side, reply } = useDiagramQuestionRoutes(scope.message);
   const blocks = useMemo(() => attachmentBlocks(kind, text, name), [kind, text, name]);
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
@@ -381,6 +425,12 @@ function RefDocument({
             onSelectAnnotation={noop}
             selectedAnnotationId={null}
             resolveLocalLink={resolveLocalLink}
+            onOpenDiagramFile={onOpenDiagramFile}
+            onAskDiagramAI={diagramAsk(scope.message, () => [
+              `Diagram file: ${origin.path}`, `Message: ${scope.message}`,
+              origin.pull ? `Version: ${origin.pull.label} (${origin.pull.url})` : 'Version: referenced checkout',
+              origin.attachment_id && `Attachment: ${origin.attachment_id}`,
+            ].filter(Boolean).join('\n'), side, reply)}
             questionDecisionLines={false}
             stickyActions={false}
             disableCodePathValidation

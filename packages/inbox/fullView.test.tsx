@@ -26,6 +26,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentSequence, type AttachmentStep } from './stepping';
 import { tooltipOf } from './testing/tooltip';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -281,7 +282,7 @@ test.skipIf(!hasDom)('Full screen is one mode: the header, the changed line and 
   expect(pane().firstElementChild).toBe(dock());
   expect(barState()).toBe('pinned');
   expect(controls()).toEqual(['count', 'position', 'more', 'leave:exit', 'close', 'hide:hide']);
-  expect(document.activeElement).toBe(bar()!.querySelector('button'));
+  expectFocusOn(bar()!.querySelector('button'), "the toolbar's first button");
   expect(live()).toBe('Full screen. Side by side is in the toolbar.');
   // The way back is named for where it goes.
   const exit = host!.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!;
@@ -296,7 +297,7 @@ test.skipIf(!hasDom)('Full screen is one mode: the header, the changed line and 
   expect(harness.picks).toEqual([true, true]);
   expect(bar()).toBeNull();
   expect(host!.querySelector('.ib-vhead')).not.toBeNull();
-  expect(document.activeElement === host!.querySelector('.ib-vhead [data-view-side]')).toBe(true);
+  expectFocusOn(host!.querySelector('.ib-vhead [data-view-side]'), 'Side by side');
 });
 
 test.skipIf(!hasDom)('an HTML file: the pen leads the toolbar and flips Annotate / Interact', async () => {
@@ -320,7 +321,7 @@ test.skipIf(!hasDom)('Hide gathers the tools into the corner control (inert, foc
   expect(handle().inert).toBe(false);
   expect(handle().getAttribute('aria-label')).toBe('Show tools, 1 comment');
   expect(handle().getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(handle());
+  expectFocusOn(handle(), 'the corner control');
   expect(live()).toBe('Tools hidden. They are in the bottom right corner.');
 
   // A pointer resting on the dock no longer brings anything out: only a press does.
@@ -333,7 +334,7 @@ test.skipIf(!hasDom)('Hide gathers the tools into the corner control (inert, foc
   expect(barState()).toBe('pinned');
   expect(bar()!.inert).toBe(false);
   expect(handle().inert).toBe(true);
-  expect(document.activeElement).toBe(hideButton());
+  expectFocusOn(hideButton(), 'Hide tools (»)');
   expect(hideButton().getAttribute('aria-label')).toBe('Hide tools');
   expect(hideButton().getAttribute('data-full-view-hide')).toBe('hide');
   expect(live()).toBe('Tools shown.');
@@ -342,7 +343,7 @@ test.skipIf(!hasDom)('Hide gathers the tools into the corner control (inert, foc
   await click(hideButton());
   await click(handle());
   expect(barState()).toBe('pinned');
-  expect(document.activeElement).not.toBe(handle());
+  expectFocusNotOn(handle(), 'the inert corner control');
 });
 
 test.skipIf(!hasDom)('every opening of full screen starts with the toolbar showing', async () => {
@@ -396,8 +397,7 @@ test.skipIf(!hasDom)('back into full screen after leaving it tucked (Hide, the d
   expect(barState()).toBe('pinned');
   expect(bar()!.inert).toBe(false);
   expect(seen.filter((s) => s.includes('tucked') || s === 'bar-inert:true')).toEqual([]);
-  expect(document.activeElement).toBe(bar()!.querySelector('button'));
-  expect(document.activeElement).not.toBe(document.body);
+  expectFocusOn(bar()!.querySelector('button'), "the toolbar's first button");
 });
 
 test.skipIf(!hasDom)('the count opens the floating comments panel; its foot says what rides the next Send; Escape and its close shut it, focus back on the count', async () => {
@@ -421,13 +421,13 @@ test.skipIf(!hasDom)('the count opens the floating comments panel; its foot says
 
   await key(host!.querySelector('.ib-apanel')!, { key: 'Escape' });
   expect(pane().classList.contains('ib-drawer')).toBe(false);
-  expect(document.activeElement).toBe(count);
+  expectFocusOn(count, 'the comments count');
   expect(bar()).not.toBeNull();
 
   await click(count);
   await click(host!.querySelector('.ib-apanel .ib-sheet-h button'));
   expect(pane().classList.contains('ib-drawer')).toBe(false);
-  expect(document.activeElement).toBe(count);
+  expectFocusOn(count, 'the comments count');
 });
 
 test.skipIf(!hasDom)('a new comment never opens the floating panel and only bumps the count; a browser that kept the old drawer cookie does not open it either', async () => {
@@ -460,7 +460,7 @@ test.skipIf(!hasDom)('the floating panel goes with the tools when they gather an
   await click(hideButton());
   expect(pane().getAttribute('data-tools')).toBe('tucked');
   expect(panel().inert).toBe(true);
-  expect(document.activeElement).toBe(handle());
+  expectFocusOn(handle(), 'the corner control');
   // Gathered, not closed: one press on the corner control brings it back open with the toolbar.
   await press(handle());
   expect(pane().getAttribute('data-tools')).toBe('pinned');
@@ -479,13 +479,12 @@ test.skipIf(!hasDom)('⌘⇧X with focus in the floating panel (HTML) gathers it
   expect(pane().classList.contains('ib-drawer')).toBe(true);
   const close = host!.querySelector<HTMLButtonElement>('.ib-apanel .ib-sheet-h button')!;
   close.focus();
-  expect(document.activeElement === close).toBe(true);
   const event = await key(close, chord());
   await settle();
   expect(event.defaultPrevented).toBe(true);
   expect(pane().getAttribute('data-tools')).toBe('tucked');
   expect(host!.querySelector<HTMLElement>('.ib-apanel')!.inert).toBe(true);
-  expect(document.activeElement === handle()).toBe(true);
+  expectFocusOn(handle(), 'the corner control');
 });
 
 test.skipIf(!hasDom)('the floating panel closes when the person leaves the file: full screen ends, a step to another file, the file closing', async () => {
@@ -728,7 +727,7 @@ test.skipIf(!hasDom)('Escape closes one thing per press, innermost first, then l
   pane().focus();
   await escapeOn(pane());
   expect(pane().classList.contains('ib-drawer')).toBe(false);
-  expect(document.activeElement).toBe(host!.querySelector('[data-full-view-comments]'));
+  expectFocusOn(host!.querySelector('[data-full-view-comments]'), 'the comments count');
   expect(live()).toBe('Comments closed.');
   expect(harness.toggles).toBe(0);
   // Nothing left: full screen ends, the file is beside the thread, focus on the switch's Side by side.
@@ -739,7 +738,7 @@ test.skipIf(!hasDom)('Escape closes one thing per press, innermost first, then l
   expect(bar()).toBeNull();
   // Escape's last rung is not a pick: nothing is remembered.
   expect(harness.picks).toEqual([false]);
-  expect(document.activeElement === host!.querySelector('.ib-vhead [data-view-side]')).toBe(true);
+  expectFocusOn(host!.querySelector('.ib-vhead [data-view-side]'), 'Side by side');
   expect(live()).toBe('Side by side: the file is beside the thread.');
   // Beside the thread there is no ladder.
   await escapeOn(pane());
@@ -821,7 +820,7 @@ test.skipIf(!hasDom)('an image: Escape leaves its comment row with the words kep
   await typeInto(row(), 'Crop the header.');
   row().focus();
   await escapeOn(row());
-  expect(document.activeElement).toBe(pane());
+  expectFocusOn(pane(), 'the file pane');
   expect(row().value).toBe('Crop the header.');
   expect(live()).toBe('Left the comment box.');
   expect(harness.toggles).toBe(0);
@@ -882,7 +881,7 @@ test.skipIf(!hasDom)('a press outside closes the peek from the toolbar without p
   });
   await settle();
   expect(pos.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(outside);
+  expectFocusOn(outside, 'the button outside');
 });
 
 test.skipIf(!hasDom)('a one-file thread: the chip names the file once as full screen starts, and there is no N/M', async () => {

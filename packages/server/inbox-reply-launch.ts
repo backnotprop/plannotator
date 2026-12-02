@@ -46,6 +46,8 @@ export function createInboxReplyLaunch(options: {
   launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone">;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
+  /** The Orca chat a Claude Code session was (inbox-orca-chat-wake.ts): a reply in its place starts a new chat in Orca. */
+  orcaChatOf?: (session: string) => string | null;
 }) {
   return {
     /**
@@ -80,7 +82,11 @@ export function createInboxReplyLaunch(options: {
       };
       const target = options.launch.target(to);
       if (!target) throw new InboxError("launch_off", door ? LAUNCH_OFF_THERE : LAUNCH_OFF_HERE);
-      return options.launch.prepare(target, { name: null, body: typeof body.words === "string" ? body.words : "", resolveProject: options.resolveProject, from });
+      // In place of a Claude Code session that was an Orca chat: Claude Code starts as a new Orca chat, never outside
+      // Orca (#3869); Orca closed then starts it in the background, and its line says so.
+      const asker = answered.author.kind === "agent" ? answered.author : null;
+      const inOrca = asker?.host === "claude-code" && !!asker.session && !!options.orcaChatOf?.(asker.session);
+      return options.launch.prepare(target, { name: null, body: typeof body.words === "string" ? body.words : "", resolveProject: options.resolveProject, from, ...(inOrca ? { inOrca: true } : {}) });
     },
 
     /** After the reply's write: start the agent for a reply just written; a replay, or a write that failed (`reply` null), starts nothing. */
