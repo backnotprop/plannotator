@@ -112,25 +112,38 @@ export const NEW_COMMITS_WORD = 'New commits';
 
 /**
  * Mark these PRs reviewed at their heads (`on`), or take their marks off: shown at once; a refused write puts them
- * back and throws. The server stamps each with the head its list read; the window's head goes too, for a PR only a
- * linked machine lists.
+ * back and throws. The window sends the head it shows for each, which the server stamps (its own only when none went).
+ * A later press on the same PR wins: when this write lands or fails, only a change this call made and nothing replaced
+ * since is touched, so a quick on-then-off never shows "Reviewed" again from the first write's answer.
  */
 export async function markReviewed(pulls: readonly MarkPull[], on: boolean, now = new Date()): Promise<void> {
   if (pulls.length === 0) return;
   const was = new Map(pending);
   const at = now.toISOString();
-  for (const pull of pulls) pending.set(pull.key, { mark: on ? { at, sha: pull.head_sha?.toLowerCase() ?? null } : null, since: now.getTime() });
+  const mine = new Map<string, Change>();
+  for (const pull of pulls) {
+    const change: Change = { mark: on ? { at, sha: pull.head_sha?.toLowerCase() ?? null } : null, since: now.getTime() };
+    mine.set(pull.key, change);
+    pending.set(pull.key, change);
+  }
   draw();
+  const stillMine = (key: string) => pending.get(key) === mine.get(key);
   try {
     const heads = Object.fromEntries(pulls.flatMap((pull) => (pull.head_sha ? [[pull.key, pull.head_sha]] : [])));
     const answer = await post<{ marked_reviewed: Record<string, InboxPullReviewedMark> }>(inboxUrl('/pulls/reviewed'), { keys: pulls.map((pull) => pull.key), on, ...(on ? { heads } : {}) });
-    // The server's own stamp (its head) replaces the window's guess; the change still holds over older answers.
+    // The server's stamp replaces the window's guess; the change still holds over older answers.
     const marked = answer.marked_reviewed ?? {};
-    for (const pull of pulls) if (on && marked[pull.key]) pending.set(pull.key, { mark: marked[pull.key]!, since: now.getTime() });
+    for (const pull of pulls) {
+      if (!on || !marked[pull.key] || !stillMine(pull.key)) continue;
+      const change: Change = { mark: marked[pull.key]!, since: now.getTime() };
+      mine.set(pull.key, change);
+      pending.set(pull.key, change);
+    }
     server = marked;
     draw();
   } catch (cause) {
     for (const pull of pulls) {
+      if (!stillMine(pull.key)) continue;
       const before = was.get(pull.key);
       if (before) pending.set(pull.key, before);
       else pending.delete(pull.key);

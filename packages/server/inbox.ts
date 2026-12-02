@@ -6171,7 +6171,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const commentDrafts = createInboxCommentDrafts({ store, serverSession, readBody: (req) => readBody(req), json, onSaved: (threadId) => acted.note(threadId), linked: (machine) => machines.nameOf(machine) !== null });
   // A film played: "Recent activity"'s one write of its own (inbox-acted.ts).
   const actedRoute = createInboxActedRoute({ acted, serverSession, readBody: (req) => readBody(req), json });
-  // Reviews' Mark reviewed (inbox-pull-reviewed.ts): stamped with the head this machine's list read.
+  // Reviews' Mark reviewed (inbox-pull-reviewed.ts): stamped with the commit the window showed; this machine's head only when it sent none.
   const pullReviewedRoute = createInboxPullReviewedRoute({ reviewed: pullReviewed, serverSession, codeReviewOn: () => codeReviewOn(), headOf: (key) => pulls.find(key)?.head_sha ?? pulls.readHead(key), readBody: (req) => readBody(req), json });
   const takeBack = createInboxTakeBack({ store, serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).

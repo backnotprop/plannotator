@@ -17,8 +17,11 @@
  *   POST /api/inbox/pulls/reviewed   { keys: [pull key], on: boolean, heads?: { [pull key]: sha } }
  *     → { serverSession, marked_reviewed: { [pull key]: { at, sha } } }
  *
- * The server stamps each key with the head its own list read; `heads` (the window's) only for a PR this machine's list
- * does not name (a linked machine's). Same guards as Hide: same origin, the page's `serverSession`, Code review on.
+ * Each key is stamped with the commit the window was showing (`heads`), never a newer one the server's list picked up
+ * since: the person read that one, so a later push shows "New commits". A window head the server does not hold (its
+ * list has moved on) is still the window's: a wrong one can only make the row say "New commits" early, while the
+ * server's head would mark a commit the person never saw. The server's own head (its list, or the diff read) only when
+ * the window sent none. Same guards as Hide: same origin, the page's `serverSession`, Code review on.
  * Inbox-only (Bun).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -149,7 +152,8 @@ export function createInboxPullReviewed(dataDir: string): InboxPullReviewedStore
 }
 
 /**
- * The route. `headOf`: the head this machine's list read for a PR, or null when it does not list it. `codeReviewOn`:
+ * The route. `headOf`: the head this machine holds for a PR (its list, or the diff read), or null; used only for a key
+ * the window sent no head for. `codeReviewOn`:
  * refused while Code review is off, as every Reviews route is.
  */
 export function createInboxPullReviewedRoute(options: {
@@ -169,7 +173,7 @@ export function createInboxPullReviewedRoute(options: {
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     const input = pullReviewedBodyOf(body);
-    const marked = reviewed.change({ keys: input.keys, on: input.on, headOf: (key) => options.headOf(key) ?? input.heads.get(key) ?? null }, new Date());
+    const marked = reviewed.change({ keys: input.keys, on: input.on, headOf: (key) => input.heads.get(key) ?? options.headOf(key) ?? null }, new Date());
     return json({ serverSession, marked_reviewed: marked });
   };
   return { route };
