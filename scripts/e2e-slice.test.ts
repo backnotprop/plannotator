@@ -19,6 +19,7 @@ import {
   SLICE_HARD_MAX_SHARDS,
   SLICE_MAX_SHARDS,
   SLICE_SHARD_MINUTES,
+  SMOKE_ELSEWHERE,
   describeSlice,
   e2eLine,
   planOutputs,
@@ -244,6 +245,18 @@ describe('the slice: notices and skips', () => {
       { spec: spec('flaky'), why: 'quarantined for the slice (#1234): times out' },
       { spec: spec('b-two'), why: 'smoke runs it' },
     ]);
+  });
+
+  test('a docs-only PR can request a smoke spec on its e2e line', () => {
+    const slice = selectSlice({
+      changed: ['docs/agent-guides/project-and-development.md'],
+      body: 'e2e: inbox.spec.ts',
+      specs: SMOKE_ELSEWHERE.specs,
+      times: {},
+      elsewhere: SMOKE_ELSEWHERE,
+    });
+    expect(slice.chosen.map((c) => c.spec)).toEqual([spec('inbox')]);
+    expect(slice.dropped).toEqual([]);
   });
 
   test('the slice quarantine never drops a spec the PR edits (it may be the fix), but still drops it when only named or mapped', () => {
