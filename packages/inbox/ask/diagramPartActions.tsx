@@ -4,10 +4,12 @@
  * Reply, which quotes the part into the reply box as ↩ quotes words selected in a message, and, where the thread has
  * one, Side, which puts the part's title in the Side chat's box as the selection bar's Side does.
  */
-import { INBOX_REPLY_QUOTE_WORDS_MAX } from '@plannotator/core/inbox-reply-quote';
-import type { NativeDiagramBlockPartAction, NativeDiagramPartScope } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
+import type { NativeDiagramBlockPartAction } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
 import { Icon } from '@plannotator/ui/components/inbox-thread/icons';
+import { diagramPartQuote } from './diagramPartQuote';
 import type { SideButton } from './sideButton';
+
+export { diagramPartQuote };
 
 /** Lucide's messages-square (ISC): ui's own Side glyph, for a thread whose agent has no mark. */
 const SideBubbles = () => (
@@ -16,23 +18,6 @@ const SideBubbles = () => (
     <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
   </svg>
 );
-
-const clip = (text: string) => text.slice(0, 160);
-
-/**
- * The words a part is quoted with (the quote's `words`, which the agent reads under "Replying to these words in your
- * message"): the part first, so the reply box's quote line names it, then the drawing and where it came from.
- */
-export function diagramPartQuote(scope: Pick<NativeDiagramPartScope, 'part' | 'title' | 'assetId'>, provenance: string): string {
-  const { part } = scope;
-  return [
-    `${part.kind}: ${clip(part.title)} (${clip(part.id)})`,
-    part.from && part.to && `Connection: ${clip(part.from)} → ${clip(part.to)}`,
-    `Diagram: ${clip(scope.title)}`,
-    scope.assetId && `Asset: ${clip(scope.assetId)}`,
-    provenance,
-  ].filter(Boolean).join('\n').slice(0, INBOX_REPLY_QUOTE_WORDS_MAX);
-}
 
 export interface DiagramPartRoutes {
   /** The thread's reply box (`useDiagramQuestionRoutes`'s `quote`): absent where a reply cannot quote this message. */

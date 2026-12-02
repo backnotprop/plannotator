@@ -145,7 +145,10 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     if (!(await partCard.isVisible())) await queue.press('Enter');
     await partCard.getByRole('button', { name: 'Reply', exact: true }).click();
     await expect(partCard).toHaveCount(0);
-    await expect(page.locator(`section.ib-pane [data-reply-quote="${sent.message_id}"]`)).toContainText('panel: Queue (queue)');
+    // The person sees the part and its drawing; the agent's words (below) keep the ids and the file.
+    const quoteLine = page.locator(`section.ib-pane [data-reply-quote="${sent.message_id}"]`);
+    await expect(quoteLine).toContainText('Queue · Delivery pipeline');
+    await expect(quoteLine).not.toContainText('(queue)');
     await expect(field).toBeFocused();
     await field.fill('How is the queue drained?');
     await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();

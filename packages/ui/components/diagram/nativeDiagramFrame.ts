@@ -7,19 +7,24 @@ import { fitWidthInHost, type ContentSize, type FitWidth } from './useDiagramVie
  */
 export const FRAME_FIT: FitWidth = {
   pad: 12,
-  // The zoom strip and Ask AI: 28 px tall, 8 px above the frame's bottom, then 4 px of air. (A narrow frame's touch-sized
-  // strip stands over the drawing's lower edge.)
+  // The zoom strip and Ask AI: 28 px tall, 8 px above the frame's bottom, then 4 px of air.
   bottom: 40,
   // A drawing narrower than the frame stays at its own size (its words at the size it was drawn), centred.
   maxScale: 1,
 };
+/** The widest frame whose zoom strip is touch-sized (nativeDiagramReview.css, `@container (max-width: 640px)`). */
+export const FRAME_NARROW_MAX = 640;
+/** A narrow frame's band: the touch-sized strip is 46 px tall, 10 px above the frame's bottom, then 4 px of air. */
+export const FRAME_FIT_NARROW: FitWidth = { ...FRAME_FIT, bottom: 60 };
+/** The fit for a frame this wide: its band is as tall as its zoom strip is at that width. */
+export const frameFitAt = (width: number): FitWidth => (width <= FRAME_NARROW_MAX ? FRAME_FIT_NARROW : FRAME_FIT);
 /** Room for a note, a reference card and the Ask AI drawer, however flat the drawing. */
 export const FRAME_MIN_HEIGHT = 192;
 /** Below a page-filling frame, this much of the scroll area stays clear. */
 export const FRAME_PAGE_GAP = 16;
 
 /** The scale that fits `content` to a frame `width` wide, and the height that hugs it. */
-export function frameFit(width: number, content: ContentSize, fit: FitWidth = FRAME_FIT): { scale: number; height: number } {
+export function frameFit(width: number, content: ContentSize, fit: FitWidth = frameFitAt(width)): { scale: number; height: number } {
   // The canvas's own rule (fitWidthInHost), so the frame and the drawing in it always agree.
   const scale = fitWidthInHost({ width, height: 0 }, content, fit).scale;
   return { scale, height: Math.ceil(content.height * scale + fit.pad + fit.bottom) };

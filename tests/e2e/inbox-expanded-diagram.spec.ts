@@ -116,7 +116,7 @@ test('expanded diagram keeps the selected reference through file, comment, Ask, 
     await large.focus(); await large.press('Enter');
     await card.getByRole('button', { name: 'Reply', exact: true }).click();
     await expect(canvas).toHaveCount(0);
-    await expect(page.locator(`section.ib-pane [data-reply-quote="${first.message_id}"]`)).toContainText('panel: Worker (worker)');
+    await expect(page.locator(`section.ib-pane [data-reply-quote="${first.message_id}"]`)).toContainText('Worker · Original shipping');
     const field = page.locator('.ib-rbox textarea');
     await field.fill('When does dispatch run?');
     await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();

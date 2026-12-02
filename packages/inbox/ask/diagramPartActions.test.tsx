@@ -24,6 +24,25 @@ test('a part is quoted with itself first, then its drawing and where the drawing
   ].join('\n'));
 });
 
+test('the person sees the part and its drawing; the agent still gets the ids and the file', async () => {
+  const { quoteLineText } = await import('../replyQuote');
+  const uuid = '5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10';
+  const file = '/work/harbor/checkout-flow.diagram.json';
+  const panel = { kind: 'panel', id: 'p1', title: 'Cart (v2)', refs: [] } as unknown as NativeDiagramPartScope['part'];
+  const sent = diagramPartQuote({ part: panel, title: 'harbor: how a checkout moves', assetId: uuid }, `Diagram file: ${file}\nAttachment: att_1`);
+  const message = { author: { kind: 'agent' }, body: 'Here is the flow.' } as Parameters<typeof quoteLineText>[0];
+  const shown = quoteLineText(message, sent);
+  expect(shown).toBe('Cart (v2) · harbor: how a checkout moves');
+  expect(shown).not.toContain(uuid);
+  expect(shown).not.toContain(file);
+  expect(sent.split('\n')[0]).toBe('panel: Cart (v2) (p1)');
+  expect(sent).toContain(`Asset: ${uuid}`);
+  expect(sent).toContain(`Diagram file: ${file}`);
+  // A connection, and words a person selected, keep their own lines.
+  expect(quoteLineText(message, diagramPartQuote(scope, ''))).toBe('Dispatch · Delivery pipeline');
+  expect(quoteLineText(message, 'panel: words a person selected')).toBe('“panel: words a person selected”');
+});
+
 test('Reply only where the thread lends its reply box; Side, where the thread has one, with its source', () => {
   expect(diagramPartActions('', {})).toBeUndefined();
   const quoted: string[] = [];
@@ -94,6 +113,17 @@ describe.if(hasDom)('a diagram attached to a thread’s message', () => {
     expect(quotes[0]![1].split('\n').slice(0, 3)).toEqual(['panel: Queue (queue)', 'Diagram: Delivery pipeline', 'Asset: delivery-flow']);
     expect(quotes[0]![1]).toContain('Diagram file: /work/delivery.diagram.json');
     expect(host.querySelector('.ndr-card')).toBeNull();
+    // The reply box's quote line shows the part and its drawing, not the words the agent gets.
+    const { ReplyQuoteLine } = await import('../components/ReplyQuote');
+    const line = document.body.appendChild(document.createElement('div'));
+    const lineRoot = createRoot(line);
+    const sender = { id: 'msg_sender', author: { kind: 'agent', name: 'Claude Code' }, body: 'The drawing.', created_at: '2026-12-02T10:42:00.000Z' } as unknown as Parameters<typeof ReplyQuoteLine>[0]['message'];
+    await act(async () => lineRoot.render(<ReplyQuoteLine message={sender} words={quotes[0]![1]} phone={false} onRemove={() => {}} />));
+    expect(line.textContent).toContain('Queue · Delivery pipeline');
+    expect(line.textContent).not.toContain('/work/delivery.diagram.json');
+    expect(line.textContent).not.toContain('(queue)');
+    await act(async () => lineRoot.unmount());
+    line.remove();
     // A part with nothing to show opens its editor at once; Reply is an icon in its row.
     await act(async () => button('panel Worker')!.click());
     expect(host.querySelector('.ndr-card textarea')).not.toBeNull();
