@@ -17,9 +17,10 @@ import type { InboxPull } from '@plannotator/core/inbox-types';
 import { plural } from '@plannotator/core/inbox-format';
 import { inboxApi, InboxApiError } from '../api';
 import type { InboxToastModel } from '../components/Toast';
-import { takeApproved } from '../pulls/reviewedMarks';
+import { markReviewed, reviewedMarksNow, takeApproved } from '../pulls/reviewedMarks';
+import { changeDocket, docketNow } from '../pulls/docket';
 import { closedList, closedNames, CLOSE_UNDO_MS, reopenRefusedForGood, toastLead, type BulkVerb, type RunOutcome } from './bulkClose';
-import { putBackClosed, takeClosed } from './closedUndo';
+import { putBackClosed, takeClosed, type ClosedMarks } from './closedUndo';
 import { refusedLine } from './bulkMerge';
 
 export type Toast = (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
@@ -170,6 +171,30 @@ export function runToast(verb: 'merge' | 'approve', went: readonly InboxPull[], 
   return { icon: 'check', lead: `${verb === 'merge' ? 'Merged' : 'Approved'} ${plural(went.length, 'pull request')}`, detail: not ? `${list} · ${not}` : list };
 }
 
+/** What a Close of these takes with it (closedUndo.ts `ClosedMarks`), read before it closes. */
+export function marksBeforeClose(pulls: readonly Pick<InboxPull, 'key'>[]): ClosedMarks {
+  const docket = docketNow();
+  const marks = reviewedMarksNow();
+  return {
+    docket: pulls.flatMap((pull) => (docket[pull.key] ? [pull.key] : [])),
+    reviewed: pulls.flatMap((pull) => (marks[pull.key] ? [{ key: pull.key, sha: marks[pull.key]!.sha ?? null }] : [])),
+  };
+}
+
+/**
+ * Undo reopened these: put back what their Close took, through the docket's and the Reviewed mark's own routes, each
+ * mark at the commit it was made at. Quiet: the marks show at once, and a write the server refuses changes nothing.
+ */
+export async function restoreClosedMarks(marks: ClosedMarks | undefined, reopened: ReadonlySet<string>): Promise<void> {
+  if (!marks) return;
+  const docket = marks.docket.filter((key) => reopened.has(key));
+  const reviewed = marks.reviewed.filter(({ key }) => reopened.has(key));
+  await Promise.all([
+    docket.length > 0 ? changeDocket(docket.map((key) => ({ key })), true).catch(() => {}) : null,
+    reviewed.length > 0 ? markReviewed(reviewed.map(({ key, sha }) => ({ key, head_sha: sha })), true).catch(() => {}) : null,
+  ]);
+}
+
 /**
  * Close's Undo from a toast that is not the board's (the board's own reopens and reports in its select mode): reopens
  * exactly what that Close closed, once; one the server may still take later goes back to the board's Undo line. A
@@ -184,5 +209,7 @@ export async function reopenClosed(batchId: number, toast: Toast | undefined, re
   const refused = outcomes.find((o) => !o.ok);
   if (reopened > 0) toast?.({ icon: 'check', lead: toastLead('reopen', reopened) }, CLOSE_UNDO_MS);
   else if (refused && !refused.ok) toast?.({ icon: 'warn', lead: refusedLine(refused.pull, refused.why), wrap: true }, CLOSE_UNDO_MS);
-  if (reopened > 0) refresh();
+  if (reopened === 0) return;
+  await restoreClosedMarks(batch.marks, new Set(outcomes.flatMap((o) => (o.ok ? [o.pull.key] : []))));
+  refresh();
 }

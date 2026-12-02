@@ -28,7 +28,7 @@ import { inboxListPickShortcuts } from '../shortcuts/listPick.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { cantMergeLine, confirmWords, farMergeLine, mergePlan, refusedLine } from '../prs/bulkMerge';
 import { approveConfirmWords, approvePlan } from '../prs/bulkApprove';
-import { approveOne, closeOne, mergeOne, pullsRan, reopenClosed, runEach, runToast, skippedWords, useBulkRun, useDeliberateConfirm, type Toast } from '../prs/bulkActions';
+import { approveOne, closeOne, marksBeforeClose, mergeOne, pullsRan, reopenClosed, runEach, runToast, skippedWords, useBulkRun, useDeliberateConfirm, type Toast } from '../prs/bulkActions';
 import { closedToast, CLOSE_UNDO_MS, runningWords, type RunOutcome } from '../prs/bulkClose';
 import { keepClosed } from '../prs/closedUndo';
 import { BulkConfirmList } from '../prs/BulkConfirmList';
@@ -140,13 +140,15 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     if (run) return;
     const list = pulls;
     const labels = repoLabels(stacks);
+    // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
+    const marks = marksBeforeClose(list);
     let firstAt = 0;
     void runEach('close', list, closeOne, () => void (firstAt ||= Date.now())).then((outcomes) => {
       const closed = outcomes.flatMap((outcome) => (outcome.ok ? [outcome.pull] : []));
       picks.afterRun(new Map(outcomes.flatMap((outcome) => (outcome.ok ? [] : [[outcome.pull.key, outcome.why] as const]))), new Set(closed.map((pull) => pull.key)));
       if (closed.length === 0) return;
       const repos = Object.fromEntries(closed.map((pull) => inboxPullRepoKey(pull.host, pull.repo)).map((key) => [key, labels.get(key) ?? repoName(key.slice(key.indexOf('/') + 1))]));
-      const batch = keepClosed(closed, firstAt, repos);
+      const batch = keepClosed(closed, firstAt, repos, marks);
       onToast?.({ icon: 'check', ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => void reopenClosed(batch.id, onToast, onRan), noKey: true }, CLOSE_UNDO_MS);
       onRan();
     });

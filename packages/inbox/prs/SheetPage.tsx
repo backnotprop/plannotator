@@ -41,7 +41,7 @@ import { CLOSE_UNDO_MS, closedToast, doneLine, reopenRefusedForGood, runningWord
 import { dropEnded, keepClosed, putBackClosed, takeClosed } from './closedUndo';
 import { ClosedLines } from './ClosedLines';
 import { approveConfirmWords, approvePlan } from './bulkApprove';
-import { approveOne, mergeOne, runEach as runInTurn, useBulkRun, useDeliberateConfirm } from './bulkActions';
+import { approveOne, marksBeforeClose, mergeOne, restoreClosedMarks, runEach as runInTurn, useBulkRun, useDeliberateConfirm } from './bulkActions';
 import { BulkConfirmList } from './BulkConfirmList';
 import { useBarFit } from './useBarFit';
 import { ALREADY_HEADING, ALREADY_LEAD, alreadyPart, groupPart, notStartedLine, reviewPlan, startButtonWords, startedHeading, startedLead, startedToast, startingWords, stoppedToast, untiedLine, type ReviewReport } from './bulkReview';
@@ -507,6 +507,8 @@ export function SheetPage(props: SheetPageProps) {
    */
   const runClose = (list: InboxPull[]) =>
     queue(async () => {
+      // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
+      const marks = marksBeforeClose(list);
       let firstAt = 0;
       const outcomes = await runEach('close', list, (pull) => inboxApi.pullClose(pull.key, pull.machine ?? null), (pull) => {
         firstAt ||= Date.now();
@@ -517,7 +519,7 @@ export function SheetPage(props: SheetPageProps) {
       report('close', outcomes, [], new Set([...chosen].filter((key) => !closed.some((p) => p.key === key))));
       if (closed.length === 0) return;
       const repos = Object.fromEntries(closed.map((p) => inboxPullRepoKey(p.host, p.repo)).map((key) => [key, labelOf(key)]));
-      const batch = keepClosed(closed, firstAt, repos);
+      const batch = keepClosed(closed, firstAt, repos, marks);
       props.onToast?.({ icon: 'check', ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => undoClose(batch.id), noKey: true }, CLOSE_UNDO_MS);
       // Close went from under the focus: it goes to this Close's Undo on its line.
       setTimeout(() => document.querySelector<HTMLElement>(`[data-pr-closed-undo="${batch.id}"]`)?.focus());
@@ -539,6 +541,8 @@ export function SheetPage(props: SheetPageProps) {
       });
       putBackClosed(batch, outcomes.flatMap((o) => (!o.ok && !reopenRefusedForGood(o.code) ? [o.pull] : [])));
       const reopened = outcomes.filter((o) => o.ok).map((o) => o.pull.key);
+      // What the Close took (the docket, the Reviewed marks) comes back with the PRs, before the list is read again.
+      if (reopened.length > 0) await restoreClosedMarks(batch.marks, new Set(reopened));
       const pickedNow = now$.current.chosen;
       report('reopen', outcomes, [], pickedNow.size > 0 ? pickedNow : new Set(reopened));
       if (reopened.length > 0) props.onToast?.({ icon: 'check', lead: toastLead('reopen', reopened.length) }, CLOSE_UNDO_MS);

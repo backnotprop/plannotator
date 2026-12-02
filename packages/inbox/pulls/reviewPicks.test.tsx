@@ -354,6 +354,12 @@ test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reo
   click(rowEl(8));
   await openMore();
   expect($$('[data-reviews-bulk-menu] [role="menuitem"]').map((item) => item.textContent)).toEqual(['Mark reviewed', 'Hide 2 pull requests', 'Close 2']);
+  // #8 in the docket and #7 marked reviewed at an older commit, as the last answer said.
+  const older = 'c'.repeat(40);
+  act(() => {
+    docket.takeDocket({ [key(8)]: { at: '2026-12-02T09:00:00.000Z' } });
+    marks.takeReviewedMarks({ [key(7)]: { at: '2026-12-02T09:00:00.000Z', sha: older } });
+  });
   await act(async () => $('[data-reviews-bulk-menu] [data-reviews-bulk="close"]')!.click());
   expect(sent.map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/close', key(8)]]);
   await act(async () => sent[0]!.answer(200, { ok: true, key: key(8), url: '' }));
@@ -363,6 +369,12 @@ test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reo
   const toast = toasts.at(-1)!;
   expect(toast.lead).toBe('Closed 2');
   expect(picked()).toEqual([]);
+  // The next read shows them closed: the server forgot both.
+  act(() => {
+    docket.takeDocket({});
+    marks.takeReviewedMarks({});
+  });
+  const ranBefore = ran;
 
   act(() => toast.onUndo!());
   await settle();
@@ -371,6 +383,17 @@ test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reo
   await settle();
   await act(async () => sent[3]!.answer(200, { ok: true, key: key(7), url: '' }));
   await settle();
-  expect(sent).toHaveLength(4);
   expect(toasts.at(-1)!.lead).toBe('Reopened 2');
+  // Undo puts back what the Close took, through the docket's and the mark's own routes; #7 at the commit it was marked at.
+  expect(sent.slice(4).map((s) => [s.path, s.body])).toEqual([
+    ['/api/inbox/pulls/docket', expect.objectContaining({ keys: [key(8)], on: true })],
+    ['/api/inbox/pulls/reviewed', expect.objectContaining({ keys: [key(7)], on: true, heads: { [key(7)]: older } })],
+  ]);
+  expect(docket.docketNow()[key(8)]).toBeDefined();
+  expect(marks.reviewedMarksNow()[key(7)]?.sha).toBe(older);
+  await act(async () => sent[4]!.answer(200, { docket: { [key(8)]: { at: '2026-12-02T12:00:00.000Z' } } }));
+  await act(async () => sent[5]!.answer(200, { marked_reviewed: { [key(7)]: { at: '2026-12-02T12:00:00.000Z', sha: older } } }));
+  await settle();
+  expect(sent).toHaveLength(6);
+  expect(ran).toBe(ranBefore + 1);
 });
