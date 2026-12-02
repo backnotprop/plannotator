@@ -2222,7 +2222,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * snoozed one (`listHiding`). Each row carries `hide_pulls`, its open PRs not hidden. Nothing is written to the thread.
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false) => {
+  // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
+  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2331,10 +2332,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       version,
       cursor: store.cursor(),
       /**
-       * This Inbox's clock as it answered (additive; every read, as the Inbox list's Nudge says how long a linked thread
-       * has been quiet with Grid off too): a linked machine reads how far apart the two run (`clock_ms`).
+       * This Inbox's clock as it answered (additive; a Grid read, and a linked machine's read Grid on or off, as the Inbox
+       * list's Nudge says how long a linked thread has been quiet with Grid off too): a linked machine reads how far apart
+       * the two run (`clock_ms`). Never on this computer's window's or a phone's plain read: their answer stays byte-equal
+       * from one read to the next while nothing changed.
        */
-      now: now.toISOString(),
+      ...(grid || clock ? { now: now.toISOString() } : {}),
       update: updates.current(),
       /** This Inbox started on a newer version than the last one: the sidebar's "What's new in X" link. */
       updated: updates.updated(),
@@ -6884,7 +6887,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's read lists every thread: its own window hides by its own records (inbox-pull-hidden.ts).
         // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there.
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn());
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM, gridRead));
+        const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const remembered = (all: Record<string, string>) => {
           const out: Record<string, string> = {};
