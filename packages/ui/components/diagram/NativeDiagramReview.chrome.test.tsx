@@ -238,6 +238,9 @@ describe.if(hasDom)('native diagram chrome and commenting', () => {
     expect(poster.tagName).toBe('BUTTON');
     expect(poster.type).toBe('button');
     expect(poster.getAttribute('aria-label')).toBe('Expand diagram');
+    // Several posters share that name; each is described by its own drawing's title.
+    expect(document.getElementById(poster.getAttribute('aria-describedby')!)?.textContent).toBe('Service route');
+    expect(poster.textContent).toBe('');
     expect(poster.querySelector('img')!.getAttribute('src')).toStartWith('blob:');
     expect(host.querySelector('[data-native-focus], [data-diagram-zoom-strip], [data-native-ask], [data-native-ref-badge], .ndr-card')).toBeNull();
     expect(host.querySelectorAll('button')).toHaveLength(1);
@@ -257,6 +260,9 @@ describe.if(hasDom)('native diagram chrome and commenting', () => {
     await press('panel Client, 2 references');
     const card = host.querySelector<HTMLElement>('.ndr-card[data-compact]')!;
     expect(card.querySelector('.ndr-compact-title')?.textContent).toBe('Client');
+    // The title is cut with an ellipsis when long: the whole title stays the card's name and its hover title.
+    expect(card.getAttribute('aria-label')).toBe('Client');
+    expect(card.querySelector('.ndr-compact-title')?.getAttribute('title')).toBe('Client');
     const links = [...card.querySelectorAll<HTMLElement>('.ndr-compact-refs .ndr-link')];
     expect(links.map(l => [l.tagName, l.textContent])).toEqual([['BUTTON', 'Configuration'], ['A', 'Protocol']]);
     expect(links[1]!.getAttribute('href')).toBe('https://example.org/protocol');

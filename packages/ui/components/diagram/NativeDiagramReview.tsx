@@ -156,6 +156,7 @@ function observePalette(element: Element, refresh: () => void) {
 
 function Loader(props: NativeDiagramReviewProps) {
   const descriptionId = useId();
+  const posterTitleId = useId();
   const host = useRef<HTMLElement>(null);
   const [drawing, setDrawing] = useState<Drawing | null>(null);
   // The drawing's picture as it is painted now (a theme change paints it again): what a poster shows.
@@ -273,8 +274,12 @@ function Loader(props: NativeDiagramReviewProps) {
     style={props.frame && !props.poster && height !== undefined ? { height } : undefined} aria-label={drawing?.title ?? 'Diagram'} aria-describedby={drawing ? descriptionId : undefined}>
     {drawing && <span className="sr-only" id={descriptionId}>{drawing.diagram.description}</span>}
     {/* A poster: the whole drawing as one clean picture, one button that opens it large, where it is worked with. */}
-    {drawing && props.poster ? <button type="button" className="ndr-poster" data-diagram-expand="" aria-label="Expand diagram" title="Expand diagram"
-      onClick={props.poster}>{picture && <img src={picture} alt="" draggable={false} width={drawing.diagram.width} height={drawing.diagram.height} />}</button>
+    {/* Several posters in a thread share the name; each is described by its drawing's own title. */}
+    {drawing && props.poster ? <>
+      <span className="sr-only" id={posterTitleId}>{drawing.title}</span>
+      <button type="button" className="ndr-poster" data-diagram-expand="" aria-label="Expand diagram" aria-describedby={posterTitleId} title="Expand diagram"
+        onClick={props.poster}>{picture && <img src={picture} alt="" draggable={false} width={drawing.diagram.width} height={drawing.diagram.height} />}</button>
+    </>
     : drawing ? <ReviewSurface {...props} drawing={drawing} parts={parts} fit={fit} /> : error
       ? <div className="ndr-status" role="alert"><strong>Couldn’t draw the diagram</strong><p>{error}</p></div>
       : <div className="ndr-status" role="status">Drawing diagram…</div>}

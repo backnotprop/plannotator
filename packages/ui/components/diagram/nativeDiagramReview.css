@@ -119,6 +119,10 @@
 .ndr-compact-refs .ndr-link svg { flex: none; width: 13px; height: 13px; }
 .ndr-compact-actions { display: flex; flex: none; align-items: center; gap: 0; }
 .ndr-compact-actions .ndr-icon-action { width: 26px; height: 26px; }
+/* Under a finger the compact card's icons and links get the old card's 44px hit area; the icons keep their size. */
+@media (any-pointer: coarse) {
+  .ndr-compact-actions .ndr-icon-action, .ndr-compact-refs .ndr-link { min-width: 44px; min-height: 44px; }
+}
 /* poster: the whole drawing as one picture that opens it large. */
 .ndr.ndr-poster-frame { height: auto; min-height: 0; max-height: none; }
 .ndr .ndr-poster { display: block; width: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
@@ -159,7 +163,8 @@
   .ndr [data-diagram-zoom-strip], .ndr .ndr-ask-button { height: 46px; bottom: max(10px, env(safe-area-inset-bottom)); }
   .ndr [data-diagram-zoom-strip] { left: 10px; }
   .ndr .ndr-ask-button { right: 10px; }
-  .ndr [data-diagram-zoom-strip] button, .ndr-actions button, .ndr-editor-actions button { min-width: 44px; min-height: 44px; }
+  .ndr [data-diagram-zoom-strip] button, .ndr-actions button, .ndr-editor-actions button,
+  .ndr-compact-actions .ndr-icon-action, .ndr-compact-refs .ndr-link { min-width: 44px; min-height: 44px; }
   .ndr .ndr-close { width: 40px; height: 40px; top: 1px; right: 1px; }
   .ndr-editor textarea { font-size: 16px; }
 }
