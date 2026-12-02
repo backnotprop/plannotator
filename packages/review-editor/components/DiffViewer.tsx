@@ -21,6 +21,10 @@ import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea'
 import { useOverlayViewport } from '@plannotator/ui/hooks/useOverlayViewport';
 import { FileMinimap } from './minimap/FileMinimap';
 import { FileHeader } from './FileHeader';
+import type { SemDiffClient } from '../semDiff/semDiffClient';
+import type { SemanticChoices } from '../semDiff/semanticChoices';
+import { heldOldLines } from '../semDiff/semanticDrawing';
+import { useSingleFileSemantic } from './useSingleFileSemantic';
 // Lazy: the rendered views bring the text highlighter (which needs a DOM at
 // import), so it loads the first time a file is shown as Changes or Read.
 // (The single-file build inlines the chunk; no diagram engine is in it:
@@ -330,6 +334,11 @@ interface DiffViewerProps {
   markdownPreviewSupported?: boolean;
   /** Set while the file's view cannot change (All files holds it in an edit session). */
   markdownViewDisabledReason?: string | null;
+  /** The semantic diff engine: with it the Diff view draws moves and renames as All changes does
+   *  (useSingleFileSemantic.ts). Absent (the guide viewer, tests): the plain diff. */
+  semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared with All changes. */
+  semanticChoices?: SemanticChoices;
 }
 
 /** Shown while the preview's code loads (it is split from the diff view). */
@@ -418,6 +427,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   onMarkdownViewChange,
   markdownPreviewSupported = true,
   markdownViewDisabledReason = null,
+  semDiffClient,
+  semanticChoices,
 }) => {
   const pierreTheme = usePierreTheme({ fontFamily, fontSize, compactTouchLayout, flushCodeTop: true });
   // Worker-pool highlighting: keep the pool's theme pair in step with the UI
@@ -578,6 +589,25 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       return fileDiff;
     }
   }, [patch, filePath, oldPath, fileContents, fileDiff]);
+
+  // Moves and renames drawn as All changes draws them, with its switch in the header's chip.
+  // `drawnDiff` is what Pierre draws: the semantic diff, or `augmentedDiff` as before.
+  const heldLines = useMemo(
+    () => heldOldLines(projectHostLineNotes(hostLineNotes, filePath), annotations, pendingSelection),
+    [hostLineNotes, filePath, annotations, pendingSelection],
+  );
+  const { fileDiff: drawnDiff, semantic: semanticSwitch } = useSingleFileSemantic({
+    client: semDiffClient,
+    choices: semanticChoices,
+    filePath,
+    oldPath,
+    status,
+    patch,
+    fileContents,
+    plain: augmentedDiff,
+    scroller: viewport,
+    held: heldLines,
+  });
 
   const chooseMarkdownView = useCallback((view: MarkdownFileView) => {
     // The line selection and its composer live in the diff a rendered view
@@ -768,7 +798,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     roots.forEach(root =>
       applySearchHighlights(root, query, matches, activeSearchMatchId)
     );
-  }, [searchQuery, searchMatches, filePath, diffStyle, diffOverflow, diffIndicators, lineDiffType, disableLineNumbers, disableBackground, expandUnchanged, augmentedDiff, viewport, markdownPreviewEnabled]);
+  }, [searchQuery, searchMatches, filePath, diffStyle, diffOverflow, diffIndicators, lineDiffType, disableLineNumbers, disableBackground, expandUnchanged, drawnDiff, viewport, markdownPreviewEnabled]);
 
   // Swap active search highlight instantly when stepping between matches.
   // This avoids a full rebuild just to change two elements' background color.
@@ -822,7 +852,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       cancelled = true;
       cancelAnimationFrame(raf);
     };
-  }, [pendingSelection, filePath, augmentedDiff, viewport, markdownPreviewEnabled]);
+  }, [pendingSelection, filePath, drawnDiff, viewport, markdownPreviewEnabled]);
 
   // Map annotations to @pierre/diffs format
   const lineAnnotations = useMemo(() => {
@@ -999,7 +1029,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   }, [handleLineSelectionInteraction]);
   // N / Shift+N: the next / previous change of this file (#1543). Single-file
   // diffs are not line-virtualized, so every change's first line is in the DOM.
-  const changes = useMemo(() => listDiffChanges(augmentedDiff?.hunks), [augmentedDiff]);
+  const changes = useMemo(() => listDiffChanges(drawnDiff?.hunks), [drawnDiff]);
   // The change the last jump landed on, while it is still on screen.
   const changeCursorRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1176,6 +1206,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         stageError={stageError}
         onFileComment={setFileCommentAnchor}
         accessory={headerAccessory}
+        semantic={bodyOverride ? undefined : semanticSwitch}
         renderMarkdownView={canPreviewMarkdown
           ? ({ iconOnly, touch }) => (
             <MarkdownViewMenu
@@ -1300,7 +1331,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                   )}
                   <PierreDiffContent
                     filePath={filePath}
-                    fileDiff={augmentedDiff}
+                    fileDiff={drawnDiff}
                     pierreTheme={pierreTheme}
                     diffStyle={diffStyle}
                     diffOverflow={diffOverflow}

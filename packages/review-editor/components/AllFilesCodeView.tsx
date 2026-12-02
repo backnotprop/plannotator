@@ -38,6 +38,8 @@ import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
 import type { PowerUpConfig, PowerUpFileState, PowerUpStatus } from '../semDiff/powerUp';
 import { POWER_UP_PERIOD_MS, POWER_UP_ROW, powerUpCss } from '../semDiff/powerUpCss';
 import type { SemanticFileState } from '../semDiff/semanticFileState';
+import { heldOldLines, openHeldFolds as openFoldsHolding, semanticFileDiff } from '../semDiff/semanticDrawing';
+import { semanticChoiceKey, type SemanticChoices } from '../semDiff/semanticChoices';
 import type { DiffFile, AnnotationScrollTarget } from '../types';
 import type { MarkdownFileView } from '../utils/markdownPreview';
 import { buildFileTree, getVisualFileOrder } from '../utils/buildFileTree';
@@ -248,6 +250,8 @@ export interface AllFilesCodeViewProps {
   reviewBase?: string;
   reviewSnapshotId?: string;
   semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared with the file's own tab (semDiff/semanticChoices.ts). Absent: this view's own. */
+  semanticChoices?: SemanticChoices;
   /** False when there is no source behind the diff to expand into (static
    *  patch review): the augmentation stage completes as a no-op instead of
    *  firing a /api/file-content request the server answers 400. */
@@ -934,6 +938,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   reviewBase,
   reviewSnapshotId,
   semDiffClient,
+  semanticChoices,
   contextExpansionAvailable = true,
   fetchFileContent,
   renderImagePreview,
@@ -2232,20 +2237,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
 
   const [semanticNotes, setSemanticNotes] = useState<ReadonlyMap<string, SemanticMinimapNote[]>>(new Map());
   const openHeldFolds = useStableCallback((itemId: string, fileDiff: FileDiffMetadata, annotations: readonly { side: string; lineNumber: number }[] | undefined): FileDiffMetadata => {
-    const folds = (fileDiff as { semanticFolds?: readonly { old: { start: number; end: number } }[] }).semanticFolds;
-    if (!folds?.length) return fileDiff;
-    const held = (annotations ?? []).filter((a) => a.side === 'deletions').map((a) => [a.lineNumber, a.lineNumber]);
     const path = itemIdToFileRef.current.get(itemId)?.path;
-    for (const a of annotationsRef.current) if (a.filePath === path && a.side === 'old' && (a.scope ?? 'line') === 'line') held.push([a.lineStart, a.lineEnd]);
     const pick = selectedLinesRef.current;
-    if (pick?.id === itemId) {
-      const { start, end, side, endSide } = pick.range;
-      if (side === 'deletions') held.push([start, (endSide ?? side) === 'deletions' ? end : start]);
-      else if (endSide === 'deletions') held.push([end, end]);
-    }
-    const kept = folds.filter((fold) => !held.some(([from, to]) => Math.min(from!, to!) <= fold.old.end && Math.max(from!, to!) >= fold.old.start));
-    if (kept.length === folds.length) return fileDiff;
-    return { ...fileDiff, semanticFolds: kept.length > 0 ? kept : undefined, cacheKey: `${fileDiff.cacheKey ?? itemId}:open${folds.map((fold) => (kept.includes(fold) ? '' : fold.old.start)).join('.')}` };
+    const held = heldOldLines(annotations, annotationsRef.current.filter((a) => a.filePath === path), pick?.id === itemId ? pick.range : null);
+    return openFoldsHolding(fileDiff, held, itemId);
+  });
+  // The person's own "Show in the diff" choice for a file, shared with its tab (undefined: none).
+  const choiceKeyOf = useStableCallback((itemId: string): string | null => {
+    const file = itemIdToFileRef.current.get(itemId);
+    return file ? semanticChoiceKey(file.path, file.patch) : null;
+  });
+  const semanticChoicesRef = useRef(semanticChoices);
+  semanticChoicesRef.current = semanticChoices;
+  const choiceOf = useStableCallback((itemId: string): boolean | undefined => {
+    const key = semanticChoicesRef.current ? choiceKeyOf(itemId) : null;
+    return key ? semanticChoicesRef.current!.get(key) : undefined;
   });
   const showSemantic = useStableCallback((itemId: string, on: boolean) => {
     const pair = semDiffsRef.current.get(itemId);
@@ -2326,6 +2332,17 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     showSemantic(itemId, on);
   });
   useEffect(() => () => void heldLengthRef.current?.(), [fileSetKey]);
+  // The switch flipped in the file's own tab: this view's drawing of it follows.
+  useEffect(() => semanticChoices?.subscribe((key, on) => {
+    if (!semanticEnabledRef.current) return;
+    for (const itemId of semDiffsRef.current.keys()) {
+      if (choiceKeyOf(itemId) !== key) continue;
+      const status = semStateRef.current.get(itemId)?.status;
+      if (status === 'semantic' || status === 'off') {
+        if ((status === 'semantic') !== on) toggleInPlace(itemId, on);
+      }
+    }
+  }), [semanticChoices, choiceKeyOf, toggleInPlace]);
 
   const allMinimapMarks = useMemo(
     () => (semanticNotes.size === 0 ? minimapMarks : [...(minimapMarks ?? []), ...[...semanticNotes.values()].flat()]),
@@ -2404,26 +2421,20 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         onDropped();
         return;
       }
-      let semantic: FileDiffMetadata | null | undefined;
-      try {
-        semantic = processFile(result.patch, {
-          oldFile: { name: file.oldPath || file.path, contents: oldText },
-          newFile: { name: file.path, contents: newText },
-        });
-      } catch {
-        semantic = null;
-      }
-      if (!semantic || semantic.isPartial) {
+      const links = result.secondOpinion?.links ?? [];
+      const powered = powerUpRef.current?.active === true;
+      const semantic = semanticFileDiff(
+        result,
+        file,
+        oldText,
+        newText,
+        `${generation}::${itemId}#semantic${links.length > 0 ? `:${links.map((link) => link.candidateId).join(',')}` : ''}`,
+        (op, index) => (links.some((link) => link.operationIndex === index) ? { ...op, origin: 'second-opinion' } : powered ? { ...op, origin: 'engine' } : op),
+      );
+      if (!semantic) {
         onDropped();
         return;
       }
-      const links = result.secondOpinion?.links ?? [];
-      const powered = powerUpRef.current?.active === true;
-      const operations = result.semanticOperations.map((op, index) =>
-        links.some((link) => link.operationIndex === index) ? { ...op, origin: 'second-opinion' } : powered ? { ...op, origin: 'engine' } : op,
-      );
-      Object.assign(semantic, { semanticOperations: operations, semanticFolds: result.semanticFolds });
-      semantic.cacheKey = `${generation}::${itemId}#semantic${links.length > 0 ? `:${links.map((link) => link.candidateId).join(',')}` : ''}`;
       const previous = semDiffsRef.current.get(itemId);
       const plain = previous?.plain ?? (previewAppliedRef.current.has(itemId) ? fullDiffsRef.current.get(itemId) ?? item.fileDiff : item.fileDiff);
       const landed = { plain, semantic };
@@ -2431,7 +2442,18 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       landInFrame(itemId, () => {
         if (stale() || semDiffsRef.current.get(itemId) !== landed) return false;
         const drawnSemantic = previous != null && semStateRef.current.get(itemId)?.status === 'semantic';
-        if (swap && !arrowLoadedRef.current.has(`${generation}::${itemId}`) && swapsUnseen(itemId, secondOpinion)) {
+        // Switched off by the person (here or in the file's tab): it stays off.
+        if (choiceOf(itemId) === false) {
+          semStateRef.current.set(itemId, { status: 'off', summary: result.summary });
+          pendingSummaryRef.current.delete(itemId);
+          if (drawnSemantic) {
+            showSemantic(itemId, false);
+            return true;
+          }
+          refreshItem(itemId);
+          return false;
+        }
+        if (swap &&!arrowLoadedRef.current.has(`${generation}::${itemId}`) && swapsUnseen(itemId, secondOpinion)) {
           semStateRef.current.set(itemId, { status: 'off', summary: result.summary });
           pendingSummaryRef.current.delete(itemId);
           showSemantic(itemId, semanticEnabledRef.current);
@@ -4276,7 +4298,16 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         semantic={(() => {
           const semState = semStateRef.current.get(item.id);
           if (!semState || !semanticEnabledRef.current) return undefined;
-          return { state: semState, onToggle: () => toggleInPlace(item.id, semState.status !== 'semantic') };
+          return {
+            state: semState,
+            onToggle: () => {
+              const on = semState.status !== 'semantic';
+              toggleInPlace(item.id, on);
+              const choices = semanticChoicesRef.current;
+              const key = choices ? choiceKeyOf(item.id) : null;
+              if (choices && key) choices.set(key, on);
+            },
+          };
         })()}
         />
         {/* A collapsed generated file must read as an intentional fold, never
