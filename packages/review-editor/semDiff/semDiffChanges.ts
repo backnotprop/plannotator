@@ -331,7 +331,17 @@ export function semDiffChanges(
   return semDiffRows(filePath, operations, oldText, newText, oldFilePath, links).changes;
 }
 
-const rowKey = (row: Pick<SemanticDiffChange, 'container' | 'entityName'>) => `${row.container ?? ''}\0${row.entityName}`;
+/** Rows of one declaration share a key: its class, name and kind (`const User` and `type User` are two). */
+const rowKey = (row: Pick<SemanticDiffChange, 'container' | 'entityName' | 'entityType'>) => `${row.container ?? ''}\0${row.entityName}\0${row.entityType}`;
+
+/** The first line of the declaration named `name` that holds a row's lines, when the code shows it. */
+function headerLine(lines: readonly string[], start: number | null, end: number | null, name: string, typed: boolean): number | undefined {
+  if (start == null) return undefined;
+  const last = Math.min(end ?? start, start + 40);
+  for (let line = start; line <= last; line++) if (declaredName(lines[line - 1] ?? '', typed) === name) return line;
+  const around = enclosing(lines, start, typed, true);
+  return around?.name === name ? around.line : undefined;
+}
 
 export function semDiffRows(
   filePath: string,
@@ -474,8 +484,31 @@ export function semDiffRows(
     if (match.container) row.container = match.container;
     else delete row.container;
   }
+  // Overloads (two `add` methods in one class) share a key: rows whose declarations start on different lines stay apart.
+  type Place = { new?: number; old?: number };
+  const places = new Map<Folded, Place>();
+  const placeOf = (row: Folded): Place => {
+    let place = places.get(row);
+    if (!place) {
+      place = {
+        new: headerLine(newLines, row.startLine, row.endLine, row.entityName, typed),
+        old: headerLine(oldLines, row.oldStartLine, row.oldEndLine, row.oldEntityName ?? row.entityName, typed),
+      };
+      places.set(row, place);
+    }
+    return place;
+  };
+  const samePlace = (kept: Folded, row: Folded) => {
+    const [a, b] = [placeOf(kept), placeOf(row)];
+    return !(a.new != null && b.new != null && a.new !== b.new) && !(a.old != null && b.old != null && a.old !== b.old);
+  };
+  const merge = (kept: Folded, row: Folded) => {
+    const [a, b] = [placeOf(kept), placeOf(row)];
+    places.set(kept, { new: a.new ?? b.new, old: a.old ?? b.old });
+    mergeInto(kept, row);
+  };
   const out: Folded[] = [];
-  const byName = new Map<string, Folded>();
+  const byName = new Map<string, Folded[]>();
   let orphans = 0;
   for (const row of rows) {
     if (MEANINGLESS.test(row.entityName.trim())) continue;
@@ -484,23 +517,23 @@ export function semDiffRows(
       continue;
     }
     const key = rowKey(row);
-    const kept = row.candidateId ? undefined : byName.get(key);
+    const kept = row.candidateId ? undefined : byName.get(key)?.find((candidate) => samePlace(candidate, row));
     if (kept && !kept.candidateId) {
       // Several edits in one declaration are one row. An engine-named move, rename or the like keeps its own row.
       const bothPlain = PLAIN_ROW.has(kept.changeType) && PLAIN_ROW.has(row.changeType);
       const fold = kept.named || row.named ? bothPlain || kept.changeType === row.changeType : kept.folded || row.folded;
       if (fold) {
-        mergeInto(kept, row);
+        merge(kept, row);
         kept.folded = true;
         continue;
       }
       if (kept.changeType !== row.changeType && [kept.changeType, row.changeType].every((type) => type === 'added' || type === 'deleted')) {
-        mergeInto(kept, row);
+        merge(kept, row);
         kept.changeType = 'modified';
         continue;
       }
     }
-    if (!kept && !row.candidateId) byName.set(key, row);
+    if (!kept && !row.candidateId) byName.set(key, [...(byName.get(key) ?? []), row]);
     out.push(row);
   }
   return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, extent: _extent, ...change }) => change), orphans };

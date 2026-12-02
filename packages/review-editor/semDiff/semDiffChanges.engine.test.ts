@@ -220,6 +220,29 @@ describe('rows from the engine', () => {
     });
   });
 
+  test('declarations sharing a name stay apart: a const and a type of one name, and overloads', async () => {
+    expect(await rowsOf(
+      'src/user.ts',
+      lines("import { z } from 'zod';", '', 'export const User = z.object({ name: z.string() });'),
+      lines("import { z } from 'zod';", '', 'export const User = z.object({ name: z.string(), age: z.number() });', '', 'export type User = z.infer<typeof User>;'),
+    )).toEqual({ rows: [['variable', '', 'User', 'modified'], ['type', '', 'User', 'added']], orphans: 0 });
+    const one = lines('class Calc {', '    int add(int a) {', '        return a + 1;', '    }', '}');
+    const two = (...body: string[]) => lines('class Calc {', '    int add(int a) {', '        return a + 2;', '    }', '', '    String add(String a) {', ...body, '        return a;', '    }', '}');
+    // One overload edited, one added; then one edited by the engine and one given a statement.
+    expect((await rowsOf('src/Calc.java', one, two())).rows).toEqual([
+      ['method', 'Calc', 'add', 'modified'],
+      ['method', 'Calc', 'add', 'added'],
+    ]);
+    const both = lines('class Calc {', '    int add(int a) {', '        return a + 1;', '    }', '', '    String add(String a) {', '        return a;', '    }', '}');
+    expect((await rowsOf('src/Calc.java', both, two('        String b = a;'))).rows).toEqual([
+      ['method', 'Calc', 'add', 'modified'],
+      ['method', 'Calc', 'add', 'modified'],
+    ]);
+    // Two edits far apart in one overload are still one row.
+    const far = (x: string, y: string) => lines('class Calc {', '    int add(int a) {', `        int s = ${x};`, '        s += 1;', '        s += 2;', '        s += 3;', '        s += 4;', `        return s + ${y};`, '    }', '', '    int add(String a) {', '        return 0;', '    }', '}');
+    expect((await rowsOf('src/Calc.java', far('a', '1'), far('a * 2', '7'))).rows).toEqual([['method', 'Calc', 'add', 'modified']]);
+  });
+
   test('a new file lists each of its declarations as added, a deleted file each of its declarations as deleted', async () => {
     const text = lines(
       "import { clock } from './clock';",
