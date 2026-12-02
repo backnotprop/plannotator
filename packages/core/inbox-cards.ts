@@ -377,6 +377,7 @@ export interface InboxCard {
    */
   initiative?: string | null;
   priority?: InboxCardPriority | null;
+  priority_at?: string | null;
 }
 
 /** An automatic ship: when, and the URLs of the PRs that had all merged. */
@@ -660,7 +661,7 @@ export function inboxCardHistory(snapshots: readonly InboxCard[]): InboxCardHist
     if (card.title !== before.title) out.push({ at, by, kind: "renamed", title: card.title });
     if ((card.notes ?? null) !== (before.notes ?? null)) out.push({ at, by, kind: "notes" });
     if ((card.initiative ?? null) !== (before.initiative ?? null)) out.push({ at, by, kind: "initiative", initiative: card.initiative ?? null });
-    if ((card.priority ?? null) !== (before.priority ?? null)) out.push({ at, by, kind: "priority", priority: card.priority ?? null });
+    if ((card.priority ?? null) !== (before.priority ?? null)) out.push({ at: card.priority_at ?? at, by: card.priority_at ? { kind: "person" } : by, kind: "priority", priority: card.priority ?? null });
     if (card.project_id !== null && before.project_id === null) out.push({ at, by, kind: "project", project_id: card.project_id });
     if (card.column !== before.column) {
       if (card.column === "dropped") out.push({ at, by, kind: "dropped", reason: card.dropped?.reason ?? null });
@@ -693,6 +694,11 @@ export type InboxCardWire = InboxCard & { heard_seq?: number; machine?: string }
 export function isInboxCardSeenOnlyChange(prev: InboxCard, next: InboxCard): boolean {
   if (!prev.dropped || !next.dropped || prev.dropped.seen_at === next.dropped.seen_at) return false;
   return JSON.stringify({ ...next, dropped: { ...next.dropped, seen_at: prev.dropped.seen_at } }) === JSON.stringify(prev);
+}
+
+export function isInboxCardPriorityOnlyChange(prev: InboxCard, next: InboxCard): boolean {
+  if ((prev.priority ?? null) === (next.priority ?? null)) return false;
+  return JSON.stringify({ ...next, priority: prev.priority, priority_at: prev.priority_at }) === JSON.stringify(prev);
 }
 
 /** An agent's drop the person has not seen yet. */

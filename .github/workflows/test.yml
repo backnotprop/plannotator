@@ -14,6 +14,9 @@ on:
   pull_request:
     branches:
       - main
+    # The default three, plus ready_for_review: the draft-lanes trial below
+    # starts the unit and DOM lanes when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -60,6 +63,14 @@ permissions:
 # The heavy suites (Windows, Release dry run, Inbox Pi / Claude Code / relay)
 # run on a PR when their own paths change; see windows.yml.
 #
+# A draft PR (a one-week trial, see DRAFT-LANES TRIAL in the plan job) runs the
+# plan and Checks, plus the website, OpenCode 2 and Claude Code mod jobs when
+# their paths change. The unit lanes (heavy-mod and heavy-agents included) and
+# the DOM lanes wait until the PR is marked ready (`ready_for_review`), as the
+# browser slice's shards do (e2e-slice.yml). A ready PR runs as before on every
+# push. On a draft its check list shows Plan and Checks, and "Unit tests" and
+# "DOM tests" as skipped, with a notice on the run that they wait for ready.
+#
 # One run per PR at a time: a new push cancels the PR's older run, which no one
 # will merge. Pushes to main share one group that never cancels a running run:
 # the running one finishes, at most one waits, and a newer push replaces the
@@ -96,8 +107,20 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
-      unit_lanes: ${{ steps.plan.outputs.unit_lanes }}
-      dom_lanes: ${{ steps.plan.outputs.dom_lanes }}
+      # DRAFT-LANES TRIAL, one week from the day this merged (the owner,
+      # 2026-12-01, asked whether the unit and page-test lanes should wait on a
+      # draft until it is marked ready: "Yes, as a one-week trial with a
+      # check"). On a draft PR the lanes are '[]', so the unit and DOM jobs skip;
+      # on any other run they are the plan's. Revert rule: undo it if ready runs
+      # fail much more often than the 12% baseline of 2026-11-29/30, or if
+      # ready-to-merge time gets clearly worse. To undo: set these two lines back
+      # to `${{ steps.plan.outputs.unit_lanes }}` and `...dom_lanes }}`, delete
+      # the "Draft PR" notice step below and `ready_for_review` from the
+      # triggers, remove the trial's describe block in
+      # scripts/ci-full-tier.test.ts and the trial line in e2e-slice.yml's
+      # header, and update the docs (project-and-development.md, CI tiers).
+      unit_lanes: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '[]' || steps.plan.outputs.unit_lanes }}
+      dom_lanes: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '[]' || steps.plan.outputs.dom_lanes }}
       unit_tests: ${{ steps.plan.outputs.unit_tests }}
       dom_tests: ${{ steps.plan.outputs.dom_tests }}
       unit_shards: ${{ steps.plan.outputs.unit_shards }}
@@ -135,6 +158,14 @@ jobs:
           CI_AFFECTED_AS_IF: ${{ inputs.as_if_changed }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: bun run scripts/ci-affected.ts plan
+
+      # DRAFT-LANES TRIAL (see the plan job's outputs): say on the run why the
+      # unit and DOM lanes are skipped, so a draft's green reads as "not run yet".
+      - name: Draft PR, the unit and DOM lanes wait until it is marked ready
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft PR::The unit and DOM lanes are skipped on a draft (a one-week trial). They run when the PR is marked ready. Run the test files your change reaches locally first: bun run ci:affected --print."
+          echo "**Draft PR:** the unit and DOM lanes are skipped (a one-week trial). They run when the PR is marked ready." >> "$GITHUB_STEP_SUMMARY"
 
   # Everything that is not a sharded test file: the checks that used to lead
   # the single test job, the tree-wide guards, and the two DOM steps that must

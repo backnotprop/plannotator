@@ -11,6 +11,7 @@ import {
   inboxHashtags,
   inboxThreadNameKey,
   isInboxCardSeenOnlyChange,
+  isInboxCardPriorityOnlyChange,
   readInboxCard,
   type InboxCard,
   type InboxMessage,
@@ -81,7 +82,7 @@ export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: 
   else if (card.done_prs === undefined && prev?.done_prs) card = { ...card, done_prs: prev.done_prs };
   if (raw.initiative === undefined && prev?.initiative) card = { ...card, initiative: prev.initiative };
   if (raw.priority === undefined && prev?.priority) card = { ...card, priority: prev.priority };
-  return { card, heard: !prev || !isInboxCardSeenOnlyChange(prev, card) };
+  return { card, heard: !prev || !(isInboxCardSeenOnlyChange(prev, card) || isInboxCardPriorityOnlyChange(prev, card)) };
 }
 
 /** The PR event a thread-pull line is (an add, a remove, a re-add), or null for a state line, which is no event. */

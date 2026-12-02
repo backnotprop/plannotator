@@ -161,7 +161,7 @@ export function CardMenu(props: CardMenuProps) {
                       <Menu.SubmenuRoot>
                         <Menu.SubmenuTrigger className="ib-pmi" label="Priority" data-card-menu-action="priority">
                           <span className="ib-prio" data-priority={inboxCardPriorityOf(card) ?? 'none'} aria-hidden="true">
-                            <PriorityGlyph priority={inboxCardPriorityOf(card) ?? 'high'} size={15} />
+                            <PriorityGlyph priority={inboxCardPriorityOf(card)} size={15} />
                           </span>
                           <span className="ib-pmi-l">Priority</span>
                           <Icon name="chevR" size={14} className="ib-pmi-check" />
@@ -169,7 +169,7 @@ export function CardMenu(props: CardMenuProps) {
                         <Menu.Portal container={portal ?? undefined}>
                           <Menu.Positioner className="ib-pm-pos" side="right" align="start" sideOffset={2}>
                             <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Priority" data-card-priority-menu="">
-                              <PriorityItems value={inboxCardPriorityOf(card)} onPick={(next) => {
+                              <PriorityItems card={card} onPick={(next) => {
                                 menu.follow(card.id);
                                 props.priority?.set(card, next);
                               }} />

@@ -1,13 +1,16 @@
 /* front-art (direction a, "Signal field").
-   One material for three sections: a 9 px lattice of 1 px dots on a quiet panel. Only the dots that lie under a few
+   One material for five sections: a 9 px lattice of 1 px dots on a quiet panel. Only the dots that lie under a few
    curved tracks are drawn (ink at low alpha). Now and then a head of colour with a fading tail runs along a track.
    The tracks say what the section says:
+     HERO   the three highlights of the heading are signals arriving.
      REPO   the clone row sends work out to the agents, and changes come back.
      DECIDE three people's answers meet at the answer card, and the call goes on to the list of decisions.
      FAN    each artifact feeds the plan in the centre, one card at a time, on the shelf's own 2.5 s beat.
-   One 2D canvas per section, drawn only while the section is on screen and the tab is visible.
-   ?still=1 and reduced motion: one finished frame, nothing moves. Desktop only (>=1181px); phones are untouched.
-   A canvas gets its pixels only when its section first comes within a screen of the viewport. */
+     FOOTER people join a space: three lanes from the tiles into "Join the waitlist".
+   One 2D canvas per section, drawn only while the section is on screen and the tab is visible, and only while
+   something moves: at rest a field schedules no frame at all, one timeout wakes it for its next event.
+   ?still=1 and reduced motion: one finished frame, nothing moves, no timers. Desktop only (>=1181px); phones are untouched.
+   A canvas holds pixels only while its section is within ~600 px of the viewport; far away it is 0 x 0. */
 (function () {
   var Q = new URLSearchParams(location.search);
   var STILL = Q.has("still") || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -70,15 +73,17 @@
     return Object.assign({ dots: dots, len: len }, opt || {});
   }
 
-  /* one field: a panel, a canvas, optional marks, and a small clock that runs only while it is seen */
-  function Field(sec, build) {
-    var F = this;
+  /* one field: a panel, a canvas, optional marks, and a small clock that runs only while it is seen.
+     opt.noPanel: no quiet panel (the hero has its own ground); opt.after: insert the canvas after this child */
+  function Field(sec, build, opt) {
+    var F = this; opt = opt || {};
     F.sec = sec; F.build = build; F.heads = []; F.lit = []; F.timers = []; F.pulses = []; F.clock = 0; F.started = false;
-    F.buildAt = -1; F.seen = false; F.raf = 0; F.last = 0; F.dirty = true; F.near = false; F.key = "";
+    F.buildAt = -1; F.seen = false; F.raf = 0; F.nap = 0; F.last = 0; F.dirty = true; F.near = false; F.key = "";
     sec.setAttribute("data-fa", "");
-    F.pan = document.createElement("div"); F.pan.className = "fa-pan"; F.pan.setAttribute("aria-hidden", "true");
     F.cv = document.createElement("canvas"); F.cv.className = "fa-cv"; F.cv.setAttribute("aria-hidden", "true");
-    sec.insertBefore(F.cv, sec.firstChild); sec.insertBefore(F.pan, sec.firstChild);
+    F.cv.width = 0; F.cv.height = 0; /* no backing store (a new canvas has 300 x 150) until the section comes near */
+    if (opt.after) sec.insertBefore(F.cv, opt.after.nextSibling); else sec.insertBefore(F.cv, sec.firstChild);
+    if (!opt.noPanel) { F.pan = document.createElement("div"); F.pan.className = "fa-pan"; F.pan.setAttribute("aria-hidden", "true"); sec.insertBefore(F.pan, sec.firstChild); }
     F.ctx = F.cv.getContext("2d");
     F.marks = [];
   }
@@ -86,22 +91,21 @@
     var F = this;
     if (narrow()) { F.off = true; F.stop(); return; }
     F.off = false;
-    /* nothing is measured or allocated until the section first comes near the viewport (see watch) */
+    /* nothing is measured or allocated until the section comes near the viewport (see watch) */
     if (!F.near) return;
     var z = zoom(), g = F.build(F, z);
-    F.g = g;
+    F.g = g; F.z = z;
     var P = g.panel;
-    Object.assign(F.pan.style, { left: P.l + "px", top: P.t + "px", width: P.w + "px", height: P.h + "px" });
-    if (g.panMask) { F.pan.style.webkitMaskImage = g.panMask; F.pan.style.maskImage = g.panMask; }
-    if (g.panBox) Object.assign(F.pan.style, { left: g.panBox.l + "px", top: g.panBox.t + "px", width: g.panBox.w + "px", height: g.panBox.h + "px" });
+    if (F.pan) {
+      Object.assign(F.pan.style, { left: P.l + "px", top: P.t + "px", width: P.w + "px", height: P.h + "px" });
+      if (g.panMask) { F.pan.style.webkitMaskImage = g.panMask; F.pan.style.maskImage = g.panMask; }
+      if (g.panBox) Object.assign(F.pan.style, { left: g.panBox.l + "px", top: g.panBox.t + "px", width: g.panBox.w + "px", height: g.panBox.h + "px" });
+    }
     var C = g.canvas || P;
     F.C = C;
     Object.assign(F.cv.style, { left: C.l + "px", top: C.t + "px", width: C.w + "px", height: C.h + "px" });
-    F.dpr = Math.min(2, (window.devicePixelRatio || 1) * z);
-    /* setting a size clears the canvas, so only when it changes */
-    var cw = Math.round(C.w * F.dpr), ch = Math.round(C.h * F.dpr);
-    if (F.cv.width !== cw) F.cv.width = cw;
-    if (F.cv.height !== ch) F.cv.height = ch;
+    F.size();
+    var cw = F.cv.width, ch = F.cv.height;
     /* every dot drawn once, at the weight of its place (the field fades out toward its far edges) */
     var ink = {}, list = [];
     g.tracks.forEach(function (tr) { tr.dots.forEach(function (d) {
@@ -119,6 +123,15 @@
   Field.prototype.lay = function () {
     try { this.layout(); } catch (e) { this.off = true; this.g = null; this.stop(); }
   };
+  /* the canvas holds a backing store only while its section is near the screen (F.near); far away it is 0 x 0.
+     Setting a size clears the canvas, so only when it changes. */
+  Field.prototype.size = function () {
+    var F = this, C = F.C; if (!C) return;
+    F.dpr = Math.min(2, (window.devicePixelRatio || 1) * (F.z || 1));
+    var w = F.near ? Math.round(C.w * F.dpr) : 0, h = F.near ? Math.round(C.h * F.dpr) : 0;
+    if (F.cv.width !== w) F.cv.width = w;
+    if (F.cv.height !== h) F.cv.height = h;
+  };
   Field.prototype.at = function (ms, fn) { this.timers.push({ at: this.clock + ms, fn: fn }); };
   Field.prototype.run = function (tr, col, dir, onArrive, startAt) {
     /* a head travels the track's length plus its tail, so the tail drains out at the end */
@@ -131,6 +144,15 @@
     for (var i = -g; i <= g; i++) for (var j = -g; j <= g; j++) {
       var px = (cx + i) * PITCH, py = (cy + j) * PITCH, d = Math.hypot(px - x, py - y);
       if (d >= r0 && d <= r1) dots.push({ x: px, y: py, w: this.g.weight(px, py) });
+    }
+    this.pulses.push({ dots: dots, col: col, t0: this.clock });
+  };
+  /* an arrival on a box (a button): the lattice dots in a band d0..d1 outside its edges light and fade, like pulse() */
+  Field.prototype.pulseBox = function (b, col, d0, d1) {
+    var dots = [], x0 = Math.floor((b.l - d1) / PITCH), x1 = Math.ceil((b.r + d1) / PITCH), y0 = Math.floor((b.t - d1) / PITCH), y1 = Math.ceil((b.b + d1) / PITCH);
+    for (var i = x0; i <= x1; i++) for (var j = y0; j <= y1; j++) {
+      var px = i * PITCH, py = j * PITCH, d = Math.hypot(Math.max(b.l - px, 0, px - b.r), Math.max(b.t - py, 0, py - b.b));
+      if (d >= d0 && d <= d1) dots.push({ x: px, y: py, w: this.g.weight(px, py) });
     }
     this.pulses.push({ dots: dots, col: col, t0: this.clock });
   };
@@ -151,10 +173,12 @@
     if (F.director) F.director(F.clock);
   };
   Field.prototype.busy = function () {
-    return this.heads.length || this.pulses.length || (this.buildAt >= 0 && this.clock - this.buildAt < BUILD + 50) || this.lit.some(function (l) { return l.fade; });
+    /* a head counts once it is moving (or about to: within 120 ms); one set to start later is waited for by a nap */
+    var c = this.clock + 120;
+    return this.heads.some(function (h) { return h.t0 <= c; }) || this.pulses.length || (this.buildAt >= 0 && this.clock - this.buildAt < BUILD + 50) || this.lit.some(function (l) { return l.fade; });
   };
   Field.prototype.draw = function () {
-    var F = this, x = F.ctx, C = F.C; if (!C) return;
+    var F = this, x = F.ctx, C = F.C; if (!C || !F.cv.width) return;
     x.setTransform(F.dpr, 0, 0, F.dpr, 0, 0); x.clearRect(0, 0, C.w, C.h);
     var TAU = Math.PI * 2, bp = STILL ? 2 : (F.buildAt < 0 ? 0 : (F.clock - F.buildAt) / BUILD);
     bp = ease(clamp(bp, 0, 1)) * 1.3;
@@ -200,29 +224,65 @@
     if (!F.seen || document.hidden || F.off) { F.last = 0; return; }
     var dt = F.last ? Math.min(50, now - F.last) : 16; F.last = now;
     /* a frame that throws turns the field off cleanly, with no frame left scheduled */
-    try { F.step(dt); if (F.busy() || F.dirty) F.draw(); } catch (e) { F.off = true; F.g = null; F.last = 0; return; }
+    var busy;
+    try { F.step(dt); busy = F.busy(); if (busy || F.dirty) F.draw(); } catch (e) { F.off = true; F.g = null; F.last = 0; return; }
+    /* at rest no frames at all: with a timed event ahead, one timeout wakes the clock for it; with none, the field
+       sleeps until something outside (its observer, the shelf's beat) calls go(). This holds before a field has started
+       too (in view below its start ratio); a director (FAN's beat keeper) keeps frames only once its field has started. */
+    if (!busy && !(F.director && F.started)) {
+      F.last = 0;
+      var ats = F.timers.map(function (t) { return t.at; }).concat(F.heads.map(function (h) { return h.t0; }));
+      if (!ats.length) return;
+      var next = Math.min.apply(null, ats) - F.clock;
+      if (next > 120) { F.napFor = next - 16; F.napAt = performance.now(); F.nap = setTimeout(function () { F.go(); }, F.napFor); return; }
+    }
     F.raf = requestAnimationFrame(F.frame.bind(F));
   };
-  Field.prototype.go = function () { if (!this.raf && !STILL && !this.off && this.g && this.seen && !document.hidden) { this.last = 0; this.raf = requestAnimationFrame(this.frame.bind(this)); } };
-  Field.prototype.stop = function () { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; };
+  /* ends a nap: the clock moves on by the time slept (never more than planned), so the next event keeps its moment */
+  Field.prototype.wake = function () {
+    if (!this.nap) return;
+    clearTimeout(this.nap); this.nap = 0;
+    this.clock += Math.max(0, Math.min(this.napFor, performance.now() - this.napAt));
+  };
+  Field.prototype.go = function () {
+    if (STILL || this.off || !this.g || !this.seen || document.hidden) return;
+    this.wake();
+    if (!this.raf) { this.last = 0; this.raf = requestAnimationFrame(this.frame.bind(this)); }
+  };
+  Field.prototype.stop = function () { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; this.wake(); };
   Field.prototype.watch = function (target, ratio) {
     var F = this;
-    /* the canvas gets its pixels when the section first comes within a screen of the viewport, not at load; kept after */
-    var near = new IntersectionObserver(function (es) {
-      if (!es.some(function (e) { return e.isIntersecting; })) return;
-      near.disconnect(); F.near = true; F.lay(); F.go();
-    }, { rootMargin: "100% 0px" });
-    near.observe(target || F.sec);
+    /* the backing store: made (and the field measured) when the section comes within ~600 px of the screen,
+       dropped to 0 x 0 when it goes far again; in still mode too */
+    new IntersectionObserver(function (es) {
+      var n = es[es.length - 1].isIntersecting; if (n === F.near) return;
+      F.near = n;
+      if (n) { F.lay(); F.start(); F.go(); } else { F.key = ""; F.size(); }
+    }, { rootMargin: "600px 0px" }).observe(target || F.sec);
     if (STILL) return;
     new IntersectionObserver(function (es) {
-      var e = es[0];
-      F.seen = e.isIntersecting;
-      if (F.seen && !F.started && e.intersectionRatio >= ratio) { F.started = true; F.buildAt = F.clock; if (F.onStart) F.onStart(); }
+      var e = es[es.length - 1];
+      F.seen = e.isIntersecting; F.enough = F.seen && e.intersectionRatio >= ratio;
+      F.start();
       if (F.seen) F.go(); else F.stop();
     }, { threshold: [0, ratio, Math.min(1, ratio + 0.1)] }).observe(target || F.sec);
   };
+  /* a field starts once it is far enough in view AND laid out: the two observers above may report in either order */
+  Field.prototype.start = function () {
+    var F = this;
+    if (F.started || !F.enough || !F.seen || !F.g || F.off) return;
+    F.started = true; F.buildAt = F.clock;
+    try { if (F.onStart) F.onStart(); } catch (e) { F.off = true; F.g = null; F.stop(); }
+  };
   /* a hidden tab keeps no frame scheduled; the seen fields start again when it is shown */
   document.addEventListener("visibilitychange", function () { fields.forEach(function (F) { if (document.hidden) F.stop(); else F.go(); }); });
+
+  /* time from a head's start until the eased head reaches the end of its track (so arrivals can be set to a moment) */
+  function solveArrive(tr) {
+    var d = (tr.len + TAIL) / SPEED * 1000, f = tr.len / (tr.len + TAIL), lo = 0, hi = 1;
+    for (var i = 0; i < 30; i++) { var m = (lo + hi) / 2; if (ease(m) < f) lo = m; else hi = m; }
+    return d * lo;
+  }
 
   function mark(F, src, alt) {
     var m = document.createElement("img"); m.className = "fa-mk"; m.src = src; m.alt = ""; m.width = 28; m.height = 28;
@@ -308,11 +368,6 @@
         F.run(tr[i], cols[i], 1, i === 0 ? onMeet : null, arrive - solveArrive(tr[i]));
       });
     }
-    function solveArrive(tr) { /* time from start until the eased head reaches the end of the track */
-      var d = (tr.len + TAIL) / SPEED * 1000, f = tr.len / (tr.len + TAIL), lo = 0, hi = 1;
-      for (var i = 0; i < 30; i++) { var m = (lo + hi) / 2; if (ease(m) < f) lo = m; else hi = m; }
-      return d * lo;
-    }
     function onMeet() {
       var t4 = F.g.tracks[3], h = F.run(t4, COL.v, 1), e = t4.dots[0];
       F.pulse(e.x, e.y - 9, COL.v, 16, 34);
@@ -330,7 +385,7 @@
         var need = Math.max(...F.g.tracks.slice(0, 3).map(solveArrive));
         var startEarliest = (F.buildAt >= 0 ? Math.max(0, F.buildAt + 250 - F.clock) : 250);
         converge(Math.max(1000, startEarliest + need));
-        quiet();
+        quiet(); F.go();
       }, { threshold: 0.25 });
       F.onStart = function () { io.observe(scene); };
     }
@@ -402,7 +457,7 @@
     var lastBeat = -1e9, thumb = fanf.querySelector('.shf-thumb[data-cycle="docs"]');
     if (thumb && !STILL) new MutationObserver(function () {
       if (!F.g || !F.started || F.clock - F.buildAt < BUILD || F.clock - lastBeat < 1500) return;
-      lastBeat = F.clock; beat();
+      lastBeat = F.clock; beat(); F.go();
     }).observe(thumb, { subtree: true, attributes: true, attributeFilter: ["class"] });
     F.onStart = function () { F.at(BUILD + 100, function () { lastBeat = F.clock; beat(); }); };
     F.director = function (clock) { if (F.started && clock - lastBeat > 3200 && clock - F.buildAt > BUILD) { lastBeat = clock; beat(); } };
@@ -410,8 +465,106 @@
     fields.push(F); F.watch(fanf, 0.3);
   })();
 
+  /* ---------------- HERO: the three highlights are signals arriving ---------------- */
+  /* Right of the heading, three lanes come down out of the dark side by side and peel off: violet into the right edge of
+     "work.", amber into the right edge of "call.", teal into the top of "right thing.". On load each head is timed to land
+     the moment its block's own sweep finishes, and the dots round that point light once. Then the lanes stay as faint ink;
+     every 12 s one block (in turn) receives one more head. The canvas sits under the heading, so no dot is ever on a word.
+     No panel here: the hero keeps its own ground and its WebGL surface is untouched. */
+  var hero = document.querySelector(".sfd-r8 .hero"), hh = hero && hero.querySelector("h1"), hin = hero && hero.querySelector(".hero-in");
+  var hm = hh ? ["hv", "ha", "hg"].map(function (c) { return hh.querySelector("mark." + c); }) : [];
+  if (hero && hin && hm.every(Boolean)) (function () {
+    var cols = [COL.v, COL.a, COL.t], SWEEP_END = [850, 1100, 1350], QUIET = 12000;
+    function snap(v) { return Math.round(v / PITCH) * PITCH; }
+    var F = new Field(hero, function (F) {
+      var b = hm.map(function (m) { return loc(hero, m, 1); }), W = b[0], A = b[1], G = b[2];
+      /* one lane: it comes down past the blocks' right ends and branches off into each */
+      var x1 = snap(Math.max(W.r, A.r) + 40), top = snap(W.t - 63);
+      var yW = snap((W.t + W.b) / 2), yA = snap((A.t + A.b) / 2), yG = snap(G.t - 9), yGm = snap((G.t + G.b) / 2);
+      var tracks = [
+        track(sampleLine([[x1, top], [x1, yW], [W.r + 9, yW]], CORNER), { at: [W.r, yW] }),
+        track(sampleLine([[x1, top], [x1, yA], [A.r + 9, yA]], CORNER), { at: [A.r, yA] }),
+        /* "right thing." reaches further right than the lane, so the lane ends on the block's top edge */
+        x1 < G.r - 14 ? track(sampleLine([[x1, top], [x1, yG]], CORNER), { at: [x1, G.t] })
+                      : track(sampleLine([[x1, top], [x1, yGm], [G.r + 9, yGm]], CORNER), { at: [G.r, yGm] })
+      ];
+      var l = Math.min(W.r, A.r) - 36, C = { l: l, t: top - 9, w: Math.max(x1, G.r) + 36 - l, h: G.b - top + 9 };
+      function weight(x, y) { return smooth(top - 2, top + 81, y); }
+      return { panel: C, canvas: C, tracks: tracks, weight: weight };
+    }, { noPanel: true, after: hero.querySelector(".surf") });
+    function send(i, startAt) {
+      F.run(F.g.tracks[i], cols[i], 1, function () { var p = F.g.tracks[i].at; F.pulse(p[0], p[1], cols[i], 9, 22); }, startAt);
+    }
+    /* ms until this block's sweep (front-r11.css, sfd-sweep on mark::before) ends; null if it is not known */
+    function sweepLeft(m, i) {
+      try {
+        var an = m.getAnimations({ subtree: true }).filter(function (a) { return a.animationName === "sfd-sweep"; })[0];
+        if (an) { var t = an.effect.getComputedTiming(); return t.endTime - (an.currentTime || 0); }
+      } catch (e) {}
+      return SWEEP_END[i] - performance.now();
+    }
+    var turn = 0;
+    function quiet() { F.at(QUIET, function () { var i = turn++ % 3; send(i, F.clock); quiet(); }); }
+    F.onStart = function () {
+      var left = hm.map(sweepLeft);
+      /* on page load the heads land with the sweeps; when the hero is reached later, only the lanes build in */
+      if (left[2] > -400) {
+        /* the sweeps usually finish about when the page first paints, so the heads land just after, 300 ms apart, in reading order */
+        var first = Math.max(left[0], solveArrive(F.g.tracks[0]) + 150);
+        left.forEach(function (ms, i) {
+          var tr = F.g.tracks[i], arrive = Math.max(ms, first + 300 * i);
+          send(i, Math.max(F.clock, F.clock + arrive - solveArrive(tr)));
+        });
+      }
+      quiet();
+    };
+    F.still = function () { F.draw(); };
+    fields.push(F); F.watch(hero, 0.3);
+  })();
+
+  /* ---------------- FOOTER: people join a space ---------------- */
+  /* From under each of the three tiles a lane runs down to "Join the waitlist": team members (violet) straight down into its
+     top, collaborators (teal) and guests (amber) down and in to its right side. Every 9 s the three heads arrive one after
+     another, 450 ms apart, each lighting a small ring where it enters; when the last is in, the ring of dots round the
+     button lights once (violet). On the usual quiet panel. */
+  var join = root.querySelector('.dev[data-job="join"]'), closeSec = root.querySelector(".close"),
+      tiles = join ? all(join, ".tls .tx") : [], btn = closeSec && closeSec.querySelector(".act[data-signup]");
+  if (join && btn && tiles.length === 3) (function () {
+    var cols = [COL.v, COL.t, COL.a], GAP = 450, EVERY = 9000;
+    function snap(v) { return Math.round(v / PITCH) * PITCH; }
+    var F = new Field(join, function (F, z) {
+      var T = tiles.map(function (t) { return loc(join, t, z); }), B = loc(join, btn, z);
+      var mid = function (r) { return snap((r.l + r.r) / 2); };
+      var yU = snap((B.t + B.b) / 2 - PITCH), yD = yU + 2 * PITCH, x0 = clamp(mid(T[0]), B.l + 18, B.r - 18);
+      var tracks = [
+        track(sampleLine([[x0, T[0].b + 9], [x0, B.t - 9]], CORNER)),
+        track(sampleLine([[mid(T[1]), T[1].b + 9], [mid(T[1]), yU], [B.r + 9, yU]], CORNER)),
+        track(sampleLine([[mid(T[2]), T[2].b + 9], [mid(T[2]), yD], [B.r + 9, yD]], CORNER))
+      ];
+      var P = { l: T[0].l - 50, t: T[0].t - 50, w: 0, h: B.b + 50 - (T[0].t - 50) };
+      P.w = Math.ceil((T[2].r + 100 - P.l) / 50) * 50;
+      F.B = B;
+      return { panel: P, panMask: panMask(P, 40, 40, 40, 40), tracks: tracks, weight: edgeWeight(P) };
+    });
+    function round() {
+      var tr = F.g.tracks, A0 = F.clock + Math.max.apply(null, tr.map(solveArrive)) + 60;
+      tr.forEach(function (t, i) {
+        var e = t.dots[t.dots.length - 1];
+        F.run(t, cols[i], 1, function () {
+          F.pulse(e.x, e.y, cols[i], 8, 20);
+          /* when the last one is in, the button's own ring lights once */
+          if (i === 2) F.at(120, function () { F.pulseBox(F.B, COL.v, 6, 12); });
+        }, A0 + GAP * i - solveArrive(t));
+      });
+      F.at(EVERY, round);
+    }
+    F.onStart = function () { F.at(BUILD - 300, round); };
+    F.still = function () { var t = F.g.tracks[1], h = F.run(t, COL.t, 1); h.frozen = t.len * 0.62; F.draw(); };
+    fields.push(F); F.watch(closeSec, 0.6);
+  })();
+
   /* after a relayout a field in view starts again at once (go() checks it is seen, wide, laid out and the tab visible) */
-  function relayout() { fields.forEach(function (F) { F.lay(); F.go(); }); }
+  function relayout() { fields.forEach(function (F) { F.lay(); F.start(); F.go(); }); }
   var pend = 0; function soon() { cancelAnimationFrame(pend); pend = requestAnimationFrame(function () { pend = requestAnimationFrame(relayout); }); }
   relayout();
   window.addEventListener("load", soon);

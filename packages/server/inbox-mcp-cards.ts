@@ -63,7 +63,7 @@ function columnInput(value: unknown): unknown {
   return inboxCardColumnOf(value) ?? value;
 }
 
-function agentCard({ priority: _priority, ...card }: InboxCardWire): InboxCardWire {
+function agentCard({ priority: _priority, priority_at: _priorityAt, ...card }: InboxCardWire): InboxCardWire {
   return card;
 }
 

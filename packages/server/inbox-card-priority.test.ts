@@ -42,6 +42,9 @@ test.if(INBOX_CARD_ACTION_ON)("the person sets a card's priority through the win
   expect((await post({ op: "priority", priority: "soon" })).status).toBe(422);
   expect((await post({ op: "priority" })).status).toBe(422);
 
+  const sneaky = await call("card", { ...agent, op: "say", card_id: id, say: "low now", priority: "low" });
+  expect(server.store.card(id)!.priority).toBe("urgent");
+  if (sneaky.isError) expect(server.store.card(id)!.said).toBeNull();
   const said = await call("card", { ...agent, op: "say", card_id: id, say: "copy is in" });
   const listed = await call("card", { ...agent, op: "list" });
   for (const result of [said, listed]) {

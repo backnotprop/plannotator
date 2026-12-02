@@ -101,7 +101,7 @@ export function drawMessageBody(d: MessageBodyData) {
           isAgent && (message.actions?.length ?? 0) > 0
             ? {
                 recordFor: (block) => actionForBlock(message.body, message.actions, block),
-                render: (records) => <ActionChecklist actions={records} agent={d.name} refRepo={d.refRepo} readOnly={!d.live} onMark={(action, mark) => acts.current.markAction(id, action.key, mark)} />,
+                render: (records) => <ActionChecklist actions={records} agent={d.name} refRepo={d.refRepo} author={message.author} readOnly={!d.live} onMark={(action, mark) => acts.current.markAction(id, action.key, mark)} />,
               }
             : undefined
         }
