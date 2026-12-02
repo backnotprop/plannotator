@@ -262,7 +262,8 @@ export function useSemanticRowWindow(total: number): { shown: number; end: React
     observer.observe(element);
     return () => observer.disconnect();
   }, [more, shown, total]);
-  return { shown: Math.min(shown, total), end: more ? <div ref={endRef} aria-hidden="true" data-semantic-rows-end="" /> : null };
+  // One pixel tall: some browsers never report a zero-area target as intersecting.
+  return { shown: Math.min(shown, total), end: more ? <div ref={endRef} aria-hidden="true" data-semantic-rows-end="" style={{ height: 1 }} /> : null };
 }
 
 /** The terminal-style entity rows, shared by the semantic panel and the file-header popover. */
