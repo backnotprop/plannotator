@@ -1,6 +1,7 @@
 /**
  * Grid off adds nothing to the list (approval "inbox-agent-grid"; its switch is off by default): on a running Inbox,
- * a list read has no `now`, no row carries `grid_seen`, `grid_hidden`, `steps_progress` or `pulls.items`, whether or not it asks
+ * a list read has no `now`, no row carries `grid_seen`, `grid_hidden`, `grid_nudge`, `steps_progress` or `pulls.items` (with their
+ * `checks_at`), whether or not it asks
  * `grid=1`, and the answer is the one a read that never heard of Grid gets. With Grid on, only a read that asks gets
  * Grid's fields. What regresses if this fails: everyone's list (window, phone, linked machines) grows and redraws
  * for a page they never turned on. Every test runs under its own temp data dir.
@@ -61,7 +62,9 @@ test("Grid off: no list read carries anything of Grid, asked or not; on, only a 
       expect("grid_seen" in row).toBe(false);
       expect("grid_hidden" in row).toBe(false);
       expect("steps_progress" in row).toBe(false);
+      expect("grid_nudge" in row).toBe(false);
       expect((row.pulls as { items?: unknown } | undefined)?.items).toBeUndefined();
+      expect(JSON.stringify(row)).not.toContain('"checks_at"');
     }
     for (const machine of (answer.machines as Record<string, unknown>[] | undefined) ?? []) expect("clock_ms" in machine).toBe(false);
   };
