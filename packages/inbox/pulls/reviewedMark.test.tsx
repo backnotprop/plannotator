@@ -1,7 +1,8 @@
 /**
  * The Reviewed mark in the window (reviewedMarks.ts, ReviewedMark.tsx): Reviews' rows and row menu, and the PR page's
  * toggle. What regresses:
- *  - a marked row without "Reviewed" at its end, or one whose PR moved on still saying "Reviewed" (not "New commits");
+ *  - a marked row without its "Reviewed" mark in the PR icon's place, or one whose PR moved on still saying "Reviewed"
+ *    (not "New commits");
  *  - a mark moving the row to another group;
  *  - the row menu offering the wrong item, or its item writing anything but the row's open PRs with `on`;
  *  - the mark not showing at once, or a refused write leaving it on without a word;
@@ -138,11 +139,20 @@ test('marked rows say Reviewed, or New commits once their PR moved on, and stay 
   const before = [7, 8].map(groupOf);
   expect(before.every(Boolean)).toBe(true);
   expect($('[data-reviewed-look]')).toBeNull();
+  // Unmarked, a row keeps its PR icon, hidden from a screen reader as before.
+  expect(rowEl(7).querySelector('.ib-rvr-mark [data-card-mark-kind="pr"]')).not.toBeNull();
+  expect(rowEl(7).querySelector('.ib-rvr-mark')!.getAttribute('aria-hidden')).toBe('true');
   await act(async () => marks.takeReviewedMarks({ [key(7)]: mark(head(7)), [key(8)]: mark('f'.repeat(40)) }));
   expect(rowEl(7).getAttribute('data-reviewed-look')).toBe('reviewed');
-  expect(rowEl(7).querySelector('.ib-rvr-rv')!.textContent).toBe(', Reviewed');
   expect(rowEl(8).getAttribute('data-reviewed-look')).toBe('new_commits');
-  expect(rowEl(8).querySelector('.ib-rvr-rv')!.textContent).toBe(', New commits');
+  // The mark takes the PR icon's place at the row's front, named by its word; nothing is added at the row's end.
+  for (const [n, word] of [[7, 'Reviewed'], [8, 'New commits']] as const) {
+    const front = rowEl(n).querySelector('.ib-rvr-mark')!;
+    expect(front.getAttribute('aria-hidden')).toBeNull();
+    expect(front.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe(word);
+    expect(front.querySelector('[data-card-mark-kind="pr"]')).toBeNull();
+    expect(rowEl(n).querySelector('.ib-rvr-end .ib-rvr-rv')).toBeNull();
+  }
   expect([7, 8].map(groupOf)).toEqual(before);
   expect(rowEl(7).parentElement).toBe(rowEl(8).parentElement);
 });

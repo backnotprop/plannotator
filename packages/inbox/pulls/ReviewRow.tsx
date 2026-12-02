@@ -8,9 +8,10 @@
  * layer. On a phone, where opening a row covers the list, every row has two lines, about 56px: the title's, and under
  * it the status words in their colours, Medium or Low, the repository and number (`PhoneLine`).
  *
- * A screen reader hears a closed row once, in this order: Docket (in the person's docket, DocketMark.tsx), its mark's state, the title, the risk, failing checks, the
- * agent, Reviewed or New commits (the person's mark, ReviewedMark.tsx), the status words, the number and repository,
- * the age.
+ * A marked row (the person's Reviewed mark, ReviewedMark.tsx) shows a green check, or "New commits"' refresh mark, in
+ * place of its PR's or stack's icon; a row in the person's docket shows the docket mark before that (DocketMark.tsx).
+ * A screen reader hears a closed row once, in this order: Docket when in it, Reviewed or New commits when marked, its
+ * mark's state, the title, the risk, failing checks, the agent, the status words, the number and repository, the age.
  */
 import type { InboxPull, InboxPullLink, InboxPullRiskAutoRun, InboxPullRiskJudgment, InboxPullStack, InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
@@ -34,7 +35,7 @@ import { pullAvatarUrl } from './pullUrls';
 import { shipLook, type InboxShipView } from '@plannotator/core/inbox-pull-handoff';
 import { ShipMark, ShipWater, ShipWords } from './ShipRow';
 import { PULL_STATE_WORD } from './stateWord';
-import { ReviewedStatus, usePullReviewedLook, useRowReviewedLook } from './ReviewedMark';
+import { ReviewedMarkIcon, usePullReviewedLook, useRowReviewedLook } from './ReviewedMark';
 import { rowInDocket, useDocket } from './docket';
 import { DocketRowMark } from './DocketMark';
 
@@ -226,9 +227,11 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const wide = selected && !twoLine;
   // The mark's state in words: a stack's count, on the desktop's open row, is its second line's.
   const markWords = line.kind === 'pr' ? prStateWords(prState, platform) : line.kind === 'stack' && !wide ? `A stack of ${layers} ${pullNounWord(platform)}s` : null;
-  // The person's Reviewed mark (reviewedMarks.ts): every open PR of the row marked. It never moves the row.
+  // The person's Reviewed mark (reviewedMarks.ts): every open PR of the row marked. It never moves the row. It takes
+  // the place of the PR's (or stack's) icon; a shipping row's ship mark keeps that place.
   const marked = useRowReviewedLook(row);
-  // In the person's docket (docket.ts): any open PR of the row. Its mark goes at the front, before the PR's own.
+  const reviewedMark = look === 'shipping' || look === 'stuck' ? null : marked;
+  // In the person's docket (docket.ts): any open PR of the row. Its mark goes at the very front, before the PR's own.
   const docketed = rowInDocket(row, useDocket());
   return (
     <button
@@ -255,9 +258,11 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
       {ship && look && look !== 'merged' && <ShipWater ship={ship} />}
       <span className="ib-rvr-l1">
         {docketed && <DocketRowMark />}
-        <span className="ib-rvr-mark" aria-hidden="true">
+        <span className="ib-rvr-mark" aria-hidden={reviewedMark ? undefined : 'true'}>
           {look === 'shipping' || look === 'stuck' ? (
             <ShipMark />
+          ) : reviewedMark ? (
+            <ReviewedMarkIcon look={reviewedMark} size={line.kind === 'stack' ? 15 : 14} />
           ) : line.kind === 'stack' ? (
             <Icon name="layers" size={15} />
           ) : line.kind === 'pr' ? (
@@ -268,6 +273,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
             <Icon name={line.mark ?? 'laptop'} size={15} />
           )}
         </span>
+        {reviewedMark && <span className="ib-sr">, </span>}
         {markWords && <span className="ib-sr">{markWords}, </span>}
         <Title text={title} />
         {ship && look === 'stuck' && <ShipWords ship={ship} now={now} />}
@@ -290,7 +296,6 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
               {!wide && <span className="ib-sr">, {line.agent.name}</span>}
             </span>
           )}
-          {marked && <ReviewedStatus look={marked} />}
           {/* Room for the stack's count, which `ReviewStack` draws as its own button on top. */}
           {count !== undefined && (
             <span className="ib-rvr-cnt ib-rvr-cnt-room" aria-hidden="true">
@@ -388,6 +393,7 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
   const failing = live && layer.checks === 'failure';
   const twoLine = phone;
   const marked = usePullReviewedLook(layer);
+  const reviewedMark = look === 'shipping' || look === 'stuck' ? null : marked;
   const docket = useDocket();
   const docketed = inboxPullIsOpen(layer) && Object.hasOwn(docket, layer.key);
   return (
@@ -410,15 +416,18 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
       <span className="ib-rvr-tree" aria-hidden="true" data-reviews-tree="" />
       <span className="ib-rvr-l1">
         {docketed && <DocketRowMark />}
-        <span className="ib-rvr-mark" aria-hidden="true">
+        <span className="ib-rvr-mark" aria-hidden={reviewedMark ? undefined : 'true'}>
           {look === 'shipping' || look === 'stuck' ? (
             <ShipMark />
+          ) : reviewedMark ? (
+            <ReviewedMarkIcon look={reviewedMark} size={14} />
           ) : (
             <span className="ib-bc-mark" data-card-mark={layer.state} data-card-mark-kind="pr">
               <RefMarkIcon kind="pr" state={layer.state} size={14} />
             </span>
           )}
         </span>
+        {reviewedMark && <span className="ib-sr">, </span>}
         <span className="ib-sr">{prStateWords(layer.state, layer.platform)}, </span>
         <Title text={layer.title} />
         {ship && look === 'stuck' && <ShipWords ship={ship} now={now} />}
@@ -434,7 +443,6 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
               </span>
             </Tip>
           )}
-          {marked && <ReviewedStatus look={marked} />}
           {!selected && !twoLine && (
             <span className="ib-sr">
               , {inboxPullLabel(layer)}, <span data-pulls-repo="">{place}</span>,{' '}

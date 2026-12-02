@@ -5,13 +5,13 @@
  * (`POST /api/inbox/pulls/reviewed`), so a reload proves they were kept. `gh` and `glab` are fakes first on PATH that
  * answer nothing, so no forge is reached and the real CLIs never run.
  *
- *  1. The row's menu leads with Mark reviewed; a press shows "Reviewed" at the row's end at once, and the row keeps its
- *     group and place (01-marked).
+ *  1. The row's menu leads with Mark reviewed; a press shows the Reviewed check in the PR icon's place at once (nothing
+ *     at the row's end), and the row keeps its group, its place and its title's place (01-marked).
  *  2. A reload: still Reviewed (kept by the Inbox).
  *  3. New commits on the PR (the list's head moved): the row says "New commits"; the menu offers both items (02-menu).
  *  4. The PR's page: the Reviewed toggle unpressed (new commits); pressing marks it again, and the row says Reviewed
  *     (03-pr-page).
- *  5. Mark not reviewed: the row's status goes.
+ *  5. Mark not reviewed: the mark goes and the PR icon is back.
  *
  * Shots land in PLANNOTATOR_E2E_PROOF_DIR/reviewed.
  */
@@ -172,6 +172,10 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     const group = async () => receipt.evaluate((el) => el.closest('[data-pulls-group]')?.getAttribute('data-pulls-group') ?? '');
     const groupBefore = await group();
     const before = (await receipt.boundingBox())!;
+    const titleLeft = async () => (await receipt.locator('.ib-rvr-t').boundingBox())!.x;
+    const titleBefore = await titleLeft();
+    // The mark in the PR icon's place, named by its word; nothing at the row's end.
+    const front = receipt.locator('.ib-rvr-mark [role="img"]');
 
     // 1. The menu offers Mark reviewed after Add to docket; a press marks it at once.
     await receipt.click({ button: 'right' });
@@ -180,7 +184,10 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     await expect(menu.locator('[data-reviews-mark="off"]')).toHaveCount(0);
     await menu.locator('[data-reviews-mark="on"]').click();
     await expect(receipt).toHaveAttribute('data-reviewed-look', 'reviewed');
-    await expect(receipt.locator('.ib-rvr-rv')).toHaveText(/Reviewed$/);
+    await expect(front).toHaveAttribute('aria-label', 'Reviewed');
+    await expect(receipt.locator('.ib-rvr-mark [data-card-mark-kind="pr"]')).toHaveCount(0);
+    await expect(receipt.locator('.ib-rvr-end .ib-rvr-rv')).toHaveCount(0);
+    expect(await titleLeft()).toBe(titleBefore);
     await expect.poll(() => marks).toEqual([{ keys: [RECEIPT.key], on: true }]);
     await expect.poll(async () => Object.keys(await realMarks(page))).toEqual([RECEIPT.key]);
     expect(await group()).toBe(groupBefore);
@@ -196,7 +203,7 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     pulls = [{ ...RECEIPT, head_sha: 'f'.repeat(40) }, EXPORT];
     await page.reload();
     await expect(receipt).toHaveAttribute('data-reviewed-look', 'new_commits', { timeout: 30_000 });
-    await expect(receipt.locator('.ib-rvr-rv')).toHaveText(/New commits$/);
+    await expect(front).toHaveAttribute('aria-label', 'New commits');
     await receipt.click({ button: 'right' });
     await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Mark not reviewed', 'Ship', 'Hide pull request']);
     await shot(page, '02-menu.png');
@@ -216,6 +223,8 @@ test('Mark reviewed, kept over a reload, New commits, the PR page toggle, and Ma
     await receipt.click({ button: 'right' });
     await menu.locator('[data-reviews-mark="off"]').click();
     await expect(receipt).not.toHaveAttribute('data-reviewed-look', /.+/);
+    await expect(front).toHaveCount(0);
+    await expect(receipt.locator('.ib-rvr-mark [data-card-mark-kind="pr"]')).toHaveCount(1);
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(async () => Object.keys(await realMarks(page))).toEqual([]);
   } finally {
