@@ -8,6 +8,7 @@ import { act, Profiler, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DiagramSpec } from '@plannotator/diagrams';
 import { NativeDiagramReview } from './NativeDiagramReview';
+import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { PART_ZOOM_MAX } from './diagramCamera';
 
 /** Reduced motion, as the person's system would ask for it (happy-dom's device setting). Returns the restore. */
@@ -49,12 +50,13 @@ describe.if(hasDom)('diagram canvas motion', () => {
     host?.remove();
     for (const undo of restore.splice(0).reverse()) undo();
   });
-  async function render(element: ReactNode) {
+  /** Mounts `element` and waits for `ready` (default: a native drawing's parts). */
+  async function render(element: ReactNode, ready = '[data-native-focus]') {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => { root!.render(<Profiler id="diagram" onRender={() => { commits++; }}>{element}</Profiler>); });
-    for (let i = 0; i < 200 && !host.querySelector('[data-native-focus]'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    for (let i = 0; i < 200 && !host.querySelector(ready); i++) await act(() => new Promise(r => setTimeout(r, 10)));
   }
   const review = () => render(<NativeDiagramReview source={source} onCreateComment={() => {}} />);
   const view = () => {
@@ -253,6 +255,38 @@ describe.if(hasDom)('diagram canvas motion', () => {
     const released = view();
     await wait(60);
     expect(view()).toEqual(released);
+  });
+
+  test('a drawing a program moved past a bound (a note making room) follows the hand back 1:1, and does not jump when let go', async () => {
+    // The canvas alone, with a 2000 × 1200 drawing: at Fit (scale .46) it is 920 px wide in the 1000 px frame, x 40.
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 2000 1200');
+    let handle: DiagramCanvasHandle | null = null;
+    await render(<DiagramCanvas svgNode={svg} targetSelector="[data-part]" dimmed={false} onSvgRoot={() => {}} onHoverElement={() => {}}
+      onClickElement={() => {}} onEscape={() => 'pass'} liveOverlay overlay={h => { handle = h; return null; }} />, '[data-diagram-svg] svg');
+    const fit = view();
+    const bound = fit.x * 2;
+    // A note makes room: the drawing goes 100 px past its right-hand bound.
+    await act(async () => { handle!.nudgeBy!(bound + 100 - fit.x, 0); });
+    expect(view().x).toBeCloseTo(bound + 100, 5);
+    const drag = async (from: number, steps: number[], lift = true) => {
+      await act(async () => {
+        let x = from;
+        pointer('pointerdown', empty(), x, 300);
+        for (const step of steps) pointer('pointermove', empty(), (x += step), 300);
+        if (lift) pointer('pointerup', empty(), x, 300);
+      });
+    };
+    // Half way back, let go: it rests where the hand left it.
+    await drag(500, [-10, -10, -10, -10, -10]);
+    expect(view().x).toBeCloseTo(bound + 50, 5);
+    await wait(300);
+    expect(view().x).toBeCloseTo(bound + 50, 5);
+    // The rest of the way: 50 px of hand, 50 px of drawing, and nothing moves on the lift.
+    await drag(500, [-10, -10, -10, -10, -10]);
+    expect(view().x).toBeCloseTo(bound, 5);
+    await wait(300);
+    expect(view().x).toBeCloseTo(bound, 5);
   });
 
   /** Unmounts the drawing, then counts the animation frames anything asks for over `ms`. */

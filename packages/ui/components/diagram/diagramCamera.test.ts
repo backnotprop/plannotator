@@ -13,7 +13,10 @@ import {
   EDGE_GAP_SHARE,
   EDGE_STRETCH_PX,
   interpolateView,
+  keepSlack,
   latchedWheelIntent,
+  NO_SLACK,
+  overshoot,
   MOMENTUM_DECAY_MS,
   MOMENTUM_MAX_SPEED,
   outOfBounds,
@@ -184,6 +187,50 @@ describe('bounds', () => {
     expect(panWithin(revealed, 10, 0, content, frame).x).toBe(edge + 400);
     expect(panWithin(revealed, -30, 0, content, frame).x).toBe(edge + 370);
     expect(outOfBounds(revealed, content, frame)).toBe(true);
+  });
+
+  test('a view a program left a little past a bound follows the hand back 1:1, at any overshoot (was 600 px of hand for 100)', () => {
+    const edge = frame.width * EDGE_GAP_SHARE;
+    for (const over of [20, 60, 100, 110, 300]) {
+      let view: CameraView = { x: edge + over, y: 0, scale: 1 };
+      let slack = overshoot(view, content, frame);
+      expect(slack).toEqual({ x: over, y: 0 });
+      let hand = 0;
+      while (view.x > edge + 1e-9 && hand < 2000) {
+        const next = panWithin(view, -10, 0, content, frame, slack);
+        expect(next.x).toBeCloseTo(view.x - 10, 9);
+        view = next;
+        slack = keepSlack(slack, view, content, frame);
+        hand += 10;
+      }
+      expect(hand).toBe(Math.ceil(over / 10) * 10);
+      // Back inside, the room is gone: a push out again is a stretch from the bound, and lets go back to it.
+      expect(slack).toEqual(NO_SLACK);
+    }
+  });
+
+  test('the hand only uses up a program’s room: a push further out stretches from where it rests, and lets go back there', () => {
+    const edge = frame.width * EDGE_GAP_SHARE;
+    const rest: CameraView = { x: edge + 100, y: 0, scale: 1 };
+    const slack = overshoot(rest, content, frame);
+    const pushed = panWithin(rest, 40, 0, content, frame, slack);
+    expect(pushed.x).toBeGreaterThan(rest.x);
+    expect(pushed.x).toBeLessThan(rest.x + 40);
+    expect(keepSlack(slack, pushed, content, frame)).toEqual(slack);
+    expect(clampView(pushed, content, frame, slack)).toEqual(rest);
+    // Brought half way back and let go: it rests there, where the hand left it.
+    const half = panWithin(rest, -50, 0, content, frame, slack);
+    const left = keepSlack(slack, half, content, frame);
+    expect(left).toEqual({ x: 50, y: 0 });
+    expect(clampView(half, content, frame, left)).toBe(half);
+  });
+
+  test('a coast from a program’s room does not jump into the bounds on its first frame', () => {
+    const edge = frame.width * EDGE_GAP_SHARE;
+    const rest: CameraView = { x: edge + 100, y: 0, scale: 1 };
+    const next = coast(rest, { vx: -1, vy: 0 }, 16, content, frame, overshoot(rest, content, frame));
+    expect(next.view.x).toBeGreaterThan(edge + 80);
+    expect(next.view.x).toBeLessThan(rest.x);
   });
 });
 

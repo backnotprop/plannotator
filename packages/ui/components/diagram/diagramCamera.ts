@@ -145,39 +145,75 @@ function hardAxis(value: number, [min, max]: readonly [number, number]): number 
   return Math.min(max, Math.max(min, value));
 }
 
-function ranges(view: CameraView, content: CameraSize, frame: CameraSize) {
+/**
+ * Room past a bound that a program-made move gave the view (a reveal, a note making room, a resize), per axis: positive
+ * past the far bound (the view's x or y above its range), negative past the near one, 0 for none. The view may rest
+ * there; a hand that brings it back toward the bounds takes the room away as it goes (`keepSlack`), 1:1, and a stretch
+ * past it springs back to it, not to the bound. A gesture's own stretch is never slack.
+ */
+export interface CameraSlack {
+  readonly x: number;
+  readonly y: number;
+}
+
+export const NO_SLACK: CameraSlack = { x: 0, y: 0 };
+
+function widen([min, max]: readonly [number, number], slack: number): readonly [number, number] {
+  return slack > 0 ? [min, max + slack] : slack < 0 ? [min + slack, max] : [min, max];
+}
+
+function ranges(view: CameraView, content: CameraSize, frame: CameraSize, slack: CameraSlack = NO_SLACK) {
   return {
-    x: axisRange(content.width * view.scale, frame.width),
-    y: axisRange(content.height * view.scale, frame.height),
+    x: widen(axisRange(content.width * view.scale, frame.width), slack.x),
+    y: widen(axisRange(content.height * view.scale, frame.height), slack.y),
   };
 }
 
-/** The view moved into bounds (a zoom, a program-made move, the end of a stretch). */
-export function clampView(view: CameraView, content: CameraSize, frame: CameraSize): CameraView {
+/** How far past its bounds the view stands, per axis (signed as `CameraSlack`): what a program-made move leaves as slack. */
+export function overshoot(view: CameraView, content: CameraSize, frame: CameraSize): CameraSlack {
   const r = ranges(view, content, frame);
+  const past = (v: number, [min, max]: readonly [number, number]) => (v > max ? v - max : v < min ? v - min : 0);
+  return { x: past(view.x, r.x), y: past(view.y, r.y) };
+}
+
+/** `slack` once the hand has the view at `view`: it only shrinks, to what is left of it toward the bounds, never grows. */
+export function keepSlack(slack: CameraSlack, view: CameraView, content: CameraSize, frame: CameraSize): CameraSlack {
+  const o = overshoot(view, content, frame);
+  const keep = (s: number, past: number) => (s > 0 && past > 0 ? Math.min(s, past) : s < 0 && past < 0 ? Math.max(s, past) : 0);
+  const x = keep(slack.x, o.x);
+  const y = keep(slack.y, o.y);
+  return x === 0 && y === 0 ? NO_SLACK : { x, y };
+}
+
+/** The view moved into bounds (a zoom, a program-made move, the end of a stretch), widened by `slack`. */
+export function clampView(view: CameraView, content: CameraSize, frame: CameraSize, slack: CameraSlack = NO_SLACK): CameraView {
+  const r = ranges(view, content, frame, slack);
   const x = hardAxis(view.x, r.x);
   const y = hardAxis(view.y, r.y);
   return x === view.x && y === view.y ? view : { ...view, x, y };
 }
 
 /** Whether the view stands past a bound (stretched), so it springs back when the hand lets go. */
-export function outOfBounds(view: CameraView, content: CameraSize, frame: CameraSize): boolean {
-  return clampView(view, content, frame) !== view;
+export function outOfBounds(view: CameraView, content: CameraSize, frame: CameraSize, slack: CameraSlack = NO_SLACK): boolean {
+  return clampView(view, content, frame, slack) !== view;
 }
 
 function panAxis(shown: number, d: number, range: readonly [number, number]): number {
   const [min, max] = range;
-  // Further out than a stretch can reach: a program-made move put it there (a reveal, a note making room). It does not
-  // jump to the stretch's edge: it follows the hand 1:1 back toward the bounds, and does not go further out.
+  // Further out than a stretch can reach, with no slack for it (a pinch zoomed it out there): it does not jump to the
+  // stretch's edge: it follows the hand 1:1 back toward the bounds, and does not go further out.
   const far = EDGE_STRETCH_PX * 0.95;
   if (shown > max + far) return d < 0 ? shown + d : shown;
   if (shown < min - far) return d > 0 ? shown + d : shown;
   return softAxis(rawAxis(shown, range) + d, range);
 }
 
-/** A hand-made pan by `dx`, `dy`: 1:1 inside the bounds, with resistance past them. */
-export function panWithin(view: CameraView, dx: number, dy: number, content: CameraSize, frame: CameraSize): CameraView {
-  const r = ranges(view, content, frame);
+/**
+ * A hand-made pan by `dx`, `dy`: 1:1 inside the bounds, with resistance past them. Inside a program-made `slack` it is
+ * 1:1 too, so a view a reveal left past a bound follows the hand back however far out it was.
+ */
+export function panWithin(view: CameraView, dx: number, dy: number, content: CameraSize, frame: CameraSize, slack: CameraSlack = NO_SLACK): CameraView {
+  const r = ranges(view, content, frame, slack);
   return { ...view, x: panAxis(view.x, dx, r.x), y: panAxis(view.y, dy, r.y) };
 }
 
@@ -257,8 +293,8 @@ export function momentumStep(vx: number, vy: number, dt: number): { dx: number; 
 }
 
 /**
- * The coast's next view: it moves by the step and stops at a bound (on that axis), never past it. `done` when it has
- * slowed to a stop or has nowhere left to go.
+ * The coast's next view: it moves by the step and stops at a bound (on that axis, widened by `slack`), never past it.
+ * `done` when it has slowed to a stop or has nowhere left to go.
  */
 export function coast(
   view: CameraView,
@@ -266,9 +302,10 @@ export function coast(
   dt: number,
   content: CameraSize,
   frame: CameraSize,
+  slack: CameraSlack = NO_SLACK,
 ): { readonly view: CameraView; readonly vx: number; readonly vy: number; readonly done: boolean } {
   const step = momentumStep(velocity.vx, velocity.vy, dt);
-  const r = ranges(view, content, frame);
+  const r = ranges(view, content, frame, slack);
   const x = hardAxis(view.x + step.dx, r.x);
   const y = hardAxis(view.y + step.dy, r.y);
   const vx = x === view.x + step.dx ? step.vx : 0;
