@@ -7,8 +7,9 @@ import { fitWidthInHost, type ContentSize, type FitWidth } from './useDiagramVie
  */
 export const FRAME_FIT: FitWidth = {
   pad: 12,
-  // The zoom strip and Ask AI: 40 to 46 px tall, 10 to 16 px above the frame's bottom, then 4 px of air.
-  bottom: 60,
+  // The zoom strip and Ask AI: 28 px tall, 8 px above the frame's bottom, then 4 px of air. (A narrow frame's touch-sized
+  // strip stands over the drawing's lower edge.)
+  bottom: 40,
   // A drawing narrower than the frame stays at its own size (its words at the size it was drawn), centred.
   maxScale: 1,
 };

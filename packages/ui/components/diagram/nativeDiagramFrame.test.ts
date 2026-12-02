@@ -20,11 +20,11 @@ const MESSAGE_MAX = 512;
 test('the frame is as tall as the drawing at the frame’s width, plus the margin and the controls band', () => {
   // The harbor drawing as the renderer draws it (1353 x 721) and a wide one, in a message, beside a thread, on a phone.
   const harborDrawn = { width: 1353, height: 721 };
-  expect(widths.map(w => frameFit(w, harborDrawn).height)).toEqual([425, 258, 250]);
-  expect(widths.map(w => frameHeight(w, harborDrawn, MESSAGE_MAX))).toEqual([425, 258, 250]);
-  expect(widths.map(w => frameFit(w, shapes.wide).height)).toEqual([241, 161, 158]);
+  expect(widths.map(w => frameFit(w, harborDrawn).height)).toEqual([405, 238, 230]);
+  expect(widths.map(w => frameHeight(w, harborDrawn, MESSAGE_MAX))).toEqual([405, 238, 230]);
+  expect(widths.map(w => frameFit(w, shapes.wide).height)).toEqual([221, 141, 138]);
   // Flatter than the minimum beside a thread and on a phone: the frame keeps room for a note.
-  expect(widths.map(w => frameHeight(w, shapes.wide, MESSAGE_MAX))).toEqual([241, FRAME_MIN_HEIGHT, FRAME_MIN_HEIGHT]);
+  expect(widths.map(w => frameHeight(w, shapes.wide, MESSAGE_MAX))).toEqual([221, FRAME_MIN_HEIGHT, FRAME_MIN_HEIGHT]);
   // A tall drawing stops at the message's maximum.
   expect(frameHeight(686, shapes.tall, MESSAGE_MAX)).toBe(MESSAGE_MAX);
   // The old frame was a fixed 512 px whatever the shape: a wide drawing in a message now takes well under half of it.

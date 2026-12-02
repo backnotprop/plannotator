@@ -1092,10 +1092,12 @@ packages/ui/components/comments/commentsView.dom.test.tsx
 packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
 packages/inbox/components/InlineDiagrams.test.tsx
+packages/inbox/ask/diagramPartActions.test.tsx
 packages/ui/components/commentDrafts.reset.test.tsx
 packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx

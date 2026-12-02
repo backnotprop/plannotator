@@ -87,6 +87,7 @@ import type { DiagramReopenRequest } from './diagram/reopen';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { NativeDiagramBlockContext } from './diagram/nativeDiagramEnabled';
 import type { NativeDiagramFileReference } from './diagram/nativeDiagramDrawing';
+import type { NativeDiagramBlockPartAction } from './diagram/NativeDiagramBlock';
 import { nativeDiagramSpecId, type NativeDiagramFence } from './diagram/nativeDiagramSpecId';
 import { isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
@@ -229,6 +230,11 @@ export interface ViewerProps {
   onOpenCodeFile?: (path: string) => void;
   /** A host with a diagram-specific question action, such as an Inbox thread's Side. */
   onAskDiagramAI?: CommentAskAIHandler;
+  /**
+   * Opt-in: a host's own actions on a native diagram's part, in its card after Comment (an Inbox thread's Reply that
+   * quotes the part). With them the document's Ask AI is not offered on the diagram; `onAskDiagramAI` still is.
+   */
+  diagramPartActions?: readonly NativeDiagramBlockPartAction[];
   /** Opt-out: `false` keeps the page still when a Mermaid or Graphviz diagram's comment is selected (`DiagramBlock`'s `scrollOnSelect`). Absent: it scrolls into view, as before. */
   diagramScrollOnSelect?: boolean;
   /** Opens a diagram's repository-relative source reference in this document's host. */
@@ -1026,7 +1032,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   maxWidth,
   onOpenLinkedDoc,
   onOpenCodeFile,
-  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramScrollOnSelect,
+  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, diagramScrollOnSelect,
   nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
   onNativeDiagramHostDraft,
   resolveLocalLink,
@@ -2298,7 +2304,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
                   onHostDraft={nativeHostDraft}
-                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn && !diagramPartActions ? onAskAI : undefined)} partActions={diagramPartActions}
+                  sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
                   match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
                   onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
                   renderExpandedAside={renderNativeDiagramAside && ((close) => renderNativeDiagramAside({

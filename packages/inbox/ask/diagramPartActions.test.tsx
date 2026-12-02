@@ -1,0 +1,103 @@
+/**
+ * A diagram in a thread (DOM_TESTS=1 for the drawing): no Ask AI and no second reply box on it; a part's Reply quotes
+ * the part into the thread's own reply box, as ↩ quotes words selected in a message.
+ *
+ * Failures to catch: Ask AI or its drawer back on a thread's drawing; Reply missing where the thread view lends its
+ * reply box, or shown where it does not; the quote not naming the part first, or losing the drawing's file; Side's
+ * action going without its source.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxAttachmentState, InboxThread } from '@plannotator/core/inbox-types';
+import type { NativeDiagramPartScope } from '@plannotator/ui/components/diagram/NativeDiagramBlock';
+import { diagramPartActions, diagramPartQuote } from './diagramPartActions';
+
+const hasDom = typeof document !== 'undefined';
+const part = { kind: 'link', id: 'dispatch', title: 'Dispatch', from: 'queue', to: 'worker', refs: [] } as unknown as NativeDiagramPartScope['part'];
+const scope = { part, title: 'Delivery pipeline', assetId: 'delivery-flow', description: '', label: 'Diagram link', text: 'Dispatch', diagramScope: '', detail: 'details' };
+
+test('a part is quoted with itself first, then its drawing and where the drawing came from', () => {
+  expect(diagramPartQuote(scope, 'Diagram file: /work/delivery.diagram.json')).toBe([
+    'link: Dispatch (dispatch)', 'Connection: queue → worker', 'Diagram: Delivery pipeline', 'Asset: delivery-flow',
+    'Diagram file: /work/delivery.diagram.json',
+  ].join('\n'));
+});
+
+test('Reply only where the thread lends its reply box; Side, where the thread has one, with its source', () => {
+  expect(diagramPartActions('', {})).toBeUndefined();
+  const quoted: string[] = [];
+  const sides: [string, string | undefined][] = [];
+  const actions = diagramPartActions('from the message', { quote: w => quoted.push(w), side: (w, s) => sides.push([w, s]), sideButton: { label: 'Side chat with Claude' } }, '[Quoted from a message.]')!;
+  expect(actions.map(a => [a.label, !!a.iconOnly])).toEqual([['Reply', false], ['Side chat with Claude', true]]);
+  actions[0]!.onPart(scope);
+  actions[1]!.onPart(scope);
+  expect(quoted[0]).toStartWith('link: Dispatch (dispatch)\n');
+  expect(quoted[0]).toEndWith('\nfrom the message');
+  expect(sides).toEqual([['Dispatch', '[Quoted from a message.]\ndetails']]);
+});
+
+describe.if(hasDom)('a diagram attached to a thread’s message', () => {
+  let root: Root | null = null;
+  let host: HTMLElement;
+  afterEach(async () => {
+    if (root) await act(async () => root!.unmount());
+    root = null;
+    host?.remove();
+    document.body.innerHTML = '';
+  });
+
+  test('offers Reply, which quotes the part into the reply box, and no Ask AI', async () => {
+    const { InlineDiagrams } = await import('../components/InlineDiagrams');
+    const { DiagramThreadScope, useDiagramQuoteHost } = await import('./DiagramThreadScope');
+    const { NativeDiagramBlock } = await import('@plannotator/ui/components/diagram/NativeDiagramBlock');
+    const { NativeDiagramBlockContext } = await import('@plannotator/ui/components/diagram/nativeDiagramEnabled');
+    const { INBOX_FILE_SOURCE, InboxFileSourceProvider } = await import('../fileSource');
+    const attachment: InboxAttachmentState = {
+      id: 'att_delivery', name: 'delivery.diagram.json', path: '/work/delivery.diagram.json', kind: 'plannotator-diagram',
+      message_id: 'msg_sender', sent_sha256: 'a'.repeat(64), named_path: null, size: 40, sent_at: '', sent_mtime: '',
+      changed_since_sent: false, unavailable: null, current: null,
+    };
+    const text = JSON.stringify({ id: 'delivery-flow', title: 'Delivery pipeline', columns: [
+      { id: 'queue', title: 'Queue', refs: [{ kind: 'file', title: 'Queue implementation', path: 'src/queue.ts', start: 1 }] },
+      { id: 'worker', title: 'Worker' },
+    ] });
+    const source = { ...INBOX_FILE_SOURCE, view: async () => ({ serverSession: '', attachment, version: attachment.sent_sha256!, text, html: null }) };
+    const thread = { thread_id: 'thr_delivery', messages: [] } as unknown as InboxThread;
+    const quotes: [string, string][] = [];
+    function ThreadView({ children }: { children: ReactNode }) {
+      // The thread view: ↩ may quote the sender's message.
+      useDiagramQuoteHost(id => id === 'msg_sender', (id, words) => quotes.push([id, words]));
+      return <>{children}</>;
+    }
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(<InboxFileSourceProvider source={source}>
+      <DiagramThreadScope scope={{ paneId: 'main', active: true }} thread={thread} showToast={() => {}} afterWrite={async () => {}}>
+        <ThreadView>
+          <NativeDiagramBlockContext.Provider value={NativeDiagramBlock}>
+            <InlineDiagrams files={[attachment]} records={[]} readOnly={false} onSaved={() => {}} />
+          </NativeDiagramBlockContext.Provider>
+        </ThreadView>
+      </DiagramThreadScope>
+    </InboxFileSourceProvider>));
+    const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent === name);
+    for (let i = 0; i < 200 && !button('panel Queue, 1 reference'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    expect(button('Ask AI')).toBeUndefined();
+    expect(host.querySelector('[data-native-ask]')).toBeNull();
+    await act(async () => button('panel Queue, 1 reference')!.click());
+    const card = host.querySelector('.ndr-card')!;
+    expect([...card.querySelectorAll('.ndr-actions button')].map(b => b.textContent)).toEqual(['Comment', 'Reply']);
+    await act(async () => button('Reply')!.click());
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0]![0]).toBe('msg_sender');
+    expect(quotes[0]![1].split('\n').slice(0, 3)).toEqual(['panel: Queue (queue)', 'Diagram: Delivery pipeline', 'Asset: delivery-flow']);
+    expect(quotes[0]![1]).toContain('Diagram file: /work/delivery.diagram.json');
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    // A part with nothing to show opens its editor at once; Reply is an icon in its row.
+    await act(async () => button('panel Worker')!.click());
+    expect(host.querySelector('.ndr-card textarea')).not.toBeNull();
+    expect(button('Reply')?.getAttribute('title')).toBe('Reply');
+    expect(button('Ask AI')).toBeUndefined();
+  });
+});

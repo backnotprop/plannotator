@@ -20,7 +20,8 @@ const nativeProvider = hasDom ? await import('./diagram/NativeDiagramProvider') 
 const NATIVE_SOURCE = JSON.stringify({
   id: 'route', title: 'Service route', columns: [
     { id: 'client', title: 'Client', sections: [{ id: 'queue', title: 'Queue', content: 'Requests' }] },
-    { id: 'server', title: 'Server' },
+    // A summary, so a click shows the part's card (a bare part opens its comment straight away).
+    { id: 'server', title: 'Server', sub: 'Answers requests' },
   ],
   links: [{ id: 'request', from: 'client', to: 'server', label: 'Request' }],
 });

@@ -1,12 +1,14 @@
 import type { DiagramPart, DiagramSpec } from '@plannotator/diagrams';
-import { MessageCircleQuestion, Paperclip } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
+import { Maximize, MessageCircleQuestion, Paperclip } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS } from '../RefHoverCard';
+import { SparklesIcon } from '../SparklesIcon';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
-import { AskDrawer, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type SubmitResult } from './NativeDiagramCard';
+import { AskDrawer, CardActionButton, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type CardAction, type SubmitResult } from './NativeDiagramCard';
+import { useFrameChrome } from './useFrameChrome';
 import {
   anchorOnPart, othersWords, partFace, partKey, placeCommentPins, reviewSvg, screenRect,
   type NativeDiagramAnchor, type NativeDiagramComment, type NativeDiagramDrawing, type NativeDiagramFileReference, type PinFrame,
@@ -26,6 +28,23 @@ export interface NativeDiagramAskContext {
   part?: DiagramPart;
 }
 
+/** The part a host's action is about, with the drawing it is in. */
+export type NativeDiagramPartContext = Omit<NativeDiagramAskContext, 'question' | 'part'> & { part: DiagramPart };
+
+/** A host's own action on a part, beside Comment (for example, a thread's Reply that quotes the part). */
+export interface NativeDiagramPartAction {
+  /** Its words: the button's text, or with `iconOnly` its tooltip and accessible name. */
+  label: string;
+  icon: ReactNode;
+  iconOnly?: boolean;
+  /** The action opens a surface over the drawing (a chat window): the card stays open. Absent: the card closes. */
+  stays?: boolean;
+  onPart: (context: NativeDiagramPartContext) => void;
+}
+
+/** Below this zoom a part's reference badge is a small dot. */
+export const REF_DOT_SCALE = 0.6;
+
 export interface NativeDiagramReviewProps {
   source: string;
   comments?: readonly NativeDiagramComment[];
@@ -43,6 +62,10 @@ export interface NativeDiagramReviewProps {
   onAskAI?: (context: NativeDiagramAskContext) => SubmitResult;
   /** Where the host delivers a question and its reply. */
   askDestination?: 'side' | 'thread';
+  /** Opt-in: the host's own actions on a part, in its card after Comment. Absent: none. */
+  partActions?: readonly NativeDiagramPartAction[];
+  /** Opt-in: an "Expand diagram" button at the end of the zoom strip. */
+  onExpand?: () => void;
   onOpenFile?: (ref: NativeDiagramFileReference) => void;
   onOpenLatest?: () => void;
   inline?: boolean;
@@ -81,6 +104,8 @@ type Card = {
   keyboard?: boolean;
   commentId?: string;
   referenceIndex?: number;
+  /** A part with nothing to show opened straight to its comment editor: leaving the editor closes it. */
+  direct?: boolean;
 };
 const NO_COMMENTS: readonly NativeDiagramComment[] = [];
 const noop = () => {};
@@ -258,9 +283,12 @@ function PinsMoved({ where, onMove }: { where: string; onMove: () => void }) {
 }
 
 function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
-  selectedPart, onSelectPart, onAskAI, askDestination = 'side', onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
+  selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
+  const chrome = useFrameChrome();
+  // A part handed straight to the host's composer: its echo in `selectedPart` opens no card.
+  const handedOff = useRef<string | null>(null);
   const canvas = useRef<DiagramCanvasHandle | null>(null);
   const [card, setCard] = useState<Card | null>(null);
   const [asking, setAsking] = useState(false);
@@ -316,7 +344,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   useEffect(() => {
     if (selectedPart === undefined) return;
     if (!selectedPart) setDrafting(null);
-    if (!selectedPart || !parts.has(partKey(selectedPart))) { setCard(null); return; }
+    if (!selectedPart || !parts.has(partKey(selectedPart))) { handedOff.current = null; setCard(null); return; }
+    if (handedOff.current === partKey(selectedPart)) return;
+    handedOff.current = null;
     reveal(selectedPart);
     setCard(prev => prev && partKey(prev.anchor) === partKey(selectedPart) ? prev :
       { anchor: selectedPart, mode: 'references', pinned: true });
@@ -357,17 +387,44 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     onSelectPart?.(null);
     onSelectComment?.(null);
   }
+  // Who writes a new comment here: the host's composer, the frame's own editor, or nobody.
+  const writer = notes === 'host' ? (onRequestComment ? 'host' : null) : onRequestComment ? 'host' : onCreateComment ? 'frame' : null;
   function show(anchor: NativeDiagramAnchor, keyboard = false) {
     stopTimers();
-    if (card?.pinned && !asking && card.mode === 'references' && partKey(card.anchor) === partKey(anchor)) { close(keyboard); return; }
+    if (card?.pinned && !asking && (card.mode === 'references' || card.direct) && partKey(card.anchor) === partKey(anchor)) { close(keyboard); return; }
     setAsking(false);
+    const part = parts.get(partKey(anchor));
+    // A part with no references and no summary has nothing to show but its title: a click starts its comment.
+    if (part && !part.refs.length && !part.summary && writer) {
+      onSelectComment?.(null);
+      if (writer === 'host') {
+        handedOff.current = partKey(anchor);
+        setCard(null);
+        onSelectPart?.(anchor);
+        onRequestComment!(anchor);
+        if (notes === 'host') setDrafting(anchor);
+        return;
+      }
+      setCard({ anchor, mode: 'write', pinned: true, keyboard, direct: true });
+      onSelectPart?.(anchor);
+      return;
+    }
     setCard({ anchor, mode: 'references', pinned: true, keyboard });
     onSelectComment?.(null);
     onSelectPart?.(anchor);
   }
   function leaveCommentEditor() {
     if (!card) return;
+    if (card.direct && !card.commentId) { close(); return; }
     setCard({ ...card, mode: card.commentId ? 'note' : 'references', pinned: true, keyboard: true });
+  }
+  function partContext(part: DiagramPart) {
+    return { title, assetId, description: diagram.description, part };
+  }
+  /** The card's host actions, run on its part; the card closes after (the action takes the person elsewhere) unless it `stays`. */
+  function cardActions(part: DiagramPart): CardAction[] {
+    return (partActions ?? []).map(action => ({ label: action.label, icon: action.icon, iconOnly: action.iconOnly,
+      run: () => { action.onPart(partContext(part)); if (!action.stays) close(false); } }));
   }
   function startComment() {
     if (!card) return;
@@ -433,7 +490,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       <div className="ndr-targets" role="group" aria-label="Parts of the diagram">
         {diagram.parts.map((part, i) => {
           const rect = screenRect(part, viewport);
-          const label = `${part.kind} ${part.title}`;
+          const references = part.refs.length ? `${part.refs.length} reference${part.refs.length === 1 ? '' : 's'}` : '';
+          const label = `${part.kind} ${part.title}${references && `, ${references}`}`;
+          const s = viewport.scale;
           return <div key={partKey(part)}>
             <button type="button" data-native-focus={i} className="ndr-key-hit" style={rect} aria-label={label}
               aria-haspopup="dialog" aria-expanded={part === activePart}
@@ -452,9 +511,15 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
                   if (dialog) { e.preventDefault(); pin(); dialog.focus(); }
                 }
               }} />
-            {part.refs.length > 0 && createPortal(
-              <g data-native-hit={i} data-native-ref-badge="" aria-hidden="true"
-                transform={`translate(${part.x + part.w - 6 / viewport.scale} ${part.y + (viewport.scale < .78 ? -12 : 5) / viewport.scale}) scale(${1 / viewport.scale})`}>
+            {part.refs.length > 0 && createPortal(s < REF_DOT_SCALE
+              // Zoomed out, the badge is a dot at the part's corner; its count is in the part's name and on hover.
+              ? <g data-native-hit={i} data-native-ref-badge="" data-native-ref-dot="" aria-hidden="true"
+                transform={`translate(${part.x + part.w - 7 / s} ${part.y - 5 / s}) scale(${1 / s})`}>
+                <title>{references}</title>
+                <circle r={3} />
+              </g>
+              : <g data-native-hit={i} data-native-ref-badge="" aria-hidden="true"
+                transform={`translate(${part.x + part.w - 6 / s} ${part.y + (s < .78 ? -12 : 5) / s}) scale(${1 / s})`}>
                 <rect x={-22 - String(part.refs.length).length * 6} width={22 + String(part.refs.length).length * 6} height={18} rx={9} />
                 <Paperclip size={11} x={-18 - String(part.refs.length).length * 6} y={3.5} />
                 <text x={-5} y={12.5} textAnchor="end">{part.refs.length}</text>
@@ -484,6 +549,11 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
         {card.mode === 'write' ? <TextEditor key={`${card.commentId ?? 'new'}:${draftEra}`} initial={drafts.current.get(commentKey) ?? selectedComment?.text ?? ''}
+          // Opened straight from the part: its other actions stay one press away, as icons in the editor's row.
+          lead={card.direct && !card.commentId ? <>
+            {cardActions(activePart).map(action => <CardActionButton key={action.label} action={{ ...action, iconOnly: true }} />)}
+            {onAskAI && <CardActionButton action={{ label: 'Ask AI', icon: <SparklesIcon />, iconOnly: true, run: ask }} />}
+          </> : undefined}
           onChange={value => drafts.current.set(commentKey, value)}
           label={`Comment on ${activePart.title}`} original={selectedComment?.text}
           onSubmit={text => selectedComment ? onEditComment!(selectedComment.id, text) : onCreateComment!(card.anchor, text)}
@@ -502,7 +572,6 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
             onSelectComment?.(null);
           }} onClose={() => close()} /> : <>
           <div className="ndr-card-head">
-            <div className="ndr-meta">{activePart.kind}{activePart.refs.length > 0 && ` · ${activePart.refs.length} reference${activePart.refs.length === 1 ? '' : 's'}`}</div>
             <strong>{activePart.title}</strong>
             {activePart.summary && <p className="ndr-summary">{activePart.summary}</p>}
             {activePart.from && activePart.to && <div className="ndr-ends">{activePart.from} → {activePart.to}</div>}
@@ -512,7 +581,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           {card.pinned && <>
             <CloseButton label="Close references" onClick={() => close()} />
             {/* Host-owned notes: Comment only hands the part to the host's box, never opens one here. */}
-            <RefActions onComment={(notes === 'host' ? onRequestComment : onCreateComment || onRequestComment) ? startComment : undefined} onAsk={onAskAI ? ask : undefined} />
+            <RefActions onComment={writer ? startComment : undefined} actions={cardActions(activePart)} onAsk={onAskAI ? ask : undefined} />
           </>}
         </>}
       </FloatingCard>}
@@ -527,7 +596,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     </>;
   }
 
-  return <div ref={container} className="ndr-surface"
+  return <div ref={container} className="ndr-surface" data-chrome={chrome.shown ? 'shown' : 'rest'} {...chrome.handlers}
     onPointerOver={e => {
       if (e.pointerType === 'touch' || e.buttons) return;
       const hit = e.target instanceof Element && e.target.closest('[data-native-hit]');
@@ -540,6 +609,8 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     <DiagramCanvas svgNode={svg} dimmed={false} targetSelector="[data-native-hit]" onSvgRoot={noop} onHoverElement={noop}
       wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent
       fitWidth={frame ? FRAME_FIT : undefined}
+      stripEnd={onExpand && <Button type="button" variant="ghost" size="icon" className="size-7" data-diagram-expand=""
+        aria-label="Expand diagram" title="Expand diagram" onClick={onExpand}><Maximize aria-hidden="true" /></Button>}
       ariaLabel={`Diagram canvas. Drag or use arrow keys to pan. ${inline ? 'Pinch' : 'Scroll'} or use plus and minus to zoom. Press 0 to fit. Tab to a part to review it.`}
       onClickElement={(hit, _, point) => {
         if (!hit) { if (card || asking) close(false); return; }

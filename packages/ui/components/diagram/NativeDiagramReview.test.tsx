@@ -243,7 +243,7 @@ describe.if(hasDom)('native diagram review', () => {
     await click('Expand diagram');
     const popout = () => document.querySelector('[data-diagram-popout]');
     const expanded = popout()!;
-    await click('panel Client', expanded);
+    await click('panel Client, 2 references', expanded);
     await click('Ask AI', expanded.querySelector('[role=dialog][aria-label=Client]')!);
     await type('What dispatches the request?', expanded);
     await click('Send question', expanded);
@@ -261,7 +261,7 @@ describe.if(hasDom)('native diagram review', () => {
 
   test('Escape returns to the same references and keeps the comment draft until Cancel', async () => {
     await show({ onCreateComment: () => {} });
-    await click('panel Client');
+    await click('panel Client, 2 references');
     await click('Protocol');
     await click('Comment');
     await type('Does the client retry?');
@@ -282,7 +282,7 @@ describe.if(hasDom)('native diagram review', () => {
     const opened: typeof file[] = [];
     const props = { onCreateComment: (a: NativeDiagramAnchor, text: string) => { saved.push({ anchor: a, text }); }, onOpenFile: (ref: typeof file) => { opened.push(ref); } };
     await show(props);
-    const hit = host.querySelector('[data-native-hit="'+button('panel Client').dataset.nativeFocus+'"]')!;
+    const hit = host.querySelector('[data-native-hit="'+button('panel Client, 2 references').dataset.nativeFocus+'"]')!;
     hit.getBoundingClientRect = () => new DOMRect(100, 50, 400, 200);
     await act(async () => { pointer('pointerdown', hit, 195, 190); pointer('pointermove', hit, 214, 198); pointer('pointerup', hit, 214, 198); });
     expect(host.querySelector('[role=dialog]')).toBeNull();
@@ -331,7 +331,7 @@ describe.if(hasDom)('native diagram review', () => {
       const currentUrl = () => image.getAttribute('href');
       const oldUrl = currentUrl()!;
       await click('Zoom in');
-      await click('panel Client');
+      await click('panel Client, 2 references');
       await click('Comment');
       await type('Unsaved review');
       const wrapper = host.querySelector<HTMLElement>('[data-diagram-svg]')!;
@@ -427,8 +427,13 @@ describe.if(hasDom)('native diagram review', () => {
   test('a native host composer takes the selected part without drawing a second editor', async () => {
     let request: NativeDiagramAnchor | undefined;
     await show({ onRequestComment: a => { request = a; } });
-    await click('section Queue');
+    await click('panel Client, 2 references');
     await click('Comment');
+    expect(request).toMatchObject({ kind: 'panel', id: 'client', title: 'Client' });
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    // A part with nothing to show (no references, no summary) goes to the host's composer on its own click.
+    request = undefined;
+    await click('section Queue');
     expect(request).toMatchObject({ kind: 'section', id: 'queue', title: 'Queue' });
     expect(host.querySelector('.ndr-card')).toBeNull();
   });
@@ -476,7 +481,7 @@ describe.if(hasDom)('native diagram review', () => {
       let found: boolean | undefined;
       const props = { comments: [{ id: 'placed', text: 'Check this', anchor }], onResolutionChange: (m: ReadonlyMap<string, boolean>) => { found = m.get('placed'); } };
       await show({ ...props, source: JSON.stringify({ title: 'Review', columns: [{ id: 'client', title: 'Client', refs: [{ kind: 'link', title: 'Proposed fix', url }] }] }) });
-      await click('panel Client');
+      await click('panel Client, 1 reference');
       expect(host.querySelector('.ndr-references')?.textContent).toContain('Proposed fix');
       expect(host.querySelector('.ndr-references a')?.getAttribute('href')).toBe(url);
       expect(host.querySelector('.ndr-references code')).toBeNull();
@@ -495,7 +500,7 @@ describe.if(hasDom)('native diagram review', () => {
       onResolutionChange: m => { resolution = new Map(m); } });
     expect(resolution.get('removed')).toBe(false);
     expect(host.querySelectorAll('[data-native-focus]').length).toBe(5);
-    await click('panel Server');
+    await click('panel Server, 1 reference');
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.org/versions/a/src/config.ts');
     expect(host.querySelector('[data-diagram-svg] image')?.getAttribute('href')).toMatch(/^blob:/);
     expect(host.querySelector('[data-diagram-svg] [data-panel]')).toBeNull();
@@ -634,18 +639,19 @@ describe.if(hasDom)('native diagram review', () => {
   });
 
   test('on a phone, a tall note moves the drawing up so its part shows, with no fade over it, and back when it closes', async () => {
-    // A phone: the frame is 358 x 250, the zoom strip 46 px tall 10 px from its foot, the note 342 x 120 (four lines).
-    const W = 358, H = 250;
+    // A phone: the frame is 358 x 270, the zoom strip 46 px tall 10 px from its foot, the note 342 x 140 (five lines):
+    // too tall to sit at the frame's head clear of the part.
+    const W = 358, H = 270;
     const drawing = await renderDiagram(harbor);
     const schedule = drawing.parts.find(p => p.id === 'schedule')!;
     const { stub, restore } = geometry();
     stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? W : base(this); } }));
     stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? H : base(this); } }));
     stub('offsetWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? 342 : base(this); } }));
-    stub('offsetHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? 120 : base(this); } }));
+    stub('offsetHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? 140 : base(this); } }));
     stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
       if (this.hasAttribute('data-diagram-canvas')) return DOMRect.fromRect({ x: 0, y: 0, width: W, height: H });
-      if (this.hasAttribute('data-diagram-zoom-strip')) return DOMRect.fromRect({ x: 10, y: 194, width: 152, height: 46 });
+      if (this.hasAttribute('data-diagram-zoom-strip')) return DOMRect.fromRect({ x: 10, y: H - 56, width: 152, height: 46 });
       return (base(this) as () => DOMRect).call(this);
     } }));
     const comments = [{ id: 's1', text: 'Who reads the tide table at night, and where is it kept?', anchor: { kind: schedule.kind, id: schedule.id, title: schedule.title, x: .5, y: .5 } }];

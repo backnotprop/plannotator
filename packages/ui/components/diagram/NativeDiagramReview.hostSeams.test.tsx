@@ -185,9 +185,9 @@ describe.if(hasDom)('native diagram review: host seams', () => {
       onHostDraft={d => { draft = d; }} />);
     await show([]);
     await until(() => !!host.querySelector('[data-native-focus]'), 'the drawing');
+    // Server has no references and no summary: its click hands it straight to the host's composer.
     const comment = async () => {
       await act(async () => buttonNamed('panel Server')!.click());
-      await act(async () => buttonNamed('Comment')!.click());
     };
     await comment();
     expect(host.querySelector('.ndr-card')).toBeNull();

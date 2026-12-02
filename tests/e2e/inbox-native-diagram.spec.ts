@@ -89,6 +89,8 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     await expect(inline.getByRole('button', { name: 'Comment 1 on Queue' })).toBeFocused();
     expect(writes).toHaveLength(3);
     expect(writes[2]).toBe(writes[1]);
+    // "Expand diagram" is in the zoom strip, which shows while the pointer is over the drawing.
+    await inline.locator('[data-diagram-canvas]').hover();
     await inline.getByRole('button', { name: 'Expand diagram' }).click();
     const popout = page.locator('[data-diagram-popout]');
     await expect(popout.getByRole('button', { name: 'Comment 1 on Queue' })).toBeVisible();
@@ -120,25 +122,9 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     await expect(page.getByText(/owned by delivery/).first()).toBeVisible();
     await page.goto(`${url}#thread=${thread}`);
     if (!(await queue.count())) await expandAuthor.click();
-    const desktop = page.viewportSize()!;
-    await page.setViewportSize({ width: 390, height: 844 });
-    await queue.focus();
-    const partCard = inline.getByRole('dialog', { name: 'Queue' });
-    if (!(await partCard.isVisible())) await queue.press('Enter');
-    await partCard.getByRole('button', { name: 'Ask AI' }).click();
-    const drawer = inline.getByRole('dialog', { name: 'Ask AI' });
-    await expect(drawer.getByText('Replies appear in this thread.')).toHaveCount(0);
-    await drawer.locator('textarea').fill('How is the queue drained?');
-    if (process.env.PLANNOTATOR_E2E_PROOF_DIR) await page.screenshot({ path: join(process.env.PLANNOTATOR_E2E_PROOF_DIR, 'inbox-phone-thread-question.png') });
-    await drawer.getByRole('button', { name: 'Send question to thread' }).click();
-    const question = await agent.nextReply(thread, 10);
-    expect(question.reply_to).toBe(sent.message_id);
-    expect(question.body).toContain('How is the queue drained?');
-    expect(question.body).toContain('Asset: delivery-flow');
-    expect(question.body).toContain('panel: Queue (queue)');
-    expect(question.body).not.toContain('SHA-256:');
-    expect(question.body).not.toContain('Show who handles retries.');
-    await page.setViewportSize(desktop);
+    // A thread's drawing has no Ask AI of its own: questions go in the thread's reply box.
+    await inline.locator('[data-diagram-canvas]').hover();
+    await expect(inline.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
     await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: /^Reply$|Edit draft$/ }).first().click();
     const field = page.locator('.ib-rbox textarea');
     await field.pressSequentially('/diagram');
@@ -146,13 +132,29 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     await expect(field).toHaveValue('/diagram ');
     await field.pressSequentially('Revise the drawing using my comment.');
     await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
-    const reply = await agent.nextReply(thread, 10, question.id as string);
+    const reply = await agent.nextReply(thread, 10);
     expect(reply.body).toContain('BEGIN SKILL INSTRUCTIONS: diagram');
     expect(reply.reply_to).toBe(second.message_id);
     expect(reply.body).not.toContain('Show who handles retries.');
     const ownerRead = await agent.readThread(thread);
     const note = ownerRead.messages.find((m: { reply_to?: string; body: string }) => m.reply_to === sent.message_id && m.body.includes('Show who handles retries.'));
     expect(note?.body).toContain('Diagram panel Queue (queue)');
+    // A part's Reply quotes the part into the reply box, as ↩ quotes words selected in a message.
+    await queue.focus();
+    const partCard = inline.getByRole('dialog', { name: 'Queue' });
+    if (!(await partCard.isVisible())) await queue.press('Enter');
+    await partCard.getByRole('button', { name: 'Reply', exact: true }).click();
+    await expect(partCard).toHaveCount(0);
+    await expect(page.locator(`section.ib-pane [data-reply-quote="${sent.message_id}"]`)).toContainText('panel: Queue (queue)');
+    await expect(field).toBeFocused();
+    await field.fill('How is the queue drained?');
+    await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
+    const question = await agent.nextReply(thread, 10, reply.id as string);
+    expect(question.body).toContain('How is the queue drained?');
+    expect(question.body).toContain('panel: Queue (queue)');
+    expect(question.body).toContain('Asset: delivery-flow');
+    expect(question.body).not.toContain('SHA-256:');
+    expect(question.body).not.toContain('Show who handles retries.');
   } finally {
     await later?.close().catch(() => {});
     await agent?.close().catch(() => {});
@@ -177,8 +179,8 @@ test('an older receiver leaves a message-fence draft in its editor and nothing t
     await page.goto(`${url}#thread=${sent.thread_id}`);
     const part = page.getByRole('button', { name: 'panel Cart' });
     await part.focus();
+    // Cart has no references and no summary: Enter opens its comment editor at once.
     await part.press('Enter');
-    await page.getByRole('button', { name: 'Comment', exact: true }).click();
     const draft = page.getByRole('textbox', { name: 'Comment on Cart' });
     await draft.fill('Show where tax is calculated.');
     await page.route(`**/messages/${sent.message_id}/annotations`, async route => {

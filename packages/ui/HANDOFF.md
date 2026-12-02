@@ -3558,6 +3558,9 @@ For a host app that turns on native diagram review (`NativeDiagramProvider`, the
 
 `NativeDiagramBlock` takes the same options as `match` (a boolean per fence; the `Viewer` builds it from `nativeDiagramMatch`), `notes`, `onPinsMove(view)`, `popoutContainer` and `renderExpandedAside(close)`. `NativeDiagramReview` takes `notes` and `onPinsMove()`.
 
+- **`diagramPartActions?: NativeDiagramBlockPartAction[]`** (Viewer; `partActions` on `NativeDiagramBlock` and `NativeDiagramReview`). Your own actions on a native diagram's part, in its card after Comment: `{ label, icon, iconOnly?, relatedSurface?, onPart(scope) }`, where `scope` is the part as `onAskAI`'s context names it (`label`, `text`, `diagramScope`, `detail`) plus the part, the drawing's title and asset id. A press runs it and closes the card and the pop-out, unless `relatedSurface` names a surface the action opens over the drawing. With these the Viewer offers the document's `onAskAI` on no diagram (`onAskDiagramAI` still goes through). The Inbox passes its thread's Reply (quote the part into the reply box) and Side.
+- Chrome (no option): the zoom strip is 28 px, shows while the pointer is over the frame or the keyboard is in it (always where nothing can hover), and holds "Expand diagram" (`NativeDiagramReview`'s `onExpand`; `DiagramCanvas`'s `stripEnd`). A part's reference badge is a 6 px dot below 60% zoom, its count in the part's name. A part with no references and no summary opens its comment editor (or hands itself to the host's composer) on one click.
+
 ### Host recipe
 
 ```tsx
