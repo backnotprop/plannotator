@@ -26,7 +26,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxAttachmentId, isInboxId } from "@plannotator/core/inbox-types";
 import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type AgentFile } from "./inbox-agent-files";
-import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
+import { inboxFullReadLines, threadReadByReply, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
 import { threadStepsText } from "./inbox-mcp-steps";
@@ -148,7 +148,7 @@ const refusal = (error: unknown): Response => {
 export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""): Response {
   try {
     const { store } = host;
-    const ask = askOf(store, url);
+    const ask = threadReadByReply(store, askOf(store, url));
     const threadId = threadOfAsk(store, ask);
     const farReader = inboxSentFromReader(reader, url.searchParams.get(FAR_READ_SHOWN_AS));
     if (ask.format === "full") {

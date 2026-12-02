@@ -53,7 +53,7 @@ import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
-import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
+import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, threadReadByReply, windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
@@ -1567,13 +1567,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (asked, ctx) =>
       guarded(async () => {
-        const input = {
+        const input = threadReadByReply(store, {
           ...asked,
           message_id: ownMessageId(store, asked.message_id),
           before: ownMessageId(store, asked.before),
           after: ownMessageId(store, asked.after),
           ...(asked.expand ? { expand: asked.expand.map((id) => ownMessageId(store, id)) } : {}),
-        };
+        });
         // A thread only a linked machine holds: read there, the same read (inbox-mcp-far-read.ts).
         const far = await farThreadRead(context, input);
         if (far) return far;

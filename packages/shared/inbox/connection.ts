@@ -1251,8 +1251,56 @@ function readUnparsedInput(
 }
 
 /**
+ * Field mistakes agents make often enough to read rather than refuse, each
+ * with one meaning: a send_message `thread` or `thread_id` holding a message
+ * id meant `reply_to`; `title` and `message` meant `subject` and `body`;
+ * read_thread's and thread_pulls' `thread`, and read_thread's `reply_to`,
+ * meant `thread_id`. `idOnly`: only a value shaped like a message id.
+ */
+const INBOX_FIELD_MISTAKES: readonly { action: string; from: string; to: string; idOnly?: true }[] = [
+  { action: 'send_message', from: 'thread', to: 'reply_to', idOnly: true },
+  { action: 'send_message', from: 'thread_id', to: 'reply_to', idOnly: true },
+  { action: 'send_message', from: 'title', to: 'subject' },
+  { action: 'send_message', from: 'message', to: 'body' },
+  { action: 'read_thread', from: 'thread', to: 'thread_id' },
+  { action: 'read_thread', from: 'reply_to', to: 'thread_id' },
+  { action: 'thread_pulls', from: 'thread', to: 'thread_id' },
+]
+
+/** A message id as the Inbox makes them: `msg_` and a ULID, any case. */
+const INBOX_MESSAGE_ID_RE = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/i
+
+/**
+ * A call's fields with the mistakes in INBOX_FIELD_MISTAKES moved to the
+ * field meant, and a lone string in a list-of-strings field made a one-item
+ * list. A mistake is moved only when the tool has the field meant and the
+ * call does not already give it (the same value given twice is read once);
+ * anything else is left for the usual refusal.
+ */
+function inboxFieldsMeant(action: string, given: Record<string, unknown>, own: Record<string, Record<string, unknown>>): Record<string, unknown> {
+  const fields = { ...given }
+  for (const { action: of, from, to, idOnly } of INBOX_FIELD_MISTAKES) {
+    const value = fields[from]
+    if (of !== action || value === undefined || !(to in own)) continue
+    if (idOnly ? typeof value !== 'string' || !INBOX_MESSAGE_ID_RE.test(value.trim()) : from in own) continue
+    const meant = typeof value === 'string' ? value.trim() : value
+    const also = fields[to]
+    if (also !== undefined && (typeof also === 'string' ? also.trim() : also) !== meant) continue
+    delete fields[from]
+    if (also === undefined) fields[to] = meant
+  }
+  for (const [name, value] of Object.entries(fields)) {
+    const schema = own[name]
+    const items = schema?.items as { type?: unknown } | undefined
+    if (typeof value === 'string' && schema?.type === 'array' && items?.type === 'string') fields[name] = [value]
+  }
+  return fields
+}
+
+/**
  * The Inbox tool call an agent tool call stands for: the action's own fields
- * (any other field is refused, naming the action's fields) plus the filled
+ * (a common mistake is read as the field meant, by inboxFieldsMeant, and
+ * any other field is refused, naming the action's fields) plus the filled
  * arguments that tool takes. An agent's own `project_path` (shape-checked
  * here) comes back as `projectPath`, with the working folder still in
  * `arguments`: the connection resolves it against that folder, refuses a
@@ -1286,9 +1334,10 @@ export function inboxToolCall(
     }
   }
   const own = propertiesOf(tool)
+  const given = inboxFieldsMeant(tool.name, rest, own)
   const args: Record<string, unknown> = {}
   let projectPath: string | undefined
-  for (const [name, value] of Object.entries(rest)) {
+  for (const [name, value] of Object.entries(given)) {
     if (value === undefined) continue
     if (name === INBOX_AGENT_PROJECT_PATH && name in own) {
       const refusal = inboxProjectPathShapeRefusal(value)
@@ -1296,7 +1345,7 @@ export function inboxToolCall(
       projectPath = value as string
       continue
     }
-    if (name === 'id' && typeof value === 'string' && value.trim() && tool.name === 'read_thread' && 'message_id' in own && !('message_id' in rest) && !('thread_id' in rest)) {
+    if (name === 'id' && typeof value === 'string' && value.trim() && tool.name === 'read_thread' && 'message_id' in own && !('message_id' in given) && !('thread_id' in given)) {
       args.message_id = value
       continue
     }

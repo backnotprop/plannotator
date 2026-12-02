@@ -622,6 +622,20 @@ function boundOf(store: InboxStore, ids: ReadonlySet<string>, value: string | nu
 }
 
 /**
+ * A read whose thread_id names a reply rather than its thread's first message,
+ * asked again by message_id. That reads the reply's thread and shows the reply
+ * in full. A thread id, an id not in this store, or an ask that also gives
+ * message_id comes back as asked.
+ */
+export function threadReadByReply<T extends { thread_id?: string; message_id?: string }>(store: InboxStore, ask: T): T {
+  if (!ask.thread_id || ask.message_id) return ask;
+  const message = store.message(ask.thread_id);
+  if (!message || message.thread_id === message.id) return ask;
+  const { thread_id, ...rest } = ask;
+  return { ...rest, message_id: thread_id } as T;
+}
+
+/**
  * The windowed read of a thread (structured), from the thread as an agent
  * reads it, and the order its shown messages came in (oldest first).
  */
