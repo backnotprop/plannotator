@@ -83,6 +83,10 @@ Toggle the sidebar navigation panel on desktop. Enabled by default. On mobile, t
 
 Keep the action buttons (Approve, Send Feedback, Export) pinned to the top of the page while scrolling. Enabled by default. Useful for long plans where you'd otherwise have to scroll back up to submit.
 
+### Copy shimmer
+
+When you copy selected text, a band of light crosses its highlight once. On by default. Code review has this switch under General, and the Plannotator Inbox under Settings → General → Appearance; one choice covers all of them. It is kept in your browser, not in `config.json`.
+
 ### Tater Mode
 
 Enables animated Tater sprite characters that run across the screen. Off by default. Purely decorative.

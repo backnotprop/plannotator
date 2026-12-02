@@ -7,10 +7,11 @@
  * the shimmer prevents the copy or writes the clipboard; a Copy button's own
  * text (another handler's write) shimmers the selection; a failure inside
  * throws into the page; a host that did not opt in gets it; the pending marks'
- * light is not taken off again.
+ * light is not taken off again; the person's switch (Settings' Copy shimmer)
+ * turned off still leaves a copy listener, a light on copy, or a light in flight.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { COPY_SHIMMER_ATTR, resetCopyShimmer, setCopyShimmer, shimmerCopiedElements } from './copyShimmer';
+import { COPY_SHIMMER_ATTR, resetCopyShimmer, setCopyShimmer, setCopyShimmerPreference, shimmerCopiedElements } from './copyShimmer';
 
 const hasDom = typeof document !== 'undefined';
 const restorers: Array<() => void> = [];
@@ -183,5 +184,66 @@ describe('copy shimmer', () => {
       expect(m.hasAttribute(COPY_SHIMMER_ATTR)).toBe(false);
     }
     expect(marks[0]!.style.getPropertyValue('color')).toBe('black');
+  });
+});
+
+/** Counts the `copy` listeners added to and removed from window from now on. */
+function watchCopyListeners() {
+  const counts = { added: 0, removed: 0 };
+  const add = window.addEventListener.bind(window);
+  const remove = window.removeEventListener.bind(window);
+  override(window, 'addEventListener', (type: string, ...rest: unknown[]) => {
+    if (type === 'copy') counts.added++;
+    return (add as (...args: unknown[]) => void)(type, ...rest);
+  });
+  override(window, 'removeEventListener', (type: string, ...rest: unknown[]) => {
+    if (type === 'copy') counts.removed++;
+    return (remove as (...args: unknown[]) => void)(type, ...rest);
+  });
+  return counts;
+}
+
+describe('the person\'s switch', () => {
+  test.skipIf(!hasDom)('off: no copy listener, and a copy or pending marks draw nothing, even with the host on', () => {
+    stage('<p><span id="a" data-y="100">alpha</span> <mark id="m">beta</mark></p>');
+    const listeners = watchCopyListeners();
+    setCopyShimmerPreference(false);
+    setCopyShimmer(true);
+    expect(listeners.added).toBe(0);
+
+    selectSpans('a', 'a');
+    copy();
+    expect(layer()).toBeNull();
+
+    const mark = document.getElementById('m')!;
+    override(mark, 'getClientRects', () => [{ left: 10, right: 110, top: 100, bottom: 120, width: 100, height: 20, x: 10, y: 100 }]);
+    shimmerCopiedElements([mark]);
+    expect(mark.style.getPropertyValue('background-image')).toBe('');
+  });
+
+  test.skipIf(!hasDom)('on (the default) shimmers; turning it back on works without a reload', () => {
+    stage(THREE_LINES);
+    setCopyShimmer(true);
+    selectSpans('a', 'c');
+    copy();
+    expect(layer()).not.toBeNull();
+
+    setCopyShimmerPreference(false);
+    setCopyShimmerPreference(true);
+    copy();
+    expect(layer()).not.toBeNull();
+  });
+
+  test.skipIf(!hasDom)('turning it off ends a light in flight and removes the listener', () => {
+    stage(THREE_LINES);
+    setCopyShimmer(true);
+    const listeners = watchCopyListeners();
+    selectSpans('a', 'c');
+    copy();
+    expect(layer()).not.toBeNull();
+
+    setCopyShimmerPreference(false);
+    expect(layer()).toBeNull();
+    expect(listeners.removed).toBe(1);
   });
 });

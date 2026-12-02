@@ -15,6 +15,7 @@ import { LinearKeySettings } from './LinearKeySettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AgentStatusRow } from '../agents/AgentStatusSwitch';
 import { ContentsDotsRow } from '../parts/ContentsDotsRow';
+import { CopyShimmerRow } from '../parts/CopyShimmerRow';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
@@ -403,6 +404,7 @@ function GeneralSection({
           <AgentStatusRow />
           {/* Annotation minimap (data/contentsDots.ts, owner 2026-11-21): the contents rail's comments as dots; the rail itself stays. A phone has no rail. */}
           {!phone && <ContentsDotsRow />}
+          <CopyShimmerRow />
           <PaletteRow />
           {favicon && (
             <div className="ib-prow" data-settings-favicon={favicon}>

@@ -50,12 +50,32 @@ const MAX_TEXT_PIECES = 400;
 /** More visible line pieces than this and the copy plays nothing. */
 const MAX_SEGMENTS = 200;
 
+/** The host turned the shimmer on (`configurePlannotatorUI({ copyShimmer })`). */
+let hostOn = false;
+/** The person's switch (Settings' "Copy shimmer", `followCopyShimmerSetting`): on unless turned off. */
+let personOn = true;
+/** Both: the shimmer plays only while this is true. */
 let enabled = false;
 let listening = false;
 let playing: { owner: Element; end: () => void } | null = null;
 
 /** Turn the shimmer on or off for this page (installs or removes one `copy` listener on `window`). */
 export function setCopyShimmer(on: boolean): void {
+  hostOn = on;
+  apply();
+}
+
+/**
+ * The person's own switch (Settings → Display → Copy shimmer). Off, nothing
+ * plays and no listener is installed, even where the host turned it on.
+ */
+export function setCopyShimmerPreference(on: boolean): void {
+  personOn = on;
+  apply();
+}
+
+function apply(): void {
+  const on = hostOn && personOn;
   enabled = on;
   if (typeof window === 'undefined') return;
   if (on && !listening) {
@@ -72,11 +92,13 @@ export function setCopyShimmer(on: boolean): void {
   }
 }
 
+/** Whether the shimmer plays now: the host turned it on and the person has not turned it off. */
 export function getCopyShimmer(): boolean {
   return enabled;
 }
 
 export function resetCopyShimmer(): void {
+  personOn = true;
   setCopyShimmer(false);
 }
 

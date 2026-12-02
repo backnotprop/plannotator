@@ -3,6 +3,7 @@
  * first render. Imported by App.tsx for this alone.
  */
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
@@ -86,6 +87,9 @@ configurePlannotatorUI({
     },
   },
 });
+
+// The copy shimmer follows Settings → General → Appearance → Copy shimmer (the same cookie plan review's Display sets).
+followCopyShimmerSetting();
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).
 if (typeof window !== 'undefined') installLinearCards();

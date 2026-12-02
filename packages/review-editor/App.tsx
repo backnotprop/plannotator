@@ -297,6 +297,7 @@ import {
   type ReviewRecoveryStorage,
 } from './utils/reviewSubmissionRecovery';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 
 declare const __APP_VERSION__: string;
 
@@ -305,8 +306,10 @@ declare const __APP_VERSION__: string;
 // iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-// Copying selected text plays a light across its highlight once (utils/copyShimmer).
+// Copying selected text plays a light across its highlight once (utils/copyShimmer),
+// unless Settings → General → Copy shimmer is off.
 configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true, copyShimmer: true });
+followCopyShimmerSetting();
 
 function getReviewRecoveryStorage(): ReviewRecoveryStorage | null {
   try {
