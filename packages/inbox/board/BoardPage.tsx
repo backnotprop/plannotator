@@ -58,9 +58,12 @@ import {
   boardProjectNames,
   moveSaid,
   unseenDrops,
+  boardTags,
+  cardInitiatives,
   type BoardMove,
   type BoardView,
 } from './model';
+import { priorityControl } from './cardPriority';
 import { newUuid } from '../uuid';
 import { noteOneTimeDialogShown } from '../snoozeIntro';
 
@@ -209,6 +212,7 @@ export function BoardPage(props: BoardPageProps) {
       if (!heldSaid(cause)) setFailed(`“${card.title}” did not change. Try again.`);
     }
   };
+  const priority = priorityControl(props.machines, props.onMove, (card) => setFailed(`“${card.title}” did not change. Try again.`));
   /** A write held for an asleep linked machine is not a failure: the window's clock toast says it waits. */
   const heldSaid = (cause: unknown): boolean => {
     if (!(cause instanceof InboxHeldError)) return false;
@@ -648,6 +652,7 @@ export function BoardPage(props: BoardPageProps) {
       onCreateThread={(session, opener) => props.onCreateThread(open, farMachine(open) ? null : session, opener)}
       initiatives={cardInitiatives(model?.initiatives ?? [], initiatives)}
       onInitiative={(next) => void setInitiative(open, next)}
+      onPriority={priority.takes(open) ? (next) => priority.set(open, next) : undefined}
     />
   ) : null;
 
@@ -733,6 +738,7 @@ export function BoardPage(props: BoardPageProps) {
         onOpenThread={props.onOpenThread}
         initiatives={initiatives}
         onInitiative={(card, next) => void setInitiative(card, next)}
+        priority={priority}
       >
         {body}
         {panel}
@@ -1160,20 +1166,4 @@ function PhoneBoard({
       })}
     </div>
   );
-}
-
-/**
- * The tags the Board offers: one per name across the linked machines, and an initiative of this Inbox's the list has
- * not read yet. A card's tag is this Inbox's copy, whose id the merged tag carries when this Inbox holds one.
- */
-function boardTags(across: TagsAcross | null, own: InboxInitiative[]): InboxInitiative[] {
-  if (!across) return own;
-  const known = new Set(across.tags.flatMap((tag) => [tag.id, ...Object.values(tag.machines ?? {})]));
-  return [...across.tags, ...own.filter((i) => !known.has(i.id))];
-}
-
-/** The opened card's: every initiative of this Inbox's, deleted ones too (its history names them), and the linked machines' tags. */
-function cardInitiatives(own: readonly InboxInitiative[], offered: readonly InboxInitiative[]): InboxInitiative[] {
-  const ids = new Set(own.map((i) => i.id));
-  return [...own, ...offered.filter((i) => !ids.has(i.id))];
 }

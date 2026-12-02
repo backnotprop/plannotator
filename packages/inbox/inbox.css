@@ -7600,6 +7600,12 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   --ib-ref-neutral: #59636e;
 }
 .ib-bc-mark { flex: none; display: inline-flex; align-self: center; }
+.ib-prio { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--muted-foreground); }
+.ib-prio > svg { display: block; }
+.ib-prio[data-priority="urgent"] { color: var(--warning, oklch(0.75 0.15 85)); }
+.ib-prio:is([data-priority="high"], [data-priority="medium"], [data-priority="low"]) { color: var(--foreground); }
+.ib-pmi .ib-prio:not([data-priority="urgent"]), .ib-crdp-ini .ib-prio:not([data-priority="urgent"]) { color: inherit; }
+@media (forced-colors: active) { .ib-prio { color: CanvasText; } }
 .ib-refmark { flex: none; display: block; color: var(--ib-ref-neutral); }
 .ib-refmark[data-ref-state="open"] { color: var(--ib-ref-open); }
 .ib-refmark[data-ref-state="merged"], .ib-refmark[data-ref-state="completed"] { color: var(--ib-ref-merged); }
@@ -7679,7 +7685,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-blgroup-h button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-blgroup-h button > svg { flex: none; color: var(--muted-foreground); }
 .ib-blgroup-rows { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.ib-bpage .ib-bcard.ib-brow { flex-direction: row; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 0 10px 0 30px; overflow: hidden; border-radius: 7px; background: transparent; box-shadow: none; }
+.ib-bpage .ib-bcard.ib-brow { flex-direction: row; align-items: center; gap: 10px; min-width: 0; min-height: 36px; padding: 0 10px 0 6px; overflow: hidden; border-radius: 7px; background: transparent; box-shadow: none; }
 .ib-bpage .ib-bcard.ib-brow:hover, .ib-bpage .ib-bcard.ib-brow[data-menu] { background: var(--ib-hover); box-shadow: none; }
 .ib-bpage .ib-bcard.ib-brow[data-open] { background: color-mix(in oklab, var(--primary) 13%, transparent); box-shadow: none; }
 .ib-bpage .ib-brow.ib-bcard .ib-bc-main { display: block; flex: 0 1 auto; min-width: 4em; max-height: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 1.4; -webkit-line-clamp: none; line-clamp: none; }
