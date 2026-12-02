@@ -242,7 +242,7 @@ import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, ty
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
-import { mergePull } from "@plannotator/shared/inbox-pull-merge";
+import { approveHeadNow, mergePull } from "@plannotator/shared/inbox-pull-merge";
 import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, type InboxGitRunner } from "./inbox-project-root";
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
@@ -7613,9 +7613,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!pull) return json(...pullMissingAnswer(pulls, key));
         if (!inboxPullIsOpen(pull)) return json({ error: "That pull request is no longer open.", code: "pull_closed" }, 409);
         // Pinned to the commit the person read: the list's head, or the head of the patch they read (the list can be a
-        // minute behind the forge). On GitHub also an older commit of this PR, as GitHub takes a review there and marks
-        // what moved outdated; one no longer on the PR (a force-push) is refused for the page to put its words in the
-        // review's body. GitLab likewise, at the MR version whose head is that commit.
+        // minute behind the forge). A comment or a change request: on GitHub also an older commit of this PR, as GitHub
+        // takes a review there and marks what moved outdated; one no longer on the PR (a force-push) is refused for the
+        // page to put its words in the review's body. GitLab likewise, at the MR version whose head is that commit. An
+        // approval: only at the head the forge names now (asked below, as Merge asks it).
         const heads = [pull.head_sha, pulls.readHead(key)].filter((sha): sha is string => !!sha);
         const named = typeof body.head_sha === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(body.head_sha) ? body.head_sha : null;
         const known = !!named && heads.includes(named);
@@ -7639,6 +7640,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Inbox runs, for a review that fully went.
         const fingerprint = JSON.stringify([pull.key, headSha, action, text, fileComments, fileLevelComments]);
         if (postedReviews.has(fingerprint)) return json({ error: "This review is already on the pull request.", code: "already_posted" }, 409);
+        // An approval acts on the commit the person saw, checked with the forge now as Merge checks it (never the list's
+        // copy): a push since, an older commit still on the PR, or a forge that can't say, and nothing is approved.
+        if (action === "approve") {
+          const verdict = await approveHeadNow(options.refRunner ?? refCliRunner, pull, headSha);
+          if (!verdict.ok) return json({ error: verdict.message, code: verdict.code }, 409);
+        }
         try {
           const submission = await submitForgeReview(options.prRuntime ?? prCommandRuntime, ref, headSha, action, text, fileComments, fileLevelComments);
           if (submission.status === "complete") {
