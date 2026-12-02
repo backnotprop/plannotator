@@ -41,13 +41,26 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     });
     expect(settings).not.toHaveProperty('diagrams');
     const inline = page.locator('[data-inline-diagram-attachment]');
-    await expect(inline.getByRole('button', { name: 'panel Queue' })).toBeAttached();
-    const queue = inline.getByRole('button', { name: 'panel Queue' });
+    // In a thread the drawing is a poster: one clean picture, one button that opens it large, where its parts are.
+    const poster = inline.getByRole('button', { name: 'Expand diagram' });
+    await expect(poster).toBeVisible();
+    await expect(inline.getByRole('button', { name: 'panel Queue' })).toHaveCount(0);
+    await expect(inline.locator('[data-diagram-zoom-strip]')).toHaveCount(0);
+    const popout = page.locator('[data-diagram-popout]');
+    const openLarge = async () => {
+      await poster.click();
+      await expect(popout.getByRole('button', { name: 'panel Queue' })).toBeAttached();
+    };
+    const closeLarge = () => popout.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await openLarge();
+    const queue = popout.getByRole('button', { name: 'panel Queue' });
+    // A part's card is a small popover: its title, its file as a link, and Comment and Reply as icons.
+    const queueCard = popout.getByRole('dialog', { name: 'Queue', exact: true });
     await queue.focus();
     await queue.press('Enter');
-    await expect(inline.getByText('src/queue.ts')).toBeVisible();
-    await inline.getByRole('button', { name: 'Comment', exact: true }).click();
-    const editor = inline.locator('textarea');
+    await expect(queueCard.getByRole('button', { name: 'Queue implementation' })).toBeVisible();
+    await queueCard.getByRole('button', { name: 'Comment', exact: true }).click();
+    const editor = popout.locator('textarea');
     await editor.fill('Who handles retries?');
     const writes: string[] = [];
     await page.route('**/api/inbox/annotations', async route => {
@@ -64,40 +77,37 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
       if (writes.length === 2) return route.abort('failed'); // An ordinary connection failure can be retried.
       return route.continue();
     });
-    const add = inline.getByRole('button', { name: 'Add comment' });
+    const add = popout.getByRole('button', { name: 'Add comment' });
     await add.click();
-    await expect(inline.getByRole('alert')).toHaveText('The other computer needs a newer Plannotator to pin this comment.');
+    await expect(popout.getByRole('alert')).toHaveText('The other computer needs a newer Plannotator to pin this comment.');
     await expect(editor).toHaveValue('Who handles retries?');
     await expect(add).toBeDisabled();
     await editor.press('Control+Enter');
     expect(writes).toHaveLength(1);
     await page.reload();
     const expandAuthor = page.getByRole('button', { name: /^Diagram author, .*1 attachment/ });
-    if (!(await queue.count())) await expandAuthor.click();
-    await expect(inline.getByRole('button', { name: 'Comment 1 on Queue' })).toHaveCount(0);
+    if (!(await poster.count())) await expandAuthor.click();
+    await openLarge();
+    await expect(popout.getByRole('button', { name: 'Comment 1 on Queue' })).toHaveCount(0);
     await queue.focus();
     await queue.press('Enter');
-    await inline.getByRole('button', { name: 'Comment', exact: true }).click();
+    await queueCard.getByRole('button', { name: 'Comment', exact: true }).click();
     await editor.fill('Who handles retries?');
     await add.click();
-    await expect(inline.getByRole('alert')).toHaveText('Couldn’t save the comment. Try again.');
+    await expect(popout.getByRole('alert')).toHaveText('Couldn’t save the comment. Try again.');
     await expect(editor).toHaveValue('Who handles retries?');
     await expect(add).toBeEnabled();
     await editor.fill('Show who handles retries.');
     await add.click();
-    await expect(inline.getByRole('button', { name: 'Comment 1 on Queue' })).toBeVisible();
-    await expect(inline.getByRole('button', { name: 'Comment 1 on Queue' })).toBeFocused();
+    await expect(popout.getByRole('button', { name: 'Comment 1 on Queue' })).toBeVisible();
+    await expect(popout.getByRole('button', { name: 'Comment 1 on Queue' })).toBeFocused();
     expect(writes).toHaveLength(3);
     expect(writes[2]).toBe(writes[1]);
-    // "Expand diagram" is in the zoom strip, which shows while the pointer is over the drawing.
-    await inline.locator('[data-diagram-canvas]').hover();
-    await inline.getByRole('button', { name: 'Expand diagram' }).click();
-    const popout = page.locator('[data-diagram-popout]');
-    await expect(popout.getByRole('button', { name: 'Comment 1 on Queue' })).toBeVisible();
-    const expandedQueue = popout.getByRole('button', { name: 'panel Queue' });
+    // A second comment on the same part, in the drawing opened large.
+    const expandedQueue = queue;
     await expandedQueue.focus();
     await expandedQueue.press('Enter');
-    await popout.getByRole('button', { name: 'Comment', exact: true }).click();
+    await queueCard.getByRole('button', { name: 'Comment', exact: true }).click();
     await popout.locator('textarea').fill('Clarify retry timing.');
     await popout.getByRole('button', { name: 'Add comment' }).click();
     const pinOne = popout.getByRole('button', { name: 'Comment 1 on Queue' });
@@ -111,20 +121,28 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
       mkdirSync(process.env.PLANNOTATOR_E2E_PROOF_DIR, { recursive: true });
       await page.screenshot({ path: join(process.env.PLANNOTATOR_E2E_PROOF_DIR, 'inbox-expanded-comment.png') });
     }
-    await popout.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await closeLarge();
     await page.reload();
     await expandAuthor.click();
-    await expect(inline.getByRole('button', { name: 'Comment 1 on Queue' })).toBeVisible();
+    // The poster carries no pins: a comment is on the drawing opened large.
+    await expect(poster).toBeVisible();
+    await expect(inline.getByRole('button', { name: 'Comment 1 on Queue' })).toHaveCount(0);
     if (process.env.PLANNOTATOR_E2E_PROOF_DIR) await page.screenshot({ path: join(process.env.PLANNOTATOR_E2E_PROOF_DIR, 'inbox-inline-diagram.png') });
+    await openLarge();
+    await expect(popout.getByRole('button', { name: 'Comment 1 on Queue' })).toBeVisible();
     await queue.focus();
     await queue.press('Enter');
-    await inline.getByRole('button', { name: 'Open file' }).click();
+    // The card's file reference is a link: it opens the file.
+    await queueCard.getByRole('button', { name: 'Queue implementation' }).click();
     await expect(page.getByText(/owned by delivery/).first()).toBeVisible();
     await page.goto(`${url}#thread=${thread}`);
-    if (!(await queue.count())) await expandAuthor.click();
-    // A thread's drawing has no Ask AI of its own: questions go in the thread's reply box.
-    await inline.locator('[data-diagram-canvas]').hover();
+    if (!(await poster.count())) await expandAuthor.click();
+    // A thread's drawing has no Ask AI of its own, on the poster or opened large: questions go in the thread's reply box.
     await expect(inline.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
+    await openLarge();
+    await popout.locator('[data-diagram-canvas]').hover();
+    await expect(popout.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
+    await closeLarge();
     await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: /^Reply$|Edit draft$/ }).first().click();
     const field = page.locator('.ib-rbox textarea');
     await field.pressSequentially('/diagram');
@@ -139,12 +157,13 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     const ownerRead = await agent.readThread(thread);
     const note = ownerRead.messages.find((m: { reply_to?: string; body: string }) => m.reply_to === sent.message_id && m.body.includes('Show who handles retries.'));
     expect(note?.body).toContain('Diagram panel Queue (queue)');
-    // A part's Reply quotes the part into the reply box, as ↩ quotes words selected in a message.
+    // A part's Reply quotes the part into the reply box, as ↩ quotes words selected in a message; the drawing closes.
+    await openLarge();
     await queue.focus();
-    const partCard = inline.getByRole('dialog', { name: 'Queue' });
-    if (!(await partCard.isVisible())) await queue.press('Enter');
-    await partCard.getByRole('button', { name: 'Reply', exact: true }).click();
-    await expect(partCard).toHaveCount(0);
+    if (!(await queueCard.isVisible())) await queue.press('Enter');
+    await queueCard.getByRole('button', { name: 'Reply', exact: true }).click();
+    await expect(queueCard).toHaveCount(0);
+    await expect(popout).toHaveCount(0);
     // The person sees the part and its drawing; the agent's words (below) keep the ids and the file.
     const quoteLine = page.locator(`section.ib-pane [data-reply-quote="${sent.message_id}"]`);
     await expect(quoteLine).toContainText('Queue · Delivery pipeline');
@@ -180,10 +199,15 @@ test('an older receiver leaves a message-fence draft in its editor and nothing t
     const drawing = { id: 'orders', title: 'Orders', columns: [{ id: 'cart', title: 'Cart' }] };
     const sent = await agent.send({ project_path: project, subject: 'Orders', body: ['```plannotator-diagram', JSON.stringify(drawing), '```'].join('\n') });
     await page.goto(`${url}#thread=${sent.thread_id}`);
-    const part = page.getByRole('button', { name: 'panel Cart' });
+    // The drawing in the message is a poster: it opens large, where its parts are.
+    const poster = page.locator('section.ib-pane').getByRole('button', { name: 'Expand diagram' });
+    const popout = page.locator('[data-diagram-popout]');
+    await poster.click();
+    const part = popout.getByRole('button', { name: 'panel Cart' });
     await part.focus();
-    // Cart has no references and no summary: Enter opens its comment editor at once.
+    // In a thread a part's card is the small popover, even for a bare part: its Comment opens the editor.
     await part.press('Enter');
+    await popout.getByRole('dialog', { name: 'Cart', exact: true }).getByRole('button', { name: 'Comment', exact: true }).click();
     const draft = page.getByRole('textbox', { name: 'Comment on Cart' });
     await draft.fill('Show where tax is calculated.');
     await page.route(`**/messages/${sent.message_id}/annotations`, async route => {
@@ -199,8 +223,11 @@ test('an older receiver leaves a message-fence draft in its editor and nothing t
     await expect(draft).toHaveValue('Show where tax is calculated.');
     await expect(page.getByRole('button', { name: 'Add comment' })).toBeDisabled();
     await page.reload();
+    await poster.click();
     await expect(part).toBeAttached();
     await expect(page.getByRole('button', { name: 'Comment 1 on Cart' })).toHaveCount(0);
+    await popout.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(popout).toHaveCount(0);
     const pane = page.locator('section.ib-pane');
     await pane.getByRole('button', { name: 'Reply', exact: true }).last().click();
     await pane.locator('.ib-rbox textarea').fill('Thanks for the drawing.');
