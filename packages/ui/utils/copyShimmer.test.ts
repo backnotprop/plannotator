@@ -379,6 +379,26 @@ describe('the copy itself', () => {
 });
 
 describe('what plays', () => {
+  test.skipIf(!hasDom)('a long pending highlight scrolled mostly out of view restyles and animates only the marks on screen', () => {
+    override(window, 'innerHeight', 300);
+    // 50 marks (one per token or line), 25px apart from y 100: only the first 8 start above the viewport's bottom.
+    const animations = stage(`<p>${Array.from({ length: 50 }, (_, i) => `<mark id="k${i}">tok</mark>`).join(' ')}</p>`);
+    const marks = Array.from(document.querySelectorAll<HTMLElement>('mark'));
+    override(HTMLElement.prototype, 'getClientRects', function (this: HTMLElement) {
+      const i = Number(this.id.slice(1));
+      const top = 100 + i * 25;
+      return [{ left: 10, right: 110, top, bottom: top + 20, width: 100, height: 20, x: 10, y: top }];
+    });
+    setCopyShimmer(true);
+    shimmerCopiedElements(marks);
+    flush();
+
+    const touched = marks.filter((m) => m.style.getPropertyValue('background-image') !== '');
+    expect(touched.map((m) => m.id)).toEqual(['k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7']);
+    expect(animations.length).toBe(8);
+    for (const m of marks.slice(8)) expect(m.getAttribute('style')).toBeNull();
+  });
+
   test.skipIf(!hasDom)('syntax-highlighted code (many tokens a line) plays: the cap counts merged lines, not tokens', () => {
     // 12 lines of 20 touching tokens: 240 rects, 12 line pieces.
     const lines = Array.from({ length: 12 }, (_, line) =>
@@ -439,13 +459,20 @@ describe('ending', () => {
     expect(layer()).toBeNull();
   });
 
-  test.skipIf(!hasDom)('two copies in one frame draw once', () => {
-    stage(THREE_LINES);
+  test.skipIf(!hasDom)('two copies in one frame draw once: the first copy\'s waiting job is cancelled, not drawn and replaced', () => {
+    const animations = stage(THREE_LINES);
     setCopyShimmer(true);
     selectSpans('a', 'c');
     copy();
+    flush();
+    const perLight = animations.length;
+    expect(perLight).toBeGreaterThan(0);
+
+    copy();
     copy();
     flush();
+    // One more light's animations, not two.
+    expect(animations.length - perLight).toBe(perLight);
     expect(document.querySelectorAll(`[${COPY_SHIMMER_ATTR}]`).length).toBe(1);
   });
 

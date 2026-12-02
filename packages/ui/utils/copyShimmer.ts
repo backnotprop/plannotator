@@ -20,7 +20,11 @@
  * selection into the clipboard's text after the handlers return, so a node
  * added then could be copied with it. The handler only checks the copy and
  * keeps copies of the selection's ranges; the measuring and the layer come in
- * the next animation frame, the band's start delay shortened by the wait.
+ * the next animation frame, the band's start delay shortened by the wait. So
+ * the band starts 75 ms after the copy when the frame comes within 75 ms (as
+ * it does on a page that is not busy); a frame 75 to 275 ms late starts the
+ * whole 200 ms sweep at once, so the band starts late; a frame later than
+ * that plays nothing.
  *
  * Off by default (a host that does not opt in sees nothing new). Plannotator's
  * own apps pass `configurePlannotatorUI({ copyShimmer: true })`.
@@ -66,8 +70,9 @@ export const COPY_SHIMMER_SWEEP_MS = 200;
 export const COPY_SHIMMER_REDUCED_MS = 300;
 
 /*
- * Caps, so a select-all of a long page costs little and plays nothing. The
- * early ones bound the work before anything is merged: at most twice
+ * Caps, so a select-all costs little: a long page plays nothing, a mid-size
+ * one (under the early caps) plays over the part that is on screen when that
+ * is at most MAX_SEGMENTS line pieces. The early ones bound the work before anything is merged: at most twice
  * MAX_TEXT_PIECES text nodes walked, MAX_TEXT_CHARS characters measured (one
  * long <pre> is one text node), MAX_RECTS client rects. The last is the one a
  * person sees: the visible line pieces after a line's touching rects (the
@@ -220,15 +225,21 @@ function delaySince(copiedAt: number): number {
 
 const MARK_PROPS = ['background-image', 'background-attachment', 'background-repeat', 'background-size', 'background-position'] as const;
 
-function playUnderMarks(marks: HTMLElement[], rects: Measured[], from: Node, copiedAt: number): void {
+function playUnderMarks(candidates: HTMLElement[], rects: Measured[], from: Node, copiedAt: number): void {
   endShimmer();
-  if (marks.length === 0 || typeof HTMLElement.prototype.animate !== 'function') return;
+  if (candidates.length === 0 || typeof HTMLElement.prototype.animate !== 'function') return;
   const area = visibleArea(from);
   const visible = rects.filter(({ rect: r }) => r.right > area.l && r.left < area.r && r.bottom > area.t && r.top < area.b);
   if (visible.length === 0) return;
   // The cap counts what the light covers: a line's touching rects (one per mark) are one piece.
   const lines = linesOf(visible, 'boxes');
   if (lines.reduce((n, line) => n + line.segs.length, 0) > MAX_SEGMENTS) return;
+  // Only the marks the light can be seen on are restyled and animated: a long
+  // highlight scrolled mostly out of view (one mark per syntax token) costs
+  // what the screen shows.
+  const shown = new Set(visible.map(({ el }) => el));
+  const marks = candidates.filter((el) => shown.has(el));
+  if (marks.length === 0) return;
   const seen = visible.map(({ rect }) => rect);
   const ox = Math.min(...seen.map((r) => r.left));
   const oy = Math.min(...seen.map((r) => r.top));
@@ -468,6 +479,11 @@ function engineOf(): Engine {
 function linesOf(rects: Measured[], mode: 'selection' | 'boxes'): Line[] {
   const engine = engineOf();
   const lines: Line[] = [];
+  // reach[i]: the largest bottom (furthest down) of lines[0..i]. Searching
+  // back, once it is at or above a rect's middle no line from there back can
+  // hold the rect (a line holds it only when its bottom is below the middle):
+  // stop there. The result is the same as searching every line.
+  const reach: number[] = [];
   const sorted = [...rects].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
   for (const { rect, el, block, metrics } of sorted) {
     let t = rect.top;
@@ -480,19 +496,25 @@ function linesOf(rects: Measured[], mode: 'selection' | 'boxes'): Line[] {
     const mid = (rect.top + rect.bottom) / 2;
     // Sorted by top, so the line is almost always the last one: search from the end.
     let line: Line | undefined;
-    for (let i = lines.length - 1; i >= 0; i--) {
+    let at = -1;
+    for (let i = lines.length - 1; i >= 0 && reach[i]! > mid; i--) {
       const l = lines[i]!;
       if (l.block === block && mid > l.t && mid < l.b) {
         line = l;
+        at = i;
         break;
       }
     }
     if (!line) {
       line = { l: rect.left, r: rect.right, t, b, block, segs: [] };
       lines.push(line);
+      at = lines.length - 1;
+      reach.push(Math.max(reach[at - 1] ?? -Infinity, b));
     }
     line.t = Math.min(line.t, t);
     line.b = Math.max(line.b, b);
+    // reach never falls along the list: raise it from this line on while it is below the line's new bottom.
+    for (let j = at; j < reach.length && reach[j]! < line.b; j++) reach[j] = line.b;
     line.l = Math.min(line.l, rect.left);
     line.r = Math.max(line.r, rect.right);
     // Pieces of one line that touch (spans of syntax colour) become one.
