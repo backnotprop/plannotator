@@ -24,6 +24,7 @@ import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxListRow, InboxReplyDraft } from "@plannotator/core/inbox-types";
 import { receiveInboxUpload, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
+import { inboxDiagramPartQuote } from "@plannotator/core/inbox-diagram-part-quote";
 import { createMachineDrafts, heldReplyState, lostDraftParts, MORE_OFFERED_MAX, type DraftAnswer, type DraftPeer, type LostDraft } from "./inbox-machine-drafts";
 import type { OutboxState } from "./inbox-outbox";
 import { INBOX_MACHINE_DRAFTS_DIR } from "./inbox-machine-drafts-held";
@@ -1094,6 +1095,17 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     expect(l.heldFiles()).toEqual([]);
     l.restart();
     expect(l.drafts.read(l.peer, l.far.thread)).toBeNull();
+  });
+
+  test("Not sent: a diagram's part quote is named as the reply box names it, not by the ids and file its agent gets", () => {
+    const words = inboxDiagramPartQuote(
+      { part: { kind: "panel", id: "p1", title: "Cart\n(v2)" }, title: "harbor: checkout", assetId: "5d0c2a1e-7b1f-4a52-9a43-0c9a3d6f1a10" },
+      "Diagram file: /work/harbor/checkout.diagram.json\nAttachment: att_1",
+    );
+    const text = lostDraftParts({ thread: "thr_1", words: "Typed reply", files: [], quote: { of: "msg_1", words } }).join("");
+    expect(text).toBe("Typed reply\n\nReplying to words in a message: “Cart (v2) · harbor: checkout”");
+    // Words a person selected stay as they were.
+    expect(lostDraftParts({ thread: "thr_1", words: "x", files: [], quote: { of: "msg_1", words: "panel: words" } }).join("")).toBe("x\n\nReplying to words in a message: “panel: words”");
   });
 
   test("a machine whose list lacks the mark (an older Plannotator) gets no Drafts rows from here", async () => {
