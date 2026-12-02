@@ -45,12 +45,9 @@ const swap = (text: string, from: string, to: string) => text.replace(new RegExp
 const cases = sources.flatMap(([language, path, before, kinds]) =>
   (Object.entries(kinds) as [string, [string, string]][]).map(([kind, pair]) => [`${language} ${kind}`, path, before, swap(before, ...pair), pair] as const));
 
-// sem-jiff 0.2.1 holds renames back in Ruby and Kotlin (their measured wrong rate was over its bar): the lines are plain edits.
-const RENAMES_HELD_BACK = /^(Ruby|Kotlin) /;
-
 describe('a rename reads old name -> new name in every language', () => {
-  test.each(cases)('%s', async (label, path, before, after, expected) => {
-    expect(await renames(path, before, after)).toEqual(RENAMES_HELD_BACK.test(label) ? [] : [expected]);
+  test.each(cases)('%s', async (_label, path, before, after, expected) => {
+    expect(await renames(path, before, after)).toEqual([expected]);
   });
 
   const at = (text: string, word: string) => {
