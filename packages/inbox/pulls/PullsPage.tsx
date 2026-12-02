@@ -95,6 +95,7 @@ import { SystemPane } from '../system/SystemPane';
 import type { ReactNode } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import { focusWhenGone, hiddenLabel, hideWithUndo, itemsBy, showRepoWithToast, showWithToast } from './hiddenPulls';
+import { markReviewedWithToast } from './reviewedMarks';
 import { useKeptStack } from './keptStack';
 import { withShipState } from './routePull';
 import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
@@ -297,6 +298,7 @@ export function PullsPage(given: PullsPageProps) {
           if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
           void hideWithUndo(pulls, props.onToast);
         }}
+        onMarkReviewed={(pulls, on) => void markReviewedWithToast(pulls, on, props.onToast)}
       >
         {!model && state.error && (
           <div className="ib-error" role="alert" style={{ margin: '8px 2px' }}>
@@ -691,6 +693,7 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
         onPicture={(thread, page) => (props.onOpenPicture ? props.onOpenPicture(thread, page.attachment_id, page.message_id) : props.onOpenThread(thread))}
         onAsked={props.state.reload}
         onHide={hide}
+        onToast={props.onToast}
         foot={link?.last && !ended ? <StackReply key={link.thread_id} link={link} agent={agent ?? 'the agent'} onOpenThread={() => props.onOpenThread(link.thread_id)} /> : null}
       />
     );

@@ -379,6 +379,7 @@
       "/api/inbox/pulls/review",
       "/api/inbox/pulls/review-image",
       "/api/inbox/pulls/review-markdown-image",
+      "/api/inbox/pulls/reviewed",
       "/api/inbox/pulls/risk",
       "/api/inbox/pulls/risk/models",
       "/api/inbox/ref",

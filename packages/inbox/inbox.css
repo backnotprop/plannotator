@@ -10566,6 +10566,11 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 }
 .ib-rvr-end { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; padding-left: 4px; }
 .ib-rvr-ck { display: inline-flex; }
+/* The Reviewed mark (pulls/ReviewedMark.tsx): icon and word at a row's end; a reviewed row's title goes quiet. */
+.ib-rvr-rv { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 17px; white-space: nowrap; }
+.ib-rvr-rv > svg { flex: none; color: var(--success, #16803c); }
+.ib-rvr-rv[data-reviewed-look='new_commits'], .ib-rvr-rv[data-reviewed-look='new_commits'] > svg { color: color-mix(in oklch, var(--warning) 70%, var(--foreground)); }
+.ib-prrow[data-reviewed-look='reviewed'] .ib-rvr-t { color: var(--muted-foreground); }
 .ib-pr-magent.ib-rvr-agent { display: inline-flex; margin: 0; }
 .ib-pr-magent.ib-rvr-agent > .ib-mk { margin-right: 0; }
 .ib-prrow .ib-rvr-age { flex: none; width: var(--ib-rvr-age-w); text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -12342,6 +12347,9 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-lp-num { flex: none; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .ib-lp-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
 .pn-inbox .ib-lp-bar .ib-pr-ext { flex: none; white-space: nowrap; margin-left: 0; }
+/* The PR page's Reviewed toggle (pulls/ReviewedMark.tsx): its check goes green while pressed. */
+.pn-inbox .ib-lp-rv > svg { color: var(--muted-foreground); }
+.pn-inbox .ib-lp-rv[aria-pressed='true'] > svg { color: var(--success, #16803c); }
 .ib-lp-body { container: ib-lp / inline-size; padding-top: 26px; }
 .ib-lp-wrap { max-width: 1040px; }
 .ib-lp-meta code { font-size: var(--ib-fs-12-5, 12.5px); }

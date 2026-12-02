@@ -9,7 +9,8 @@
  * it the status words in their colours, Medium or Low, the repository and number (`PhoneLine`).
  *
  * A screen reader hears a closed row once, in this order: its mark's state, the title, the risk, failing checks, the
- * agent, the status words, the number and repository, the age.
+ * agent, Reviewed or New commits (the person's mark, ReviewedMark.tsx), the status words, the number and repository,
+ * the age.
  */
 import type { InboxPull, InboxPullLink, InboxPullRiskAutoRun, InboxPullRiskJudgment, InboxPullStack, InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
@@ -33,6 +34,7 @@ import { pullAvatarUrl } from './pullUrls';
 import { shipLook, type InboxShipView } from '@plannotator/core/inbox-pull-handoff';
 import { ShipMark, ShipWater, ShipWords } from './ShipRow';
 import { PULL_STATE_WORD } from './stateWord';
+import { ReviewedStatus, usePullReviewedLook, useRowReviewedLook } from './ReviewedMark';
 
 /**
  * The PR author's profile picture (the person's own PRs too; a stack's bottom layer's author), read through the
@@ -222,10 +224,13 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const wide = selected && !twoLine;
   // The mark's state in words: a stack's count, on the desktop's open row, is its second line's.
   const markWords = line.kind === 'pr' ? prStateWords(prState, platform) : line.kind === 'stack' && !wide ? `A stack of ${layers} ${pullNounWord(platform)}s` : null;
+  // The person's Reviewed mark (reviewedMarks.ts): every open PR of the row marked. It never moves the row.
+  const marked = useRowReviewedLook(row);
   return (
     <button
       type="button"
       className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow${row.move === 'on_you' && row.reviewed ? ' ib-u' : ''}${selected ? ' ib-sel' : ''}`}
+      data-reviewed-look={marked ?? undefined}
       onClick={onOpen}
       onPointerEnter={(event) => titleWhenCut(event, title)}
       aria-current={selected ? 'true' : undefined}
@@ -279,6 +284,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
               {!wide && <span className="ib-sr">, {line.agent.name}</span>}
             </span>
           )}
+          {marked && <ReviewedStatus look={marked} />}
           {/* Room for the stack's count, which `ReviewStack` draws as its own button on top. */}
           {count !== undefined && (
             <span className="ib-rvr-cnt ib-rvr-cnt-room" aria-hidden="true">
@@ -375,10 +381,12 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
   const quietRisk = judged && !high ? judged : null;
   const failing = live && layer.checks === 'failure';
   const twoLine = phone;
+  const marked = usePullReviewedLook(layer);
   return (
     <button
       type="button"
       className={`${phone ? 'ib-mrow' : 'ib-nrow'} ib-prrow ib-rvr-child${selected ? ' ib-sel' : ''}`}
+      data-reviewed-look={marked ?? undefined}
       onClick={onOpen}
       onPointerEnter={(event) => titleWhenCut(event, layer.title)}
       aria-current={selected ? 'true' : undefined}
@@ -416,6 +424,7 @@ function LayerRow({ layer, place, selected, phone, now, judgments, riskFailed, m
               </span>
             </Tip>
           )}
+          {marked && <ReviewedStatus look={marked} />}
           {!selected && !twoLine && (
             <span className="ib-sr">
               , {inboxPullLabel(layer)}, <span data-pulls-repo="">{place}</span>,{' '}
