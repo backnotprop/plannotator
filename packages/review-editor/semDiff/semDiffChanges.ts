@@ -200,9 +200,9 @@ function blockDeclarations(lines: readonly string[], ranges: readonly LineRange[
   const rows: number[] = [];
   for (const range of ranges) for (let line = range.start; line <= range.end; line++) if ((lines[line - 1] ?? '').trim() !== '') rows.push(line);
   if (rows.length === 0) return [];
-  const top = Math.min(...rows.map((line) => indentOf(lines[line - 1]!)));
+  const top = rows.reduce((least, line) => Math.min(least, indentOf(lines[line - 1]!)), Infinity);
   const found: Declared[] = [];
-  for (const line of rows) {
+  for (const [index, line] of rows.entries()) {
     const text = lines[line - 1]!;
     if (indentOf(text) !== top) continue;
     const name = ownerName(text, typed);
@@ -222,7 +222,8 @@ function blockDeclarations(lines: readonly string[], ranges: readonly LineRange[
     }
     if (kind === 'method' && CONSTRUCTORS.has(name)) kind = 'constructor';
     const previous = found.at(-1);
-    if (previous) previous.end = Math.max(previous.start, rows.filter((row) => row < line).at(-1)!);
+    // The one before ends at the last line that holds anything above this one.
+    if (previous) previous.end = Math.max(previous.start, rows[index - 1]!);
     found.push({ name, kind, ...(container && { container }), start: line, end: rows.at(-1)! });
   }
   return found;
