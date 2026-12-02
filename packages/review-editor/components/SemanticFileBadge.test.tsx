@@ -124,6 +124,20 @@ describe('SemanticFileBadge', () => {
     }
   });
 
+  test.skipIf(!hasDom)("a row whose name is cut off gives it whole in its title, above its place; a row shown whole keeps only its place", async () => {
+    const renamed = { ...change('total_items', 'renamed'), oldEntityName: 'count', entityType: 'variable', container: 'Manifest.summary', startLine: 21 };
+    const chip = await draw(null, [renamed, change('add', 'modified')]);
+    await act(async () => chip.click());
+    const [long, short] = [...popover()!.querySelectorAll<HTMLElement>('.semantic-diff-row')];
+    const name = long!.querySelector<HTMLElement>('.semantic-diff-name')!;
+    Object.defineProperty(name, 'scrollWidth', { configurable: true, value: 300 });
+    Object.defineProperty(name, 'clientWidth', { configurable: true, value: 120 });
+    await act(async () => long!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(long!.title).toBe('Manifest.summary.count -> total_items\na.ts:21');
+    await act(async () => short!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(short!.title).toBe('a.ts:1');
+  });
+
   test.skipIf(!hasDom)('a file with fewer listed changes than noted kinds names both, so the count on the chip is explained', async () => {
     const chip = await draw({ status: 'semantic', summary: { counts: { moved: 3 } } as never }, [change('b', 'moved')]);
     expect(chip.textContent).toBe('sem1');

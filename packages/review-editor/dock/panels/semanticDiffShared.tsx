@@ -148,25 +148,34 @@ function SemanticDiffChangeRow({
     () => (loadSource && range ? loadSource(sourcePath, range.side === 'deletions' ? 'old' : 'new') : Promise.resolve(null)),
     Boolean(loadSource && range),
   );
+  // A name cut off by the column is given whole in the row's title, above its place.
+  const nameRef = useRef<HTMLSpanElement | null>(null);
+  const [cut, setCut] = useState(false);
+  const enter = () => {
+    const name = nameRef.current;
+    setCut(name != null && name.scrollWidth > name.clientWidth);
+    sourcePreview.onEnter();
+  };
+  const place = `${change.filePath}${change.startLine ? `:${change.startLine}` : ''}`;
   return (
     <>
       <button
         type="button"
         className="semantic-diff-row"
         ref={(element) => { sourcePreview.anchorRef.current = element; }}
-        onMouseEnter={sourcePreview.onEnter}
+        onMouseEnter={enter}
         onMouseLeave={sourcePreview.onLeave}
-        onFocus={sourcePreview.onEnter}
+        onFocus={enter}
         onBlur={sourcePreview.onLeave}
         onClick={() => {
           sourcePreview.dismiss();
           onOpenChange(change);
         }}
-        title={`${change.filePath}${change.startLine ? `:${change.startLine}` : ''}`}
+        title={cut ? `${change.container ? `${change.container}.` : ''}${getDisplayName(change)}\n${place}` : place}
       >
         <ChangeIcon changeType={change.changeType} />
         <span className="semantic-diff-kind">{change.entityType}</span>
-        <span className="semantic-diff-name">
+        <span className="semantic-diff-name" ref={nameRef}>
           {change.container && <span className="semantic-diff-container">{change.container}.</span>}
           {getDisplayName(change)}
         </span>
@@ -307,7 +316,7 @@ export function SemanticDiffRows({
             className="semantic-diff-row"
             key={`${change.filePath}:binary:${index}`}
             onClick={() => onOpenBinary(change)}
-            title={change.filePath}
+            title={change.oldFilePath && change.oldFilePath !== change.filePath ? getBinaryDisplayName(change) : change.filePath}
           >
             <ChangeIcon changeType={status} />
             <span className="semantic-diff-kind">binary</span>
