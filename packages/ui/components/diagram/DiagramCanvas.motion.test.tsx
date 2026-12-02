@@ -181,6 +181,46 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view().y).toBe(start.y);
   });
 
+  /** A quick sideways throw on the zoomed drawing, let go: it coasts. */
+  const throwLeft = async () => {
+    await act(async () => { pointer('pointerdown', empty(), 600, 300); });
+    for (let i = 1; i <= 8; i++) {
+      await act(async () => { pointer('pointermove', empty(), 600 - i * 12, 300); });
+      await act(() => new Promise(r => setTimeout(r, 6)));
+    }
+    await act(async () => { pointer('pointerup', empty(), 504, 300); });
+  };
+
+  test('a wheel past a bound, then a click before the wheel’s end: the drawing still springs back within the bounds', async () => {
+    await review();
+    const fit = view();
+    // At Fit the drawing fits the frame, so a sideways scroll stretches it past a bound.
+    await act(async () => {
+      canvas().dispatchEvent(new WheelEvent('wheel', { deltaX: -200, bubbles: true, cancelable: true }));
+    });
+    // Fit centres it, so its right-hand bound is twice Fit's left margin.
+    const bound = fit.x * 2;
+    expect(view().x).toBeGreaterThan(bound + 1);
+    await act(async () => { pointer('pointerdown', empty(), 5, 5); pointer('pointerup', empty(), 5, 5); });
+    await wait(400);
+    expect(view().x).toBeCloseTo(bound, 5);
+  });
+
+  test('the press that catches a coasting drawing only stops it: it opens nothing, and is not half of a double click', async () => {
+    await review();
+    await zoomIn();
+    const scale = view().scale;
+    await throwLeft();
+    await wait(30);
+    await act(async () => { pointer('pointerdown', part(1), 300, 200); pointer('pointerup', part(1), 300, 200); });
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    // The next click on the part is a click of its own: its editor opens, and nothing zooms.
+    await act(async () => { pointer('pointerdown', part(1), 300, 200); pointer('pointerup', part(1), 300, 200); });
+    expect(host.querySelector('.ndr-card')).not.toBeNull();
+    await wait(250);
+    expect(view().scale).toBe(scale);
+  });
+
   /** Unmounts the drawing, then counts the animation frames anything asks for over `ms`. */
   async function framesAfterUnmount(ms: number) {
     await act(async () => root!.unmount());

@@ -332,6 +332,8 @@ export function DiagramCanvas({
     panning: boolean;
     /** The hand's recent positions while it pans, for the coast when it lets go. */
     samples?: PanSample[];
+    /** What the press stopped when it landed (`interrupt`): an ease, a coast or a wheel's settle, or nothing. */
+    stopped?: 'ease' | 'coast' | 'wheel' | null;
   } | null>(null);
   // Panning shows the grabbing hand: an attribute on the host, written directly, so a drag's start and end re-render
   // nothing.
@@ -397,8 +399,8 @@ export function DiagramCanvas({
       pressRef.current = null;
       return;
     }
-    // A hand on the drawing stops an ease or a coast where it is.
-    interrupt();
+    // A hand on the drawing stops an ease, a coast or a wheel's settle where it is.
+    const stopped = interrupt();
     if (event.pointerType === 'touch') {
       // The first finger down starts afresh (a lift the canvas never saw
       // leaves no finger behind).
@@ -426,6 +428,7 @@ export function DiagramCanvas({
       // A fingertip wobbles more than a mouse: a tap must still be a tap.
       threshold: event.pointerType === 'touch' ? TOUCH_DRAG_THRESHOLD_PX : DRAG_THRESHOLD_PX,
       panning: false,
+      stopped,
     };
   }, [cancelTap, interrupt, pinchOf, setPanning]);
 
@@ -494,10 +497,8 @@ export function DiagramCanvas({
       // on the diagram, and `targetUnder` answering null would otherwise
       // read as "comment on the whole diagram".
       if (isDiagramControlEvent(event)) {
-        if (press.panning) {
-          setPanning(false);
-          release([]);
-        }
+        if (press.panning) setPanning(false);
+        if (press.panning || press.stopped) release([]);
         return;
       }
       if (press.panning) {
@@ -510,6 +511,11 @@ export function DiagramCanvas({
         release(click ? press.samples ?? [] : []);
         return;
       }
+      // A press that stopped a move and let go without dragging: the camera comes to rest here, back within the bounds
+      // if a wheel had pushed it past them (its settle was stopped with it).
+      if (press.stopped) release([]);
+      // The press that catches a moving drawing only stops it: it is not also a click on what is under it.
+      if (press.stopped === 'coast') return;
       if (!click) return;
       const element = targetUnder(event);
       if (event.pointerType !== 'touch') {
