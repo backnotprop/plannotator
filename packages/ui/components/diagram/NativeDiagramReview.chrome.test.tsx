@@ -18,6 +18,7 @@ import type { DiagramSpec } from '@plannotator/diagrams';
 import { NativeDiagramReview, REF_DOT_SCALE, type NativeDiagramPartContext, type NativeDiagramReviewProps } from './NativeDiagramReview';
 import { NativeDiagramBlock } from './NativeDiagramBlock';
 import { NO_HOVER_QUERY } from './useFrameChrome';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const file = { kind: 'file', title: 'Configuration', path: 'src/config.ts', start: 8 } as const;
@@ -132,7 +133,7 @@ describe.if(hasDom)('native diagram chrome and commenting', () => {
       const zoomIn = buttonNamed('Zoom in', strip())!;
       expect(zoomIn.tabIndex).toBe(0);
       await act(async () => zoomIn.focus());
-      expect(document.activeElement).toBe(zoomIn);
+      expectFocusOn(zoomIn);
       expect(surface().dataset.chrome).toBe('shown');
       await act(async () => root!.unmount());
       root = null;
