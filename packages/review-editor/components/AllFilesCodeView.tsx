@@ -45,6 +45,7 @@ import type { MarkdownFileView } from '../utils/markdownPreview';
 import { buildFileTree, getVisualFileOrder } from '../utils/buildFileTree';
 import { keepArrowClicks } from '../utils/keepArrowClicks';
 import { joinReading, type Reading } from '../utils/readingEngaged';
+import { holdScrollLength, type LengthHold } from '../utils/holdScrollLength';
 import { scrollWithPage, type PageScroll } from '../utils/scrollWithPage';
 import { newLineOf } from '../utils/newLineOf';
 import { fileKind } from '@plannotator/core/file-kind';
@@ -64,6 +65,7 @@ import {
   findChangeElement,
   listDiffChanges,
   placementOf,
+  placeUnrendered,
   readingLineFor,
   renderedUnifiedRange,
   resolveChangeJump,
@@ -893,7 +895,6 @@ const noopAIMarkerClick = () => {};
 
 const SCROLL_SPEED_FRESH_MS = 100;
 const FRAME_MS = 16;
-const SETTLE_FRAMES = 10;
 const SWAP_LEAD_MS = 100;
 
 function stickyHeaderHeight(node: HTMLElement | undefined): number {
@@ -2282,53 +2283,13 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     handle.updateItem(item);
   });
 
-  const heldLengthRef = useRef<((keep?: boolean) => { px: number; height: number } | null) | null>(null);
+  const heldLengthRef = useRef<LengthHold | null>(null);
   const toggleInPlace = useStableCallback((itemId: string, on: boolean) => {
     const root = scrollRef.current;
     const page = root && (scrollsWithPageRef.current ? pageScrollRef.current?.page ?? null : root);
     const node = itemNodeRef.current.get(itemId);
     const most = page ? Math.ceil(node?.isConnected ? node.getBoundingClientRect().height : page.clientHeight) : 0;
-    const held = heldLengthRef.current?.(true) ?? null;
-    if (root && page && (held || (page.scrollTop > 0 && page.scrollHeight - page.scrollTop - page.clientHeight < most))) {
-      const height = held?.height ?? page.scrollHeight;
-      let px = (held?.px ?? 0) + most;
-      root.style.paddingBottom = `${px}px`;
-      let settled = false;
-      let calm = 0;
-      let last = -1;
-      let frame = 0;
-      const settle = () => {
-        const natural = page.scrollHeight - px;
-        calm = natural === last ? calm + 1 : 0;
-        last = natural;
-        if (calm < SETTLE_FRAMES) {
-          frame = requestAnimationFrame(settle);
-          return;
-        }
-        px = Math.min(px, Math.max(0, Math.max(height, page.scrollTop + page.clientHeight) - natural));
-        root.style.paddingBottom = px > 0 ? `${px}px` : '';
-        settled = true;
-      };
-      frame = requestAnimationFrame(settle);
-      const moves = page === document.documentElement ? window : page;
-      const check = () => {
-        if (settled && px > 0 && page.scrollTop + page.clientHeight <= page.scrollHeight - px) heldLengthRef.current?.();
-      };
-      const gesture = () => {
-        if (settled && px === 0) heldLengthRef.current?.();
-      };
-      const gestures = ['wheel', 'touchstart', 'keydown'] as const;
-      moves.addEventListener('scroll', check, { passive: true });
-      for (const type of gestures) document.addEventListener(type, gesture, { capture: true, passive: true });
-      heldLengthRef.current = (keep = false) => {
-        cancelAnimationFrame(frame);
-        moves.removeEventListener('scroll', check);
-        for (const type of gestures) document.removeEventListener(type, gesture, { capture: true });
-        if (!keep) root.style.paddingBottom = '';
-        heldLengthRef.current = null;
-        return settled && px === 0 ? null : { px, height };
-      };
-    }
+    holdScrollLength(heldLengthRef, root, page, most);
     showSemantic(itemId, on);
   });
   useEffect(() => () => void heldLengthRef.current?.(), [fileSetKey]);
@@ -3956,9 +3917,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         }
         // A row of a rendered file outside its rendered lines.
         if (rows === undefined) rows = renderedUnifiedRange(element);
-        const placement: ChangePlacement = rows != null
-          ? (change.unifiedIndex < rows.min ? 'before' : 'after')
-          : (element.getBoundingClientRect().bottom <= readingLine ? 'before' : 'after');
+        const placement = placeUnrendered(rows, change, element.getBoundingClientRect().bottom, readingLine);
         spots.push({ itemId, change, placement, el: null });
       }
     });

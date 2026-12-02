@@ -9,8 +9,9 @@ import { openHeldFolds, semanticFileDiff, type HeldRange } from '../semDiff/sema
 import type { SemanticFileSwitch } from './SemanticFileBadge';
 import { hashString } from '../utils/hashString';
 import { joinReading } from '../utils/readingEngaged';
+import { holdScrollLength, type LengthHold } from '../utils/holdScrollLength';
 
-type Landed = { key: string; result: SemDiffResult; drawn: FileDiffMetadata; on: boolean };
+type Landed = { key: string; result: SemDiffResult; drawn: FileDiffMetadata; on: boolean; oldText: string; newText: string };
 type TabSemantic = { key: string; phase: 'working' } | Landed;
 
 interface Options {
@@ -25,8 +26,10 @@ interface Options {
   plain: FileDiffMetadata;
   /** The tab's scroller: scrolling it counts as reading. */
   scroller: HTMLElement | null;
-  /** Old-side lines a comment, note or the selection sits on: a moved block holding one draws open. */
+  /** Old-side lines a comment, note, AI marker or the selection sits on: a moved block holding one draws open. */
   held: readonly HeldRange[];
+  /** The tab shows Current or Original, not the diff: the engine is not asked until the diff is back. */
+  paused?: boolean;
 }
 
 /**
@@ -37,7 +40,7 @@ interface Options {
  * renamed code" off, for a file the engine does not read, an added or deleted file, or without
  * whole texts that fit the patch (a static patch review): the plain diff, as before.
  */
-export function useSingleFileSemantic({ client, choices, filePath, oldPath, status, patch, fileContents, plain, scroller, held }: Options): {
+export function useSingleFileSemantic({ client, choices, filePath, oldPath, status, patch, fileContents, plain, scroller, held, paused = false }: Options): {
   fileDiff: FileDiffMetadata;
   semantic: SemanticFileSwitch | undefined;
 } {
@@ -48,11 +51,13 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
   const [state, setState] = useState<TabSemantic | null>(null);
   const current = state?.key === key ? state : null;
 
-  // Engaged: a wheel, touch, key, press or focus in a comment box since the file was drawn, or the tab scrolled.
+  // Engaged: a wheel, touch, key, press or focus in a comment box since the diff was drawn (the
+  // file opened, or the tab back on Diff from Current or Original), or the tab scrolled.
   const engagedRef = useRef(false);
   const readingRef = useRef<ReturnType<typeof joinReading> | null>(null);
   useEffect(() => {
     engagedRef.current = false;
+    if (paused) return;
     const reading = scroller ? joinReading(scroller) : null;
     readingRef.current = reading;
     const engage = () => {
@@ -77,7 +82,7 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
       reading?.leave();
       if (readingRef.current === reading) readingRef.current = null;
     };
-  }, [scroller, key]);
+  }, [scroller, key, paused]);
 
   // "Show moved & renamed code" switched on with the tab open: asked for, so drawn at once.
   const wasEnabledRef = useRef(enabled);
@@ -91,15 +96,24 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
   choicesRef.current = choices;
   const oldText = texts?.old ?? null;
   const newText = texts?.new ?? null;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
+    // Current or Original shown: nothing is asked, and what has landed is kept for the diff's return.
+    if (paused) return;
     if (!eligible || oldText == null || newText == null || !client) {
       setState(null);
       return;
     }
+    const kept = stateRef.current;
+    if (kept && 'result' in kept && kept.key === key && kept.oldText === oldText && kept.newText === newText) return;
     const controller = new AbortController();
     setState({ key, phase: 'working' });
     void client.diff(filePath, oldText, newText, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
+      // Asked for by switching the setting on: this answer is the one asked for, drawn or not.
+      const asked = askedRef.current;
+      askedRef.current = false;
       const drawn = result
         ? semanticFileDiff(result, { path: filePath, oldPath }, oldText, newText, `${filePath}#semantic#${hashString(patch)}#${hashString(result.patch)}`)
         : null;
@@ -109,29 +123,42 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
       }
       const choice = choicesRef.current?.get(key);
       const engaged = engagedRef.current || readingRef.current?.engaged() === true || (scroller?.scrollTop ?? 0) > 0;
-      const on = choice ?? (askedRef.current || !engaged);
-      askedRef.current = false;
-      setState({ key, result, drawn, on });
+      const on = choice ?? (asked || !engaged);
+      setState({ key, result, drawn, on, oldText, newText });
     });
     return () => controller.abort();
     // `scroller` is read when the result lands, not a reason to ask again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eligible, client, key, filePath, oldPath, oldText, newText]);
+  }, [paused, eligible, client, key, filePath, oldPath, oldText, newText]);
+
+  // A flip keeps the person's place as All changes' does: near the end of the file, the
+  // drawing that comes out shorter does not pull the scroll up to the new end.
+  const lengthRef = useRef<LengthHold | null>(null);
+  const holdPlace = useCallback(() => {
+    // Padded inside the scroller: OverlayScrollbars sizes its viewport by its own padding.
+    const content = scroller?.firstElementChild instanceof HTMLElement ? scroller.firstElementChild : null;
+    holdScrollLength(lengthRef, content, scroller, scroller?.scrollHeight ?? 0);
+  }, [scroller]);
+  useEffect(() => () => void lengthRef.current?.(), [scroller, key]);
 
   // The switch flipped in All changes: the tab follows.
   useEffect(() => choices?.subscribe((changed, on) => {
     if (changed !== key) return;
-    setState((previous) => (previous && previous.key === key && 'result' in previous && previous.on !== on ? { ...previous, on } : previous));
-  }), [choices, key]);
+    const previous = stateRef.current;
+    if (!previous || previous.key !== key || !('result' in previous) || previous.on === on) return;
+    holdPlace();
+    setState({ ...previous, on });
+  }), [choices, key, holdPlace]);
 
   const landed = current && 'result' in current ? current : null;
   const on = landed?.on === true;
   const onToggle = useCallback(() => {
     if (!landed) return;
     const next = !landed.on;
+    holdPlace();
     setState((previous) => (previous && previous.key === landed.key && 'result' in previous ? { ...previous, on: next } : previous));
     choicesRef.current?.set(landed.key, next);
-  }, [landed]);
+  }, [landed, holdPlace]);
 
   // Same object while the same folds are open, so Pierre is handed a new diff only when the drawing changes.
   const openRef = useRef<{ source: FileDiffMetadata; diff: FileDiffMetadata } | null>(null);

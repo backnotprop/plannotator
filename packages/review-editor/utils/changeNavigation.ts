@@ -106,14 +106,41 @@ export function placementOf(
   return 'at';
 }
 
-/** The rendered first line of a change, inside `root` (shadow roots included). */
+/**
+ * The rendered first line of a change, inside `root` (shadow roots included). A run of removed
+ * lines that starts inside a closed moved block of a semantic diff has no rows of its own: Pierre
+ * draws the block as one fold row ("Moved N lines", `data-semantic-fold-start/-end`, old lines),
+ * which then stands for the change.
+ */
 export function findChangeElement(root: ParentNode, change: DiffChange): HTMLElement | null {
   const selector = `[data-line-type^="change-"][data-line-index^="${change.unifiedIndex},"]`;
   for (const searchRoot of getSearchRoots(root)) {
     const el = searchRoot.querySelector?.(selector);
     if (el instanceof HTMLElement) return el;
   }
+  if (change.side !== 'deletions') return null;
+  for (const searchRoot of getSearchRoots(root)) {
+    for (const fold of searchRoot.querySelectorAll?.('[data-semantic-fold][data-semantic-fold-start]') ?? []) {
+      const start = Number.parseInt(fold.getAttribute('data-semantic-fold-start') ?? '', 10);
+      const end = Number.parseInt(fold.getAttribute('data-semantic-fold-end') ?? '', 10);
+      if (fold instanceof HTMLElement && change.lineNumber >= start && change.lineNumber <= (Number.isFinite(end) ? end : start)) return fold;
+    }
+  }
   return null;
+}
+
+/**
+ * Where a change sits that has no rendered row: before the rendered rows or after them, or, with
+ * none rendered, by the file's box against the reading line.
+ */
+export function placeUnrendered(
+  rows: { min: number; max: number } | null,
+  change: DiffChange,
+  fileBottom: number,
+  readingLine: number,
+): ChangePlacement {
+  if (rows != null) return change.unifiedIndex < rows.min ? 'before' : 'after';
+  return fileBottom <= readingLine ? 'before' : 'after';
 }
 
 /** The unified rows Pierre has rendered inside `root`, or null when none. */

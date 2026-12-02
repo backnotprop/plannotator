@@ -74,7 +74,9 @@ import {
   findChangeElement,
   listDiffChanges,
   placementOf,
+  placeUnrendered,
   readingLineFor,
+  renderedUnifiedRange,
   resolveChangeJump,
   type ChangePlacement,
 } from '../utils/changeNavigation';
@@ -590,11 +592,37 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     }
   }, [patch, filePath, oldPath, fileContents, fileDiff]);
 
+  // Derive AI markers for the current file's lines
+  const aiLineAnnotations = useMemo(() => {
+    if (!aiMessages.length) return [];
+    return aiMessages
+      .filter(m => m.question.lineStart != null && m.question.lineEnd != null)
+      .map(({ question, response }) => ({
+        side: question.side === 'new' ? 'additions' as const : 'deletions' as const,
+        lineNumber: question.lineEnd!,
+        metadata: {
+          annotationId: question.id,
+          type: 'comment' as CodeAnnotationType,
+          kind: 'ai-marker' as const,
+          questionId: question.id,
+          promptPreview: question.prompt.slice(0, 40) + (question.prompt.length > 40 ? '...' : ''),
+          hasResponse: !!response.text && !response.error,
+          isStreaming: response.isStreaming,
+        } as DiffAnnotationMetadata,
+      }));
+  }, [aiMessages]);
+
+  const hostNoteAnnotations = useMemo(
+    () => projectHostLineNotes(hostLineNotes, filePath),
+    [hostLineNotes, filePath],
+  );
+
   // Moves and renames drawn as All changes draws them, with its switch in the header's chip.
   // `drawnDiff` is what Pierre draws: the semantic diff, or `augmentedDiff` as before.
+  // A moved block holding a note, an AI marker, a comment or the selection draws open.
   const heldLines = useMemo(
-    () => heldOldLines(projectHostLineNotes(hostLineNotes, filePath), annotations, pendingSelection),
-    [hostLineNotes, filePath, annotations, pendingSelection],
+    () => heldOldLines([...hostNoteAnnotations, ...aiLineAnnotations], annotations, pendingSelection),
+    [hostNoteAnnotations, aiLineAnnotations, annotations, pendingSelection],
   );
   const { fileDiff: drawnDiff, semantic: semanticSwitch } = useSingleFileSemantic({
     client: semDiffClient,
@@ -607,6 +635,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     plain: augmentedDiff,
     scroller: viewport,
     held: heldLines,
+    paused: !!bodyOverride,
   });
 
   const chooseMarkdownView = useCallback((view: MarkdownFileView) => {
@@ -865,30 +894,6 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       }));
   }, [annotations]);
 
-  // Derive AI markers for the current file's lines
-  const aiLineAnnotations = useMemo(() => {
-    if (!aiMessages.length) return [];
-    return aiMessages
-      .filter(m => m.question.lineStart != null && m.question.lineEnd != null)
-      .map(({ question, response }) => ({
-        side: question.side === 'new' ? 'additions' as const : 'deletions' as const,
-        lineNumber: question.lineEnd!,
-        metadata: {
-          annotationId: question.id,
-          type: 'comment' as CodeAnnotationType,
-          kind: 'ai-marker' as const,
-          questionId: question.id,
-          promptPreview: question.prompt.slice(0, 40) + (question.prompt.length > 40 ? '...' : ''),
-          hasResponse: !!response.text && !response.error,
-          isStreaming: response.isStreaming,
-        } as DiffAnnotationMetadata,
-      }));
-  }, [aiMessages]);
-
-  const hostNoteAnnotations = useMemo(
-    () => projectHostLineNotes(hostLineNotes, filePath),
-    [hostLineNotes, filePath],
-  );
   const mergedAnnotations = useMemo(
     () => (hostNoteAnnotations.length > 0
       ? [...hostNoteAnnotations, ...lineAnnotations, ...aiLineAnnotations]
@@ -1028,7 +1033,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     handleLineSelectionInteraction('range-gesture', range);
   }, [handleLineSelectionInteraction]);
   // N / Shift+N: the next / previous change of this file (#1543). Single-file
-  // diffs are not line-virtualized, so every change's first line is in the DOM.
+  // diffs are not line-virtualized, so every change's first line is in the DOM,
+  // or the closed moved block standing for it (findChangeElement).
   const changes = useMemo(() => listDiffChanges(drawnDiff?.hunks), [drawnDiff]);
   // The change the last jump landed on, while it is still on screen.
   const changeCursorRef = useRef<number | null>(null);
@@ -1044,20 +1050,26 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       atBottom: container.scrollTop + container.clientHeight >= container.scrollHeight - 1,
     });
     const elements = changes.map((change) => findChangeElement(container, change));
-    const placements = elements.map((el): ChangePlacement => {
-      // Not rendered (should not happen here): count it by its order.
-      if (!el) return 'after';
-      return placementOf(el.getBoundingClientRect(), readingLine);
+    let rows: { min: number; max: number } | null | undefined;
+    const placements = elements.map((el, index): ChangePlacement => {
+      if (el) return placementOf(el.getBoundingClientRect(), readingLine);
+      // Not rendered (should not happen here): placed by the rows that are, as All changes does.
+      if (rows === undefined) rows = renderedUnifiedRange(container);
+      return placeUnrendered(rows, changes[index]!, view.bottom, readingLine);
     });
     const cursor = changeCursorRef.current;
     const cursorEl = cursor != null ? elements[cursor] : null;
     const cursorRect = cursorEl?.getBoundingClientRect();
     const cursorOnScreen = !!cursorRect && cursorRect.bottom > view.top && cursorRect.top < view.bottom;
-    const target = resolveChangeJump(placements, direction, cursorOnScreen ? cursor : null);
+    let target = resolveChangeJump(placements, direction, cursorOnScreen ? cursor : null);
+    // A change with nothing on screen to land on is stepped over, never a key that stops working.
+    while (target != null && !elements[target]) {
+      const further = direction === 'next' ? target + 1 : target - 1;
+      target = further >= 0 && further < elements.length ? further : null;
+    }
     // No change that way: leave the key to anyone else.
     if (target == null) return false;
-    const el = elements[target];
-    if (!el) return false;
+    const el = elements[target]!;
     changeCursorRef.current = target;
     const rect = el.getBoundingClientRect();
     const top = container.scrollTop + (rect.top - view.top) - view.height / 2 + rect.height / 2;

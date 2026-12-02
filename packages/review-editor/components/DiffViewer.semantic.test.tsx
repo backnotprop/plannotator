@@ -10,7 +10,7 @@
  *
  * DOM-gated (DOM_TESTS=1), listed in tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { configStore } from '@plannotator/ui/config';
@@ -22,9 +22,46 @@ interface Drawn {
   cacheKey?: string;
   isPartial?: boolean;
   semanticOperations?: unknown[];
-  semanticFolds?: unknown[];
+  semanticFolds?: { old: { start: number; end: number } }[];
+  hunks?: {
+    unifiedLineStart: number;
+    deletionStart: number;
+    hunkContent: ({ type: 'context'; lines: number } | { type: 'change'; deletions: number; additions: number })[];
+  }[];
 }
 let drawn: Drawn | null = null;
+
+/**
+ * The rows the stand-in paints, as the fork's DiffLayout does: one row per line with its unified
+ * index (`data-line-index`), and a closed moved block as ONE fold row with no line index
+ * (`data-semantic-fold-start/-end`, old lines). `data-row` is its place on screen (ROW px each).
+ */
+function paintRows(fileDiff: Drawn) {
+  const rows: React.ReactNode[] = [];
+  const painted = new Set<number>();
+  let visual = 0;
+  const row = (props: Record<string, string | number>) => rows.push(<div key={visual} data-row={visual++} {...props} />);
+  for (const hunk of fileDiff.hunks ?? []) {
+    let unified = hunk.unifiedLineStart;
+    let oldLine = hunk.deletionStart;
+    for (const content of hunk.hunkContent) {
+      if (content.type === 'context') {
+        for (let i = 0; i < content.lines; i += 1, unified += 1, oldLine += 1) row({ 'data-line-type': 'context', 'data-line-index': `${unified},${unified}` });
+        continue;
+      }
+      for (let i = 0; i < content.deletions; i += 1, unified += 1, oldLine += 1) {
+        const fold = fileDiff.semanticFolds?.find((f) => oldLine >= f.old.start && oldLine <= f.old.end);
+        if (!fold) row({ 'data-line-type': 'change-deletion', 'data-line-index': `${unified},${unified}` });
+        else if (!painted.has(fold.old.start)) {
+          painted.add(fold.old.start);
+          row({ 'data-semantic-fold': '', 'data-semantic-fold-start': fold.old.start, 'data-semantic-fold-end': fold.old.end, 'data-line-type': 'change-deletion' });
+        }
+      }
+      for (let i = 0; i < content.additions; i += 1, unified += 1) row({ 'data-line-type': 'change-addition', 'data-line-index': `${unified},${unified}` });
+    }
+  }
+  return <div data-stand-in-rows>{rows}</div>;
+}
 
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
 const realResolveSyntaxTheme = (await import('@plannotator/ui/utils/syntaxTheme')).resolveSyntaxTheme;
@@ -44,7 +81,7 @@ mock.module('@pierre/diffs/react', () => ({
   ...realPierreDiffsReact,
   FileDiff: function MockFileDiff({ fileDiff }: { fileDiff: Drawn }) {
     drawn = fileDiff;
-    return null;
+    return paintRows(fileDiff);
   },
 }));
 
@@ -144,9 +181,9 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     );
   }
 
-  async function mount(props: Partial<React.ComponentProps<typeof DiffViewer>>) {
+  async function mount(props: Partial<React.ComponentProps<typeof DiffViewer>>, texts = { old: OLD, new: NEW }, diffShown = true) {
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ oldContent: OLD, newContent: NEW }), { headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+      new Response(JSON.stringify({ oldContent: texts.old, newContent: texts.new }), { headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -155,7 +192,7 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
       await sleep(25);
     });
     // The whole texts are in: Pierre has the full (not partial) diff.
-    expect(await waitUntil(() => drawn?.isPartial === false)).toBe(true);
+    if (diffShown) expect(await waitUntil(() => drawn?.isPartial === false)).toBe(true);
   }
 
   const note = () => document.querySelector('[data-semantic-note]')?.getAttribute('data-semantic-note') ?? null;
@@ -190,6 +227,7 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     expect(await waitUntil(isSemantic)).toBe(true);
     expect(asked).toEqual([PATH]);
     expect(drawn?.semanticFolds).toHaveLength(1);
+    expect(drawn?.cacheKey).toMatch(/^src\/buoys\.ts#semantic#[^#:]+#[^#:]+$/);
     expect(note()).toBe('semantic');
   });
 
@@ -250,6 +288,88 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     await mount({ semDiffClient: client, semanticChoices: createSemanticChoices(), annotations: [comment] });
     expect(await waitUntil(isSemantic)).toBe(true);
     expect(drawn?.semanticFolds ?? []).toHaveLength(0);
+    // Its own key, so Pierre never reuses the folded drawing for the open one.
+    expect(drawn?.cacheKey).toMatch(/^src\/buoys\.ts#semantic#[^#]+#[^#]+:open5$/);
+  });
+
+  test('a moved block holding an AI question on its old lines draws open', async () => {
+    const ai = { question: { id: 'q1', lineStart: 6, lineEnd: 6, side: 'old', prompt: 'Charlie Dunn asks: still sunk?' }, response: { text: 'yes' } };
+    const { client } = fakeClient();
+    await mount({ semDiffClient: client, semanticChoices: createSemanticChoices(), aiMessages: [ai] as never });
+    expect(await waitUntil(isSemantic)).toBe(true);
+    expect(drawn?.semanticFolds ?? []).toHaveLength(0);
+  });
+
+  test('a moved block holding the selection on its old lines draws open', async () => {
+    const { client } = fakeClient();
+    await mount({ semDiffClient: client, semanticChoices: createSemanticChoices(), pendingSelection: { start: 5, end: 6, side: 'deletions' } as never });
+    expect(await waitUntil(isSemantic)).toBe(true);
+    expect(drawn?.semanticFolds ?? []).toHaveLength(0);
+  });
+
+  test('focus in a comment box counts as reading: a result landing then is offered off', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { client } = fakeClient(MOVED, gate);
+    await mount({ semDiffClient: client, semanticChoices: createSemanticChoices() });
+    const box = document.createElement('textarea');
+    document.body.appendChild(box);
+    box.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
+    await act(async () => {
+      release();
+      await sleep(25);
+    });
+    expect(await waitUntil(() => note() === 'off')).toBe(true);
+    expect(isSemantic()).toBe(false);
+  });
+
+  test('a choice belongs to one diff of the file: when its patch changes, the file is drawn again by the rule', async () => {
+    const choices = createSemanticChoices();
+    const { client, asked } = fakeClient();
+    await mount({ semDiffClient: client, semanticChoices: choices });
+    expect(await waitUntil(isSemantic)).toBe(true);
+    await flip();
+    expect(note()).toBe('off');
+    const changed = PATCH.replace('index 3919e2c..8d27a5f', 'index 3919e2c..8d27a5e');
+    await act(async () => root!.render(view({ semDiffClient: client, semanticChoices: choices, patch: changed })));
+    expect(await waitUntil(() => asked.length === 2 && isSemantic())).toBe(true);
+    expect(note()).toBe('semantic');
+    expect(choices.get(semanticChoiceKey(PATH, changed))).toBeUndefined();
+  });
+
+  test('Current or Original shown: the engine is not asked; back on Diff it is, and the answer is drawn', async () => {
+    const choices = createSemanticChoices();
+    const { client, asked } = fakeClient();
+    await mount({ semDiffClient: client, semanticChoices: choices, bodyOverride: <div>Current text</div> }, { old: OLD, new: NEW }, false);
+    await act(async () => {
+      await sleep(100);
+    });
+    expect(drawn).toBeNull();
+    expect(asked).toEqual([]);
+    // Reading the whole file before coming back does not count against the diff drawn on return.
+    document.dispatchEvent(new Event('wheel'));
+    await act(async () => root!.render(view({ semDiffClient: client, semanticChoices: choices })));
+    expect(await waitUntil(isSemantic)).toBe(true);
+    expect(asked).toEqual([PATH]);
+    expect(note()).toBe('semantic');
+  });
+
+  test('switched on with the tab open and the engine finds nothing: a later answer after reading is offered off', async () => {
+    configStore.set('diffSemantic', false);
+    const first = fakeClient(null);
+    const choices = createSemanticChoices();
+    await mount({ semDiffClient: first.client, semanticChoices: choices });
+    await act(async () => configStore.set('diffSemantic', true));
+    expect(await waitUntil(() => first.asked.length === 1)).toBe(true);
+    await act(async () => {
+      await sleep(25);
+    });
+    expect(note()).toBeNull();
+    document.dispatchEvent(new Event('wheel'));
+    const second = fakeClient();
+    await act(async () => root!.render(view({ semDiffClient: second.client, semanticChoices: choices })));
+    expect(await waitUntil(() => note() === 'off')).toBe(true);
+    expect(isSemantic()).toBe(false);
   });
 
   test('"Show moved & renamed code" off: the engine is not asked and the tab is plain, with no switch', async () => {
@@ -277,5 +397,120 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
       root = null;
       drawn = null;
     }
+  });
+
+  // happy-dom has no layout: each painted row sits at its `data-row` (ROW px a row), every other
+  // box is the VIEW px tall viewport, and the scroll position is held here.
+  describe('with rows placed on screen', () => {
+    const ROW = 30;
+    const VIEW = 200;
+    let scrollTop = 0;
+    let scrollHeight = 17 * ROW;
+    const saved = { rect: HTMLElement.prototype.getBoundingClientRect, scrollTo: HTMLElement.prototype.scrollTo };
+
+    beforeEach(() => {
+      scrollTop = 0;
+      scrollHeight = 17 * ROW;
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+        const at = this.getAttribute('data-row');
+        const top = at == null ? 0 : Number(at) * ROW - scrollTop;
+        const height = at == null ? VIEW : ROW;
+        return { top, bottom: top + height, height, left: 0, right: 800, width: 800, x: 0, y: top, toJSON() {} } as DOMRect;
+      };
+      HTMLElement.prototype.scrollTo = function (options?: ScrollToOptions | number) {
+        if (typeof options === 'object' && typeof options?.top === 'number') scrollTop = options.top;
+      } as typeof HTMLElement.prototype.scrollTo;
+      Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true, get: () => scrollTop, set: () => {} });
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => VIEW });
+    });
+
+    afterEach(() => {
+      HTMLElement.prototype.getBoundingClientRect = saved.rect;
+      HTMLElement.prototype.scrollTo = saved.scrollTo;
+      delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop;
+      delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    });
+
+    // dropAnchor moved from the top to the end, the header comment and hoistSail edited: four
+    // changes, the second a run of removed lines that starts inside the closed moved block.
+    const TOOLS = 'src/tools.ts';
+    const TOOLS_OLD = '// harbor tools, v1\n\nexport function dropAnchor(depth: number) {\n  return depth * 3;\n}\n\nexport function chainLength(depth: number) {\n  return depth * 2;\n}\n\nexport function hoistSail(knots: number) {\n  return knots > 20;\n}\n';
+    const TOOLS_NEW = '// harbor tools, v2\n\nexport function chainLength(depth: number) {\n  return depth * 2;\n}\n\nexport function hoistSail(knots: number) {\n  return knots > 25;\n}\n\nexport function dropAnchor(depth: number) {\n  return depth * 3;\n}\n';
+    const TOOLS_PATCH = [
+      `diff --git a/${TOOLS} b/${TOOLS}`,
+      'index 062abea..a3dc024 100644',
+      `--- a/${TOOLS}`,
+      `+++ b/${TOOLS}`,
+      '@@ -1,13 +1,13 @@',
+      '-// harbor tools, v1',
+      '-',
+      '-export function dropAnchor(depth: number) {',
+      '-  return depth * 3;',
+      '-}',
+      '+// harbor tools, v2',
+      ' ',
+      ' export function chainLength(depth: number) {',
+      '   return depth * 2;',
+      ' }',
+      ' ',
+      ' export function hoistSail(knots: number) {',
+      '-  return knots > 20;',
+      '+  return knots > 25;',
+      '+}',
+      '+',
+      '+export function dropAnchor(depth: number) {',
+      '+  return depth * 3;',
+      ' }',
+      '',
+    ].join('\n');
+    const TOOLS_MOVED: SemDiffResult = {
+      semanticOperations: [{ type: 'moved', lines: { old: [{ start: 3, end: 5, spanIndex: 0 }], new: [{ start: 11, end: 13, spanIndex: 0 }] } }] as never,
+      semanticFolds: [{ old: { start: 3, end: 5 }, operations: [0], counts: { moved: 3, edited: 0, removed: 0 } }] as never,
+      patch: `diff --git a/${TOOLS} b/${TOOLS}\n--- a/${TOOLS}\n+++ b/${TOOLS}\n@@ -1,13 +1,13 @@\n-// harbor tools, v1\n+// harbor tools, v2\n \n-export function dropAnchor(depth: number) {\n-  return depth * 3;\n-}\n-\n export function chainLength(depth: number) {\n   return depth * 2;\n }\n \n export function hoistSail(knots: number) {\n-  return knots > 20;\n+  return knots > 25;\n }\n+\n+export function dropAnchor(depth: number) {\n+  return depth * 3;\n+}\n`,
+      summary: { counts: { moved: 1 } } as never,
+    };
+    // Where each change's row (or the fold row standing for it) is painted, centred in the view.
+    const centred = (row: number) => Math.max(0, row * ROW - VIEW / 2 + ROW / 2);
+    const press = async (shift = false) => {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: shift ? 'N' : 'n', shiftKey: shift, bubbles: true }));
+      });
+    };
+
+    test('N and Shift+N walk every change, the closed moved block included, and never stop on it', async () => {
+      const { client } = fakeClient(TOOLS_MOVED);
+      await mount({ patch: TOOLS_PATCH, filePath: TOOLS, diffStyle: 'unified', changeNavigation: true, semDiffClient: client, semanticChoices: createSemanticChoices() }, { old: TOOLS_OLD, new: TOOLS_NEW });
+      expect(await waitUntil(isSemantic)).toBe(true);
+      expect(document.querySelectorAll('[data-semantic-fold]')).toHaveLength(1);
+      // The rows: header -/+ (0, 1), blank, the fold (3), a removed blank, five context, hoistSail -/+ (10, 11), }, then dropAnchor added (13..16).
+      const stops: number[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        await press();
+        stops.push(scrollTop);
+      }
+      expect(stops).toEqual([centred(0), centred(3), centred(10), centred(13)]);
+      const back: number[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        await press(true);
+        back.push(scrollTop);
+      }
+      expect(back).toEqual([centred(10), centred(3), centred(0)]);
+    });
+
+    test('the switch flipped at the end of the file keeps the place: the length is held while the file redraws', async () => {
+      const { client } = fakeClient();
+      await mount({ semDiffClient: client, semanticChoices: createSemanticChoices() });
+      expect(await waitUntil(isSemantic)).toBe(true);
+      // Scrolled to the end of the file.
+      scrollTop = scrollHeight - VIEW;
+      // The diff's scroller padded at the bottom (the popover's focus guards carry a 0px padding of their own).
+      const padded = () => [...document.querySelectorAll<HTMLElement>('*')].some((el) => Number.parseFloat(el.style.paddingBottom) > 0);
+      expect(padded()).toBe(false);
+      await flip();
+      expect(isSemantic()).toBe(false);
+      expect(padded()).toBe(true);
+    });
   });
 });
