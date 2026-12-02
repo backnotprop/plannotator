@@ -21,7 +21,7 @@
  *
  * Shots land in PLANNOTATOR_E2E_PROOF_DIR/docket.
  */
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, request, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -98,6 +98,8 @@ const rowsNow = () => (stacked ? [...pulls.filter((p) => p !== SPLIT && p !== PA
 let url = '';
 let root = '';
 let writes: { keys: unknown; on: unknown }[] = [];
+/** The spec's own reads of the Inbox: not the page's `page.request`, which dies with the page's context (see `real`). */
+let api: APIRequestContext;
 
 test.describe.configure({ mode: 'serial' });
 test.use({ actionTimeout: 20_000 });
@@ -135,15 +137,21 @@ test.beforeAll(async () => {
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(dataDir);
   url = started.stdout.trim();
+  api = await request.newContext();
 });
 
 test.afterAll(async () => {
+  await api?.dispose();
   await removeInboxScratch();
 });
 
-/** The Inbox's own docket and marks, as its list answer carries them. `page.request` is never answered by the page's routes. */
-async function real(page: Page): Promise<{ docket?: Record<string, unknown>; marked_reviewed?: Record<string, unknown> }> {
-  const answer = await page.request.get(`${url}api/inbox/pulls`);
+/**
+ * The Inbox's own docket and marks, as its list answer carries them. The page's routes call this too, so it reads
+ * through the spec's own `api`, never the page's routes. It used `page.request`, which belongs to the page's context:
+ * a list refetch still in a route handler when the test closed that context got "Response has been disposed".
+ */
+async function real(): Promise<{ docket?: Record<string, unknown>; marked_reviewed?: Record<string, unknown> }> {
+  const answer = await api.get(`${url}api/inbox/pulls`);
   const json = (await answer.json()) as { docket?: Record<string, unknown>; marked_reviewed?: Record<string, unknown> };
   return { docket: json.docket ?? {}, marked_reviewed: json.marked_reviewed ?? {} };
 }
@@ -156,11 +164,11 @@ async function open(browser: Browser, viewport = { width: 1440, height: 900 }): 
   const board = () => ({ fetched_at: ago(60_000), hosts: [{ cli: 'gh', host: 'github.com', login: 'charlie-dunn' }], pulls, links: {}, projects: PROJECTS, cards: {}, clis: { gh: 'signed_in' }, unsigned: [] });
   await page.route(
     (u) => u.pathname === '/api/inbox/pulls',
-    async (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { ...board(), ...(await real(page)) } }) : route.continue()),
+    async (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { ...board(), ...(await real()) } }) : route.continue()),
   );
   await page.route(
     (u) => u.pathname === '/api/inbox/reviews',
-    async (route) => route.fulfill({ json: { fetched_at: ago(60_000), hosts: board().hosts, rows: rowsNow(), projects: PROJECTS, ...(await real(page)) } }),
+    async (route) => route.fulfill({ json: { fetched_at: ago(60_000), hosts: board().hosts, rows: rowsNow(), projects: PROJECTS, ...(await real()) } }),
   );
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/inbox/pulls/docket') {
@@ -171,6 +179,12 @@ async function open(browser: Browser, viewport = { width: 1440, height: 900 }): 
   await page.goto(`${url}#reviews`);
   await expect(page.locator(`[data-reviews-row="${RECEIPT.key}"]`)).toBeVisible({ timeout: 30_000 });
   return { context, page };
+}
+
+/** Closes a window from `open`: its routes are taken off first, and a handler still running is waited for. */
+async function shut({ context, page }: { context: BrowserContext; page: Page }) {
+  await page.unrouteAll({ behavior: 'wait' });
+  await context.close();
 }
 
 async function shot(page: Page, name: string) {
@@ -197,7 +211,7 @@ test('Add to docket, kept over a reload, the Docket view with the board beside i
     await expect(receipt.locator('.ib-rvr-mark [data-card-mark-kind="pr"]')).toHaveCount(0);
     await expect(exported.locator('[data-docket-mark]')).toHaveCount(0);
     await expect.poll(() => writes).toEqual([{ keys: [RECEIPT.key], on: true }]);
-    await expect.poll(async () => Object.keys((await real(page)).docket ?? {})).toEqual([RECEIPT.key]);
+    await expect.poll(async () => Object.keys((await real()).docket ?? {})).toEqual([RECEIPT.key]);
     // Nothing moves: the slot and the title where the row out of the docket has its own.
     const slotX = (row: typeof receipt) => row.locator('.ib-rvr-mark').evaluate((el) => Math.round(el.getBoundingClientRect().left));
     expect(await slotX(receipt)).toBe(await slotX(exported));
@@ -236,12 +250,12 @@ test('Add to docket, kept over a reload, the Docket view with the board beside i
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(async () => Object.keys((await real(page)).docket ?? {})).toEqual([]);
+    await expect.poll(async () => Object.keys((await real()).docket ?? {})).toEqual([]);
     await page.goto(`${url}#reviews&view=docket`);
     await expect(page.locator('[data-pulls-empty="view-docket"]')).toHaveText('Nothing in your docket', { timeout: 30_000 });
     await shot(page, '03-empty.png');
   } finally {
-    await context.close();
+    await shut({ context, page });
   }
 });
 
@@ -261,7 +275,7 @@ test('a stack with one layer in the docket: the layer’s mark in its PR icon’
     await expect(top.locator('.ib-rvr-l1 > .ib-rvr-mark > [data-docket-mark]')).toHaveAttribute('aria-label', 'Docket');
     await expect(bottom.locator('[data-docket-mark]')).toHaveCount(0);
     await expect(page.locator(`[data-reviews-row="${PAGES.key}"] .ib-rvr-l1 > .ib-rvr-mark > [data-docket-mark]`)).toHaveCount(1);
-    await expect.poll(async () => Object.keys((await real(page)).docket ?? {})).toEqual([PAGES.key]);
+    await expect.poll(async () => Object.keys((await real()).docket ?? {})).toEqual([PAGES.key]);
     // The layer's mark sits in its PR icon's slot, right of the tree line, in the other layer's icon column; the titles line up.
     const mark = (await top.locator('[data-docket-mark]').boundingBox())!;
     const tree = (await top.locator('[data-reviews-tree]').boundingBox())!;
@@ -272,7 +286,7 @@ test('a stack with one layer in the docket: the layer’s mark in its PR icon’
     expect(await layerTitle(top)).toBe(await layerTitle(bottom));
     await shot(page, '04-stack-layer.png');
   } finally {
-    await desk.context.close();
+    await shut(desk);
   }
 
   // A phone: Reviews in the Docket view → Pull requests → Back lands on the Docket view again.
@@ -290,6 +304,6 @@ test('a stack with one layer in the docket: the layer’s mark in its PR icon’
   } finally {
     pulls = [RECEIPT, EXPORT];
     stacked = false;
-    await phone.context.close();
+    await shut(phone);
   }
 });
