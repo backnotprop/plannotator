@@ -94,6 +94,30 @@ test('generated and oversized files are skipped before the worker, a failed file
   });
 });
 
+test('a new or deleted file too big or too slow for the engine has no rows and is not a file that could not be read', async () => {
+  const asked: string[] = [];
+  const client: SemDiffClient = {
+    supports: () => true,
+    diff: async () => null,
+    attempt: async (path) => {
+      asked.push(path);
+      return { result: null, failed: true };
+    },
+    dispose: () => {},
+  };
+  const huge = 'function a() {}\n'.repeat(SEM_DIFF_MAX_CHARS / 8);
+  const read = async (file: { path: string }) =>
+    file.path === 'src/big-new.ts' ? { oldContent: null, newContent: huge }
+      : file.path === 'src/big-gone.ts' ? { oldContent: huge, newContent: null }
+        : { oldContent: null, newContent: 'export function slow() {}\n' };
+  const files = ['src/big-new.ts', 'src/big-gone.ts', 'src/slow-new.ts'].map((path) => ({ path }));
+  const answer = (await computeReviewSemanticDiff(files, client, read, new AbortController().signal)) as SemanticDiffOkResponse;
+  expect(asked).toEqual(['src/slow-new.ts']);
+  expect(answer.changes).toEqual([]);
+  expect(answer.unreadFiles).toBeUndefined();
+  expect(answer.summary).toMatchObject({ fileCount: 0, total: 0 });
+});
+
 test('a new file is read against nothing and a deleted one the other way, so each of their declarations is listed and counted', async () => {
   const text = 'export function springTide() {\n  return 14;\n}\n\nexport class TideTable {}\n';
   const asked: [string, string, string][] = [];

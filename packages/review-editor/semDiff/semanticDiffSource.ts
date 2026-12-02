@@ -77,12 +77,14 @@ export async function computeReviewSemanticDiff(
       // A new file is read against nothing, a deleted one the other way: each of its declarations is a row.
       const oldContent = contents.oldContent ?? '';
       const newContent = contents.newContent ?? '';
+      // A new or deleted file too big for the engine, or too slow, simply has no rows: it is not a file that could not be read.
+      const whole = contents.oldContent == null || contents.newContent == null;
       if (oldContent.length + newContent.length > SEM_DIFF_MAX_CHARS) {
-        unread.push({ path: file.path, reason: 'too-large' });
+        if (!whole) unread.push({ path: file.path, reason: 'too-large' });
         continue;
       }
       const plain = await client.attempt(file.path, oldContent, newContent, signal, undefined, true);
-      if (plain.failed) unread.push({ path: file.path, reason: 'timed-out' });
+      if (plain.failed && !whole) unread.push({ path: file.path, reason: 'timed-out' });
       const powered = opinion && !plain.failed && contents.oldContent != null && contents.newContent != null
         ? await client.attempt(file.path, oldContent, newContent, signal, opinion)
         : null;
