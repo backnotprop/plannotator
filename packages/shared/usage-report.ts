@@ -3,49 +3,54 @@
  * its allowed values, the body builder and the validator) is
  * @plannotator/core/usage-metrics; the receiver is apps/telemetry POST /usage.
  *
- * What is sent: once a UTC day, one report per past day that has something to
- * report (up to USAGE_MAX_DAYS_BACK days back), beside the daily ping and never
- * inside it. Only switches (0/1) and count buckets ("0", "1", "2-5", "6-20",
- * "21+") from the fixed list. No ID, no version, no install age, no text.
+ * What is sent: one report per past UTC day and tool group that has something
+ * to report (up to USAGE_MAX_DAYS_BACK days back), never inside the daily ping
+ * and never at its moment: a check runs USAGE_SEND_DELAY_MIN_MS to
+ * USAGE_SEND_DELAY_MAX_MS after the process's ping moment (a new random delay
+ * each time; a process that exits first simply tries on a later run). Only
+ * switches (0/1) and count buckets ("0", "1", "2-5", "6-20", "21+") from the
+ * fixed list. No ID, no version, no install age, no text.
  *
  *   POST https://ping.plannotator.ai/usage
- *   {"v":1,"day":"2026-11-30","inbox":{…},"plan":{…},"review":{…}}
+ *   {"v":1,"day":"2026-11-30","plan":{"comment":"2-5",…}}
  *
- * Which groups a day's report carries: a group is noted for a day when its
- * tool runs that day (`noteUsageGroup`, at the daily ping's moment), so a plan
- * review with no annotations still counts as a plan report with zeros. The
- * `inbox` group is sent only by the Inbox process, which works its facts out
- * from its store at send time (`inboxFacts`); the review tools send theirs from
- * the counters alone.
+ * One group per report, so a report's bytes do not depend on which process
+ * sends it: a group is noted for a day when its tool runs that day
+ * (`noteUsageGroup`, at the daily ping's moment), so a plan review with no
+ * annotations still counts as a plan report with zeros. The `inbox` group is
+ * sent only by the Inbox process, which works its facts out from its store at
+ * send time (`inboxFacts`); any process sends the tool groups from the counts.
  *
- * Off (any one): DO_NOT_TRACK (any value but empty, 0, false, no, off),
- * NO_ANON_PING (as the ping reads it), a CI variable, config.json
- * `usageMetrics: false` (the Settings switch), or a build that is not a release
- * (the ping's own gate, `dailyPingEndpoint`: under the test sandbox only a
- * loopback PLANNOTATOR_TELEMETRY_URL). Off: nothing is counted, nothing is
- * sent, and the local counts are removed at the next check.
+ * Off (any one): DO_NOT_TRACK (`doNotTrackSet`), NO_ANON_PING or a CI variable
+ * (the ping's `parseTelemetryEnvOff`), config.json `usageMetrics: false` (the
+ * Settings switch), or a build that is not a release (the ping's own gate,
+ * `dailyPingEndpoint`: under the test sandbox only a loopback
+ * PLANNOTATOR_TELEMETRY_URL). Off: nothing is counted, nothing is sent, and the
+ * local counts are removed at the next check.
  *
  * On disk, `${dataDir}/usage/`:
- *  - `<day>.txt`: one line per flush, `<fact path> <n>` (n added), or `@<group>`
- *    (the group ran that day). Appended, never rewritten, so processes sharing a
- *    data dir need no lock to count. Lines that are not a listed fact are
- *    ignored; a file over USAGE_DAY_FILE_MAX_BYTES is ignored and removed.
- *  - `state.json`: `{"tried":{"inbox":"2026-12-01","tools":"2026-12-01"},"sent":{"2026-11-30":["plan"]}}`:
- *    the day each sender last tried (one try a UTC day each) and the groups
- *    already sent per report day.
- *  - `send.lock`: O_EXCL while one process sends; another skips.
- * A day is removed once all its groups are sent, or once it is older than
+ *  - `<day>.txt`: one line per fact, `<fact path> <n>`, and `@<group>` (the
+ *    group ran that day). Rewritten whole on each flush (temp file + rename,
+ *    under `write.lock`), so a busy day stays a few KB. Lines that are not a
+ *    listed fact are ignored; a file over USAGE_DAY_FILE_MAX_BYTES is ignored
+ *    (and replaced by the next flush).
+ *  - `state.json`: `{"tried":{"inbox":"2026-12-01"},"sent":{"2026-11-30":["plan"]},"last":{"plan":{"day":…,"body":…}}}`:
+ *    the day each sender last tried (one try a UTC day each), the groups sent
+ *    (or refused by the Worker) per report day, written after each one, and the
+ *    last report sent per group (for "See what's sent").
+ *  - `send.lock`: one sender at a time (a token in the file, refreshed before
+ *    each report; taken over only once stale).
+ * A day file is removed once all its groups are sent, or once it is older than
  * USAGE_MAX_DAYS_BACK days, sent or not.
  *
  * Never breaks the app: every exported function catches everything and
  * returns quietly (one debug line under PLANNOTATOR_DEBUG). Counting is an
- * in-memory add; the disk is written by a debounced, unref'd timer with async
- * appends. The send runs on a timer, never awaited, with a short timeout and
- * no retry until the next UTC day. A 404, 5xx, timeout or no network keeps the
- * counts for the next day.
+ * in-memory add; the disk is written by a debounced, unref'd timer. The send
+ * runs on an unref'd timer, never awaited, with a short timeout per report.
+ * A 404, 5xx, timeout or no network keeps the counts for the next day.
  */
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   USAGE_FACTS,
@@ -68,15 +73,24 @@ import { getPlannotatorDataDir } from "./data-dir";
 export const USAGE_DIR = "usage";
 export const USAGE_STATE_FILE = "state.json";
 export const USAGE_LOCK_FILE = "send.lock";
-/** A send gives up after this long; the day's counts wait for the next UTC day. */
+export const USAGE_WRITE_LOCK_FILE = "write.lock";
+/** One report gives up after this long; the rest wait for the next UTC day. */
 export const USAGE_SEND_TIMEOUT_MS = 3_000;
-/** How long counts stay in memory before they are appended to the day's file. */
+/** How long counts stay in memory before they are written to the day's file. */
 export const USAGE_FLUSH_MS = 5_000;
-/** A day file larger than this is not ours to trust: ignored and removed. */
-export const USAGE_DAY_FILE_MAX_BYTES = 256 * 1024;
-/** The most one fact can add in one call (the window's batch is capped the same). */
-export const USAGE_MAX_ADD = 1_000;
-const LOCK_STALE_MS = 60_000;
+/** A compacted day file is a few KB (one line per fact); one larger than this is not ours: ignored. */
+export const USAGE_DAY_FILE_MAX_BYTES = 64 * 1024;
+/** The most one fact can add in one call (a window's or a toolbar's batch). Any count over 20 is "21+" anyway. */
+export const USAGE_MAX_ADD = 100;
+/** The most one fact counts in one day: a buggy page cannot push a count past it (it is "21+" long before). */
+export const USAGE_DAY_CAP = 1_000;
+/** The send waits this long, at least and at most, after the process's ping moment (uniformly, drawn each time). */
+export const USAGE_SEND_DELAY_MIN_MS = 5 * 60_000;
+export const USAGE_SEND_DELAY_MAX_MS = 55 * 60_000;
+/** A send lock not refreshed for this long belongs to a process that died: another may take it. */
+const SEND_LOCK_STALE_MS = 60_000;
+/** A write lock older than this belongs to a process that died (a write takes milliseconds). */
+const WRITE_LOCK_STALE_MS = 10_000;
 const DAY_MS = 86_400_000;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.txt$/;
 
@@ -128,14 +142,72 @@ export function usageOff(deps: UsageGateDeps): UsageOff | null {
 // ── Debug ──
 
 let debugged = false;
-/** One line, once per process, under PLANNOTATOR_DEBUG. Usage totals never speak otherwise. */
+/** One line, once per process, under PLANNOTATOR_DEBUG. Usage totals never speak otherwise. Never the input. */
 function debugOnce(what: string, err: unknown): void {
   if (debugged || !process.env.PLANNOTATOR_DEBUG) return;
   debugged = true;
   try {
-    console.error(`[plannotator] usage totals: ${what}: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`[plannotator] usage totals: ${what}: ${err instanceof Error ? err.name : "error"}`);
   } catch {
     // Nothing to do.
+  }
+}
+
+// ── Locks ──
+
+/** A held lock: its file and the token written in it (released only while the file still holds it). */
+export interface UsageLock {
+  path: string;
+  token: string;
+}
+
+/**
+ * Take the lock at `path`, or null when another process holds it. A lock file
+ * whose mtime is older than `staleMs` belongs to a process that died; it is
+ * removed only after reading it twice (same token, still stale), then taken
+ * with O_EXCL like a fresh one, so two takers cannot both win.
+ */
+export async function acquireUsageLock(path: string, staleMs: number, now: () => number = Date.now): Promise<UsageLock | null> {
+  const token = randomBytes(8).toString("hex");
+  const create = async () => {
+    try {
+      await writeFile(path, token, { flag: "wx", mode: 0o600 });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (await create()) return { path, token };
+  try {
+    const seen = await readFile(path, "utf-8");
+    if (now() - (await stat(path)).mtimeMs <= staleMs) return null;
+    // Stale: check again right before removing it, so a lock just taken over by someone else is left alone.
+    if ((await readFile(path, "utf-8")) !== seen || now() - (await stat(path)).mtimeMs <= staleMs) return null;
+    await unlink(path);
+  } catch {
+    return null;
+  }
+  return (await create()) ? { path, token } : null;
+}
+
+/** Whether `lock` is still ours; when it is, its mtime is refreshed so nobody takes it as stale. */
+export async function refreshUsageLock(lock: UsageLock): Promise<boolean> {
+  try {
+    if ((await readFile(lock.path, "utf-8")) !== lock.token) return false;
+    const at = new Date();
+    await utimes(lock.path, at, at);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Release `lock` only while the file still holds our token (a lock taken over by another is theirs). */
+export async function releaseUsageLock(lock: UsageLock): Promise<void> {
+  try {
+    if ((await readFile(lock.path, "utf-8")) === lock.token) await unlink(lock.path);
+  } catch {
+    // Gone already.
   }
 }
 
@@ -181,16 +253,23 @@ export function resetUsageGate(): void {
   gateCache.clear();
 }
 
+function mergeKey(day: Map<string, number>, key: string, n: number): void {
+  day.set(key, key.startsWith("@") ? 1 : Math.min((day.get(key) ?? 0) + n, USAGE_DAY_CAP));
+}
+
+function armFlush(p: Pending): void {
+  if (p.timer) return;
+  p.timer = setTimeout(() => void flushUsage(p.dataDir), USAGE_FLUSH_MS);
+  (p.timer as { unref?: () => void }).unref?.();
+}
+
 function add(dataDir: string, day: string, key: string, n: number): void {
   let p = pending.get(dataDir);
   if (!p) pending.set(dataDir, (p = { dataDir, counts: new Map(), timer: null }));
-  const day_ = p.counts.get(day) ?? new Map<string, number>();
-  p.counts.set(day, day_);
-  day_.set(key, key.startsWith("@") ? 1 : Math.min((day_.get(key) ?? 0) + n, 1e6));
-  if (!p.timer) {
-    p.timer = setTimeout(() => void flushUsage(dataDir), USAGE_FLUSH_MS);
-    (p.timer as { unref?: () => void }).unref?.();
-  }
+  const counts = p.counts.get(day) ?? new Map<string, number>();
+  p.counts.set(day, counts);
+  mergeKey(counts, key, n);
+  armFlush(p);
 }
 
 /**
@@ -201,11 +280,11 @@ function add(dataDir: string, day: string, key: string, n: number): void {
 export function countUsage(path: string, n: number = 1, given: UsageCountOptions = { version: undefined }): void {
   try {
     const opts = withDefaults(given);
-    if (!usageFact(path) || !Number.isInteger(n) || n < 1 || n > USAGE_MAX_ADD) return;
+    if (!usageFact(path) || !Number.isInteger(n) || n < 1) return;
     const now = opts.now ?? Date.now();
     const dataDir = opts.dataDir ?? getPlannotatorDataDir();
     if (!countingOn(opts, dataDir, now)) return;
-    add(dataDir, utcDay(now), path, n);
+    add(dataDir, utcDay(now), path, Math.min(n, USAGE_MAX_ADD));
   } catch (err) {
     debugOnce("count", err);
   }
@@ -235,55 +314,130 @@ export function noteUsageGroup(group: UsageGroup, given: UsageCountOptions = { v
 }
 
 /**
- * Append what is in memory to the day files. Async, never throws; a failed
- * write drops those counts. Flushes run one after another, so once it returns
- * every earlier count is on disk.
+ * Write what is in memory into the day files: each day file is read, added
+ * to and rewritten whole (temp file + rename) under the write lock, so it
+ * holds one line per fact however many flushes a day has. When another
+ * process holds the write lock, the counts stay in memory for the next flush.
+ * Async, never throws. Flushes run one after another, so once it returns every
+ * earlier count is on disk (or, with the lock busy, still in memory).
  */
 export async function flushUsage(dataDir: string = getPlannotatorDataDir()): Promise<void> {
   const p = pending.get(dataDir);
   if (!p) return;
   if (p.timer) clearTimeout(p.timer);
   p.timer = null;
-  const counts = p.counts;
-  p.counts = new Map();
   const prev = writing.get(dataDir) ?? Promise.resolve();
-  const next = prev.then(() => (counts.size ? appendCounts(dataDir, counts) : undefined));
-  writing.set(dataDir, next);
-  await next;
+  const next = prev.then(async () => {
+    const counts = p.counts;
+    p.counts = new Map();
+    if (!counts.size) return;
+    const kept = await writeCounts(dataDir, counts);
+    if (!kept) return;
+    // The lock was busy: put them back (with anything counted meanwhile) for the next flush.
+    for (const [day, keys] of kept) {
+      const now = p.counts.get(day) ?? new Map<string, number>();
+      p.counts.set(day, now);
+      for (const [key, n] of keys) mergeKey(now, key, n);
+    }
+    armFlush(p);
+  });
+  writing.set(dataDir, next.catch(() => {}));
+  await next.catch(() => {});
 }
 
 const writing = new Map<string, Promise<void>>();
 
-async function appendCounts(dataDir: string, counts: Map<string, Map<string, number>>): Promise<void> {
+/** Parse a day file's text: groups and summed counts; anything else is skipped. */
+function parseDayText(text: string, out: UsageDay): void {
+  for (const line of text.split("\n")) {
+    if (line.startsWith("@")) {
+      const g = line.slice(1).trim();
+      if ((USAGE_GROUPS as readonly string[]).includes(g)) out.groups.add(g as UsageGroup);
+      continue;
+    }
+    const [key, raw, extra] = line.split(" ");
+    if (extra !== undefined || !key || !usageFact(key)) continue;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > USAGE_DAY_CAP * 10) continue;
+    out.counts.set(key, Math.min((out.counts.get(key) ?? 0) + n, USAGE_DAY_CAP));
+  }
+}
+
+/** The day file's text: its groups, then one line per fact. */
+function dayText(day: UsageDay): string {
+  const lines = [...day.groups].map((g) => `@${g}`);
+  for (const [key, n] of day.counts) lines.push(`${key} ${n}`);
+  return lines.length ? `${lines.join("\n")}\n` : "";
+}
+
+async function readDayFile(path: string): Promise<UsageDay> {
+  const out: UsageDay = { groups: new Set(), counts: new Map() };
+  try {
+    if ((await stat(path)).size > USAGE_DAY_FILE_MAX_BYTES) return out;
+    parseDayText(await readFile(path, "utf-8"), out);
+  } catch {
+    // Missing or unreadable: nothing.
+  }
+  return out;
+}
+
+async function writeAtomic(path: string, text: string): Promise<void> {
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    await writeFile(tmp, text, { mode: 0o600 });
+    await rename(tmp, path);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+/** Add `counts` into the day files under the write lock; the counts back when the lock is busy, null once written (or dropped on a failed write). */
+async function writeCounts(dataDir: string, counts: Map<string, Map<string, number>>): Promise<Map<string, Map<string, number>> | null> {
   try {
     const dir = join(dataDir, USAGE_DIR);
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    for (const [day, keys] of counts) {
-      const lines = [...keys].map(([key, n]) => (key.startsWith("@") ? key : `${key} ${n}`)).join("\n");
-      await appendFile(join(dir, `${day}.txt`), `${lines}\n`, { mode: 0o600 });
+    const lock = await acquireUsageLock(join(dir, USAGE_WRITE_LOCK_FILE), WRITE_LOCK_STALE_MS);
+    if (!lock) return counts;
+    try {
+      for (const [day, keys] of counts) {
+        const path = join(dir, `${day}.txt`);
+        const current = await readDayFile(path);
+        for (const [key, n] of keys) {
+          if (key.startsWith("@")) current.groups.add(key.slice(1) as UsageGroup);
+          else current.counts.set(key, Math.min((current.counts.get(key) ?? 0) + n, USAGE_DAY_CAP));
+        }
+        await writeAtomic(path, dayText(current));
+      }
+    } finally {
+      await releaseUsageLock(lock);
     }
   } catch (err) {
     debugOnce("write", err);
   }
+  return null;
 }
 
 /** The review tools' counter route (plan review, annotate, code review; both server runtimes). */
 export const USAGE_TOOL_COUNT_PATH = "/api/usage-count";
 
+/** The most keys one counter batch may carry; the rest are dropped. */
+export const USAGE_MAX_BATCH_KEYS = 32;
+
 /**
  * A review tool's batch of toolbar counts, `{ counts: { "<action>": n } }`:
  * only the actions that tool's toolbar offers (USAGE_TOOL_ACTIONS), n a whole
- * number, at most 32 keys; anything else is dropped. Written soon (a review
- * server exits once the person decides). Never throws; the route always
- * answers 204.
+ * number (at most USAGE_MAX_ADD; a day at most USAGE_DAY_CAP), at most
+ * USAGE_MAX_BATCH_KEYS keys; anything else is dropped. Written soon, never
+ * awaited (a review server exits once the person decides). Never throws.
  */
 export function countToolUsage(group: UsageToolGroup, body: unknown, opts: UsageCountOptions = { version: undefined }): void {
   try {
     const counts = (body as { counts?: unknown } | null)?.counts;
     if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
     const allowed = USAGE_TOOL_ACTIONS[group] as readonly string[];
-    for (const [action, n] of Object.entries(counts).slice(0, 32)) {
-      if (allowed.includes(action) && Number.isInteger(n) && (n as number) >= 1) countUsage(`${group}.${action}`, Math.min(n as number, USAGE_MAX_ADD), opts);
+    for (const [action, n] of Object.entries(counts).slice(0, USAGE_MAX_BATCH_KEYS)) {
+      if (allowed.includes(action) && Number.isInteger(n) && (n as number) >= 1) countUsage(`${group}.${action}`, n as number, opts);
     }
     const dataDir = opts.dataDir ?? getPlannotatorDataDir();
     if (pending.get(dataDir)?.counts.size) void flushUsage(dataDir);
@@ -300,38 +454,14 @@ export interface UsageDay {
   counts: Map<string, number>;
 }
 
-/** A day file, added up. Unknown lines are skipped; a missing, unreadable or oversized file is empty (an oversized one is removed). */
+/** A day file, added up, with what this process has not written yet. Unknown lines are skipped; a missing, unreadable or oversized file is empty. */
 export async function readUsageDay(dataDir: string, day: string): Promise<UsageDay> {
-  const out: UsageDay = { groups: new Set(), counts: new Map() };
-  const path = join(dataDir, USAGE_DIR, `${day}.txt`);
-  try {
-    const st = await stat(path);
-    if (st.size > USAGE_DAY_FILE_MAX_BYTES) {
-      await unlink(path).catch(() => {});
-      return out;
-    }
-    const text = await readFile(path, "utf-8");
-    for (const line of text.split("\n")) {
-      if (line.startsWith("@")) {
-        const g = line.slice(1).trim();
-        if ((USAGE_GROUPS as readonly string[]).includes(g)) out.groups.add(g as UsageGroup);
-        continue;
-      }
-      const [key, raw, extra] = line.split(" ");
-      if (extra !== undefined || !key || !usageFact(key)) continue;
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1 || n > 1e6) continue;
-      out.counts.set(key, Math.min((out.counts.get(key) ?? 0) + n, 1e6));
-    }
-  } catch {
-    // Missing or unreadable: nothing for that day.
-  }
-  // What this process has not written yet counts too.
+  const out = await readDayFile(join(dataDir, USAGE_DIR, `${day}.txt`));
   const mem = pending.get(dataDir)?.counts.get(day);
   if (mem) {
     for (const [key, n] of mem) {
       if (key.startsWith("@")) out.groups.add(key.slice(1) as UsageGroup);
-      else out.counts.set(key, Math.min((out.counts.get(key) ?? 0) + n, 1e6));
+      else out.counts.set(key, Math.min((out.counts.get(key) ?? 0) + n, USAGE_DAY_CAP));
     }
   }
   return out;
@@ -339,32 +469,36 @@ export async function readUsageDay(dataDir: string, day: string): Promise<UsageD
 
 interface UsageState {
   tried: { inbox?: string; tools?: string };
+  /** Per report day, the groups sent or refused by the Worker: never sent again. */
   sent: Record<string, UsageGroup[]>;
+  /** The last report sent per group, as sent. */
+  last: Partial<Record<UsageGroup, { day: string; body: string }>>;
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 async function readState(dataDir: string): Promise<UsageState> {
+  const state: UsageState = { tried: {}, sent: {}, last: {} };
   try {
     const raw = JSON.parse(await readFile(join(dataDir, USAGE_DIR, USAGE_STATE_FILE), "utf-8")) as Record<string, any>;
-    const state: UsageState = { tried: {}, sent: {} };
     for (const k of ["inbox", "tools"] as const) if (typeof raw?.tried?.[k] === "string" && DAY_RE.test(raw.tried[k])) state.tried[k] = raw.tried[k];
     if (raw?.sent && typeof raw.sent === "object") {
       for (const [day, groups] of Object.entries(raw.sent)) {
         if (DAY_RE.test(day) && Array.isArray(groups)) state.sent[day] = USAGE_GROUPS.filter((g) => groups.includes(g));
       }
     }
-    return state;
+    for (const g of USAGE_GROUPS) {
+      const last = raw?.last?.[g];
+      if (last && typeof last.day === "string" && DAY_RE.test(last.day) && typeof last.body === "string" && last.body.length < 8192) state.last[g] = { day: last.day, body: last.body };
+    }
   } catch {
-    return { tried: {}, sent: {} };
+    // Missing or corrupt: start fresh.
   }
+  return state;
 }
 
 async function writeState(dataDir: string, state: UsageState): Promise<void> {
-  const path = join(dataDir, USAGE_DIR, USAGE_STATE_FILE);
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(join(dataDir, USAGE_DIR, USAGE_STATE_FILE), `${JSON.stringify(state)}\n`);
 }
 
 // ── The report ──
@@ -396,6 +530,42 @@ function reportDays(today: string): string[] {
   return out;
 }
 
+/** One report a check would send: its day, its one group, and the exact body. */
+export interface PendingUsageReport {
+  day: string;
+  group: UsageGroup;
+  body: string;
+}
+
+/**
+ * The reports a check would send now, oldest day first: one per day and noted
+ * group not yet sent, the `inbox` group only with `inboxFacts` (the Inbox's
+ * own check). The ONE builder the sender and "See what's sent" share, so what
+ * is shown is what is sent. A day's `inboxFacts` that throws leaves its Inbox
+ * group for the next check. Lazy per day, so a check that stops early builds
+ * no more.
+ */
+export async function* pendingUsageReports(dataDir: string, today: string, sent: Record<string, UsageGroup[]>, inboxFacts: ((day: string) => UsageRawFacts) | undefined): AsyncGenerator<PendingUsageReport> {
+  for (const day of reportDays(today)) {
+    const usage = await readUsageDay(dataDir, day);
+    const done = sent[day] ?? [];
+    for (const group of USAGE_GROUPS) {
+      if (!usage.groups.has(group) || done.includes(group)) continue;
+      let facts: UsageRawFacts | null = null;
+      if (group === "inbox") {
+        if (!inboxFacts) continue;
+        try {
+          facts = inboxFacts(day);
+        } catch (err) {
+          debugOnce("inbox facts", err);
+          continue;
+        }
+      }
+      yield { day, group, body: JSON.stringify(buildUsageReport(day, [group], usage.counts, facts)) };
+    }
+  }
+}
+
 export interface UsageCheckDeps extends UsageCountOptions {
   /** Set only by the Inbox: its facts for a past day, worked out from its store. May throw; then the inbox group waits for the next day. */
   inboxFacts?: (day: string) => UsageRawFacts;
@@ -416,24 +586,35 @@ async function clearUsage(dataDir: string): Promise<void> {
   for (const name of names) if (DAY_FILE_RE.test(name) || name === USAGE_STATE_FILE) await unlink(join(dir, name)).catch(() => {});
 }
 
-async function tryLock(path: string): Promise<boolean> {
+/** The Worker refused this report for good (its body is wrong for it): drop it and go on. A 404 (not deployed), 408 or 429 is not. */
+function refused(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 404 && status !== 408 && status !== 429;
+}
+
+/** Remove the day files whose noted groups are all sent, under the write lock (a flush cannot bring one back half-written). */
+async function removeDoneDays(dataDir: string, state: UsageState, days: string[]): Promise<void> {
+  const dir = join(dataDir, USAGE_DIR);
+  const lock = await acquireUsageLock(join(dir, USAGE_WRITE_LOCK_FILE), WRITE_LOCK_STALE_MS);
+  if (!lock) return;
   try {
-    await writeFile(path, randomBytes(8).toString("hex"), { flag: "wx", mode: 0o600 });
-    return true;
-  } catch {
-    try {
-      if (Date.now() - (await stat(path)).mtimeMs > LOCK_STALE_MS) await unlink(path);
-    } catch {
-      // Gone in between.
+    for (const day of days) {
+      const path = join(dir, `${day}.txt`);
+      const usage = await readDayFile(path);
+      if (usage.groups.size && [...usage.groups].every((g) => state.sent[day]?.includes(g))) await unlink(path).catch(() => {});
     }
-    return false;
+  } finally {
+    await releaseUsageLock(lock);
   }
 }
 
 /**
- * One check: when on and this sender has not tried today, send each past
- * day's unsent groups, oldest first, one POST per day; stop at the first
- * failure (the rest wait for tomorrow). Never throws.
+ * One check: when on and this sender has not tried today, send each pending
+ * report (one per past day and group), oldest first. After each report the
+ * state says it is sent (atomically), so a process that dies after a 2xx
+ * never sends that report again. A report the Worker refuses for good is
+ * dropped and the next one goes; a 404, 5xx, timeout or no network stops the
+ * check, and the rest wait for tomorrow. One sender at a time (send.lock).
+ * Never throws.
  */
 export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheckResult> {
   try {
@@ -450,8 +631,8 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
     await flushUsage(dataDir);
     const dir = join(dataDir, USAGE_DIR);
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const lock = join(dir, USAGE_LOCK_FILE);
-    if (!(await tryLock(lock))) return "busy";
+    const lock = await acquireUsageLock(join(dir, USAGE_LOCK_FILE), SEND_LOCK_STALE_MS);
+    if (!lock) return "busy";
     try {
       const state = await readState(dataDir);
       if (state.tried[sender] === today) return "tried-today";
@@ -465,47 +646,39 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
       }
       for (const day of Object.keys(state.sent)) if (day < days[0]!) delete state.sent[day];
       let result: UsageCheckResult = "nothing";
-      for (const day of days) {
-        const usage = await readUsageDay(dataDir, day);
-        const sent = state.sent[day] ?? [];
-        let groups = USAGE_GROUPS.filter((g) => usage.groups.has(g) && !sent.includes(g));
-        let inboxFacts: UsageRawFacts | null = null;
-        if (groups.includes("inbox")) {
-          try {
-            inboxFacts = deps.inboxFacts ? deps.inboxFacts(day) : null;
-          } catch (err) {
-            debugOnce("inbox facts", err);
-            inboxFacts = null;
-          }
-          if (!inboxFacts) groups = groups.filter((g) => g !== "inbox");
-        }
-        if (groups.length === 0) continue;
-        const body = JSON.stringify(buildUsageReport(day, groups, usage.counts, inboxFacts));
-        let ok = false;
+      for await (const report of pendingUsageReports(dataDir, today, state.sent, deps.inboxFacts)) {
+        // Still ours? (A process paused past the stale time may have lost it: then it stops.)
+        if (!(await refreshUsageLock(lock))) break;
+        let status = 0;
         try {
           const response = await (deps.fetch ?? fetch)(endpoint, {
             method: "POST",
             headers: { "content-type": "application/json", "user-agent": "plannotator" },
-            body,
+            body: report.body,
             signal: AbortSignal.timeout(USAGE_SEND_TIMEOUT_MS),
           });
-          ok = response.ok;
+          status = response.status;
         } catch {
-          ok = false;
+          status = 0;
         }
-        if (!ok) {
+        // Lost the lock while waiting (paused past the stale time): the new holder owns the state now.
+        if (!(await refreshUsageLock(lock))) break;
+        const ok = status >= 200 && status < 300;
+        if (!ok && !refused(status)) {
           result = "failed";
           break;
         }
-        state.sent[day] = USAGE_GROUPS.filter((g) => sent.includes(g) || groups.includes(g));
-        result = "sent";
-        // Every group the day noted is sent: the day is done.
-        if ([...usage.groups].every((g) => state.sent[day]!.includes(g))) await unlink(join(dir, `${day}.txt`)).catch(() => {});
+        state.sent[report.day] = USAGE_GROUPS.filter((g) => g === report.group || state.sent[report.day]?.includes(g));
+        if (ok) {
+          state.last[report.group] = { day: report.day, body: report.body };
+          result = "sent";
+        } else if (result === "nothing") result = "failed";
+        await writeState(dataDir, state);
       }
-      await writeState(dataDir, state);
+      await removeDoneDays(dataDir, state, days);
       return result;
     } finally {
-      await unlink(lock).catch(() => {});
+      await releaseUsageLock(lock);
     }
   } catch (err) {
     debugOnce("check", err);
@@ -513,52 +686,66 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
   }
 }
 
-/** Run a check on a timer: never awaited, never throws, never delays the caller. */
-export function scheduleUsageReport(deps: UsageCheckDeps): void {
+/** This process's one waiting check, so the Inbox's hourly tick never stacks them. */
+let scheduled: ReturnType<typeof setTimeout> | null = null;
+
+/** A fresh delay, uniformly from USAGE_SEND_DELAY_MIN_MS to USAGE_SEND_DELAY_MAX_MS. */
+export function usageSendDelay(random: () => number = Math.random): number {
+  return USAGE_SEND_DELAY_MIN_MS + Math.floor(random() * (USAGE_SEND_DELAY_MAX_MS - USAGE_SEND_DELAY_MIN_MS));
+}
+
+/**
+ * Run a check after a random delay (usageSendDelay; `delayMs` for tests), on an
+ * unref'd timer: never awaited, never throws, never delays the caller or its
+ * exit. One waiting check per process; a process that exits before it fires
+ * sends nothing, and a later run tries again.
+ */
+export function scheduleUsageReport(deps: UsageCheckDeps & { delayMs?: number }): void {
   try {
-    const timer = setTimeout(() => {
+    if (scheduled) return;
+    scheduled = setTimeout(() => {
+      scheduled = null;
       void checkUsageReport(deps).catch(() => {});
-    }, 0);
-    (timer as { unref?: () => void }).unref?.();
+    }, deps.delayMs ?? usageSendDelay());
+    (scheduled as { unref?: () => void }).unref?.();
   } catch (err) {
     debugOnce("schedule", err);
   }
 }
 
-export interface UsagePreview {
-  /** Why it is not sent, or null when it is. */
-  off: UsageOff | null;
+/** A report for "See what's sent": its day and its parsed body. */
+export interface UsageShownReport {
   day: string;
-  /** Yesterday's report as it is (or would be) sent; null when there is nothing to send for yesterday. */
-  report: UsageReport | null;
+  report: UsageReport;
+}
+
+export interface UsageReportsView {
+  /** Why nothing is sent, or null when it is. */
+  off: UsageOff | null;
+  /** What the next check would send, built by the sender's own builder (pendingUsageReports), as it would be sent now. */
+  next: UsageShownReport[];
+  /** The last report sent for each group, exactly the bytes that were sent. */
+  last: UsageShownReport[];
 }
 
 /**
- * Yesterday's report, exactly as a check would build it, for "See what's
- * sent" and `plannotator usage --show`. Local only, no network. When off it
- * still shows what the counts and the store hold, with the reason. `alwaysInbox`:
- * the Inbox shows its group even before it noted the day. Never throws.
+ * "See what's sent": the reports waiting to be sent (exactly what a check by
+ * this sender would send now) and the last report sent per group (recorded
+ * when it was sent). Local only, no network, writes nothing. Never throws.
  */
-export async function previewUsageReport(deps: UsageCheckDeps & { alwaysInbox?: boolean }): Promise<UsagePreview> {
-  const now = deps.now ?? Date.now();
-  const day = utcDay(now - DAY_MS);
+export async function usageReportsView(deps: UsageCheckDeps): Promise<UsageReportsView> {
   const off = usageOff(deps);
+  const view: UsageReportsView = { off, next: [], last: [] };
   try {
     const dataDir = deps.dataDir ?? getPlannotatorDataDir();
-    const usage = await readUsageDay(dataDir, day);
-    if (deps.alwaysInbox && deps.inboxFacts) usage.groups.add("inbox");
-    let inboxFacts: UsageRawFacts | null = null;
-    if (usage.groups.has("inbox") && deps.inboxFacts) {
-      try {
-        inboxFacts = deps.inboxFacts(day);
-      } catch (err) {
-        debugOnce("inbox facts", err);
-      }
+    const state = await readState(dataDir);
+    for await (const r of pendingUsageReports(dataDir, utcDay(deps.now ?? Date.now()), state.sent, deps.inboxFacts)) view.next.push({ day: r.day, report: JSON.parse(r.body) as UsageReport });
+    for (const g of USAGE_GROUPS) {
+      const last = state.last[g];
+      if (last) view.last.push({ day: last.day, report: JSON.parse(last.body) as UsageReport });
     }
-    const groups = USAGE_GROUPS.filter((g) => usage.groups.has(g) && (g !== "inbox" || inboxFacts));
-    return { off, day, report: groups.length ? buildUsageReport(day, groups, usage.counts, inboxFacts) : null };
   } catch (err) {
-    debugOnce("preview", err);
-    return { off, day, report: null };
+    debugOnce("view", err);
   }
+  return view;
 }

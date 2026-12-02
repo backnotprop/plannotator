@@ -1,12 +1,13 @@
 /**
  * Settings → About → Privacy: the anonymous usage totals' switch and "See
- * what's sent" (packages/server/inbox-usage.ts). The report shown is
- * yesterday's, exactly the bytes a check sends, read from the Inbox, never
- * made up here. A failed read shows the switch as on and the link without a
- * report; nothing here can break Settings.
+ * what's sent" (packages/server/inbox-usage.ts). It shows the reports waiting
+ * to be sent (built by the sender's own code) and the last one sent per group
+ * (the bytes that were sent), read from the Inbox, never made up here. A
+ * failed read shows the switch as on and the link without a report; nothing
+ * here can break Settings.
  */
 import { useEffect, useState } from 'react';
-import { readUsage, saveUsage, type UsageState } from '../usageApi';
+import { readUsage, saveUsage, type UsageShownReport, type UsageState } from '../usageApi';
 
 /** The report, one group or section per line, so a person can read it. */
 export function usageReportText(report: Record<string, unknown>): string {
@@ -23,6 +24,21 @@ export function usageReportText(report: Record<string, unknown>): string {
   });
   lines.push('}');
   return lines.join('\n');
+}
+
+/** A heading and its reports, one block each; nothing when there are none. */
+function UsageReports({ heading, reports, kind }: { heading: string; reports: UsageShownReport[]; kind: 'next' | 'last' }) {
+  if (!reports.length) return null;
+  return (
+    <>
+      <span>{heading}</span>
+      {reports.map((r) => (
+        <pre key={`${r.day}-${Object.keys(r.report).join()}`} className="ib-usage-report" data-usage-kind={kind}>
+          {usageReportText(r.report)}
+        </pre>
+      ))}
+    </>
+  );
 }
 
 export function AboutUsage() {
@@ -86,15 +102,10 @@ export function AboutUsage() {
           </button>
           {open && (
             <span className="ib-desc" data-usage-report="">
-              {state?.report ? (
-                <>
-                  <span>Yesterday&apos;s report (UTC), exactly as it is sent</span>
-                  <pre className="ib-usage-report">{usageReportText(state.report)}</pre>
-                </>
-              ) : (
-                <span>Nothing to send for yesterday.</span>
-              )}
-              {state?.off && <span>Usage totals are off, so this is not sent.</span>}
+              {state?.off && <span>Usage totals are off, so nothing is sent.</span>}
+              <UsageReports heading="Waiting to be sent, as it would be sent now" reports={state?.next ?? []} kind="next" />
+              <UsageReports heading="Last sent, exactly as it was sent" reports={state?.last ?? []} kind="last" />
+              {!state?.next.length && !state?.last.length && <span>Nothing sent or waiting yet.</span>}
             </span>
           )}
         </span>

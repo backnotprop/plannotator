@@ -46,9 +46,10 @@ function render(updates: boolean) {
 }
 
 const REPORT = { v: 1, day: '2026-11-30', inbox: { caps: { board: 1 }, sessions: '2-5' } };
+const SENT = { v: 1, day: '2026-11-29', plan: { comment: '1', copy: '0' } };
 
 /** The Inbox's answers to GET and POST /api/inbox/usage; every request is recorded. */
-function stubUsage(state: { on: boolean; off: string | null }) {
+function stubUsage(state: { on: boolean; off: string | null; next?: unknown[]; last?: unknown[] }) {
   const calls: { method: string; url: string; body: string | null }[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
@@ -57,7 +58,7 @@ function stubUsage(state: { on: boolean; off: string | null }) {
       state.on = JSON.parse(String(init.body)).on;
       state.off = state.on ? null : 'setting';
     }
-    return new Response(JSON.stringify({ ...state, day: REPORT.day, report: REPORT }), { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify({ next: [{ day: REPORT.day, report: REPORT }], last: [{ day: SENT.day, report: SENT }], ...state }), { status: 200, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
   return { calls, restore: () => (globalThis.fetch = real) };
 }
@@ -96,7 +97,7 @@ for (const [page, updates] of [
   });
 }
 
-test.skipIf(!hasDom)("See what's sent shows the Inbox's report as it answered it; the switch saves { on } and follows the answer", async () => {
+test.skipIf(!hasDom)("See what's sent shows the waiting and the last-sent reports as the Inbox answered them, each under its own heading; the switch saves { on } and follows the answer", async () => {
   const stub = stubUsage({ on: true, off: null });
   try {
     const el = render(true);
@@ -105,8 +106,12 @@ test.skipIf(!hasDom)("See what's sent shows the Inbox's report as it answered it
     const see = [...privacy.querySelectorAll('button')].find((b) => b.getAttribute('aria-expanded') !== null)!;
     await act(async () => see.click());
     await settle();
-    const shown = privacy.querySelector('[data-usage-report] pre')!.textContent!;
-    expect(JSON.parse(shown)).toEqual(REPORT);
+    const view = privacy.querySelector<HTMLElement>('[data-usage-report]')!;
+    expect(JSON.parse(view.querySelector('pre[data-usage-kind="next"]')!.textContent!)).toEqual(REPORT);
+    expect(JSON.parse(view.querySelector('pre[data-usage-kind="last"]')!.textContent!)).toEqual(SENT);
+    // Each block sits under the heading that says which it is.
+    const order = [...view.children].map((c) => (c.tagName === 'PRE' ? (c as HTMLElement).dataset.usageKind : c.textContent));
+    expect(order).toEqual([expect.stringMatching(/^Waiting/), 'next', expect.stringMatching(/^Last sent/), 'last']);
     const sw = privacy.querySelector<HTMLButtonElement>('[role="switch"]')!;
     await act(async () => sw.click());
     await settle();
@@ -127,6 +132,22 @@ test.skipIf(!hasDom)('an environment variable that turns usage totals off: the s
     const sw = el.querySelector<HTMLButtonElement>('[data-settings-privacy] [role="switch"]')!;
     expect(sw.getAttribute('aria-checked')).toBe('false');
     expect(sw.disabled).toBe(true);
+  } finally {
+    stub.restore();
+  }
+});
+
+test.skipIf(!hasDom)("nothing waiting and nothing sent: See what's sent says so, with no empty block", async () => {
+  const stub = stubUsage({ on: true, off: null, next: [], last: [] });
+  try {
+    const el = render(true);
+    await settle();
+    const privacy = el.querySelector<HTMLElement>('[data-settings-privacy]')!;
+    await act(async () => [...privacy.querySelectorAll('button')].find((b) => b.getAttribute('aria-expanded') !== null)!.click());
+    await settle();
+    const view = privacy.querySelector<HTMLElement>('[data-usage-report]')!;
+    expect(view.querySelectorAll('pre').length).toBe(0);
+    expect(view.children.length).toBe(1);
   } finally {
     stub.restore();
   }

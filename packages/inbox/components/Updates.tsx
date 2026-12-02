@@ -1295,9 +1295,10 @@ function AboutPrivacy() {
       <AboutUsage />
       <p>
         Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
-        version, and how many weeks since this computer first used Plannotator. With usage totals on, it also sends one report about the day before: which
-        features were on and how much each was used, as rough counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work: no names,
-        titles, tags, paths, searches or messages. It helps us see how many people use Plannotator and where to put our effort.
+        version, and how many weeks since this computer first used Plannotator. With usage totals on, Plannotator also sends, a while later, which features
+        were on the day before and roughly how much each was used, as counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work:
+        no names, titles, tags, paths, searches or messages. Our server keeps only daily totals. It helps us see how many people use Plannotator and where to
+        put our effort.
       </p>
       <p>
         To turn usage totals off, use the switch above or set <code>DO_NOT_TRACK=1</code>. To turn off both the ping and usage totals, set{' '}

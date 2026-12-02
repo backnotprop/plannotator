@@ -23,14 +23,21 @@ export type UsageWindowFact =
   | 'inbox.filters.pulls'
   | 'inbox.filters.board_view';
 
+/** One report: its day and its body. */
+export interface UsageShownReport {
+  day: string;
+  report: Record<string, unknown>;
+}
+
 export interface UsageState {
   /** The Settings switch (config.json `usageMetrics`). */
   on: boolean;
   /** Why nothing is sent ("setting", "DO_NOT_TRACK", "NO_ANON_PING", "CI", "dev"), or null. */
   off: string | null;
-  day: string | null;
-  /** Yesterday's report exactly as it is sent; null when there is nothing for yesterday. */
-  report: Record<string, unknown> | null;
+  /** The reports waiting to be sent, built by the sender's own code, as they would be sent now. */
+  next: UsageShownReport[];
+  /** The last report sent for each group, exactly as it was sent. */
+  last: UsageShownReport[];
 }
 
 export const readUsage = (): Promise<UsageState> => get<UsageState>(inboxUrl('/usage'));

@@ -20,10 +20,32 @@ const SECRETS = ["harbor", "Charlie Dunn", "/Users/someone/fern-api", "fix the l
 
 function seeded(threads: number, perThread: number) {
   const messages: any[] = [];
+  const questions: any[] = [];
   for (let t = 0; t < threads; t++) {
     const id = `msg_t${t}`;
     const day = t % 10 === 0 ? DAY : "2026-11-12";
     messages.push({ id, thread_id: id, reply_to: null, created_at: `${day}T10:00:00Z`, resolved_at: t % 50 === 0 ? `${DAY}T12:00:00Z` : null, title: SECRETS[t % SECRETS.length], author: { kind: "person" } });
+    // One question per thread on its first agent message, with free text everywhere a question holds it: answered, skipped or still open.
+    const fate = t % 3;
+    questions.push({
+      id: `q_t${t}`,
+      project_id: SECRETS[2],
+      message_id: `${id}_1`,
+      key: SECRETS[3],
+      position: 0,
+      kind: "choice",
+      prompt: `${SECRETS[3]}?`,
+      parsed: { prompt: SECRETS[3], choices: [{ id: "A", label: SECRETS[0] }, { id: "B", label: SECRETS[4] }], recommended: "A" },
+      stopped: null,
+      holds_up: [],
+      asked_by_agent_id: SECRETS[5],
+      answer: fate === 2 ? null : { selected: ["A"], note: SECRETS[1], skipped: fate === 1 },
+      revision: fate === 2 ? 0 : 1,
+      sent_revision: fate === 2 ? 0 : 1,
+      picked_by: fate === 2 ? null : { kind: "person", name: SECRETS[1] },
+      picked_at: fate === 2 ? null : `${day}T13:00:00Z`,
+      sent_reply_id: null,
+    });
     for (let i = 1; i < perThread; i++) {
       const agent = i % 2 === 1;
       messages.push({
@@ -35,13 +57,15 @@ function seeded(threads: number, perThread: number) {
         body: SECRETS.join(" "),
         author: agent ? { kind: "agent", host: i % 4 === 1 ? "claude-code" : SECRETS[i % SECRETS.length], session: `sess-${t}-${i % 3}`, name: SECRETS[1] } : { kind: "person" },
         attachments: i === 3 ? [{ kind: "markdown", name: SECRETS[2] }, { kind: "mermaid" }] : undefined,
-        nudge: i === 4 ? { quiet_from: "x" } : undefined,
+        // A Grid nudge (i 4; thread 10's is taken back) and a list-picks nudge (i 2, `from: "list"`, not Grid's).
+        nudge: i === 4 ? { quiet_from: "x" } : i === 2 ? { quiet_from: "x", from: "list" } : undefined,
+        taken_back_at: i === 4 && t === 10 ? `${DAY}T12:00:00Z` : undefined,
         scheduled_run: i === 5 && t % 20 === 0 ? { by: "schedule", failed: t % 40 === 0 } : undefined,
       });
     }
   }
   const store: UsageFactsStore = {
-    decisionDataInput: () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions: [], headOf: (id: string) => id, labelOf: () => SECRETS[0]!, closedByArchive: () => false, reaskListedIds: () => [] }) as any,
+    decisionDataInput: () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRETS[0]!, closedByArchive: () => false, reaskListedIds: () => [] }) as any,
     launchedRoots: () => [
       { launch: { started_at: `${DAY}T09:00:00Z`, agent: "codex", folder: SECRETS[2] } },
       { launch: { started_at: `${DAY}T09:30:00Z`, agent: "claude-code", t3: { thread: SECRETS[3] }, error: { code: "failed" } } },
@@ -87,7 +111,10 @@ describe("inboxUsageFacts", () => {
     expect(facts["inbox.agents.codex"]).toBeUndefined();
     expect(facts["inbox.sessions"]).toBe(6); // 3 per active thread
     expect([facts["inbox.artifacts.made_doc"], facts["inbox.artifacts.made_diagram"]]).toEqual([2, 2]);
-    expect(facts["inbox.grid.nudges"]).toBe(2);
+    // Grid's nudges only: thread 0's (thread 10's was taken back; the list-picks nudges are not Grid's).
+    expect(facts["inbox.grid.nudges"]).toBe(1);
+    // Thread 0's question was answered that day, thread 10's skipped; both asked that day.
+    expect([facts["inbox.questions.asked"], facts["inbox.questions.answered"], facts["inbox.questions.skipped"]]).toEqual([2, 1, 1]);
     expect([facts["inbox.routines.runs"], facts["inbox.routines.failed"], facts["inbox.routines.on"]]).toEqual([1, 1, 1]);
     expect([facts["inbox.started.total"], facts["inbox.started.in_inbox"], facts["inbox.started.in_t3"], facts["inbox.started.failed"]]).toEqual([2, 1, 1, 1]);
     expect([facts["inbox.tags.defined"], facts["inbox.tags.marked"]]).toEqual([1, 1]);
@@ -102,6 +129,8 @@ describe("inboxUsageFacts", () => {
 
   test("no name, title, tag, path or session id from the store reaches the report", () => {
     const facts = inboxUsageFacts(DAY, seeded(40, 8));
+    // Every entity holding free text was read: questions (prompt, choices, note, picker) included.
+    expect([facts["inbox.questions.asked"], facts["inbox.questions.answered"], facts["inbox.questions.skipped"]].every((n) => (n ?? 0) > 0)).toBe(true);
     const body = JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), facts));
     for (const s of SECRETS) expect(body).not.toContain(s);
     expect(parseUsageReport(body, "2026-12-01")?.groups).toEqual(["inbox"]);
@@ -137,6 +166,7 @@ describe("the Inbox's usage routes", () => {
       version: "0.29.0",
       env: SANDBOX,
       release: true,
+      serverSession: "sess-test",
       loadConfig: () => config as any,
       saveConfig: (change) => {
         saved.push(change);
@@ -148,13 +178,13 @@ describe("the Inbox's usage routes", () => {
   };
   const req = (path: string, body?: unknown) => new Request(`http://127.0.0.1:1${path}`, body === undefined ? {} : { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 
-  test("GET shows yesterday's Inbox report; POST { on } is the switch; other paths are not answered", async () => {
+  test("GET answers from the facts (one group per report); POST { on } is the switch; other paths are not answered", async () => {
     const { usage, saved } = make(seeded(10, 4).store);
     const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
     const body = (await res!.json()) as any;
     expect(body.on).toBe(true);
     expect(body.off).toBeNull();
-    expect(Object.keys(body.report)).toEqual(["v", "day", "inbox"]);
+    for (const { report } of [...body.next, ...body.last]) expect(Object.keys(report).length).toBe(3);
     const off = await usage.handle(req("/api/inbox/usage", { on: false }), new URL("http://x/api/inbox/usage"));
     expect(((await off!.json()) as any).off).toBe("setting");
     expect(saved).toEqual([{ usageMetrics: false }]);
@@ -169,8 +199,7 @@ describe("the Inbox's usage routes", () => {
       expect(res!.status).toBe(204);
     }
     const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
-    const report = ((await res!.json()) as any).report;
-    expect(report).not.toBeNull();
+    expect(res!.status).toBe(200);
   });
 
   test("a store that throws never fails a route or the hourly tick", async () => {
@@ -179,7 +208,8 @@ describe("the Inbox's usage routes", () => {
     expect(() => usage.tick()).not.toThrow();
     const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
     expect(res!.status).toBe(200);
-    expect(((await res!.json()) as any).report).toBeNull();
+    // No Inbox report can be built from a store that throws.
+    expect(((await res!.json()) as any).next.filter((r: any) => "inbox" in r.report)).toEqual([]);
     expect((await usage.handle(req("/api/inbox/usage/count", { counts: { "inbox.grid.opened": 1 } }), new URL("http://x/api/inbox/usage/count")))!.status).toBe(204);
   });
 });

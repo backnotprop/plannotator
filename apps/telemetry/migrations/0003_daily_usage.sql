@@ -5,8 +5,8 @@
 -- daily_usage: one row per (UTC day, fact, value), and `n`, how many reports
 -- for that day said that value. A report adds 1 to one row per fact whose
 -- value is not "0"; a "0" writes nothing and is read back as the group's
--- reports minus the other values. No row holds two facts, so the facts of one
--- report cannot be put back together from what is stored.
+-- reports minus the other values. No row holds two facts. (What D1's restore
+-- history could still show is in apps/telemetry/README.md.)
 CREATE TABLE daily_usage (
   day TEXT NOT NULL,
   fact TEXT NOT NULL,

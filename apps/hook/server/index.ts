@@ -567,11 +567,6 @@ const rawArgs = process.argv.slice(2);
   if (args[0] === "feedback") {
     process.exit(await runFeedbackCommand(args.slice(1), { env: process.env, version: getCliVersion() ?? "dev" }));
   }
-  // `plannotator usage --show` (usage-command.ts): prints yesterday's usage report; sends nothing.
-  if (args[0] === "usage") {
-    const { runUsageCommand } = await import("./usage-command");
-    process.exit(await runUsageCommand(args.slice(1), { version: getCliVersion() }));
-  }
 }
 // T3 Code (opt-in, unreleased; HIDDEN_SUBCOMMANDS): `t3` is the connection's
 // CLI and worker, `t3-hook` the Claude Bash hook and its settings helper.

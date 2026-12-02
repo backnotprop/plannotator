@@ -461,15 +461,37 @@ export async function handleStarAskRequest(
 	return true;
 }
 
+/** The largest `/api/usage-count` body read (the Bun servers' USAGE_COUNT_MAX_BODY_BYTES). */
+const USAGE_COUNT_MAX_BODY_BYTES = 4096;
+
 /**
  * The toolbar's counts for the anonymous usage totals (generated/usage-report.ts, the Bun servers' `handleUsageCount`):
- * `POST /api/usage-count`, always 204. False for any other path.
+ * `POST /api/usage-count`, 204. Same origin only (another site's POST gets 403 and counts nothing); a body over
+ * USAGE_COUNT_MAX_BODY_BYTES is not read. Never throws; nothing at exit waits on it. False for any other path.
  */
 export async function handleUsageCountRequest(req: IncomingMessage, res: import("node:http").ServerResponse, url: URL, group: UsageToolGroup): Promise<boolean> {
 	if (url.pathname !== USAGE_TOOL_COUNT_PATH) return false;
-	if (req.method === "POST") countToolUsage(group, await parseBody(req).catch(() => null));
-	res.writeHead(204);
-	res.end();
+	try {
+		if (req.method === "POST") {
+			if (!isSameOriginRequest(req)) {
+				json(res, crossOriginRefusalBody(), 403);
+				return true;
+			}
+			const declared = Number(req.headers["content-length"] ?? "0");
+			if (declared <= USAGE_COUNT_MAX_BODY_BYTES) {
+				const body = await parseBody(req);
+				countToolUsage(group, body);
+			}
+		}
+		res.writeHead(204);
+		res.end();
+	} catch {
+		// A count is never worth an error.
+		if (!res.headersSent) {
+			res.writeHead(204);
+			res.end();
+		}
+	}
 	return true;
 }
 

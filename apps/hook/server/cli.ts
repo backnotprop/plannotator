@@ -259,20 +259,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
  * runs; `system`, System's drawing commands, until the Inbox's
  * System surfaces ship; and `plans`, Plans' switch and list, until its screens ship.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "usage"]);
-
-/**
- * `plannotator usage --show` (usage-command.ts): prints yesterday's anonymous
- * usage report exactly as it is sent; sends nothing. For people (the privacy
- * page names it); hidden from agents' help and the skill.
- */
-export const USAGE_COMMAND_USAGE = [
-  "Usage:",
-  "  plannotator usage --show",
-  "",
-  "Prints yesterday's anonymous usage report, exactly as it is sent (nothing is sent).",
-  "Turn usage totals off in the Inbox's Settings → About → Privacy, or set DO_NOT_TRACK=1.",
-].join("\n");
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -1244,7 +1231,6 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   plans: PLANS_COMMAND_USAGE,
   feedback: FEEDBACK_COMMAND_USAGE,
   system: SYSTEM_COMMAND_USAGE,
-  usage: USAGE_COMMAND_USAGE,
   "t3-hook": [
     "Usage:",
     "  plannotator t3-hook install --settings <settings.json> --executable <plannotator>",

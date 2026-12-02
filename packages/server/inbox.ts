@@ -1480,6 +1480,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const usage = createInboxUsage({
     dataDir,
     version,
+    serverSession,
     loadConfig: () => loadConfig({ quiet: true }),
     saveConfig: (change) => saveConfig(change),
     facts: {

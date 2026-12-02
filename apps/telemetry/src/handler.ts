@@ -20,24 +20,28 @@
  *                   (packages/core/usage-metrics.ts is the contract and the
  *                   validator). Strict: a known `v`, a `day` up to 7 days back,
  *                   complete groups, only listed facts, only allowed values;
- *                   at most USAGE_MAX_BODY_BYTES. It adds 1 to that day's
+ *                   content-type application/json (else 415, unread); at
+ *                   most USAGE_MAX_BODY_BYTES. It adds 1 to that day's
  *                   counter per group carried (daily_usage_reports) and per
  *                   (fact, value) that is not "0" (daily_usage), in one
- *                   batch. No row holds two facts, so nothing stored ties one
- *                   report's facts together. 204.
- *  - GET  /usage-totals  the usage counters of the last TOTALS_DAYS days, with
- *                   every count under 5 shown as "<5" (sumUsageDays).
+ *                   batch. No row holds two facts. 204.
+ *  - GET  /usage-totals  the usage counters of the last TOTALS_DAYS days that
+ *                   are closed (no report can still arrive for them), with a
+ *                   report count under 5 shown as "<5" and any fact with a
+ *                   count from 1 to 4 hidden whole (sumUsageDays).
  *
  * It stores no IP, no header, no `request.cf` field, no time finer than the
- * UTC day, and no row per request. The only header it reads is
- * Content-Length (to refuse a large body unread), and it never logs. The
+ * UTC day, and no row per request. The only headers it reads are
+ * Content-Length (to refuse a large body unread) and, on /usage,
+ * Content-Type (only application/json); it never logs. The
  * client is packages/shared/daily-ping.ts.
  *
  * No per-isolate rate limit: isolates are many and short-lived, so a counter
  * in one would not bound anything. If counts are ever inflated on purpose, add
- * a Cloudflare rate-limiting rule on /ping at the zone (it stores nothing here).
+ * a Cloudflare rate-limiting rule on /ping and /usage at the zone (it stores
+ * nothing here). What bounds /usage meanwhile: README "Abuse".
  */
-import { parseUsageReport, USAGE_FACTS, USAGE_GROUPS, USAGE_ZERO, type UsageGroup, usageFactGroup, usageFactValues } from "../../../packages/core/usage-metrics";
+import { parseUsageReport, USAGE_FACTS, USAGE_GROUPS, USAGE_ZERO, type UsageGroup, usageFactGroup, usageFactValues, usageNewestClosedDay } from "../../../packages/core/usage-metrics";
 
 /** A bound statement (D1PreparedStatement fits). */
 export interface PingStatement {
@@ -99,8 +103,9 @@ export const USAGE_UPSERT_SQL =
 /** How many reports carried a group that day: n = n + 1 per group a report carries. */
 export const USAGE_REPORTS_UPSERT_SQL =
   "INSERT INTO daily_usage_reports (day, grp, n) VALUES (?1, ?2, 1) ON CONFLICT (day, grp) DO UPDATE SET n = n + 1";
-export const USAGE_TOTALS_SQL = "SELECT day, fact, value, n FROM daily_usage WHERE day >= ?1";
-export const USAGE_REPORTS_TOTALS_SQL = "SELECT day, grp, n FROM daily_usage_reports WHERE day >= ?1";
+/** Closed days only (?2 = usageNewestClosedDay): a day still taking reports is never published. */
+export const USAGE_TOTALS_SQL = "SELECT day, fact, value, n FROM daily_usage WHERE day >= ?1 AND day <= ?2";
+export const USAGE_REPORTS_TOTALS_SQL = "SELECT day, grp, n FROM daily_usage_reports WHERE day >= ?1 AND day <= ?2";
 export const TOOL_TOTALS_SQL = "SELECT day, version, age_week, tool, n FROM daily WHERE day >= ?1";
 export const USER_TOTALS_SQL = "SELECT day, version, age_week, n FROM daily_total WHERE day >= ?1";
 export const FAVICON_TOTALS_SQL = "SELECT day, favicon, n FROM daily_favicon WHERE day >= ?1";
@@ -196,11 +201,14 @@ export function sumDays(users: UserRow[], tools: ToolRow[], favicons: FaviconRow
 /** A shown count: the number, or "<5" when it is small enough to point at a few computers. */
 export type ShownCount = number | "<5";
 
+/** A fact's counts per value, or "hidden" when any of them is from 1 to 4 (suppressFact). */
+export type ShownFact = Record<string, number> | "hidden";
+
 export interface UsageGroupTotals {
   /** Reports that carried this group that day (computers, like `users`). */
   reports: ShownCount;
   /** Per fact (its path without the group), per value: how many reports said it. Absent when `reports` is "<5". */
-  facts?: Record<string, Record<string, ShownCount>>;
+  facts?: Record<string, ShownFact>;
 }
 
 export interface UsageDayTotals {
@@ -212,18 +220,21 @@ type UsageRow = { day: string; fact: string; value: string; n: number };
 type UsageReportsRow = { day: string; grp: string; n: number };
 
 /**
- * One fact's cells, suppressed: every count under USAGE_MIN_SHOWN (0 too, so
- * a small count and none look alike) is "<5"; when that hides exactly one
- * cell, the smallest other cell is hidden too, so the hidden one cannot be
- * worked out by subtracting the others from the group's reports.
+ * One fact's cells (its "0" cell included), as published: every count, when
+ * none is from 1 to USAGE_MIN_SHOWN - 1; otherwise the whole fact is "hidden".
+ *
+ * Why whole: the cells of a fact add up to the group's published report count,
+ * so hiding only the small cells lets subtraction give back their sum, and
+ * hiding one more cell (the smallest other) can still pin a small one (a
+ * hidden sum of 6 split into a small cell and a cell of at least 5 is 1 + 5).
+ * A hidden fact shows nothing but the report count; a shown fact has only
+ * counts of 0 or at least USAGE_MIN_SHOWN. Every published number is then 0,
+ * the report count, or at least USAGE_MIN_SHOWN, and nothing published adds
+ * up to a count from 1 to 4.
  */
-export function suppressCells(cells: [string, number][]): Record<string, ShownCount> {
-  const hidden = new Set(cells.filter(([, n]) => n < USAGE_MIN_SHOWN).map(([v]) => v));
-  if (hidden.size === 1) {
-    const rest = cells.filter(([v]) => !hidden.has(v)).sort((a, b) => a[1] - b[1]);
-    if (rest[0]) hidden.add(rest[0][0]);
-  }
-  return Object.fromEntries(cells.map(([v, n]) => [v, hidden.has(v) ? "<5" : n]));
+export function suppressFact(cells: [string, number][]): ShownFact {
+  if (cells.some(([, n]) => n > 0 && n < USAGE_MIN_SHOWN)) return "hidden";
+  return Object.fromEntries(cells);
 }
 
 /**
@@ -252,20 +263,25 @@ export function sumUsageDays(rows: UsageRow[], reports: UsageReportsRow[]): Usag
         totals.groups[group] = { reports: "<5" };
         continue;
       }
-      const facts: Record<string, Record<string, ShownCount>> = {};
+      const facts: Record<string, ShownFact> = {};
       for (const def of USAGE_FACTS) {
         if (usageFactGroup(def.path) !== group) continue;
         const values = usageFactValues(def);
         const cells: [string, number][] = values.map((v) => [v, v === USAGE_ZERO ? 0 : (counts.get(`${day}|${def.path}|${v}`) ?? 0)]);
         const nonZero = cells.reduce((sum, [, c]) => sum + c, 0);
         cells[values.indexOf(USAGE_ZERO)]![1] = Math.max(0, n - nonZero);
-        facts[def.path.slice(group.length + 1)] = suppressCells(cells);
+        facts[def.path.slice(group.length + 1)] = suppressFact(cells);
       }
       totals.groups[group] = { reports: n, facts };
     }
     out.push(totals);
   }
   return out;
+}
+
+/** `application/json`, with or without parameters (`; charset=utf-8`). */
+function isJson(contentType: string | null): boolean {
+  return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
 /** Read a capped JSON body for a POST route; a Response when it is refused. */
@@ -336,6 +352,11 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
     return empty(204);
   }
   if (path === "/usage") {
+    // POST only (OPTIONS too gets 405, with no CORS header: no page may send a preflighted report), and only
+    // application/json, refused before the body is read: a web page can post text/plain from a visitor's
+    // browser without a preflight, never application/json.
+    if (req.method !== "POST") return empty(405);
+    if (!isJson(req.headers.get("content-type"))) return empty(415);
     const text = await readPost(req, USAGE_MAX_BODY_BYTES);
     if (typeof text !== "string") return text;
     const report = parseUsageReport(text, utcDay(now));
@@ -363,8 +384,9 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
     if (req.method !== "GET") return empty(405);
     return cachedJson(USAGE_TOTALS_CACHE_KEY, cache, async () => {
       const from = utcDay(now - (TOTALS_DAYS - 1) * DAY_MS);
-      const rows = await env.DB.prepare(USAGE_TOTALS_SQL).bind(from).all<UsageRow>();
-      const reports = await env.DB.prepare(USAGE_REPORTS_TOTALS_SQL).bind(from).all<UsageReportsRow>();
+      const through = usageNewestClosedDay(utcDay(now));
+      const rows = await env.DB.prepare(USAGE_TOTALS_SQL).bind(from, through).all<UsageRow>();
+      const reports = await env.DB.prepare(USAGE_REPORTS_TOTALS_SQL).bind(from, through).all<UsageReportsRow>();
       return { days: sumUsageDays(rows.results, reports.results) };
     });
   }
