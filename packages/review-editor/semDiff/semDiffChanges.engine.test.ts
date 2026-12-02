@@ -167,6 +167,41 @@ describe('rows from the engine', () => {
     });
   });
 
+  // A local declared in a function's body is an edit of that function, never a row of its own.
+  const locals: [path: string, before: string, after: string, row: string[]][] = [
+    ['a.ts', lines('export function compute(items: number[]): number {', '  const sum = items.length;', '  return sum;', '}'), lines('export function compute(items: number[]): number {', '  const sum = items.length;', '  const total = sum * 2;', '  let more = total + 1;', '  return sum;', '}'), ['function', '', 'compute', 'modified']],
+    ['a.tsx', lines('export function View() {', '  const a = 1;', '  return <div>{a}</div>;', '}'), lines('export function View() {', '  const a = 1;', '  const b = a + 1;', '  return <div>{a}</div>;', '}'), ['function', '', 'View', 'modified']],
+    ['a.js', lines('class A {', '  run() {', '    let a = 1;', '    return a;', '  }', '}'), lines('class A {', '  run() {', '    let a = 1;', '    var b = a + 1;', '    return a;', '  }', '}'), ['method', 'A', 'run', 'modified']],
+    ['a.py', lines('class A:', '    def run(self):', '        a = 1', '        return a'), lines('class A:', '    def run(self):', '        a = 1', '        b: int = a + 1', '        c, d = 1, 2', '        return a'), ['method', 'A', 'run', 'modified']],
+    ['a.go', lines('package a', '', 'func Compute(items []int) int {', '\ts := len(items)', '\treturn s', '}'), lines('package a', '', 'func Compute(items []int) int {', '\ts := len(items)', '\ttotal := s * 2', '\tvar more int = total', '\treturn s', '}'), ['function', '', 'Compute', 'modified']],
+    ['a.rs', lines('fn compute(items: &[i32]) -> usize {', '    let s = items.len();', '    s', '}'), lines('fn compute(items: &[i32]) -> usize {', '    let s = items.len();', '    let mut total = s * 2;', '    s', '}'), ['function', '', 'compute', 'modified']],
+    ['A.java', lines('class A {', '    int compute(int[] items) {', '        int s = items.length;', '        return s;', '    }', '}'), lines('class A {', '    int compute(int[] items) {', '        int s = items.length;', '        final List<String> names = new ArrayList<>();', '        Map<String, List<Integer>> m = new HashMap<>();', '        var u = compute(items);', '        return s;', '    }', '}'), ['method', 'A', 'compute', 'modified']],
+    ['A.cs', lines('class A {', '    int Compute(int[] items) {', '        var s = items.Length;', '        return s;', '    }', '}'), lines('class A {', '    int Compute(int[] items) {', '        var s = items.Length;', '        List<int> xs = new List<int>();', '        var more = s;', '        return s;', '    }', '}'), ['method', 'A', 'Compute', 'modified']],
+    ['a.php', lines('<?php', 'class A {', '    public function run() {', '        $a = 1;', '        return $a;', '    }', '}'), lines('<?php', 'class A {', '    public function run() {', '        $a = 1;', '        $b = $a + 1;', '        $c[] = 2;', '        return $a;', '    }', '}'), ['method', 'A', 'run', 'modified']],
+    ['a.rb', lines('def compute(items)', '  s = items.length', '  s', 'end'), lines('def compute(items)', '  s = items.length', '  total = s * 2', '  s', 'end'), ['function', '', 'compute', 'modified']],
+    ['a.kt', lines('fun compute(items: List<Int>): Int {', '    val s = items.size', '    return s', '}'), lines('fun compute(items: List<Int>): Int {', '    val s = items.size', '    val total = s * 2', '    var more = total', '    return s', '}'), ['function', '', 'compute', 'modified']],
+    ['a.swift', lines('func compute(items: [Int]) -> Int {', '    let s = items.count', '    return s', '}'), lines('func compute(items: [Int]) -> Int {', '    let s = items.count', '    let total = s * 2', '    var more = total', '    return s', '}'), ['function', '', 'compute', 'modified']],
+  ];
+  for (const [path, before, after, row] of locals) {
+    test(`${path.split('.').at(-1)}: a local added to or removed from a function marks the function modified`, async () => {
+      expect(await rowsOf(path, before, after)).toEqual({ rows: [row], orphans: 0 });
+      expect(await rowsOf(path, after, before)).toEqual({ rows: [row], orphans: 0 });
+    });
+  }
+
+  test('Kotlin and Swift: a property added to a class is its own row; a local in a nested block of a method is an edit of the method', async () => {
+    expect(await rowsOf(
+      'cart.kt',
+      lines('class Cart {', '    val items = listOf<Int>()', '', '    fun compute(): Int {', '        val s = items.size', '        return s', '    }', '}'),
+      lines('class Cart {', '    val items = listOf<Int>()', '    val discount = 2', '', '    fun compute(): Int {', '        val s = items.size', '        if (s > 0) {', '            val total = s * 2', '        }', '        return s', '    }', '}'),
+    )).toEqual({ rows: [['property', 'Cart', 'discount', 'added'], ['method', 'Cart', 'compute', 'modified']], orphans: 0 });
+    expect(await rowsOf(
+      'cart.swift',
+      lines('struct Cart {', '    var items: [Int] = []', '    func compute() -> Int {', '        let s = items.count', '        return s', '    }', '}'),
+      lines('struct Cart {', '    var items: [Int] = []', '    var discount: Int = 0', '    func compute() -> Int {', '        let s = items.count', '        let total = s * 2', '        return s', '    }', '}'),
+    )).toEqual({ rows: [['property', 'Cart', 'discount', 'added'], ['method', 'Cart', 'compute', 'modified']], orphans: 0 });
+  });
+
   test('a new file lists each of its declarations as added, a deleted file each of its declarations as deleted', async () => {
     const text = lines(
       "import { clock } from './clock';",

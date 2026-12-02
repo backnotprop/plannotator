@@ -28,8 +28,10 @@ const NAMED = new RegExp(
 const RUST_IMPL = new RegExp(`${LEAD}impl\\s*(?:${GENERIC})?\\s+(?:[\\w:]+(?:${GENERIC})?\\s+for\\s+)?([\\w:]*?)(${ID})\\s*(?:${GENERIC})?\\s*(?:where\\b|\\{|$)`);
 const PARAMS = '\\((?:[^()]|\\([^()]*\\))*\\)';
 const METHOD = new RegExp(`^(?:(?:public|private|protected|static|async|readonly|override|get|set)\\s+)*\\*?(${ID})\\s*(?:${GENERIC})?\\s*${PARAMS}\\s*(?::\\s*[^=;{}]+)?\\{\\s*$`);
+/** A Java or C# type's arguments: never across an `=`, so a local `List<String> names = new ArrayList<>()` is not a method. */
+const TYPE_ARGS = '<[^()=;]*>';
 const TYPED_METHOD = new RegExp(
-  `^\\s*((?:${ATTRIBUTE}|(?:${MODIFIERS})\\s+|${GENERIC}\\s+)*)(?:([A-Za-z_][\\w.]*(?:${GENERIC})?(?:\\[\\])*\\??)\\s+)?(${ID})\\s*(?:${GENERIC})?\\s*\\(`,
+  `^\\s*((?:${ATTRIBUTE}|(?:${MODIFIERS})\\s+|${TYPE_ARGS}\\s+)*)(?:([A-Za-z_][\\w.]*(?:${TYPE_ARGS})?(?:\\[\\])*\\??)\\s+)?(${ID})\\s*(?:${TYPE_ARGS})?\\s*\\(`,
 );
 const TYPED_FILE = /\.(?:java|cs)$/i;
 const NOT_A_NAME = new Set(['if', 'for', 'foreach', 'while', 'switch', 'catch', 'return', 'function', 'else', 'elif', 'do', 'try', 'with', 'match', 'loop', 'when', 'guard', 'unless', 'until', 'using', 'lock', 'fixed', 'synchronized', 'new', 'throw', 'await', 'yield', 'case', 'goto', 'sizeof', 'typeof', 'nameof', 'default']);
@@ -59,8 +61,24 @@ export function shortName(line: string, filePath = ''): string {
 
 const OPEN_BRACE = /^\s*\{\s*$/;
 const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
-const LOCAL = /^\s+(?:const|let|var)\b|^\s*for\b/;
-const ownerName = (line: string, typed: boolean) => (LOCAL.test(line) ? null : declaredName(line, typed));
+/** An indented variable (`const`, `let`, `var`, `val`): a field or property in a class, a local anywhere else. */
+const VARIABLE = /^\s+(?:const|let|var|val)\b/;
+const LOOP = /^\s*for\b/;
+/** Declarations whose body holds members (fields, properties), not statements: `impl` and `extension` have no kind word. */
+const MEMBER_HOLDERS = new Set(['class', 'interface', 'struct', 'enum', 'namespace', 'module', '']);
+
+/**
+ * The name a line declares, if it declares something the list shows. A local (a variable declared in a function's
+ * body, or in no declaration at all) declares nothing here: it is an edit of the function around it.
+ */
+function ownerName(lines: readonly string[], line: number, typed: boolean): string | null {
+  const text = lines[line - 1] ?? '';
+  if (LOOP.test(text)) return null;
+  const name = declaredName(text, typed);
+  if (!name || !VARIABLE.test(text)) return name;
+  const around = enclosing(lines, line, typed, true);
+  return around && MEMBER_HOLDERS.has(keywordKind(around.text)) ? name : null;
+}
 
 /**
  * The last line of a signature written over several lines (`): number {`, `):`, `) int {`, `) -> str:`):
@@ -82,7 +100,7 @@ function signatureHead(line: string): string | null {
 function enclosing(lines: readonly string[], line: number | undefined, typed: boolean, outer = false): { name: string; text: string; line: number } | null {
   if (line == null) return null;
   const own = lines[line - 1] ?? '';
-  if (!outer && ownerName(own, typed)) return null;
+  if (!outer && ownerName(lines, line, typed)) return null;
   let indent = own.trim() === '' ? Infinity : indentOf(own);
   let signature = false;
   for (let at = line - 2; at >= 0; at--) {
@@ -95,7 +113,7 @@ function enclosing(lines: readonly string[], line: number | undefined, typed: bo
       signature = true;
       continue;
     }
-    const name = ownerName(value, typed) ?? (signature ? signatureHead(value) : null);
+    const name = ownerName(lines, at + 1, typed) ?? (signature ? signatureHead(value) : null);
     signature = false;
     if (name) return { name, text: value, line: at + 1 };
     if (here === 0) return null;
@@ -204,7 +222,7 @@ function blockDeclarations(lines: readonly string[], ranges: readonly LineRange[
   for (const [index, line] of rows.entries()) {
     const text = lines[line - 1]!;
     if (indentOf(text) !== top) continue;
-    const name = ownerName(text, typed);
+    const name = ownerName(lines, line, typed);
     if (!name) continue;
     const previous = found.at(-1);
     // The one before ends at the last line that holds anything above this one.
