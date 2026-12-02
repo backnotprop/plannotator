@@ -91,6 +91,24 @@ describe('the Semantic diff list names each change by its declaration', () => {
     expect(result.changes.map((c) => [c.entityName, c.oldEntityName, c.changeType])).toEqual([['greet', null, 'modified'], ['greet', 'hello', 'renamed']]);
   });
 
+  test("where the engine names nothing, an edit of a method's signature and a statement added to its body are one row", () => {
+    const before = ['class A {', '  run(a) {', '    return a;', '  }', '}'];
+    const after = ['class A {', '  run(a, b) {', '    const c = b;', '    return a;', '  }', '}'];
+    const result = rows('src/a.ts', [op('edited', [2, 2], [2, 2]), op('added', null, [3, 3])], before, after);
+    expect(result.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'A', 'run', 'modified']]);
+  });
+
+  test('where the engine names nothing, a function added in a Rust impl or a Swift extension is a method of that type', () => {
+    const rsBefore = ['struct S;', '', 'impl S {', '    fn a(&self) -> i32 {', '        1', '    }', '}'];
+    const rsAfter = ['struct S;', '', 'impl S {', '    fn a(&self) -> i32 {', '        1', '    }', '', '    fn b(&self) -> i32 {', '        2', '    }', '}'];
+    const rs = rows('src/s.rs', [op('added', null, [7, 10])], rsBefore, rsAfter);
+    expect(rs.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'S', 'b', 'added']]);
+    const swBefore = ['extension Cart {', '    func count() -> Int {', '        return 0', '    }', '}'];
+    const swAfter = ['extension Cart {', '    func count() -> Int {', '        return 0', '    }', '', '    func total() -> Int {', '        return 1', '    }', '}'];
+    const sw = rows('Cart.swift', [op('added', null, [5, 8])], swBefore, swAfter);
+    expect(sw.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'Cart', 'total', 'added']]);
+  });
+
   test('a moved or renamed block with no declaration keeps its row: only plain edits become orphans', () => {
     const text = ['describe("greeter", () => {', '  test("greets", () => {', '    expect(1).toBe(1);', '  });', '});'];
     const result = rows('src/greeter.test.ts', [op('moved', [2, 2], [2, 2])], text, text);

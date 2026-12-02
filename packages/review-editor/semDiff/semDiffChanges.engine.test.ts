@@ -274,4 +274,28 @@ describe('rows from the engine', () => {
       ['SPRING_DAYS', 'deleted'],
     ]);
   });
+
+  // A variable in a block that is not a class body (a field's arrow function, Kotlin `init`, a JS `static` block) is a local.
+  test('a local in a class field arrow function, a Kotlin init block or a JS static block is an edit of that member or of the class, never a field', async () => {
+    const field = (...body: string[]) => lines('export class A {', '  private onClick = async (e: Event) => {', '    const x = 1;', ...body, '    return x;', '  };', '}');
+    expect(await rowsOf('src/a.ts', field(), field('    const y = 2;'))).toEqual({ rows: [['method', 'A', 'onClick', 'modified']], orphans: 0 });
+    expect(await rowsOf('src/a.ts', field('    const y = 2;'), field())).toEqual({ rows: [['method', 'A', 'onClick', 'modified']], orphans: 0 });
+    const init = (...body: string[]) => lines('class A {', '    init {', '        val x = 1', ...body, '    }', '}');
+    expect(await rowsOf('a.kt', init(), init('        val y = 2'))).toEqual({ rows: [['class', '', 'A', 'modified']], orphans: 0 });
+    const block = (...body: string[]) => lines('class A {', '  static {', '    let x = 1;', ...body, '  }', '}');
+    expect(await rowsOf('a.js', block(), block('    let y = 2;'))).toEqual({ rows: [['class', '', 'A', 'modified']], orphans: 0 });
+    // A companion object holds members: its property is its own row.
+    const companion = (...body: string[]) => lines('class A {', '    companion object {', '        val X = 1', ...body, '    }', '}');
+    expect(await rowsOf('a.kt', companion(), companion('        val Y = 2'))).toEqual({ rows: [['property', 'A.Companion', 'Y', 'added']], orphans: 0 });
+  });
+
+  test('Go: a method appended where the engine reports each line apart (the old file has no final newline) is added; a deleted one is deleted; an edited one stays modified', async () => {
+    const base = ['package dock', '', 'type Dock struct {', '\tslots []int', '}', '', 'func (d *Dock) Take() int {', '\treturn len(d.slots)', '}'];
+    const free = ['', 'func (d *Dock) Free(i int) {', '\td.slots = append(d.slots, i)', '\tif len(d.slots) > 8 {', '\t\td.slots = d.slots[1:]', '\t}', '}'];
+    const free_ = (rows: string[][]) => rows.filter((row) => row[2] === 'Free');
+    expect(free_((await rowsOf('dock.go', base.join('\n'), [...base, ...free].join('\n'))).rows)).toEqual([['method', 'Dock', 'Free', 'added']]);
+    expect(free_((await rowsOf('dock.go', [...base, ...free].join('\n'), base.join('\n'))).rows)).toEqual([['method', 'Dock', 'Free', 'deleted']]);
+    const edited = [...base, ...free.map((line) => line.replace('> 8', '> 16')), '', 'func (d *Dock) Len() int {', '\treturn len(d.slots)', '}'];
+    expect(free_((await rowsOf('dock.go', lines(...base, ...free), lines(...edited))).rows)).toEqual([['method', 'Dock', 'Free', 'modified']]);
+  });
 });

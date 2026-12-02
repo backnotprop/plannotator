@@ -76,8 +76,40 @@ function ownerName(lines: readonly string[], line: number, typed: boolean): stri
   if (LOOP.test(text)) return null;
   const name = declaredName(text, typed);
   if (!name || !VARIABLE.test(text)) return name;
-  const around = enclosing(lines, line, typed, true);
-  return around && MEMBER_HOLDERS.has(keywordKind(around.text)) ? name : null;
+  return inMemberHolder(lines, line) ? name : null;
+}
+
+/**
+ * Whether a line sits directly in a class-like body (a class, struct, interface, enum, namespace, module, `impl`,
+ * `extension`, `object`), judged by the nearest line above with less indent: its header, past an Allman `{` or the
+ * end of a multi-line signature. A line in anything else (a method, a field's arrow function, an `init {` or
+ * `static {` block) is in a body of statements.
+ */
+function inMemberHolder(lines: readonly string[], line: number): boolean {
+  let indent = indentOf(lines[line - 1] ?? '');
+  let strict = true;
+  for (let at = line - 2; at >= 0; at--) {
+    const value = lines[at]!;
+    if (value.trim() === '') continue;
+    const here = indentOf(value);
+    if (strict ? here >= indent : here > indent) continue;
+    if (OPEN_BRACE.test(value) || SIGNATURE_END.test(value)) {
+      // The header is the line above with the indent of this `{` or `) {`.
+      indent = here;
+      strict = false;
+      continue;
+    }
+    return MEMBER_HOLDERS.has(keywordKind(value));
+  }
+  return false;
+}
+
+/** A class field holding a function (`handle = () => {`, `private onClick = async (e) => {`): named by the field, in a class-like body. */
+const FIELD_FUNCTION = new RegExp(`^\\s*(?:(?:public|private|protected|static|readonly|override|declare)\\s+)*#?(${ID})\\??\\s*(?::[^=]+)?=\\s*(?:async\\s+)?(?:function\\b|(?:<[^()]*>\\s*)?(?:\\([^)]*\\)|${ID})\\s*(?::[^=]+)?=>)`);
+
+function fieldFunctionName(lines: readonly string[], line: number): string | null {
+  const name = FIELD_FUNCTION.exec(lines[line - 1] ?? '')?.[1];
+  return name && indentOf(lines[line - 1]!) > 0 && inMemberHolder(lines, line) ? name : null;
 }
 
 /**
@@ -113,7 +145,7 @@ function enclosing(lines: readonly string[], line: number | undefined, typed: bo
       signature = true;
       continue;
     }
-    const name = ownerName(lines, at + 1, typed) ?? (signature ? signatureHead(value) : null);
+    const name = ownerName(lines, at + 1, typed) ?? (signature ? signatureHead(value) : fieldFunctionName(lines, at + 1));
     signature = false;
     if (name) return { name, text: value, line: at + 1 };
     if (here === 0) return null;
@@ -200,8 +232,25 @@ const kindWord = (kind: string) => (kind === 'other' ? '' : kind);
  * `orphan`: a plain edit with no declaration to name it (an import, a module-level statement): counted, never listed.
  * `named`: the engine named it (`symbol`), so its kind, name and container are the engine's.
  * `extent`: for a row named by the declaration it sits in, that declaration's lines (in the old text when `old`).
+ * `whole`: for a declaration added or deleted whole, its lines (in the old text when `old`).
+ * `side`: for a plain edit, whether its operation only added lines or only deleted them.
  */
-type Folded = SemanticDiffChange & { folded: boolean; orphan?: boolean; named?: boolean; extent?: LineRange & { old: boolean } };
+type Folded = SemanticDiffChange & {
+  folded: boolean;
+  orphan?: boolean;
+  named?: boolean;
+  extent?: LineRange & { old: boolean };
+  whole?: LineRange & { old: boolean };
+  side?: 'added' | 'deleted';
+};
+
+/** Whether `part` only adds (or deletes) lines inside the declaration `row` adds (or deletes) whole: then it is part of that addition. */
+function partOfWhole(row: Folded, part: Folded): boolean {
+  const whole = row.whole;
+  if (!whole || part.side !== row.changeType) return false;
+  const [start, end] = whole.old ? [part.oldStartLine, part.oldEndLine] : [part.startLine, part.endLine];
+  return start != null && end != null && start >= whole.start && end <= whole.end;
+}
 
 const PLAIN = new Set<string>(['added', 'deleted', 'edited']);
 const PLAIN_ROW = new Set<string>(['added', 'deleted', 'modified']);
@@ -216,7 +265,8 @@ const KEYWORD_KIND: Record<string, string> = {
   const: 'variable', let: 'variable', var: 'variable', val: 'variable',
 };
 const KEYWORD_AT = new RegExp(`${LEAD}(${KEYWORDS})\\b`);
-const CLASS_LIKE = new Set(['class', 'interface', 'struct', 'enum']);
+/** A function declared in these is a method: `impl` (Rust) and `extension` (Swift) have no kind word. */
+const METHOD_HOLDERS = new Set(['class', 'interface', 'struct', 'enum', '']);
 const GO_RECEIVER = /^\s*func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?([A-Za-z_]\w*)/;
 const CONSTRUCTORS = new Set(['constructor', '__init__']);
 
@@ -265,7 +315,7 @@ function declarationAt(lines: readonly string[], line: number, typed: boolean, n
     const outer = enclosing(lines, line, typed, true);
     if (outer) {
       container = outer.name;
-      if (kind === 'function' && CLASS_LIKE.has(keywordKind(outer.text))) kind = 'method';
+      if (kind === 'function' && METHOD_HOLDERS.has(keywordKind(outer.text))) kind = 'method';
     }
   }
   if (kind === 'method' && CONSTRUCTORS.has(name)) kind = 'constructor';
@@ -399,6 +449,8 @@ export function semDiffRows(
       oldEndLine: oldEnd,
       structuralChange,
     };
+    // A plain operation with only new lines adds them, one with only old lines deletes them, whatever its type says.
+    const side = !plain ? null : !oldRange && newRange ? 'added' : !newRange && oldRange ? 'deleted' : null;
     if (symbol) {
       return [{
         entityId: null,
@@ -411,19 +463,20 @@ export function semDiffRows(
         ...linked,
         folded: false,
         named: true,
+        ...(side && { side }),
         // An import is module-level: counted, not listed, as `sem` did.
         ...(symbol.kind === 'import' && !link && { orphan: true }),
       }];
     }
     // Where the engine names nothing, the row is named from the code.
-    const added = op.type === 'added';
-    if ((added || op.type === 'deleted') && !link) {
+    const added = side === 'added';
+    if (side && !link) {
       const [lines, ranges] = added ? [newLines, op.lines.new] : [oldLines, op.lines.old];
       const declared = blockDeclarations(lines, ranges, typed);
       if (declared.length > 0) {
         return declared.map((declaration) => ({
           entityId: null,
-          changeType: CHANGE_TYPE[op.type],
+          changeType: CHANGE_TYPE[side],
           entityType: declaration.kind,
           entityName: declaration.name,
           oldEntityName: null,
@@ -433,6 +486,7 @@ export function semDiffRows(
             ? { startLine: declaration.start, endLine: declaration.end }
             : { oldStartLine: declaration.start, oldEndLine: declaration.end }),
           folded: false,
+          whole: { old: !added, ...declarationExtent(lines, declaration.start) },
         }));
       }
     }
@@ -448,14 +502,21 @@ export function semDiffRows(
     const ownerLines = newRange ? newLines : oldLines;
     const around = helper || op.type === 'renamed' ? null : enclosing(ownerLines, newRange ? newFirst.line : oldFirst.line, typed);
     const owner = around?.name ?? null;
-    const ownerDeclaration = around ? declarationAt(ownerLines, around.line, typed, around.name) : null;
+    const ownLine = newRange ? newFirst.line : oldFirst.line;
+    // An edit of a declaration's own first line (its signature) is named and kinded like an edit in its body, so the two are one row.
+    const ownerDeclaration = around
+      ? declarationAt(ownerLines, around.line, typed, around.name)
+      : plain && !helper && ownLine != null && declaredName(name, typed)
+        ? declarationAt(ownerLines, ownLine, typed, declaredName(name, typed)!)
+        : null;
     const orphan = plain && !owner && !helper && !declaredName(name, typed) && !link;
     return [{
       entityId: null,
       // A statement added to or removed from a declaration edits that declaration.
-      changeType: owner && plain ? 'modified' : CHANGE_TYPE[op.type] ?? 'modified',
+      changeType: owner && plain ? 'modified' : side ?? CHANGE_TYPE[op.type] ?? 'modified',
       entityType: ownerDeclaration?.kind ?? '',
       ...(ownerDeclaration?.container && { container: ownerDeclaration.container }),
+      ...(side && { side }),
       entityName: owner ?? named(name),
       oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
       ...place,
@@ -523,8 +584,16 @@ export function semDiffRows(
       const bothPlain = PLAIN_ROW.has(kept.changeType) && PLAIN_ROW.has(row.changeType);
       const fold = kept.named || row.named ? bothPlain || kept.changeType === row.changeType : kept.folded || row.folded;
       if (fold) {
+        // Lines added inside a declaration that is itself added (the engine reported them one by one) leave it added.
+        const whole = partOfWhole(kept, row) ? kept : partOfWhole(row, kept) ? row : null;
+        const [wholeType, wholeLines] = [whole?.changeType, whole?.whole];
         merge(kept, row);
         kept.folded = true;
+        if (wholeType) {
+          kept.changeType = wholeType;
+          kept.whole = wholeLines;
+          delete kept.side;
+        }
         continue;
       }
       if (kept.changeType !== row.changeType && [kept.changeType, row.changeType].every((type) => type === 'added' || type === 'deleted')) {
@@ -536,5 +605,5 @@ export function semDiffRows(
     if (!kept && !row.candidateId) byName.set(key, [...(byName.get(key) ?? []), row]);
     out.push(row);
   }
-  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, extent: _extent, ...change }) => change), orphans };
+  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, extent: _extent, whole: _whole, side: _side, ...change }) => change), orphans };
 }
