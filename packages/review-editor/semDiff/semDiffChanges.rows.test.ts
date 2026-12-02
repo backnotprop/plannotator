@@ -35,7 +35,8 @@ describe('the Semantic diff list names each change by its declaration', () => {
   test('statements added inside a method make the method modified, not added', () => {
     const before = ['class Manifest:', '    def add(self, cargo):', '        self.items.append(cargo)'];
     const after = ['class Manifest:', '    def add(self, cargo):', '        if cargo.weight <= 0:', '            raise ValueError("no weight")', '        self.items.append(cargo)'];
-    expect(named(rows('ledger/manifest.py', [op('added', null, [3, 4])], before, after))).toEqual([['add', 'modified']]);
+    const result = rows('ledger/manifest.py', [op('added', null, [3, 4])], before, after);
+    expect(result.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'Manifest', 'add', 'modified']]);
   });
 
   test('a module-level edit with no declaration is counted, not listed; a block led by a comment is named by the declaration under it', () => {

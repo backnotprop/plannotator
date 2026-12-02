@@ -288,14 +288,6 @@ diffs-container {
   outline-offset: 2px;
 }
 
-.semantic-diff-row:has(> .semantic-diff-kind:empty) {
-  grid-template-columns: 14px minmax(0, 1fr) max-content;
-}
-
-.semantic-diff-kind:empty {
-  display: none;
-}
-
 @media (hover: hover) {
   .semantic-diff-row:hover,
   .semantic-diff-retry:hover {

@@ -79,7 +79,7 @@ function signatureHead(line: string): string | null {
  * The declaration a line sits in, with that declaration's first line. A line that declares something itself
  * sits in nothing, unless `outer` asks for the declaration around it (a method's class).
  */
-function enclosing(lines: readonly string[], line: number | undefined, typed: boolean, outer = false): { name: string; text: string } | null {
+function enclosing(lines: readonly string[], line: number | undefined, typed: boolean, outer = false): { name: string; text: string; line: number } | null {
   if (line == null) return null;
   const own = lines[line - 1] ?? '';
   if (!outer && ownerName(own, typed)) return null;
@@ -97,13 +97,12 @@ function enclosing(lines: readonly string[], line: number | undefined, typed: bo
     }
     const name = ownerName(value, typed) ?? (signature ? signatureHead(value) : null);
     signature = false;
-    if (name) return { name, text: value };
+    if (name) return { name, text: value, line: at + 1 };
     if (here === 0) return null;
   }
   return null;
 }
 
-const enclosingName = (lines: readonly string[], line: number | undefined, typed: boolean) => enclosing(lines, line, typed)?.name ?? null;
 
 const MEANINGLESS = /^[^\p{L}\p{N}_$]*$/u;
 
@@ -207,26 +206,32 @@ function blockDeclarations(lines: readonly string[], ranges: readonly LineRange[
     if (indentOf(text) !== top) continue;
     const name = ownerName(text, typed);
     if (!name) continue;
-    let kind = keywordKind(text);
-    let container: string | undefined;
-    const receiver = GO_RECEIVER.exec(text)?.[1];
-    if (receiver) {
-      kind = 'method';
-      container = receiver;
-    } else if (top > 0) {
-      const outer = enclosing(lines, line, typed, true);
-      if (outer) {
-        container = outer.name;
-        if (kind === 'function' && CLASS_LIKE.has(keywordKind(outer.text))) kind = 'method';
-      }
-    }
-    if (kind === 'method' && CONSTRUCTORS.has(name)) kind = 'constructor';
     const previous = found.at(-1);
     // The one before ends at the last line that holds anything above this one.
     if (previous) previous.end = Math.max(previous.start, rows[index - 1]!);
-    found.push({ name, kind, ...(container && { container }), start: line, end: rows.at(-1)! });
+    found.push({ name, ...declarationAt(lines, line, typed, name), start: line, end: rows.at(-1)! });
   }
   return found;
+}
+
+/** The kind and container of the declaration on a line, read from its keyword and the declaration around it. */
+function declarationAt(lines: readonly string[], line: number, typed: boolean, name: string): { kind: string; container?: string } {
+  const text = lines[line - 1] ?? '';
+  let kind = keywordKind(text);
+  let container: string | undefined;
+  const receiver = GO_RECEIVER.exec(text)?.[1];
+  if (receiver) {
+    kind = 'method';
+    container = receiver;
+  } else if (indentOf(text) > 0) {
+    const outer = enclosing(lines, line, typed, true);
+    if (outer) {
+      container = outer.name;
+      if (kind === 'function' && CLASS_LIKE.has(keywordKind(outer.text))) kind = 'method';
+    }
+  }
+  if (kind === 'method' && CONSTRUCTORS.has(name)) kind = 'constructor';
+  return { kind, ...(container && { container }) };
 }
 
 type Rename = { oldName: string; newName: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number };
@@ -392,13 +397,17 @@ export function semDiffRows(
     const oldFirst = firstLine(oldLines, op.lines.old);
     const name = helper || newFirst.text || oldFirst.text;
     const oldName = oldFirst.text;
-    const owner = helper || op.type === 'renamed' ? null : newRange ? enclosingName(newLines, newFirst.line, typed) : enclosingName(oldLines, oldFirst.line, typed);
+    const ownerLines = newRange ? newLines : oldLines;
+    const around = helper || op.type === 'renamed' ? null : enclosing(ownerLines, newRange ? newFirst.line : oldFirst.line, typed);
+    const owner = around?.name ?? null;
+    const ownerDeclaration = around ? declarationAt(ownerLines, around.line, typed, around.name) : null;
     const orphan = plain && !owner && !helper && !declaredName(name, typed) && !link;
     return [{
       entityId: null,
       // A statement added to or removed from a declaration edits that declaration.
       changeType: owner && plain ? 'modified' : CHANGE_TYPE[op.type] ?? 'modified',
-      entityType: '',
+      entityType: ownerDeclaration?.kind ?? '',
+      ...(ownerDeclaration?.container && { container: ownerDeclaration.container }),
       entityName: owner ?? named(name),
       oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
       ...place,
@@ -407,14 +416,18 @@ export function semDiffRows(
       ...(orphan && { orphan: true }),
     }];
   });
-  // A row named from the code by the declaration it sits in joins the engine's row for that declaration.
+  // A row named from the code by the declaration it sits in joins the engine's row for that declaration:
+  // where the engine names one declaration by that name, its kind and container win.
   const engineRows = new Map<string, Folded[]>();
   for (const row of rows) if (row.named && !row.orphan) engineRows.set(row.entityName, [...(engineRows.get(row.entityName) ?? []), row]);
   for (const row of rows) {
-    if (row.named || !row.folded || row.container) continue;
+    if (row.named || !row.folded) continue;
     const keys = new Set((engineRows.get(row.entityName) ?? []).map(rowKey));
     const match = keys.size === 1 ? engineRows.get(row.entityName)![0]! : null;
-    if (match?.container) row.container = match.container;
+    if (!match) continue;
+    row.entityType = match.entityType || row.entityType;
+    if (match.container) row.container = match.container;
+    else delete row.container;
   }
   const out: Folded[] = [];
   const byName = new Map<string, Folded>();
