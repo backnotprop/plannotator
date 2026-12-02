@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { languageForPath, semanticDiffFile } from '@plannotator/sem-jiff';
+import type { SemanticDiffOkResponse } from '@plannotator/shared/semantic-diff-types';
+import { formatSummary } from '../dock/panels/ReviewSemanticDiffPanel';
+import { statusWord } from '../dock/panels/semanticDiffShared';
 import { semDiffRows } from './semDiffChanges';
+import type { SemDiffClient } from './semDiffClient';
+import { computeReviewSemanticDiff } from './semanticDiffSource';
 
 // The Semantic diff list's rows from the real engine: kind, container, name and change, per language.
 const lines = (...rows: string[]) => `${rows.join('\n')}\n`;
@@ -297,5 +302,37 @@ describe('rows from the engine', () => {
     expect(free_((await rowsOf('dock.go', [...base, ...free].join('\n'), base.join('\n'))).rows)).toEqual([['method', 'Dock', 'Free', 'deleted']]);
     const edited = [...base, ...free.map((line) => line.replace('> 8', '> 16')), '', 'func (d *Dock) Len() int {', '\treturn len(d.slots)', '}'];
     expect(free_((await rowsOf('dock.go', lines(...base, ...free), lines(...edited))).rows)).toEqual([['method', 'Dock', 'Free', 'modified']]);
+  });
+
+  const alpha = (name: string, ...extra: string[]) => [`export function ${name}(items: number[]) {`, '  const total = items.length;', ...extra, '  log(total);', '  return total + 1;', '}'];
+  const others = ['export function beta() {', '  return 1;', '}', '', 'export function gamma() {', '  return 2;', '}'];
+
+  test('TypeScript: a function moved and edited is one "moved, edited" row, and the summary counts it as moved & edited', async () => {
+    const before = lines(...others, '', ...alpha('alpha'));
+    const after = lines(...alpha('alpha', '  if (total > 10) {', '    warn(total);', '    audit(total);', '  }'), '', ...others);
+    const client: SemDiffClient = {
+      supports: (path) => path.endsWith('.ts'),
+      diff: async () => null,
+      attempt: async (path, oldText, newText) => ({ result: null, failed: false, operations: (await semanticDiffFile(languageForPath(path)!, oldText, newText, path)).semanticOperations }),
+      dispose: () => {},
+    };
+    const answer = (await computeReviewSemanticDiff([{ path: 'src/a.ts', status: 'modified', patch: '@@ -1 +1 @@' }], client, async () => ({ oldContent: before, newContent: after }), new AbortController().signal)) as SemanticDiffOkResponse;
+    expect(answer.changes.map((c) => `${c.entityType} ${c.entityName} ${statusWord(c.changeType)}`)).toEqual(['function alpha moved, edited']);
+    expect(formatSummary(answer)).toBe('Summary: 0 added, 0 modified, 0 deleted, 1 moved & edited across 1 files');
+  });
+
+  test('TypeScript and Python: a function moved and renamed, up or down, is one row, old -> new, never also a deleted or added one', async () => {
+    const named = async (path: string, before: string, after: string) => {
+      const result = await semanticDiffFile(languageForPath(path)!, before, after, path);
+      return semDiffRows(path, result.semanticOperations, before, after).changes.map((c) => [c.entityType, c.oldEntityName, c.entityName, c.changeType]);
+    };
+    const moved = ['function', 'alpha', 'first', 'moved & edited'];
+    // Down: the engine reports the old first line deleted and the rest moved and edited.
+    expect((await named('src/a.ts', lines(...alpha('alpha'), '', ...others), lines(...others, '', ...alpha('first')))).filter((row) => row[3] !== 'moved')).toEqual([moved]);
+    // Up, with an edit too: the new first line comes as added.
+    expect(await named('src/a.ts', lines(...others, '', ...alpha('alpha')), lines(...alpha('first', '  warn(total);'), '', ...others))).toEqual([moved]);
+    const py = (name: string) => [`def ${name}(items):`, '    total = len(items)', '    log(total)', '    return total + 1'];
+    const pyOthers = ['def beta():', '    return 1', '', '', 'def gamma():', '    return 2'];
+    expect((await named('a.py', lines(...py('alpha'), '', '', ...pyOthers), lines(...pyOthers, '', '', ...py('first')))).filter((row) => row[3] !== 'moved')).toEqual([moved]);
   });
 });

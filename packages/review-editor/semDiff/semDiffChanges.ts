@@ -262,6 +262,8 @@ function partOfWhole(row: Folded, part: Folded): boolean {
 
 const PLAIN = new Set<string>(['added', 'deleted', 'edited']);
 const PLAIN_ROW = new Set<string>(['added', 'deleted', 'modified']);
+const MOVE_OPS = new Set<string>(['moved', 'movedWithEdit']);
+const MOVE_ROWS = new Set<string>([CHANGE_TYPE.moved, CHANGE_TYPE.movedWithEdit]);
 
 /** Kinds named by the keyword that declares them, in the engine's words; used only where the engine names nothing. */
 const KEYWORD_KIND: Record<string, string> = {
@@ -512,11 +514,18 @@ export function semDiffRows(
     const owner = around?.name ?? null;
     const ownLine = newRange ? newFirst.line : oldFirst.line;
     // An edit of a declaration's own first line (its signature) is named and kinded like an edit in its body, so the two are one row.
+    const moving = MOVE_OPS.has(op.type);
     const ownerDeclaration = around
       ? declarationAt(ownerLines, around.line, typed, around.name)
-      : plain && !helper && ownLine != null && declaredName(name, typed)
+      : (plain || moving) && !helper && ownLine != null && declaredName(name, typed)
         ? declarationAt(ownerLines, ownLine, typed, declaredName(name, typed)!)
         : null;
+    // A move that starts at the declaration's own first line on either side names it on both: a function moved and renamed reads `old -> new`.
+    // Statements moved from one function into another (neither side starts at a declaration) are not a rename.
+    const oldAround = moving && oldRange ? enclosing(oldLines, oldFirst.line, typed) : null;
+    const oldOwnName = moving && oldRange && oldFirst.line != null ? oldAround?.name ?? ownerName(oldLines, oldFirst.line, typed) : null;
+    const newOwnName = owner ?? declaredName(name, typed);
+    const movedFrom = oldOwnName && newOwnName && oldOwnName !== newOwnName && (!around || !oldAround) ? oldOwnName : null;
     const orphan = plain && !owner && !helper && !declaredName(name, typed) && !link;
     return [{
       entityId: null,
@@ -526,7 +535,7 @@ export function semDiffRows(
       ...(ownerDeclaration?.container && { container: ownerDeclaration.container }),
       ...(side && { side }),
       entityName: owner ?? named(name),
-      oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
+      oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : movedFrom,
       ...place,
       ...linked,
       folded: owner !== null && !link,
@@ -552,6 +561,24 @@ export function semDiffRows(
     row.entityType = match.entityType || row.entityType;
     if (match.container) row.container = match.container;
     else delete row.container;
+  }
+  // A declaration moved and renamed (or edited on its first line): the engine pairs its body as moved and reports that
+  // first line apart, deleted on the old side or added on the new. The line is part of the move: one row.
+  const joined = new Set<Folded>();
+  for (const move of rows) {
+    if (move.orphan || !MOVE_ROWS.has(move.changeType)) continue;
+    for (const part of rows) {
+      const whole = part.whole;
+      if (!whole || part.named || joined.has(part) || part.changeType !== (whole.old ? 'deleted' : 'added')) continue;
+      if (part.entityName !== (whole.old ? move.oldEntityName ?? move.entityName : move.entityName)) continue;
+      const [start, end] = whole.old ? [move.oldStartLine, move.oldEndLine] : [move.startLine, move.endLine];
+      if (start == null || end == null || start > whole.end || end < whole.start) continue;
+      const type = move.changeType;
+      mergeInto(move, part);
+      move.changeType = type;
+      if (!move.container && part.container) move.container = part.container;
+      joined.add(part);
+    }
   }
   // Overloads (two `add` methods in one class) share a key: rows whose declarations start on different lines stay apart.
   type Place = { new?: number; old?: number };
@@ -580,7 +607,7 @@ export function semDiffRows(
   const byName = new Map<string, Folded[]>();
   let orphans = 0;
   for (const row of rows) {
-    if (MEANINGLESS.test(row.entityName.trim())) continue;
+    if (joined.has(row) || MEANINGLESS.test(row.entityName.trim())) continue;
     if (row.orphan) {
       orphans++;
       continue;
@@ -590,7 +617,19 @@ export function semDiffRows(
     if (kept && !kept.candidateId) {
       // Several edits in one declaration are one row. An engine-named move, rename or the like keeps its own row.
       const bothPlain = PLAIN_ROW.has(kept.changeType) && PLAIN_ROW.has(row.changeType);
+      // A plain edit of a declaration that was moved and edited is part of that edit: the row stays "moved, edited".
+      const movedEdited = [kept, row].find((one) => one.changeType === CHANGE_TYPE.movedWithEdit);
+      const editOfMove = movedEdited != null && PLAIN_ROW.has((movedEdited === kept ? row : kept).changeType);
       const fold = kept.named || row.named ? bothPlain || kept.changeType === row.changeType : kept.folded || row.folded;
+      if (editOfMove) {
+        merge(kept, row);
+        kept.changeType = CHANGE_TYPE.movedWithEdit;
+        kept.oldEntityName = kept.oldEntityName ?? movedEdited.oldEntityName;
+        kept.folded = true;
+        delete kept.whole;
+        delete kept.side;
+        continue;
+      }
       if (fold) {
         // Lines added inside a declaration that is itself added (the engine reported them one by one) leave it added.
         const whole = partOfWhole(kept, row) ? kept : partOfWhole(row, kept) ? row : null;

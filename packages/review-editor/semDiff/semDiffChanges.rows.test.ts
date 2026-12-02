@@ -14,10 +14,21 @@ describe('the Semantic diff list names each change by its declaration', () => {
     expect(result.changes.map((c) => [c.entityType, c.entityName, c.oldEntityName, c.container])).toEqual([['method', 'greet', 'hello', 'Greeter']]);
   });
 
-  test('a symbol without a kind is not trusted: the row is named from the code as before', () => {
+  test('a symbol without a kind is not trusted: the row is named, and kinded, from the code as before', () => {
     const text = ['export function total(items) {', '  return items.length;', '}'];
     const result = rows('src/total.ts', [op('moved', [1, 3], [1, 3], { symbol: { name: 'wrong' } })], text, text);
-    expect(result.changes.map((c) => [c.entityType, c.entityName])).toEqual([['', 'total']]);
+    expect(result.changes.map((c) => [c.entityType, c.entityName])).toEqual([['function', 'total']]);
+  });
+
+  test('a plain edit of a declaration the engine calls moved and edited is part of that row, which stays "moved & edited"', () => {
+    const before = ['export function a() {', '  return 1;', '}', '', 'export function total(items) {', '  const n = items.length;', '  return n;', '}'];
+    const after = ['export function total(items) {', '  const n = items.length + 1;', '  return n * 2;', '}', '', 'export function a() {', '  return 1;', '}'];
+    const symbol = { name: 'total', kind: 'function' };
+    const result = rows('src/total.ts', [op('movedWithEdit', [5, 8], [1, 4], { symbol }), op('edited', [7, 7], [3, 3], { symbol })], before, after);
+    expect(result.changes.map((c) => [c.entityType, c.entityName, c.changeType, c.startLine, c.endLine])).toEqual([['function', 'total', 'moved & edited', 1, 4]]);
+    // A statement added to it, named from the code, too.
+    const added = rows('src/total.ts', [op('movedWithEdit', [5, 8], [1, 4], { symbol }), op('added', null, [3, 3])], before, after);
+    expect(added.changes.map((c) => [c.entityName, c.changeType])).toEqual([['total', 'moved & edited']]);
   });
 
   test('a block that starts with the blank line above it is named by its own declaration, not the one before it', () => {
