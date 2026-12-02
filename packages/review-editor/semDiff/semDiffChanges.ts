@@ -610,6 +610,18 @@ export function semDiffRows(
         continue;
       }
     }
+    // A declaration deleted and added again under another kind (`function f` rewritten as `const f = () =>`) is one modified row, of its new kind.
+    const complement = !kept && !row.candidateId && (row.changeType === 'added' || row.changeType === 'deleted')
+      ? out.find((other) => !other.candidateId && other.changeType === (row.changeType === 'added' ? 'deleted' : 'added')
+        && other.entityName === row.entityName && (other.container ?? '') === (row.container ?? '') && samePlace(other, row))
+      : undefined;
+    if (complement) {
+      const kind = row.changeType === 'added' ? row.entityType : complement.entityType;
+      merge(complement, row);
+      complement.changeType = 'modified';
+      complement.entityType = kind;
+      continue;
+    }
     if (!kept && !row.candidateId) byName.set(key, [...(byName.get(key) ?? []), row]);
     out.push(row);
   }
