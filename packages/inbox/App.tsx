@@ -4901,7 +4901,7 @@ function Inbox() {
   /** A board tile's click: a single open PR Reviews lists opens its launchpad; anything else `view`, the PR view. */
   const boardPull = (pull: InboxPull, stack: InboxPullStack, view: Route): Route => {
     const opens = tileOpens(pull, stack, pulls.model);
-    return opens === 'pull' ? view : { page: 'reviews', project: view.project ?? null, view: view.view, thread: null, stack: opens.launchpad, layer: null };
+    return opens === 'pull' ? view : { page: 'reviews', project: view.project ?? null, view: view.view === 'docket' ? 'docket' : undefined, thread: null, stack: opens.launchpad, layer: null };
   };
   /** Where the board is: its own page on a phone, Reviews' right pane on a desktop. */
   const prsHome = (from: Route): Route => (phone ? { page: 'prs', project: from.project ?? null, view: from.view, thread: null, prsView: from.prsView } : { page: 'reviews', project: from.project ?? null, view: from.view, thread: null });
