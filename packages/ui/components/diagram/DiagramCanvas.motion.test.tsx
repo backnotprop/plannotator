@@ -343,6 +343,73 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(await framesAfterUnmount(150)).toBe(0);
   });
 
+  test('a pin and the open card follow a drag with no render, and a render mid-drag (a comment arriving) keeps the live view', async () => {
+    restore.push(preferReducedMotion());
+    const comment = (id: string) => ({ id, text: id, anchor: { kind: 'panel' as const, id: 'client', title: 'Client', x: .5, y: .5 } });
+    const drawing = (ids: string[]) => <NativeDiagramReview source={source} comments={ids.map(comment)} onCreateComment={() => {}} />;
+    await render(drawing(['a']));
+    // The frame laid out as a browser would, wide enough for a card that moves with its part.
+    const surface = host.querySelector<HTMLElement>('.ndr-surface')!;
+    Object.defineProperty(surface, 'clientWidth', { configurable: true, value: FRAME.width });
+    Object.defineProperty(surface, 'clientHeight', { configurable: true, value: FRAME.height });
+    await zoomIn();
+    await act(async () => { pointer('pointerdown', part(1), 300, 200); pointer('pointerup', part(1), 300, 200); });
+    const card = () => host.querySelector<HTMLElement>('.ndr-card')!;
+    expect(card()).not.toBeNull();
+    const pin = () => host.querySelector<HTMLElement>('[data-native-comment="a"]')!;
+    const at = (el: HTMLElement) => ({ x: parseFloat(el.style.left), y: parseFloat(el.style.top) });
+    const pin0 = at(pin());
+    const start = view();
+    await act(async () => { pointer('pointerdown', empty(), 500, 300); });
+    const before = commits;
+    await act(async () => { for (let i = 1; i <= 30; i++) pointer('pointermove', empty(), 500 + i * 3, 300 + i); });
+    expect(commits - before).toBe(0);
+    expect(view().x).toBeCloseTo(start.x + 90, 5);
+    expect(at(pin()).x).toBeCloseTo(pin0.x + 90, 3);
+    expect(at(pin()).y).toBeCloseTo(pin0.y + 30, 3);
+    expect(card().style.translate).toBe('90px 30px');
+    // A comment arrives mid-drag: the render puts nothing back where the camera last rested.
+    const live = view();
+    await act(async () => { root!.render(<Profiler id="diagram" onRender={() => { commits++; }}>{drawing(['a', 'b'])}</Profiler>); });
+    expect(view()).toEqual(live);
+    expect(at(pin()).x).toBeCloseTo(pin0.x + 90, 3);
+    expect(host.querySelector('[data-native-comment="b"]')).not.toBeNull();
+    await act(async () => { for (let i = 31; i <= 40; i++) pointer('pointermove', empty(), 500 + i * 3, 300 + i); });
+    expect(view().x).toBeCloseTo(start.x + 120, 5);
+    expect(at(pin()).x).toBeCloseTo(pin0.x + 120, 3);
+    await act(async () => { pointer('pointerup', empty(), 620, 340); });
+    // At rest React draws them where the camera is.
+    expect(view().x).toBeCloseTo(start.x + 120, 5);
+    expect(at(pin()).x).toBeCloseTo(pin0.x + 120, 3);
+  });
+
+  test('a drag let go past a bound springs back to it', async () => {
+    await review();
+    const fit = view();
+    const bound = fit.x * 2;
+    await act(async () => {
+      pointer('pointerdown', empty(), 500, 300);
+      for (let i = 1; i <= 20; i++) pointer('pointermove', empty(), 500 + i * 10, 300);
+    });
+    expect(view().x).toBeGreaterThan(bound + 10);
+    await act(async () => { pointer('pointerup', empty(), 700, 300); });
+    await wait(60);
+    expect(view().x).toBeGreaterThan(bound);
+    await wait(300);
+    expect(view().x).toBeCloseTo(bound, 5);
+  });
+
+  test('under reduced motion a throw does not coast', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    await zoomIn();
+    // The same quick throw that coasts with motion on.
+    await throwLeft();
+    const released = view();
+    await wait(100);
+    expect(view()).toEqual(released);
+  });
+
   const click = (target: Element, x: number, y: number) => act(async () => { pointer('pointerdown', target, x, y); pointer('pointerup', target, x, y); });
 
   test('a double click never closes an editor that holds words: the part still zooms, the words stay', async () => {
