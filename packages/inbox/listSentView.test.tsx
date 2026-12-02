@@ -5,7 +5,7 @@
  *
  * What this catches: the menu row missing, moved from under Recent activity, given a count or a tick, or the menu left
  * open after it; the list left in its groups, or a thread the person never sent anything in kept; the order not by
- * the last send; a row's preview still the thread's latest message (or a "You:" on it), or its time still the
+ * the last send; a row's preview still the thread's latest message (or a "You:" on it), also for a send with no line, or its time still the
  * thread's own; Done or Escape not leaving the view, or the rows not coming back as they were; the two views shown
  * together; a real filter that stops applying under it; no empty line when nothing was ever sent.
  *
@@ -261,6 +261,17 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
     // Unread stays as the row has it.
     expect(host!.querySelector('.ib-lbody .ib-u[data-thread-id="t-harbor"], .ib-lbody .ib-u [data-thread-id="t-harbor"], .ib-lbody [data-thread-id="t-harbor"] .ib-u, .ib-lbody [data-thread-id="t-harbor"].ib-u')).not.toBeNull();
     expect(host!.querySelector('.ib-lbody .ib-u[data-thread-id="t-ledger"], .ib-lbody [data-thread-id="t-ledger"].ib-u')).toBeNull();
+  });
+
+  test("a send with no line of its own shows no preview while the view is on, never the agent's later words; off, the row's own", async () => {
+    // An older linked Inbox's row for a reply that only carried comments: the send is there, its line is empty.
+    latest = { ...SENT, sections: [{ id: 'sent', label: 'Sent', threads: [row('t-ledger', 'ledger', 'sent', { last: 1, sent: { ago: 3, text: '' } })] }] } as unknown as ListModel;
+    draw();
+    expect(previewIn('t-ledger')).toBe('Agent words in t-ledger');
+    await turnOn();
+    expect(rowIds()).toEqual(['t-ledger']);
+    expect(previewIn('t-ledger')).toBeNull();
+    expect(timeIn('t-ledger')).toContain(shortTime(hoursAgo(3)));
   });
 
   test('Done leaves it: the groups, every thread and their own previews come back, focus on the funnel', async () => {
