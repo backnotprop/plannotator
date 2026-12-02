@@ -61,7 +61,7 @@ import {
   usageFactGroup,
   usageReportBody,
 } from "@plannotator/core/usage-metrics";
-import { loadConfig, type PlannotatorConfig, TELEMETRY_CI_VARS } from "./config";
+import { doNotTrackSet, loadConfig, parseTelemetryEnvOff, type PlannotatorConfig } from "./config";
 import { type DailyPingTool, dailyPingEndpoint, isMarkedReleaseBuild, utcDay } from "./daily-ping";
 import { getPlannotatorDataDir } from "./data-dir";
 
@@ -82,21 +82,14 @@ const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.txt$/;
 
 export type UsageOff = "dev" | "DO_NOT_TRACK" | "NO_ANON_PING" | "CI" | "setting";
 
-/** The do-not-track convention (consoledonottrack.com): any value but empty, 0, false, no or off. */
-export function doNotTrack(env: NodeJS.ProcessEnv = process.env): boolean {
-  const v = env.DO_NOT_TRACK?.trim().toLowerCase();
-  return !!v && !["0", "false", "no", "off"].includes(v);
-}
-
-/** Why the environment or the setting turns usage totals off, or null. The build gate is `usageReportEndpoint`. */
+/**
+ * Why the environment or the setting turns usage totals off, or null. The build gate is `usageReportEndpoint`.
+ * DO_NOT_TRACK is `doNotTrackSet`; NO_ANON_PING and the CI variables are the ping's own `parseTelemetryEnvOff`.
+ */
 export function usageMetricsOff(env: NodeJS.ProcessEnv, config: Pick<PlannotatorConfig, "usageMetrics"> | null | undefined): Exclude<UsageOff, "dev"> | null {
-  if (doNotTrack(env)) return "DO_NOT_TRACK";
-  const noPing = env.NO_ANON_PING;
-  if (noPing !== undefined && noPing !== "" && noPing.trim() !== "0") return "NO_ANON_PING";
-  for (const name of TELEMETRY_CI_VARS) {
-    const v = env[name]?.trim().toLowerCase();
-    if (v && v !== "0" && v !== "false") return "CI";
-  }
+  if (doNotTrackSet(env)) return "DO_NOT_TRACK";
+  const envOff = parseTelemetryEnvOff(env);
+  if (envOff) return envOff;
   if (config?.usageMetrics === false) return "setting";
   return null;
 }

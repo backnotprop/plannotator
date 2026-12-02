@@ -16,7 +16,6 @@ import {
   checkUsageReport,
   countToolUsage,
   countUsage,
-  doNotTrack,
   flushUsage,
   noteUsageGroup,
   previewUsageReport,
@@ -65,8 +64,8 @@ async function countDay(dataDir: string, now = NOW) {
 
 describe("the off switches", () => {
   test("DO_NOT_TRACK: any value but empty, 0, false, no or off", () => {
-    for (const v of ["1", "true", "yes", "on", "anything", " 1 "]) expect({ v, off: doNotTrack({ DO_NOT_TRACK: v }) }).toEqual({ v, off: true });
-    for (const v of ["", "0", "false", "no", "off", "FALSE", " No "]) expect({ v, off: doNotTrack({ DO_NOT_TRACK: v }) }).toEqual({ v, off: false });
+    for (const v of ["1", "true", "yes", "on", "anything", " 1 "]) expect({ v, off: usageMetricsOff({ DO_NOT_TRACK: v }, {}) }).toEqual({ v, off: "DO_NOT_TRACK" });
+    for (const v of ["", "0", "false", "no", "off", "FALSE", " No "]) expect({ v, off: usageMetricsOff({ DO_NOT_TRACK: v }, {}) }).toEqual({ v, off: null });
   });
 
   test("DO_NOT_TRACK, NO_ANON_PING, CI and the setting each turn usage totals off; nothing turns them on", () => {
