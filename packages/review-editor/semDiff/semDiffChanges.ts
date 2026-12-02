@@ -121,6 +121,25 @@ function enclosing(lines: readonly string[], line: number | undefined, typed: bo
   return null;
 }
 
+const CLOSER = /^\s*(?:[}\])]|end\b)/;
+
+/** The lines of the declaration that starts on `start`: its signature and body, to its closing `}` or `end`, or to where the indent drops back. */
+function declarationExtent(lines: readonly string[], start: number): LineRange {
+  const indent = indentOf(lines[start - 1] ?? '');
+  let end = start;
+  for (let at = start; at < lines.length; at++) {
+    const value = lines[at]!;
+    if (value.trim() === '') continue;
+    if (indentOf(value) > indent || SIGNATURE_END.test(value) || OPEN_BRACE.test(value)) {
+      end = at + 1;
+      continue;
+    }
+    if (CLOSER.test(value)) end = at + 1;
+    break;
+  }
+  return { start, end };
+}
+
 
 const MEANINGLESS = /^[^\p{L}\p{N}_$]*$/u;
 
@@ -180,8 +199,9 @@ const kindWord = (kind: string) => (kind === 'other' ? '' : kind);
 /**
  * `orphan`: a plain edit with no declaration to name it (an import, a module-level statement): counted, never listed.
  * `named`: the engine named it (`symbol`), so its kind, name and container are the engine's.
+ * `extent`: for a row named by the declaration it sits in, that declaration's lines (in the old text when `old`).
  */
-type Folded = SemanticDiffChange & { folded: boolean; orphan?: boolean; named?: boolean };
+type Folded = SemanticDiffChange & { folded: boolean; orphan?: boolean; named?: boolean; extent?: LineRange & { old: boolean } };
 
 const PLAIN = new Set<string>(['added', 'deleted', 'edited']);
 const PLAIN_ROW = new Set<string>(['added', 'deleted', 'modified']);
@@ -432,16 +452,23 @@ export function semDiffRows(
       ...linked,
       folded: owner !== null && !link,
       ...(orphan && { orphan: true }),
+      ...(around && { extent: { old: !newRange, ...declarationExtent(ownerLines, around.line) } }),
     }];
   });
   // A row named from the code by the declaration it sits in joins the engine's row for that declaration:
-  // where the engine names one declaration by that name, its kind and container win.
+  // where the engine names one declaration by that name inside the lines of this one, its kind and container win.
+  // One of the same name elsewhere (`render` in another class) is another declaration.
   const engineRows = new Map<string, Folded[]>();
   for (const row of rows) if (row.named && !row.orphan) engineRows.set(row.entityName, [...(engineRows.get(row.entityName) ?? []), row]);
   for (const row of rows) {
-    if (row.named || !row.folded) continue;
-    const keys = new Set((engineRows.get(row.entityName) ?? []).map(rowKey));
-    const match = keys.size === 1 ? engineRows.get(row.entityName)![0]! : null;
+    if (row.named || !row.folded || !row.extent) continue;
+    const extent = row.extent;
+    const inside = (engineRows.get(row.entityName) ?? []).filter((candidate) => {
+      const [start, end] = extent.old ? [candidate.oldStartLine, candidate.oldEndLine] : [candidate.startLine, candidate.endLine];
+      return start != null && end != null && start <= extent.end && end >= extent.start;
+    });
+    const keys = new Set(inside.map(rowKey));
+    const match = keys.size === 1 ? inside[0]! : null;
     if (!match) continue;
     row.entityType = match.entityType || row.entityType;
     if (match.container) row.container = match.container;
@@ -476,5 +503,5 @@ export function semDiffRows(
     if (!kept && !row.candidateId) byName.set(key, row);
     out.push(row);
   }
-  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, ...change }) => change), orphans };
+  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, extent: _extent, ...change }) => change), orphans };
 }

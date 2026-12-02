@@ -202,6 +202,24 @@ describe('rows from the engine', () => {
     )).toEqual({ rows: [['property', 'Cart', 'discount', 'added'], ['method', 'Cart', 'compute', 'modified']], orphans: 0 });
   });
 
+  test('two classes each with render: an edit the engine names in A.render and a statement added to B.render are two rows, each in its own class', async () => {
+    const before = lines(
+      'export class A {', '  render() {', '    const a = 1;', '    return a;', '  }', '}', '',
+      'export class B {', '  render() {', '    const b = 1;', '    return b;', '  }', '}',
+    );
+    const after = lines(
+      'export class A {', '  render() {', '    const a = 2;', '    return a;', '  }', '}', '',
+      'export class B {', '  render() {', '    const b = 1;', '    console.log(b);', '    return b;', '  }', '}',
+    );
+    expect(await rowsOf('src/views.ts', before, after)).toEqual({
+      rows: [
+        ['method', 'A', 'render', 'modified'],
+        ['method', 'B', 'render', 'modified'],
+      ],
+      orphans: 0,
+    });
+  });
+
   test('a new file lists each of its declarations as added, a deleted file each of its declarations as deleted', async () => {
     const text = lines(
       "import { clock } from './clock';",
