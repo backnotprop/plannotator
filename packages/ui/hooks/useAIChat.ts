@@ -290,6 +290,7 @@ export function useAIChat({
   // In-flight server abort (from Stop or a superseding question). The next ask()
   // waits on it so a new query can't race the still-active turn into busy.
   const pendingAbortRef = useRef<Promise<unknown> | null>(null);
+  const stopGenerationRef = useRef(0);
   // Answers a newer question replaced. Their fetch stays open until the server
   // acknowledges the supersede, but nothing more they stream is shown.
   const supersededRef = useRef(new WeakSet<AbortController>());
@@ -373,6 +374,7 @@ export function useAIChat({
 
   const ask = useCallback(async (params: AskAIParams, askOptions?: { providerId?: string }) => {
     const epoch = sessionEpochRef.current;
+    const stopGeneration = stopGenerationRef.current;
     const previous = abortRef.current;
     if (previous) {
       supersededRef.current.add(previous);
@@ -380,11 +382,12 @@ export function useAIChat({
     }
     // Let the server distinguish supersede from Stop before disconnecting:
     // cancelling the SSE fetch first would still abort the host's turn.
-    if (pendingAbortRef.current) {
-      await pendingAbortRef.current;
-      pendingAbortRef.current = null;
+    const pendingAbort = pendingAbortRef.current;
+    if (pendingAbort) {
+      await pendingAbort;
+      if (pendingAbortRef.current === pendingAbort) pendingAbortRef.current = null;
     }
-    if (epoch !== sessionEpochRef.current) return;
+    if (epoch !== sessionEpochRef.current || stopGeneration !== stopGenerationRef.current) return;
     previous?.abort();
 
     const controller = new AbortController();
@@ -654,6 +657,8 @@ export function useAIChat({
   }, [ask, updateMessages]);
 
   const abort = useCallback(() => {
+    // Invalidate asks waiting for an abort acknowledgment before they can dispatch.
+    stopGenerationRef.current += 1;
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;

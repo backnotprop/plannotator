@@ -244,6 +244,55 @@ describe('AITransport seam', () => {
     }
   });
 
+  test.skipIf(!hasDom)('Stop drops a question waiting for supersede without skipping the next abort barrier', async () => {
+    const requests: string[] = [];
+    const abortReasons: Array<string | undefined> = [];
+    let acknowledgeSupersede = () => {};
+    let acknowledgeStop = () => {};
+    const supersedeAcknowledged = new Promise<void>(resolve => { acknowledgeSupersede = resolve; });
+    const stopAcknowledged = new Promise<void>(resolve => { acknowledgeStop = resolve; });
+    setAITransport({
+      session: async () => Response.json({ sessionId: 's1' }),
+      query: async (body, signal) => {
+        requests.push(body.prompt);
+        return requests.length === 1 ? makeAbortableSseResponse(signal) : makeSseResponse('answer');
+      },
+      abort: async ({ reason }) => {
+        abortReasons.push(reason);
+        await (reason === 'supersede' ? supersedeAcknowledged : stopAcknowledged);
+      },
+      permission: () => {},
+    });
+    const session = await mountHook(TEST_CONTEXT);
+    let first = Promise.resolve();
+    let queued = Promise.resolve();
+    let fresh = Promise.resolve();
+    try {
+      await act(async () => { first = session.result.current!.ask({ prompt: 'first' }); });
+      await act(async () => { queued = session.result.current!.ask({ prompt: 'queued' }); });
+      expect(abortReasons).toEqual(['supersede']);
+      await act(async () => { session.result.current!.abort(); });
+      expect(abortReasons).toEqual(['supersede', undefined]);
+
+      // The older acknowledgment must neither send the stopped question nor
+      // clear the newer Stop barrier a subsequent question should wait for.
+      await act(async () => { acknowledgeSupersede(); await queued; });
+      expect(requests).toHaveLength(1);
+      expect(session.result.current!.messages.map(m => m.question.prompt)).toEqual(['first']);
+      await act(async () => { fresh = session.result.current!.ask({ prompt: 'fresh' }); });
+      expect(requests).toHaveLength(1);
+      await act(async () => { acknowledgeStop(); await Promise.all([first, fresh]); });
+      expect(requests).toHaveLength(2);
+      expect(session.result.current!.messages.map(m => m.question.prompt)).toEqual(['first', 'fresh']);
+      expect(session.result.current!.messages[1].response.text).toBe('answer');
+    } finally {
+      acknowledgeSupersede();
+      acknowledgeStop();
+      await act(async () => { await Promise.all([first, queued, fresh]); });
+      await session.unmount();
+    }
+  });
+
   test.skipIf(!hasDom)('resetSession aborts the active server turn', async () => {
     await expectResetAbortsActiveTurn('session');
   });
