@@ -72,3 +72,29 @@ test('generated and oversized files are skipped before the worker, a failed file
     'src/gone.ts': 'unreadable',
   });
 });
+
+test('a new file is read against nothing and a deleted one the other way, so each of their declarations is listed and counted', async () => {
+  const text = 'export function springTide() {\n  return 14;\n}\n\nexport class TideTable {}\n';
+  const asked: [string, string, string][] = [];
+  const client: SemDiffClient = {
+    supports: () => true,
+    diff: async () => null,
+    // What the engine answers for a whole file against an empty side: one block, no symbol.
+    attempt: async (path, oldText, newText) => {
+      asked.push([path, oldText, newText]);
+      const lines = { start: 1, end: 5 };
+      return { result: null, failed: false, operations: [oldText === '' ? { type: 'added', lines: { old: [], new: [lines] } } : { type: 'deleted', lines: { old: [lines], new: [] } }] as never };
+    },
+    dispose: () => {},
+  };
+  const read = async (file: { path: string }) => (file.path === 'src/new.ts' ? { oldContent: null, newContent: text } : { oldContent: text, newContent: null });
+  const answer = (await computeReviewSemanticDiff([{ path: 'src/new.ts' }, { path: 'src/old.ts' }], client, read, new AbortController().signal)) as SemanticDiffOkResponse;
+  expect(asked.map(([path, oldText, newText]) => [path, oldText === '', newText === ''])).toEqual([['src/new.ts', true, false], ['src/old.ts', false, true]]);
+  expect(answer.changes.map((change) => [change.filePath, change.entityType, change.entityName, change.changeType])).toEqual([
+    ['src/new.ts', 'function', 'springTide', 'added'],
+    ['src/new.ts', 'class', 'TideTable', 'added'],
+    ['src/old.ts', 'function', 'springTide', 'deleted'],
+    ['src/old.ts', 'class', 'TideTable', 'deleted'],
+  ]);
+  expect(answer.summary).toMatchObject({ added: 2, deleted: 2, fileCount: 2 });
+});

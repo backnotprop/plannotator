@@ -11,6 +11,7 @@ import {
   SemanticDiffRows,
   groupSemanticChangesByFile,
   lineSelectionForChange,
+  statusWord,
   type SemanticOpenLine,
 } from './semanticDiffShared';
 import { SemanticDiffPath } from './SemanticDiffPath';
@@ -38,7 +39,7 @@ function unreadLine(data: SemanticDiffOkResponse): { text: string; detail: strin
   };
 }
 
-/** Kinds the engine finds beyond the ones the summary always named, in their row words. */
+/** Kinds the engine finds beyond the ones the summary always named. */
 const MORE_KINDS = ['moved & edited', 'reformatted', 'extracted', 'inlined'];
 
 export function formatSummary(data: SemanticDiffOkResponse): string {
@@ -53,7 +54,8 @@ export function formatSummary(data: SemanticDiffOkResponse): string {
   if (summary.reordered > 0) parts.push(`${summary.reordered} reordered`);
   for (const kind of MORE_KINDS) {
     const count = data.changes.filter((change) => change.changeType === kind).length;
-    if (count > 0) parts.push(`${count} ${kind}`);
+    // In the row's own words ("moved, edited"), so the summary names what the rows say.
+    if (count > 0) parts.push(`${count} ${statusWord(kind)}`);
   }
   if (summary.binary > 0) parts.push(`${summary.binary} binary`);
   if (summary.orphan > 0) parts.push(`${summary.orphan} orphans`);
@@ -197,7 +199,9 @@ export function ReviewSemanticDiffPanel() {
         ))}
 
         {loadState.status === 'empty' && (
-          <div className="semantic-diff-empty">No semantic changes found.</div>
+          <div className="semantic-diff-empty">
+            {data.unreadFiles?.length ? 'No semantic changes found in the files that could be read.' : 'No semantic changes found.'}
+          </div>
         )}
         <div className="semantic-diff-summary">{formatSummary(data)}</div>
         {unread && (

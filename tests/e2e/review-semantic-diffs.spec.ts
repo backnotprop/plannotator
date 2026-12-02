@@ -228,7 +228,8 @@ test('moved and renamed code is labelled in plain words, and only the TypeScript
     const { context, page, parsers } = await open(browser, session.url);
     await expect(note(page, 'semantic')).toHaveCount(2, { timeout: 30_000 });
     await expect(kinds(page, '1 renamed')).toBeVisible();
-    await expect(kinds(page, '1 moved, 1 moved & edited')).toBeVisible();
+    // deleteUser moved and edited: since sem-jiff 0.2.2 that is not claimed as a move, so it is listed as modified, not drawn.
+    await expect(kinds(page, '2 semantic changes; 1 moved')).toBeVisible();
     await expect(page.getByText('Moved 4 lines').first()).toBeAttached();
     expect(parsers.some((path) => path.includes('tree-sitter-typescript-'))).toBe(true);
     expect(parsers.filter((path) => /tree-sitter-(python|go|rust|java|c_sharp|php|ruby|kotlin)-/.test(path))).toEqual([]);
@@ -250,9 +251,12 @@ test('the Semantic diff row opens its own tab that lists what the diff labels, p
     const tab = page.locator('[data-pane] .semantic-diff-panel');
     await expect(tab.getByText('rate -> taxRate')).toBeVisible({ timeout: 15_000 });
     // A file with only an ordinary edit is listed too; the import-only file is counted, not listed.
-    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'config.ts' }).locator('.semantic-diff-row')).toHaveText([/config\s*modified/]);
+    // Each row reads the engine's kind, the container and the name, and the change.
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'config.ts' }).locator('.semantic-diff-row')).toHaveText([/^variable\s*config\s*modified$/]);
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'tax.ts' }).locator('.semantic-diff-row')).toHaveText([/^variable\s*addTax\.rate -> taxRate\s*renamed$/]);
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'users.ts' }).locator('.semantic-diff-row')).toHaveText([/^function\s*saveUser\s*moved$/, /^function\s*deleteUser\s*modified$/]);
     await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'env.ts' })).toHaveCount(0);
-    await expect(tab.locator('.semantic-diff-summary')).toHaveText('Summary: 0 added, 1 modified, 0 deleted, 1 renamed, 1 moved, 1 moved & edited, 1 orphans across 4 files');
+    await expect(tab.locator('.semantic-diff-summary')).toHaveText('Summary: 0 added, 2 modified, 0 deleted, 1 renamed, 1 moved, 1 orphans across 4 files');
     const entry = tab.locator('.semantic-diff-row').filter({ hasText: 'saveUser' }).first();
     await entry.hover();
     const preview = page.locator('[data-code-snippet-preview="src/users.ts"]');

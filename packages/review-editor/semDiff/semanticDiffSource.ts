@@ -70,20 +70,25 @@ export async function computeReviewSemanticDiff(
         unread.push({ path: file.path, reason: 'unreadable' });
         continue;
       }
-      if (contents.oldContent == null || contents.newContent == null) continue;
-      if (contents.oldContent.length + contents.newContent.length > SEM_DIFF_MAX_CHARS) {
+      if (contents.oldContent == null && contents.newContent == null) continue;
+      // A new file is read against nothing, a deleted one the other way: each of its declarations is a row.
+      const oldContent = contents.oldContent ?? '';
+      const newContent = contents.newContent ?? '';
+      if (oldContent.length + newContent.length > SEM_DIFF_MAX_CHARS) {
         unread.push({ path: file.path, reason: 'too-large' });
         continue;
       }
-      const plain = await client.attempt(file.path, contents.oldContent, contents.newContent, signal, undefined, true);
+      const plain = await client.attempt(file.path, oldContent, newContent, signal, undefined, true);
       if (plain.failed) unread.push({ path: file.path, reason: 'timed-out' });
-      const powered = opinion && !plain.failed ? await client.attempt(file.path, contents.oldContent, contents.newContent, signal, opinion) : null;
+      const powered = opinion && !plain.failed && contents.oldContent != null && contents.newContent != null
+        ? await client.attempt(file.path, oldContent, newContent, signal, opinion)
+        : null;
       const links = powered?.result?.secondOpinion?.state === 'ok' ? powered.result.secondOpinion.links : [];
       const result = links.length > 0 ? powered!.result : plain.result;
       // Every file the engine read is listed, not only those with something to draw.
       const operations = result?.semanticOperations ?? plain.operations;
       if (!operations) continue;
-      const rows = semDiffRows(file.path, operations, contents.oldContent, contents.newContent, file.oldPath ?? null, links);
+      const rows = semDiffRows(file.path, operations, oldContent, newContent, file.oldPath ?? null, links);
       perFile[index] = rows.changes;
       orphansPerFile[index] = rows.orphans;
     }

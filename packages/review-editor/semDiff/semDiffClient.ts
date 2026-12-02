@@ -1,4 +1,4 @@
-import type { SecondOpinionReport, SemanticDiffFold, SemanticDiffOperation } from '@plannotator/sem-jiff';
+import type { SecondOpinionReport, SemanticDiffFold, SemDiffOperation } from '@plannotator/sem-jiff';
 import { languageForPath } from '@plannotator/sem-jiff/languages';
 import { reviewSummary, SKIM_KINDS, type ReviewSummary } from '@plannotator/sem-jiff/summary';
 import type { SemDiffAdvert } from '@plannotator/shared/sem-diff-assets';
@@ -18,7 +18,7 @@ function hashText(text: string): string {
 }
 
 export interface SemDiffResult {
-  semanticOperations: SemanticDiffOperation[];
+  semanticOperations: SemDiffOperation[];
   semanticFolds: SemanticDiffFold[];
   patch: string;
   summary: ReviewSummary;
@@ -37,7 +37,7 @@ export interface SemDiffAttempt {
    * The engine's operations when it answered but found nothing to draw (no move, rename or the like):
    * `result` stays null so the diff draws nothing, while the Semantic diff list still names the plain edits.
    */
-  operations?: SemanticDiffOperation[];
+  operations?: SemDiffOperation[];
 }
 
 export interface SemDiffClient {
@@ -70,7 +70,7 @@ const realTimers: SemDiffTimers = {
 
 const HAS_SOMETHING_TO_SAY = new Set<string>([...SKIM_KINDS, 'movedWithEdit']);
 
-export function hasSomethingToSay(operations: SemanticDiffOperation[]): boolean {
+export function hasSomethingToSay(operations: SemDiffOperation[]): boolean {
   return operations.some((op) => HAS_SOMETHING_TO_SAY.has(op.type));
 }
 

@@ -46,6 +46,50 @@ describe('the Semantic diff list names each change by its declaration', () => {
     expect(result.orphans).toBe(1);
   });
 
+  describe('where the engine names nothing, a change under a multi-line signature belongs to that declaration', () => {
+    test('TypeScript method: the method, not its class', () => {
+      const before = ['export class Greeter {', '  greet(', '    name: string,', '  ): string {', '    return name;', '  }', '}'];
+      const after = ['export class Greeter {', '  greet(', '    name: string,', '  ): string {', '    const shout = name.toUpperCase();', '    return shout;', '  }', '}'];
+      expect(named(rows('src/greeter.ts', [op('added', null, [5, 5]), op('edited', [5, 5], [6, 6])], before, after))).toEqual([['greet', 'modified']]);
+    });
+
+    test('Python function: the function, and a local is not listed as its own entity', () => {
+      const before = ['def compute_total(', '    items,', '    rate,', '):', '    total = len(items)', '    return total * rate'];
+      const after = ['def compute_total(', '    items,', '    rate,', '):', '    total = len(items)', '    bonus = 1', '    return total * rate + bonus'];
+      const result = rows('ledger/totals.py', [op('added', null, [6, 6]), op('edited', [6, 6], [7, 7])], before, after);
+      expect(named(result)).toEqual([['compute_total', 'modified']]);
+      expect(result.orphans).toBe(0);
+    });
+
+    test('Go method: the method on its receiver', () => {
+      const before = ['package ledger', '', 'func (l *Ledger) Add(', '\tx int,', ') int {', '\treturn x', '}'];
+      const after = ['package ledger', '', 'func (l *Ledger) Add(', '\tx int,', ') int {', '\treturn x + 1', '}'];
+      expect(named(rows('pkg/ledger.go', [op('edited', [6, 6], [6, 6])], before, after))).toEqual([['Add', 'modified']]);
+    });
+  });
+
+  test('where the engine names nothing, a class member led by a JSDoc comment or a decorator is added by its own name, in its class', () => {
+    const tsBefore = ['export class Greeter {', '  greet() {', '    return 1;', '  }', '}'];
+    const tsAfter = ['export class Greeter {', '  greet() {', '    return 1;', '  }', '', '  /** Says goodbye. */', '  farewell() {', '    return 2;', '  }', '}'];
+    const ts = rows('src/greeter.ts', [op('added', null, [5, 9])], tsBefore, tsAfter);
+    expect(ts.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'Greeter', 'farewell', 'added']]);
+    const pyBefore = ['class Ledger:', '    def add(self, entry):', '        return entry'];
+    const pyAfter = [...pyBefore, '', '    @property', '    def size(self):', '        return 0'];
+    const py = rows('ledger/ledger.py', [op('added', null, [4, 7])], pyBefore, pyAfter);
+    expect(py.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'Ledger', 'size', 'added']]);
+  });
+
+  test('several engine operations about one declaration are one row; a rename of it keeps its own row', () => {
+    const text = ['class Greeter {', '  greet() {', '    const a = 1;', '    const b = 2;', '    return a + b;', '  }', '}'];
+    const greet = { name: 'greet', kind: 'method', container: 'Greeter' };
+    const result = rows('src/greeter.ts', [
+      op('edited', [3, 3], [3, 3], { symbol: greet }),
+      op('edited', [4, 4], [4, 4], { symbol: greet }),
+      op('renamed', [2, 6], [2, 6], { symbol: { ...greet, oldName: 'hello' } }),
+    ], text, text);
+    expect(result.changes.map((c) => [c.entityName, c.oldEntityName, c.changeType])).toEqual([['greet', null, 'modified'], ['greet', 'hello', 'renamed']]);
+  });
+
   test('a moved or renamed block with no declaration keeps its row: only plain edits become orphans', () => {
     const text = ['describe("greeter", () => {', '  test("greets", () => {', '    expect(1).toBe(1);', '  });', '});'];
     const result = rows('src/greeter.test.ts', [op('moved', [2, 2], [2, 2])], text, text);

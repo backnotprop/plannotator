@@ -253,7 +253,7 @@ diffs-container {
 /* Entity row — grid-aligned, full-width, rounded hover target */
 .semantic-diff-row {
   display: grid;
-  grid-template-columns: 14px 9ch minmax(0, 1fr) max-content;
+  grid-template-columns: 14px 11ch minmax(0, 1fr) max-content;
   column-gap: 0.5rem;
   align-items: center;
   width: 100%;
@@ -334,8 +334,13 @@ diffs-container {
   color: var(--muted-foreground);
 }
 
+/* The kind sits in its own column in the name's monospace, as in the old sem panel; 11ch fits "constructor". */
+.semantic-diff-kind,
 .semantic-diff-name {
   font-family: var(--diff-font-override, var(--font-mono));
+}
+
+.semantic-diff-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

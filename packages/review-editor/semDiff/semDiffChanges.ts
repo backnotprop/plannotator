@@ -1,8 +1,8 @@
-import type { SecondOpinionLink, SemanticDiffOperation } from '@plannotator/sem-jiff';
+import type { SecondOpinionLink, SemDiffOperation } from '@plannotator/sem-jiff';
 import { SKIM_KINDS } from '@plannotator/sem-jiff/summary';
 import type { SemanticDiffChange } from '@plannotator/shared/semantic-diff-types';
 
-const CHANGE_TYPE: Record<SemanticDiffOperation['type'], string> = {
+const CHANGE_TYPE: Record<SemDiffOperation['type'], string> = {
   moved: 'moved',
   movedWithEdit: 'moved & edited',
   edited: 'modified',
@@ -62,23 +62,48 @@ const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
 const LOCAL = /^\s+(?:const|let|var)\b|^\s*for\b/;
 const ownerName = (line: string, typed: boolean) => (LOCAL.test(line) ? null : declaredName(line, typed));
 
-function enclosingName(lines: readonly string[], line: number | undefined, typed: boolean): string | null {
+/**
+ * The last line of a signature written over several lines (`): number {`, `):`, `) int {`, `) -> str:`):
+ * its declaration starts at the line with the same indent above the parameters. Not a call's `);` or `).then(`.
+ */
+const SIGNATURE_END = /^\s*\)(?!\s*[.;,])\s*(?:(?::|->)\s*[^{=;]*?|[\w*[\](), <>.]*?)?\s*(?:\{|:|=>\s*\{?)?\s*$/;
+/** The first line of such a signature when no keyword names it: a method (`  greet(`, `  async load<T>(`). */
+const SIGNATURE_HEAD = new RegExp(`^\\s*(?:(?:public|private|protected|static|async|readonly|override|get|set)\\s+)*\\*?(${ID})\\s*(?:${GENERIC})?\\s*\\(\\s*$`);
+
+function signatureHead(line: string): string | null {
+  const name = SIGNATURE_HEAD.exec(line)?.[1];
+  return name && !NOT_A_NAME.has(name) ? name : null;
+}
+
+/**
+ * The declaration a line sits in, with that declaration's first line. A line that declares something itself
+ * sits in nothing, unless `outer` asks for the declaration around it (a method's class).
+ */
+function enclosing(lines: readonly string[], line: number | undefined, typed: boolean, outer = false): { name: string; text: string } | null {
   if (line == null) return null;
   const own = lines[line - 1] ?? '';
-  if (ownerName(own, typed)) return null;
+  if (!outer && ownerName(own, typed)) return null;
   let indent = own.trim() === '' ? Infinity : indentOf(own);
+  let signature = false;
   for (let at = line - 2; at >= 0; at--) {
     const value = lines[at]!;
     if (value.trim() === '' || OPEN_BRACE.test(value)) continue;
     const here = indentOf(value);
-    if (here >= indent) continue;
+    if (here > indent || (here === indent && !signature)) continue;
     indent = here;
-    const name = ownerName(value, typed);
-    if (name) return name;
+    if (SIGNATURE_END.test(value)) {
+      signature = true;
+      continue;
+    }
+    const name = ownerName(value, typed) ?? (signature ? signatureHead(value) : null);
+    signature = false;
+    if (name) return { name, text: value };
     if (here === 0) return null;
   }
   return null;
 }
+
+const enclosingName = (lines: readonly string[], line: number | undefined, typed: boolean) => enclosing(lines, line, typed)?.name ?? null;
 
 const MEANINGLESS = /^[^\p{L}\p{N}_$]*$/u;
 
@@ -111,10 +136,7 @@ function declarationLine(lines: readonly string[], ranges: readonly LineRange[])
   return '';
 }
 
-/**
- * The declaration an operation is about, when the engine names it (a later engine version carries
- * `symbol` on each operation). Read defensively: the pinned engine has no such field.
- */
+/** The declaration an operation is about, as the engine names it (`symbol` on the operation, left out when it is unsure). */
 export interface OperationSymbol {
   name: string;
   kind: string;
@@ -122,10 +144,10 @@ export interface OperationSymbol {
   container?: string;
 }
 
-export function operationSymbol(op: SemanticDiffOperation): OperationSymbol | null {
-  const symbol = (op as { symbol?: unknown }).symbol;
+export function operationSymbol(op: SemDiffOperation): OperationSymbol | null {
+  const symbol = op.symbol as Partial<Record<string, unknown>> | undefined;
   if (!symbol || typeof symbol !== 'object') return null;
-  const { name, kind, oldName, container } = symbol as Record<string, unknown>;
+  const { name, kind, oldName, container } = symbol;
   if (typeof name !== 'string' || name.trim() === '' || typeof kind !== 'string') return null;
   return {
     name,
@@ -135,10 +157,76 @@ export function operationSymbol(op: SemanticDiffOperation): OperationSymbol | nu
   };
 }
 
-/** `orphan`: a plain edit with no declaration to name it (an import, a module-level statement): counted, never listed. */
-type Folded = SemanticDiffChange & { folded: boolean; orphan?: boolean };
+/** The kind column shows the engine's word; "other" says nothing, so it is left empty. */
+const kindWord = (kind: string) => (kind === 'other' ? '' : kind);
+
+/**
+ * `orphan`: a plain edit with no declaration to name it (an import, a module-level statement): counted, never listed.
+ * `named`: the engine named it (`symbol`), so its kind, name and container are the engine's.
+ */
+type Folded = SemanticDiffChange & { folded: boolean; orphan?: boolean; named?: boolean };
 
 const PLAIN = new Set<string>(['added', 'deleted', 'edited']);
+const PLAIN_ROW = new Set<string>(['added', 'deleted', 'modified']);
+
+/** Kinds named by the keyword that declares them, in the engine's words; used only where the engine names nothing. */
+const KEYWORD_KIND: Record<string, string> = {
+  function: 'function', def: 'function', fn: 'function', func: 'function', fun: 'function',
+  class: 'class', object: 'class', record: 'class',
+  interface: 'interface', trait: 'interface', protocol: 'interface',
+  enum: 'enum', struct: 'struct', type: 'type', typealias: 'type',
+  namespace: 'namespace', module: 'module',
+  const: 'variable', let: 'variable', var: 'variable', val: 'variable',
+};
+const KEYWORD_AT = new RegExp(`${LEAD}(${KEYWORDS})\\b`);
+const CLASS_LIKE = new Set(['class', 'interface', 'struct', 'enum']);
+const GO_RECEIVER = /^\s*func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?([A-Za-z_]\w*)/;
+const CONSTRUCTORS = new Set(['constructor', '__init__']);
+
+function keywordKind(line: string): string {
+  if (RUST_IMPL.test(line)) return '';
+  const keyword = KEYWORD_AT.exec(line)?.[1];
+  return keyword ? KEYWORD_KIND[keyword] ?? '' : 'method';
+}
+
+type Declared = { name: string; kind: string; container?: string; start: number; end: number };
+
+/**
+ * The declarations an added or deleted block holds at its own top level (a new file's functions and classes,
+ * two functions added side by side), for when the engine names none: one row each. Members of a class in the
+ * block are not listed, as the engine lists an added class as one row.
+ */
+function blockDeclarations(lines: readonly string[], ranges: readonly LineRange[], typed: boolean): Declared[] {
+  const rows: number[] = [];
+  for (const range of ranges) for (let line = range.start; line <= range.end; line++) if ((lines[line - 1] ?? '').trim() !== '') rows.push(line);
+  if (rows.length === 0) return [];
+  const top = Math.min(...rows.map((line) => indentOf(lines[line - 1]!)));
+  const found: Declared[] = [];
+  for (const line of rows) {
+    const text = lines[line - 1]!;
+    if (indentOf(text) !== top) continue;
+    const name = ownerName(text, typed);
+    if (!name) continue;
+    let kind = keywordKind(text);
+    let container: string | undefined;
+    const receiver = GO_RECEIVER.exec(text)?.[1];
+    if (receiver) {
+      kind = 'method';
+      container = receiver;
+    } else if (top > 0) {
+      const outer = enclosing(lines, line, typed, true);
+      if (outer) {
+        container = outer.name;
+        if (kind === 'function' && CLASS_LIKE.has(keywordKind(outer.text))) kind = 'method';
+      }
+    }
+    if (kind === 'method' && CONSTRUCTORS.has(name)) kind = 'constructor';
+    const previous = found.at(-1);
+    if (previous) previous.end = Math.max(previous.start, rows.filter((row) => row < line).at(-1)!);
+    found.push({ name, kind, ...(container && { container }), start: line, end: rows.at(-1)! });
+  }
+  return found;
+}
 
 type Rename = { oldName: string; newName: string; oldStart: number; oldEnd: number; newStart: number; newEnd: number };
 type TextRange = { start: { line: number; character: number }; end: { line: number; character: number } };
@@ -157,7 +245,7 @@ function rangeText(lines: string[], range: TextRange | undefined, sigil: RegExp 
   return word.startsWith(lead) ? word : lead + word;
 }
 
-function renamesOf(op: SemanticDiffOperation, oldLines: string[], newLines: string[], oldSigil: RegExp | null, newSigil: RegExp | null): Rename[] {
+function renamesOf(op: SemDiffOperation, oldLines: string[], newLines: string[], oldSigil: RegExp | null, newSigil: RegExp | null): Rename[] {
   if (op.type !== 'renamed') return [];
   return (op.spans ?? []).flatMap((span) => {
     if (span.relation !== 'replaced') return [];
@@ -172,6 +260,7 @@ function renamesOf(op: SemanticDiffOperation, oldLines: string[], newLines: stri
 
 function mergeInto(target: Folded, change: Folded): void {
   if (target.changeType !== change.changeType) target.changeType = 'modified';
+  if (!target.entityType) target.entityType = change.entityType;
   const low = (x: number | null, y: number | null) => (x == null ? y : y == null ? x : Math.min(x, y));
   const high = (x: number | null, y: number | null) => (x == null ? y : y == null ? x : Math.max(x, y));
   target.startLine = low(target.startLine, change.startLine);
@@ -179,16 +268,6 @@ function mergeInto(target: Folded, change: Folded): void {
   target.oldStartLine = low(target.oldStartLine, change.oldStartLine);
   target.oldEndLine = high(target.oldEndLine, change.oldEndLine);
   target.structuralChange = target.structuralChange || change.structuralChange;
-}
-
-function declaredIn(lines: readonly string[], ranges: readonly LineRange[], typed: boolean): string | null {
-  for (const range of ranges) {
-    for (let line = range.start; line <= range.end && line < range.start + 40; line++) {
-      const name = declaredName(lines[line - 1] ?? '', typed);
-      if (name) return name;
-    }
-  }
-  return null;
 }
 
 /** One file's rows for the Semantic diff list, and how many unnamed (module-level) edits it left out. */
@@ -199,7 +278,7 @@ export interface SemDiffRows {
 
 export function semDiffChanges(
   filePath: string,
-  operations: SemanticDiffOperation[],
+  operations: SemDiffOperation[],
   oldText: string,
   newText: string,
   oldFilePath: string | null = null,
@@ -208,9 +287,11 @@ export function semDiffChanges(
   return semDiffRows(filePath, operations, oldText, newText, oldFilePath, links).changes;
 }
 
+const rowKey = (row: Pick<SemanticDiffChange, 'container' | 'entityName'>) => `${row.container ?? ''}\0${row.entityName}`;
+
 export function semDiffRows(
   filePath: string,
-  operations: SemanticDiffOperation[],
+  operations: SemDiffOperation[],
   oldText: string,
   newText: string,
   oldFilePath: string | null = null,
@@ -225,23 +306,30 @@ export function semDiffRows(
   const rows: Folded[] = operations.flatMap((op, index): Folded[] => {
     const link = links.find((candidate) => candidate.operationIndex === index);
     const linked = link ? { origin: 'second-opinion' as const, band: link.band, model: link.model, candidateId: link.candidateId } : {};
+    const symbol = operationSymbol(op);
+    const plain = PLAIN.has(op.type);
+    const structuralChange = !SKIM_KINDS.includes(op.type);
     const renames = renamesOf(op, oldLines, newLines, oldSigil, newSigil);
     if (renames.length > 0) {
+      // The spans keep a name's sigil (`$amt`, `:count`); the engine's symbol adds the kind and container when it is about the same name.
+      const same = renames.length === 1 && symbol?.oldName != null && renames[0]!.newName.endsWith(symbol.name) && renames[0]!.oldName.endsWith(symbol.oldName);
       return renames.map((rename) => ({
         entityId: null,
         changeType: CHANGE_TYPE.renamed,
-        entityType: '',
+        entityType: same ? kindWord(symbol!.kind) : '',
         entityName: rename.newName,
         oldEntityName: rename.oldName,
+        ...(same && symbol!.container && { container: symbol!.container }),
         filePath,
         oldFilePath,
         startLine: rename.newStart,
         endLine: rename.newEnd,
         oldStartLine: rename.oldStart,
         oldEndLine: rename.oldEnd,
-        structuralChange: !SKIM_KINDS.includes(op.type),
+        structuralChange,
         ...linked,
         folded: false,
+        ...(same && { named: true }),
       }));
     }
     const oldRange = op.lines.old[0];
@@ -255,21 +343,44 @@ export function semDiffRows(
       endLine: newEnd,
       oldStartLine: oldRange?.start ?? null,
       oldEndLine: oldEnd,
-      structuralChange: !SKIM_KINDS.includes(op.type),
+      structuralChange,
     };
-    const symbol = operationSymbol(op);
     if (symbol) {
       return [{
         entityId: null,
         changeType: CHANGE_TYPE[op.type] ?? 'modified',
-        entityType: symbol.kind,
+        entityType: kindWord(symbol.kind),
         entityName: symbol.name,
         oldEntityName: symbol.oldName && symbol.oldName !== symbol.name ? symbol.oldName : null,
         ...(symbol.container && { container: symbol.container }),
         ...place,
         ...linked,
         folded: false,
+        named: true,
+        // An import is module-level: counted, not listed, as `sem` did.
+        ...(symbol.kind === 'import' && !link && { orphan: true }),
       }];
+    }
+    // Where the engine names nothing, the row is named from the code.
+    const added = op.type === 'added';
+    if ((added || op.type === 'deleted') && !link) {
+      const [lines, ranges] = added ? [newLines, op.lines.new] : [oldLines, op.lines.old];
+      const declared = blockDeclarations(lines, ranges, typed);
+      if (declared.length > 0) {
+        return declared.map((declaration) => ({
+          entityId: null,
+          changeType: CHANGE_TYPE[op.type],
+          entityType: declaration.kind,
+          entityName: declaration.name,
+          oldEntityName: null,
+          ...(declaration.container && { container: declaration.container }),
+          ...place,
+          ...(added
+            ? { startLine: declaration.start, endLine: declaration.end }
+            : { oldStartLine: declaration.start, oldEndLine: declaration.end }),
+          folded: false,
+        }));
+      }
     }
     const helper = op.type === 'extractedFunction'
       ? declarationLine(newLines, op.lines.new)
@@ -281,16 +392,13 @@ export function semDiffRows(
     const name = helper || newFirst.text || oldFirst.text;
     const oldName = oldFirst.text;
     const owner = helper || op.type === 'renamed' ? null : newRange ? enclosingName(newLines, newFirst.line, typed) : enclosingName(oldLines, oldFirst.line, typed);
-    const plain = PLAIN.has(op.type);
-    // A plain block that opens with a comment or a decorator is named by the declaration under it.
-    const declared = owner || helper || declaredName(name, typed) ? null : plain ? declaredIn(newRange ? newLines : oldLines, newRange ? op.lines.new : op.lines.old, typed) : null;
-    const orphan = plain && !owner && !helper && !declared && !declaredName(name, typed) && !link;
+    const orphan = plain && !owner && !helper && !declaredName(name, typed) && !link;
     return [{
       entityId: null,
       // A statement added to or removed from a declaration edits that declaration.
       changeType: owner && plain ? 'modified' : CHANGE_TYPE[op.type] ?? 'modified',
       entityType: '',
-      entityName: owner ?? declared ?? named(name),
+      entityName: owner ?? named(name),
       oldEntityName: !owner && op.type === 'renamed' && oldName && named(oldName) !== named(name) ? named(oldName) : null,
       ...place,
       ...linked,
@@ -298,6 +406,15 @@ export function semDiffRows(
       ...(orphan && { orphan: true }),
     }];
   });
+  // A row named from the code by the declaration it sits in joins the engine's row for that declaration.
+  const engineRows = new Map<string, Folded[]>();
+  for (const row of rows) if (row.named && !row.orphan) engineRows.set(row.entityName, [...(engineRows.get(row.entityName) ?? []), row]);
+  for (const row of rows) {
+    if (row.named || !row.folded || row.container) continue;
+    const keys = new Set((engineRows.get(row.entityName) ?? []).map(rowKey));
+    const match = keys.size === 1 ? engineRows.get(row.entityName)![0]! : null;
+    if (match?.container) row.container = match.container;
+  }
   const out: Folded[] = [];
   const byName = new Map<string, Folded>();
   let orphans = 0;
@@ -307,21 +424,25 @@ export function semDiffRows(
       orphans++;
       continue;
     }
-    const key = `${row.container ?? ''}\0${row.entityName}`;
+    const key = rowKey(row);
     const kept = row.candidateId ? undefined : byName.get(key);
-    if (kept && !kept.candidateId && (kept.folded || row.folded)) {
-      mergeInto(kept, row);
-      kept.folded = true;
-      continue;
-    }
-    const pair = kept && !kept.candidateId && kept.changeType !== row.changeType && [kept.changeType, row.changeType].every((type) => type === 'added' || type === 'deleted');
-    if (kept && pair) {
-      mergeInto(kept, row);
-      kept.changeType = 'modified';
-      continue;
+    if (kept && !kept.candidateId) {
+      // Several edits in one declaration are one row. An engine-named move, rename or the like keeps its own row.
+      const bothPlain = PLAIN_ROW.has(kept.changeType) && PLAIN_ROW.has(row.changeType);
+      const fold = kept.named || row.named ? bothPlain || kept.changeType === row.changeType : kept.folded || row.folded;
+      if (fold) {
+        mergeInto(kept, row);
+        kept.folded = true;
+        continue;
+      }
+      if (kept.changeType !== row.changeType && [kept.changeType, row.changeType].every((type) => type === 'added' || type === 'deleted')) {
+        mergeInto(kept, row);
+        kept.changeType = 'modified';
+        continue;
+      }
     }
     if (!kept && !row.candidateId) byName.set(key, row);
     out.push(row);
   }
-  return { changes: out.map(({ folded: _folded, orphan: _orphan, ...change }) => change), orphans };
+  return { changes: out.map(({ folded: _folded, orphan: _orphan, named: _named, ...change }) => change), orphans };
 }

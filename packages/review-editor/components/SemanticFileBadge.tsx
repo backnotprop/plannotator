@@ -16,6 +16,7 @@ const REACH_COARSE = 'relative [@media(pointer:coarse)]:before:absolute [@media(
 const COUNT = 'w-[3ch] py-px rounded-sm tabular-nums text-center';
 const TIGHT_CHIP = '@max-[339px]/file-header:w-auto @max-[339px]/file-header:px-1';
 const TIGHT_WORD = '@max-[339px]/file-header:hidden';
+const ORDINARY = new Set(['added', 'modified', 'deleted']);
 
 export type SemanticFileSwitch = { state: SemanticFileState; onToggle: () => void };
 
@@ -71,7 +72,8 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
     state?.openDiffFile(change.filePath);
     state?.onLineSelection(range);
   };
-  const on = found?.status !== 'off';
+  // Filled only for a file the diff draws (or will draw) semantically: a file with only ordinary edits is listed, never drawn.
+  const on = found ? found.status !== 'off' : changes.some((change) => !ORDINARY.has(change.changeType));
   const noted = found ? semanticNoteCount(found.summary) : 0;
   const count = changes.length || noted;
   const changesText = `${count} semantic change${count === 1 ? '' : 's'}`;
@@ -89,7 +91,7 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
           <button
             type="button"
             onClick={(event) => event.stopPropagation()}
-            title={on ? (kinds ? text : `${text} in this file`) : `${text}. Open to show ${noted === 1 ? 'it' : 'them'}.`}
+            title={on || !found ? (kinds ? text : `${text} in this file`) : `${text}. Open to show ${noted === 1 ? 'it' : 'them'}.`}
             aria-label={`Semantic changes for ${filePath}: ${text}`}
             data-semantic-file-badge={count}
             data-semantic-note={found?.status}
@@ -98,7 +100,7 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
         }
       >
         <span className={`font-semibold tracking-[0.02em] ${TIGHT_WORD}`}>sem</span>
-        <span className={`${COUNT} ${on ? 'bg-primary/15 text-primary' : 'text-primary/80 ring-1 ring-inset ring-primary/40'}`}>{count}</span>
+        <span data-semantic-drawn={on ? '' : undefined} className={`${COUNT} ${on ? 'bg-primary/15 text-primary' : 'text-primary/80 ring-1 ring-inset ring-primary/40'}`}>{count}</span>
         <ChevronDown aria-hidden="true" className={`w-3 h-3 flex-none text-muted-foreground ${TIGHT_WORD}`} />
       </Popover.Trigger>
       <Popover.Portal>

@@ -26,7 +26,7 @@ const response = (summary: Partial<SemanticDiffSummary>, changes: SemanticDiffCh
 
 test('the summary always counts added, modified and deleted, and names the other kinds only when there are some', () => {
   expect(formatSummary(response({ fileCount: 2, added: 1, modified: 3 }))).toBe('Summary: 1 added, 3 modified, 0 deleted across 2 files');
-  expect(formatSummary(response({ fileCount: 4, deleted: 1, renamed: 2, moved: 1, binary: 1, orphan: 3 }, [change('reformatted')]))).toBe(
-    'Summary: 0 added, 0 modified, 1 deleted, 2 renamed, 1 moved, 1 reformatted, 1 binary, 3 orphans across 4 files',
+  expect(formatSummary(response({ fileCount: 4, deleted: 1, renamed: 2, moved: 1, binary: 1, orphan: 3 }, [change('reformatted'), change('moved & edited')]))).toBe(
+    'Summary: 0 added, 0 modified, 1 deleted, 2 renamed, 1 moved, 1 moved, edited, 1 reformatted, 1 binary, 3 orphans across 4 files',
   );
 });

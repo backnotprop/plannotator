@@ -83,10 +83,21 @@ describe('SemanticFileBadge', () => {
     const plain = [change('total', 'modified'), change('springTide', 'added'), change('legacyCode', 'deleted')];
     const chip = await draw(null, plain);
     expect(chip.dataset.semanticFileBadge).toBe('3');
+    // Listed, never drawn: the count is not in the filled "drawn semantically" style.
+    expect(chip.querySelector('[data-semantic-drawn]')).toBeNull();
     await act(async () => chip.click());
     const rows = [...popover()!.querySelectorAll('.semantic-diff-row')].map((row) => row.querySelector('.semantic-diff-name')!.textContent);
     expect(rows).toEqual(['total', 'springTide', 'legacyCode']);
     expect(popover()!.querySelector('[data-semantic-switch]')).toBeNull();
+  });
+
+  test.skipIf(!hasDom)("a file with a move waiting for its own result keeps the filled count, and its rows read kind, container and name, and status as the list's do", async () => {
+    const greet = { ...change('greet', 'modified'), entityType: 'method', container: 'Greeter' };
+    const chip = await draw(null, [greet, change('h', 'moved')]);
+    expect(chip.querySelector('[data-semantic-drawn]')).not.toBeNull();
+    await act(async () => chip.click());
+    const row = popover()!.querySelector('.semantic-diff-row')!;
+    expect([...row.children].map((cell) => cell.textContent)).toEqual(['', 'method', 'Greeter.greet', 'modified']);
   });
 
   test.skipIf(!hasDom)('a file with fewer listed changes than noted kinds names both, so the count on the chip is explained', async () => {
