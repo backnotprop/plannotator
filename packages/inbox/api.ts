@@ -23,6 +23,7 @@ import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
 import { learnProjects } from './projectPictures';
 import { learnDefaultRefHost } from './defaultRefHost';
+import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -48,7 +49,7 @@ import type {
   InboxComposeProject,
   InboxComposeLaunch,
   InboxLaunchAgent,
-  InboxLaunchTrust,
+  InboxLaunchTrust, InboxStartIn, InboxStartPlace,
   InboxRun,
   InboxDraft,
   InboxDraftPasted,
@@ -198,10 +199,6 @@ export interface MachineOffer {
   tailnet: string | null;
   tailnet_error: string | null;
 }
-
-
-
-
 
 /** A held reply (`InboxHeldError`) is a Send that went into the outbox: the thread shows it as waiting, never as delivered. */
 function heldReply(cause: unknown): ReplyResult {
@@ -936,6 +933,8 @@ function learnMachines(model: ListModel): void {
   learnProjects(model.projects, rows);
   // The host an owner/repo#123 links on in a thread with no repo: the one most projects use (defaultRefHost.ts).
   learnDefaultRefHost(model.projects);
+  // The newest release whose What's new the person opened, on any window of this Inbox: the Help menu's dot (whatsNewSeen.ts).
+  learnWhatsNewSeen(model);
 }
 
 /** A file's query: the page session, and for another machine the key its door asks of every write. */
@@ -1081,7 +1080,7 @@ export type CloneReach = 'ok' | 'auth' | 'not_found' | 'network' | 'failed';
 /** What compose sends: a new thread to one live session. */
 export interface StartThreadInput {
   /** A live session, or (launch on) a new session of `agent` started in the project, a new scratch folder, or a folder under home (`~/…`); `trust`: Trust and start, on this reading. */
-  to: { host: string; session: string } | { launch: ({ agent: InboxLaunchAgent; project_id: string } | { agent: InboxLaunchAgent; scratch: true } | { agent: InboxLaunchAgent; folder: string; create?: true; clone?: { url: string; branch?: string } }) & { trust?: InboxLaunchTrust; model?: string; effort?: string } };
+  to: { host: string; session: string } | { launch: ({ agent: InboxLaunchAgent; project_id: string } | { agent: InboxLaunchAgent; scratch: true } | { agent: InboxLaunchAgent; folder: string; create?: true; clone?: { url: string; branch?: string } }) & { trust?: InboxLaunchTrust; model?: string; effort?: string; start_in?: InboxStartIn; place?: InboxStartPlace } };
   body: string;
   idempotency_key: string;
   uploads?: string[];
@@ -1709,7 +1708,7 @@ export const inboxApi = {
   changeInitiative: (id: string, change: { op: 'rename'; name: string } | { op: 'delete' } | { op: 'restore' }, machine?: string | null) =>
     post<{ initiative: InboxInitiative }>(inboxUrl(`/initiatives/${encodeURIComponent(id)}`, undefined, machine), change),
   /** The person's move: `move` to a column, `drop` (Cancel, reason optional), `restore`. */
-  moveCard: (id: string, change: { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' }) =>
+  moveCard: (id: string, change: { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' } | { op: 'priority'; priority: InboxCardWire['priority'] }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), change),
   /** The opened card's edits: title, notes; a link (a thread, an issue or PR) added, or one removed (by its URL); sent to an agent (the thread just started). */
   editCard: (id: string, change: { op: 'edit'; title?: string; notes?: string | null } | { op: 'link'; thread_id?: string; ref?: string } | { op: 'unlink'; url: string } | { op: 'send'; thread_id: string }) =>
@@ -1785,15 +1784,15 @@ export const inboxApi = {
   /** The one-time Snooze announcement, as the list options dialog: only the first claim ever gets `show: true`. */
   claimSnoozeIntro: () => post<{ show: boolean; snooze_intro: { due: boolean } }>(inboxUrl('/snooze-intro'), {}),
   /**
-   * A reveal for returning users: `show: true` only while it is still next (a compare-and-set over the queue). It turns
-   * nothing on. `key`: the page's own for this claim, so a retry after a lost answer is shown it again (Board, Checklist).
+   * A reveal for returning users: `show: true` only while it is still next (a compare-and-set); it turns nothing on. `key`:
+   * the page's own, so a lost answer's retry is shown it again. `agents`: the agent note's. `step`: shared/inbox/seen-tip.ts.
    */
-  claimReveal: (id: InboxRevealClaimId, key?: string, agents?: readonly string[]) =>
+  claimReveal: (id: InboxRevealClaimId, key?: string, agents?: readonly string[], step?: 'hold' | 'keep' | 'seen') =>
     post<{ show: boolean; reveal: { next: InboxRevealId | null }; board: { on: boolean }; steps?: { on: boolean }; star?: { can_star: boolean } }>(inboxUrl('/reveal'), {
       id,
       ...(key ? { key } : {}),
-      // The agent note: the agents it would ask about (it shows once for each).
       ...(agents && agents.length > 0 ? { agents } : {}),
+      ...(step ? { step } : {}),
     }),
   /**
    * An offer of the line closed with Not now (or Escape, or a click outside) without taking it: the next one waits three
@@ -1893,7 +1892,7 @@ export const inboxApi = {
   snooze: (threadId: string, until: string | null, at?: string) =>
     post<{ snoozed: { until: string; at: string } | null }>(threadUrl(threadId, '/snooze'), { until, ...(at ? { at } : {}) }),
   discardReplyDraft: (threadId: string, body: { base?: string | null; base_body?: string; not_landed?: string } = {}) => post<{ ok: true; deleted: boolean }>(threadUrl(threadId, '/draft/delete'), body, WITHIN),
-  saveDraft: (id: string, input: { body: string; to: InboxDraft['to']; project: InboxDraft['project']; files: DraftFileInput[]; base: string | null; thread_name?: string; card?: InboxDraft['card']; pulls?: InboxDraft['pulls']; board_request?: true; start?: InboxDraft['start'] }) =>
+  saveDraft: (id: string, input: { body: string; to: InboxDraft['to']; project: InboxDraft['project']; files: DraftFileInput[]; base: string | null; thread_name?: string; card?: InboxDraft['card']; pulls?: InboxDraft['pulls']; board_request?: true; start?: InboxDraft['start']; start_in?: InboxStartIn; start_place?: InboxDraft['start_place'] }) =>
     post<{ draft: DraftView }>(inboxUrl(`/drafts/${encodeURIComponent(id)}`), { ...input }),
   deleteDraft: (id: string) => post<{ ok: true; deleted: boolean }>(inboxUrl(`/drafts/${encodeURIComponent(id)}/delete`), {}),
   /** `timeoutMs`: given up after it (InboxReadTimeout), for a read a Send waits on. */

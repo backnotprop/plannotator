@@ -171,7 +171,7 @@
 :root .ib-mk.ib-face.ib-own > img[src] { width: 100%; height: 100%; object-fit: contain; }
 /* In a list row's grey tile (or another tile round the mark): the picture fills the tile's box, and the tile shows no colour. */
 :root :is(.ib-atile, .ib-bc-who) > .ib-mk.ib-face.ib-own { width: 100%; height: 100%; }
-:root :is(.ib-atile, .ib-draft-mk, .ib-bc-who):has(> .ib-mk.ib-own) { background: none; }
+:root :is(.ib-atile, .ib-bc-who):has(> .ib-mk.ib-own) { background: none; }
 
 /* The fan's last inner place: a dashed "+", or the agent's own picture. */
 .am-own-add { position: relative; display: block; width: 18px; height: 18px; border-radius: 6px; border: 1.25px dashed color-mix(in oklch, var(--foreground) 45%, transparent); }
@@ -192,7 +192,7 @@
 :root .ib-mk.ib-face.ib-set > img { width: 100%; height: 100%; object-fit: contain; }
 :root .ib-mk.ib-face.ib-set > img[hidden] { display: none; }
 :root :is(.ib-atile, .ib-bc-who) > .ib-mk.ib-face.ib-set { width: 100%; height: 100%; }
-:root :is(.ib-atile, .ib-draft-mk, .ib-bc-who):has(> .ib-mk.ib-set) { background: none; }
+:root :is(.ib-atile, .ib-bc-who):has(> .ib-mk.ib-set) { background: none; }
 :root .ib-mk.ib-face.ib-set[data-pixel] > img, .am-setart[data-pixel] > img, .am-sets-art[data-pixel] > img {
   --set-step: calc(var(--set-px, 16px) / var(--ib-dpr));
   /* The largest whole multiple that fits, else exactly a half or a quarter of the native size. */
@@ -247,7 +247,7 @@
 @container (min-width: 29.5px) { .ib-pf-b { right: -9.25cqw; bottom: -9.25cqw; width: 42cqw; height: 42cqw; } }
 /* In a list row's grey tile (or another tile round the mark): the tile is the project's, the grey one shows no colour. */
 :root :is(.ib-atile, .ib-bc-who) > .ib-mk.ib-pf { width: 100%; height: 100%; }
-:root :is(.ib-atile, .ib-draft-mk, .ib-bc-who):has(> .ib-mk.ib-pf) { background: none; }
+:root :is(.ib-atile, .ib-bc-who):has(> .ib-mk.ib-pf) { background: none; }
 /* The sidebar's Agents row: a still in the animated mark's 24 px place. */
 .pn-inbox .am.am-pf > .ib-mk.ib-pf { width: 100%; height: 100%; }
 /* Settings → Rows' Agent icons choice: what each draws, before its words. */

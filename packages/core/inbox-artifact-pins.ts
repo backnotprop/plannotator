@@ -51,7 +51,7 @@ export function inboxGuideArtifactKey(messageId: string): string {
 /** What a thread's artifact is made of, as the store holds it. */
 export interface InboxArtifactRef<M> {
   key: string;
-  /** Other attachment keys naming the same logical diagram in this thread. */
+  /** Every send of the same diagram, or of a file attached again, in this thread (`inboxArtifactEditions`), first send first. */
   revisionKeys?: readonly string[];
   message: M;
   /** A file (an attachment or an image the text shows); null for a guided review and an html block. */
@@ -103,6 +103,26 @@ export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttach
 }
 
 /**
+ * The editions of one artifact, in reading order, by each of their ids: a diagram's revisions (`inboxDiagramRevisions`),
+ * and a file attached again by a later message (#4108), the same path on disk: agents re-send a plan or a mock as it
+ * changes. An image a message's text shows is not folded this way (`inline`).
+ */
+export function inboxArtifactEditions(entries: readonly {attachment: InboxAttachment; author?: InboxAuthor; inline: boolean}[]) {
+  const editions = new Map(inboxDiagramRevisions(entries));
+  const byPath = new Map<string, string[]>();
+  for (const {attachment, inline} of entries) {
+    if (inline || attachment.kind === "plannotator-diagram" || !attachment.path) continue;
+    const ids = byPath.get(attachment.path) ?? [];
+    ids.push(attachment.id);
+    byPath.set(attachment.path, ids);
+  }
+  for (const ids of byPath.values()) {
+    if (ids.length > 1) for (const id of ids) editions.set(id, ids);
+  }
+  return editions;
+}
+
+/**
  * A thread's artifacts in reading order, as the window's Artifacts grid counts
  * them (packages/inbox/artifacts.ts `threadArtifacts`): message by message,
  * the images its text shows, then the live html blocks of an agent's text,
@@ -111,6 +131,8 @@ export function inboxDiagramRevisions(entries: readonly {attachment: InboxAttach
  * artifact under the shown image's id, the attached record's id in `also`: a
  * pin made under that id (before a read captured the shown copy) is this
  * artifact's pin (the store moves it to `key`). A key that appears twice is kept once.
+ * A diagram's revisions and a file attached again are one artifact (`inboxArtifactEditions`): the newest send, under
+ * the first send's key, every send in `revisionKeys`.
  */
 export function inboxThreadArtifactRefs<
   M extends { id: string; body?: string | null; author?: InboxAuthor | null; attachments?: readonly InboxAttachment[] | null; inline_images?: readonly InboxInlineImage[] | null; guide?: InboxGuideRef | null },
@@ -144,7 +166,7 @@ export function inboxThreadArtifactRefs<
     }
     if (message.guide) out.push({ key: inboxGuideArtifactKey(message.id), message, attachment: null, inline: false, guide: message.guide, html: null, also: [] });
   }
-  const revisions = inboxDiagramRevisions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined }] : []));
+  const revisions = inboxArtifactEditions(out.flatMap((ref) => ref.attachment ? [{ attachment: ref.attachment, author: ref.message.author ?? undefined, inline: ref.inline }] : []));
   return out.flatMap((ref) => {
     const family = revisions.get(ref.key);
     if (!family) return [ref];

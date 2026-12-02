@@ -1,5 +1,5 @@
 import type { Annotation } from '@plannotator/ui/types';
-import type { InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { actionForBlock } from '../actions';
 import { ActionChecklist } from '../components/ActionChecklist';
@@ -29,6 +29,8 @@ export type MessageBodyData = {
   files: readonly InboxAttachmentState[] | null;
   personMessageIds: ReadonlySet<string> | null;
   root: string;
+  /** The files the thread's messages attached, newest send each, what the message's links may open (links.ts `threadLinkAttachments`). */
+  threadAttachments: readonly InboxAttachment[];
   repo: InboxProjectRepo | null;
   codeReview: boolean;
   notes: boolean | null;
@@ -64,6 +66,7 @@ export function drawMessageBody(d: MessageBodyData) {
         replyFiles={d.files && d.personMessageIds ? { files: d.files, personMessageIds: d.personMessageIds, onOpen: (file, version) => acts.current.openFromReply(file, version) } : undefined}
         onJumpQuestion={(target) => acts.current.jumpTo(target)}
         projectRoot={d.root}
+        threadAttachments={d.threadAttachments}
         openInFiles={d.codeReview}
         {...(d.notes === null ? {} : { contextNotes: d.notes ? { onOpen: (note) => acts.current.noteChips(id).onOpen?.(note) } : {} })}
         repo={d.repo}
@@ -98,7 +101,7 @@ export function drawMessageBody(d: MessageBodyData) {
           isAgent && (message.actions?.length ?? 0) > 0
             ? {
                 recordFor: (block) => actionForBlock(message.body, message.actions, block),
-                render: (records) => <ActionChecklist actions={records} agent={d.name} refRepo={d.refRepo} readOnly={!d.live} onMark={(action, mark) => acts.current.markAction(id, action.key, mark)} />,
+                render: (records) => <ActionChecklist actions={records} agent={d.name} refRepo={d.refRepo} author={message.author} readOnly={!d.live} onMark={(action, mark) => acts.current.markAction(id, action.key, mark)} />,
               }
             : undefined
         }

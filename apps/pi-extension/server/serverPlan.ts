@@ -28,6 +28,7 @@ import {
 	saveAnnotations,
 	saveFinalSnapshot,
 	saveToHistory,
+	samePlanText,
 } from "../generated/storage.ts";
 import { createEditorAnnotationHandler } from "./annotations.ts";
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
@@ -39,6 +40,7 @@ import {
 	handleAnnotateMediaRequest,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
 	handleLaunchSwitchRequest,
 	piLaunchSwitch,
 	handleReferenceSkillsRequest,
@@ -534,6 +536,8 @@ export async function startPlanReviewServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "plan", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "plan")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
 		} else if (url.pathname.startsWith("/api/launch-switch/")) {
 			// The launch switch's one-time dialog (generated/launch-switch.ts).
 			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
@@ -875,7 +879,7 @@ export async function startPlanReviewServer(options: {
 		},
 		updatePlan: (plan) => {
 			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
-			if (plan === currentPlan) {
+			if (samePlanText(plan, currentPlan)) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
 			// Same bookkeeping a resubmission gets from a fresh server: slug from

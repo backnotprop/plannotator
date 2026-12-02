@@ -7,7 +7,7 @@ import { storage } from '@plannotator/ui/utils/storage';
 /**
  * An open document's Contents (AttachmentPane.tsx, ContentsPanel.tsx). On a
  * desktop: ui's contents rail (`MarkdownContentsRail`, the ticks in the
- * page's right gutter). Where the rail yields (a gutter under 68 px, a pane
+ * page's right 30 px band). Where the rail yields (a gutter under 30 px, a pane
  * under 480 px), until it has measured, and on a phone: a Contents button and
  * a sheet (ui's `DocumentContents`: the rail's headings and scroll math). A
  * Markdown file has Contents when it has 2 or more headings of levels 1 to 4
