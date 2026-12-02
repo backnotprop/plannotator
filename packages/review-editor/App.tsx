@@ -2625,13 +2625,18 @@ const ReviewApp: React.FC = () => {
   }, [dockApi, openAllFilesPanel, semanticDiffUsable]);
 
   const [semanticChanges, setSemanticChanges] = useState<readonly SemanticDiffChange[] | undefined>(undefined);
+  // The Semantic diff row's count: every row its list shows, binary files included.
+  const [semanticRowCount, setSemanticRowCount] = useState<number | undefined>(undefined);
   useEffect(() => {
     setSemanticChanges(undefined);
+    setSemanticRowCount(undefined);
     if (!semanticDiffUsable || !diffData?.rawPatch) return;
     let cancelled = false;
     loadReviewSemanticDiff()
       .then((data) => {
-        if (!cancelled) setSemanticChanges(data.changes);
+        if (cancelled) return;
+        setSemanticChanges(data.changes);
+        setSemanticRowCount(data.changes.length + data.binaryChanges.length);
       })
       .catch(() => {});
     return () => {
@@ -6464,7 +6469,7 @@ const ReviewApp: React.FC = () => {
                 onSelectSemanticDiff={() => completeNavigatorSelection(openSemanticDiffPanel)}
                 isSemanticDiffActive={isSemanticDiffActive}
                 semanticDiffAvailable={semanticDiffUsable}
-                semanticDiffCount={semanticChanges?.length}
+                semanticDiffCount={semanticRowCount}
                 onSelectCallFlow={() => completeNavigatorSelection(openCallFlowPanel)}
                 isCallFlowActive={isCallFlowActive}
                 callFlowEnabled={callFlowEnabled}
