@@ -171,8 +171,8 @@ function hardAxis(value: number, [min, max]: readonly [number, number]): number 
 }
 
 /**
- * Room past a bound that a program-made move gave the view to show a particular thing (a reveal, a note making room;
- * never more than `inSight` allows), per axis: positive past the far bound (the view's x or y above its range),
+ * Room past a bound that a program-made move gave the view to show a particular thing (a reveal, never more than
+ * `inSight` allows; a note making room), per axis: positive past the far bound (the view's x or y above its range),
  * negative past the near one, 0 for none. The view may rest there; a hand that brings it back toward the bounds takes
  * the room away as it goes (`keepSlack`), 1:1, and a stretch past it springs back to it, not to the bound. A gesture's
  * own stretch is never slack, and neither is a resize or a new drawing size (the view comes back inside the bounds).
@@ -206,8 +206,9 @@ export function overshoot(view: CameraView, content: CameraSize, frame: CameraSi
  * never more than the frame) stays in the frame on each axis. */
 export const SLACK_SHOWN_PX = 120;
 
-/** A program-made move (a reveal, a note making room) held back where it would leave less than `SLACK_SHOWN_PX` of the
- * drawing in the frame. Inside the bounds it is never held back. */
+/** A program-made move (a reveal) held back where it would leave less than `SLACK_SHOWN_PX` of the drawing in the
+ * frame. Inside the bounds it is never held back. A note making room is not held back: it moves only as far as shows
+ * its part. */
 export function inSight(view: CameraView, content: CameraSize, frame: CameraSize): CameraView {
   const r = ranges(view, content, frame);
   const axis = (v: number, drawn: number, room: number, [min, max]: readonly [number, number]) => {

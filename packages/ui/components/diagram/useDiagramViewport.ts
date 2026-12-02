@@ -269,7 +269,7 @@ export function useDiagramViewport(
    * Puts `next` on screen now; React hears of it now, or with `commitAtRest` at rest (`rest`: this move is a rest).
    * `slack`: `'keep'` for the hand's moves and what carries them on (a coast, a spring back), which only use up the
    * slack a program left; absent for a program-made move, which leaves as slack how far past the bounds it put the view
-   * (only a reveal or a note goes past them, and only as far as `seen` allows).
+   * (only a reveal or a note goes past them: a reveal only as far as `seen` allows).
    */
   const setViewport = useCallback((next: Viewport, rest = false, slack?: 'keep') => {
     const size = contentRef.current;
@@ -521,18 +521,20 @@ export function useDiagramViewport(
   }, [bounded, easeTo]);
 
   // A move made for the person, not by them (a note making room): a resize still refits, and a double tap still zooms
-  // in. It is instant. The returned undo moves the view back and says so, unless something has moved it since.
+  // in. It is instant, and goes the whole way: the note asks only for what shows its part beside it, so it is not held
+  // back (`inSight`), which would leave some of the part under the note and the note asking again. The returned undo
+  // moves the view back and says so, unless something has moved it since.
   const nudgeBy = useCallback((dx: number, dy: number) => {
     stopMotion();
     const current = liveRef.current;
-    setViewport(seen({ ...current, x: current.x + dx, y: current.y + dy }), true);
+    setViewport({ ...current, x: current.x + dx, y: current.y + dy }, true);
     const at = movesRef.current;
     return () => {
       if (movesRef.current !== at) return false;
       setViewport(current, true);
       return true;
     };
-  }, [seen, setViewport, stopMotion]);
+  }, [setViewport, stopMotion]);
 
   const panIntoView = useCallback(
     (target: ScreenRect) => {

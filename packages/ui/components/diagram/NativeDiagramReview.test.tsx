@@ -701,6 +701,64 @@ describe.if(hasDom)('native diagram review', () => {
     }
   });
 
+  test('on a short phone frame, a note over a bottom-row part moves the drawing as far as it asks, once (was: 11 px of the part left under the note, and the move undone and redone three times)', async () => {
+    // The harbor drawing's own frame on a phone: 358 x 252, the zoom strip 46 px tall 10 px from its foot, a 342 x 140
+    // note. A comment on the "plan" connection into the bottom-row panel: the note sits as a sheet just above the
+    // strip, over the connection, so the drawing has to move up more than half its height.
+    const W = 358, H = 252, NOTE = { width: 342, height: 140 };
+    const STRIP = { left: 10, top: H - 56, width: 152, height: 46 };
+    const drawing = await renderDiagram(harbor);
+    const plan = drawing.parts.find(p => p.kind === 'link' && p.from === 'build' && p.to === 'schedule')!;
+    const { stub, restore } = geometry();
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? W : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? H : base(this); } }));
+    stub('offsetWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? NOTE.width : base(this); } }));
+    stub('offsetHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? NOTE.height : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      if (this.hasAttribute('data-diagram-canvas')) return DOMRect.fromRect({ x: 0, y: 0, width: W, height: H });
+      if (this.hasAttribute('data-diagram-zoom-strip')) return DOMRect.fromRect({ x: STRIP.left, y: STRIP.top, width: STRIP.width, height: STRIP.height });
+      return (base(this) as () => DOMRect).call(this);
+    } }));
+    const comments = [{ id: 'p1', text: 'Is the tide window checked twice?', anchor: { kind: plan.kind, id: plan.id, title: plan.title, x: .5, y: .5 } }];
+    // The pin as the note is placed against it (a 26 px box), and as other notes keep clear of it (32 px).
+    const pinAt = (size = 26) => {
+      const pin = host.querySelector<HTMLElement>('[data-native-pin]')!;
+      return { left: parseFloat(pin.style.left) - size / 2, top: parseFloat(pin.style.top) - size / 2, width: size, height: size };
+    };
+    try {
+      await render(<NativeDiagramReview key="short-phone" source={JSON.stringify(harbor)} inline frame="inline" comments={comments} />);
+      await until(() => host.querySelectorAll('[data-native-pin]').length === 1);
+      const first = drawnView();
+      // What the note asks for, from where the drawing first stands.
+      const asked = placeNativeNote(pinAt(), partFace(plan, first), NOTE.width, NOTE.height, W, H, [pinAt(32)], [STRIP]).pan!;
+      expect(first.y + asked).toBeLessThan(-drawing.height * first.scale / 2);
+      // Every view the drawing is shown at from here on, in order (each write's style before it, then the last).
+      const svg = host.querySelector<HTMLElement>('[data-diagram-svg]')!;
+      const before = svg.getAttribute('style');
+      const styles: (string | null)[] = [];
+      const watch = new MutationObserver(records => { for (const r of records) styles.push(r.oldValue); });
+      watch.observe(svg, { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-native-pin]')!.click());
+      await until(() => host.querySelector('.ndr-card') !== null && drawnView().y !== first.y);
+      await act(() => new Promise(r => setTimeout(r, 50)));
+      for (const r of watch.takeRecords()) styles.push(r.oldValue);
+      watch.disconnect();
+      styles.push(svg.getAttribute('style'));
+      const moved = drawnView();
+      expect(moved.x).toBe(first.x);
+      expect(moved.y).toBeCloseTo(first.y + asked, 5);
+      // The connection and its pin show whole, above the note.
+      const face = partFace(plan, moved);
+      const top = parseFloat(host.querySelector<HTMLElement>('.ndr-card')!.style.top);
+      expect(Math.min(face.top, pinAt().top)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(face.top + face.height, pinAt().top + pinAt().height)).toBeLessThanOrEqual(top);
+      // One move, never undone and redone.
+      expect(styles.filter((s, i) => i === 0 || s !== styles[i - 1])).toEqual([before, svg.getAttribute('style')]);
+    } finally {
+      restore();
+    }
+  });
+
   test('a file opened beside a thread in a short window ends above the window’s edge, so its zoom strip and Ask AI show', async () => {
     // The pane below the window's header; the frame starts under the file's own header rows, 628 px wide.
     const PANE_TOP = 54, FRAME_TOP = 208, WIDTH = 628;
