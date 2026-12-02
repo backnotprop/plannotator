@@ -107,23 +107,22 @@ export function placementOf(
 }
 
 /**
- * The rendered first line of a change, inside `root` (shadow roots included). A run of removed
- * lines that starts inside a closed moved block of a semantic diff has no rows of its own: Pierre
- * draws the block as one fold row ("Moved N lines", `data-semantic-fold-start/-end`, old lines),
- * which then stands for the change.
+ * The rendered first line of a change, inside `root` (shadow roots included), found by its unified
+ * row whatever line type it is drawn with: a semantic diff draws a changed line that no operation
+ * covers (a blank line between moved blocks) as `context`. A change that starts inside a closed
+ * moved block has no row of its own: Pierre draws the block as one fold row ("Moved N lines",
+ * `data-semantic-fold`, its unified rows in `data-row-range` "first,last"), which then stands for it.
  */
 export function findChangeElement(root: ParentNode, change: DiffChange): HTMLElement | null {
-  const selector = `[data-line-type^="change-"][data-line-index^="${change.unifiedIndex},"]`;
+  const selector = `[data-line-type][data-line-index^="${change.unifiedIndex},"]`;
   for (const searchRoot of getSearchRoots(root)) {
     const el = searchRoot.querySelector?.(selector);
     if (el instanceof HTMLElement) return el;
   }
-  if (change.side !== 'deletions') return null;
   for (const searchRoot of getSearchRoots(root)) {
-    for (const fold of searchRoot.querySelectorAll?.('[data-semantic-fold][data-semantic-fold-start]') ?? []) {
-      const start = Number.parseInt(fold.getAttribute('data-semantic-fold-start') ?? '', 10);
-      const end = Number.parseInt(fold.getAttribute('data-semantic-fold-end') ?? '', 10);
-      if (fold instanceof HTMLElement && change.lineNumber >= start && change.lineNumber <= (Number.isFinite(end) ? end : start)) return fold;
+    for (const fold of searchRoot.querySelectorAll?.('[data-semantic-fold][data-row-range]') ?? []) {
+      const [first, last] = (fold.getAttribute('data-row-range') ?? '').split(',').map((n) => Number.parseInt(n, 10));
+      if (fold instanceof HTMLElement && first! <= change.unifiedIndex && change.unifiedIndex <= (Number.isFinite(last) ? last! : first!)) return fold;
     }
   }
   return null;

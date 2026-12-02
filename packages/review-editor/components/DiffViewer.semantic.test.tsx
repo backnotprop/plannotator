@@ -18,49 +18,61 @@ import type { CodeAnnotation } from '@plannotator/ui/types';
 import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
 import { createSemanticChoices, semanticChoiceKey, type SemanticChoices } from '../semDiff/semanticChoices';
 
+type LineRange = { start: number; end: number };
 interface Drawn {
   cacheKey?: string;
   isPartial?: boolean;
-  semanticOperations?: unknown[];
-  semanticFolds?: { old: { start: number; end: number } }[];
+  semanticOperations?: { type: string; lines: { old: LineRange[]; new: LineRange[] } }[];
+  semanticFolds?: { old: LineRange }[];
   hunks?: {
     unifiedLineStart: number;
     deletionStart: number;
+    additionStart: number;
     hunkContent: ({ type: 'context'; lines: number } | { type: 'change'; deletions: number; additions: number })[];
   }[];
 }
 let drawn: Drawn | null = null;
 
 /**
- * The rows the stand-in paints, as the fork's DiffLayout does: one row per line with its unified
- * index (`data-line-index`), and a closed moved block as ONE fold row with no line index
- * (`data-semantic-fold-start/-end`, old lines). `data-row` is its place on screen (ROW px each).
+ * The rows the stand-in paints, with the attributes the fork (vendor/pierre-diffs, sem.12) writes,
+ * as read from the running review: one row per line with its unified index (`data-line-index`
+ * "u,u"); in a semantic drawing a changed line takes its operation's type (`change-moved`) and one
+ * that no operation covers (a blank line between moved blocks) is drawn `context`; a closed moved
+ * block is ONE fold row with no line index, its old lines in `data-semantic-fold-start/-end` and
+ * its unified rows in `data-row-range` "first,last". `data-row` is its place on screen (ROW px each).
  */
 function paintRows(fileDiff: Drawn) {
-  const rows: React.ReactNode[] = [];
-  const painted = new Set<number>();
-  let visual = 0;
-  const row = (props: Record<string, string | number>) => rows.push(<div key={visual} data-row={visual++} {...props} />);
+  type Row = Record<string, string | number>;
+  const rows: Row[] = [];
+  const folds = new Map<number, Row>();
+  const operations = fileDiff.semanticOperations ?? [];
+  const typed = (side: 'old' | 'new', line: number, plain: string) => {
+    if (operations.length === 0) return plain;
+    const op = operations.find((o) => o.lines[side].some((r) => line >= r.start && line <= r.end));
+    return !op ? 'context' : op.type === 'moved' ? 'change-moved' : 'change-edited';
+  };
   for (const hunk of fileDiff.hunks ?? []) {
     let unified = hunk.unifiedLineStart;
     let oldLine = hunk.deletionStart;
+    let newLine = hunk.additionStart;
     for (const content of hunk.hunkContent) {
       if (content.type === 'context') {
-        for (let i = 0; i < content.lines; i += 1, unified += 1, oldLine += 1) row({ 'data-line-type': 'context', 'data-line-index': `${unified},${unified}` });
+        for (let i = 0; i < content.lines; i += 1, unified += 1, oldLine += 1, newLine += 1) rows.push({ 'data-line-type': 'context', 'data-line-index': `${unified},${unified}` });
         continue;
       }
       for (let i = 0; i < content.deletions; i += 1, unified += 1, oldLine += 1) {
         const fold = fileDiff.semanticFolds?.find((f) => oldLine >= f.old.start && oldLine <= f.old.end);
-        if (!fold) row({ 'data-line-type': 'change-deletion', 'data-line-index': `${unified},${unified}` });
-        else if (!painted.has(fold.old.start)) {
-          painted.add(fold.old.start);
-          row({ 'data-semantic-fold': '', 'data-semantic-fold-start': fold.old.start, 'data-semantic-fold-end': fold.old.end, 'data-line-type': 'change-deletion' });
-        }
+        if (!fold) rows.push({ 'data-line-type': typed('old', oldLine, 'change-deletion'), 'data-line-index': `${unified},${unified}` });
+        else if (!folds.has(fold.old.start)) {
+          const row: Row = { 'data-semantic-fold': '', 'data-semantic-fold-start': fold.old.start, 'data-semantic-fold-end': fold.old.end, 'data-semantic-fold-toggle': fold.old.start, 'data-line-type': 'change-moved', 'data-row-range': `${unified},${unified}` };
+          folds.set(fold.old.start, row);
+          rows.push(row);
+        } else folds.get(fold.old.start)!['data-row-range'] = `${String(folds.get(fold.old.start)!['data-row-range']).split(',')[0]},${unified}`;
       }
-      for (let i = 0; i < content.additions; i += 1, unified += 1) row({ 'data-line-type': 'change-addition', 'data-line-index': `${unified},${unified}` });
+      for (let i = 0; i < content.additions; i += 1, unified += 1, newLine += 1) rows.push({ 'data-line-type': typed('new', newLine, 'change-addition'), 'data-line-index': `${unified},${unified}` });
     }
   }
-  return <div data-stand-in-rows>{rows}</div>;
+  return <div data-stand-in-rows>{rows.map((props, visual) => <div key={visual} data-row={visual} {...props} />)}</div>;
 }
 
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
@@ -434,7 +446,8 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     });
 
     // dropAnchor moved from the top to the end, the header comment and hoistSail edited: four
-    // changes, the second a run of removed lines that starts inside the closed moved block.
+    // changes, the second a run of removed lines that starts inside the closed moved block. The
+    // other three start on a line no operation covers, which the fork draws as `context`.
     const TOOLS = 'src/tools.ts';
     const TOOLS_OLD = '// harbor tools, v1\n\nexport function dropAnchor(depth: number) {\n  return depth * 3;\n}\n\nexport function chainLength(depth: number) {\n  return depth * 2;\n}\n\nexport function hoistSail(knots: number) {\n  return knots > 20;\n}\n';
     const TOOLS_NEW = '// harbor tools, v2\n\nexport function chainLength(depth: number) {\n  return depth * 2;\n}\n\nexport function hoistSail(knots: number) {\n  return knots > 25;\n}\n\nexport function dropAnchor(depth: number) {\n  return depth * 3;\n}\n';
@@ -484,6 +497,7 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
       await mount({ patch: TOOLS_PATCH, filePath: TOOLS, diffStyle: 'unified', changeNavigation: true, semDiffClient: client, semanticChoices: createSemanticChoices() }, { old: TOOLS_OLD, new: TOOLS_NEW });
       expect(await waitUntil(isSemantic)).toBe(true);
       expect(document.querySelectorAll('[data-semantic-fold]')).toHaveLength(1);
+      expect(document.querySelector('[data-line-index^="0,"]')?.getAttribute('data-line-type')).toBe('context');
       // The rows: header -/+ (0, 1), blank, the fold (3), a removed blank, five context, hoistSail -/+ (10, 11), }, then dropAnchor added (13..16).
       const stops: number[] = [];
       for (let i = 0; i < 4; i += 1) {

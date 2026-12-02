@@ -90,7 +90,17 @@ function git(cwd: string, ...args: string[]) {
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
 }
 
-function makeRepo(root: string): string {
+// A long function moved from the top of the file to its end, past twelve short ones: the engine
+// pairs the short ones as moved, so the removed run starts on a blank line no operation covers
+// (drawn as context) just above twelve closed moved blocks, and the file is taller than the view.
+const MOOR_STEPS = Array.from({ length: 40 }, (_, i) => `  if (berth.lines > ${i + 1}) log('mooring line ${i + 1}', berth.id);`).join('\n');
+const MOOR = `export function moorVessel(berth: { id: string; lines: number }) {\n${MOOR_STEPS}\n  return { berth: berth.id, moored: true };\n}\n`;
+const SLACK = Array.from({ length: 12 }, (_, i) => `export function slackLine${i + 1}(metres: number) {\n  return metres - ${i + 1};\n}\n`).join('\n');
+const MOORINGS_BEFORE = `import { log } from './log';\n\n${MOOR}\n${SLACK}`;
+const MOORINGS_AFTER = `import { log } from './log';\n\n${SLACK}\n${MOOR}`;
+
+/** `extra`: more files, path -> [before, after], for a case that needs them (the others' counts stay). */
+function makeRepo(root: string, extra: Record<string, [string, string]> = {}): string {
   const dir = join(root, 'repo');
   mkdirSync(join(dir, 'src'), { recursive: true });
   git(dir, 'init', '-q', '-b', 'main');
@@ -100,20 +110,22 @@ function makeRepo(root: string): string {
   writeFileSync(join(dir, 'src/tax.ts'), TAX_BEFORE);
   writeFileSync(join(dir, 'src/config.ts'), CONFIG_BEFORE);
   writeFileSync(join(dir, 'src/env.ts'), ENV_BEFORE);
+  for (const [path, [before]] of Object.entries(extra)) writeFileSync(join(dir, path), before);
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'base');
   writeFileSync(join(dir, 'src/users.ts'), USERS_AFTER);
   writeFileSync(join(dir, 'src/tax.ts'), TAX_BEFORE.replace(/\brate\b/g, 'taxRate'));
   writeFileSync(join(dir, 'src/config.ts'), CONFIG_BEFORE.replace('retries: 3', 'retries: 5'));
   writeFileSync(join(dir, 'src/env.ts'), ENV_BEFORE.replace("'./defaults'", "'./settings'"));
+  for (const [path, [, after]] of Object.entries(extra)) writeFileSync(join(dir, path), after);
   return dir;
 }
 
-async function review(): Promise<{ url: string; close: () => Promise<void> }> {
+async function review(extra: Record<string, [string, string]> = {}): Promise<{ url: string; close: () => Promise<void> }> {
   const root = inboxScratch('review-semantic');
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
-  const cwd = makeRepo(root);
+  const cwd = makeRepo(root, extra);
   const readyFile = join(root, 'ready.jsonl');
   const env = {
     PATH: process.env.PATH ?? '',
@@ -349,6 +361,45 @@ test("a file's own tab draws its moves as All changes does, and its switch is th
     await fileTab.click();
     await expect(chip).toHaveAttribute('data-semantic-note', 'semantic');
     await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines').first()).toBeVisible();
+    await context.close();
+  } finally {
+    await session.close();
+  }
+});
+
+test("N and Shift+N in a file's own tab drawn semantically reach the removed run of closed moved blocks and come back", async () => {
+  const session = await review({ 'src/moorings.ts': [MOORINGS_BEFORE, MOORINGS_AFTER] });
+  try {
+    const { context, page } = await open(browser, session.url);
+    await page.getByRole('treeitem', { name: /moorings\.ts/ }).first().click();
+    const chip = page.locator('[data-semantic-note]:visible');
+    await expect(chip).toHaveAttribute('data-semantic-note', 'semantic', { timeout: 30_000 });
+    const content = page.locator('[data-diff-content]:visible');
+    await expect(content.getByText(/^Moved \d+ lines?$/).first()).toBeAttached();
+    // The tree's type-ahead takes letters while it has focus.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const scrollTop = () => content.first().evaluate((start) => {
+      let el: HTMLElement | null = start as HTMLElement;
+      while (el && !(el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+      return el ? Math.round(el.scrollTop) : -1;
+    });
+    expect(await scrollTop()).toBe(0);
+    // The moved-in functions at the top, then the removed run below the first screen, then nothing further.
+    await page.keyboard.press('n');
+    await page.keyboard.press('n');
+    await expect.poll(scrollTop).toBeGreaterThan(300);
+    const end = await scrollTop();
+    const foldsInView = () => content.first().evaluate((el) => {
+      const view = (el as HTMLElement).getBoundingClientRect();
+      return [...el.querySelectorAll('*')].flatMap((n) => (n.shadowRoot ? [...n.shadowRoot.querySelectorAll('[data-semantic-fold]')] : []))
+        .filter((fold) => { const r = fold.getBoundingClientRect(); return r.height > 0 && r.bottom > Math.max(view.top, 0) && r.top < Math.min(view.bottom, window.innerHeight); }).length;
+    });
+    expect(await foldsInView()).toBeGreaterThan(0);
+    await page.keyboard.press('n');
+    await page.waitForTimeout(300);
+    expect(await scrollTop()).toBe(end);
+    await page.keyboard.press('Shift+N');
+    await expect.poll(scrollTop).toBe(0);
     await context.close();
   } finally {
     await session.close();
