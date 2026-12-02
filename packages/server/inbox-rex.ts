@@ -809,30 +809,42 @@ export function createInboxRex(options: InboxRexOptions) {
     /**
      * New message's "Starts in" list of sessions (approval "starts-in-places"): every Rex session, the person's own
      * too, asked only when the person opens that list. Rex's answer to `session.attach_all` (the call every read
-     * connection makes; an older Rex without it, `session.list`), a read of its own within `timeoutMs` (never
-     * refused for the background reads' slow spell). Null when Rex isn't here, is another account's, or didn't answer
-     * in time.
+     * connection makes), or to `session.list` when Rex refuses that call (an older Rex) or answers it without a
+     * `sessions` list of `session:<uuid>` ids (its reply's shape was never seen from a real Rex), a read of its own
+     * within `timeoutMs` (never refused for the background reads' slow spell). An empty `sessions` is Rex saying it
+     * has none. Null when Rex isn't here, is another account's, didn't answer in time, or listed its sessions in
+     * neither answer.
      */
     async sessions(projectKey: string, timeoutMs: number = INBOX_REX_SESSIONS_READ_MS): Promise<InboxRexListedSession[] | null> {
       if (socketPath() !== null && !socketOwn()) return null;
-      const answer = await read(async (rex) => {
+      // A reply's sessions; null when it has no `sessions` list, or one whose every entry lacks a `session:<uuid>` id.
+      const listOf = (answer: Record<string, unknown>): InboxRexListedSession[] | null => {
+        if (!Array.isArray(answer.sessions)) return null;
+        const made = Object.values(kept.all());
+        const mine = kept.of(projectKey);
+        const all = answer.sessions as ({ session_id?: unknown; label?: unknown } | null)[];
+        const listed = all.flatMap((one) => {
+          const id = text(one?.session_id);
+          if (!SESSION_ID.test(id)) return [];
+          const label = text(one?.label);
+          return [{ id, label: cleanName(label), inbox: made.some((k) => k.id === id && k.label === label), project: !!mine && mine.id === id && mine.label === label }];
+        });
+        return listed.length > 0 || all.length === 0 ? listed : null;
+      };
+      return await read(async (rex) => {
         try {
-          return await rex.call("session.attach_all", { event_scope: "session" });
+          const listed = listOf(await rex.call("session.attach_all", { event_scope: "session" }));
+          if (listed) return listed;
         } catch (error) {
           if (!(error instanceof RexCallError)) throw error;
-          return await rex.call("session.list", {});
+        }
+        try {
+          return listOf(await rex.call("session.list", {}));
+        } catch (error) {
+          if (!(error instanceof RexCallError)) throw error;
+          return null;
         }
       }, timeoutMs);
-      const listed = answer && Array.isArray(answer.sessions) ? (answer.sessions as { session_id?: unknown; label?: unknown }[]) : null;
-      if (!listed) return null;
-      const made = Object.values(kept.all());
-      const mine = kept.of(projectKey);
-      return listed.flatMap((one) => {
-        const id = text(one?.session_id);
-        if (!SESSION_ID.test(id)) return [];
-        const label = text(one.label);
-        return [{ id, label: cleanName(label), inbox: made.some((k) => k.id === id && k.label === label), project: !!mine && mine.id === id && mine.label === label }];
-      });
     },
 
     /**

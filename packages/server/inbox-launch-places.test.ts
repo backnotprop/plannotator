@@ -17,6 +17,7 @@ import { startFakeRex } from "../../tests/helpers/fake-rex";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { doorRouteOf } from "./inbox-devices";
 import { orcaRepoIdOf } from "./inbox-launch-orca";
+import { createStartPlaces } from "./inbox-launch-places";
 import { INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SHARED_AGAIN } from "@plannotator/core/inbox-run-line";
 import { createInboxRex, type InboxRexListedSession, type InboxRexOpened, type InboxRexOpenRequest } from "./inbox-rex";
 
@@ -428,5 +429,53 @@ describe("Starts in: Rex sessions, against a Rex server", () => {
     // Slower than a background read's deadline, still in the list's own wait.
     fake.setDelay(400, "session.attach_all");
     expect((await rex.sessions("prj-harbor"))?.map((s) => s.id)).toContain(theirs.session);
+  }, 20_000);
+
+  /** The list and a Send's check, read from the Inbox's Rex code against the fake Rex server. */
+  function rexPlaces(fake: ReturnType<typeof startFakeRex>) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-rex-places-")));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const rex = createInboxRex({ socketPath: fake.socketPath, readTimeoutMs: 1_000, openTimeoutMs: 2_000, sessionsFile: join(dir, "rex-sessions.json") });
+    cleanup.push(() => rex.close());
+    const places = createStartPlaces({ orca: { workspaces: async () => null }, rex, branches: async () => null, branchThere: async () => null, outsideHome: () => false, waitMs: 2_000 });
+    const project = { key: "prj-harbor", folder: dir, name: "harbor" };
+    return { list: () => places.list("rex", project), check: (session: string) => places.check({ rex_session: session }, project) };
+  }
+
+  test("Rex answers session.attach_all without its sessions: they are read from session.list, and can be picked", async () => {
+    const fake = startFakeRex();
+    cleanup.push(() => fake.stop());
+    const theirs = fake.addSession("ledger-ops", "zsh");
+    const { list, check } = rexPlaces(fake);
+    // No `sessions` at all.
+    fake.setAnswer("session.attach_all", {});
+    expect(await list()).toEqual({ start_in: "rex", places: [{ place: { rex_session: theirs.session }, name: "ledger-ops", whose: "yours" }] });
+    await check(theirs.session);
+    // A `sessions` list of another shape (no `session_id`).
+    fake.setAnswer("session.attach_all", { sessions: [{ id: theirs.session, name: "ledger-ops" }] });
+    expect((await list()).places.map((p) => p.place)).toEqual([{ rex_session: theirs.session }]);
+    expect(fake.methods().filter((m) => m === "session.list")).toHaveLength(3);
+  }, 20_000);
+
+  test("Rex lists its sessions in neither answer: the list couldn't be read (a pick is kept), never 'no sessions'; an empty list is none", async () => {
+    const fake = startFakeRex();
+    cleanup.push(() => fake.stop());
+    const theirs = fake.addSession("ledger-ops", "zsh");
+    const { list, check } = rexPlaces(fake);
+    fake.setAnswer("session.attach_all", { sessions: [{ id: theirs.session, name: "ledger-ops" }] });
+    for (const listAnswer of [{}, { sessions: [{ id: theirs.session }] }]) {
+      fake.setAnswer("session.list", listAnswer);
+      expect(await list()).toEqual({ start_in: "rex", places: [], unavailable: true });
+      await expect(check(theirs.session)).rejects.toMatchObject({ code: "place_unread" });
+    }
+    fake.setAnswer("session.list", null);
+    fake.setRefusal("session.list", { code: "method_not_found", message: "unknown method session.list", status: 404 });
+    expect(await list()).toEqual({ start_in: "rex", places: [], unavailable: true });
+    // Rex saying it has no sessions is an answer: nothing to pick, and session.list is not asked.
+    fake.setAnswer("session.attach_all", { sessions: [] });
+    const asked = fake.methods().filter((m) => m === "session.list").length;
+    expect(await list()).toEqual({ start_in: "rex", places: [] });
+    await expect(check(theirs.session)).rejects.toMatchObject({ code: "place_unavailable" });
+    expect(fake.methods().filter((m) => m === "session.list").length).toBe(asked);
   }, 20_000);
 });
