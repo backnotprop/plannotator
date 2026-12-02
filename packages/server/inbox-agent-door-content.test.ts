@@ -683,6 +683,7 @@ const DOOR_ROUTES = [
   "GET ^/api/inbox/threads/[A-Za-z0-9_-]{1,80}/decisions\\?[A-Za-z0-9_=&%.+/-]*$",
   "GET ^\\/api\\/inbox\\/capability$",
   "POST ^\\/api\\/inbox\\/canvas\\/agent$",
+  "POST ^\\/api\\/inbox\\/swarm$",
 ];
 const PLACE = /path|folder|file|attach|dir|cwd|root|url|cmd|command/i;
 
