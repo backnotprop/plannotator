@@ -252,6 +252,11 @@ test('Approve asks once, then approves each PR through the review route at the h
   expect(rowEl(9).hasAttribute('data-reviews-failed')).toBe(true);
   expect(toasts.at(-1)).toMatchObject({ lead: 'Approved 1 pull request', detail: '#7 · 1 not approved, still selected' });
   expect(ran).toBe(1);
+  // Done takes the bar away: the focus goes to the row still picked, never to the page.
+  $('[data-reviews-pick-done]')!.focus();
+  click($('[data-reviews-pick-done]')!);
+  await settle();
+  expect(document.activeElement).toBe(rowEl(9));
 });
 
 test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusals stay picked with the forge’s words; nothing else starts meanwhile', async () => {
@@ -318,8 +323,12 @@ test('a double-click or a held Enter only arms Approve and Merge; a press of its
     press(bulk(verb)!, 2);
     expect(sent).toEqual([]);
   }
+  bulk('merge')!.focus();
   press(bulk('merge')!, 1);
   expect(sent.map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/merge', key(7)]]);
+  // The run took the bar's buttons from under the focus: it is on the count, not the page.
+  await settle();
+  expect(document.activeElement?.hasAttribute('data-reviews-pick-count')).toBe(true);
 });
 
 test('a confirm whose picks or heads change is dropped: changed back, it is not armed again', async () => {

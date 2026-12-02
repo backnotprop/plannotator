@@ -106,10 +106,30 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
           const from = keyTarget(event);
           return !(from && (isEditableTarget(from) || inOverlay(from) || from.closest('[role="menu"], [role="listbox"], [aria-expanded="true"]')));
         },
-        handle: () => (confirming ? setAsked(null) : picks.leave()),
+        handle: () => (confirming ? setAsked(null) : leave()),
       },
     },
   });
+
+  // A run takes the bar's actions away from under the focus: it goes to the count, never to the page.
+  const countRef = useRef<HTMLSpanElement>(null);
+  const keepFocus = () =>
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body) countRef.current?.focus({ preventScroll: true });
+    });
+  // Done (or Escape) takes the bar away: the focus goes to the first row that was picked, else the list's first row.
+  const leave = () => {
+    const first = rows[0]?.id ?? null;
+    const list = countRef.current?.closest('.ib-prlist') ?? document;
+    picks.leave();
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (at && at !== document.body) return;
+      const row = (first && list.querySelector<HTMLElement>(`[data-reviews-row="${CSS.escape(first)}"]`)) || list.querySelector<HTMLElement>('[data-reviews-row]');
+      row?.focus({ preventScroll: true });
+    });
+  };
 
   /** After a run: what went leaves the picks, the rest stay with their words, one toast sums it, the list is read again. */
   const finish = (verb: 'merge' | 'approve', outcomes: readonly RunOutcome[], skipped: readonly { pull: InboxPull; why: string }[]) => {
@@ -132,6 +152,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     // A double-click's second click, or a press too soon after the first, confirms nothing.
     if (!deliberate.confirms(event)) return;
     setAsked(null);
+    keepFocus();
     if (verb === 'merge') void runEach('merge', plan, mergeOne).then((outcomes) => finish('merge', outcomes, merge.skip));
     else void runEach('approve', plan, approveOne).then((outcomes) => finish('approve', outcomes, approve.skip));
   };
@@ -143,6 +164,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
     const marks = marksBeforeClose(list);
     let firstAt = 0;
+    keepFocus();
     void runEach('close', list, closeOne, () => void (firstAt ||= Date.now())).then((outcomes) => {
       const closed = outcomes.flatMap((outcome) => (outcome.ok ? [outcome.pull] : []));
       picks.afterRun(new Map(outcomes.flatMap((outcome) => (outcome.ok ? [] : [[outcome.pull.key, outcome.why] as const]))), new Set(closed.map((pull) => pull.key)));
@@ -198,7 +220,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
                 {MARK_NOT_REVIEWED}
               </Menu.Item>
             )}
-            <Menu.Item className="ib-pmi" label={hideWords(pulls)} onClick={() => void onHide(pulls).then((hid) => hid && picks.leave())} data-reviews-bulk="hide">
+            <Menu.Item className="ib-pmi" label={hideWords(pulls)} onClick={() => void onHide(pulls).then((hid) => hid && leave())} data-reviews-bulk="hide">
               <Icon name="eyeOff" size={15} />
               {hideWords(pulls)}
             </Menu.Item>
@@ -244,7 +266,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     <>
       <div className="ib-lhead ib-pickbar ib-rvpick" role="toolbar" aria-label="Selected pull requests" data-reviews-pick-bar="">
         <PickBox state={picks.drawnState} label="Select all" onPick={() => !run && picks.pickDrawn()} />
-        <span className="ib-pick-n" role="status" data-reviews-pick-count={n}>
+        <span ref={countRef} className="ib-pick-n" role="status" tabIndex={-1} data-reviews-pick-count={n}>
           {n > 0 && (phone ? `${formatCount(n)} selected` : <>{formatCount(n)}<span className="ib-sr"> selected</span></>)}
         </span>
         {!phone && running}
@@ -256,7 +278,7 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
             {more('ib-pick-btn ib-pick-ico', <Icon name="dots" size={16} />)}
           </>
         )}
-        <button type="button" className="ib-pick-btn ib-pick-end" onClick={picks.leave} disabled={!!run} data-reviews-pick-done="">
+        <button type="button" className="ib-pick-btn ib-pick-end" onClick={leave} disabled={!!run} data-reviews-pick-done="">
           Done
         </button>
         {!phone && note}

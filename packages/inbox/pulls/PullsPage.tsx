@@ -249,7 +249,8 @@ export function PullsPage(given: PullsPageProps) {
   const opener = useFocusBackToRow(open?.stack.id ?? null, head);
   // Picking rows (reviewPicks.tsx): the header is the picks' bar meanwhile (ReviewsPickBar.tsx).
   const col = useRef<HTMLElement>(null);
-  const listRows = model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS;
+  // Kept across renders: the picks read it, and a new list every render would draw every row again.
+  const listRows = useMemo(() => (model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS), [model, answer, ranked]);
   const picks = useReviewPicks(listRows, `${props.filter}\n${props.project ?? ''}\n${activeRisk}`, col);
   const hidePulls = (pulls: InboxPull[]) => {
     // The PR open beside the list leaves with its row.
