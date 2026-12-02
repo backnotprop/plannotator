@@ -29,6 +29,33 @@ describe('the Semantic diff list names each change by its declaration', () => {
     const renamed = ['def z():', '    return 0', '', '', 'def helper(items):', '    total = len(items)', '    scaled = total * 3', '    return scaled'];
     const gone = rows('a.py', [op('movedWithEdit', [2, 4], [5, 8]), op('deleted', [1, 1], null)], before, renamed);
     expect(gone.changes.map((c) => [c.oldEntityName, c.entityName, c.changeType])).toEqual([['a', 'helper', 'moved & edited']]);
+    // The same statements moved into a new helper whose first line came as an added line of its own: still helper moved and edited.
+    const split = rows('a.py', [op('movedWithEdit', [2, 4], [10, 12]), op('added', null, [9, 9])], before, after);
+    expect(split.changes.map((c) => [c.entityType, c.oldEntityName, c.entityName, c.changeType])).toEqual([['function', null, 'helper', 'moved & edited']]);
+  });
+
+  test('a name the other side keeps as a local is not gone: a local unwrapped to the module, or a module const wrapped into a new function, is no rename', () => {
+    const helper = ['const helper = (x: number) => {', '  const y = x * 2;', '  log(y);', '  return y + 1;', '};'];
+    const z = ['export function z() {', '  return 0;', '}'];
+    // Function a (gone) held only the local helper, which is now at module level; a's first and last lines come as deleted.
+    const unwrapped = rows('src/a.ts', [op('movedWithEdit', [2, 6], [5, 9]), op('deleted', [1, 1], null), op('deleted', [7, 7], null)],
+      ['export function a() {', ...helper.map((row) => `  ${row}`), '}', '', ...z], [...z, '', ...helper]);
+    expect(unwrapped.changes.map((c) => [c.entityType, c.oldEntityName, c.entityName, c.changeType])).toEqual([['variable', null, 'helper', 'moved & edited'], ['function', null, 'a', 'deleted']]);
+    // The module's helper (gone) is now a local of a new function b, whose first and last lines come as added.
+    const wrapped = rows('src/b.ts', [op('movedWithEdit', [1, 5], [5, 9]), op('added', null, [4, 4]), op('added', null, [10, 10])],
+      [...helper, '', ...z], [...z, '', 'export function b() {', ...helper.map((row) => `  ${row}`), '}']);
+    expect(wrapped.changes.map((c) => [c.entityType, c.oldEntityName, c.entityName, c.changeType])).toEqual([['function', null, 'b', 'moved & edited']]);
+  });
+
+  test('checking that a renamed name is gone reads each side once, in time that grows with its lines: 20,000 locals in one function take well under half a second', () => {
+    const big = ['function big() {', ...Array.from({ length: 20_000 }, (_, i) => `  const v${i} = ${i};`), '}'];
+    const before = ['export function alpha() {', '  return 1;', '}', '', ...big];
+    const after = [...big, '', 'export function first() {', '  return 1;', '}'];
+    const started = performance.now();
+    const result = rows('src/a.ts', [op('moved', [1, 3], [big.length + 2, big.length + 4])], before, after);
+    const took = performance.now() - started;
+    expect(result.changes.map((c) => [c.oldEntityName, c.entityName, c.changeType])).toEqual([['alpha', 'first', 'moved']]);
+    expect(took).toBeLessThan(500);
   });
 
   test('a plain edit of a declaration the engine calls moved and edited is part of that row, which stays "moved & edited"', () => {

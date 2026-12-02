@@ -352,5 +352,10 @@ describe('rows from the engine', () => {
     expect(await named('src/b.ts',
       lines(...helper, '', ...z, '', 'export function b() {', '  return 1;', '}'),
       lines(...z, '', 'export function b() {', ...helper.map((row) => `  ${row}`), '  return helper(1);', '}'))).toEqual([['function', null, 'b', 'modified']]);
+    // Function a's local helper moved to module level and a deleted: the engine reports a's first line apart, but helper
+    // was declared before (as a local), so it is helper moved and a deleted, not `a -> helper`.
+    expect(await named('src/a.ts',
+      lines(...others, '', 'export function a() {', ...helper.map((row) => `  ${row}`), '  return helper(2);', '}'),
+      lines(...helper, '', ...others, '', 'export const b = helper(2);'))).toEqual([['variable', null, 'helper', 'moved & edited'], ['function', null, 'a', 'deleted'], ['variable', null, 'b', 'modified']]);
   });
 });
