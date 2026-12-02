@@ -16,12 +16,12 @@ import { isMac, isModKeyHeld } from '../../utils/platform';
 import { Button } from '../ui/button';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX } from '../imageZoom';
 import { isDiagramControlEvent } from './diagramControls';
+import { wheelIntent, type CameraBox, type PanSample } from './diagramCamera';
 import { svgContentSize } from './svgContentSize';
 import {
   DRAG_THRESHOLD_PX,
   TOUCH_DRAG_THRESHOLD_PX,
   useDiagramViewport,
-  WHEEL_ZOOM_SENSITIVITY,
   ZOOM_STEP,
   type ContentSize,
   type ControlsReserve,
@@ -89,6 +89,7 @@ export { svgContentSize } from './svgContentSize';
 export const KEY_PAN_PX = 40;
 
 export interface DiagramCanvasHandle {
+  /** The view on screen now (read at any time, it is never stale). */
   readonly viewport: Viewport;
   readonly hostRef: React.RefObject<HTMLDivElement | null>;
   readonly panIntoView: ReturnType<typeof useDiagramViewport>['panIntoView'];
@@ -97,6 +98,10 @@ export interface DiagramCanvasHandle {
    * tap still zooms in. Returns an undo that moves it back unless something has moved it since.
    */
   readonly nudgeBy?: ReturnType<typeof useDiagramViewport>['nudgeBy'];
+  /** Tells `listener` of every view as it is shown (with `liveOverlay`, React renders only at rest). */
+  readonly subscribe?: (listener: (view: Viewport) => void) => () => void;
+  /** Shows a box of the drawing (its own units) at a readable size, eased. */
+  readonly zoomToBox?: (box: CameraBox) => void;
 }
 
 /** What an Escape on the canvas did: `consumed` closed something the viewer
@@ -104,16 +109,16 @@ export interface DiagramCanvasHandle {
  * reach whatever holds the canvas (a popout's close). */
 export type DiagramEscapeOutcome = 'consumed' | 'pass';
 
-/** What a wheel over the canvas does. `always`: every wheel zooms (a viewer
- * that owns the screen: a popout, a diagram file). `modifier`: a plain wheel
- * is the page's and scrolls past the diagram; Ctrl or Cmd with the wheel, and
- * a trackpad pinch (which browsers send as a wheel with `ctrlKey`), zoom. */
+/** What a wheel over the canvas does (`diagramCamera.wheelIntent`). Everywhere, a trackpad pinch (which browsers send
+ * as a wheel with `ctrlKey`) and Ctrl or Cmd with the wheel zoom about the pointer. `always`: a viewer that owns the
+ * screen (a popout, a diagram file): a two-finger scroll or a plain wheel pans. `modifier`: a canvas inline in a
+ * scrolling page: a vertical wheel is the page's and scrolls past the diagram, a horizontal swipe pans it. */
 export type DiagramWheelZoom = 'always' | 'modifier';
 
 const CANVAS_LABEL_PREFIX = 'Diagram canvas. Drag or arrow keys to pan, ';
 const CANVAS_LABEL_SUFFIX = ' 0 to fit, click a part to comment.';
 const CANVAS_LABEL: Record<DiagramWheelZoom, string> = {
-  always: `${CANVAS_LABEL_PREFIX}wheel or plus and minus to zoom,${CANVAS_LABEL_SUFFIX}`,
+  always: `${CANVAS_LABEL_PREFIX}pinch or plus and minus to zoom,${CANVAS_LABEL_SUFFIX}`,
   modifier: `${CANVAS_LABEL_PREFIX}plus and minus or pinch to zoom,${CANVAS_LABEL_SUFFIX}`,
 };
 
@@ -137,6 +142,8 @@ export function DiagramCanvas({
   controlsReserve,
   fitWidth,
   stripEnd,
+  liveOverlay = false,
+  onDoubleClickElement,
 }: {
   /** The last good render's sanitized svg root, or null before the first. */
   svgNode: SVGSVGElement | null;
@@ -178,18 +185,36 @@ export function DiagramCanvas({
   fitWidth?: FitWidth;
   /** Opt-in: a host's own control at the end of the zoom strip (for example, open the drawing large). */
   stripEnd?: ReactNode;
+  /**
+   * Opt-in: the overlay follows a moving camera by itself (`handle.subscribe`, and the host's CSS variables `--dc-x`,
+   * `--dc-y` in px and `--dc-s`), so React renders it only when the camera rests, not on every move of a drag, a wheel
+   * or an ease. Absent: the overlay renders with every move, as before.
+   */
+  liveOverlay?: boolean;
+  /**
+   * Opt-in: a double click (a double tap) on a part calls this instead of a second click; one on empty space fits.
+   * Absent: a second click is a click, as before.
+   */
+  onDoubleClickElement?: (element: Element) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const [content, setContent] = useState<ContentSize | null>(null);
-  const { viewport, fit, zoomBy, toggleZoom, panBy, nudgeBy, panIntoView } = useDiagramViewport(
+  const camera = useDiagramViewport(
     hostRef,
     content,
     fitMaxScale,
     controlsReserve === undefined ? undefined : { stripRef, reserve: controlsReserve },
     fitWidth,
+    { wrapperRef, commitAtRest: liveOverlay },
   );
+  const { fit, zoomBy, zoomStep, toggleZoom, panBy, panStep, nudgeBy, panIntoView, zoomToBox, interrupt, release, wheelPan, wheelZoom: wheelZoomBy, subscribe } = camera;
+  // The zoom read-out follows the camera without a render.
+  const percentRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => subscribe((view) => {
+    if (percentRef.current) percentRef.current.textContent = `${Math.round(view.scale * 100)}%`;
+  }), [subscribe]);
 
   // Mount the sanitized node once per render and size the wrapper to the
   // diagram's own box so the transform scales real pixels.
@@ -218,24 +243,24 @@ export function DiagramCanvas({
     if (autoFocus) hostRef.current?.focus();
   }, [autoFocus]);
 
-  // Wheel zoom needs a non-passive listener (React's onWheel is passive,
+  // The wheel needs a non-passive listener (React's onWheel is passive,
   // so preventDefault there cannot stop the page from scrolling). The
-  // listener holds the page's scroll only for a wheel it zooms with: under
-  // `modifier` a plain wheel returns untouched and the page scrolls.
+  // listener holds the page's scroll only for a wheel it pans or zooms with:
+  // under `modifier` a vertical wheel returns untouched and the page scrolls.
   useEffect(() => {
     const host = hostRef.current;
     if (host === null) return;
     const onWheel = (event: WheelEvent) => {
-      // A sub-pixel delta (a trackpad coming to rest, a horizontal swipe)
-      // is neither a zoom nor a reason to hold the page's scroll.
-      if (Math.abs(event.deltaY) < 0.1) return;
-      if (wheelZoom === 'modifier' && !event.ctrlKey && !event.metaKey) return;
+      // The host's height only for a wheel that counts in pages (no layout read per event otherwise).
+      const intent = wheelIntent(event, wheelZoom, event.deltaMode === 2 ? host.clientHeight : 0);
+      if (intent.kind === 'page') return;
       event.preventDefault();
-      zoomBy(Math.exp(-event.deltaY * WHEEL_ZOOM_SENSITIVITY), event.clientX, event.clientY);
+      if (intent.kind === 'zoom') wheelZoomBy(intent.factor, event.clientX, event.clientY);
+      else wheelPan(intent.dx, intent.dy);
     };
     host.addEventListener('wheel', onWheel, { passive: false });
     return () => host.removeEventListener('wheel', onWheel);
-  }, [wheelZoom, zoomBy]);
+  }, [wheelZoom, wheelPan, wheelZoomBy]);
 
   const targetUnder = useCallback(
     (event: ReactPointerEvent): Element | null => {
@@ -299,8 +324,24 @@ export function DiagramCanvas({
     lastY: number;
     threshold: number;
     panning: boolean;
+    /** The hand's recent positions while it pans, for the coast when it lets go. */
+    samples?: PanSample[];
   } | null>(null);
-  const [panning, setPanning] = useState(false);
+  // Panning shows the grabbing hand: an attribute on the host, written directly, so a drag's start and end re-render
+  // nothing.
+  const setPanning = useCallback((on: boolean) => {
+    hostRef.current?.toggleAttribute('data-panning', on);
+  }, []);
+  // The last click (a mouse's) or tap on a part, so a second one soon after at the same spot is a double click.
+  const lastClickRef = useRef<{ t: number; x: number; y: number; part: Element | null } | null>(null);
+  const isDouble = useCallback((x: number, y: number, part: Element | null) => {
+    const last = lastClickRef.current;
+    const now = Date.now();
+    lastClickRef.current = { t: now, x, y, part };
+    if (last === null || now - last.t > DOUBLE_TAP_MS || Math.hypot(x - last.x, y - last.y) > DOUBLE_TAP_SLOP_PX || last.part !== part) return false;
+    lastClickRef.current = null;
+    return true;
+  }, []);
 
   // The fingers on the canvas, and the pinch two of them make: their
   // distance and midpoint at the last move.
@@ -350,6 +391,8 @@ export function DiagramCanvas({
       pressRef.current = null;
       return;
     }
+    // A hand on the drawing stops an ease or a coast where it is.
+    interrupt();
     if (event.pointerType === 'touch') {
       // The first finger down starts afresh (a lift the canvas never saw
       // leaves no finger behind).
@@ -378,7 +421,7 @@ export function DiagramCanvas({
       threshold: event.pointerType === 'touch' ? TOUCH_DRAG_THRESHOLD_PX : DRAG_THRESHOLD_PX,
       panning: false,
     };
-  }, [cancelTap, pinchOf]);
+  }, [cancelTap, interrupt, pinchOf, setPanning]);
 
   const onPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -416,8 +459,11 @@ export function DiagramCanvas({
       panBy(event.clientX - press.lastX, event.clientY - press.lastY);
       press.lastX = event.clientX;
       press.lastY = event.clientY;
+      const samples = (press.samples ??= []);
+      samples.push({ t: event.timeStamp, x: event.clientX, y: event.clientY });
+      if (samples.length > 12) samples.shift();
     },
-    [cancelTap, onHoverElement, panBy, pinchOf, targetUnder, zoomBy],
+    [cancelTap, onHoverElement, panBy, pinchOf, setPanning, targetUnder, zoomBy],
   );
 
   const endPress = useCallback(
@@ -431,6 +477,8 @@ export function DiagramCanvas({
           rest === undefined
             ? null
             : { id: rest[0], x: rest[1].x, y: rest[1].y, lastX: rest[1].x, lastY: rest[1].y, threshold: 0, panning: true };
+        // The last finger up: a drawing pinched past a bound springs back.
+        if (rest === undefined && fingersRef.current.size === 0) release([]);
         return;
       }
       const press = pressRef.current;
@@ -440,7 +488,10 @@ export function DiagramCanvas({
       // on the diagram, and `targetUnder` answering null would otherwise
       // read as "comment on the whole diagram".
       if (isDiagramControlEvent(event)) {
-        if (press.panning) setPanning(false);
+        if (press.panning) {
+          setPanning(false);
+          release([]);
+        }
         return;
       }
       if (press.panning) {
@@ -449,11 +500,19 @@ export function DiagramCanvas({
         if (typeof target.hasPointerCapture === 'function' && target.hasPointerCapture(event.pointerId)) {
           target.releasePointerCapture(event.pointerId);
         }
+        // Let go: past a bound it springs back, a throw coasts (a cancelled press never does).
+        release(click ? press.samples ?? [] : []);
         return;
       }
       if (!click) return;
       const element = targetUnder(event);
       if (event.pointerType !== 'touch') {
+        // A second click soon after at the same spot: a part zooms to it, empty space fits.
+        if (onDoubleClickElement && isDouble(event.clientX, event.clientY, element)) {
+          if (element) onDoubleClickElement(element);
+          else fit();
+          return;
+        }
         onClickElement(element, event.shiftKey, { clientX: event.clientX, clientY: event.clientY });
         return;
       }
@@ -469,6 +528,10 @@ export function DiagramCanvas({
       // A part clicks at once, inside the touch (iOS shows the keyboard only
       // for a focus made there); a double tap on it opens its composer.
       if (element !== null) {
+        if (onDoubleClickElement && isDouble(event.clientX, event.clientY, element)) {
+          onDoubleClickElement(element);
+          return;
+        }
         onClickElement(element, event.shiftKey, { clientX: event.clientX, clientY: event.clientY });
         return;
       }
@@ -481,7 +544,7 @@ export function DiagramCanvas({
       }, DOUBLE_TAP_MS);
       pendingTapRef.current = { t: now, x: event.clientX, y: event.clientY, timer };
     },
-    [cancelTap, onClickElement, pinchOf, targetUnder, toggleZoom],
+    [cancelTap, fit, isDouble, onClickElement, onDoubleClickElement, pinchOf, release, setPanning, targetUnder, toggleZoom],
   );
 
   const onKeyDown = useCallback(
@@ -491,28 +554,29 @@ export function DiagramCanvas({
       // Mod+0, Mod+-, Alt+Arrow belong to the browser (page zoom, history).
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       switch (event.key) {
+        // Program-made moves: eased, a held key's repeats building on where the last one is going.
         case '+':
         case '=':
-          zoomBy(ZOOM_STEP);
+          zoomStep(ZOOM_STEP);
           break;
         case '-':
         case '_':
-          zoomBy(1 / ZOOM_STEP);
+          zoomStep(1 / ZOOM_STEP);
           break;
         case '0':
           fit();
           break;
         case 'ArrowLeft':
-          panBy(event.shiftKey ? KEY_PAN_PX * 5 : KEY_PAN_PX, 0);
+          panStep(event.shiftKey ? KEY_PAN_PX * 5 : KEY_PAN_PX, 0);
           break;
         case 'ArrowRight':
-          panBy(event.shiftKey ? -KEY_PAN_PX * 5 : -KEY_PAN_PX, 0);
+          panStep(event.shiftKey ? -KEY_PAN_PX * 5 : -KEY_PAN_PX, 0);
           break;
         case 'ArrowUp':
-          panBy(0, event.shiftKey ? KEY_PAN_PX * 5 : KEY_PAN_PX);
+          panStep(0, event.shiftKey ? KEY_PAN_PX * 5 : KEY_PAN_PX);
           break;
         case 'ArrowDown':
-          panBy(0, event.shiftKey ? -KEY_PAN_PX * 5 : -KEY_PAN_PX);
+          panStep(0, event.shiftKey ? -KEY_PAN_PX * 5 : -KEY_PAN_PX);
           break;
         case 'Escape': {
           if (onEscape() !== 'consumed') return;
@@ -524,10 +588,18 @@ export function DiagramCanvas({
       }
       event.preventDefault();
     },
-    [fit, onEscape, panBy, zoomBy],
+    [fit, onEscape, panStep, zoomStep],
   );
 
-  const handle = useMemo<DiagramCanvasHandle>(() => ({ viewport, hostRef, panIntoView, nudgeBy }), [nudgeBy, panIntoView, viewport]);
+  // `viewport` is read live: a render for any other reason (a card opening mid-drag) never puts the overlay back where
+  // the camera last rested. `camera.viewport` (React's) is what makes the overlay render again at rest.
+  const view = camera.view;
+  const handle = useMemo<DiagramCanvasHandle>(
+    () => ({ get viewport() { return view(); }, hostRef, panIntoView, nudgeBy, subscribe, zoomToBox }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new handle per rest, so consumers that key on it update
+    [camera.viewport, nudgeBy, panIntoView, subscribe, view, zoomToBox],
+  );
+  const scale = view().scale;
 
   return (
     <div
@@ -536,8 +608,7 @@ export function DiagramCanvas({
       tabIndex={0}
       aria-label={ariaLabel ?? CANVAS_LABEL[wheelZoom]}
       className={cn(
-        'relative h-full w-full touch-pan-y select-none overflow-hidden outline-none',
-        panning ? 'cursor-grabbing' : 'cursor-grab',
+        'relative h-full w-full touch-pan-y select-none overflow-hidden outline-none cursor-grab [&[data-panning]]:cursor-grabbing',
         className,
       )}
       onPointerDown={onPointerDown}
@@ -551,11 +622,8 @@ export function DiagramCanvas({
         ref={wrapperRef}
         data-diagram-svg=""
         className={cn('absolute left-0 top-0 origin-top-left transition-opacity duration-150', dimmed && 'opacity-40')}
-        style={{
-          width: content?.width,
-          height: content?.height,
-          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
-        }}
+        // The transform is the camera's own: written straight to this element (`useDiagramViewport`), never by React.
+        style={{ width: content?.width, height: content?.height }}
       />
       {overlay(handle)}
       {children}
@@ -578,13 +646,13 @@ export function DiagramCanvas({
           className="size-7"
           aria-label="Zoom out"
           title="Zoom out (-)"
-          onClick={() => zoomBy(1 / ZOOM_STEP)}
+          onClick={() => zoomStep(1 / ZOOM_STEP)}
         >
           <Minus aria-hidden="true" />
         </Button>
         <Button type="button" variant="ghost" size="icon" className={showZoomPercent ? "h-7 w-auto gap-1 px-1.5" : "size-7"} aria-label="Fit diagram" title="Fit (0)" onClick={fit}>
           <Maximize2 aria-hidden="true" />
-          {showZoomPercent && <span className="font-mono text-xs">{Math.round(viewport.scale * 100)}%</span>}
+          {showZoomPercent && <span ref={percentRef} className="font-mono text-xs">{Math.round(scale * 100)}%</span>}
         </Button>
         <Button
           type="button"
@@ -593,7 +661,7 @@ export function DiagramCanvas({
           className="size-7"
           aria-label="Zoom in"
           title="Zoom in (+)"
-          onClick={() => zoomBy(ZOOM_STEP)}
+          onClick={() => zoomStep(ZOOM_STEP)}
         >
           <Plus aria-hidden="true" />
         </Button>

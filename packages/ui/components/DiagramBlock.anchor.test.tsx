@@ -327,7 +327,7 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
     expect(document.querySelector('[data-diagram-popout] [data-diagram-canvas]')!.classList.contains('touch-none')).toBe(true);
   });
 
-  test('a plain wheel over the inline diagram scrolls the page; Ctrl/Cmd+wheel and a pinch zoom it; the popout zooms on a plain wheel', async () => {
+  test('a plain wheel over the inline diagram scrolls the page; a sideways swipe pans it; Ctrl/Cmd+wheel and a pinch zoom it; the popout pans on a plain wheel', async () => {
     // What regresses: six wheel notches over an inline diagram scrolled the
     // page 0 px and shrank the diagram to a strip.
     const wheel = (target: Element, init: WheelEventInit): WheelEvent => {
@@ -341,6 +341,7 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
       return event;
     };
     const scaleOf = (scope: ParentNode): string => /scale\(([^)]+)\)/.exec(scope.querySelector<HTMLElement>('[data-diagram-svg]')!.style.transform)?.[1] ?? '';
+    const xOf = (scope: ParentNode): number => Number(/translate\(([-\d.e]+)px/.exec(scope.querySelector<HTMLElement>('[data-diagram-svg]')!.style.transform)?.[1]);
     const block = fence();
     await mount(<MermaidBlock block={block} annotations={[]} onAddAnnotation={noop} />);
     await waitFor(() => expect(host!.querySelector('[data-diagram-expand]')).not.toBeNull());
@@ -355,6 +356,17 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
     }
     expect(scaleOf(host!)).toBe(before);
     expect(inline.getAttribute('aria-label')).not.toMatch(/wheel/i);
+    // A sideways two-finger swipe is the drawing's: it pans, and the page does not go back a page.
+    {
+      const x = xOf(host!);
+      let event: WheelEvent | null = null;
+      await act(async () => {
+        event = wheel(inline, { deltaX: 60, deltaY: 4 });
+      });
+      expect(event!.defaultPrevented).toBe(true);
+      expect(xOf(host!)).toBeCloseTo(x - 60, 5);
+      expect(scaleOf(host!)).toBe(before);
+    }
     // A trackpad pinch arrives as a wheel with ctrlKey; Cmd+wheel on a Mac.
     for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
       const was = scaleOf(host!);
@@ -372,12 +384,15 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
     await waitFor(() => expect(document.querySelector('[data-diagram-popout] [data-diagram-canvas]')).not.toBeNull());
     const popout = document.querySelector('[data-diagram-popout]')!;
     await waitFor(() => expect(popout.querySelector('[id$="-flowchart-D-1"]')).not.toBeNull());
+    // In the popout, which owns the screen, a plain wheel (a two-finger scroll) pans; it no longer zooms.
     const popoutBefore = scaleOf(popout);
+    const popoutX = xOf(popout);
     let event: WheelEvent | null = null;
     await act(async () => {
-      event = wheel(popout.querySelector('[data-diagram-canvas]')!, { deltaY: 100 });
+      event = wheel(popout.querySelector('[data-diagram-canvas]')!, { deltaX: 30, deltaY: 100 });
     });
     expect(event!.defaultPrevented).toBe(true);
-    expect(Number(scaleOf(popout))).toBeLessThan(Number(popoutBefore));
+    expect(scaleOf(popout)).toBe(popoutBefore);
+    expect(xOf(popout)).toBeCloseTo(popoutX - 30, 5);
   });
 });

@@ -1,0 +1,157 @@
+/**
+ * How the diagram canvas moves, in a mounted drawing (NativeDiagramReview on DiagramCanvas): a drag re-renders nothing
+ * until it lets go, a program-made move eases and any new hand on the drawing stops it, reduced motion lands it at
+ * once, a throw coasts and stops on a touch, and a double click zooms to a part or fits.
+ */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { act, Profiler, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { DiagramSpec } from '@plannotator/diagrams';
+import { NativeDiagramReview } from './NativeDiagramReview';
+import { PART_ZOOM_MAX } from './diagramCamera';
+import { preferReducedMotion } from '../../test-setup/reducedMotion';
+
+const hasDom = typeof document !== 'undefined';
+const spec: DiagramSpec = {
+  id: 'route', title: 'Harbor route', columns: [
+    { id: 'client', title: 'Client', tiles: ['Browser', 'Phone'] },
+    { id: 'server', title: 'Server', tiles: ['API'] },
+  ],
+  links: [{ id: 'request', from: 'client', to: 'server', label: 'Request' }],
+};
+const source = JSON.stringify(spec);
+const FRAME = { width: 1000, height: 600 };
+
+describe.if(hasDom)('diagram canvas motion', () => {
+  let root: Root | null = null;
+  let host: HTMLElement;
+  let commits = 0;
+  const restore: (() => void)[] = [];
+  beforeEach(() => {
+    commits = 0;
+    // The canvas laid out as a browser would: 1000 × 600 at the page's corner.
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, ...FRAME }) : original.call(this);
+    };
+    restore.push(() => { Element.prototype.getBoundingClientRect = original; });
+  });
+  afterEach(async () => {
+    if (root) await act(async () => root!.unmount());
+    root = null;
+    host?.remove();
+    for (const undo of restore.splice(0).reverse()) undo();
+  });
+  async function render(element: ReactNode) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => { root!.render(<Profiler id="diagram" onRender={() => { commits++; }}>{element}</Profiler>); });
+    for (let i = 0; i < 200 && !host.querySelector('[data-native-focus]'); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+  }
+  const review = () => render(<NativeDiagramReview source={source} onCreateComment={() => {}} />);
+  const view = () => {
+    const m = host.querySelector<HTMLElement>('[data-diagram-svg]')!.style.transform.match(/translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/)!;
+    return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
+  };
+  const canvas = () => host.querySelector<HTMLElement>('[data-diagram-canvas]')!;
+  const empty = () => host.querySelector<HTMLElement>('[data-diagram-svg]')!;
+  const part = (i: number) => host.querySelector(`[data-native-hit="${i}"] rect`)!;
+  const pointer = (type: string, target: Element, x: number, y: number) =>
+    target.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+  const key = (k: string) => act(async () => { canvas().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
+  const wait = (ms: number) => act(() => new Promise(r => setTimeout(r, ms)));
+
+  test('a drag moves the drawing with no React render per move, and renders once it lets go', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const start = view();
+    const before = commits;
+    await act(async () => {
+      pointer('pointerdown', empty(), 500, 300);
+      for (let i = 1; i <= 30; i++) pointer('pointermove', empty(), 500 - i * 3, 300 - i);
+    });
+    expect(view().x).toBeCloseTo(start.x - 90, 5);
+    expect(view().y).toBeCloseTo(start.y - 30, 5);
+    expect(commits - before).toBe(0);
+    // The grabbing hand shows without a render.
+    expect(canvas().hasAttribute('data-panning')).toBe(true);
+    await act(async () => { pointer('pointerup', empty(), 410, 270); });
+    expect(canvas().hasAttribute('data-panning')).toBe(false);
+    expect(commits - before).toBeGreaterThan(0);
+  });
+
+  test('a zoom step eases, and a hand on the drawing stops it where it is', async () => {
+    await review();
+    const start = view();
+    await key('+');
+    await wait(40);
+    const mid = view().scale;
+    expect(mid).toBeGreaterThan(start.scale);
+    expect(mid).toBeLessThan(start.scale * 1.25 - 1e-6);
+    await act(async () => { pointer('pointerdown', empty(), 500, 300); });
+    const stopped = view();
+    await wait(250);
+    expect(view()).toEqual(stopped);
+    await act(async () => { pointer('pointerup', empty(), 500, 300); });
+  });
+
+  test('under reduced motion a zoom step and Fit land at once', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    await key('+');
+    expect(view().scale).toBeCloseTo(fit.scale * 1.25, 9);
+    await key('0');
+    expect(view()).toEqual(fit);
+  });
+
+  test('a throw coasts after it lets go, and stops at once on the next touch', async () => {
+    await review();
+    await act(async () => { pointer('pointerdown', empty(), 600, 300); });
+    for (let i = 1; i <= 8; i++) {
+      await act(async () => { pointer('pointermove', empty(), 600 - i * 12, 300); });
+      await act(() => new Promise(r => setTimeout(r, 6)));
+    }
+    const released = view();
+    await act(async () => { pointer('pointerup', empty(), 504, 300); });
+    await wait(50);
+    const coasting = view();
+    expect(coasting.x).toBeLessThan(released.x - 1);
+    await act(async () => { pointer('pointerdown', empty(), 500, 300); });
+    const caught = view();
+    await wait(120);
+    expect(view()).toEqual(caught);
+    await act(async () => { pointer('pointerup', empty(), 500, 300); });
+  });
+
+  test('a double click on a part zooms to it, readable, and closes the card its first click opened; on empty space it fits', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    const tile = part(1);
+    await act(async () => { pointer('pointerdown', tile, 300, 200); pointer('pointerup', tile, 300, 200); });
+    // One click: the card, as before.
+    expect(host.querySelector('.ndr-card')).not.toBeNull();
+    await act(async () => { pointer('pointerdown', tile, 301, 200); pointer('pointerup', tile, 301, 200); });
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    const zoomed = view();
+    expect(zoomed.scale).toBeGreaterThan(fit.scale);
+    expect(zoomed.scale).toBeLessThanOrEqual(PART_ZOOM_MAX);
+    // On empty space: back to Fit.
+    await act(async () => { pointer('pointerdown', empty(), 5, 5); pointer('pointerup', empty(), 5, 5); });
+    await act(async () => { pointer('pointerdown', empty(), 6, 5); pointer('pointerup', empty(), 6, 5); });
+    expect(view()).toEqual(fit);
+  });
+
+  test('two clicks far apart in time are two clicks, not a double click', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    const tile = part(1);
+    await act(async () => { pointer('pointerdown', tile, 300, 200); pointer('pointerup', tile, 300, 200); });
+    await wait(400);
+    await act(async () => { pointer('pointerdown', tile, 300, 200); pointer('pointerup', tile, 300, 200); });
+    expect(view()).toEqual(fit);
+  });
+});

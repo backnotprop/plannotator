@@ -1,0 +1,267 @@
+import { wheelTravel, wheelZoomFactor } from '../imageZoom';
+
+/**
+ * How the diagram canvas's camera moves, as pure functions (`useDiagramViewport` runs them): what a wheel means, how
+ * far the drawing may be pushed, how a program-made move eases, how a released pan coasts, and where a double click
+ * zooms. Hand-made moves (a drag, a wheel, a pinch) are applied 1:1 and never eased.
+ */
+
+export interface CameraView {
+  readonly x: number;
+  readonly y: number;
+  readonly scale: number;
+}
+
+export interface CameraSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** What a wheel over the canvas means. `always`: a canvas that owns the screen (the pop-out, a diagram file).
+ * `modifier`: a canvas inline in a scrolling page. */
+export type CameraWheelMode = 'always' | 'modifier';
+
+export type WheelIntent =
+  | { readonly kind: 'zoom'; readonly factor: number }
+  | { readonly kind: 'pan'; readonly dx: number; readonly dy: number }
+  /** Not the canvas's: the page scrolls (nothing is prevented). */
+  | { readonly kind: 'page' };
+
+export interface WheelLike {
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly deltaMode: number;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+}
+
+/** A travel under this (a trackpad coming to rest) is no move at all. */
+const WHEEL_DEAD_PX = 0.1;
+
+/**
+ * A pinch (browsers send it as a wheel with `ctrlKey`) and Ctrl/Cmd+wheel zoom about the pointer, everywhere. The
+ * zoom's gain is the image viewer's (`wheelZoomFactor`): 0.01 per pixel, each event capped at 25 px, so a pinch's many
+ * small events cover the range (twenty 4 px events: x2.2) and a mouse notch with Ctrl (100 px) is one step of x1.28,
+ * never a jump. Otherwise, on a canvas that owns the screen, a two-finger scroll or a plain wheel pans on both axes
+ * (Shift turns a mouse wheel sideways). Inline in a page, a mostly vertical wheel is the page's scroll, and a mostly
+ * horizontal swipe pans the drawing.
+ */
+export function wheelIntent(event: WheelLike, mode: CameraWheelMode, pageHeight: number): WheelIntent {
+  const { dx, dy } = wheelTravel(event, pageHeight);
+  if (event.ctrlKey || event.metaKey) {
+    return Math.abs(dy) < WHEEL_DEAD_PX ? { kind: 'page' } : { kind: 'zoom', factor: wheelZoomFactor(dy) };
+  }
+  if (mode === 'modifier') {
+    return Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= WHEEL_DEAD_PX ? { kind: 'pan', dx: -dx, dy: 0 } : { kind: 'page' };
+  }
+  if (Math.abs(dx) < WHEEL_DEAD_PX && Math.abs(dy) < WHEEL_DEAD_PX) return { kind: 'page' };
+  return { kind: 'pan', dx: -dx, dy: -dy };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Bounds: the drawing can never be lost.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** At least this much of the drawing (or all of it, when it is smaller) stays inside the frame on each axis. */
+export const KEEP_IN_FRAME_PX = 80;
+/** Past a bound the drawing still follows the hand, ever more slowly: however far it is pushed, it goes at most this
+ * far past (a rubber band), and springs back on release. */
+export const EDGE_STRETCH_PX = 120;
+
+/** Where the drawing's near edge may stand on one axis: from showing only its far `keep` px at the frame's start to
+ * showing only its near `keep` px at the frame's end. */
+export function axisRange(drawn: number, frame: number, keep = KEEP_IN_FRAME_PX): readonly [number, number] {
+  const k = Math.max(0, Math.min(keep, drawn, frame));
+  return [k - drawn, frame - k];
+}
+
+function stretch(over: number): number {
+  return (EDGE_STRETCH_PX * over) / (over + EDGE_STRETCH_PX);
+}
+
+function unstretch(shown: number): number {
+  // Shown at (or past) the asymptote only through rounding: treat it as far past.
+  return shown >= EDGE_STRETCH_PX - 1e-6 ? 1e6 : (EDGE_STRETCH_PX * shown) / (EDGE_STRETCH_PX - shown);
+}
+
+/** A raw position (where the hand would put it) to the shown one: inside the range as is, past it stretched. */
+export function softAxis(raw: number, [min, max]: readonly [number, number]): number {
+  if (raw < min) return min - stretch(min - raw);
+  if (raw > max) return max + stretch(raw - max);
+  return raw;
+}
+
+function rawAxis(shown: number, [min, max]: readonly [number, number]): number {
+  if (shown < min) return min - unstretch(min - shown);
+  if (shown > max) return max + unstretch(shown - max);
+  return shown;
+}
+
+function hardAxis(value: number, [min, max]: readonly [number, number]): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function ranges(view: CameraView, content: CameraSize, frame: CameraSize) {
+  return {
+    x: axisRange(content.width * view.scale, frame.width),
+    y: axisRange(content.height * view.scale, frame.height),
+  };
+}
+
+/** The view moved into bounds (a zoom, a program-made move, the end of a stretch). */
+export function clampView(view: CameraView, content: CameraSize, frame: CameraSize): CameraView {
+  const r = ranges(view, content, frame);
+  const x = hardAxis(view.x, r.x);
+  const y = hardAxis(view.y, r.y);
+  return x === view.x && y === view.y ? view : { ...view, x, y };
+}
+
+/** Whether the view stands past a bound (stretched), so it springs back when the hand lets go. */
+export function outOfBounds(view: CameraView, content: CameraSize, frame: CameraSize): boolean {
+  return clampView(view, content, frame) !== view;
+}
+
+/** A hand-made pan by `dx`, `dy`: 1:1 inside the bounds, with resistance past them. */
+export function panWithin(view: CameraView, dx: number, dy: number, content: CameraSize, frame: CameraSize): CameraView {
+  const r = ranges(view, content, frame);
+  return {
+    ...view,
+    x: softAxis(rawAxis(view.x, r.x) + dx, r.x),
+    y: softAxis(rawAxis(view.y, r.y) + dy, r.y),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Easing: program-made moves only (Fit, the zoom buttons and keys, zoom to a part, reveal, the spring back).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Long enough to see where the drawing went, short enough never to wait on it. */
+export const CAMERA_EASE_MS = 180;
+
+/** Fast out of the gate, settling into place. */
+export function easeOutCubic(t: number): number {
+  const u = 1 - Math.min(1, Math.max(0, t));
+  return 1 - u * u * u;
+}
+
+/**
+ * The view a fraction `t` of the way from `a` to `b`. Two views of one drawing differ by a zoom about one fixed screen
+ * point (or by a plain pan): the scale goes geometrically and that point stays put, so a zoom step eases about the
+ * pointer or the centre it was made about, and Fit glides rather than swinging out and back.
+ */
+export function interpolateView(a: CameraView, b: CameraView, t: number): CameraView {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const ratio = b.scale / a.scale;
+  if (Math.abs(ratio - 1) < 1e-4) return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, scale: a.scale + (b.scale - a.scale) * t };
+  const px = (b.x - a.x * ratio) / (1 - ratio);
+  const py = (b.y - a.y * ratio) / (1 - ratio);
+  const r = ratio ** t;
+  return { x: px - (px - a.x) * r, y: py - (py - a.y) * r, scale: a.scale * r };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Momentum: a released pan coasts a little (pointer and touch drags; a wheel's own momentum is the system's).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The coast slows by e every this many ms: a quick flick carries a hand's width, no more. */
+export const MOMENTUM_DECAY_MS = 200;
+/** A release slower than this (px/ms) is a placement, not a throw: no coast. */
+export const MOMENTUM_MIN_SPEED = 0.3;
+/** The coast stops below this speed (px/ms). */
+export const MOMENTUM_STOP_SPEED = 0.03;
+/** The fastest throw counted (px/ms), so one flick cannot fling the drawing a screen away. */
+export const MOMENTUM_MAX_SPEED = 4;
+/** The release velocity is the hand's over its last this many ms (an older pause is not a throw). */
+export const MOMENTUM_WINDOW_MS = 80;
+
+export interface PanSample {
+  readonly t: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** The hand's velocity at release, px/ms, from its recent samples; zero when it was not moving at the end. */
+export function releaseVelocity(samples: readonly PanSample[], now: number): { readonly vx: number; readonly vy: number } {
+  const recent = samples.filter((s) => now - s.t <= MOMENTUM_WINDOW_MS);
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  if (first === undefined || last === undefined || last.t - first.t < 8) return { vx: 0, vy: 0 };
+  const dt = last.t - first.t;
+  let vx = (last.x - first.x) / dt;
+  let vy = (last.y - first.y) / dt;
+  const speed = Math.hypot(vx, vy);
+  if (speed < MOMENTUM_MIN_SPEED) return { vx: 0, vy: 0 };
+  if (speed > MOMENTUM_MAX_SPEED) {
+    vx *= MOMENTUM_MAX_SPEED / speed;
+    vy *= MOMENTUM_MAX_SPEED / speed;
+  }
+  return { vx, vy };
+}
+
+/** One step of the coast over `dt` ms: how far it moves, and its velocity after (friction, integrated exactly). */
+export function momentumStep(vx: number, vy: number, dt: number): { dx: number; dy: number; vx: number; vy: number } {
+  const keep = Math.exp(-dt / MOMENTUM_DECAY_MS);
+  const travel = MOMENTUM_DECAY_MS * (1 - keep);
+  return { dx: vx * travel, dy: vy * travel, vx: vx * keep, vy: vy * keep };
+}
+
+/**
+ * The coast's next view: it moves by the step and stops at a bound (on that axis), never past it. `done` when it has
+ * slowed to a stop or has nowhere left to go.
+ */
+export function coast(
+  view: CameraView,
+  velocity: { readonly vx: number; readonly vy: number },
+  dt: number,
+  content: CameraSize,
+  frame: CameraSize,
+): { readonly view: CameraView; readonly vx: number; readonly vy: number; readonly done: boolean } {
+  const step = momentumStep(velocity.vx, velocity.vy, dt);
+  const r = ranges(view, content, frame);
+  const x = hardAxis(view.x + step.dx, r.x);
+  const y = hardAxis(view.y + step.dy, r.y);
+  const vx = x === view.x + step.dx ? step.vx : 0;
+  const vy = y === view.y + step.dy ? step.vy : 0;
+  return { view: { ...view, x, y }, vx, vy, done: Math.hypot(vx, vy) < MOMENTUM_STOP_SPEED };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Zoom to a part (a double click on it).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A double-clicked part is shown at least at its drawn size (its words at their own size)… */
+export const PART_ZOOM_MIN = 1;
+/** …and at most half again as large, however small the part. */
+export const PART_ZOOM_MAX = 1.5;
+/** Air around the part, px. */
+export const PART_ZOOM_PAD_PX = 32;
+
+export interface CameraBox {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/**
+ * The view that shows `box` (drawing units) readably: as large as fits in the frame with air around it, between
+ * `PART_ZOOM_MIN` and `PART_ZOOM_MAX` (never above the zoom range's top). On an axis where it fits it is centred; where
+ * it does not (a big panel at its drawn size) its start (its title) shows, with the rest a pan away.
+ */
+export function viewForBox(box: CameraBox, frame: CameraSize, zoomMax: number): CameraView {
+  const pad = PART_ZOOM_PAD_PX;
+  const fits = Math.min((frame.width - pad * 2) / Math.max(1, box.w), (frame.height - pad * 2) / Math.max(1, box.h));
+  const scale = Math.min(zoomMax, Math.max(PART_ZOOM_MIN, Math.min(PART_ZOOM_MAX, fits)));
+  const along = (start: number, size: number, room: number) => {
+    const drawn = size * scale;
+    return drawn + pad * 2 <= room ? (room - drawn) / 2 - start * scale : pad - start * scale;
+  };
+  return { x: along(box.x, box.w, frame.width), y: along(box.y, box.h, frame.height), scale };
+}
+
+/** Whether the user asked the system for less motion: then every program-made move is instant and nothing coasts. */
+export function prefersReducedMotion(view: { matchMedia?: (query: string) => MediaQueryList } | null | undefined): boolean {
+  return typeof view?.matchMedia === 'function' && view.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}

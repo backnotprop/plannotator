@@ -518,6 +518,8 @@ test('on a phone, full screen: a pinch zooms about the fingers, one or two finge
     // One finger pans the zoomed diagram, and opens nothing.
     const hand = await finger(page, 'chromium');
     await hand.down(centre.x, centre.y, -90, -70);
+    // Held still before lifting: a placement, which never coasts (a quick lift would carry on a little).
+    await page.waitForTimeout(150);
     await hand.up();
     const panned = await settledView();
     expect.soft(panned.x - pinched.x, 'one finger pans sideways').toBeCloseTo(-90, 0);

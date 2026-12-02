@@ -1,5 +1,5 @@
 import { placeNativeNote } from './nativeNotePlacement';
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderDiagram, type DiagramPart, type DiagramSpec } from '@plannotator/diagrams';
@@ -11,6 +11,7 @@ import { FRAME_FIT, frameHeight } from './nativeDiagramFrame';
 import { fitWidthInHost } from './useDiagramViewport';
 import { getRefCardTransport, setRefCardTransport } from '../../utils/refCard';
 import { expectFocusOn } from '../../../../tests/helpers/focus';
+import { preferReducedMotion } from '../../test-setup/reducedMotion';
 
 const file = { kind: 'file', title: 'Configuration', path: 'src/config.ts', start: 8, end: 12 } as const;
 const link = { kind: 'link', title: 'Protocol', url: 'https://example.org/protocol' } as const;
@@ -198,7 +199,10 @@ const hasDom = typeof document !== 'undefined';
 describe.if(hasDom)('native diagram review', () => {
   let root: Root;
   let host: HTMLElement;
-  afterEach(async () => { if (root) await act(async () => root.unmount()); host?.remove(); });
+  // These check where Fit, a zoom step or a reveal lands: at once under reduced motion (the ease has its own tests).
+  let restoreMotion = () => {};
+  beforeEach(() => { restoreMotion = preferReducedMotion(); });
+  afterEach(async () => { if (root) await act(async () => root.unmount()); host?.remove(); restoreMotion(); });
   async function render(element: ReactNode) {
     if (!host?.isConnected) {
       host = document.createElement('div'); document.body.appendChild(host);

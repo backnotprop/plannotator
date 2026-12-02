@@ -1,0 +1,226 @@
+/**
+ * The diagram camera's rules (diagramCamera.ts), as numbers a person would feel: what a wheel means where, how hard a
+ * pinch zooms, that the drawing can never be lost, how a program-made move eases, how a throw coasts and stops, and
+ * where a double click lands.
+ */
+import { describe, expect, test } from 'bun:test';
+import {
+  axisRange,
+  clampView,
+  coast,
+  easeOutCubic,
+  EDGE_STRETCH_PX,
+  interpolateView,
+  KEEP_IN_FRAME_PX,
+  MOMENTUM_DECAY_MS,
+  MOMENTUM_MAX_SPEED,
+  outOfBounds,
+  panWithin,
+  PART_ZOOM_MAX,
+  PART_ZOOM_PAD_PX,
+  prefersReducedMotion,
+  releaseVelocity,
+  viewForBox,
+  wheelIntent,
+  type CameraView,
+  type WheelLike,
+} from './diagramCamera';
+
+const wheel = (init: Partial<WheelLike>): WheelLike => ({ deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, shiftKey: false, ...init });
+const content = { width: 2400, height: 1400 };
+const frame = { width: 1200, height: 800 };
+
+describe('wheel', () => {
+  test('on a canvas that owns the screen, a two-finger scroll pans both ways with the fingers', () => {
+    expect(wheelIntent(wheel({ deltaX: 12, deltaY: -30 }), 'always', 800)).toEqual({ kind: 'pan', dx: -12, dy: 30 });
+    // Shift turns a mouse wheel sideways, as on a page.
+    expect(wheelIntent(wheel({ deltaY: 100, shiftKey: true }), 'always', 800)).toEqual({ kind: 'pan', dx: -100, dy: -0 });
+  });
+
+  test('inline in a page, a vertical wheel is the page’s and a sideways swipe pans the drawing', () => {
+    expect(wheelIntent(wheel({ deltaY: 100 }), 'modifier', 800)).toEqual({ kind: 'page' });
+    // A scroll that drifts a little sideways is still the page's.
+    expect(wheelIntent(wheel({ deltaX: 3, deltaY: 40 }), 'modifier', 800)).toEqual({ kind: 'page' });
+    expect(wheelIntent(wheel({ deltaX: 40, deltaY: 3 }), 'modifier', 800)).toEqual({ kind: 'pan', dx: -40, dy: 0 });
+  });
+
+  test('a pinch and Ctrl/Cmd+wheel zoom everywhere, in about the pointer for an upward wheel', () => {
+    for (const mode of ['always', 'modifier'] as const) {
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+        const intent = wheelIntent(wheel({ deltaY: -4, ...mod }), mode, 800);
+        expect(intent.kind).toBe('zoom');
+        expect(intent.kind === 'zoom' && intent.factor).toBeGreaterThan(1);
+      }
+    }
+  });
+
+  test('a normal pinch covers the range: twenty small events at least double the zoom (was x1.17)', () => {
+    let scale = 1;
+    for (let i = 0; i < 20; i++) {
+      const intent = wheelIntent(wheel({ deltaY: -4, ctrlKey: true }), 'always', 800);
+      if (intent.kind === 'zoom') scale *= intent.factor;
+    }
+    expect(scale).toBeGreaterThan(2);
+  });
+
+  test('one mouse notch with Ctrl is one step, never a jump', () => {
+    const notch = wheelIntent(wheel({ deltaY: -100, ctrlKey: true }), 'always', 800);
+    const big = wheelIntent(wheel({ deltaY: -1000, ctrlKey: true }), 'always', 800);
+    expect(notch.kind === 'zoom' && notch.factor).toBeLessThan(1.3);
+    expect(big.kind === 'zoom' && big.factor).toBe(notch.kind === 'zoom' && notch.factor);
+  });
+
+  test('a trackpad coming to rest is no move and does not hold the page', () => {
+    expect(wheelIntent(wheel({ deltaY: 0.05 }), 'always', 800)).toEqual({ kind: 'page' });
+    expect(wheelIntent(wheel({ deltaY: 0.05, ctrlKey: true }), 'always', 800)).toEqual({ kind: 'page' });
+  });
+});
+
+describe('bounds', () => {
+  test('at least 80 px of the drawing stays in the frame, or all of a drawing smaller than that', () => {
+    expect(axisRange(2400, 1200)).toEqual([KEEP_IN_FRAME_PX - 2400, 1200 - KEEP_IN_FRAME_PX]);
+    expect(axisRange(50, 1200)).toEqual([0, 1150]);
+    const thrown = clampView({ x: 3012, y: -5000, scale: 1 }, content, frame);
+    expect(thrown.x + 0).toBe(frame.width - KEEP_IN_FRAME_PX);
+    expect(thrown.y + content.height).toBe(KEEP_IN_FRAME_PX);
+  });
+
+  test('inside the bounds a pan is 1:1', () => {
+    const view = { x: -100, y: -50, scale: 1 };
+    expect(panWithin(view, 37, -21, content, frame)).toEqual({ x: -63, y: -71, scale: 1 });
+  });
+
+  test('past a bound the drawing resists more the further it goes, and never goes more than the stretch past', () => {
+    const edge = frame.width - KEEP_IN_FRAME_PX;
+    let view: CameraView = { x: edge, y: 0, scale: 1 };
+    const overs: number[] = [];
+    for (let i = 0; i < 50; i++) {
+      view = panWithin(view, 40, 0, content, frame);
+      overs.push(view.x - edge);
+    }
+    expect(overs[0]).toBeGreaterThan(0);
+    expect(overs[0]).toBeLessThan(40);
+    for (let i = 1; i < overs.length; i++) {
+      expect(overs[i]).toBeGreaterThan(overs[i - 1]);
+      expect(overs[i] - overs[i - 1]).toBeLessThan(overs[i - 1] - (overs[i - 2] ?? 0) + 1e-9);
+    }
+    expect(overs.at(-1)!).toBeLessThan(EDGE_STRETCH_PX);
+    expect(outOfBounds(view, content, frame)).toBe(true);
+    // Bringing the hand back retraces the same path: the stretch is a function of how far the hand went.
+    for (let i = 0; i < 50; i++) view = panWithin(view, -40, 0, content, frame);
+    expect(view.x).toBeCloseTo(edge, 6);
+  });
+});
+
+describe('easing', () => {
+  test('ease-out: from 0 to 1, fast first, never overshooting', () => {
+    expect(easeOutCubic(0)).toBe(0);
+    expect(easeOutCubic(1)).toBe(1);
+    expect(easeOutCubic(0.25)).toBeGreaterThan(0.5);
+    let last = 0;
+    for (let t = 0.05; t <= 1; t += 0.05) {
+      const v = easeOutCubic(t);
+      expect(v).toBeGreaterThanOrEqual(last);
+      expect(v).toBeLessThanOrEqual(1);
+      last = v;
+    }
+  });
+
+  test('a zoom step eases about the point it was made about: that point stays put the whole way', () => {
+    const a = { x: 100, y: 40, scale: 0.5 };
+    const p = { x: 600, y: 400 };
+    const ratio = 1.25;
+    const b = { x: p.x - (p.x - a.x) * ratio, y: p.y - (p.y - a.y) * ratio, scale: a.scale * ratio };
+    for (const t of [0, 0.2, 0.5, 0.8, 1]) {
+      const v = interpolateView(a, b, t);
+      // The drawing point under p at the start is under p at every frame.
+      const drawingX = (p.x - a.x) / a.scale;
+      expect(v.x + drawingX * v.scale).toBeCloseTo(p.x, 6);
+    }
+    expect(interpolateView(a, b, 1)).toEqual(b);
+  });
+
+  test('a plain pan eases in a straight line', () => {
+    const v = interpolateView({ x: 0, y: 0, scale: 1 }, { x: 100, y: -40, scale: 1 }, 0.5);
+    expect(v).toEqual({ x: 50, y: -20, scale: 1 });
+  });
+});
+
+describe('momentum', () => {
+  const samples = (vx: number, n = 6, step = 16, t0 = 1000) => Array.from({ length: n }, (_, i) => ({ t: t0 + i * step, x: i * step * vx, y: 0 }));
+
+  test('a slow release or a pause before letting go is a placement: no coast', () => {
+    expect(releaseVelocity(samples(0.1), 1080)).toEqual({ vx: 0, vy: 0 });
+    // A quick move, then held still for 200 ms before release.
+    expect(releaseVelocity(samples(2), 1080 + 200)).toEqual({ vx: 0, vy: 0 });
+  });
+
+  test('a throw is measured, and capped so one flick cannot fling it away', () => {
+    expect(releaseVelocity(samples(1.5), 1080).vx).toBeCloseTo(1.5, 6);
+    expect(releaseVelocity(samples(40), 1080).vx).toBeCloseTo(MOMENTUM_MAX_SPEED, 6);
+  });
+
+  test('the coast slows by friction and stops, about a decay length from the release', () => {
+    let view: CameraView = { x: -1000, y: -300, scale: 1 };
+    let v = { vx: 1.5, vy: 0 };
+    let frames = 0;
+    for (; frames < 400; frames++) {
+      const next = coast(view, v, 16, content, frame);
+      expect(Math.abs(next.vx)).toBeLessThan(Math.abs(v.vx));
+      view = next.view;
+      v = next;
+      if (next.done) break;
+    }
+    expect(frames).toBeLessThan(120);
+    // Distance ≈ v × decay time.
+    expect(view.x + 1000).toBeGreaterThan(1.5 * MOMENTUM_DECAY_MS * 0.9);
+    expect(view.x + 1000).toBeLessThan(1.5 * MOMENTUM_DECAY_MS * 1.01);
+  });
+
+  test('a coast stops at a bound, never past it', () => {
+    const edge = frame.width - KEEP_IN_FRAME_PX;
+    let view: CameraView = { x: edge - 50, y: 0, scale: 1 };
+    let v = { vx: 4, vy: 0 };
+    for (let i = 0; i < 100; i++) {
+      const next = coast(view, v, 16, content, frame);
+      view = next.view;
+      v = next;
+      expect(view.x).toBeLessThanOrEqual(edge);
+      if (next.done) break;
+    }
+    expect(view.x).toBe(edge);
+    expect(v.vx).toBe(0);
+  });
+});
+
+describe('zoom to a part', () => {
+  test('a small part comes up half again its size, centred', () => {
+    const tile = { x: 400, y: 300, w: 200, h: 30 };
+    const view = viewForBox(tile, frame, 8);
+    expect(view.scale).toBe(PART_ZOOM_MAX);
+    expect(view.x + (tile.x + tile.w / 2) * view.scale).toBeCloseTo(frame.width / 2, 6);
+    expect(view.y + (tile.y + tile.h / 2) * view.scale).toBeCloseTo(frame.height / 2, 6);
+  });
+
+  test('a panel that fits is shown whole', () => {
+    const panel = { x: 100, y: 100, w: 900, h: 500 };
+    const view = viewForBox(panel, frame, 8);
+    expect(view.scale).toBeCloseTo((frame.width - PART_ZOOM_PAD_PX * 2) / 900, 6);
+  });
+
+  test('a panel too big to read whole is shown at its drawn size from its title, the rest a pan away', () => {
+    const panel = { x: 100, y: 200, w: 2000, h: 1200 };
+    const view = viewForBox(panel, frame, 8);
+    expect(view.scale).toBe(1);
+    expect(view.x + panel.x).toBe(PART_ZOOM_PAD_PX);
+    expect(view.y + panel.y).toBe(PART_ZOOM_PAD_PX);
+  });
+});
+
+test('reduced motion is read from the window, and absent media queries mean motion', () => {
+  const query = (matches: boolean) => ({ matchMedia: (q: string) => ({ matches: matches && q.includes('reduce') }) as MediaQueryList });
+  expect(prefersReducedMotion(query(true))).toBe(true);
+  expect(prefersReducedMotion(query(false))).toBe(false);
+  expect(prefersReducedMotion({})).toBe(false);
+  expect(prefersReducedMotion(null)).toBe(false);
+});
