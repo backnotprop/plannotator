@@ -10572,6 +10572,14 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* New commits: the warning ink Ship's stuck rows use (pulls/ship.css `--ib-sand-ink`, set for light and dark). */
 .ib-rvr-rv[data-reviewed-look='new_commits'] { color: var(--ib-sand-ink, oklch(0.52 0.12 70)); }
 .ib-prrow[data-reviewed-look='reviewed'] .ib-rvr-t { color: var(--muted-foreground); }
+/* The docket's mark (pulls/DocketMark.tsx): a clipboard in the PR icon's place (its 15px slot, so nothing moves). A row
+   also marked shows the Reviewed or New commits look as a dot on its lower right corner, ringed in the list's ground. */
+.ib-rvr-dk { position: relative; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
+.ib-rvr-dk-dot { position: absolute; right: -3px; bottom: -3px; display: flex; width: 9px; height: 9px; border-radius: 50%; background: var(--success, #16803c); box-shadow: 0 0 0 1.5px var(--card); }
+.ib-rvr-dk-dot[data-docket-dot='new_commits'] { background: var(--ib-sand-ink, oklch(0.52 0.12 70)); }
+.ib-rvr-dk-dot > svg { width: 9px; height: 9px; fill: none; stroke: var(--card); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* "Docket · 3 of 7 reviewed": the dot as near the word before it as the words after it. */
+.ib-pscope-dk { flex: none; margin-left: -5px; color: var(--muted-foreground); white-space: nowrap; }
 .ib-pr-magent.ib-rvr-agent { display: inline-flex; margin: 0; }
 .ib-pr-magent.ib-rvr-agent > .ib-mk { margin-right: 0; }
 .ib-prrow .ib-rvr-age { flex: none; width: var(--ib-rvr-age-w); text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -12352,6 +12360,10 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .pn-inbox .ib-lp-rv > svg { color: var(--muted-foreground); }
 .pn-inbox .ib-lp-rv[aria-pressed='true'] { background: var(--muted); }
 .pn-inbox .ib-lp-rv[aria-pressed='true'] > svg { color: var(--success, #16803c); }
+/* The PR page's Docket toggle (pulls/DocketMark.tsx): pressed, a quiet fill, as Reviewed's. */
+.pn-inbox .ib-lp-dk > svg { color: var(--muted-foreground); }
+.pn-inbox .ib-lp-dk[aria-pressed='true'] { background: var(--muted); }
+.pn-inbox .ib-lp-dk[aria-pressed='true'] > svg { color: var(--foreground); }
 .ib-lp-body { container: ib-lp / inline-size; padding-top: 26px; }
 .ib-lp-wrap { max-width: 1040px; }
 .ib-lp-meta code { font-size: var(--ib-fs-12-5, 12.5px); }

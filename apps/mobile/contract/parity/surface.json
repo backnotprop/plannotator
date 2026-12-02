@@ -368,6 +368,7 @@
       "/api/inbox/pulls/close",
       "/api/inbox/pulls/details",
       "/api/inbox/pulls/diff",
+      "/api/inbox/pulls/docket",
       "/api/inbox/pulls/file",
       "/api/inbox/pulls/hidden",
       "/api/inbox/pulls/looked",

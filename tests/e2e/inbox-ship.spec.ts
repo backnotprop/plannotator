@@ -330,7 +330,7 @@ test('desktop: Ship from the row menu with the review agent, ship mode, stuck, t
     // 1. The menu: Ship after Mark reviewed, with who will do it.
     await receipt.click({ button: 'right' });
     const menu = page.locator('[data-reviews-menu]');
-    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Mark reviewed', 'Ship', 'Hide pull request']);
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Ship', 'Hide pull request']);
     await shot(page, '01-menu.png');
 
     // 2. The submenu: the agents that can take it; the one on the review ticked.
@@ -379,7 +379,7 @@ test('desktop: Ship from the row menu with the review agent, ship mode, stuck, t
     await reread(page);
     await expect(receipt).toHaveAttribute('data-ship', 'shipping');
     await receipt.click({ button: 'right' });
-    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Mark reviewed', 'Ship log', 'Stop shipping', 'Hide pull request']);
+    await expect(menu.locator('[role="menuitem"]')).toHaveText(['Add to docket', 'Mark reviewed', 'Ship log', 'Stop shipping', 'Hide pull request']);
     await menu.locator('[data-ship-log-open]').click();
     const log = page.locator('[data-ship-log]');
     await expect(log.locator('.ib-shp-e')).toHaveCount(LOG.length);
