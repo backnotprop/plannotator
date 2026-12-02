@@ -1551,7 +1551,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullRepoRead = new Set<string>();
   const pullRepoReading = new Map<string, Promise<InboxProjectRepo | null>>();
   // A PR that left the list stays readable for an open page, unless the person hid it (inbox-pull-departed.ts).
-  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), dir: inboxDir(dataDir) });
+  // A list read that fails writes one line to the Inbox's own log (inbox.log), never a PR's title.
+  // `keepOn`: asked when a read ends, long after setup (`codeReviewOn` is defined further down).
+  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), dir: inboxDir(dataDir), log: (line) => process.stderr.write(`${line}\n`), keepOn: () => codeReviewOn() });
+  // Code review turned off: the pull request lists kept past a restart leave the disk (also when it is off at start).
+  capabilityListeners.add((changed) => {
+    if (changed === "code_review" && !codeReviewOn()) pulls.forgetSaved();
+  });
   // The attach line's lookups (inbox-pull-lookups.ts): a number an agent named, after its send, through the hover
   // cards' read; only while Code review is on and this computer's gh is signed in to the host.
   const pullLookups = createInboxPullLookups({
@@ -3804,6 +3810,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Code review only (inbox-review-only.ts) holds it on, whatever its own key says: the mode never hangs on a second switch.
   const codeReviewOn = () => options.codeReview ?? (loadConfig().inboxCodeReview === true || reviewOnlyHere());
   const branchReviewsOn = () => codeReviewOn() && (options.branchReviews ?? loadConfig().inboxBranchReviews === true);
+  if (!codeReviewOn()) pulls.forgetSaved();
   /**
    * System (approval "system-inbox"): a drawing of each project, shown only while Code review is on. The one
    * reading every System route and the settings answer use. `systemSwitchOn` is the person's switch alone
