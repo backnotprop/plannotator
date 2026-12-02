@@ -2,13 +2,15 @@
  * The Reviewed mark on the machine whose window made it (inbox-pull-reviewed.ts). What regresses: a mark lost across a
  * restart or readable by others, a file from before (no `reviewed`, a mark with no head) refused or moved aside, a
  * merged or closed PR keeping its mark (or an open one losing it because a read did not list it), the marks growing
- * without end, the route stamping the window's head over the head its own list read, and the wire shape the window reads.
+ * without end, the route stamping a newer head its list picked up over the commit the window showed (the row would then
+ * say "Reviewed" for a commit the person never saw), and the wire shape the window reads.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxPull } from "@plannotator/core/inbox-types";
+import { reviewedLook } from "../inbox/pulls/reviewedMarks";
 import { createInboxPullReviewed, createInboxPullReviewedRoute, INBOX_PULL_REVIEWED_FILE, PULL_REVIEWED_KEPT, pullReviewedBodyOf } from "./inbox-pull-reviewed";
 
 // Each test's own folder under the system's temp folder; left in place.
@@ -107,11 +109,25 @@ describe("the route", () => {
     new Request("http://127.0.0.1:4100/api/inbox/pulls/reviewed", { method: "POST", headers: { "Content-Type": "application/json", Host: "127.0.0.1:4100", ...headers }, body: JSON.stringify({ serverSession: SESSION, ...body }) });
   const url = new URL("http://127.0.0.1:4100/api/inbox/pulls/reviewed");
 
-  test("marks at the head its own list read, not the window's; a PR it does not list takes the window's head; answers every mark", async () => {
+  test("marks the commit the window showed, not a newer head its list picked up since, so the row reads New commits", async () => {
+    // The person read the PR at A; the author pushed B; the server's list has B before the window polled.
+    const dataDir = scratch();
+    const route = routeFor(dataDir, { listed: { [KEY]: SHA_B } });
+    const res = (await route(call({ keys: [KEY], on: true, heads: { [KEY]: SHA_A } }), url))!;
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { marked_reviewed: Record<string, { at: string; sha: string | null }> };
+    expect(body.marked_reviewed[KEY]!.sha).toBe(SHA_A);
+    expect(createInboxPullReviewed(dataDir).all()[KEY]!.sha).toBe(SHA_A);
+    // The window's next poll brings B: the row says New commits, not Reviewed.
+    expect(reviewedLook(body.marked_reviewed[KEY], SHA_B)).toBe("new_commits");
+    expect(reviewedLook(body.marked_reviewed[KEY], SHA_A)).toBe("reviewed");
+  });
+
+  test("the server's head only when the window sent none; a PR it does not list takes the window's head; answers every mark", async () => {
     const dataDir = scratch();
     const route = routeFor(dataDir, { listed: { [KEY]: SHA_A } });
     const other = "github.com/northwind/web#3";
-    const res = (await route(call({ keys: [KEY, other], on: true, heads: { [KEY]: SHA_B, [other]: SHA_B } }), url))!;
+    const res = (await route(call({ keys: [KEY, other], on: true, heads: { [other]: SHA_B } }), url))!;
     expect(res.status).toBe(200);
     const body = (await res.json()) as { serverSession: string; marked_reviewed: Record<string, { at: string; sha: string | null }> };
     expect(body.serverSession).toBe(SESSION);

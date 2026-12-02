@@ -2,7 +2,8 @@
  * The Reviewed mark on the window's side (reviewedMarks.ts), the pure part. What regresses: a mark made at an older
  * head still saying "Reviewed" (it says "New commits"), a stack's row saying "Reviewed" with a layer not marked, the
  * menu offering the wrong item, a mark made here lost to an answer read before the write landed (or held for the rest
- * of the session), a refused write leaving the mark on, and what goes on the wire.
+ * of the session), a refused write leaving the mark on, an older write landing after a newer press undoing that press,
+ * and what goes on the wire.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxPullReviewedMark } from '@plannotator/core/inbox-types';
@@ -90,6 +91,43 @@ describe('a mark made here', () => {
     const going = markReviewed([{ key: key(7), head_sha: A }], false);
     expect(now()[key(7)]).toBeUndefined();
     await expect(going).rejects.toThrow('Code review is off.');
+    expect(now()[key(7)]?.sha).toBe(A);
+  });
+
+  test('a quick on then off: the first write landing (or failing) after the second never shows Reviewed again', async () => {
+    // Each POST waits until the test lets it answer, so the first can land after the second.
+    const answers: ((res: Response) => void)[] = [];
+    globalThis.fetch = (() => new Promise<Response>((resolve) => answers.push(resolve))) as unknown as typeof fetch;
+    const pr = [{ key: key(7), head_sha: A }];
+    const first = markReviewed(pr, true);
+    expect(now()[key(7)]?.sha).toBe(A);
+    const second = markReviewed(pr, false);
+    expect(now()[key(7)]).toBeUndefined();
+    answers[1]!(Response.json({ marked_reviewed: {} }));
+    await second;
+    answers[0]!(Response.json({ marked_reviewed: { [key(7)]: mark(A) } }));
+    await first;
+    expect(now()[key(7)]).toBeUndefined();
+
+    // The first write refused after a second press: its undo does not put back what was there before it.
+    forgetReviewedMarks();
+    takeReviewedMarks({ [key(7)]: mark(A) });
+    const third = markReviewed(pr, false);
+    const fourth = markReviewed([{ key: key(7), head_sha: B }], true);
+    answers[2]!(Response.json({ error: 'Code review is off.', code: 'code_review_off' }, { status: 409 }));
+    await expect(third).rejects.toThrow('Code review is off.');
+    expect(now()[key(7)]?.sha).toBe(B);
+    answers[3]!(Response.json({ marked_reviewed: { [key(7)]: mark(B) } }));
+    await fourth;
+    expect(now()[key(7)]?.sha).toBe(B);
+
+    // And off then on: the off answering last does not take the newer mark away.
+    const fifth = markReviewed(pr, false);
+    const sixth = markReviewed(pr, true);
+    answers[5]!(Response.json({ marked_reviewed: { [key(7)]: mark(A) } }));
+    await sixth;
+    answers[4]!(Response.json({ marked_reviewed: {} }));
+    await fifth;
     expect(now()[key(7)]?.sha).toBe(A);
   });
 
