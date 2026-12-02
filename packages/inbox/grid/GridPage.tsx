@@ -20,6 +20,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { countUsage } from '../usageApi';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '../api';
 import { createGridModel, GRID_GROUPS, GRID_HOUR, gridLandedWord, type GridGroup, type GridLine } from '../../shared/inbox/grid';
@@ -94,6 +95,8 @@ export function GridRoute({ on, settingsKnown, phone, outbox, bulk, onOpen }: { 
 }
 
 function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
+  // The anonymous usage totals: Grid was opened (usageApi.ts).
+  useEffect(() => countUsage('inbox.grid.opened'), []);
   const list = useListModel(useQueryClient());
   const groups = useInboxAgents();
   const labels = useSessionLabels();

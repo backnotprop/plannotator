@@ -151,6 +151,8 @@ interface Cut {
   geo: ScoopGeometry | null;
   box: { left: number; top: number; width: number; height: number };
   radius: number;
+  /** The pane's top-right corner: square on the pane against the window's right edge. */
+  radiusTopRight: number;
   ring: string | null;
   shadows: ReturnType<typeof parseBoxShadows>;
 }
@@ -217,7 +219,9 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
       // A whole-window layer over the corner, a placeholder pane with no thread in it (Reviews with code review off), or
       // something else's in the pane's corner.
       const notOurs = cornerLayer(corner) || pane.matches('.ib-pempty') || cornerOwned(pane);
-      const radius = parseFloat(cs.borderTopRightRadius) || 0;
+      // The panes' corner, read on the left: the pane against the window's right edge has square right corners.
+      const radius = parseFloat(cs.borderTopLeftRadius) || 0;
+      const radiusTopRight = parseFloat(cs.borderTopRightRadius) || 0;
       const geo = { sx: SIDE_CORNER_R - gx, sy: SIDE_CORNER_R - gy, R: SIDE_CORNER_R, f: SIDE_CORNER.f };
       const shadows = parseBoxShadows(cs.getPropertyValue('--ib-pane-shadow'));
       const ring = shadows.find(isRingShadow);
@@ -229,6 +233,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
         geo: radius > 0 && scoopFits(geo) ? geo : null,
         box: { left: r.left, top: r.top, width: r.width, height: r.height },
         radius,
+        radiusTopRight,
         ring: ring ? ring.color : null,
         shadows: shadows.filter((s) => !isRingShadow(s)),
       };
@@ -422,6 +427,7 @@ function sameCut(a: Cut, b: Cut): boolean {
     a.gx === b.gx &&
     a.gy === b.gy &&
     a.radius === b.radius &&
+    a.radiusTopRight === b.radiusTopRight &&
     a.ring === b.ring &&
     a.box.left === b.box.left &&
     a.box.top === b.box.top &&
@@ -439,7 +445,7 @@ function sameCut(a: Cut, b: Cut): boolean {
  * the shadow follow the curve.
  */
 function ScoopEdge({ cut, geo }: { cut: Cut; geo: ScoopGeometry }) {
-  const { radius } = cut;
+  const { radius, radiusTopRight } = cut;
   return (
     <div
       className="ib-sc-edge"
@@ -453,14 +459,14 @@ function ScoopEdge({ cut, geo }: { cut: Cut; geo: ScoopGeometry }) {
           const k = Math.max(0, -s.spread);
           return (
             <div key={i} className="ib-sc-shade" style={{ filter: `drop-shadow(${s.x}px ${s.y}px ${s.blur / 2}px ${s.color})` }}>
-              <i style={{ inset: k, borderRadius: Math.max(radius - k, 0), borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, -k)) as CSSProperties) }} />
+              <i style={{ inset: k, borderRadius: Math.max(radius - k, 0), borderTopRightRadius: Math.max(radiusTopRight - k, 0), borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, -k)) as CSSProperties) }} />
             </div>
           );
         })}
       {cut.ring && (
         <i
           className="ib-sc-rim"
-          style={{ inset: -1, background: cut.ring, borderRadius: radius + 1, borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, 1)) as CSSProperties) }}
+          style={{ inset: -1, background: cut.ring, borderRadius: radius + 1, borderTopRightRadius: radiusTopRight > 0 ? radiusTopRight + 1 : 0, borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, 1)) as CSSProperties) }}
         />
       )}
     </div>

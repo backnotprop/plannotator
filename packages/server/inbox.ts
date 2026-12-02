@@ -155,7 +155,7 @@ import { openPackedApp, packedAppResponse, PACKED_ASSET_ROUTE_PREFIX, PACKED_ASS
 import { encodeInboxResponse } from "./inbox-encoding";
 import type { InboxSearchIndex, InboxSearchIndexOptions } from "@plannotator/shared/inbox/search";
 import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecisionLines } from "@plannotator/shared/inbox/decision-data";
-import { createInboxSearchRoutes, recentSearchesQuotedReader } from "./inbox-search";
+import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
@@ -299,6 +299,7 @@ import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
 import { withRexMark, withRexStatus } from "./inbox-rex-status";
 import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
+import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
@@ -1474,6 +1475,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // welcome to the code review Inbox while that is due and can still show (`reviewOnly.welcomeAhead`).
   const launchQueue = createInboxLaunchQueue(launchSwitch, () => dataDir, () => reviewOnly.welcomeAhead());
   let lastDailyPingCheck = 0;
+  // The anonymous usage totals (inbox-usage.ts). Its hourly part is a no-op until the Inbox has finished starting.
+  let usageTick: () => void = () => {};
+  const usage = createInboxUsage({
+    dataDir,
+    version,
+    serverSession,
+    loadConfig: () => loadConfig({ quiet: true }),
+    saveConfig: (change) => saveConfig(change),
+    facts: {
+      store,
+      config: () => loadConfig({ quiet: true }),
+      links: () => (machines ? machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked") : []),
+      devices: () => phones?.devices.list() ?? [],
+    },
+  });
   const updates = createInboxUpdates({
     dataDir,
     version,
@@ -1486,6 +1502,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (at - lastDailyPingCheck < DAILY_PING_CHECK_MS) return;
       lastDailyPingCheck = at;
       scheduleDailyPing({ version, dataDir, tool: "inbox" });
+      usageTick();
     },
     // Update now's installer also gets the last login shell's PATH (claude, nvm's node), once launch has read it.
     installerPath: () => (launchReady ? launch.loginPath() : []),
@@ -2590,7 +2607,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * The person's moves on a card (`POST /api/inbox/cards/:id`): `op` move
    * (`column`, any; a move to dropped may carry `reason`), icebox (a window
    * from before v2: Backlog, where the Icebox folded in), drop (`reason`
-   * optional), restore (back to the column the card left for Dropped).
+   * optional), restore (back to the column the card left for Dropped),
+ * priority (`priority`: urgent, high, medium, low, or null for none).
    */
   const personCardMove = (id: string, body: Record<string, unknown>) => {
     if (!isInboxId("crd", id)) throw new InboxError("validation_error", "A card id (crd_).", { field: "card" });
@@ -2624,8 +2642,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.initiative === undefined && body.name !== undefined) return store.setCardInitiativeNamed(id, body.name, by);
         if (body.initiative === undefined) throw new InboxError("validation_error", "initiative: an ini_ id, or null for none.", { field: "initiative" });
         return store.setCardInitiative(id, body.initiative, by);
+      case "priority":
+        if (body.priority === undefined) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
+        return store.setCardPriority(id, body.priority, by);
       default:
-        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send or initiative.", { field: "op" });
+        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send, initiative or priority.", { field: "op" });
     }
   };
 
@@ -8342,7 +8363,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Capabilities on the seam (Plans, inbox-capability.ts): off, or not the owner's window on this computer, its paths are 404 as if absent.
       const capable = await routeInboxCapabilities(capabilities, req, url, { local: via === "local" && !fromDeviceDoor.has(req), crossSite: () => crossSiteCardRead(req), serverSession });
       if (capable) return capable;
-      // Search: a read route (and the recent searches the window writes on opening a result).
+      // Usage totals: the Settings switch, "See what's sent", the window's counters (inbox-usage.ts).
+      const usageAnswer = await usage.handle(req, url);
+      if (usageAnswer) return usageAnswer;
+      // Search: a read route (and the recent searches the window writes on opening a result, counted as a search used).
+      if (url.pathname === INBOX_SEARCH_RECENT_PATH && req.method === "POST") usage.count("inbox.search.uses");
       const searched = await search.handle(req, url, {
         linked: () => machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked").map((machine) => ({ id: machine.id, name: machine.name, online: machine.state === "online", marks: machine.marks })),
         projectOwner: (projectId) => machines.projectOwner(projectId),
@@ -9191,7 +9216,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               const threadId = store.message(messageId)?.thread_id;
               const words = typeof body.words === "string" ? body.words : undefined;
               const sentUploads = uploads.filter((id): id is string => typeof id === "string");
-              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, sentUploads)) for (const listener of draftListeners) listener(threadId);
+              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, sentUploads)) {
+                usage.count("inbox.drafts.sent");
+                for (const listener of draftListeners) listener(threadId);
+              }
             }
             // Sent from the thread's canvas, and stored: the things the reply lists are now shown, as they were when it was
             // written, to the session the reply went to (its addressee, else the session that wrote the message
@@ -9545,6 +9573,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       onDoorRepublished: () => machines?.machinesChanged(),
     });
     phones = devices;
+    usageTick = () => usage.tick();
     machines = createInboxMachines({
       dataDir,
       serverSession,

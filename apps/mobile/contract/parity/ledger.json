@@ -25169,6 +25169,34 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-window-api-inbox-usage",
+      "title": "window:/api/inbox/usage",
+      "surface": [
+        "window:/api/inbox/usage"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-02",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-usage-count",
+      "title": "window:/api/inbox/usage/count",
+      "surface": [
+        "window:/api/inbox/usage/count"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-02",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

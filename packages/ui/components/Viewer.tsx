@@ -1,4 +1,5 @@
 import { generateId } from '../utils/generateId';
+import { countToolbarAction } from '../utils/usageCount';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { collectDocumentImages, ImageLightbox, type LightboxImage, type LightboxRegionComments } from './ImageLightbox';
@@ -1862,6 +1863,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     mentions?: readonly string[],
   ) => {
     if (readOnlyRef.current || !viewerCommentPopover) return;
+    countToolbarAction(viewerCommentPopover.isGlobal ? 'global_comment' : 'comment');
 
     if (viewerCommentPopover.isGlobal) {
       const newAnnotation: Annotation = {
