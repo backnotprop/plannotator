@@ -746,6 +746,33 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view().scale).toBeGreaterThan(fit.scale);
   });
 
+  test('an editor with words on one part, then a double click on another part: the editor stays closed, the other part zooms, the words wait for their part', async () => {
+    restore.push(preferReducedMotion());
+    const selected: (string | null)[] = [];
+    await render(<NativeDiagramReview source={source} onCreateComment={() => {}} onSelectPart={p => { selected.push(p ? p.id : null); }} />);
+    const fit = view();
+    await click(part(1), 300, 200);
+    const label = host.querySelector('.ndr-card')!.getAttribute('aria-label');
+    await type(editor()!, 'Retry here?');
+    await wait(400);
+    const other = Number(host.querySelector('[data-native-focus][aria-label="panel Client"]')!.getAttribute('data-native-focus')!);
+    expect(other).not.toBe(1);
+    const first = part(1).closest('[data-native-hit]')!;
+    const firstId = selected[selected.length - 1];
+    expect(firstId).not.toBeNull();
+    const before = selected.length;
+    await doubleClick(part(other));
+    expect(editor()).toBeNull();
+    expect(selected.slice(before).includes(firstId)).toBe(false);
+    expect(view().scale).toBeGreaterThan(fit.scale);
+    expect(first.hasAttribute('data-selected')).toBe(false);
+    // Its own part brings the editor back with the words.
+    await wait(400);
+    await click(part(1), 300, 200);
+    expect(host.querySelector('.ndr-card')!.getAttribute('aria-label')).toBe(label);
+    expect(editor()?.value).toBe('Retry here?');
+  });
+
   test('a question with words written in it, then a double click on a part: the question stays open with its words and the part zooms', async () => {
     restore.push(preferReducedMotion());
     await render(<NativeDiagramReview source={source} onCreateComment={() => {}} onAskAI={() => {}} />);

@@ -784,8 +784,8 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       fitWidth={frame ? FRAME_FIT : undefined}
       // A double click on a part shows it at a readable size. What its first click opened closes for the view: the card,
       // or the empty comment editor in the frame. A draft that first click handed to the host's composer is let go
-      // (`onCancelRequest`); a host draft that was open before it is never touched. An editor that holds words stays open,
-      // even when its first click closed it or opened a card in its place.
+      // (`onCancelRequest`); a host draft that was open before it is never touched. An editor that holds words for this part
+      // (or a question) stays open, even when its first click closed it or opened a card in its place.
       onDoubleClickElement={hit => {
         const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
         if (!part) return;
@@ -801,8 +801,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           setDrafting(null);
           onSelectPart?.(null);
           onCancelRequest();
-        } else if (held && Date.now() - held.at <= DOUBLE_TAP_MS) {
-          // Its first click closed an editor that held words (or put a card in its place): it is back as it was.
+        } else if (held && Date.now() - held.at <= DOUBLE_TAP_MS && (!held.card || partKey(held.card.anchor) === key)) {
+          // Its first click closed an editor that held words (or put a card in its place): it is back as it was. An editor
+          // of another part stays closed as that click left it (its words wait in `drafts`), so the view goes to this part.
           setCard(held.card);
           setAsking(held.asking);
           onSelectPart?.(held.card?.anchor ?? null);
