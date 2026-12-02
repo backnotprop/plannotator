@@ -34,10 +34,16 @@ function refusal(run: () => unknown): string {
 }
 
 describe("card priority: the store", () => {
-  test("the person sets and clears it; an agent and a bad value are refused; it reads back after a restart", () => {
-    const { dir, store, project } = world();
+  test("the person sets and clears it without touching the card's age or unread; an agent and a bad value are refused; it reads back after a restart", () => {
+    const { dir, store, project, advance } = world();
     const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Hover cards" });
+    const heardSeq = store.cardWire(card).heard_seq;
+    advance(60_000);
     expect(store.setCardPriority(card.id, "high", PERSON).priority).toBe("high");
+    const wire = store.cardWire(store.card(card.id)!);
+    expect([wire.heard_at, wire.heard_by, wire.heard_seq]).toEqual([card.heard_at, AGENT, heardSeq]);
+    expect(store.cardHistory(card.id)[0]).toEqual({ at: wire.priority_at!, by: PERSON, kind: "priority", priority: "high" });
+    expect(wire.priority_at).not.toBe(card.heard_at);
     expect(refusal(() => store.setCardPriority(card.id, "low", AGENT))).toBe("card_person_only");
     expect(refusal(() => store.setCardPriority(card.id, "critical", PERSON))).toBe("validation_error");
     expect(store.card(card.id)!.priority).toBe("high");

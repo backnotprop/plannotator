@@ -38,10 +38,11 @@ export function PriorityMark({ card, slot = false }: { card: Pick<InboxCardWire,
   );
 }
 
-export function PriorityItems({ value, onPick }: { value: InboxCardPriority | null; onPick: (priority: InboxCardPriority | null) => void }) {
-  const current: CardPriorityValue = value ?? NO_PRIORITY;
+export function PriorityItems({ card, onPick }: { card: Pick<InboxCardWire, 'priority'>; onPick: (priority: InboxCardPriority | null) => void }) {
+  const raw = card.priority ?? null;
+  const current: CardPriorityValue | '' = inboxCardPriorityOf(card) ?? (raw === null ? NO_PRIORITY : '');
   return (
-    <Menu.RadioGroup value={current} onValueChange={(next: CardPriorityValue) => next !== current && onPick(priorityOfChoice(next))} aria-label="Priority">
+    <Menu.RadioGroup value={current} onValueChange={(next: CardPriorityValue) => priorityOfChoice(next) !== raw && onPick(priorityOfChoice(next))} aria-label="Priority">
       {priorityChoices().map((choice) => (
         <Menu.RadioItem key={choice.value} value={choice.value} closeOnClick className="ib-pmi" label={choice.label} data-card-priority-option={choice.value}>
           <span className="ib-bflt-ico ib-prio" data-priority={choice.value} aria-hidden="true">
@@ -62,7 +63,7 @@ export function CardPriorityMenu({ card, onPick }: { card: InboxCardWire; onPick
   const priority = inboxCardPriorityOf(card);
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Menu.Trigger ref={trigger} className="ib-crdp-ini" data-card-priority={priority ?? NO_PRIORITY} aria-label={`Priority: ${priority ? priorityLabel(priority) : 'none'}. Change`}>
+      <Menu.Trigger ref={trigger} className="ib-crdp-ini" data-card-priority={priority ?? NO_PRIORITY} aria-label={`Priority: ${priorityLabel(priority)}. Change`}>
         <span className="ib-prio" data-priority={priority ?? NO_PRIORITY} aria-hidden="true">
           <PriorityGlyph priority={priority} />
         </span>
@@ -72,7 +73,7 @@ export function CardPriorityMenu({ card, onPick }: { card: InboxCardWire; onPick
       <Menu.Portal container={portal ?? undefined}>
         <Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={4}>
           <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Priority" data-card-priority-menu="">
-            <PriorityItems value={priority} onPick={onPick} />
+            <PriorityItems card={card} onPick={onPick} />
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

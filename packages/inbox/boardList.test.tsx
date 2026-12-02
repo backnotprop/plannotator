@@ -211,3 +211,29 @@ test.if(hasDom)('a row’s menu sets its priority: the row shows the mark in its
   expect(row('crd_second')!.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('High priority');
   expect($$('[data-list-group="backlog"] .ib-bcard').map((el) => el.dataset.cardId)).toEqual(['crd_second', 'crd_idea']);
 });
+
+test.if(hasDom)('the opened card’s Priority menu sets a level; a value from a newer Inbox checks nothing and No priority clears it', async () => {
+  const drawn = draw({ openCard: 'crd_hero', model: { serverSession: 's', cursor: 1, cards: [...CARDS.filter((c) => c.id !== 'crd_hero'), card('crd_hero', { title: 'Hero scene timers', column: 'in_progress', priority: 'someday' as never })], dropped_unseen: 0, seen_seq: 10 } });
+  await wait(20);
+  const trigger = $('[data-card-panel] [data-card-priority]')!;
+  expect(trigger.getAttribute('aria-label')).toBe('Priority: No priority. Change');
+  expect(trigger.textContent).toContain('No priority');
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  await wait(20);
+  expect($$('[data-card-priority-menu] [aria-checked="true"]')).toEqual([]);
+  act(() => $('[data-card-priority-menu] [data-card-priority-option="none"]')!.click());
+  await wait(20);
+  expect(drawn.moves).toEqual([{ id: 'crd_hero', move: { op: 'priority', priority: null } }]);
+  act(() => $('[data-card-panel] [data-card-priority]')!.click());
+  await wait(20);
+  act(() => $('[data-card-priority-menu] [data-card-priority-option="urgent"]')!.click());
+  await wait(20);
+  expect(drawn.moves.at(-1)).toEqual({ id: 'crd_hero', move: { op: 'priority', priority: 'urgent' } });
+  expect($('[data-card-panel] [data-card-priority]')!.getAttribute('aria-label')).toBe('Priority: Urgent. Change');
+});

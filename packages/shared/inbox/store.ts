@@ -9641,7 +9641,7 @@ export class InboxStore {
     if (priority !== null && !isInboxCardPriority(priority)) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
     if (priority === (card.priority ?? null)) return card;
     const at = this.stamp();
-    this.appendCard({ ...card, priority, heard_at: at, heard_by: by }, at);
+    this.appendCard({ ...card, priority, priority_at: at }, at);
     return this.cards.get(id) ?? card;
   }
 
