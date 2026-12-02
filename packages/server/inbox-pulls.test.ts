@@ -26,7 +26,7 @@
  *    asked for a PR the list never named reaching the CLI.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -2564,6 +2564,38 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     expect(w.post.calls).toHaveLength(1);
     expect((await w.review({ ...review, body: "Ship it, and watch the retries." })).status).toBe(200);
     expect(w.post.calls).toHaveLength(2);
+  });
+
+  test("approve marks it reviewed at the approved head (inbox-pull-reviewed.ts); a comment does not; the lists carry the mark", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "One question." })).status).toBe(200);
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" })).status).toBe(200);
+    const marks = ((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!;
+    expect(Object.keys(marks)).toEqual([PR412]);
+    expect(marks[PR412]!.sha).toBe(SHA412);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual(marks);
+  });
+
+  test("Mark reviewed and Mark not reviewed (POST /pulls/reviewed): stamped with the commit the window showed over a newer list head, the list's head when it sent none, kept in the file, gone when taken off", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    const mark = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/pulls/reviewed`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // The window still shows an older commit than the list now has: that one is marked, so the row reads New commits.
+    const seen = "f".repeat(40);
+    const on = await mark({ keys: [PR412], on: true, heads: { [PR412]: seen } });
+    expect(on.status).toBe(200);
+    expect(((await on.json()) as { marked_reviewed: Record<string, { sha: string }> }).marked_reviewed[PR412]!.sha).toBe(seen);
+    expect(Object.keys(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!)).toEqual([PR412]);
+    expect(JSON.parse(readFileSync(join(w.dataDir, "inbox", "pull-reviewed.json"), "utf8")).reviewed[PR412].sha).toBe(seen);
+    const bare = await mark({ keys: [PR412], on: true });
+    expect(((await bare.json()) as { marked_reviewed: Record<string, { sha: string }> }).marked_reviewed[PR412]!.sha).toBe(SHA412);
+    expect((await mark({ keys: [PR412], on: false })).status).toBe(200);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual({});
+    expect((await mark({ keys: [], on: true })).status).toBe(422);
   });
 
   test("a second review at the same head with the same main comment but another line comment posts (200)", async () => {
