@@ -191,8 +191,9 @@ export function DiagramCanvas({
    */
   liveOverlay?: boolean;
   /**
-   * Opt-in: a double click (a double tap) on a part calls this instead of a second click; one on empty space fits.
-   * Absent: a second click is a click, as before.
+   * Opt-in: a mouse's (or pen's) double click on a part calls this instead of a second click; one on empty space fits.
+   * A finger's second tap on a part stays a tap (a double tap on empty space zooms, as before). Absent: a second click
+   * is a click, as before.
    */
   onDoubleClickElement?: (element: Element) => void;
 }) {
@@ -538,13 +539,10 @@ export function DiagramCanvas({
         return;
       }
       // A part clicks at once, inside the touch (iOS shows the keyboard only
-      // for a focus made there); a double tap on it opens its composer.
-      if (element !== null) {
-        if (onDoubleClickElement && isDouble(event.clientX, event.clientY, element)) {
-          onDoubleClickElement(element);
-          return;
-        }
-        onClickElement(element, event.shiftKey, { clientX: event.clientX, clientY: event.clientY });
+      // for a focus made there). A quick second tap on it is a second tap (it
+      // closes the card the first opened): zooming to a part is a mouse's
+      // double click; a finger zooms with a double tap on empty space.
+      if (element !== null) {        onClickElement(element, event.shiftKey, { clientX: event.clientX, clientY: event.clientY });
         return;
       }
       // Empty space waits for a second tap.

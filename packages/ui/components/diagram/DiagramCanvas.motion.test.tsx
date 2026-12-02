@@ -9,6 +9,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { DiagramSpec } from '@plannotator/diagrams';
 import { NativeDiagramReview } from './NativeDiagramReview';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
+import { NativeDiagramBlock } from './NativeDiagramBlock';
+import type { Block, HostDraft } from '../../types';
 import { PART_ZOOM_MAX } from './diagramCamera';
 
 /** Reduced motion, as the person's system would ask for it (happy-dom's device setting). Returns the restore. */
@@ -339,6 +341,70 @@ describe.if(hasDom)('diagram canvas motion', () => {
     }
     await act(async () => { pointer('pointerup', empty(), 504, 300); });
     expect(await framesAfterUnmount(150)).toBe(0);
+  });
+
+  const click = (target: Element, x: number, y: number) => act(async () => { pointer('pointerdown', target, x, y); pointer('pointerup', target, x, y); });
+
+  test('a double click never closes an editor that holds words: the part still zooms, the words stay', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    // A part with nothing to show: its click opens its comment editor.
+    await click(part(1), 300, 200);
+    const textarea = host.querySelector<HTMLTextAreaElement>('.ndr-card textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Retry here?');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(part(1), 301, 200);
+    expect(host.querySelector<HTMLTextAreaElement>('.ndr-card textarea')?.value).toBe('Retry here?');
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('a host composer: a double click lets go of the empty draft its first click handed over, unlights the part and zooms', async () => {
+    restore.push(preferReducedMotion());
+    const drafts: (HostDraft | null)[] = [];
+    const block: Block = { id: 'block-0', type: 'code', language: 'plannotator-diagram', content: source, order: 0, startLine: 1 };
+    await render(<NativeDiagramBlock block={block} annotations={[]} notes="host" onHostDraft={d => { drafts.push(d); }} />);
+    const fit = view();
+    // A part with nothing to show, with no Ask AI and no host actions: its click hands it to the host's composer.
+    await click(part(1), 300, 200);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]!.intent).toBe('compose');
+    expect(part(1).closest('[data-native-hit]')!.getAttribute('data-selected')).toBe('pinned');
+    await click(part(1), 301, 200);
+    expect(drafts).toHaveLength(2);
+    expect(drafts[1]).toBeNull();
+    expect(part(1).closest('[data-native-hit]')!.hasAttribute('data-selected')).toBe(false);
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('a host composer with no way to let a draft go: a double click leaves the part with the host and does not zoom', async () => {
+    restore.push(preferReducedMotion());
+    const requested: string[] = [];
+    await render(<NativeDiagramReview source={source} notes="host" onRequestComment={a => { requested.push(a.id); }} />);
+    const fit = view();
+    await click(part(1), 300, 200);
+    await click(part(1), 301, 200);
+    expect(requested).toHaveLength(1);
+    expect(part(1).closest('[data-native-hit]')!.getAttribute('data-selected')).toBe('pinned');
+    expect(view()).toEqual(fit);
+  });
+
+  test('on a touch screen a quick second tap on a part closes its card, as before: only a double tap on empty space zooms', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    const tap = (target: Element, x: number, y: number) => act(async () => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        target.dispatchEvent(new PointerEvent(type, { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, button: 0 }));
+      }
+    });
+    await tap(part(1), 300, 200);
+    expect(host.querySelector('.ndr-card')).not.toBeNull();
+    await tap(part(1), 301, 200);
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    expect(view()).toEqual(fit);
   });
 
   test('two clicks far apart in time are two clicks, not a double click', async () => {

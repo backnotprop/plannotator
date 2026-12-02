@@ -64,6 +64,13 @@ export interface NativeDiagramReviewProps {
   comments?: readonly NativeDiagramComment[];
   /** The host owns the writing surface (for example, a native phone composer). */
   onRequestComment?: (anchor: NativeDiagramAnchor) => void;
+  /**
+   * Opt-in, with `onRequestComment`: the part a click handed to the host was let go before a word was written there (a
+   * double click on a part with nothing to show: its first click handed it over, its second zooms to it instead). The
+   * block reports it as its `HostDraft` closing (`onHostDraft(null)`), so the host's composer closes if it is still
+   * empty. Absent: a double click on such a part does not zoom, and the part stays with the host.
+   */
+  onCancelRequest?: () => void;
   onCreateComment?: (anchor: NativeDiagramAnchor, text: string) => SubmitResult;
   onDeleteComment?: (id: string) => SubmitResult;
   onEditComment?: (id: string, text: string) => SubmitResult;
@@ -316,7 +323,7 @@ function PinsMoved({ where, schedule }: { where: string; schedule: () => void })
   return null;
 }
 
-function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
+function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCancelRequest, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
   selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, compactCard, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
@@ -364,6 +371,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
 
   const activePart = card ? parts.get(partKey(card.anchor)) : null;
   const selectedComment = card?.commentId ? comments.find(c => c.id === card.commentId) : undefined;
+  // Where the open editor's and the question's unsent words are kept (`drafts`).
+  const commentKey = JSON.stringify(['comment', activePart?.kind, activePart?.id, selectedComment?.id]);
+  const askKey = JSON.stringify(['ask', activePart?.kind, activePart?.id]);
   // Host-owned notes: the part a new comment is being written on in the host's box, lit until the host drops the
   // draft (`selectedPart` goes null: the block's `HostDraft.cancel`, or its add landing).
   const [drafting, setDrafting] = useState<NativeDiagramAnchor | null>(null);
@@ -582,8 +592,6 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     // Not while a note has moved the drawing up to show its part: the fade would lie over that part's title.
     const moreAbove = !!frame && !!frameSize && drawingTop < -1 && !notePanned;
     const moreBelow = !!frame && !!frameSize && drawingBottom > frameSize.height + 1;
-    const commentKey = JSON.stringify(['comment', activePart?.kind, activePart?.id, selectedComment?.id]);
-    const askKey = JSON.stringify(['ask', activePart?.kind, activePart?.id]);
     return <>
       <div className="ndr-targets" role="group" aria-label="Parts of the diagram">
         {diagram.parts.map((part, i) => {
@@ -735,11 +743,24 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     <DiagramCanvas svgNode={svg} dimmed={false} targetSelector="[data-native-hit]" onSvgRoot={noop} onHoverElement={noop}
       wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent liveOverlay
       fitWidth={frame ? FRAME_FIT : undefined}
-      // A double click on a part shows it at a readable size; its first click opened the card, which closes for the view.
+      // A double click on a part shows it at a readable size. What its first click opened closes for the view: the card,
+      // or the empty comment editor (in the frame, or handed to the host's composer). Words already written stay open.
       onDoubleClickElement={hit => {
         const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
         if (!part) return;
-        if (card || asking) close(false);
+        const key = partKey(part);        if (handedOff.current === key || (drafting && partKey(drafting) === key)) {
+          // The host holds it: without a way to let it go there, the view stays as the first click left it.
+          if (!onCancelRequest) return;
+          handedOff.current = null;
+          setDrafting(null);
+          onSelectPart?.(null);
+          onCancelRequest();
+        } else if (card || asking) {
+          const written = (key: string) => !!drafts.current.get(key)?.trim();
+          // An edit of a saved comment holds its words from the start.
+          const keep = (card?.mode === 'write' && (!!card.commentId || written(commentKey))) || (asking && written(askKey));
+          if (!keep) close(false);
+        }
         canvas.current?.zoomToBox?.(part);
       }}
       stripEnd={onExpand && <Button type="button" variant="ghost" size="icon" className="size-7" data-diagram-expand=""
