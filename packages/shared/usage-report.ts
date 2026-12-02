@@ -51,8 +51,10 @@ import {
   USAGE_FACTS,
   USAGE_GROUPS,
   USAGE_MAX_DAYS_BACK,
+  USAGE_TOOL_ACTIONS,
   type UsageFacts,
   type UsageGroup,
+  type UsageToolGroup,
   type UsageReport,
   usageBucket,
   usageFact,
@@ -159,6 +161,18 @@ export interface UsageCountOptions extends UsageGateDeps {
   now?: number;
 }
 
+/**
+ * This process's version and release mark, learned from its first
+ * `noteUsageGroup` (the daily ping's moment), so a server route can count
+ * without being handed them.
+ */
+const processDefaults: { version?: string; release?: boolean } = {};
+
+function withDefaults<T extends UsageCountOptions>(opts: T): T {
+  if (opts.version !== undefined) return opts;
+  return { ...opts, version: processDefaults.version, ...(opts.release === undefined && processDefaults.release !== undefined ? { release: processDefaults.release } : {}) };
+}
+
 /** Whether counting is on, decided once per process per data dir per minute (config can change in Settings). */
 const gateCache = new Map<string, { at: number; on: boolean }>();
 function countingOn(opts: UsageCountOptions, dataDir: string, now: number): boolean {
@@ -191,8 +205,9 @@ function add(dataDir: string, day: string, key: string, n: number): void {
  * seconds). A path that is not a listed fact, or a bad n, is ignored. Never
  * throws, never touches the disk on the caller's path.
  */
-export function countUsage(path: string, n: number = 1, opts: UsageCountOptions = { version: undefined }): void {
+export function countUsage(path: string, n: number = 1, given: UsageCountOptions = { version: undefined }): void {
   try {
+    const opts = withDefaults(given);
     if (!usageFact(path) || !Number.isInteger(n) || n < 1 || n > USAGE_MAX_ADD) return;
     const now = opts.now ?? Date.now();
     const dataDir = opts.dataDir ?? getPlannotatorDataDir();
@@ -209,8 +224,13 @@ export function usageGroupOfTool(tool: DailyPingTool): UsageGroup {
 }
 
 /** Note that `group`'s tool ran today, so today gets a report for it. Never throws. */
-export function noteUsageGroup(group: UsageGroup, opts: UsageCountOptions = { version: undefined }): void {
+export function noteUsageGroup(group: UsageGroup, given: UsageCountOptions = { version: undefined }): void {
   try {
+    if (given.version !== undefined && !given.env && !given.config) {
+      processDefaults.version = given.version;
+      if (given.release !== undefined) processDefaults.release = given.release;
+    }
+    const opts = withDefaults(given);
     if (!USAGE_GROUPS.includes(group)) return;
     const now = opts.now ?? Date.now();
     const dataDir = opts.dataDir ?? getPlannotatorDataDir();
@@ -221,7 +241,11 @@ export function noteUsageGroup(group: UsageGroup, opts: UsageCountOptions = { ve
   }
 }
 
-/** Append what is in memory to the day files. Async, never throws; a failed write drops those counts. */
+/**
+ * Append what is in memory to the day files. Async, never throws; a failed
+ * write drops those counts. Flushes run one after another, so once it returns
+ * every earlier count is on disk.
+ */
 export async function flushUsage(dataDir: string = getPlannotatorDataDir()): Promise<void> {
   const p = pending.get(dataDir);
   if (!p) return;
@@ -229,7 +253,15 @@ export async function flushUsage(dataDir: string = getPlannotatorDataDir()): Pro
   p.timer = null;
   const counts = p.counts;
   p.counts = new Map();
-  if (counts.size === 0) return;
+  const prev = writing.get(dataDir) ?? Promise.resolve();
+  const next = prev.then(() => (counts.size ? appendCounts(dataDir, counts) : undefined));
+  writing.set(dataDir, next);
+  await next;
+}
+
+const writing = new Map<string, Promise<void>>();
+
+async function appendCounts(dataDir: string, counts: Map<string, Map<string, number>>): Promise<void> {
   try {
     const dir = join(dataDir, USAGE_DIR);
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -239,6 +271,31 @@ export async function flushUsage(dataDir: string = getPlannotatorDataDir()): Pro
     }
   } catch (err) {
     debugOnce("write", err);
+  }
+}
+
+/** The review tools' counter route (plan review, annotate, code review; both server runtimes). */
+export const USAGE_TOOL_COUNT_PATH = "/api/usage-count";
+
+/**
+ * A review tool's batch of toolbar counts, `{ counts: { "<action>": n } }`:
+ * only the actions that tool's toolbar offers (USAGE_TOOL_ACTIONS), n a whole
+ * number, at most 32 keys; anything else is dropped. Written soon (a review
+ * server exits once the person decides). Never throws; the route always
+ * answers 204.
+ */
+export function countToolUsage(group: UsageToolGroup, body: unknown, opts: UsageCountOptions = { version: undefined }): void {
+  try {
+    const counts = (body as { counts?: unknown } | null)?.counts;
+    if (!counts || typeof counts !== "object" || Array.isArray(counts)) return;
+    const allowed = USAGE_TOOL_ACTIONS[group] as readonly string[];
+    for (const [action, n] of Object.entries(counts).slice(0, 32)) {
+      if (allowed.includes(action) && Number.isInteger(n) && (n as number) >= 1) countUsage(`${group}.${action}`, Math.min(n as number, USAGE_MAX_ADD), opts);
+    }
+    const dataDir = opts.dataDir ?? getPlannotatorDataDir();
+    if (pending.get(dataDir)?.counts.size) void flushUsage(dataDir);
+  } catch (err) {
+    debugOnce("tool count", err);
   }
 }
 

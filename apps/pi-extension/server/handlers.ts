@@ -22,6 +22,8 @@ import { checkServerSession, serverSessionMismatchBody } from "../generated/serv
 import { localImageContentType, localImageResponseHeaders } from "../generated/local-image.ts";
 import { annotateMediaAnswer } from "../generated/html-assets-node.ts";
 import { starAskRoute, starAskService, type StarAskSurface } from "../generated/star-ask.ts";
+import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "../generated/usage-report.ts";
+import type { UsageToolGroup } from "../generated/usage-metrics.ts";
 import { launchSwitchRoute, launchSwitchService } from "../generated/launch-switch.ts";
 import { piPingVersion } from "./daily-ping.ts";
 import { json, parseBody, send, toWebRequest } from "./helpers.ts";
@@ -456,6 +458,18 @@ export async function handleStarAskRequest(
 	const answered = await starAskRoute(starAskService(() => piPingVersion() !== undefined), surface, req.method ?? "GET", url.pathname, body, { remote });
 	if (!answered) return false;
 	json(res, answered.body, answered.status);
+	return true;
+}
+
+/**
+ * The toolbar's counts for the anonymous usage totals (generated/usage-report.ts, the Bun servers' `handleUsageCount`):
+ * `POST /api/usage-count`, always 204. False for any other path.
+ */
+export async function handleUsageCountRequest(req: IncomingMessage, res: import("node:http").ServerResponse, url: URL, group: UsageToolGroup): Promise<boolean> {
+	if (url.pathname !== USAGE_TOOL_COUNT_PATH) return false;
+	if (req.method === "POST") countToolUsage(group, await parseBody(req).catch(() => null));
+	res.writeHead(204);
+	res.end();
 	return true;
 }
 

@@ -10,6 +10,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { openBrowser as openBrowserImpl } from "./browser";
 import { browserNoneReason, resolveBrowserIntent } from "@plannotator/shared/browser-intent";
+import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "@plannotator/shared/usage-report";
+import type { UsageToolGroup } from "@plannotator/core/usage-metrics";
 import { isLocalOnlyAdvertisedUrl } from "@plannotator/shared/advertised-url";
 import { writeUrlQr } from "./qr";
 import { validateImagePath, validateUploadExtension, UPLOAD_DIR } from "./image";
@@ -477,6 +479,16 @@ export async function handleSaveNotes(req: Request, options: HandleSaveNotesOpti
   }
 
   return Response.json({ ok: true, results });
+}
+
+/**
+ * The annotation toolbar's counts for the anonymous usage totals (packages/shared/usage-report.ts):
+ * `POST /api/usage-count` `{ counts: { "<action>": n } }`, always 204. Null for any other path.
+ */
+export async function handleUsageCount(req: Request, url: URL, group: UsageToolGroup): Promise<Response | null> {
+  if (url.pathname !== USAGE_TOOL_COUNT_PATH) return null;
+  if (req.method === "POST") countToolUsage(group, await req.json().catch(() => null));
+  return new Response(null, { status: 204 });
 }
 
 /**

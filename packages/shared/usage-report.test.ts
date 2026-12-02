@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { parseUsageReport } from "@plannotator/core/usage-metrics";
 import {
   checkUsageReport,
+  countToolUsage,
   countUsage,
   doNotTrack,
   flushUsage,
@@ -252,6 +253,19 @@ describe("a hostile or broken data folder", () => {
     const sent = bodies.join("") + JSON.stringify(preview.report);
     for (const s of secrets) expect(sent).not.toContain(s);
     expect(parseUsageReport(bodies[0]!, "2026-12-01")).not.toBeNull();
+  });
+});
+
+describe("the review tools' toolbar counts", () => {
+  test("only the actions that tool's toolbar offers count; anything else in the batch is dropped", async () => {
+    const dataDir = dir();
+    countToolUsage("plan", { counts: { comment: 2, thumbs_up: 1, suggestion: 4, harbor: 3, delete: "1", ask_ai: -1 } }, base(dataDir));
+    countToolUsage("review", { counts: { comment: 1, thumbs_up: 5, suggestion: 1, "review.comment": 9 } }, base(dataDir));
+    countToolUsage("annotate", "not an object" as unknown, base(dataDir));
+    countToolUsage("annotate", { counts: ["comment"] }, base(dataDir));
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, "2026-11-30");
+    expect(Object.fromEntries(day.counts)).toEqual({ "plan.comment": 2, "plan.thumbs_up": 1, "review.comment": 1, "review.suggestion": 1 });
   });
 });
 
