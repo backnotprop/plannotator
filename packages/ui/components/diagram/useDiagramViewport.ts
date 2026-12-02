@@ -181,8 +181,9 @@ export interface DiagramCamera {
   readonly zoomToBox: (box: CameraBox) => void;
   /** New input: an ease, a coast or a wheel's pending settle stops where it is. Says which it stopped, if any. */
   readonly interrupt: () => 'ease' | 'coast' | 'wheel' | null;
-  /** The hand let go of a pan: past a bound it springs back, else a throw coasts; at rest otherwise. */
-  readonly release: (samples: readonly PanSample[]) => void;
+  /** The hand let go of a pan: past a bound it springs back, else a throw coasts; at rest otherwise. `at`: the lift's
+   * own time (the pointer event's `timeStamp`, the samples' clock); absent, now. */
+  readonly release: (samples: readonly PanSample[], at?: number) => void;
   /** A wheel's pan or zoom, at once; the wheel's end (a pause) springs a drawing past a bound back. */
   readonly wheelPan: (dx: number, dy: number) => void;
   readonly wheelZoom: (factor: number, clientX: number, clientY: number) => void;
@@ -516,7 +517,7 @@ export function useDiagramViewport(
     settleTimer.current = setTimeout(settle, WHEEL_SETTLE_MS);
   }, [settle, zoomBy]);
 
-  const release = useCallback((samples: readonly PanSample[]) => {
+  const release = useCallback((samples: readonly PanSample[], at?: number) => {
     stopMotion();
     const size = contentRef.current;
     const frame = frameSize();
@@ -529,7 +530,8 @@ export function useDiagramViewport(
       easeTo(clampView(liveRef.current, size, frame), SPRING_BACK_MS);
       return;
     }
-    let velocity = releaseVelocity(samples, view.performance.now());
+    // Judged at the lift's own time, not the handler's: on a busy page the handler runs late, and a flick still coasts.
+    let velocity = releaseVelocity(samples, at ?? view.performance.now());
     if ((velocity.vx === 0 && velocity.vy === 0) || prefersReducedMotion(view) || typeof view.requestAnimationFrame !== 'function') {
       if (motionRef.current?.commitAtRest) commit();
       return;

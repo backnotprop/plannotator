@@ -508,7 +508,7 @@ export function DiagramCanvas({
           target.releasePointerCapture(event.pointerId);
         }
         // Let go: past a bound it springs back, a throw coasts (a cancelled press never does).
-        release(click ? press.samples ?? [] : []);
+        release(click ? press.samples ?? [] : [], event.timeStamp);
         return;
       }
       // A press that stopped a move and let go without dragging: the camera comes to rest here, back within the bounds

@@ -221,6 +221,40 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view().scale).toBe(scale);
   });
 
+  /** A pointer event stamped at `t` (its own `timeStamp`, as a browser stamps it when the hand moved). */
+  const pointerAt = (type: string, target: Element, x: number, y: number, t: number) => {
+    const event = new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 });
+    Object.defineProperty(event, 'timeStamp', { value: t });
+    target.dispatchEvent(event);
+  };
+  /** A drag left at 1.5 px/ms, its moves stamped from `t0`, let go `hold` ms after its last move. */
+  const dragStamped = async (t0: number, hold: number) => {
+    await act(async () => {
+      pointerAt('pointerdown', empty(), 600, 300, t0);
+      for (let i = 1; i <= 8; i++) pointerAt('pointermove', empty(), 600 - i * 12, 300, t0 + i * 8);
+      pointerAt('pointerup', empty(), 504, 300, t0 + 64 + hold);
+    });
+  };
+
+  test('a flick coasts even when the page was too busy to handle its lift at once', async () => {
+    await review();
+    await zoomIn();
+    // The hand flicked and lifted half a second ago; the page only now gets to its events.
+    await dragStamped(performance.now() - 500, 2);
+    const released = view();
+    await wait(60);
+    expect(view().x).toBeLessThan(released.x - 1);
+  });
+
+  test('a drag held still before it lets go is a placement: it does not coast, however soon its lift is handled', async () => {
+    await review();
+    await zoomIn();
+    await dragStamped(performance.now(), 200);
+    const released = view();
+    await wait(60);
+    expect(view()).toEqual(released);
+  });
+
   /** Unmounts the drawing, then counts the animation frames anything asks for over `ms`. */
   async function framesAfterUnmount(ms: number) {
     await act(async () => root!.unmount());
