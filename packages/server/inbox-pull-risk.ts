@@ -284,6 +284,11 @@ export interface PullRisk {
   listed(): readonly InboxPull[];
   /** The repositories (`host/owner/repo`, lowercased) whose every open PR `listed` holds. */
   covered(): ReadonlySet<string>;
+  /**
+   * Repositories hidden or shown again (`inboxPullRepoKey`): their PRs' waiting judgments go, and one running now keeps
+   * nothing and tells no one when it ends (a head it read may be older than the one the next read finds).
+   */
+  forgetRepos(repos: readonly string[]): void;
   /** Save the dialog. Throws InboxError on a bad input or a config that can't be written. */
   save(input: unknown): void;
   models(provider: string): Promise<InboxPullRiskModels>;
@@ -308,9 +313,10 @@ export interface PullRiskOptions {
   now?: () => number;
   onJudged?: (pull: InboxPull, level: InboxPullRiskJudgment["level"], earlier: PullRiskEarlier) => void;
   autoRuns?: () => Record<string, InboxPullRiskAutoRun>;
-  /** A PR the person hid (itself or its repository): never judged nor listed. */
-  hidden?: (key: string) => boolean;
-  /** A repository the person hid (`inboxPullRepoKey`): never covered. */
+  /**
+   * A repository the person hid (`inboxPullRepoKey`): its PRs are never judged nor listed, and it is never covered. A
+   * PR hidden on its own is judged as any (as before the repository hide stopped reading).
+   */
   repoHidden?: (repo: string) => boolean;
 }
 
@@ -391,8 +397,17 @@ export function createPullRisk(options: PullRiskOptions): PullRisk {
   let listed: readonly InboxPull[] = [];
   let covered = new Set<string>();
   /** A PR's layer or a reported branch: what the prompt and the store need, and how its diff is read. */
-  const queue: { job: string; pull: { key: string; head_sha: string; base: string; title: string }; listed?: InboxPull; earlier?: PullRiskEarlier; rules: string; read: (signal: AbortSignal) => Promise<RiskDiff> }[] = [];
+  // `gen`: its repository's count of hides and Show agains when it was queued (`forgetRepos`).
+  const queue: { job: string; pull: { key: string; head_sha: string; base: string; title: string }; listed?: InboxPull; earlier?: PullRiskEarlier; gen?: number; rules: string; read: (signal: AbortSignal) => Promise<RiskDiff> }[] = [];
   const queued = new Set<string>();
+  const repoGens = new Map<string, number>();
+  const genOf = (repo: string) => repoGens.get(repo) ?? 0;
+  /** A PR's job queued before its repository was last hidden or shown again, or whose repository is hidden now. */
+  const stale = (entry: (typeof queue)[number]) => {
+    if (!entry.listed) return false;
+    const repo = inboxPullRepoKey(entry.listed.host, entry.listed.repo);
+    return genOf(repo) !== (entry.gen ?? 0) || !!options.repoHidden?.(repo);
+  };
   /** When a job that failed may run again. */
   const waits = new Map<string, number>();
   /** Why a PR has no judgment at that head and those rules. Kept for this run of the Inbox: a restart tries again. */
@@ -427,7 +442,7 @@ export function createPullRisk(options: PullRiskOptions): PullRisk {
 
   const judge = async (entry: (typeof queue)[number]) => {
     const { job, pull, rules, read } = entry;
-    if (now() < agentPausedUntil) return;
+    if (now() < agentPausedUntil || stale(entry)) return;
     const current = settings();
     // The rules changed, or the switch went off, while this waited.
     if (!options.isOn() || !current.rules || hashOf(current.rules) !== rules) return;
@@ -509,6 +524,8 @@ export function createPullRisk(options: PullRiskOptions): PullRisk {
     lastFailure = null;
     failuresInARow = 0;
     waits.delete(job);
+    // Hidden or shown again while it ran: nothing kept, no one told; the next read queues the head it finds.
+    if (stale(entry)) return;
     // Part of a diff can't show that nothing is touched: Low from it is the rules' "maybe".
     const level = partial && judgment.level === "low" ? "medium" : judgment.level;
     const { where, ...ranked } = judgment;
@@ -554,16 +571,26 @@ export function createPullRisk(options: PullRiskOptions): PullRisk {
     },
     listed: () => listed,
     covered: () => covered,
+    forgetRepos(repos) {
+      const gone = new Set(repos.map((repo) => repo.toLowerCase()));
+      for (const repo of gone) repoGens.set(repo, genOf(repo) + 1);
+      for (let i = queue.length - 1; i >= 0; i--) {
+        const entry = queue[i]!;
+        if (!stale(entry)) continue;
+        queue.splice(i, 1);
+        queued.delete(entry.job);
+      }
+    },
     levelOf(pull) {
       const { rules } = settings();
       const one = rules && pull.head_sha ? load().get(pull.key) : undefined;
       return one && one.head === pull.head_sha && one.base === pull.base && one.rules === hashOf(rules) ? one.level : null;
     },
     assess(given, read = {}) {
-      // Only what the person is shown: a hidden PR, or one of a hidden repository, is never judged, never listed for
-      // the automatic agents, and its repository is never covered (inbox-pull-hidden-reads.ts).
-      const shown = (pull: InboxPull) => !options.hidden?.(pull.key);
-      const pulls = options.hidden ? given.filter(shown) : given;
+      // A hidden repository's PRs (the person's own, from the searches scoped to no repository) are never judged, never
+      // listed for the automatic agents, and it is never covered (inbox-pull-hidden-reads.ts).
+      const shown = (pull: InboxPull) => !options.repoHidden?.(inboxPullRepoKey(pull.host, pull.repo));
+      const pulls = options.repoHidden ? given.filter(shown) : given;
       const repos = new Set((read.covered ?? []).filter((repo) => !options.repoHidden?.(repo)));
       if (read.board) {
         const named = new Set([...repos, ...pulls.map((pull) => inboxPullRepoKey(pull.host, pull.repo))]);
@@ -605,6 +632,7 @@ export function createPullRisk(options: PullRiskOptions): PullRisk {
             pull: layer,
             listed: layer,
             earlier: earlierOf(one, pull),
+            gen: genOf(inboxPullRepoKey(layer.host, layer.repo)),
             rules: hash,
             read: async (signal) => options.pulls.wholeDiff(layer.key, signal, options.roots ? await options.roots(layer.key).catch(() => []) : []),
           });

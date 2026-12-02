@@ -43,3 +43,35 @@ export function pullProjectsOf(origins: readonly PullProjectOrigin[], repoHidden
   }
   return { projectsByRepo, wanted, hosts: [...hosts] };
 }
+
+/**
+ * The repositories a hide write really changed (hidden now and not before, or shown again): only theirs are forgotten
+ * by the automatic agents and the risk queue. A hide of one already hidden, a Show again of one not hidden (a second
+ * window's stale list, an Undo of nothing) changes nothing.
+ */
+export function reposChangedOf(before: Iterable<string>, after: Iterable<string>): string[] {
+  const was = new Set(before);
+  const now = new Set(after);
+  return [...[...now].filter((repo) => !was.has(repo)), ...[...was].filter((repo) => !now.has(repo))];
+}
+
+/**
+ * Reviews' "On this computer": a project on a hidden repository lists nothing there (the person said they do not care
+ * about it). `repoOf`: a project folder's origin repository (`inboxPullRepoKey`), or null when not known.
+ */
+export function localProjectsShown<P extends { root: string }>(projects: readonly P[], repoOf: (root: string) => string | null, repoHidden: (repo: string) => boolean): P[] {
+  return projects.filter((project) => {
+    const repo = repoOf(project.root);
+    return !repo || !repoHidden(repo);
+  });
+}
+
+/**
+ * Whether the last Reviews read left the project's repository out (it was hidden then): until a read lists its PRs, a
+ * branch of it with a PR can't be told from one with none, so "On this computer" lists none of its branches.
+ */
+export function localRepoUnread(read: { projectsByRepo: ReadonlyMap<string, readonly string[]>; wanted: readonly InboxPullRepo[] } | null, projectId: string): boolean {
+  if (!read) return false;
+  const asked = new Set(read.wanted.map((repo) => inboxPullRepoKey(repo.host, repo.repo)));
+  return [...read.projectsByRepo].some(([repo, ids]) => ids.includes(projectId) && !asked.has(repo));
+}

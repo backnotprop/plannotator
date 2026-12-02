@@ -827,11 +827,23 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
     return answer;
   };
 
-  test("a hidden repository is not read: the board's, the list's and Reviews' reads name it nowhere and judge none of its PRs; Show again reads it again", async () => {
+  /** Its PRs' node ids (a details read goes by them, never by repository). */
+  const detailsOf = (w: { forge: Forge }, from = 0) => w.forge.calls.slice(from).flatMap((c) => [...(c.args.find((a) => a.startsWith("query=query InboxPullsDetails")) ?? "").matchAll(/"(PR_billing_\d+)"/g)].map((m) => m[1]!));
+  const withIds = () => {
+    const answer = everywhere();
+    for (const search of Object.values(answer.data)) {
+      for (const node of (search as { nodes?: Record<string, unknown>[] }).nodes ?? []) {
+        if ((node.repository as { nameWithOwner: string }).nameWithOwner === "northwind/billing-svc") node.id = `PR_billing_${node.number}`;
+      }
+    }
+    return answer;
+  };
+
+  test("a hidden repository is not read: the board's, the list's and Reviews' reads name it nowhere, read none of its PRs' details and judge none of them; Show again reads it again", async () => {
     const runs: RiskRun[] = [];
     const w = await world({
       codeReview: true,
-      answer: everywhere(),
+      answer: withIds(),
       config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
       pullRisk: { run: async (run) => (runs.push(run), { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
     });
@@ -843,6 +855,7 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
     const rows = await reviews(w.base);
     await Bun.sleep(100);
     expect(naming(w)).toEqual([]);
+    expect(detailsOf(w)).toEqual([]);
     expect(runs).toEqual([]);
     expect(board.pulls.some((p) => p.key.startsWith(`${REPO}#`))).toBe(false);
     expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith(`${REPO}#`)))).toBe(false);
@@ -853,6 +866,50 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
     const again = await untilRead(w, "?everywhere=1");
     expect(naming(w, back).length).toBeGreaterThan(0);
     expect(again.pulls.some((p) => p.key === KEY)).toBe(true);
+    // The same reads, shown again: its PRs' details are read and its PRs judged (what the empty answers above rule out).
+    expect(detailsOf(w, back)).toContain("PR_billing_412");
+    for (let i = 0; i < 100 && runs.length === 0; i++) await Bun.sleep(20);
+    expect(runs.length).toBeGreaterThan(0);
+  });
+
+  /** A world whose risk judgments of the billing repository run until `release`. */
+  const heldRisk = async () => {
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    const runs: RiskRun[] = [];
+    const w = await world({
+      codeReview: true,
+      answer: everywhere(),
+      config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
+      pullRisk: { run: async (run) => (runs.push(run), await held, { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
+    });
+    await w.send("Starting on the billing service.", "first");
+    await w.pulls();
+    for (let i = 0; i < 100 && runs.length === 0; i++) await Bun.sleep(20);
+    expect(runs.length).toBeGreaterThan(0);
+    const risk = async () => (await (await fetch(`${w.base}/api/inbox/pulls/risk`)).json()) as InboxPullRiskAnswer;
+    const settled = async () => {
+      release();
+      let answer = await risk();
+      for (let i = 0; i < 100 && answer.pending > 0; i++) answer = (await Bun.sleep(20), await risk());
+      return answer;
+    };
+    return { w, settled };
+  };
+
+  test("a hide write that changes no repository's state forgets nothing: a judgment running across it is kept", async () => {
+    const { w, settled } = await heldRisk();
+    // Show again of a repository not hidden (a second window's stale list, an Undo of nothing).
+    expect((await call(w.base, { show_repos: ["github.com/northwind/billing-svc"] })).status).toBe(200);
+    expect((await settled()).judgments[KEY]?.level).toBe("high");
+  });
+
+  test("a repository really hidden and shown again: a judgment running across it is kept nowhere (the head it read may be stale)", async () => {
+    const { w, settled } = await heldRisk();
+    const REPO = "github.com/northwind/billing-svc";
+    expect((await call(w.base, { hide_repos: [{ key: REPO, label: "billing-svc" }] })).status).toBe(200);
+    expect((await call(w.base, { show_repos: [REPO] })).status).toBe(200);
+    expect((await settled()).judgments[KEY]).toBeUndefined();
   });
 
   test("a PR hidden on its own: its repository is still read", async () => {

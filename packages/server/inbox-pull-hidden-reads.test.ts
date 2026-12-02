@@ -9,17 +9,22 @@
  *  - a PR hidden on its own keeping its repository from being read;
  *  - a review thread's PR in a hidden repository read for its state, a hidden PR judged for risk, or a hidden
  *    repository kept covered for the automatic agents;
- *  - after Show again, PRs opened or pushed while it was hidden taken for new ones and starting agents.
+ *  - after Show again, PRs opened or pushed while it was hidden taken for new ones and starting agents;
+ *  - any automatic agent starting that would not have started before hiding stopped the reads: a PR hidden on its own
+ *    no longer judged (its repository's watermark moved), a watermark lowered by a hide, a Hide landing while a start
+ *    is on its way, a judgment that ran across a hide recorded or acted on, a hide that changed nothing forgetting;
+ *  - "On this computer" listing a hidden repository, or a branch of one not read since Show again;
+ *  - a PR of a hidden repository the person opens by hand (a thread's referenced file, its diff) not read.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxPullStacks, type InboxPull, type InboxPullHost, type InboxReviewThread } from "@plannotator/core/inbox-types";
+import { inboxPullStacks, type InboxPull, type InboxPullHost, type InboxPullRiskLevel, type InboxReviewThread } from "@plannotator/core/inbox-types";
 import { saveConfig } from "@plannotator/shared/config";
 import type { RefRunner } from "@plannotator/shared/ref-cards";
 import { createInboxPullHidden } from "./inbox-pull-hidden";
-import { pullProjectsOf } from "./inbox-pull-hidden-reads";
+import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { createPullRisk, type RiskRun } from "./inbox-pull-risk";
 import { createPullRiskAuto } from "./inbox-pull-risk-auto";
 import { createInboxPulls } from "./inbox-pulls";
@@ -322,7 +327,7 @@ describe("no other read for a hidden repository", () => {
     merged_at: null,
   });
 
-  test("risk: a hidden repository's PRs and a PR hidden on its own are never judged or listed; the hidden repository is never covered", async () => {
+  test("risk: a hidden repository's PRs are never judged or listed and it is never covered; a PR hidden on its own is judged as before", async () => {
     saveConfig({ inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "anthropic/claude-sonnet-5" } });
     const hidden = createInboxPullHidden(dir);
     const runs: RiskRun[] = [];
@@ -338,24 +343,22 @@ describe("no other read for a hidden repository", () => {
         },
       },
       run: async (run) => (runs.push(run), { text: '{"risk":"low","why":"Small."}' }),
-      hidden: (key) => hidden.has(key),
       repoHidden: (repo) => hidden.hasRepo(repo),
     });
-    // The board read while nothing was hidden: both repositories listed and covered.
     hidden.change({ hide: [{ key: keyOf(LEDGER, 2), title: "PR 2", url: `https://github.com/${LEDGER}/pull/2` }], show: [] }, new Date());
     hidden.change({ hide: [], show: [], hide_repos: [{ key: `${HOST}/${BUSY}`, label: "busy-fork" }] }, new Date());
     risk.assess([pr(BUSY, 1000), pr(LEDGER, 1), pr(LEDGER, 2)], { covered: [`${HOST}/${BUSY}`, `${HOST}/${LEDGER}`] });
-    for (let i = 0; i < 200 && (risk.answer().pending > 0 || runs.length === 0); i++) await Bun.sleep(2);
-    expect(diffs).toEqual([keyOf(LEDGER, 1)]);
-    expect(runs).toHaveLength(1);
-    expect(Object.keys(risk.answer().judgments)).toEqual([keyOf(LEDGER, 1)]);
-    expect(risk.listed().map((p) => p.key)).toEqual([keyOf(LEDGER, 1)]);
+    for (let i = 0; i < 200 && (risk.answer().pending > 0 || runs.length < 2); i++) await Bun.sleep(2);
+    expect(diffs.sort()).toEqual([keyOf(LEDGER, 1), keyOf(LEDGER, 2)]);
+    expect(runs).toHaveLength(2);
+    expect(Object.keys(risk.answer().judgments).sort()).toEqual([keyOf(LEDGER, 1), keyOf(LEDGER, 2)]);
+    expect(risk.listed().map((p) => p.key)).toEqual([keyOf(LEDGER, 1), keyOf(LEDGER, 2)]);
     expect([...risk.covered()]).toEqual([`${HOST}/${LEDGER}`]);
   });
 
   test("risk: a board read after the hide drops what an earlier one listed and covered of the hidden repository", () => {
     const hidden = createInboxPullHidden(dir);
-    const risk = createPullRisk({ dataDir: dir, isOn: () => true, agents: () => [], pulls: { wholeDiff: async () => { throw new Error("no diff"); } }, hidden: (key) => hidden.has(key), repoHidden: (repo) => hidden.hasRepo(repo) });
+    const risk = createPullRisk({ dataDir: dir, isOn: () => true, agents: () => [], pulls: { wholeDiff: async () => { throw new Error("no diff"); } }, repoHidden: (repo) => hidden.hasRepo(repo) });
     risk.assess([pr(BUSY, 1000), pr(LEDGER, 1)], { covered: [`${HOST}/${BUSY}`, `${HOST}/${LEDGER}`], board: true });
     expect(risk.listed().map((p) => p.key).sort()).toEqual([keyOf(BUSY, 1000), keyOf(LEDGER, 1)]);
     hidden.change({ hide: [], show: [], hide_repos: [{ key: `${HOST}/${BUSY}`, label: "busy-fork" }] }, new Date());
@@ -368,7 +371,7 @@ describe("no other read for a hidden repository", () => {
   test("Show again: PRs opened or pushed while it was hidden wait for the person; one opened, or pushed, after it is read again starts", async () => {
     const hidden = createInboxPullHidden(dir);
     const REPO = `${HOST}/${BUSY}`;
-    const risk = createPullRisk({ dataDir: dir, isOn: () => true, agents: () => [], pulls: { wholeDiff: async () => { throw new Error("no diff"); } }, hidden: (key) => hidden.has(key), repoHidden: (repo) => hidden.hasRepo(repo) });
+    const risk = createPullRisk({ dataDir: dir, isOn: () => true, agents: () => [], pulls: { wholeDiff: async () => { throw new Error("no diff"); } }, repoHidden: (repo) => hidden.hasRepo(repo) });
     const started: string[] = [];
     const listed = () => risk.listed();
     const auto = createPullRiskAuto({
@@ -416,5 +419,272 @@ describe("no other read for a hidden repository", () => {
     auto.judged(pushedAgain, "high", "new_head");
     await auto.idle();
     expect(started).toEqual([opened.key, pushedAgain.key]);
+  });
+});
+
+describe("no automatic agent starts that would not have started before (risk judged for real, as inbox.ts wires it)", () => {
+  const REPO = `${HOST}/${LEDGER}`;
+  const OTHER = `${HOST}/${BUSY}`;
+  const head = (number: number, mark = "c") => String(number).padStart(40, mark);
+  const pr = (number: number, sha = head(number), repo = LEDGER): InboxPull => ({
+    key: keyOf(repo, number), platform: "github", host: HOST, repo, number, url: `https://${HOST}/${repo}/pull/${number}`, title: `PR ${number}`,
+    author: "tomas", mine: false, author_member: true, requested: false, state: "open", base: "main", head: `b-${number}`, head_repo: repo,
+    head_sha: sha, additions: 1, deletions: 1, files: 1, review: null, approved_by: null, reviewers: [], checks: null, updated_at: "2026-11-19T10:00:00Z", merged_at: null,
+  });
+
+  /** The risk ranker, the automatic agents and the hide route's forgetting, wired as inbox.ts wires them. */
+  function world(options: { hasThread?: (pull: InboxPull) => Promise<boolean> } = {}) {
+    saveConfig({ inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "anthropic/claude-sonnet-5" } });
+    const hidden = createInboxPullHidden(dir);
+    const heads = new Map<string, string>();
+    const w = {
+      hidden,
+      started: [] as string[],
+      diffs: [] as string[],
+      /** The level the agent answers, by PR number. */
+      level: (_number: number): InboxPullRiskLevel => "high",
+      /** Holds every run until opened. */
+      gate: null as Promise<void> | null,
+    };
+    const risk = createPullRisk({
+      dataDir: dir,
+      isOn: () => true,
+      agents: () => [{ id: "pi-sdk", label: "Pi" }],
+      pulls: {
+        wholeDiff: async (key) => {
+          w.diffs.push(key);
+          return { patch: "diff --git a/x b/x\n", partial: false, head_sha: heads.get(key)! };
+        },
+      },
+      run: async (run) => {
+        const number = Number(/PR (\d+)/.exec(run.prompt)![1]);
+        if (w.gate) await w.gate;
+        return { text: JSON.stringify({ risk: w.level(number), why: "It changes the retry schedule." }) };
+      },
+      onJudged: (pull, level, earlier) => auto.judged(pull, level, earlier),
+      repoHidden: (repo) => hidden.hasRepo(repo),
+    });
+    const listed = () => risk.listed();
+    const auto = createPullRiskAuto({
+      dataDir: dir,
+      settings: () => ({ level: "high", make: "guide" }),
+      listed,
+      covered: () => risk.covered(),
+      pullOf: (key) => listed().find((pull) => pull.key === key) ?? null,
+      stackOf: (key) => inboxPullStacks([...listed()]).find((stack) => stack.layers.some((layer) => layer.key === key)) ?? null,
+      levelOf: (pull) => risk.levelOf(pull),
+      hasThread: options.hasThread ?? (async () => false),
+      settled: () => true,
+      start: async (job) => (w.started.push(job.key), { thread_id: `thr_${job.key}` }),
+      repoHidden: (repo) => hidden.hasRepo(repo),
+    });
+    /** A list read: assess with what it covered, then resume (inbox.ts after each list). */
+    const read = (pulls: InboxPull[], covered: string[] = [REPO]) => {
+      for (const pull of pulls) heads.set(pull.key, pull.head_sha!);
+      risk.assess(pulls, { covered });
+      auto.resume();
+    };
+    const settle = async () => {
+      for (let i = 0; i < 1000 && risk.answer().pending > 0; i++) await Bun.sleep(2);
+      await auto.idle();
+    };
+    /** The hide route: the write, then forgetting only what it really changed. */
+    const route = (change: { hide?: InboxPull[]; show?: string[]; hide_repos?: string[]; show_repos?: string[] }) => {
+      const before = hidden.repos().map((repo) => repo.key);
+      hidden.change({ hide: (change.hide ?? []).map((pull) => ({ key: pull.key, title: pull.title, url: pull.url })), show: change.show ?? [], hide_repos: (change.hide_repos ?? []).map((key) => ({ key, label: key })), show_repos: change.show_repos ?? [] }, new Date());
+      const changed = reposChangedOf(before, hidden.repos().map((repo) => repo.key));
+      if (changed.length > 0) {
+        risk.forgetRepos(changed);
+        auto.forgetRepos(changed);
+      }
+      return changed;
+    };
+    return { w, risk, auto, read, settle, route };
+  }
+
+  test("the newest PR hidden on its own, then shown again: judged while hidden, the watermark as before, no agent", async () => {
+    const { w, read, settle, route } = world();
+    route({ hide: [pr(50)] });
+    read([pr(40), pr(50)]);
+    await settle();
+    expect(w.diffs.sort()).toEqual([pr(40).key, pr(50).key]);
+    route({ show: [pr(50).key] });
+    read([pr(40), pr(50)]);
+    await settle();
+    expect(w.started).toEqual([]);
+    // The watermark is #50, as before: the next PR opened starts.
+    read([pr(40), pr(50), pr(51)]);
+    await settle();
+    expect(w.started).toEqual([pr(51).key]);
+  });
+
+  test("a PR hidden on its own and pushed while hidden: judged at the push, as before; Show again starts nothing more", async () => {
+    const { w, read, settle, route } = world();
+    w.level = () => "low";
+    read([pr(40)]);
+    await settle();
+    route({ hide: [pr(40)] });
+    w.level = () => "high";
+    const pushed = pr(40, head(40, "d"));
+    read([pushed]);
+    await settle();
+    expect(w.started).toEqual([pr(40).key]);
+    route({ show: [pr(40).key] });
+    read([pushed]);
+    await settle();
+    expect(w.started).toEqual([pr(40).key]);
+  });
+
+  test("a repository hidden, then shown with its highest PR merged meanwhile: an older PR reopened starts nothing; the watermark is kept", async () => {
+    const { w, auto, read, settle, route } = world();
+    read([pr(80), pr(100)]);
+    await settle();
+    expect(route({ hide_repos: [REPO] })).toEqual([REPO]);
+    expect(route({ show_repos: [REPO] })).toEqual([REPO]);
+    read([pr(80)]);
+    await settle();
+    read([pr(80), pr(95)]);
+    await settle();
+    expect(w.started).toEqual([]);
+    expect((await auto.waiting()).high).toContain(pr(95).key);
+    read([pr(80), pr(95), pr(101)]);
+    await settle();
+    expect(w.started).toEqual([pr(101).key]);
+  });
+
+  for (const [held, at] of [[1, "its thread check"], [2, "the start's own thread check"]] as const) {
+    test(`a Hide landing while a start is on its way (${at}): no agent starts`, async () => {
+      let calls = 0;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let reached!: () => void;
+      const waiting = new Promise<void>((resolve) => (reached = resolve));
+      const { w, read, settle, route } = world({
+        hasThread: async () => {
+          if (++calls === held) {
+            reached();
+            await gate;
+          }
+          return false;
+        },
+      });
+      read([pr(40)]);
+      await settle();
+      read([pr(40), pr(41)]);
+      await waiting;
+      route({ hide_repos: [REPO] });
+      release();
+      await settle();
+      expect(calls).toBe(held);
+      expect(w.started).toEqual([]);
+    });
+  }
+
+  test("a judgment running when the repository is hidden: dropped if waiting, kept nowhere and acting on nothing if running, even after Show again", async () => {
+    const { w, risk, read, settle, route } = world();
+    w.level = () => "low";
+    read([pr(40), pr(41), pr(42), pr(43)]);
+    await settle();
+    // Each PR pushed: three run (held), one waits.
+    let release!: () => void;
+    w.gate = new Promise<void>((resolve) => (release = resolve));
+    w.level = () => "high";
+    const h1 = [40, 41, 42, 43].map((n) => pr(n, head(n, "1")));
+    read(h1);
+    for (let i = 0; i < 200 && w.diffs.length < 7; i++) await Bun.sleep(2);
+    expect(risk.answer().pending).toBe(4);
+    route({ hide_repos: [REPO] });
+    expect(risk.answer().pending).toBe(3);
+    route({ show_repos: [REPO] });
+    release();
+    w.gate = null;
+    await settle();
+    expect(w.diffs).toHaveLength(7);
+    expect(h1.map((pull) => risk.levelOf(pull))).toEqual([null, null, null, null]);
+    expect(w.started).toEqual([]);
+    // Pushed again while it was hidden: read whole again, those heads wait for the person.
+    const h2 = [40, 41, 42, 43].map((n) => pr(n, head(n, "2")));
+    read(h2);
+    await settle();
+    expect(w.started).toEqual([]);
+    // A push after that starts, as on any repository.
+    read([pr(40, head(40, "3")), ...h2.slice(1)]);
+    await settle();
+    expect(w.started).toEqual([pr(40).key]);
+  });
+
+  test("a hide or Show again that changes nothing forgets nothing: another repository's new PR still starts", async () => {
+    const { w, read, settle, route } = world();
+    route({ hide_repos: [OTHER] });
+    read([pr(80)]);
+    await settle();
+    expect(route({ hide_repos: [OTHER] })).toEqual([]);
+    expect(route({ show_repos: [REPO] })).toEqual([]);
+    read([pr(80), pr(81)]);
+    await settle();
+    expect(w.started).toEqual([pr(81).key]);
+    expect(reposChangedOf([OTHER], [REPO])).toEqual([REPO, OTHER]);
+  });
+});
+
+describe("On this computer: a hidden repository lists nothing", () => {
+  const origin = new Map([
+    ["/work/busy", `${HOST}/${BUSY}`],
+    ["/work/busy-2", `${HOST}/${BUSY}`],
+    ["/work/ledger", `${HOST}/${LEDGER}`],
+  ]);
+  const projects = [{ id: "prj_busy", root: "/work/busy" }, { id: "prj_ledger", root: "/work/ledger" }, { id: "prj_busy2", root: "/work/busy-2" }, { id: "prj_plain", root: "/work/notes" }];
+
+  test("its projects leave the list; every other project stays, in its order", () => {
+    const hidden = createInboxPullHidden(dir);
+    const shown = () => localProjectsShown(projects, (root) => origin.get(root) ?? null, (repo) => hidden.hasRepo(repo)).map((p) => p.id);
+    expect(shown()).toEqual(["prj_busy", "prj_ledger", "prj_busy2", "prj_plain"]);
+    hidden.change({ hide: [], show: [], hide_repos: [{ key: `${HOST}/${BUSY}`, label: "busy-fork" }] }, new Date());
+    expect(shown()).toEqual(["prj_ledger", "prj_plain"]);
+  });
+
+  test("a read that left it out (hidden then): none of its branches until a read lists its PRs; other projects as the read says", () => {
+    const origins = [{ project_id: "prj_busy", host: HOST, repo: BUSY }, { project_id: "prj_ledger", host: HOST, repo: LEDGER }];
+    const whileHidden = pullProjectsOf(origins, (repo) => repo === `${HOST}/${BUSY}`);
+    expect(localRepoUnread(whileHidden, "prj_busy")).toBe(true);
+    expect(localRepoUnread(whileHidden, "prj_ledger")).toBe(false);
+    expect(localRepoUnread(whileHidden, "prj_plain")).toBe(false);
+    expect(localRepoUnread(pullProjectsOf(origins, () => false), "prj_busy")).toBe(false);
+    expect(localRepoUnread(null, "prj_busy")).toBe(false);
+  });
+});
+
+describe("a PR of a hidden repository the person opens is read", () => {
+  test("a thread's referenced file in it is read on demand (the PR, then the file); the lists still never name the repository", async () => {
+    const g = gh();
+    g.others = [...range(LEDGER, 1, 2)];
+    const contents = Buffer.from("export const retries = 3;\n").toString("base64");
+    const run = g.run;
+    g.run = (async (cli, args) => {
+      const endpoint = args.find((a) => a.startsWith("repos/"));
+      if (cli === "gh" && endpoint) {
+        g.calls.push(args);
+        if (endpoint === `repos/${BUSY}/pulls/1000`) {
+          return { stdout: JSON.stringify({ number: 1000, html_url: `https://github.com/${BUSY}/pull/1000`, title: "PR 1000", user: { login: "tomas" }, state: "open", merged: false, merged_at: null, draft: false, base: { ref: "main" }, head: { ref: "b1000", sha: "f".repeat(40), repo: { full_name: BUSY } }, additions: 1, deletions: 1, changed_files: 1, updated_at: "2026-11-19T10:00:00Z", requested_reviewers: [], body: "" }), stderr: "", exitCode: 0 };
+        }
+        if (endpoint.startsWith(`repos/${BUSY}/contents/src%2Fretry.ts?ref=`)) return { stdout: `${contents}\n`, stderr: "", exitCode: 0 };
+        return { stdout: "", stderr: "gh: Not Found (HTTP 404)", exitCode: 1 };
+      }
+      return run(cli, args);
+    }) as RefRunner;
+    const l = lists(g);
+    l.hideRepo();
+    await l.settled();
+    const before = g.calls.length;
+    const file = await l.pulls.file(keyOf(BUSY, 1000), "src/retry.ts", l.wanted());
+    expect(file?.contents).toBe("export const retries = 3;\n");
+    expect(g.calls.slice(before).map((args) => args.find((a) => a.startsWith("repos/")))).toEqual([`repos/${BUSY}/pulls/1000`, `repos/${BUSY}/contents/src%2Fretry.ts?ref=${"f".repeat(40)}`]);
+    // A list read after it still names the hidden repository nowhere.
+    const after = g.calls.length;
+    await l.settled();
+    expect(g.naming(BUSY, after)).toEqual([]);
+    // Shown again, the lists read it, and a read by hand is no longer needed.
+    l.showRepo();
+    expect(await l.pulls.file(keyOf(BUSY, 999), "src/retry.ts")).toBeNull();
   });
 });

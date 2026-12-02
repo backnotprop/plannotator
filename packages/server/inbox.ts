@@ -396,7 +396,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
-import { pullProjectsOf } from "./inbox-pull-hidden-reads";
+import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { createInboxPullReviewed, createInboxPullReviewedRoute } from "./inbox-pull-reviewed";
 import { createInboxPullDocket, createInboxPullDocketRoute } from "./inbox-pull-docket";
 import { createShipReader } from "./inbox-ship-read";
@@ -1743,7 +1743,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // PR risk ranking (inbox-pull-risk.ts): judged in the background from the list reads below, while Code review is on and rules exist.
   let pullRiskAuto: PullRiskAuto | null = null;
-  const pullRisk = createPullRisk({ dataDir, pulls, roots: (key) => pullRoots(key), isOn: () => codeReviewOn(), branchesOn: () => branchReviewsOn(), onJudged: (pull, level, earlier) => pullRiskAuto?.judged(pull, level, earlier), autoRuns: () => pullRiskAuto?.runs() ?? {}, hidden: (key) => pullHidden.has(key), repoHidden: (repo) => pullHidden.hasRepo(repo), ...options.pullRisk });
+  const pullRisk = createPullRisk({ dataDir, pulls, roots: (key) => pullRoots(key), isOn: () => codeReviewOn(), branchesOn: () => branchReviewsOn(), onJudged: (pull, level, earlier) => pullRiskAuto?.judged(pull, level, earlier), autoRuns: () => pullRiskAuto?.runs() ?? {}, repoHidden: (repo) => pullHidden.hasRepo(repo), ...options.pullRisk });
   // Branch reviews (inbox-branch-service.ts): agents report a branch ready for review; nothing in it runs by itself.
   const branchService = createInboxBranchService({
     store,
@@ -1771,10 +1771,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const project of store.listProjects().reverse()) if (!seen.has(project.id)) seen.set(project.id, project);
     return [...seen.values()];
   };
+  // A project on a hidden repository lists nothing here, and one the last read left out (hidden then) no branch until
+  // a read lists its PRs (inbox-pull-hidden-reads.ts).
   const localSkip = (projectId: string, branch: string, head: string) =>
-    (!!lastReviewsRead && localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head)) ||
+    (!!lastReviewsRead && (localRepoUnread(lastReviewsRead, store.canonicalProjectId(projectId)) || localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head))) ||
     (branchReviewsOn() && branchService.reported(projectId, branch));
-  const localWork = createInboxLocalWork({ runtime: gitRuntime, projects: localProjects, skip: localSkip });
+  const localRepoOf = (root: string) => {
+    const repo = repos.peek(root);
+    return repo?.host ? inboxPullRepoKey(repo.host, repo.display) : null;
+  };
+  const localWork = createInboxLocalWork({ runtime: gitRuntime, projects: () => localProjectsShown(localProjects(), localRepoOf, (repo) => pullHidden.hasRepo(repo)), skip: localSkip });
   // The person's comments on that work in the review page, kept with no thread (inbox-local-review.ts).
   const localReviews = createInboxLocalReviews(dataDir);
   // Its + (inbox-local-refs.ts): any branch or worktree folder of a project, or a folder New message's folder opener
@@ -6138,6 +6144,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     levelOf: (pull) => pullRisk.levelOf(pull),
     hasThread: async (pull) => machines?.pullLinkedThere(pull.key) === true || !!linkInboxPulls([pull], pullLinkStore, new Map([[`${pull.host}/${pull.repo}`.toLowerCase(), await pullRepoProjects(pull)]]), pullOwnersNow())[pull.key],
     settled: (run) => pullRiskAutoSettled(pullLinkStore, run),
+    repoHidden: (repo) => pullHidden.hasRepo(repo),
     start: pullRiskAutoStart({
       ...pullRiskAutoPick,
       store,
@@ -7186,12 +7193,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // its own write, never behind "N new".
         const before = threadsHiddenNow();
         const at = new Date();
+        const reposBefore = pullHidden.repos().map((repo) => repo.key);
         pullHidden.change({ hide, show: input.show, hide_repos: input.hide_repos, show_repos: input.show_repos }, at);
-        // A repository hidden or shown again is read without, or with, on the next list (inbox-pull-hidden-reads.ts):
-        // Reviews' kept read is not served meanwhile, and the automatic agents take none of its PRs for new ones.
-        const reposChanged = [...input.hide_repos.map((repo) => repo.key), ...input.show_repos];
+        // A repository really hidden or shown again is read without, or with, on the next list (inbox-pull-hidden-reads.ts):
+        // its waiting risk judgments go, and the automatic agents take none of its PRs for new ones until it is read whole.
+        const reposChanged = reposChangedOf(reposBefore, pullHidden.repos().map((repo) => repo.key));
         if (reposChanged.length > 0) {
-          lastReviewsRead = null;
+          pullRisk.forgetRepos(reposChanged);
           pullRiskAuto?.forgetRepos(reposChanged);
         }
         if (rehid.length > 0 || input.show_threads.length > 0) pullHidden.rehide({ hide: rehid, show: input.show_threads }, at);
