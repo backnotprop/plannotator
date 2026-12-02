@@ -1060,9 +1060,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    Settings, Drafts and What's new scroll themselves, which clips them to their corners already. */
 .ib-main > :is(.ib-pane, .ib-view:not(.ib-full), .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { overflow: var(--ib-clip-s, visible); }
 .ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 var(--ib-pane-r) var(--ib-pane-r); }
-/* The pane against the window's right edge (the last one: the list alone, a thread, a file beside it, a page) runs
-   to the edge: square right corners, and its ring falls past the edge, so no line doubles the window's. */
-.ib-main > :last-child, :where(.ib-main > .ib-panehost:last-child) > .ib-panedock > :last-child, .ib-main > .ib-listcol:last-child > .ib-lbody { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+/* The pane against the window's right edge (the last one drawn: the list alone, a thread, a file beside it, a page) runs
+   to the edge: square right corners, and its ring falls past the edge, so no line doubles the window's. With "Threads
+   side by side" on, the thread's place (panes/paneKeeper.tsx PaneDock) stays last even with no thread in it, and draws
+   nothing then (its pane node is empty): the pane before it, the list or the empty thread panel, is the one at the edge. */
+.ib-main > :last-child, .ib-main > :has(+ .ib-panehost:last-child > .ib-panedock:empty), :where(.ib-main > .ib-panehost:last-child) > .ib-panedock > :last-child, .ib-main > .ib-listcol:is(:last-child, :has(+ .ib-panehost:last-child > .ib-panedock:empty)) > .ib-lbody { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .ib-listcol { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .ib-listcol.ib-narrow { flex: none; width: 380px; border-right: 1px solid var(--ib-pane-line); }
 /* Beside a thread, off phones, the column has the sidebar's resize edge

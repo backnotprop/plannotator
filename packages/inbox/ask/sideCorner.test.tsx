@@ -227,7 +227,8 @@ test.skipIf(!hasDom)("the pane against the window's right edge (no gutter there,
   expect(cutPane()).not.toBeNull();
   // The edge layers keep the pane's own square top-right corner.
   const rim = document.querySelector<HTMLElement>('[data-side-scoop-edge] .ib-sc-rim');
-  if (rim) expect(rim.style.borderTopRightRadius).toBe('0px');
+  expect(rim).not.toBeNull();
+  expect(rim!.style.borderTopRightRadius).toBe('0px');
   // Flush with the bottom edge too: the pocket would be a hole, so nothing is cut and no circle shows uncut.
   boxes[1] = ['.ib-main > section.ib-pane', { left: 628, top: 0, right: 1440, bottom: 900 }];
   window.dispatchEvent(new Event('resize'));
