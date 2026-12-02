@@ -17,6 +17,7 @@ import { act, useMemo, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import type { InboxToastModel } from '../components/Toast';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ReviewsList, ReviewsMenu, reviewLinksOf } = (hasDom ? await import('./ReviewsList') : {}) as typeof import('./ReviewsList');
@@ -257,7 +258,7 @@ test('Approve asks once, then approves each PR through the review route at the h
   $('[data-reviews-pick-done]')!.focus();
   click($('[data-reviews-pick-done]')!);
   await settle();
-  expect(document.activeElement).toBe(rowEl(9));
+  expectFocusOn(rowEl(9));
 });
 
 test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusals stay picked with the forge’s words; nothing else starts meanwhile', async () => {
