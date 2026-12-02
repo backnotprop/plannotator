@@ -357,17 +357,21 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
     }
     expect(scaleOf(host!)).toBe(before);
     expect(inline.getAttribute('aria-label')).not.toMatch(/wheel/i);
-    // A sideways two-finger swipe is the drawing's: it pans, and the page does not go back a page. (A new gesture: the
-    // page scroll above keeps its meaning until the wheel rests.)
-    await act(() => new Promise((resolve) => setTimeout(resolve, WHEEL_LATCH_MS + 20)));
+    // A sideways two-finger swipe is the drawing's: it pans, and the page does not go back a page. It starts at once,
+    // while the page scroll above still holds the wheel: a few clearly sideways events take the wheel over.
     {
+      const start = performance.now();
       const x = xOf(host!);
-      let event: WheelEvent | null = null;
+      const events: WheelEvent[] = [];
       await act(async () => {
-        event = wheel(inline, { deltaX: 60, deltaY: 4 });
+        for (let i = 0; i < 6; i += 1) events.push(wheel(inline, { deltaX: 15, deltaY: 4 }));
       });
-      expect(event!.defaultPrevented).toBe(true);
-      expect(xOf(host!)).toBeCloseTo(x - 60, 5);
+      expect(performance.now() - start).toBeLessThan(WHEEL_LATCH_MS);
+      const prevented = events.filter((event) => event.defaultPrevented).length;
+      // From the first event it takes over, every one is the drawing's.
+      expect(prevented).toBeGreaterThanOrEqual(4);
+      expect(events.slice(events.length - prevented).every((event) => event.defaultPrevented)).toBe(true);
+      expect(xOf(host!)).toBeCloseTo(x - 15 * prevented, 5);
       expect(scaleOf(host!)).toBe(before);
     }
     // A trackpad pinch arrives as a wheel with ctrlKey; Cmd+wheel on a Mac.

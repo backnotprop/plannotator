@@ -59,19 +59,30 @@ export function wheelIntent(event: WheelLike, mode: CameraWheelMode, pageHeight:
   return { kind: 'pan', dx: -dx, dy: -dy };
 }
 
-/** What a wheel gesture over an inline canvas started as, kept until the wheel rests `WHEEL_LATCH_MS`. */
+/** What a wheel gesture over an inline canvas started as, kept until `until`: `WHEEL_LATCH_MS` after its last event
+ * that agreed with it. `against`: a run of events clearly the other way (how many, and when the run began). */
 export interface WheelLatch {
   readonly kind: 'page' | 'pan';
   readonly until: number;
+  readonly against?: { readonly count: number; readonly since: number };
 }
+
+/** An event is clearly the other way when its main axis is at least this many times the other… */
+const WHEEL_CLEAR_RATIO = 2;
+/** …and a run of such events this long (in events, or in ms from its first) switches the latch. */
+export const WHEEL_SWITCH_EVENTS = 3;
+export const WHEEL_SWITCH_MS = 80;
 
 /**
  * `wheelIntent`, with one wheel gesture keeping the meaning it started with (the image viewer's `WHEEL_LATCH_MS`). Inline
  * (`modifier`), a gesture that started as the page's scroll stays the page's, so a slightly diagonal two-finger scroll
  * never nudges the drawing sideways; one that started as a sideways pan stays a pan (its vertical drift moves nothing).
- * An event the page may not be stopped from scrolling with (`cancelable` false: the browser already scrolls the page)
- * is the page's, and so is the rest of its gesture. A pinch and Ctrl/Cmd+wheel zoom whatever the gesture was. A canvas
- * that owns the screen keeps the per-event rule.
+ * Only events that agree with the latch renew it, so it lapses `WHEEL_LATCH_MS` after the gesture stops going its way;
+ * and a run of events clearly the other way (`WHEEL_SWITCH_EVENTS` of them, or `WHEEL_SWITCH_MS`) switches it at once:
+ * a page scroll's long momentum tail never holds a sideways swipe, and a pan's never holds a page scroll.
+ * An inline event the page may not be stopped from scrolling with (`cancelable` false: the browser already scrolls the
+ * page) is the page's, and one that starts a gesture makes the gesture the page's. A pinch and Ctrl/Cmd+wheel zoom
+ * whatever the gesture was. A canvas that owns the screen keeps the per-event rule, cancelable or not.
  */
 export function latchedWheelIntent(
   event: WheelLike & { readonly cancelable: boolean },
@@ -80,20 +91,28 @@ export function latchedWheelIntent(
   latch: WheelLatch | null,
   now: number,
 ): { readonly intent: WheelIntent; readonly latch: WheelLatch | null } {
+  if (mode !== 'modifier') return { intent: wheelIntent(event, mode, pageHeight), latch: null };
   const held = latch !== null && now < latch.until ? latch : null;
-  if (!event.cancelable) {
-    return { intent: { kind: 'page' }, latch: mode === 'modifier' ? { kind: 'page', until: now + WHEEL_LATCH_MS } : held };
-  }
+  if (!event.cancelable) return { intent: { kind: 'page' }, latch: held ?? { kind: 'page', until: now + WHEEL_LATCH_MS } };
   const intent = wheelIntent(event, mode, pageHeight);
-  if (mode !== 'modifier' || event.ctrlKey || event.metaKey) return { intent, latch: held };
+  if (event.ctrlKey || event.metaKey) return { intent, latch: held };
   const { dx, dy } = wheelTravel(event, pageHeight);
-  const still = Math.abs(dx) < WHEEL_DEAD_PX && Math.abs(dy) < WHEEL_DEAD_PX;
-  if (held) {
-    const kept = still ? held : { kind: held.kind, until: now + WHEEL_LATCH_MS };
-    return { intent: held.kind === 'page' ? { kind: 'page' } : { kind: 'pan', dx: -dx, dy: 0 }, latch: kept };
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  const still = ax < WHEEL_DEAD_PX && ay < WHEEL_DEAD_PX;
+  if (!held) return { intent, latch: still ? null : { kind: intent.kind === 'pan' ? 'pan' : 'page', until: now + WHEEL_LATCH_MS } };
+  const as = (kind: WheelLatch['kind']): WheelIntent => (kind === 'page' ? { kind: 'page' } : { kind: 'pan', dx: -dx, dy: 0 });
+  if (still) return { intent: as(held.kind), latch: held };
+  const agrees = held.kind === 'pan' ? ax > ay : ay >= ax;
+  if (agrees) return { intent: as(held.kind), latch: { kind: held.kind, until: now + WHEEL_LATCH_MS } };
+  const clearlyAgainst = held.kind === 'pan' ? ay >= ax * WHEEL_CLEAR_RATIO : ax >= ay * WHEEL_CLEAR_RATIO;
+  if (!clearlyAgainst) return { intent: as(held.kind), latch: held };
+  const run = { count: (held.against?.count ?? 0) + 1, since: held.against?.since ?? now };
+  if (run.count >= WHEEL_SWITCH_EVENTS || now - run.since >= WHEEL_SWITCH_MS) {
+    const kind = held.kind === 'pan' ? 'page' : 'pan';
+    return { intent: as(kind), latch: { kind, until: now + WHEEL_LATCH_MS } };
   }
-  if (still) return { intent, latch: null };
-  return { intent, latch: { kind: intent.kind === 'pan' ? 'pan' : 'page', until: now + WHEEL_LATCH_MS } };
+  return { intent: as(held.kind), latch: { ...held, against: run } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -146,10 +165,11 @@ function hardAxis(value: number, [min, max]: readonly [number, number]): number 
 }
 
 /**
- * Room past a bound that a program-made move gave the view (a reveal, a note making room, a resize), per axis: positive
- * past the far bound (the view's x or y above its range), negative past the near one, 0 for none. The view may rest
- * there; a hand that brings it back toward the bounds takes the room away as it goes (`keepSlack`), 1:1, and a stretch
- * past it springs back to it, not to the bound. A gesture's own stretch is never slack.
+ * Room past a bound that a program-made move gave the view to show a particular thing (a reveal, a note making room;
+ * never more than `inSight` allows), per axis: positive past the far bound (the view's x or y above its range),
+ * negative past the near one, 0 for none. The view may rest there; a hand that brings it back toward the bounds takes
+ * the room away as it goes (`keepSlack`), 1:1, and a stretch past it springs back to it, not to the bound. A gesture's
+ * own stretch is never slack, and neither is a resize or a new drawing size (the view comes back inside the bounds).
  */
 export interface CameraSlack {
   readonly x: number;
@@ -174,6 +194,23 @@ export function overshoot(view: CameraView, content: CameraSize, frame: CameraSi
   const r = ranges(view, content, frame);
   const past = (v: number, [min, max]: readonly [number, number]) => (v > max ? v - max : v < min ? v - min : 0);
   return { x: past(view.x, r.x), y: past(view.y, r.y) };
+}
+
+/** However far a program moves the drawing past a bound, at least this much of it (or half of it, if that is less, and
+ * never more than the frame) stays in the frame on each axis. */
+export const SLACK_SHOWN_PX = 120;
+
+/** A program-made move (a reveal, a note making room) held back where it would leave less than `SLACK_SHOWN_PX` of the
+ * drawing in the frame. Inside the bounds it is never held back. */
+export function inSight(view: CameraView, content: CameraSize, frame: CameraSize): CameraView {
+  const r = ranges(view, content, frame);
+  const axis = (v: number, drawn: number, room: number, [min, max]: readonly [number, number]) => {
+    const need = Math.min(SLACK_SHOWN_PX, drawn / 2, room);
+    return hardAxis(v, [Math.min(min, need - drawn), Math.max(max, room - need)]);
+  };
+  const x = axis(view.x, content.width * view.scale, frame.width, r.x);
+  const y = axis(view.y, content.height * view.scale, frame.height, r.y);
+  return x === view.x && y === view.y ? view : { ...view, x, y };
 }
 
 /** `slack` once the hand has the view at `view`: it only shrinks, to what is left of it toward the bounds, never grows. */
@@ -259,6 +296,9 @@ export const MOMENTUM_MAX_TRAVEL_PX = 400;
 export const MOMENTUM_MIN_SPEED = 0.3;
 /** The coast stops below this speed (px/ms). */
 export const MOMENTUM_STOP_SPEED = 0.03;
+/** A press on a coast faster than this (px/ms) only catches it; at or below it (the slow tail, which looks still) the
+ * press stops the coast and is a click as well. */
+export const COAST_CATCH_SPEED = 0.15;
 /** The release velocity is the hand's over its last this many ms (an older pause is not a throw). */
 export const MOMENTUM_WINDOW_MS = 80;
 

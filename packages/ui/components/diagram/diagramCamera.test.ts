@@ -13,6 +13,7 @@ import {
   EDGE_GAP_SHARE,
   EDGE_STRETCH_PX,
   interpolateView,
+  inSight,
   keepSlack,
   latchedWheelIntent,
   NO_SLACK,
@@ -107,11 +108,59 @@ describe('wheel', () => {
       expect(intents.map(i => i.kind)).toEqual(['page', 'pan']);
     });
 
-    test('an event the page cannot be stopped from scrolling with is the page’s, and so is the rest of its gesture', () => {
+    test('inline, an event the page cannot be stopped from scrolling with is the page’s, and so is the rest of its gesture', () => {
       const intents = run('modifier', [{ t: 0, deltaX: 40, deltaY: 2, cancelable: false }, { t: 16, deltaX: 40, deltaY: 2 }]);
       expect(intents.map(i => i.kind)).toEqual(['page', 'page']);
-      // Never held, even where the canvas owns the screen.
-      expect(run('always', [{ t: 0, deltaX: 40, deltaY: 30, cancelable: false }])[0]).toEqual({ kind: 'page' });
+    });
+
+    test('where the canvas owns the screen, an event that cannot be held still pans (was: the page’s, a dead gesture)', () => {
+      expect(run('always', [{ t: 0, deltaX: 40, deltaY: 30, cancelable: false }, { t: 16, deltaX: 0, deltaY: 30, cancelable: false }]))
+        .toEqual([{ kind: 'pan', dx: -40, dy: -30 }, { kind: 'pan', dx: -0, dy: -30 }]);
+    });
+
+    /** `count` events `every` ms apart from `t0`, each `dx` × `dy`. */
+    const events = (t0: number, count: number, every: number, deltaX: number, deltaY: number): Step[] =>
+      Array.from({ length: count }, (_, i) => ({ t: t0 + i * every, deltaX, deltaY }));
+
+    test('after a sideways pan and its momentum, a vertical scroll is the page’s within 250 ms, never for the gesture’s length', () => {
+      // A pan, its momentum tail of small sideways events, then the fingers scroll down at once.
+      const pan = [...events(0, 10, 16, 30, 1), ...events(160, 40, 16, 1, 0.2)];
+      const lastSideways = pan[pan.length - 1]!.t;
+      const down = events(lastSideways + 16, 40, 16, 0, 30);
+      const intents = run('modifier', [...pan, ...down]).slice(pan.length);
+      const firstPage = intents.findIndex(i => i.kind === 'page');
+      expect(firstPage).toBeGreaterThanOrEqual(0);
+      expect(down[firstPage]!.t - lastSideways).toBeLessThanOrEqual(250);
+      expect(intents.slice(firstPage).every(i => i.kind === 'page')).toBe(true);
+      // A slow wheel (a notch every 100 ms) after a pan: its second notch is the page's.
+      const slow = run('modifier', [...events(0, 5, 16, 30, 1), ...events(180, 3, 100, 0, 100)]).slice(5);
+      expect(slow.map(i => i.kind)).toEqual(['pan', 'page', 'page']);
+    });
+
+    test('a vertical scroll that drifts after a pan is never held longer than 250 ms after the sideways events stop leading', () => {
+      // Down and a little sideways (not clearly either way): no switch, but nothing renews the pan either.
+      const intents = run('modifier', [...events(0, 5, 16, 30, 1), ...events(80, 30, 16, 10, 15)]).slice(5);
+      const firstPage = intents.findIndex(i => i.kind === 'page');
+      expect(firstPage).toBeGreaterThanOrEqual(0);
+      // Measured from its first event, the first that the sideways events no longer led.
+      expect(firstPage * 16).toBeLessThanOrEqual(WHEEL_LATCH_MS);
+    });
+
+    test('after a page scroll and its long momentum tail, a deliberate sideways swipe pans within 250 ms of its start', () => {
+      // A scroll down, then macOS momentum events up to the moment the fingers land and swipe sideways.
+      const scroll = [...events(0, 10, 16, 0, 30), ...events(160, 30, 16, 0, 1)];
+      const start = 160 + 30 * 16;
+      const swipe = events(start, 40, 16, 30, 1);
+      const intents = run('modifier', [...scroll, ...swipe]).slice(scroll.length);
+      const firstPan = intents.findIndex(i => i.kind === 'pan');
+      expect(firstPan).toBeGreaterThanOrEqual(0);
+      expect(swipe[firstPan]!.t - start).toBeLessThanOrEqual(250);
+      // From there on the whole swipe pans (its own events never renewed the page's latch: was page for all 40).
+      expect(intents.slice(firstPan).every(i => i.kind === 'pan')).toBe(true);
+      // It switches on its third event; a slow one (an event every 90 ms) once its run is 80 ms old.
+      expect(intents.slice(0, 3).map(i => i.kind)).toEqual(['page', 'page', 'pan']);
+      const slow = run('modifier', [...events(0, 10, 16, 0, 30), ...events(176, 2, 90, 30, 1)]).slice(10);
+      expect(slow.map(i => i.kind)).toEqual(['page', 'pan']);
     });
 
     test('a pinch zooms whatever the gesture was; the screen-owning canvas keeps the per-event rule', () => {
@@ -223,6 +272,22 @@ describe('bounds', () => {
     const left = keepSlack(slack, half, content, frame);
     expect(left).toEqual({ x: 50, y: 0 });
     expect(clampView(half, content, frame, left)).toBe(half);
+  });
+
+  test('a program’s move past a bound keeps 120 px of the drawing in the frame (half of a small one); inside the bounds it is untouched', () => {
+    const shown = (v: CameraView, drawn: number, room: number) => Math.min(room, v.x + drawn * v.scale) - Math.max(0, v.x);
+    // Far right and far left of the frame.
+    for (const x of [5000, -9000]) {
+      const held = inSight({ x, y: 0, scale: 1 }, content, frame);
+      expect(shown(held, content.width, frame.width)).toBeCloseTo(120, 9);
+    }
+    const small = { width: 100, height: 100 };
+    expect(shown(inSight({ x: 5000, y: 0, scale: 1 }, small, frame), small.width, frame.width)).toBeCloseTo(50, 9);
+    // A little past a bound (less than that would hide) and inside the bounds: as asked.
+    const near = { x: 600, y: 0, scale: 1 };
+    expect(inSight(near, content, frame)).toBe(near);
+    const inside = { x: -100, y: -100, scale: 1 };
+    expect(inSight(inside, content, frame)).toBe(inside);
   });
 
   test('a coast from a program’s room does not jump into the bounds on its first frame', () => {

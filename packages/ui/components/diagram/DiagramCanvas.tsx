@@ -261,7 +261,8 @@ export function DiagramCanvas({
       const { intent, latch } = latchedWheelIntent(event, wheelZoom, event.deltaMode === 2 ? host.clientHeight : 0, wheelLatchRef.current, now);
       wheelLatchRef.current = latch;
       if (intent.kind === 'page') return;
-      event.preventDefault();
+      // Where the canvas owns the screen, an event the browser will not let go of still pans.
+      if (event.cancelable) event.preventDefault();
       if (intent.kind === 'zoom') wheelZoomBy(intent.factor, event.clientX, event.clientY);
       else if (intent.dx !== 0 || intent.dy !== 0) wheelPan(intent.dx, intent.dy);
     };
@@ -542,7 +543,8 @@ export function DiagramCanvas({
       // for a focus made there). A quick second tap on it is a second tap (it
       // closes the card the first opened): zooming to a part is a mouse's
       // double click; a finger zooms with a double tap on empty space.
-      if (element !== null) {        onClickElement(element, event.shiftKey, { clientX: event.clientX, clientY: event.clientY });
+      if (element !== null) {
+        onClickElement(element, event.shiftKey, { clientX: event.clientX, clientY: event.clientY });
         return;
       }
       // Empty space waits for a second tap.
