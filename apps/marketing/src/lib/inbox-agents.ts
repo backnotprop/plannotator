@@ -1934,8 +1934,8 @@ export const AGENTS: Agent[] = [
       { text: 'A wake says how many files you attached. Your agent fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; NA:369,375 (fetch_file through the door)' },
       { text: 'Your computer must be awake for it to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
       {
-        text: 'Poke and Town can be woken but can’t answer in the Inbox: they can’t run `plannotator`, and they reach other tools only as remote MCP servers, which the Inbox doesn’t offer.',
-        src: 'web poke.com/docs/mcp-servers, town.com/docs/integrations/mcp-servers, town.com/docs/routines/custom-routines/tools (no shell); packages/server/inbox-agent-door.ts:21 (the door is not MCP and answers this computer only)',
+        text: 'Poke and Town can be woken but can’t answer in the Inbox: they can’t run `plannotator`, and the Inbox has no MCP server for agents in the cloud. Its MCP server is for agents on your computer.',
+        src: 'web poke.com/docs/mcp-servers (custom MCP servers, and `npx poke@latest tunnel` to one on localhost), town.com/docs/integrations/mcp-servers (Streamable HTTP MCP servers), town.com/docs/routines/custom-routines/tools (no shell); packages/server/inbox.ts `/mcp` (no token: this machine only); packages/server/inbox-agent-door.ts:21 (the door is not MCP and answers this computer only)',
       },
     ],
     examples: [
