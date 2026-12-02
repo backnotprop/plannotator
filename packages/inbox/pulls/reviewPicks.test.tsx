@@ -27,6 +27,7 @@ const docket = (hasDom ? await import('./docket') : {}) as typeof import('./dock
 const { forgetBulkRuns, CONFIRM_PAUSE_MS } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
 const { forgetClosed } = (hasDom ? await import('../prs/closedUndo') : {}) as typeof import('../prs/closedUndo');
 const { reviewsOfPulls } = (hasDom ? await import('./reviewsTestState') : {}) as typeof import('./reviewsTestState');
+const { HOLD_TIMING } = (hasDom ? await import('./heldReviews') : {}) as typeof import('./heldReviews');
 
 const head = (n: number) => String(n).padStart(40, 'a');
 const key = (n: number) => `github.com/harbor/api#${n}`;
@@ -300,6 +301,38 @@ test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusal
   // The next pick lets the words go.
   click(rowEl(8));
   expect(failWords(7)).toBeNull();
+});
+
+test('the list read again after a Merge, without the PR that merged: the refused one is still there, picked, with the forge’s words', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(8);
+  click(rowEl(7));
+  click(bulk('merge')!);
+  later();
+  click(bulk('merge')!);
+  await act(async () => sent[0]!.answer(200, { ok: true, key: key(8), method: 'merge', url: '' }));
+  await settle();
+  await act(async () => sent[1]!.answer(409, { error: 'GitHub won’t merge it now: the branch is behind its base.', code: 'pull_not_mergeable' }));
+  await settle();
+  expect(sent.map((s) => s.body.key)).toEqual([key(8), key(7)]);
+  expect(ran).toBe(1);
+
+  // The read the run asked for: #8 merged, so it is no longer in the list (once the list takes a new order, at once here).
+  const minMs = HOLD_TIMING.minMs;
+  HOLD_TIMING.minMs = 0;
+  try {
+    redraw({ ...MODEL, pulls: MODEL.pulls.filter((p) => p.number !== 8) });
+    await settle();
+  } finally {
+    HOLD_TIMING.minMs = minMs;
+  }
+  expect($(`[data-reviews-row="${rowOf(8).id}"]`)).toBeNull();
+  expect(rowEl(7).getAttribute('aria-pressed')).toBe('true');
+  expect(rowEl(7).querySelector('[data-reviews-fail-words]')?.getAttribute('title')).toBe('GitHub won’t merge it now: the branch is behind its base.');
+  expect(failWords(7)).toBe('GitHub won’t merge it now: the branch is behind its base.');
+  expect(picked()).toEqual(['7']);
+  expect(toasts.at(-1)).toMatchObject({ lead: 'Merged 1 pull request', detail: '#8 · 1 not merged, still selected' });
 });
 
 test('a double-click or a held Enter only arms Approve and Merge; a press of its own after the pause sends once', async () => {

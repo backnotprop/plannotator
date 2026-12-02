@@ -148,7 +148,8 @@ async function open(browser: Browser): Promise<{ context: BrowserContext; page: 
       const verb = route.request().url().split('/pulls/')[1]!.split('?')[0]!;
       asked.push(`${verb === 'review' ? body.action : verb} #${numberOf(body.key)}`);
       const target = pulls.find((p) => p.key === body.key)!;
-      if (verb === 'merge' && target === EXPORT) return route.fulfill({ status: 409, json: { error: REFUSAL, code: 'pull_not_mergeable' } });
+      // By key: `pulls` holds copies, never EXPORT itself.
+      if (verb === 'merge' && target.key === EXPORT.key) return route.fulfill({ status: 409, json: { error: REFUSAL, code: 'pull_not_mergeable' } });
       if (verb === 'merge') target.state = 'merged';
       if (verb === 'close') target.state = 'closed';
       if (verb === 'reopen') target.state = 'open';
