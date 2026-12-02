@@ -37,7 +37,6 @@ export interface ThreadPaneProps {
   sent: { at: string; checked_at: string | null; read_by?: string; recipients?: InboxSentRecipient[] } | null;
   onQuestions: (messageId: string, questions: InboxQuestion[], stateKept?: boolean) => void;
   onSentRead?: (model: ThreadModel) => Promise<boolean>;
-  readPending?: boolean;
   onPickSaves?: (ids: ReadonlySet<string>, paneClosed?: boolean) => void;
   onChanged: () => Promise<void>;
   onTakenBack?: (draft: InboxDraft) => void;

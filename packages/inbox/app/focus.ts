@@ -39,6 +39,22 @@ export function backOnClose(route: Route, phone: boolean, history: HistoryLike):
   return (phone || leavesCoveringPane(route)) && backTo(backHashOf(route), history, sameScreen);
 }
 
+/**
+ * Reviews' PR pane or diff closed by the person (×, Escape, `‹ Reviews`, a verdict sent): never a new history entry,
+ * so Back never reopens what was just closed. When this entry was opened from the screen it closes to, the close is
+ * the browser's Back to it (so Back from an open pane closes it, and closing leaves Forward to reopen it). A diff goes
+ * back to where it was opened: a layer's row in the list (its list, that layer selected) or the PR's page. Otherwise
+ * (a link, a reload) the screen under it takes this entry's place. The entry Back lands on is then written as the
+ * close wants it: an old `&back=` there never shows another layer selected.
+ */
+export function closeInPlace(route: Route, history: HistoryLike = window.history): void {
+  const list = listUnder(route);
+  for (const screen of list ? [list, route] : [route]) {
+    if (backTo(backHashOf(screen), history, sameScreen, () => writeRoute(screen, { replace: true }))) return;
+  }
+  writeRoute(route, { replace: true });
+}
+
 /** The entry a close goes back to: the layer a diff closed from (`backLayer`) is only the list's selection, not a screen. */
 export const backHashOf = (route: Route): string => hashOf({ ...route, backLayer: null });
 

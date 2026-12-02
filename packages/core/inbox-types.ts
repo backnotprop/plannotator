@@ -55,6 +55,7 @@ export * from "./inbox-initiatives";
 export * from "./inbox-tag-colours";
 // Removing an agent from a thread (approval "inbox-remove-agent-from-thread"), the same way.
 export * from "./inbox-removed";
+export * from "./inbox-words-target";
 import type { InboxRemoval } from "./inbox-removed";
 // The surface bridge's messages (the phone, PLAN step S1), the same way.
 export * from "./inbox-surface-bridge";
@@ -717,6 +718,12 @@ export interface InboxMessage {
    */
   reopened?: string[];
   /**
+   * On a root: when Mark unread reopened questions the agent was told were set aside. Their reopened note is held
+   * until the Undo window has passed (store `tellSetAside`), then names only those still open or picked; saved here
+   * so a stop or an archive inside the window does not lose it. Dropped once nothing is owed. Absent otherwise.
+   */
+  reopen_held_at?: string;
+  /**
    * On a person's note: the questions a linked computer's held message asked to mark answered in the
    * person's reply that could no longer be marked when it arrived. Absent on every other message.
    */
@@ -949,6 +956,12 @@ export interface InboxMessage {
    */
   action_report?: string[];
   /**
+   * On a person's message the Inbox wrote about a `:::run` the person ran or a `:::secret` they saved (the store's
+   * `appendPersonNote`): true. Delivered like any reply, but the words are the Inbox's, so it is never the person's
+   * "last sent" (inbox-last-sent.ts). Absent on every other message and on older records.
+   */
+  run_note?: true;
+  /**
    * On a thread's root whose subject the agent did not give: the question
    * (`<message id>/<key>`) the subject was derived from, so the thread's
    * subject follows that question's `superseded_by` chain. Null when the
@@ -1077,6 +1090,36 @@ export interface InboxMessage {
    * never see it (they read the body).
    */
   skill_reaction?: InboxSkillReaction;
+  /**
+   * On a person's reply sent by pressing Nudge on a stale line of Grid (approval "inbox-agent-grid", round 4): the
+   * start of the quiet stretch it was sent in, so the window marks the reply "Nudge from Grid" and Grid keeps that
+   * stretch on the line's bar. The body is the nudge's words. Absent on every other message; agents never see it (they
+   * read the body).
+   */
+  nudge?: InboxGridNudge;
+}
+
+/** A Grid nudge's mark on its reply (`InboxMessage.nudge`): when the quiet stretch it was sent in began (ISO). */
+export interface InboxGridNudge {
+  quiet_from: string;
+}
+
+/**
+ * What a list row carries for Grid's Nudge (`InboxListRow.grid_nudge`, approval "inbox-agent-grid", round 4), worked out
+ * on the thread's own computer (packages/server/inbox-grid-nudge.ts). Absent on a thread with no message to reply to,
+ * on a row that cannot go stale, and from an older Inbox (no Nudge there).
+ */
+export interface InboxGridNudgeRow {
+  /** The message a nudge replies to: the one the person's typed words would answer (core `inboxWordsMessage`). */
+  to: string;
+  /** The thread's newest seq there, which the nudge carries as `seen_through_seq`. */
+  seq: number;
+  /** The session a reply to `to` reaches (`inboxWordsRecipient`): the agent Nudge names and wakes. Null when none is known. */
+  agent: { host: string | null; session: string } | null;
+  /** How many of the thread's nudges were taken back: each makes the next press a new write (its key, grid-nudge-key.ts). */
+  taken: number;
+  /** The latest nudge not taken back: its time, the quiet stretch it was sent in, and the agent's first message after it (null while unanswered). */
+  last: { at: string; quiet_from: string; answered_at: string | null } | null;
 }
 
 /** A skill emoji's reply (`InboxMessage.skill_reaction`): one emoji (`isInboxReactionEmoji`) and a skill name (`isInboxReactionSkill`). */
@@ -2209,6 +2252,12 @@ export const INBOX_RECENT_ACTIVITY_HOURS = 8;
 /** How long acted.json keeps a time: longer than the view shows, so the view's reach can change without losing the record. */
 export const INBOX_ACTED_KEPT_DAYS = 30;
 
+/** `InboxListRow.last_sent` (core inbox-last-sent.ts): when the person last sent something in the thread, and its line. */
+export interface InboxRowLastSent {
+  at: string;
+  text: string;
+}
+
 /**
  * One row of the list: a thread (owner ruling 2026-10-07, "a row is a
  * thread"), with its project as a label and a filter, placed in its section.
@@ -2272,6 +2321,13 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   acted_at?: string;
   /**
+   * The person's latest send in the thread (core inbox-last-sent.ts: their reply or New message, never the Inbox's
+   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's "Show last sent"
+   * view sorts by it and shows it. Like `acted_at`, only on the list model the window and the phone read, never on
+   * anything an agent reads; absent when the person never sent anything there (or from an older Inbox).
+   */
+  last_sent?: InboxRowLastSent;
+  /**
    * The live tags the thread is in (approval "inbox-thread-tags"), `ini_` ids, oldest tag first; absent when none.
    * Like `pinned_at`, only on the list model the window and the phone read, never on anything an agent reads.
    */
@@ -2332,6 +2388,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * Only while that machine's Checklist switch is on; a linked machine's rows carry their own. Absent otherwise.
    */
   steps_progress?: { done: number; total: number; doing: string | null; at: string };
+  /** Grid's Nudge (approval "inbox-agent-grid", round 4), on a read that asks for Grid: `InboxGridNudgeRow`. */
+  grid_nudge?: InboxGridNudgeRow;
   /**
    * The thread's open PRs that are not hidden (keys; the server's inbox-pull-hidden.ts): the row menu's and the picks'
    * "Hide pull request". Only on this Inbox's own rows of the list the window and the phone read; absent when none.
@@ -4058,8 +4116,11 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `canvases`; inbox-canvas.ts in the server). Not yet its writes: a window offers no pen on its threads until then.
  * `thread-name`: its threads are renamed from a linked machine's window (`threads/:id/name`), so that window offers
  * Rename… on them.
+ * `unread-ends-read`: its `threads/:id/mark-unread` ends a Mark read too (the owner, 2026-12-01) and takes `undo` and
+ * `look_only`. To a machine without it a window sends `unread` first, then `mark-unread`, and undoes with a look and
+ * a Mark read (packages/inbox/undoMarkUnread.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "card-priority"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

@@ -1,9 +1,10 @@
 /**
  * Grid (approval "inbox-agent-grid", round 3; experimental, off by default: Settings → Capabilities → Experimental):
  * one page of every agent's work, this computer's and every linked computer's, grouped Needs you, Moving, Not moving,
- * Landed, Not started and Dropped, with a first line of plain counts and the Since line. The header's funnel narrows
- * the lines (gridFilter.ts, this window's state only); a line's Hide takes it off Grid for good (gridHide.ts), and
- * "Hidden N" at the foot lists those with Unhide.
+ * Stale, Landed, Not started and Dropped, with a first line of plain counts and the Since line. The header's funnel
+ * narrows the lines (gridFilter.ts, this window's state only); a line's Hide takes it off Grid for good (gridHide.ts),
+ * and "Hidden N" at the foot lists those with Unhide. Round 4: a stale line can be nudged (gridNudge.ts), and a line
+ * that changes group slides there (gridMotion.ts).
  *
  * Off, nothing of it runs: no row in the sidebar, no read, no write, no timer; a `#grid` address goes to the Inbox.
  * On, it draws from the list the window already holds and the agents it already knows: no read of its own (the PRs'
@@ -19,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import type { OutboxView } from '../api';
 import { createGridModel, GRID_GROUPS, GRID_HOUR, gridLandedWord, type GridGroup, type GridLine } from '../../shared/inbox/grid';
 import { useListModel } from '../data/queries/list';
 import { useInboxAgents } from '../agentsList';
@@ -36,6 +38,8 @@ import { useGridHidden } from './gridHide';
 import { gridLineMatches, gridPickCount, NO_GRID_FILTER, type GridFilter } from './gridFilter';
 import { GridFilterButton } from './GridFilterButton';
 import { GridLineView, type GridClock } from './GridLine';
+import { useGridMotion } from './gridMotion';
+import { useGridNudge } from './gridNudge';
 
 export { useGridOn };
 
@@ -73,15 +77,16 @@ function useClock(): { now: number; sitting: number } {
   return { now, sitting };
 }
 
-export function GridRoute({ on, settingsKnown, phone, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; onOpen: (thread: string) => void }) {
+/** `outbox`: the writes this Inbox holds for other machines (App's), so a held nudge reads as nudged in every window. */
+export function GridRoute({ on, settingsKnown, phone, outbox, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; onOpen: (thread: string) => void }) {
   useEffect(() => {
     if (settingsKnown && !on) writeRoute({ page: 'inbox', project: null, thread: null }, { replace: true });
   }, [settingsKnown, on]);
   if (!on) return <section className="ib-dpage" aria-busy={!settingsKnown || undefined} data-grid-waiting="" />;
-  return <GridPage phone={phone} onOpen={onOpen} />;
+  return <GridPage phone={phone} outbox={outbox} onOpen={onOpen} />;
 }
 
-function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) => void }) {
+function GridPage({ phone, outbox, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; onOpen: (thread: string) => void }) {
   const list = useListModel(useQueryClient());
   const groups = useInboxAgents();
   const labels = useSessionLabels();
@@ -113,8 +118,8 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const rows = useMemo(() => (sections ? gridRows(sections) : null), [sections]);
   const { hiddenOf, setHidden } = useGridHidden(rows, clockOf);
   const model = useMemo(
-    () => (sections && rows ? derive(gridThreads({ sections, rows, groups, machines, labels, seenOf, hiddenOf }), now) : null),
-    [derive, sections, rows, groups, machines, labels, seenOf, hiddenOf, now],
+    () => (sections && rows ? derive(gridThreads({ sections, rows, groups, machines, labels, seenOf, hiddenOf, outbox }), now) : null),
+    [derive, sections, rows, groups, machines, labels, seenOf, hiddenOf, outbox, now],
   );
   // A touch screen (a finger, no pointing): nothing shows on hover, so a tap opens a line's readout, as on a phone.
   const tap = useTouchScreen() || phone;
@@ -126,6 +131,10 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const clock = useMemo<GridClock>(() => ({ now, at: (ms) => (now - ms >= 20 * GRID_HOUR ? `${day(ms)} ` : '') + hm(ms) }), [now]);
   const onTap = useCallback((id: string) => setTapped((was) => (was === id ? null : id)), []);
   const page = useRef<HTMLElement>(null);
+  // A line that changes group slides there from where the last draw left it (gridMotion.ts).
+  useGridMotion(page, model);
+  // Nudge (gridNudge.ts): one press, the reply in the work's own thread.
+  const nudge = useGridNudge(clock.at, clockOf);
   const onHide = useCallback(
     (line: GridLine) => {
       // From the keyboard, focus goes on to the next line (or the page's heading), as the line it was on leaves. From
@@ -172,7 +181,23 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
   const since = model?.since;
   const sinceWords = since ? [since.merged ? `${since.merged} merged` : '', since.dropped ? `${since.dropped} dropped` : ''].filter(Boolean).join(' · ') : '';
   const computerOf = (line: GridLine) => (line.machine ? (machines.names.get(line.machine) ?? null) : machines.all.length > 0 ? (machines.all.find((m) => m.self)?.name ?? null) : null);
-  const lineOf = (line: GridLine) => <GridLineView key={line.id} line={line} clock={clock} phone={phone} tap={tap} computer={computerOf(line)} open={tapped === line.id} onOpen={open} onTap={onTap} onHide={onHide} observe={line.hidden ? undefined : seen.line} />;
+  const lineOf = (line: GridLine) => (
+    <GridLineView
+      key={line.id}
+      line={line}
+      clock={clock}
+      phone={phone}
+      tap={tap}
+      computer={computerOf(line)}
+      open={tapped === line.id}
+      onOpen={open}
+      onTap={onTap}
+      onHide={onHide}
+      observe={line.hidden ? undefined : seen.line}
+      sent={nudge.sent.get(line.id) ?? null}
+      onNudge={nudge.nudge}
+    />
+  );
 
   return (
     <section ref={page} className="ib-dpage ib-grid" aria-label="Grid" data-grid-page="" data-phone={phone ? '' : undefined} data-tap={tap ? '' : undefined}>
@@ -200,7 +225,7 @@ function GridPage({ phone, onOpen }: { phone: boolean; onOpen: (thread: string) 
           const cut = cap !== undefined && lines.length > cap + 1 && !more.has(id) ? cap : lines.length;
           return (
             <div key={id} role="presentation" className="ib-grid-group" data-grid-group={id}>
-              <h2 className="ib-grid-gh" data-you={id === 'you' ? '' : undefined}>
+              <h2 className="ib-grid-gh" data-you={id === 'you' ? '' : undefined} data-stale={id === 'stale' ? '' : undefined}>
                 {id === 'land' && landedWord ? `Landed ${landedWord}` : heading.heading}
                 <span className="ib-grid-n">{lines.length}</span>
               </h2>
@@ -258,7 +283,7 @@ function GridCounts({ counts }: { counts: { id: GridGroup; words: string }[] }) 
     <p className="ib-grid-ans" data-grid-counts="">
       {counts.map((c) => (
         // Every count brings its dot; the first of each row is cut off (grid.css), so a wrapped row starts with words.
-        <span key={c.id} className="ib-grid-a" data-you={c.id === 'you' ? '' : undefined}>
+        <span key={c.id} className="ib-grid-a" data-you={c.id === 'you' ? '' : undefined} data-stale={c.id === 'stale' ? '' : undefined}>
           <i className="ib-grid-dot" aria-hidden="true">
             ·
           </i>

@@ -441,8 +441,18 @@ describe('review entry assets', () => {
     });
   }
 
-  const packedBundles = ['apps/review/dist/index.html', 'apps/hook/dist/index.html', 'apps/hook/dist/review.html'];
-  for (const path of packedBundles) {
+  // Up-front bytes (page + entry chunk + stylesheet + preloaded fonts) each
+  // packed page may move on first load. Re-inlining takes the first load to
+  // roughly the whole bundle (~17 MB review, ~30 MB plan), far past these; the
+  // budget also fails when the first load itself gets heavier. A library update
+  // that grows the first load must raise its budget knowingly.
+  // Measured with @pierre/diffs 1.7.2 (patched, sem.11): review 5,846,272, plan 5,180,682.
+  const packedBundles: Record<string, number> = {
+    'apps/review/dist/index.html': 6_000_000,
+    'apps/hook/dist/index.html': 5_400_000,
+    'apps/hook/dist/review.html': 6_000_000,
+  };
+  for (const [path, upFrontBudget] of Object.entries(packedBundles)) {
     test.skipIf(!existsSync(resolve(root, path)))(`${path} loads only its entry chunk and stylesheet up front`, async () => {
       const bundle = readFileSync(resolve(root, path), 'utf8');
       const app = openPackedApp(bundle);
@@ -454,7 +464,7 @@ describe('review entry assets', () => {
         bytes += answer.body.length;
       }
       expect(upFront.length).toBeGreaterThan(0);
-      expect(bytes / bundle.length).toBeLessThan(1 / 3);
+      expect(bytes).toBeLessThanOrEqual(upFrontBudget);
     });
 
     // Packing before vite:build-import-analysis has rewritten the chunks ships

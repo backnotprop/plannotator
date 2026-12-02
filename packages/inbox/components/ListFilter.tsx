@@ -4,12 +4,14 @@
  * rule is listFilter.ts).
  *
  * - The header holds the filter icon (three lines narrowing) alone, at every width. With picks it takes the accent
- *   colour and a small count in its corner (`CountBadge`, the PRs button's size): one per ticked row. No tokens, no line over the list: what is picked is read in the menu.
+ *   colour and a small count in its corner (`CountBadge`, the PRs button's size): one per ticked pick (Recent activity's
+ *   view: the colour alone). No tokens, no line over the list: what is picked is read in the menu.
  * - The menu (Base UI's: arrows, Home/End, type-ahead, Escape and Tab close, focus back to the funnel): first, alone,
  *   the row that opens Filter by typing (`TITLE_FILTER_LABEL`, the search mark, no count; it closes the menu and the
  *   field under the header takes focus: TitleFilter.tsx), then Not seen (one
- *   row: only the rows drawn bold) and Recent activity (one row, the cursor mark, not Updated's clock; no count and no
- *   tick: it closes the menu and turns on a view of the list, not a filter: listRecentView.ts), Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
+ *   row: only the rows drawn bold) and Recent activity (one row, the cursor mark, not Updated's clock; no count: it
+ *   closes the menu and turns on a view of the list, not a filter: listRecentView.ts; ticked while that view is on,
+ *   when a pick leaves it as the bar's Done does; the funnel takes the accent colour then, with no count), Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
  *   with two agents or more), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
  *   is in the list), Pull request (Open, Draft, Merged, Closed, Has a PR, No PR, several; only once a thread in the list has a PR), Tag (several, each
  *   with the `#` mark; only once a tag holds a thread in the list, never on a tag's own list), then Project last, since the
@@ -38,7 +40,9 @@ import { CountBadge } from './CountBadge';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
 import { useRoutineThreads } from '../listFilterRoutines';
-import { showRecentView } from '../listRecentView';
+import { showRecentView, useRecentView } from '../listRecentView';
+import { leaveRecentViewToFunnel } from './RecentViewBar';
+import { leaveSentView, showSentView, useSentViewShown } from '../listSentView';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
@@ -161,6 +165,8 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const portal = usePortal(trigger);
   const now = Date.now();
   const count = pickCount(filter);
+  // Recent activity's view on in this list: its row ticked and the funnel in the accent colour (no count: not a pick).
+  const recentOn = useRecentView(source.place ?? '');
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {
@@ -209,8 +215,11 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
       title: null,
       rows: [
         { key: 'notSeen', label: 'Not seen', on: filter.notSeen, count: countOf('notSeen', rowNotSeen), onToggle: () => set({ notSeen: !source.filter.notSeen }), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
-        // Recent activity: a view, not a pick (listRecentView.ts). It opens something, as Filter by typing does: no count, no tick.
-        { key: 'recent', label: 'Recent activity', on: false, count: null, onToggle: () => { setOpen(false); showRecentView(source.place ?? ''); }, mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' }, opens: 'Recent activity' },
+        // Recent activity: a view, not a pick (listRecentView.ts): no count. Ticked while the view is on; a pick closes
+        // the menu and turns it on (leaving Show last sent's), or leaves it as the bar's Done does (focus to the funnel).
+        { key: 'recent', label: 'Recent activity', on: recentOn, count: null, closes: true, onToggle: () => (recentOn ? leaveRecentViewToFunnel(trigger.current?.closest('.ib-listcol')) : (leaveSentView(), showRecentView(source.place ?? ''))), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
+        // Show last sent: Recent activity's sibling, a view the same way (listSentView.ts); turning one on leaves the other.
+        { key: 'sent', label: 'Show last sent', on: false, count: null, onToggle: () => { setOpen(false); showSentView(source.place ?? ''); }, mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' }, opens: 'Show last sent' },
       ],
     },
     {
@@ -336,7 +345,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   return (
     <>
       <Tip content={count > 0 ? `Filter · ${count} active` : 'Filter'}>
-        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 ? '' : undefined} data-list-filter="">
+        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || recentOn ? '' : undefined} data-list-filter="">
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
             {count > 0 && <CountBadge count={count} data={{ 'data-list-filter-count': '' }} />}
@@ -520,9 +529,14 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
   );
 }
 
-/** Recent activity's view (listRecentView.ts) with no thread to show: one line in the list's own empty style. */
+/** Recent activity's view (listRecentView.ts) or Show last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
 export function RecentViewEmpty() {
-  return (
+  const sent = useSentViewShown();
+  return sent ? (
+    <div className="ib-empty-list" data-sent-view-empty="">
+      Nothing sent yet.
+    </div>
+  ) : (
     <div className="ib-empty-list" data-recent-view-empty="">
       Nothing you acted in during the last {INBOX_RECENT_ACTIVITY_HOURS} hours.
     </div>

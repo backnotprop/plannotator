@@ -32,7 +32,7 @@ import type {
 import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
 import { usePierreTheme } from '../hooks/usePierreTheme';
 import { useIsWorkerPoolReadyOrDisabled, useWorkerPoolThemeSync } from '../workerPool';
-import { EXPAND_COLOUR_WAIT_MS, MAX_LINE_DIFF_LENGTH } from '../utils/diffChromeMetrics';
+import { codeViewLineOptions } from '../utils/codeViewLineOptions';
 import { useConfigValue } from '@plannotator/ui/config';
 import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
 import type { PowerUpConfig, PowerUpFileState, PowerUpStatus } from '../semDiff/powerUp';
@@ -4425,12 +4425,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       themeType: pierreTheme.type,
       unsafeCSS: `${scrollsWithPage ? `${pierreTheme.css}${SCROLLS_WITH_PAGE_CSS}${flushFiles ? FLUSH_FILES_CSS : STUCK_HEADER_LINE_CSS}` : pierreTheme.css}${powerUpActive ? powerUpCss(powerUpMotion, diffIndicators ?? 'bars') : ''}${lineMarksCss}`,
       ...(pierreTheme.syntaxTheme && { theme: pierreTheme.syntaxTheme }),
-      diffStyle,
-      overflow: diffOverflow,
-      diffIndicators,
-      lineDiffType,
-      maxLineDiffLength: MAX_LINE_DIFF_LENGTH,
-      expandColourWaitMs: EXPAND_COLOUR_WAIT_MS,
+      // How each line is drawn, long lines whole (codeViewLineOptions.ts).
+      ...codeViewLineOptions({ diffStyle, overflow: diffOverflow, diffIndicators, lineDiffType }),
       disableLineNumbers,
       disableBackground,
       expandUnchanged,

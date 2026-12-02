@@ -62,7 +62,7 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",
-    "@pierre/diffs": "1.7.0-beta.3",
+    "@pierre/diffs": "1.7.2",
     "@plannotator/ai": "workspace:*",
     "@plannotator/core": "workspace:*",
     "@plannotator/shared": "workspace:*",
