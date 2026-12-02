@@ -525,7 +525,7 @@ function toneOf(mode: 'selection' | 'boxes', el: Element): { deepen: boolean; co
   return {
     deepen,
     color: deepen
-      ? `oklch(from ${base} 0.7 calc(c * 0.8) calc(h - 12) / 1)`
+      ? `oklch(from ${base} 0.74 calc(c * 0.7) ${mode === 'boxes' ? 'calc(h - 12)' : 'h'} / 1)`
       : `oklch(from ${base} 0.93 0.05 h / 1)`,
   };
 }
@@ -535,6 +535,7 @@ function play(rects: Array<{ rect: DOMRect; el: Element; block: Element | null; 
   if (rects.length === 0 || rects.length > MAX_SEGMENTS) return;
   if (typeof HTMLElement.prototype.animate !== 'function') return;
   const area = visibleArea(from);
+  const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
   // Read everything first (rects, styles, hit tests), then write once.
   const owners = new Map<Box, Element>();
   const lines = linesOf(rects.map((r) => ({ ...r, metrics: r.metrics })), mode);
@@ -549,7 +550,13 @@ function play(rects: Array<{ rect: DOMRect; el: Element; block: Element | null; 
   for (const line of lines) {
     const segs: Box[] = [];
     for (const seg of line.segs) {
-      const clipped = { l: Math.max(seg.l, area.l), r: Math.min(seg.r, area.r), t: Math.max(seg.t, area.t), b: Math.min(seg.b, area.b) };
+      // Inward to whole device pixels: a row the highlight only half covers stays unlit (no hairline).
+      const clipped = {
+        l: Math.ceil(Math.max(seg.l, area.l) * dpr) / dpr,
+        r: Math.floor(Math.min(seg.r, area.r) * dpr) / dpr,
+        t: Math.ceil(Math.max(seg.t, area.t) * dpr) / dpr,
+        b: Math.floor(Math.min(seg.b, area.b) * dpr) / dpr,
+      };
       if (clipped.r - clipped.l < 1 || clipped.b - clipped.t < 1) continue;
       const owner = owners.get(seg);
       const cx = (clipped.l + clipped.r) / 2;
@@ -613,7 +620,7 @@ function play(rects: Array<{ rect: DOMRect; el: Element; block: Element | null; 
       t.appendChild(band);
       return t;
     };
-    const main = track(light ? 0.42 : 0.22, half, fwhm);
+    const main = track(light ? 0.3 : 0.22, half, fwhm);
     layer.appendChild(main);
     const tracks: Array<[HTMLElement, number]> = [[main, half]];
     // The top edge catches a little more light as the band passes: a soft
