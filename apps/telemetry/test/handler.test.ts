@@ -255,6 +255,9 @@ describe("POST /ping", () => {
       ["daily", ["day", "version", "age_week", "tool", "n"]],
       ["daily_total", ["day", "version", "age_week", "n"]],
       ["daily_favicon", ["day", "favicon", "n"]],
+      // The usage reports: one fact per row, never two (test/usage.test.ts).
+      ["daily_usage", ["day", "fact", "value", "n"]],
+      ["daily_usage_reports", ["day", "grp", "n"]],
     ]);
     const source = readFileSync(join(import.meta.dir, "..", "src", "handler.ts"), "utf-8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
     // The one header it reads is Content-Length, to refuse a large body unread.

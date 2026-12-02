@@ -23,6 +23,40 @@ Nothing else: no IP address, no header, no `request.cf` field (country, city, ne
 - `GET /totals`: `{"days":[{"day","users","age_week":{"1":..},"versions":{"0.28.46":..},"tools":{"plan":..},"favicon":{"glass":..}}]}` for the last 90 days, public (`access-control-allow-origin: *`). Served from the Cache API (`caches.default`) for 5 minutes, so repeated GETs do not read D1. `users`, `age_week` and `versions` count computers (from `daily_total`); `tools` counts computers per tool (from `daily`); `favicon` counts computers per favicon (from `daily_favicon`), only from releases that send it, so it adds up to less than `users` while older releases still ping.
 - Anything else: `404`; a wrong method: `405`.
 
+## Usage reports (`POST /usage`, not sent by any release yet)
+
+Once a UTC day, a Plannotator that has usage metrics on sends one report about a past day: which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json`. The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
+
+`migrations/0003_daily_usage.sql`:
+
+- `daily_usage(day, fact, value, n)`: one row per UTC day, fact and value, and `n`, how many reports for that day said that value. A report adds 1 to one row per fact whose value is not `0`. A `0` writes nothing.
+- `daily_usage_reports(day, grp, n)`: one row per UTC day and group (`inbox`, `plan`, `annotate`, `review`), and `n`, how many reports carried that group. The `0` count of a fact is this minus the fact's other values.
+
+Why one install's facts cannot be put back together from D1:
+
+- There is no row per report, no ID, no version, no install age, no time and no row id (`WITHOUT ROWID`). Every row is a shared counter that many reports add to.
+- No row holds two facts. A report's writes are one D1 batch of independent `n = n + 1` statements, so nothing ties them to each other once they are applied.
+- Which groups came in the same report is not kept either: each group adds to its own counter.
+- `age_week` and `version` are deliberately not stored next to the facts. With few users, a rare bucket (one install in its first week on a given day) would make every row in that bucket that day belong to one install, and the bucket would rejoin its facts. The ping's tables already answer "how old, which version".
+
+What the Worker does see: one request holds all of one computer's facts for one day, in memory, for the length of the request. It never logs the body (no `console`), never reads a header except `Content-Length`, never reads `request.cf`, and keeps nothing once the batch is written. What Cloudflare itself keeps with this `wrangler.toml` (logs, observability, Logpush and tail consumers off; `workers_dev` and preview URLs off): aggregate request analytics for the zone and the Worker (counts by status, path, country and the like, with no body), and IP addresses only in firewall events if a security rule ever acts on a request. No request body is stored by Cloudflare in this setup. Never run `wrangler tail` against production: a live tail streams each request's metadata, IP included, while it runs. (From the Cloudflare docs as we know them; check the dashboard's Analytics and Security pages after deploying.)
+
+`GET /usage-totals`: `{"days":[{"day","groups":{"inbox":{"reports":42,"facts":{"caps.board":{"0":30,"1":12},…}},"plan":{"reports":"<5"}}}]}` for the last 90 days, public, cached 5 minutes under its own key. Every count under 5 (zero included) is shown as `"<5"`; when that hides exactly one value of a fact, the next smallest is hidden too, so subtraction cannot give it back; a group with fewer than 5 reports on a day shows only `"reports":"<5"`. `GET /totals` is unchanged.
+
+### To deploy (the owner runs these; nothing in CI or an agent session does)
+
+```sh
+cd apps/telemetry
+bunx wrangler d1 migrations list plannotator-ping --remote     # shows 0003_daily_usage.sql as not applied
+bunx wrangler d1 migrations apply plannotator-ping --remote    # adds daily_usage and daily_usage_reports
+bunx wrangler deploy                                           # the Worker with POST /usage and GET /usage-totals
+curl -s https://ping.plannotator.ai/usage-totals               # {"days":[]} until a release sends
+```
+
+Then, in a later release, the sending side is switched on (`USAGE_REPORT_SENDING` in `packages/shared/usage-report.ts`). The Worker must be deployed before any release sends.
+
+Cost: a report writes one row per group plus one per non-zero fact (about 20 to 60 rows for a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
+
 ## Abuse
 
 The Worker keeps no per-isolate rate limit: isolates are many and short-lived, so a counter in one would bound nothing. If counts are ever inflated on purpose, add a Cloudflare rate-limiting rule for `/ping` at the zone; it stores nothing in this app.

@@ -16,6 +16,17 @@
  *  - GET  /totals   read-only JSON of the last TOTALS_DAYS days' sums, for a
  *                   public page. Served from the Cache API for 5 minutes, so
  *                   repeated GETs do not read D1.
+ *  - POST /usage    one anonymous usage report about one past UTC day
+ *                   (packages/core/usage-metrics.ts is the contract and the
+ *                   validator). Strict: a known `v`, a `day` up to 7 days back,
+ *                   complete groups, only listed facts, only allowed values;
+ *                   at most USAGE_MAX_BODY_BYTES. It adds 1 to that day's
+ *                   counter per group carried (daily_usage_reports) and per
+ *                   (fact, value) that is not "0" (daily_usage), in one
+ *                   batch. No row holds two facts, so nothing stored ties one
+ *                   report's facts together. 204.
+ *  - GET  /usage-totals  the usage counters of the last TOTALS_DAYS days, with
+ *                   every count under 5 shown as "<5" (sumUsageDays).
  *
  * It stores no IP, no header, no `request.cf` field, no time finer than the
  * UTC day, and no row per request. The only header it reads is
@@ -26,15 +37,21 @@
  * in one would not bound anything. If counts are ever inflated on purpose, add
  * a Cloudflare rate-limiting rule on /ping at the zone (it stores nothing here).
  */
+import { parseUsageReport, USAGE_FACTS, USAGE_GROUPS, USAGE_ZERO, type UsageGroup, usageFactGroup, usageFactValues } from "../../../packages/core/usage-metrics";
+
+/** A bound statement (D1PreparedStatement fits). */
+export interface PingStatement {
+  run(): Promise<unknown>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+}
 
 /** The part of D1 this Worker uses (D1Database fits; tests pass a fake). */
 export interface PingDb {
   prepare(query: string): {
-    bind(...values: unknown[]): {
-      run(): Promise<unknown>;
-      all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
-    };
+    bind(...values: unknown[]): PingStatement;
   };
+  /** Run the statements as one transaction (D1's batch): all of them or none. */
+  batch(statements: PingStatement[]): Promise<unknown>;
 }
 
 export interface Env {
@@ -47,12 +64,19 @@ export interface TotalsCache {
   put(key: Request, res: Response): Promise<void>;
 }
 
+/** The one cache key every /usage-totals request shares. */
+const USAGE_TOTALS_CACHE_KEY = "https://ping.plannotator.ai/usage-totals";
+
 /** How long a /totals answer is served from the cache. */
 export const TOTALS_CACHE_SECONDS = 300;
 /** The one cache key every /totals request shares (no query string can split it). */
 const TOTALS_CACHE_KEY = "https://ping.plannotator.ai/totals";
 
 export const MAX_BODY_BYTES = 160;
+/** The usage report's cap: the longest report a client can build is well under it (test/usage.test.ts). */
+export const USAGE_MAX_BODY_BYTES = 8192;
+/** GET /usage-totals shows a number under this as "<5". */
+export const USAGE_MIN_SHOWN = 5;
 export const AGE_WEEKS = [1, 2, 3, 4] as const;
 export const TOOLS = ["inbox", "plan", "review", "annotate", "last"] as const;
 /** The favicon set in Settings (packages/shared/daily-ping.ts), or none when never picked. */
@@ -69,6 +93,14 @@ export const TOTAL_UPSERT_SQL =
   "INSERT INTO daily_total (day, version, age_week, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, version, age_week) DO UPDATE SET n = n + 1";
 export const FAVICON_UPSERT_SQL =
   "INSERT INTO daily_favicon (day, favicon, n) VALUES (?1, ?2, 1) ON CONFLICT (day, favicon) DO UPDATE SET n = n + 1";
+/** One (day, fact, value) counter of the usage reports: n = n + 1. */
+export const USAGE_UPSERT_SQL =
+  "INSERT INTO daily_usage (day, fact, value, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, fact, value) DO UPDATE SET n = n + 1";
+/** How many reports carried a group that day: n = n + 1 per group a report carries. */
+export const USAGE_REPORTS_UPSERT_SQL =
+  "INSERT INTO daily_usage_reports (day, grp, n) VALUES (?1, ?2, 1) ON CONFLICT (day, grp) DO UPDATE SET n = n + 1";
+export const USAGE_TOTALS_SQL = "SELECT day, fact, value, n FROM daily_usage WHERE day >= ?1";
+export const USAGE_REPORTS_TOTALS_SQL = "SELECT day, grp, n FROM daily_usage_reports WHERE day >= ?1";
 export const TOOL_TOTALS_SQL = "SELECT day, version, age_week, tool, n FROM daily WHERE day >= ?1";
 export const USER_TOTALS_SQL = "SELECT day, version, age_week, n FROM daily_total WHERE day >= ?1";
 export const FAVICON_TOTALS_SQL = "SELECT day, favicon, n FROM daily_favicon WHERE day >= ?1";
@@ -159,6 +191,110 @@ export function sumDays(users: UserRow[], tools: ToolRow[], favicons: FaviconRow
   return [...days.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 }
 
+// ── Usage reports ──
+
+/** A shown count: the number, or "<5" when it is small enough to point at a few computers. */
+export type ShownCount = number | "<5";
+
+export interface UsageGroupTotals {
+  /** Reports that carried this group that day (computers, like `users`). */
+  reports: ShownCount;
+  /** Per fact (its path without the group), per value: how many reports said it. Absent when `reports` is "<5". */
+  facts?: Record<string, Record<string, ShownCount>>;
+}
+
+export interface UsageDayTotals {
+  day: string;
+  groups: Partial<Record<UsageGroup, UsageGroupTotals>>;
+}
+
+type UsageRow = { day: string; fact: string; value: string; n: number };
+type UsageReportsRow = { day: string; grp: string; n: number };
+
+/**
+ * One fact's cells, suppressed: every count under USAGE_MIN_SHOWN (0 too, so
+ * a small count and none look alike) is "<5"; when that hides exactly one
+ * cell, the smallest other cell is hidden too, so the hidden one cannot be
+ * worked out by subtracting the others from the group's reports.
+ */
+export function suppressCells(cells: [string, number][]): Record<string, ShownCount> {
+  const hidden = new Set(cells.filter(([, n]) => n < USAGE_MIN_SHOWN).map(([v]) => v));
+  if (hidden.size === 1) {
+    const rest = cells.filter(([v]) => !hidden.has(v)).sort((a, b) => a[1] - b[1]);
+    if (rest[0]) hidden.add(rest[0][0]);
+  }
+  return Object.fromEntries(cells.map(([v, n]) => [v, hidden.has(v) ? "<5" : n]));
+}
+
+/**
+ * The rows, as public per-day totals. A value's count is its row; the "0"
+ * value has no row (the Worker never writes one) and is the group's reports
+ * minus the fact's other values. A group with fewer than USAGE_MIN_SHOWN
+ * reports that day shows only "<5".
+ */
+export function sumUsageDays(rows: UsageRow[], reports: UsageReportsRow[]): UsageDayTotals[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(`${r.day}|${r.fact}|${r.value}`, (counts.get(`${r.day}|${r.fact}|${r.value}`) ?? 0) + r.n);
+  const days = new Map<string, Map<UsageGroup, number>>();
+  for (const r of reports) {
+    if (!(USAGE_GROUPS as readonly string[]).includes(r.grp)) continue;
+    const groups = days.get(r.day) ?? new Map<UsageGroup, number>();
+    days.set(r.day, groups);
+    groups.set(r.grp as UsageGroup, (groups.get(r.grp as UsageGroup) ?? 0) + r.n);
+  }
+  const out: UsageDayTotals[] = [];
+  for (const day of [...days.keys()].sort()) {
+    const totals: UsageDayTotals = { day, groups: {} };
+    for (const group of USAGE_GROUPS) {
+      const n = days.get(day)!.get(group);
+      if (n === undefined) continue;
+      if (n < USAGE_MIN_SHOWN) {
+        totals.groups[group] = { reports: "<5" };
+        continue;
+      }
+      const facts: Record<string, Record<string, ShownCount>> = {};
+      for (const def of USAGE_FACTS) {
+        if (usageFactGroup(def.path) !== group) continue;
+        const values = usageFactValues(def);
+        const cells: [string, number][] = values.map((v) => [v, v === USAGE_ZERO ? 0 : (counts.get(`${day}|${def.path}|${v}`) ?? 0)]);
+        const nonZero = cells.reduce((sum, [, c]) => sum + c, 0);
+        cells[values.indexOf(USAGE_ZERO)]![1] = Math.max(0, n - nonZero);
+        facts[def.path.slice(group.length + 1)] = suppressCells(cells);
+      }
+      totals.groups[group] = { reports: n, facts };
+    }
+    out.push(totals);
+  }
+  return out;
+}
+
+/** Read a capped JSON body for a POST route; a Response when it is refused. */
+async function readPost(req: Request, max: number): Promise<string | Response> {
+  if (req.method !== "POST") return empty(405);
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (!(declared <= max)) return empty(413);
+  const bytes = await readCapped(req, max);
+  if (!bytes) return empty(413);
+  return new TextDecoder().decode(bytes);
+}
+
+/** A public JSON answer, cached under `cacheKey` for TOTALS_CACHE_SECONDS. */
+async function cachedJson(cacheKey: string, cache: TotalsCache | undefined, build: () => Promise<unknown>): Promise<Response> {
+  const key = new Request(cacheKey);
+  const hit = await cache?.match(key);
+  if (hit) return hit;
+  const res = new Response(JSON.stringify(await build()), {
+    status: 200,
+    headers: {
+      "content-type": "application/json",
+      "cache-control": `public, max-age=${TOTALS_CACHE_SECONDS}`,
+      "access-control-allow-origin": "*",
+    },
+  });
+  await cache?.put(key, res.clone());
+  return res;
+}
+
 /** The body, read up to `max` bytes; null when it is larger (the rest is never read). */
 async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
   if (!req.body) return new Uint8Array(0);
@@ -187,12 +323,9 @@ async function readCapped(req: Request, max: number): Promise<Uint8Array | null>
 export async function handleRequest(req: Request, env: Env, now: number = Date.now(), cache?: TotalsCache): Promise<Response> {
   const path = new URL(req.url).pathname;
   if (path === "/ping") {
-    if (req.method !== "POST") return empty(405);
-    const declared = Number(req.headers.get("content-length") ?? "0");
-    if (!(declared <= MAX_BODY_BYTES)) return empty(413);
-    const bytes = await readCapped(req, MAX_BODY_BYTES);
-    if (!bytes) return empty(413);
-    const ping = parsePing(new TextDecoder().decode(bytes));
+    const text = await readPost(req, MAX_BODY_BYTES);
+    if (typeof text !== "string") return text;
+    const ping = parsePing(text);
     if (!ping) return empty(400);
     const day = utcDay(now);
     await env.DB.prepare(TOOL_UPSERT_SQL).bind(day, ping.version, ping.age_week, ping.tool).run();
@@ -202,25 +335,38 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
     }
     return empty(204);
   }
+  if (path === "/usage") {
+    const text = await readPost(req, USAGE_MAX_BODY_BYTES);
+    if (typeof text !== "string") return text;
+    const report = parseUsageReport(text, utcDay(now));
+    if (!report) return empty(400);
+    // One transaction, and one counter per (day, fact, value): nothing written
+    // ties two facts of this report together, and "0" writes nothing.
+    const statements = [
+      ...report.groups.map((g) => env.DB.prepare(USAGE_REPORTS_UPSERT_SQL).bind(report.day, g)),
+      ...report.facts.filter(([, value]) => value !== USAGE_ZERO).map(([fact, value]) => env.DB.prepare(USAGE_UPSERT_SQL).bind(report.day, fact, value)),
+    ];
+    await env.DB.batch(statements);
+    return empty(204);
+  }
   if (path === "/totals") {
     if (req.method !== "GET") return empty(405);
-    const key = new Request(TOTALS_CACHE_KEY);
-    const hit = await cache?.match(key);
-    if (hit) return hit;
-    const from = utcDay(now - (TOTALS_DAYS - 1) * DAY_MS);
-    const users = await env.DB.prepare(USER_TOTALS_SQL).bind(from).all<UserRow>();
-    const tools = await env.DB.prepare(TOOL_TOTALS_SQL).bind(from).all<ToolRow>();
-    const favicons = await env.DB.prepare(FAVICON_TOTALS_SQL).bind(from).all<FaviconRow>();
-    const res = new Response(JSON.stringify({ days: sumDays(users.results, tools.results, favicons.results) }), {
-      status: 200,
-      headers: {
-        "content-type": "application/json",
-        "cache-control": `public, max-age=${TOTALS_CACHE_SECONDS}`,
-        "access-control-allow-origin": "*",
-      },
+    return cachedJson(TOTALS_CACHE_KEY, cache, async () => {
+      const from = utcDay(now - (TOTALS_DAYS - 1) * DAY_MS);
+      const users = await env.DB.prepare(USER_TOTALS_SQL).bind(from).all<UserRow>();
+      const tools = await env.DB.prepare(TOOL_TOTALS_SQL).bind(from).all<ToolRow>();
+      const favicons = await env.DB.prepare(FAVICON_TOTALS_SQL).bind(from).all<FaviconRow>();
+      return { days: sumDays(users.results, tools.results, favicons.results) };
     });
-    await cache?.put(key, res.clone());
-    return res;
+  }
+  if (path === "/usage-totals") {
+    if (req.method !== "GET") return empty(405);
+    return cachedJson(USAGE_TOTALS_CACHE_KEY, cache, async () => {
+      const from = utcDay(now - (TOTALS_DAYS - 1) * DAY_MS);
+      const rows = await env.DB.prepare(USAGE_TOTALS_SQL).bind(from).all<UsageRow>();
+      const reports = await env.DB.prepare(USAGE_REPORTS_TOTALS_SQL).bind(from).all<UsageReportsRow>();
+      return { days: sumUsageDays(rows.results, reports.results) };
+    });
   }
   return empty(404);
 }
