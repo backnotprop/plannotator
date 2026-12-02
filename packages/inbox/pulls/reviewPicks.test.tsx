@@ -347,6 +347,30 @@ test('a confirm whose picks or heads change is dropped: changed back, it is not 
   expect(bulk('merge')!.textContent).toBe('Confirm');
 });
 
+test('a group with a pick stays shown when folded, until the pick goes; a layer’s click picks its stack, each open layer shown picked', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(9);
+  const fold = () => $('[data-reviews-fold="not_reviewed"]')!;
+  click(fold());
+  expect(rowEl(9)).not.toBeNull();
+  expect(fold().getAttribute('aria-expanded')).toBe('true');
+  click(rowEl(9));
+  expect($(`[data-reviews-row="${rowOf(9).id}"]`)).toBeNull();
+  // Folded back open for the next test's mount.
+  click(fold());
+
+  act(() => $(`[data-reviews-stack-toggle="${rowOf(5).id}"]`)!.click());
+  const layer = (n: number) => $(`[data-reviews-layer="${key(n)}"]`)!;
+  expect(layer(6).hasAttribute('aria-pressed')).toBe(true);
+  click(layer(6));
+  expect(picked()).toEqual(['5+6']);
+  expect([5, 6].map((n) => [layer(n).getAttribute('aria-pressed'), !!layer(n).querySelector('.ib-rvr-mark > .ib-pick-mark[data-on]')])).toEqual([
+    ['true', true],
+    ['true', true],
+  ]);
+});
+
 test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reopens exactly those', async () => {
   if (!hasDom) return;
   mount();

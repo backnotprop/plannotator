@@ -31,7 +31,7 @@ import { useShowListNotices } from './listNotices';
 import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, useReviewedMarks } from './reviewedMarks';
 import { ADD_TO_DOCKET, docketChoices, REMOVE_FROM_DOCKET, useDocket } from './docket';
 import { DocketGlyph } from './DocketMark';
-import { ReviewGroupBox } from './reviewPicks';
+import { ReviewGroupBox, ReviewPicksContext } from './reviewPicks';
 
 /** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and keys. */
 const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
@@ -494,9 +494,12 @@ export function ReviewsList({
     saveReviewFolds(next);
   };
   const local = localGroup && risk === 'all' ? localGroup({ open: folds.local, onToggle: () => toggle('local') }) : null;
-  // A row opened from a folded group keeps its group open.
-  const waitingOpen = unfolded('waiting') || groups.waiting.some(isOpenRow);
-  const listedOpen = unfolded('not_reviewed') || groups.not_reviewed.some(isOpenRow);
+  // A row opened from a folded group keeps its group open; so does a picked row while picking, so no pick is acted
+  // on unseen.
+  const picks = useContext(ReviewPicksContext);
+  const shownRow = (row: InboxReviewRow) => isOpenRow(row) || (!!picks?.on && picks.has(row.id));
+  const waitingOpen = unfolded('waiting') || groups.waiting.some(shownRow);
+  const listedOpen = unfolded('not_reviewed') || groups.not_reviewed.some(shownRow);
   /** The layer of this row's stack that shows selected on its own row (`selectedLayer`), when this row is the open one. */
   const openLayerOf = (row: InboxReviewRow): string | null => {
     const stack = row.stacks[0];
@@ -512,7 +515,7 @@ export function ReviewsList({
   };
   // Those High could not place, behind one quiet line; one opened from there keeps them shown.
   const [notRankedFolded, setNotRankedOpen] = useState(false);
-  const notRankedOpen = notRankedFolded || notRanked.some(isOpenRow);
+  const notRankedOpen = notRankedFolded || notRanked.some(shownRow);
   // Held with the rows (a line coming or going would move them), and said by no live region: a read is no news.
   const notices = view.notices;
   // The board beside the list leaves these out (listNotices.ts).
