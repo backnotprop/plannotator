@@ -10,7 +10,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No gh: the window's fetch is stubbed.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
@@ -19,7 +19,7 @@ import type { SheetPageProps } from './SheetPage';
 const hasDom = typeof document !== 'undefined';
 const { SheetPage } = (hasDom ? await import('./SheetPage') : {}) as typeof import('./SheetPage');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
-const { forgetBulkRuns } = (hasDom ? await import('./bulkActions') : {}) as typeof import('./bulkActions');
+const { forgetBulkRuns, CONFIRM_PAUSE_MS } = (hasDom ? await import('./bulkActions') : {}) as typeof import('./bulkActions');
 
 const NOW = Date.parse('2026-11-09T12:00:00Z');
 
@@ -103,7 +103,11 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
   // A test may leave a merge unanswered: the window's one run at a time (bulkActions.ts) starts clean.
   forgetBulkRuns();
+  setSystemTime();
 });
+
+/** The person's pause before a confirm's second press (no press within CONFIRM_PAUSE_MS of the first confirms). */
+const later = () => setSystemTime(new Date(Date.now() + CONFIRM_PAUSE_MS));
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const $$ = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
@@ -185,6 +189,7 @@ test('the second click merges one after another at the heads seen; a refusal is 
   const { refreshed } = draw();
   pickFive();
   click($('[data-pr-merge]')!);
+  later();
   click($('[data-pr-merge]')!);
 
   // One at a time: the next waits for the answer before it.
@@ -233,8 +238,51 @@ test('a refreshed head or destination invalidates an open merge confirmation', (
   expect($('[data-pr-merge]')!.textContent).toBe('Merge 1');
   click($('[data-pr-merge]')!);
   expect(sent).toEqual([]);
+  later();
   click($('[data-pr-merge]')!);
   expect(sent[0]).toMatchObject({ key: key(7), head_sha: 'b'.repeat(40) });
+});
+
+test('a double-click or a held Enter only arms Merge N and Approve N; a press of its own after the pause sends once', () => {
+  if (!hasDom) return;
+  const posts: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({});
+    posts.push(new URL(String(url), 'http://x').pathname);
+    return new Promise<Response>(() => {});
+  }) as unknown as typeof fetch;
+  const press = (el: HTMLElement, detail: number) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })));
+  for (const verb of ['merge', 'approve'] as const) {
+    posts.length = 0;
+    draw({ model: { ...MODEL, pulls: MODEL.pulls.map((p) => (p.number === 7 ? { ...p, mine: false, requested: true, author: 'bob-tully' } : p)) } });
+    click($('[data-pr-select="select"]')!);
+    click(tile(key(7)));
+    const button = () => $(`[data-pr-${verb}]`)!;
+    // A double-click: its first click arms; its second does nothing, then or later.
+    press(button(), 1);
+    press(button(), 2);
+    expect(button().getAttribute(`data-pr-${verb}`)).toBe('confirm');
+    // A held Enter: each repeat is stopped before it clicks; a press too soon after the first does nothing.
+    const held = () => {
+      const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+      act(() => void button().dispatchEvent(repeat));
+      return repeat.defaultPrevented;
+    };
+    expect(held()).toBe(true);
+    press(button(), 0);
+    expect(posts).toEqual([]);
+    later();
+    expect(held()).toBe(true);
+    press(button(), 2);
+    expect(posts).toEqual([]);
+    press(button(), 1);
+    expect(posts).toEqual([verb === 'merge' ? '/api/inbox/pulls/merge' : '/api/inbox/pulls/review']);
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    forgetBulkRuns();
+  }
 });
 
 test('a phone: the sheet says Tap again, and nothing merges before the second tap', () => {
@@ -247,6 +295,7 @@ test('a phone: the sheet says Tap again, and nothing merges before the second ta
   click(sheet.querySelector<HTMLElement>('[data-pr-merge]')!);
   expect(sheet.querySelector('[data-pr-merge-hint]')!.textContent).toBe('Tap again to merge 2. A merge can’t be undone.');
   expect(sent).toEqual([]);
+  later();
   click(sheet.querySelector<HTMLElement>('[data-pr-merge]')!);
   expect(sent.map((s) => s.key)).toEqual([key(7)]);
 });
@@ -285,6 +334,7 @@ test('Approve N: asks once like Merge, then approves each others’ PR at the he
   expect(rows('merge')).toEqual(['#7Change 7', '#20Change 20']);
   expect(rows('skip')).toEqual(['#5 Approve it on Mini.', '#8 You can\'t approve your own pull request on GitHub.']);
 
+  later();
   click($('[data-pr-approve]')!);
   expect(reviews.map((r) => [r.key, r.head_sha, r.action])).toEqual([[key(7), pull(7).head_sha, 'approve']]);
   expect($('[data-pr-merging]')!.textContent).toBe('Approving 1 of 2…');

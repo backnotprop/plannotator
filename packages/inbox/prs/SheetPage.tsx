@@ -41,7 +41,7 @@ import { CLOSE_UNDO_MS, closedToast, doneLine, reopenRefusedForGood, runningWord
 import { dropEnded, keepClosed, putBackClosed, takeClosed } from './closedUndo';
 import { ClosedLines } from './ClosedLines';
 import { approveConfirmWords, approvePlan } from './bulkApprove';
-import { approveOne, mergeOne, runEach as runInTurn, useBulkRun } from './bulkActions';
+import { approveOne, mergeOne, runEach as runInTurn, useBulkRun, useDeliberateConfirm } from './bulkActions';
 import { BulkConfirmList } from './BulkConfirmList';
 import { useBarFit } from './useBarFit';
 import { ALREADY_HEADING, ALREADY_LEAD, alreadyPart, groupPart, notStartedLine, reviewPlan, startButtonWords, startedHeading, startedLead, startedToast, startingWords, stoppedToast, untiedLine, type ReviewReport } from './bulkReview';
@@ -580,13 +580,23 @@ export function SheetPage(props: SheetPageProps) {
         props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
       }
     });
-  const pressMerge = () => {
-    if (live.at === 'confirm' && live.verb === 'merge') runMerge(plan.merge, plan.skip);
-    else if (!busy && plan.merge.length > 0) setBulk({ at: 'confirm', keys: chosenKey, targets: mergeTargets, verb: 'merge' });
+  // The confirming press must be its own (bulkActions.ts): a double-click or a held key arms and nothing more.
+  const deliberate = useDeliberateConfirm();
+  const pressMerge = (event: { detail: number }) => {
+    if (live.at === 'confirm' && live.verb === 'merge') {
+      if (deliberate.confirms(event)) runMerge(plan.merge, plan.skip);
+    } else if (!busy && plan.merge.length > 0) {
+      deliberate.arm();
+      setBulk({ at: 'confirm', keys: chosenKey, targets: mergeTargets, verb: 'merge' });
+    }
   };
-  const pressApprove = () => {
-    if (live.at === 'confirm' && live.verb === 'approve') runApprove(approving.approve, approving.skip);
-    else if (!busy && approving.approve.length > 0) setBulk({ at: 'confirm', keys: chosenKey, targets: targetsOf(approving.approve), verb: 'approve' });
+  const pressApprove = (event: { detail: number }) => {
+    if (live.at === 'confirm' && live.verb === 'approve') {
+      if (deliberate.confirms(event)) runApprove(approving.approve, approving.skip);
+    } else if (!busy && approving.approve.length > 0) {
+      deliberate.arm();
+      setBulk({ at: 'confirm', keys: chosenKey, targets: targetsOf(approving.approve), verb: 'approve' });
+    }
   };
   // A click anywhere but Confirm drops the confirm.
   useEffect(() => {
@@ -843,6 +853,7 @@ export function SheetPage(props: SheetPageProps) {
         data-merge={confirmOf('merge') ? 'confirm' : undefined}
         aria-describedby={confirmOf('merge') ? confirmId : undefined}
         onClick={pressMerge}
+        onKeyDown={deliberate.onKeyDown}
         data-pr-merge={confirmOf('merge') ? 'confirm' : 'merge'}
       >
         {confirmOf('merge') ? (phone ? 'Confirm' : 'Confirm merge') : `Merge ${plan.merge.length}`}
@@ -850,7 +861,7 @@ export function SheetPage(props: SheetPageProps) {
     ) : null;
   // Approve N, after Merge N: the same two clicks (the green Confirm), as the PR page approves one.
   const approveControl = !busy && approving.approve.length > 0 && (
-    <button type="button" className="ib-prs-btn" data-merge={confirmOf('approve') ? 'confirm' : undefined} aria-describedby={confirmOf('approve') ? confirmId : undefined} onClick={pressApprove} data-pr-approve={confirmOf('approve') ? 'confirm' : 'approve'}>
+    <button type="button" className="ib-prs-btn" data-merge={confirmOf('approve') ? 'confirm' : undefined} aria-describedby={confirmOf('approve') ? confirmId : undefined} onClick={pressApprove} onKeyDown={deliberate.onKeyDown} data-pr-approve={confirmOf('approve') ? 'confirm' : 'approve'}>
       {confirmOf('approve') ? 'Confirm' : `Approve ${approving.approve.length}`}
     </button>
   );

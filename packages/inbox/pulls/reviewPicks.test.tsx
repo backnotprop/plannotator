@@ -12,8 +12,8 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No gh: the window's fetch is stubbed.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, useRef } from 'react';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { act, useMemo, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import type { InboxToastModel } from '../components/Toast';
@@ -24,7 +24,7 @@ const { ReviewsPickBar } = (hasDom ? await import('./ReviewsPickBar') : {}) as t
 const { ReviewPicksContext, useReviewPicks } = (hasDom ? await import('./reviewPicks') : {}) as typeof import('./reviewPicks');
 const marks = (hasDom ? await import('./reviewedMarks') : {}) as typeof import('./reviewedMarks');
 const docket = (hasDom ? await import('./docket') : {}) as typeof import('./docket');
-const { forgetBulkRuns } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
+const { forgetBulkRuns, CONFIRM_PAUSE_MS } = (hasDom ? await import('../prs/bulkActions') : {}) as typeof import('../prs/bulkActions');
 const { forgetClosed } = (hasDom ? await import('../prs/closedUndo') : {}) as typeof import('../prs/closedUndo');
 const { reviewsOfPulls } = (hasDom ? await import('./reviewsTestState') : {}) as typeof import('./reviewsTestState');
 
@@ -111,7 +111,11 @@ afterEach(() => {
   docket.forgetDocket();
   forgetBulkRuns();
   forgetClosed();
+  setSystemTime();
 });
+
+/** The person's pause before a confirm's second press (no press within CONFIRM_PAUSE_MS of the first confirms). */
+const later = () => setSystemTime(new Date(Date.now() + CONFIRM_PAUSE_MS));
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const $$ = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
@@ -128,21 +132,25 @@ const click = (el: Element, init: MouseEventInit = {}) => act(() => void el.disp
 const bulk = (name: string) => $(`[data-reviews-pick-bar] [data-reviews-bulk="${name}"]`);
 const failWords = (n: number) => rowEl(n).querySelector('[data-reviews-fail-words]')?.textContent?.replace(/^, /, '') ?? null;
 
-/** The page's list with its picks, as PullsPage wires them. */
-function Page() {
+/** The page's list with its picks, as PullsPage wires them; `model` the list as last read. */
+function Page({ model = MODEL }: { model?: InboxPullsAnswer }) {
   const col = useRef<HTMLElement>(null);
-  const picks = useReviewPicks(answer!.rows, 'all', col);
+  const shown = useMemo(() => (model === MODEL ? answer! : reviewsOfPulls(model)), [model]);
+  const picks = useReviewPicks(shown.rows, 'all', col);
   return (
     <section ref={col} className="ib-listcol ib-narrow ib-prlist" data-reviews-picking={picks.view.on ? '' : undefined}>
-      {picks.view.on && <ReviewsPickBar picks={picks} model={MODEL} phone={false} onToast={(toast) => toasts.push(toast)} onRan={() => (ran += 1)} onHide={async () => true} />}
-      <ReviewsMenu className="ib-lbody" rows={answer!.rows} links={reviewLinksOf(MODEL, answer!)} phone={false} onTarget={() => {}} onHide={() => {}} onMarkReviewed={() => {}} onDocket={() => {}} onSelect={picks.start} onClickCapture={picks.onClickCapture}>
+      {picks.view.on && <ReviewsPickBar picks={picks} model={model} phone={false} onToast={(toast) => toasts.push(toast)} onRan={() => (ran += 1)} onHide={async () => true} />}
+      <ReviewsMenu className="ib-lbody" rows={shown.rows} links={reviewLinksOf(model, shown)} phone={false} onTarget={() => {}} onHide={() => {}} onMarkReviewed={() => {}} onDocket={() => {}} onSelect={picks.start} onClickCapture={picks.onClickCapture}>
         <ReviewPicksContext.Provider value={picks.view}>
-          <ReviewsList answer={answer!} model={MODEL} rows={answer!.rows} filter="all" projectNames={new Map()} selected={null} phone={false} onOpen={(row) => opened.push(row.id)} onNew={() => {}} />
+          <ReviewsList answer={shown} model={model} rows={shown.rows} filter="all" projectNames={new Map()} selected={null} phone={false} onOpen={(row) => opened.push(row.id)} onNew={() => {}} />
         </ReviewPicksContext.Provider>
       </ReviewsMenu>
     </section>
   );
 }
+
+/** The list read again: the same page with another answer. */
+const redraw = (model: InboxPullsAnswer) => act(() => root!.render(<div className="pn-inbox"><Page model={model} /></div>));
 
 function mount() {
   host = document.createElement('div');
@@ -230,6 +238,7 @@ test('Approve asks once, then approves each PR through the review route at the h
   expect($('[data-reviews-confirm="approve"] .ib-rvpick-say')!.textContent).toBe('Click again to approve 1 pull request. An approval can’t be taken back here.');
   expect($$('[data-reviews-confirm] [data-pr-merge-row]').map((li) => li.textContent)).toEqual(['#7Change 7', '#9 You can\'t approve your own pull request on GitHub.']);
 
+  later();
   click(bulk('approve')!);
   expect(sent.map((s) => s.path)).toEqual(['/api/inbox/pulls/review']);
   expect(sent[0]!.body).toMatchObject({ key: key(7), action: 'approve', head_sha: head(7), body: '', fileComments: [] });
@@ -255,6 +264,7 @@ test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusal
   expect(sent).toEqual([]);
   expect($('[data-reviews-confirm="merge"] .ib-rvpick-say')!.textContent).toBe('Click again to merge 3 pull requests. A merge can’t be undone.');
   expect($$('[data-reviews-confirm] [data-pr-merge-row="skip"]').map((li) => li.textContent)).toEqual(['#6 can’t merge now: it lands after #5.']);
+  later();
   click(bulk('merge')!);
 
   // In the list's order (#8, #7, then the stack's #5): the first now, each next after the one before answers.
@@ -285,6 +295,56 @@ test('Merge goes one PR at a time at the heads shown, a stack bottom-up; refusal
   // The next pick lets the words go.
   click(rowEl(8));
   expect(failWords(7)).toBeNull();
+});
+
+test('a double-click or a held Enter only arms Approve and Merge; a press of its own after the pause sends once', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(7);
+  const press = (el: HTMLElement, detail: number) => act(() => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })));
+  const held = (el: HTMLElement) => {
+    const repeat = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    act(() => void el.dispatchEvent(repeat));
+    return repeat.defaultPrevented;
+  };
+  for (const verb of ['approve', 'merge'] as const) {
+    press(bulk(verb)!, 1);
+    press(bulk(verb)!, 2);
+    expect(bulk(verb)!.textContent).toBe('Confirm');
+    expect(held(bulk(verb)!)).toBe(true);
+    press(bulk(verb)!, 0);
+    later();
+    expect(held(bulk(verb)!)).toBe(true);
+    press(bulk(verb)!, 2);
+    expect(sent).toEqual([]);
+  }
+  press(bulk('merge')!, 1);
+  expect(sent.map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/merge', key(7)]]);
+});
+
+test('a confirm whose picks or heads change is dropped: changed back, it is not armed again', async () => {
+  if (!hasDom) return;
+  mount();
+  await selectFromMenu(7);
+  click(bulk('approve')!);
+  expect(bulk('approve')!.textContent).toBe('Confirm');
+  // Another pick, then not: the same picks as when it armed, and no confirm.
+  click(rowEl(8));
+  click(rowEl(8));
+  expect(bulk('approve')!.textContent).toBe('Approve');
+  expect($('[data-reviews-confirm]')).toBeNull();
+
+  click(bulk('merge')!);
+  expect(bulk('merge')!.textContent).toBe('Confirm');
+  // A read that moved #7's head, then one back at the head it armed for.
+  redraw({ ...MODEL, pulls: MODEL.pulls.map((p) => (p.number === 7 ? { ...p, head_sha: 'b'.repeat(40) } : p)) });
+  expect(bulk('merge')!.textContent).toBe('Merge');
+  redraw(MODEL);
+  expect(bulk('merge')!.textContent).toBe('Merge');
+  later();
+  click(bulk('merge')!);
+  expect(sent).toEqual([]);
+  expect(bulk('merge')!.textContent).toBe('Confirm');
 });
 
 test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reopens exactly those', async () => {

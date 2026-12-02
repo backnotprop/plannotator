@@ -12,7 +12,7 @@
  * stack's layers merge bottom-up only (bulkMerge.ts leaves the others out, with why). A run outlives the page that
  * started it: what is done stays done, the list is read again, and its toast still says how it went.
  */
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InboxPull } from '@plannotator/core/inbox-types';
 import { plural } from '@plannotator/core/inbox-format';
 import { inboxApi, InboxApiError } from '../api';
@@ -86,6 +86,28 @@ export function runEach(verb: BulkVerb, list: readonly InboxPull[], send: (pull:
     () => void (era === generation && (waiting -= 1)),
   );
   return turn;
+}
+
+/**
+ * How long after a confirm arms no press confirms it: Approve's and Merge's on Reviews' bar and on the board. Shorter
+ * than a deliberate second press, longer than a double-click's second click or a held key's first repeat.
+ */
+export const CONFIRM_PAUSE_MS = 500;
+
+/**
+ * A confirm's second press must be its own: the press that arms it starts `CONFIRM_PAUSE_MS` in which no press
+ * confirms; a double-click's second click (`detail > 1`) never does, nor a held Enter's or Space's repeat (its keydown
+ * is stopped, so no click comes of it). A press it ignores leaves the confirm as it was.
+ */
+export function useDeliberateConfirm(): { arm: () => void; confirms: (event: { detail: number }) => boolean; onKeyDown: (event: ReactKeyboardEvent) => void } {
+  const armedAt = useRef(0);
+  return {
+    arm: () => void (armedAt.current = Date.now()),
+    confirms: (event) => event.detail <= 1 && Date.now() - armedAt.current >= CONFIRM_PAUSE_MS,
+    onKeyDown: (event) => {
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    },
+  };
 }
 
 /** Tests only: no run under way or queued (a test may leave a request unanswered). */

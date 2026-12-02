@@ -9,7 +9,8 @@
  *  - Mark reviewed, Docket and Hide act at once (Hide's toast has Undo).
  *  - Approve and Merge take a second click: the button turns into Confirm and a note under the bar says how many go,
  *    that it can't be taken back, each PR that goes and why each other one stays (the board's words, bulkMerge.ts and
- *    bulkApprove.ts). A click anywhere else, or Escape, drops it; a refresh that changes a head drops it.
+ *    bulkApprove.ts). A click anywhere else, or Escape, drops it; so does a pick, or a refresh that changes what would
+ *    go. The second press must be its own (bulkActions.ts `useDeliberateConfirm`): not a double-click, not a held key.
  *  - Close closes every pick with no confirm: Close's toast with Undo, as the board's.
  * After a run what went leaves the picks; what stayed stays picked with its reason on its row, and one toast sums it.
  * A phone: the bar is the count and Done; the actions are a sheet at the bottom edge, the note above them.
@@ -27,7 +28,7 @@ import { inboxListPickShortcuts } from '../shortcuts/listPick.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { cantMergeLine, confirmWords, farMergeLine, mergePlan, refusedLine } from '../prs/bulkMerge';
 import { approveConfirmWords, approvePlan } from '../prs/bulkApprove';
-import { approveOne, closeOne, mergeOne, pullsRan, reopenClosed, runEach, runToast, skippedWords, useBulkRun, type Toast } from '../prs/bulkActions';
+import { approveOne, closeOne, mergeOne, pullsRan, reopenClosed, runEach, runToast, skippedWords, useBulkRun, useDeliberateConfirm, type Toast } from '../prs/bulkActions';
 import { closedToast, CLOSE_UNDO_MS, runningWords, type RunOutcome } from '../prs/bulkClose';
 import { keepClosed } from '../prs/closedUndo';
 import { BulkConfirmList } from '../prs/BulkConfirmList';
@@ -50,7 +51,7 @@ export interface ReviewsPickBarProps {
   onHide: (pulls: InboxPull[]) => Promise<boolean>;
 }
 
-/** What the bar's confirm pins: the PRs and the heads it was asked for; a refresh that moves one drops the confirm. */
+/** What the bar's confirm pins (with the picked PRs): the PRs and the heads it was asked for. */
 const targetsOf = (pulls: readonly InboxPull[]) => JSON.stringify(pulls.map(({ key, head_sha, base, machine }) => [key, head_sha, base, machine]));
 
 export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, onHide }: ReviewsPickBarProps) {
@@ -69,7 +70,14 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
   const marking = markChoices(pulls, useReviewedMarks());
   const run = useBulkRun();
   const [asked, setAsked] = useState<Confirming | null>(null);
-  const confirming = asked && asked.targets === targetsOf(asked.verb === 'merge' ? merge.merge : approve.approve) && !run ? asked : null;
+  const pinOf = (verb: Confirming['verb']) => `${pulls.map((pull) => pull.key).join('\n')}\n${targetsOf(verb === 'merge' ? merge.merge : approve.approve)}`;
+  const confirming = asked && asked.targets === pinOf(asked.verb) && !run ? asked : null;
+  // A confirm whose picks or targets changed (a pick, a moved head, a refresh) is dropped, never only hidden: it can't
+  // come back by itself when they change back.
+  useEffect(() => {
+    if (asked && !confirming) setAsked(null);
+  }, [asked, confirming]);
+  const deliberate = useDeliberateConfirm();
   const sheet = useToastAbove();
   const n = rows.length;
   // The ⋯'s menu portals into the Inbox's root, as the thread list's bar's.
@@ -113,13 +121,16 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     onToast?.(runToast(verb, went, failed.size), CLOSE_UNDO_MS);
     if (went.length > 0) onRan();
   };
-  const press = (verb: 'merge' | 'approve') => {
+  const press = (verb: 'merge' | 'approve', event: { detail: number }) => {
     if (run) return;
     const plan = verb === 'merge' ? merge.merge : approve.approve;
     if (!confirming || confirming.verb !== verb) {
-      setAsked({ verb, targets: targetsOf(plan) });
+      deliberate.arm();
+      setAsked({ verb, targets: pinOf(verb) });
       return;
     }
+    // A double-click's second click, or a press too soon after the first, confirms nothing.
+    if (!deliberate.confirms(event)) return;
     setAsked(null);
     if (verb === 'merge') void runEach('merge', plan, mergeOne).then((outcomes) => finish('merge', outcomes, merge.skip));
     else void runEach('approve', plan, approveOne).then((outcomes) => finish('approve', outcomes, approve.skip));
@@ -145,7 +156,8 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
     <button
       type="button"
       className={className}
-      onClick={() => press(verb)}
+      onClick={(event) => press(verb, event)}
+      onKeyDown={deliberate.onKeyDown}
       data-confirm={confirming?.verb === verb ? '' : undefined}
       aria-describedby={confirming?.verb === verb ? 'ib-rvpick-note' : undefined}
       data-reviews-confirm-button=""
