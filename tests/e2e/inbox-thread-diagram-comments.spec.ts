@@ -15,7 +15,9 @@
  *  - on a phone: a tap opens the composer inside the window, a swipe scrolls
  *    the thread, a sideways drag pans, and neither opens anything;
  *  - on a phone, full screen: two fingers pinch-zoom about themselves, one or
- *    two pan once zoomed, a double tap on empty space zooms in and back to
+ *    two pan once zoomed (1:1 where the drawing is wider than the frame; where
+ *    it fits, a push past the bound is resisted and springs back whole), a
+ *    double tap on empty space zooms in and back to
  *    Fit, Fit still fits, and a single tap on a part still opens the composer.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
@@ -515,22 +517,54 @@ test('on a phone, full screen: a pinch zooms about the fingers, one or two finge
     expect.soft(Math.hypot(still.x - spot.x, still.y - spot.y) * pinched.scale, 'the part between the fingers stays between them').toBeLessThan(6);
     await expect.soft(composer(page)).toHaveCount(0);
 
-    // One finger pans the zoomed diagram, and opens nothing.
+    // The pan has bounds (diagramCamera's axisRange): this wide drawing, pinched, is wider than the frame and shorter
+    // than it, so it pans freely across and rests whole down. Read from the drawing's own size, not a pixel constant.
+    const viewBox = await svg.locator('svg').evaluate((el) => el.getAttribute('viewBox')!.trim().split(/[\s,]+/u).map(Number));
+    const drawn = { width: viewBox[2]! * pinched.scale, height: viewBox[3]! * pinched.scale };
+    expect(drawn.width, 'pinched, the drawing is wider than the frame').toBeGreaterThan(box.width);
+    expect(drawn.height, 'pinched, the drawing is no taller than the frame').toBeLessThanOrEqual(box.height + 0.5);
+    // Both pans below keep the drawing covering the frame across (x in [frame - drawing, 0]): no bound is reached.
+    expect(pinched.x - 90, 'room to pan left').toBeGreaterThanOrEqual(box.width - drawn.width);
+    expect(pinched.x - 90 + 150, 'room to pan right').toBeLessThanOrEqual(0);
+
+    // One finger pans the zoomed diagram across, 1:1, and opens nothing.
     const hand = await finger(page, 'chromium');
-    await hand.down(centre.x, centre.y, -90, -70);
+    await hand.down(centre.x, centre.y, -90, 0);
+    // Held still before lifting: a placement, which never coasts (a quick lift would carry on a little).
+    await page.waitForTimeout(150);
     await hand.up();
     const panned = await settledView();
     expect.soft(panned.x - pinched.x, 'one finger pans sideways').toBeCloseTo(-90, 0);
-    expect.soft(panned.y - pinched.y, 'one finger pans down').toBeCloseTo(-70, 0);
+    expect.soft(panned.y - pinched.y, 'a sideways pan does not move it down').toBeCloseTo(0, 0);
     expect.soft(panned.scale).toBeCloseTo(pinched.scale, 3);
 
-    // Two fingers moving together pan as well, at the same scale.
-    await pinch(page, [{ x: centre.x - 50, y: centre.y }, { x: centre.x + 50, y: centre.y }], [{ x: centre.x - 50, y: centre.y + 80 }, { x: centre.x + 50, y: centre.y + 80 }]);
+    // Two fingers moving together pan as well, the other way, at the same scale (the lift of a pinch never coasts).
+    await pinch(page, [{ x: centre.x - 50, y: centre.y }, { x: centre.x + 50, y: centre.y }], [{ x: centre.x + 100, y: centre.y }, { x: centre.x + 200, y: centre.y }]);
     const dragged = await settledView();
     await shot(page, '12-phone-panned');
-    expect.soft(dragged.y - panned.y, 'two fingers pan').toBeCloseTo(80, 0);
+    expect.soft(dragged.x - panned.x, 'two fingers pan').toBeCloseTo(150, 0);
+    expect.soft(dragged.y - panned.y).toBeCloseTo(0, 0);
     expect.soft(dragged.scale).toBeCloseTo(panned.scale, 3);
     await page.waitForTimeout(500);
+    await expect.soft(composer(page)).toHaveCount(0);
+
+    // Down, where the drawing fits, a pan is bounded: pushed past its top bound (y 0) it follows the finger ever more
+    // slowly, and on release it springs back whole into the frame.
+    const free = dragged.y;
+    const push = free + 100;
+    await hand.down(centre.x, centre.y, 0, -push);
+    await page.waitForTimeout(150);
+    const stretched = await view();
+    expect.soft(stretched.y - dragged.y, 'past the bound it still follows the finger').toBeLessThan(-free - 20);
+    expect.soft(stretched.y - dragged.y, 'past the bound it moves less than the finger').toBeGreaterThan(-push + 20);
+    await hand.up();
+    await page.waitForTimeout(300);
+    const sprung = await view();
+    expect.soft(sprung.y, 'sprung back: its top inside the frame').toBeGreaterThanOrEqual(-0.5);
+    expect.soft(sprung.y + drawn.height, 'sprung back: its foot inside the frame').toBeLessThanOrEqual(box.height + 0.5);
+    expect.soft(sprung.x).toBeCloseTo(dragged.x, 0);
+    expect.soft(sprung.scale).toBeCloseTo(dragged.scale, 3);
+    expect.soft((await settledView()).y, 'at rest where it sprang back').toBeCloseTo(sprung.y, 1);
     await expect.soft(composer(page)).toHaveCount(0);
 
     // A double tap on empty space away from Fit goes back to Fit; at Fit it zooms in about the finger.

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/button';
 import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS } from '../RefHoverCard';
+import { DOUBLE_TAP_MS } from '../imageZoom';
 import { SparklesIcon } from '../SparklesIcon';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { AskDrawer, CardActionButton, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type CardAction, type SubmitResult } from './NativeDiagramCard';
@@ -16,6 +17,7 @@ import {
 import { nativeReviewSpec, readNativeDiagramPalette } from './nativeDiagramPalette';
 import { onCommentDraftsReset } from '../../utils/commentDraftStore';
 import { FRAME_FIT, frameHeight, pageRoom } from './nativeDiagramFrame';
+import type { Viewport } from './useDiagramViewport';
 import './nativeDiagramReview.css';
 
 export type { NativeDiagramAnchor, NativeDiagramComment, NativeDiagramFileReference } from './nativeDiagramDrawing';
@@ -45,11 +47,33 @@ export interface NativeDiagramPartAction {
 /** Below this zoom a part's reference badge is a small dot. */
 export const REF_DOT_SCALE = 0.6;
 
+/** A part's reference badge (a dot when zoomed out) at its screen size at zoom `s`: the drawing's scale undone. */
+function badgeTransform(part: Pick<DiagramPart, 'x' | 'y' | 'w'>, s: number, dot: boolean) {
+  const [dx, dy] = dot ? [-7, -5] : [-6, s < .78 ? -12 : 5];
+  return `translate(${part.x + part.w + dx / s} ${part.y + dy / s}) scale(${1 / s})`;
+}
+
+/** The transform that carries what was placed for view `from` to where view `to` shows it (a zoom about the origin, then
+ * a pan): one write on a layer instead of one per element in it. */
+function carry(from: Viewport, to: Viewport) {
+  const k = to.scale / from.scale;
+  return `translate(${to.x - from.x * k}px, ${to.y - from.y * k}px) scale(${k})`;
+}
+
 export interface NativeDiagramReviewProps {
   source: string;
   comments?: readonly NativeDiagramComment[];
   /** The host owns the writing surface (for example, a native phone composer). */
   onRequestComment?: (anchor: NativeDiagramAnchor) => void;
+  /**
+   * Opt-in, with `onRequestComment`: the part a click handed to the host was let go (a double click on a part with
+   * nothing to show: its first click handed it over, its second, within the double-click time, zooms to it instead).
+   * Only ever for a hand-off made by that first click: a draft of the part that was open before is never let go here.
+   * The block reports it as `onHostDraft(null)`; what the host's composer does then is the host's (the Inbox's
+   * document surface only forgets the draft: its composer stays open, with any words). Absent: a double click on such a
+   * part does not zoom, and the part stays with the host.
+   */
+  onCancelRequest?: () => void;
   onCreateComment?: (anchor: NativeDiagramAnchor, text: string) => SubmitResult;
   onDeleteComment?: (id: string) => SubmitResult;
   onEditComment?: (id: string, text: string) => SubmitResult;
@@ -282,34 +306,36 @@ function Loader(props: NativeDiagramReviewProps) {
   </section>;
 }
 
-/** Tells the host, once an animation frame at most, that the pins stand somewhere new (`where` changed). Draws nothing. */
-function PinsMoved({ where, onMove }: { where: string; onMove: () => void }) {
-  const latest = useRef(onMove);
-  const last = useRef<string | null>(null);
-  const frame = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    latest.current = onMove;
-    if (where === last.current) return;
-    last.current = where;
-    if (frame.current !== null) return;
-    frame.current = requestAnimationFrame(() => { frame.current = null; latest.current(); });
-  });
-  useLayoutEffect(() => () => {
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
-    // Mounted again (StrictMode): the cancelled call is still owed.
-    frame.current = null;
-    last.current = null;
-  }, []);
+/** Runs `run` after every render of where it stands, before paint. Draws nothing. */
+function AfterRender({ run }: { run: () => void }) {
+  useLayoutEffect(() => { run(); });
   return null;
 }
 
-function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
+/** Asks for the host's call (`schedule`: once an animation frame at most) when the pins stand somewhere new (`where`
+ * changed) at a render. Draws nothing. */
+function PinsMoved({ where, schedule }: { where: string; schedule: () => void }) {
+  const last = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (where === last.current) return;
+    last.current = where;
+    schedule();
+  });
+  // Mounted again (StrictMode): the call is still owed.
+  useLayoutEffect(() => () => { last.current = null; }, []);
+  return null;
+}
+
+function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestComment, onCancelRequest, onCreateComment, onEditComment, onDeleteComment, onSelectComment, selectedCommentId,
   selectedPart, onSelectPart, onAskAI, askDestination = 'side', partActions, onExpand, compactCard, onOpenFile, onOpenLatest, inline, frame, notes = 'frame', onPinsMove }: NativeDiagramReviewProps & { drawing: Drawing; parts: ReadonlyMap<string, DiagramPart> }) {
   const { diagram, svg, title, assetId } = drawing;
   const container = useRef<HTMLDivElement>(null);
   const chrome = useFrameChrome();
   // A part handed straight to the host's composer: its echo in `selectedPart` opens no card.
   const handedOff = useRef<string | null>(null);
+  // A click that handed a part to the host anew (no draft of it was open before): which part, and when. Only a double
+  // click begun by that very click may let the draft go (`onCancelRequest`).
+  const freshHandOff = useRef<{ key: string; at: number } | null>(null);
   const canvas = useRef<DiagramCanvasHandle | null>(null);
   const [card, setCard] = useState<Card | null>(null);
   const [asking, setAsking] = useState(false);
@@ -351,6 +377,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
 
   const activePart = card ? parts.get(partKey(card.anchor)) : null;
   const selectedComment = card?.commentId ? comments.find(c => c.id === card.commentId) : undefined;
+  // Where the open editor's and the question's unsent words are kept (`drafts`).
+  const commentKey = JSON.stringify(['comment', activePart?.kind, activePart?.id, selectedComment?.id]);
+  const askKey = JSON.stringify(['ask', activePart?.kind, activePart?.id]);
   // Host-owned notes: the part a new comment is being written on in the host's box, lit until the host drops the
   // draft (`selectedPart` goes null: the block's `HostDraft.cancel`, or its add landing).
   const [drafting, setDrafting] = useState<NativeDiagramAnchor | null>(null);
@@ -424,7 +453,10 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     if (part && !part.refs.length && !part.summary && writer && !compactCard && !chrome.finger() && (writer === 'frame' || !more)) {
       onSelectComment?.(null);
       if (writer === 'host') {
-        handedOff.current = partKey(anchor);
+        const key = partKey(anchor);
+        const open = handedOff.current === key || (!!drafting && partKey(drafting) === key);
+        freshHandOff.current = open ? null : { key, at: Date.now() };
+        handedOff.current = key;
         setCard(null);
         onSelectPart?.(anchor);
         onRequestComment!(anchor);
@@ -498,6 +530,61 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     return anchorOnPart(part, point, new DOMRect(imageRect.x + part.x * scale, imageRect.y + part.y * scale, part.w * scale, part.h * scale));
   }
 
+  // A moving camera renders nothing here (`liveOverlay`): this moves the parts' keyboard targets (one transform on their
+  // layer), the reference badges, the pins, and an open card with its part or pin, straight in the DOM, touching only
+  // those elements; the next render (at rest) puts them where React would. `rendered`: the view of the last render.
+  // `cardAt`: what the card was placed beside at the last render, and where that was.
+  const rendered = useRef<Viewport | null>(null);
+  const badgeScale = useRef(0);
+  const cardAt = useRef<{ pinId?: string; part?: DiagramPart; x: number; y: number } | null>(null);
+  // `onPinsMove`, at most once a frame, whether the pins moved with the camera or at a render.
+  const pinsFrame = useRef(0);
+  const pinsMove = useRef(onPinsMove);
+  pinsMove.current = onPinsMove;
+  const schedulePinsMove = useCallback(() => {
+    if (!pinsMove.current || pinsFrame.current) return;
+    pinsFrame.current = requestAnimationFrame(() => { pinsFrame.current = 0; pinsMove.current?.(); });
+  }, []);
+  const follow = useRef<(view: Viewport) => void>(noop);
+  follow.current = view => {
+    const root = container.current;
+    if (!root) return;
+    // Reads first, then writes: no layout forced between them.
+    const box = root.querySelector<HTMLElement>('.ndr-card');
+    const room = box && { width: root.clientWidth, height: root.clientHeight, w: box.offsetWidth, h: box.offsetHeight };
+    // The keyboard targets are invisible but for a focus ring: they follow only while one of them has the focus.
+    const targets = root.querySelector<HTMLElement>('.ndr-targets');
+    if (targets && rendered.current && targets.contains(root.ownerDocument.activeElement)) targets.style.transform = carry(rendered.current, view);
+    // Only a zoom changes a badge (a pan carries it inside the drawing); an svg attribute written restyles it.
+    if (view.scale !== badgeScale.current) {
+      badgeScale.current = view.scale;
+      for (const badge of svg.querySelectorAll('[data-native-ref-badge]')) {
+        const part = diagram.parts[Number(badge.getAttribute('data-native-hit'))];
+        if (part) badge.setAttribute('transform', badgeTransform(part, view.scale, badge.hasAttribute('data-native-ref-dot')));
+      }
+    }
+    const pins = placeCommentPins(comments, parts, view, frameSize);
+    for (const button of root.querySelectorAll<HTMLElement>('[data-native-pin]')) {
+      const pin = pins.find(p => p.comment.id === button.dataset.nativeComment);
+      if (pin) { button.style.left = `${pin.x}px`; button.style.top = `${pin.y}px`; }
+    }
+    const at = cardAt.current;
+    // A narrow frame's card is a sheet at its foot (the stylesheet), which never moves with the drawing.
+    if (box && room && at && (room.width > 640 || box.hasAttribute('data-positioned-note'))) {
+      const pin = at.pinId ? pins.find(p => p.comment.id === at.pinId) : undefined;
+      const rect = !at.pinId && at.part ? screenRect(at.part, view) : undefined;
+      const now = pin ?? (rect && { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+      if (now) {
+        const left = parseFloat(box.style.left) || 0, top = parseFloat(box.style.top) || 0, gap = 8;
+        const along = (start: number, by: number, size: number, max: number) => Math.max(gap, Math.min(max - size - gap, start + by)) - start;
+        box.style.translate = `${along(left, now.x - at.x, room.w, room.width)}px ${along(top, now.y - at.y, room.h, room.height)}px`;
+      }
+    }
+    if (pins.length) schedulePinsMove();
+  };
+  useEffect(() => canvas.current?.subscribe?.(view => follow.current(view)), []);
+  useEffect(() => () => { cancelAnimationFrame(pinsFrame.current); pinsFrame.current = 0; }, []);
+
   function renderOverlay(handle: DiagramCanvasHandle) {
     canvas.current = handle;
     const { viewport, hostRef } = handle;
@@ -505,27 +592,28 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     const selectedPin = pins.find(p => p.comment.id === card?.commentId);
     const anchorRect = selectedPin ? { left: selectedPin.x - 13, top: selectedPin.y - 13, width: 26, height: 26 } :
       activePart ? screenRect(activePart, viewport) : null;
+    rendered.current = viewport;
+    badgeScale.current = viewport.scale;
+    cardAt.current =selectedPin ? { pinId: selectedPin.comment.id, x: selectedPin.x, y: selectedPin.y }
+      : activePart && anchorRect ? { part: activePart, x: anchorRect.left + anchorRect.width / 2, y: anchorRect.top + anchorRect.height / 2 } : null;
     // In a frame that hugs the drawing, a drawing taller than the frame fades out at an edge it continues past.
     const drawingTop = viewport.y, drawingBottom = viewport.y + diagram.height * viewport.scale;
     // Not while a note has moved the drawing up to show its part: the fade would lie over that part's title.
     const moreAbove = !!frame && !!frameSize && drawingTop < -1 && !notePanned;
     const moreBelow = !!frame && !!frameSize && drawingBottom > frameSize.height + 1;
-    const commentKey = JSON.stringify(['comment', activePart?.kind, activePart?.id, selectedComment?.id]);
-    const askKey = JSON.stringify(['ask', activePart?.kind, activePart?.id]);
     return <>
       <div className="ndr-targets" role="group" aria-label="Parts of the diagram">
         {diagram.parts.map((part, i) => {
-          const rect = screenRect(part, viewport);
           const references = part.refs.length ? `${part.refs.length} reference${part.refs.length === 1 ? '' : 's'}` : '';
           const label = `${part.kind} ${part.title}${references && `, ${references}`}`;
           const s = viewport.scale;
           return <div key={partKey(part)}>
-            <button type="button" data-native-focus={i} className="ndr-key-hit" style={rect} aria-label={label}
+            <button type="button" data-native-focus={i} className="ndr-key-hit" style={screenRect(part, viewport)} aria-label={label}
               aria-haspopup="dialog" aria-expanded={part === activePart}
               onClick={() => show(anchorOnPart(part), true)}
               onFocus={e => {
                 if (e.currentTarget.matches(':focus-visible')) {
-                  handle.panIntoView(rect);
+                  handle.panIntoView(screenRect(part, handle.viewport));
                   schedulePreview(part, anchorOnPart(part));
                 }
               }}
@@ -540,12 +628,12 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
             {part.refs.length > 0 && createPortal(s < REF_DOT_SCALE
               // Zoomed out, the badge is a dot at the part's corner; its count is in the part's name and on hover.
               ? <g data-native-hit={i} data-native-ref-badge="" data-native-ref-dot="" aria-hidden="true"
-                transform={`translate(${part.x + part.w - 7 / s} ${part.y - 5 / s}) scale(${1 / s})`}>
+                transform={badgeTransform(part, s, true)}>
                 <title>{references}</title>
                 <circle r={3} />
               </g>
               : <g data-native-hit={i} data-native-ref-badge="" aria-hidden="true"
-                transform={`translate(${part.x + part.w - 6 / s} ${part.y + (s < .78 ? -12 : 5) / s}) scale(${1 / s})`}>
+                transform={badgeTransform(part, s, false)}>
                 <rect x={-22 - String(part.refs.length).length * 6} width={22 + String(part.refs.length).length * 6} height={18} rx={9} />
                 <Paperclip size={11} x={-18 - String(part.refs.length).length * 6} y={3.5} />
                 <text x={-5} y={12.5} textAnchor="end">{part.refs.length}</text>
@@ -641,7 +729,12 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           onSubmit={question => onAskAI({ question, title, assetId, description: diagram.description, part: activePart ?? undefined })} />
       </AskDrawer>}
       <span className="sr-only" role="status">{notice}</span>
-      {onPinsMove && <PinsMoved onMove={onPinsMove}
+      {/* Each render of the overlay places the targets and the card itself: what the moving camera added comes off. */}
+      <AfterRender run={() => {
+        container.current?.querySelector<HTMLElement>('.ndr-card')?.style.removeProperty('translate');
+        container.current?.querySelector<HTMLElement>('.ndr-targets')?.style.removeProperty('transform');
+      }} />
+      {onPinsMove && <PinsMoved schedule={schedulePinsMove}
         where={JSON.stringify([frameSize?.width, frameSize?.height, pins.map(p => [p.comment.id, p.x.toFixed(1), p.y.toFixed(1)])])} />}
     </>;
   }
@@ -657,11 +750,35 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     onPointerOut={e => { if (e.target instanceof Element && e.target.closest('[data-native-hit]')) leavePreview(); }}
     onPointerDownCapture={e => { stopTimers(); chrome.handlers.onPointerDownCapture(e); }}>
     <DiagramCanvas svgNode={svg} dimmed={false} targetSelector="[data-native-hit]" onSvgRoot={noop} onHoverElement={noop}
-      wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent
+      wheelZoom={inline ? 'modifier' : 'always'} className={inline ? undefined : 'touch-none'} showZoomPercent liveOverlay
       fitWidth={frame ? FRAME_FIT : undefined}
+      // A double click on a part shows it at a readable size. What its first click opened closes for the view: the card,
+      // or the empty comment editor in the frame. A draft that first click handed to the host's composer is let go
+      // (`onCancelRequest`); a host draft that was open before it is never touched. Words already written stay open.
+      onDoubleClickElement={hit => {
+        const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
+        if (!part) return;
+        const key = partKey(part);
+        const fresh = freshHandOff.current;
+        freshHandOff.current = null;
+        if (fresh?.key === key && handedOff.current === key && Date.now() - fresh.at <= DOUBLE_TAP_MS) {
+          // The host holds it: without a way to let it go there, the view stays as the first click left it.
+          if (!onCancelRequest) return;
+          handedOff.current = null;
+          setDrafting(null);
+          onSelectPart?.(null);
+          onCancelRequest();
+        } else if (card || asking) {
+          const written = (key: string) => !!drafts.current.get(key)?.trim();
+          // An edit of a saved comment holds its words from the start.
+          const keep = (card?.mode === 'write' && (!!card.commentId || written(commentKey))) || (asking && written(askKey));
+          if (!keep) close(false);
+        }
+        canvas.current?.zoomToBox?.(part);
+      }}
       stripEnd={onExpand && <Button type="button" variant="ghost" size="icon" className="size-7" data-diagram-expand=""
         aria-label="Expand diagram" title="Expand diagram" onClick={onExpand}><Maximize aria-hidden="true" /></Button>}
-      ariaLabel={`Diagram canvas. Drag or use arrow keys to pan. ${inline ? 'Pinch' : 'Scroll'} or use plus and minus to zoom. Press 0 to fit. Tab to a part to review it.`}
+      ariaLabel={`Diagram canvas. Drag${inline ? '' : ', scroll'} or use arrow keys to pan. Pinch or use plus and minus to zoom. Press 0 to fit. Tab to a part to review it.`}
       onClickElement={(hit, _, point) => {
         if (!hit) { if (card || asking) close(false); return; }
         const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
