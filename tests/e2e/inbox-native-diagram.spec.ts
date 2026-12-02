@@ -135,6 +135,9 @@ test('diagram discovery, inline and expanded comments, owner-scoped source and a
     // The card's file reference is a link: it opens the file.
     await queueCard.getByRole('button', { name: 'Queue implementation' }).click();
     await expect(page.getByText(/owned by delivery/).first()).toBeVisible();
+    // The file opened inside the pop-out, and going to the same address does not reload the page: close it first.
+    await closeLarge();
+    await expect(popout).toHaveCount(0);
     await page.goto(`${url}#thread=${thread}`);
     if (!(await poster.count())) await expandAuthor.click();
     // A thread's drawing has no Ask AI of its own, on the poster or opened large: questions go in the thread's reply box.

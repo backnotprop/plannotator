@@ -113,3 +113,22 @@ test('a narrow frame keeps the drawing clear of its touch-sized zoom strip, as t
     }
   }
 });
+
+test('the compact card’s icons and links take the old card’s 44px touch size under a finger and in a narrow frame', () => {
+  const css = readFileSync(join(import.meta.dir, 'nativeDiagramReview.css'), 'utf8');
+  // The rule inside the block that starts at `at` naming the compact card's icons: its selectors and declarations.
+  const rule = (at: number) => {
+    expect(at).toBeGreaterThan(-1);
+    const start = css.indexOf('.ndr-compact-actions .ndr-icon-action,', at);
+    expect(start).toBeGreaterThan(at);
+    return css.slice(Math.max(css.lastIndexOf('}', start), css.lastIndexOf('{', start)) + 1, css.indexOf('}', start) + 1);
+  };
+  const coarse = rule(css.indexOf('@media (any-pointer: coarse)'));
+  const narrow = rule(css.indexOf(`@container (max-width: ${FRAME_NARROW_MAX}px)`));
+  for (const r of [coarse, narrow]) {
+    expect(r).toContain('.ndr-compact-refs .ndr-link');
+    expect(r).toContain('min-width: 44px; min-height: 44px;');
+  }
+  // In a narrow frame it is the old card's own rule.
+  expect(narrow).toContain('.ndr-actions button');
+});
