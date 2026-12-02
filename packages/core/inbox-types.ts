@@ -1102,12 +1102,15 @@ export interface InboxMessage {
 /** A Grid nudge's mark on its reply (`InboxMessage.nudge`): when the quiet stretch it was sent in began (ISO). */
 export interface InboxGridNudge {
   quiet_from: string;
+  /** Nudge on the Inbox list's picked threads (rowPicks.ts): the thread says "Nudge", not "Nudge from Grid". Absent from Grid. */
+  from?: "list";
 }
 
 /**
- * What a list row carries for Grid's Nudge (`InboxListRow.grid_nudge`, approval "inbox-agent-grid", round 4), worked out
- * on the thread's own computer (packages/server/inbox-grid-nudge.ts). Absent on a thread with no message to reply to,
- * on a row that cannot go stale, and from an older Inbox (no Nudge there).
+ * What a list row carries for Nudge (`InboxListRow.grid_nudge`, approval "inbox-agent-grid", round 4; the list's picks
+ * too), worked out on the thread's own computer (packages/server/inbox-grid-nudge.ts), on every list read whether or not
+ * Grid is on. Absent on a thread with no message to reply to, on a row that cannot go stale, and from an older Inbox (no
+ * Nudge there).
  */
 export interface InboxGridNudgeRow {
   /** The message a nudge replies to: the one the person's typed words would answer (core `inboxWordsMessage`). */
@@ -1120,6 +1123,13 @@ export interface InboxGridNudgeRow {
   taken: number;
   /** The latest nudge not taken back: its time, the quiet stretch it was sent in, and the agent's first message after it (null while unanswered). */
   last: { at: string; quiet_from: string; answered_at: string | null } | null;
+  /**
+   * Where the thread's quiet stretch began, on its own computer's clock (shared grid.ts `gridStretch`, Grid's own rule),
+   * read at each list read: the Inbox list's Nudge is offered from it, says how long the thread has been quiet from it,
+   * and keys its press by it. Also the mark that this computer takes a nudge `from: "list"`: absent from an older Inbox,
+   * whose threads the list offers no Nudge.
+   */
+  quiet_from?: string;
 }
 
 /** A skill emoji's reply (`InboxMessage.skill_reaction`): one emoji (`isInboxReactionEmoji`) and a skill name (`isInboxReactionSkill`). */
@@ -2388,7 +2398,7 @@ export interface InboxListRow extends InboxThreadSummary {
    * Only while that machine's Checklist switch is on; a linked machine's rows carry their own. Absent otherwise.
    */
   steps_progress?: { done: number; total: number; doing: string | null; at: string };
-  /** Grid's Nudge (approval "inbox-agent-grid", round 4), on a read that asks for Grid: `InboxGridNudgeRow`. */
+  /** Nudge (approval "inbox-agent-grid", round 4; Grid's and the list's picks'), on every list read: `InboxGridNudgeRow`. */
   grid_nudge?: InboxGridNudgeRow;
   /**
    * The thread's open PRs that are not hidden (keys; the server's inbox-pull-hidden.ts): the row menu's and the picks'

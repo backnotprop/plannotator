@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parseInboxThreadPullRefs, type InboxAuthor, type InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { gridNudgeKey } from "@plannotator/shared/inbox/grid-nudge-key";
-import { gridNudgeHeld, gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal } from "./inbox-grid-nudge";
+import { gridNudgeCheck, gridNudgeHeld, gridNudgeOfThread, gridNudgeReader, gridNudgeRefusal, gridStretchReader } from "./inbox-grid-nudge";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { createThreadPullStates, type ThreadPullFixture } from "./inbox-thread-pulls";
 
@@ -49,6 +49,19 @@ const refused = (fn: () => void): string => {
 
 const nudgeReply = (key: string, quietFrom: string) => ({ idempotency_key: key, words: WORDS, questions: [], nudge: { quiet_from: quietFrom } });
 
+type Pulls = Parameters<typeof gridStretchReader>[0];
+type Steps = Parameters<typeof gridStretchReader>[2];
+/** The reply route's own check (inbox.ts): the thread's row and nudge as the store has them, its stretch by Grid's rule. */
+const refusalOf = (store: InboxStore, states: { live(key: string): { checks_at?: string | null } | undefined }, messageId: string, body: { idempotency_key?: unknown; nudge?: unknown }, opts: { pulls?: Pulls; steps?: Steps; now?: number } = {}) =>
+  refused(() =>
+    gridNudgeRefusal(store, messageId, body, {
+      row: (thread) => store.listRow(thread),
+      nudge: (thread) => gridNudgeOfThread(store, thread),
+      stretch: gridStretchReader(opts.pulls ?? store.allThreadPulls(), (key) => states.live(key), opts.steps ?? null),
+      now: opts.now ?? 0,
+    }),
+  );
+
 describe("a nudge on the store", () => {
   test("is the person's reply to the agent, its body exactly the words, marked for the window, and written once per key", () => {
     const { store, clock, project } = setup();
@@ -79,7 +92,7 @@ describe("a nudge on the store", () => {
     expect(store.thread(opened.thread_id)!.messages.filter((m) => m.nudge).length).toBe(1);
   });
 
-  test("the row says where a nudge goes, to whom, and the last one; the agent's answer is its end; a read without Grid has none of it", () => {
+  test("the row says where a nudge goes, to whom, and the last one; the agent's answer is its end; a read without Grid keeps it (the list nudges too)", () => {
     const { store, clock, project } = setup();
     // A plan: a thread the person started that no agent answered. A nudge goes on the person's first message (to its session).
     const plan = store.startPersonThread({ project_id: project.id, body: "Add receipts by email.", to: { host: "claude-code", session: "ses_harbor" }, idempotency_key: "plan-1" }).message;
@@ -103,7 +116,25 @@ describe("a nudge on the store", () => {
 
     const decorated = gridRowDecorator({ get: () => undefined }, null, { hidden: () => false }, read)(rowOf());
     expect(decorated.grid_nudge?.to).toBe(answer.id);
-    expect("grid_nudge" in gridRowStripped(decorated)).toBe(false);
+    // The Inbox list's picks nudge whether or not Grid is on: a linked row read without Grid keeps where its nudge goes.
+    expect(gridRowStripped(decorated).grid_nudge?.to).toBe(answer.id);
+    // A read that does not ask for Grid gets the decorator with no looks, lists or hides (inbox.ts): the nudge and nothing else of Grid.
+    const off = gridRowDecorator({ get: () => undefined }, null, undefined, read)(rowOf());
+    expect(Object.keys(off).filter((key) => key.startsWith("grid_") || key === "steps_progress")).toEqual(["grid_nudge"]);
+  });
+
+  test("a nudge from the list's picks is marked so (the thread says \"Nudge\"), and an agent reads only its words", () => {
+    const { store, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Receipts by email", body: "Drafted the template." }).message;
+    const sent = store.sendReply(asked.id, { ...nudgeReply("grid-nudge-list-1", asked.created_at), nudge: { quiet_from: asked.created_at, from: "list" } }).reply;
+    expect(sent.nudge).toEqual({ quiet_from: asked.created_at, from: "list" });
+    const agentView = store.agentThread(asked.thread_id)!.messages.at(-1)!;
+    expect(agentView.body).toBe(WORDS);
+    expect("nudge" in agentView).toBe(false);
+    expect(JSON.stringify(store.agentThread(asked.thread_id))).not.toContain("\"list\"");
+    // Any other source is not a nudge's: refused, nothing written.
+    expect(refused(() => store.sendReply(asked.id, { ...nudgeReply("grid-nudge-list-2", asked.created_at), nudge: { quiet_from: asked.created_at, from: "grid" } }))).toBe("validation_error");
+    expect(store.thread(asked.thread_id)!.messages.filter((m) => m.nudge).length).toBe(1);
   });
 
   test("goes where a typed reply's words go: a hand-off's new owner, a takeover's session, never a removed agent however far back", () => {
@@ -151,31 +182,95 @@ describe("a nudge on the store", () => {
     const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
     const from = Date.parse(asked.created_at);
     const at = (minutes: number) => new Date(from + minutes * 60_000).toISOString();
-    let pulls: { thread_id: string; pull: string; added_at: string; state: "open" }[] = [];
-    let steps: { thread_id: string; steps: { at: string }[] }[] = [];
+    let pulls: Pulls = [];
+    let steps: NonNullable<Steps> = [];
     let checksAt: string | null = null;
-    const fake = { message: (id: string) => store.message(id), replyByKey: (m: string, k: string) => store.replyByKey(m, k), allThreadPulls: () => pulls, allSteps: () => steps };
     const live = { live: () => (checksAt ? { checks_at: checksAt } : {}) };
-    const check = (key = "grid-nudge-held") => refused(() => gridNudgeRefusal(fake, live, asked.id, { idempotency_key: key, nudge: { quiet_from: asked.created_at } }));
+    const check = (key = "grid-nudge-held") => refusalOf(store, live, asked.id, { idempotency_key: key, nudge: { quiet_from: asked.created_at } }, { pulls, steps });
     // The movement that began the stretch, or before it, is not movement since.
     pulls = [{ thread_id: asked.thread_id, pull: "github.com/ada/tide#22", added_at: at(0), state: "open" }];
-    steps = [{ thread_id: asked.thread_id, steps: [{ at: at(-5) }] }];
+    steps = [{ thread_id: asked.thread_id, updated_at: at(-5), steps: [{ at: at(-5) }] }];
     expect(check()).toBe("not refused");
     checksAt = at(90);
     expect(check()).toBe("thread_moved_on");
     checksAt = null;
-    steps = [{ thread_id: asked.thread_id, steps: [{ at: at(120) }] }];
+    steps = [{ thread_id: asked.thread_id, updated_at: at(120), steps: [{ at: at(120) }] }];
     expect(check()).toBe("thread_moved_on");
     steps = [];
-    pulls = [...pulls, { thread_id: asked.thread_id, pull: "github.com/ada/tide#23", added_at: at(30), state: "open" }];
+    // The first PR put on after the stretch began moves it; a second one does not (Grid's PR piece starts at the first).
+    pulls = [{ thread_id: asked.thread_id, pull: "github.com/ada/tide#23", added_at: at(30), state: "open" }];
     expect(check()).toBe("thread_moved_on");
     // Another thread's movement is not this one's.
     pulls = [{ thread_id: "msg_other", pull: "github.com/ada/tide#23", added_at: at(30), state: "open" }];
     expect(check()).toBe("not refused");
     // A key already written answers what it wrote, moved or not.
     store.sendReply(asked.id, nudgeReply("grid-nudge-written", asked.created_at));
-    steps = [{ thread_id: asked.thread_id, steps: [{ at: at(120) }] }];
+    steps = [{ thread_id: asked.thread_id, updated_at: at(120), steps: [{ at: at(120) }] }];
     expect(check("grid-nudge-written")).toBe("not refused");
+  });
+
+  test("the thread's computer checks a nudge itself, whatever the window sent: archived, waiting on the person, no agent, nudged in this stretch", () => {
+    const { store, clock, project } = setup();
+    const none = { live: () => undefined };
+    const press = (id: string, key: string, quietFrom: string) => refusalOf(store, none, id, { idempotency_key: key, nudge: { quiet_from: quietFrom, from: "list" } }, { now: clock.now });
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
+    clock.now += 4 * 3600_000;
+    expect(press(asked.id, "grid-nudge-x-1", asked.created_at)).toBe("not refused");
+    // One went (Grid's press): another key in the same stretch (the list's, a crafted one) is refused, nothing written.
+    store.sendReply(asked.id, nudgeReply("grid-nudge-x-1", asked.created_at));
+    clock.now += 10 * 60_000;
+    expect(press(asked.id, "made-up-key", asked.created_at)).toBe("nudge_sent");
+    // The same key is a replay: it answers what it wrote.
+    expect(press(asked.id, "grid-nudge-x-1", asked.created_at)).toBe("not refused");
+    // Three hours after that nudge, still quiet: one more may go.
+    clock.now += 3 * 3600_000;
+    expect(press(asked.id, "grid-nudge-x-2", asked.created_at)).toBe("not refused");
+    // A quiet stretch the window made up, earlier than the thread's own: the work moved since it, so refused.
+    expect(press(asked.id, "grid-nudge-x-3", new Date(Date.parse(asked.created_at) - 3600_000).toISOString())).toBe("thread_moved_on");
+
+    // Waiting on the person: a question open.
+    const asking = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Retry queue", body: [":::question", "Retry the queue now?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n") }).message;
+    expect(press(asking.id, "grid-nudge-q", asking.created_at)).toBe("question_open");
+    // Archived.
+    const done = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Receipts", body: "Done." }).message;
+    store.resolveThread(done.id, true, "person");
+    expect(press(done.id, "grid-nudge-r", done.created_at)).toBe("thread_resolved");
+    // No agent to wake (the thread names no session a reply reaches): refused, whatever the window believed.
+    const lone = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Export", body: "Started." }).message;
+    const noAgent = () =>
+      gridNudgeRefusal(store, lone.id, { idempotency_key: "grid-nudge-n", nudge: { quiet_from: lone.created_at, from: "list" } }, {
+        row: (thread) => store.listRow(thread),
+        nudge: (thread) => ({ ...gridNudgeOfThread(store, thread)!, agent: null }),
+        stretch: gridStretchReader([], () => undefined, null),
+        now: clock.now,
+      });
+    expect(refused(noAgent)).toBe("ask_no_owner");
+  });
+
+  test("the route's check counts a step only while the Checklist switch is on, as Grid's line and the list's quiet_from do", () => {
+    const { store, clock, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
+    clock.now += 10 * 60_000;
+    store.setThreadSteps({ thread_id: asked.thread_id, agent: TIDE, steps: [{ step: "Fix the simulator test", status: "doing" }] });
+    clock.now += 3 * 3600_000;
+    const check = (stepsOn: boolean) =>
+      refused(() => gridNudgeCheck(store, { live: () => undefined, decorate: (row) => row, stepsOn: () => stepsOn, now: clock.now }, asked.id, { idempotency_key: "grid-nudge-steps", nudge: { quiet_from: asked.created_at } }));
+    expect(check(true)).toBe("thread_moved_on");
+    expect(check(false)).toBe("not refused");
+  });
+
+  test("the route's check reads the row as the list draws it (the launch decorator): Stopped on a prompt, or a launched session at work, is refused", () => {
+    const { store, clock, project } = setup();
+    const asked = store.sendMessage({ project_id: project.id, author: TIDE, thread: "Haptics on save", body: "Opened #22." }).message;
+    clock.now += 3 * 3600_000;
+    const check = (decorate: (row: InboxListRow) => InboxListRow) =>
+      refused(() => gridNudgeCheck(store, { live: () => undefined, decorate, stepsOn: () => false, now: clock.now }, asked.id, { idempotency_key: "grid-nudge-launch", nudge: { quiet_from: asked.created_at } }));
+    expect(check((row) => row)).toBe("not refused");
+    // A launched session blocked on a prompt: the list places it in Stopped, where the window offers no Nudge.
+    expect(check((row) => ({ ...row, section: "stopped" }))).toBe("question_open");
+    // A launched session at work, or starting: the window offers no Nudge either.
+    expect(check((row) => ({ ...row, run: "working" }))).toBe("thread_moved_on");
+    expect(check((row) => ({ ...row, run: "starting" }))).toBe("thread_moved_on");
   });
 
   test("a check run seen after the stretch began still refuses the nudge when the PR's last read failed (the real reader)", async () => {
@@ -187,7 +282,7 @@ describe("a nudge on the store", () => {
     let fixture: ThreadPullFixture = { "ada/tide#22": { state: "open", checks: "running" } };
     const states = createThreadPullStates({ store, now: () => clock.now, fixture: () => fixture });
     const read = () => states.refresh(store.threadPulls(asked.thread_id), { refresh: true, retry: true });
-    const check = () => refused(() => gridNudgeRefusal(store, states, asked.id, { idempotency_key: "grid-nudge-held", nudge: { quiet_from: asked.created_at } }));
+    const check = () => refusalOf(store, states, asked.id, { idempotency_key: "grid-nudge-held", nudge: { quiet_from: asked.created_at } });
     clock.now += 60 * 60_000;
     await read();
     expect(check()).toBe("not refused");
@@ -225,7 +320,7 @@ describe("a nudge on the store", () => {
       await states.refresh(store.threadPulls(asked.thread_id), { refresh: true, retry: true });
       await states.refresh(store.threadPulls(other.thread_id), { refresh: true, retry: true });
     };
-    const check = () => refused(() => gridNudgeRefusal(store, states, asked.id, { idempotency_key: "grid-nudge-held", nudge: { quiet_from: asked.created_at } }));
+    const check = () => refusalOf(store, states, asked.id, { idempotency_key: "grid-nudge-held", nudge: { quiet_from: asked.created_at } });
     clock.now += 60 * 60_000;
     await read();
     expect(check()).toBe("not refused");

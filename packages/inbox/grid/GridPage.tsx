@@ -4,7 +4,8 @@
  * Stale, Landed, Not started and Dropped, with a first line of plain counts and the Since line. The header's funnel
  * narrows the lines (gridFilter.ts, this window's state only); a line's Hide takes it off Grid for good (gridHide.ts),
  * and "Hidden N" at the foot lists those with Unhide. Round 4: a stale line can be nudged (gridNudge.ts), and a line
- * that changes group slides there (gridMotion.ts).
+ * that changes group slides there (gridMotion.ts). Lines are picked as the list's rows are, with Nudge and Hide on the
+ * picks' bar (gridPicks.tsx).
  *
  * Off, nothing of it runs: no row in the sidebar, no read, no write, no timer; a `#grid` address goes to the Inbox.
  * On, it draws from the list the window already holds and the agents it already knows: no read of its own (the PRs'
@@ -39,7 +40,10 @@ import { gridLineMatches, gridPickCount, NO_GRID_FILTER, type GridFilter } from 
 import { GridFilterButton } from './GridFilterButton';
 import { GridLineView, type GridClock } from './GridLine';
 import { useGridMotion } from './gridMotion';
-import { useGridNudge } from './gridNudge';
+import { gridNudgeOf, gridNudgePress, useGridNudge } from './gridNudge';
+import { GridPickBar, GridPickSheet, useGridPicks } from './gridPicks';
+import type { BulkWrites } from '../bulkWrites';
+import type { PickPress } from '../rowPicks';
 
 export { useGridOn };
 
@@ -77,16 +81,19 @@ function useClock(): { now: number; sitting: number } {
   return { now, sitting };
 }
 
-/** `outbox`: the writes this Inbox holds for other machines (App's), so a held nudge reads as nudged in every window. */
-export function GridRoute({ on, settingsKnown, phone, outbox, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; onOpen: (thread: string) => void }) {
+/**
+ * `outbox`: the writes this Inbox holds for other machines (App's), so a held nudge reads as nudged in every window.
+ * `bulk`: the list's picks' writes (bulkWrites.ts), whose toast and Undo the picks' Nudge uses; absent, no Nudge there.
+ */
+export function GridRoute({ on, settingsKnown, phone, outbox, bulk, onOpen }: { on: boolean; settingsKnown: boolean; phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
   useEffect(() => {
     if (settingsKnown && !on) writeRoute({ page: 'inbox', project: null, thread: null }, { replace: true });
   }, [settingsKnown, on]);
   if (!on) return <section className="ib-dpage" aria-busy={!settingsKnown || undefined} data-grid-waiting="" />;
-  return <GridPage phone={phone} outbox={outbox} onOpen={onOpen} />;
+  return <GridPage phone={phone} outbox={outbox} bulk={bulk} onOpen={onOpen} />;
 }
 
-function GridPage({ phone, outbox, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; onOpen: (thread: string) => void }) {
+function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
   const list = useListModel(useQueryClient());
   const groups = useInboxAgents();
   const labels = useSessionLabels();
@@ -164,6 +171,31 @@ function GridPage({ phone, outbox, onOpen }: { phone: boolean; outbox?: Readonly
     setEarlierOpen(!earlierShown);
     setEarlierClosedFor(earlierShown ? filter : null);
   };
+  // Picking (gridPicks.tsx): the lines drawn now, in order; a line no longer drawn leaves the picks.
+  const cutOf = (id: GridGroup, lines: GridLine[]) => {
+    const cap = CAP[id];
+    return cap !== undefined && lines.length > cap + 1 && !more.has(id) ? cap : lines.length;
+  };
+  const drawnKey = [...shownGroups.flatMap((g) => g.lines.slice(0, cutOf(g.id, g.lines))), ...(earlierShown ? shownEarlier : [])].map((line) => line.id).join('\n');
+  const drawn = useMemo(() => (drawnKey ? drawnKey.split('\n') : []), [drawnKey]);
+  const picks = useGridPicks(drawn);
+  const picksRef = useRef(picks);
+  picksRef.current = picks;
+  const onPick = useCallback((line: GridLine, how: PickPress) => picksRef.current.press(line.id, how), []);
+  const onHold = useCallback((line: GridLine) => picksRef.current.start(line.id), []);
+  const pickedLines = allLines.filter((line) => picks.picked.has(line.id));
+  // Nudge takes the picked lines that offer their own, not already sent from this window in this stretch.
+  const nudgeLines = pickedLines.filter((line) => {
+    const action = gridNudgeOf(line);
+    const went = nudge.sent.get(line.id);
+    return !!action && !(went && !went.failed && went.press === gridNudgePress(action));
+  });
+  const nudgePicked = () => bulk && void nudge.nudgeMany(nudgeLines, bulk);
+  const hidePicked = () => {
+    for (const line of pickedLines) setHidden(line.id, line.machine, true);
+    picks.leave();
+  };
+  const pickBar = { picks, nudges: bulk ? nudgeLines.length : 0, onNudge: nudgePicked, onHide: hidePicked };
   const landedLines = model?.groups.find((g) => g.id === 'land')?.lines ?? [];
   const landedWord = gridLandedWord(
     landedLines.map((l) => l.merged!),
@@ -196,18 +228,26 @@ function GridPage({ phone, outbox, onOpen }: { phone: boolean; outbox?: Readonly
       observe={line.hidden ? undefined : seen.line}
       sent={nudge.sent.get(line.id) ?? null}
       onNudge={nudge.nudge}
+      picking={picks.on}
+      picked={picks.picked.has(line.id)}
+      onPick={line.hidden ? undefined : onPick}
+      onHold={line.hidden ? undefined : onHold}
     />
   );
 
   return (
-    <section ref={page} className="ib-dpage ib-grid" aria-label="Grid" data-grid-page="" data-phone={phone ? '' : undefined} data-tap={tap ? '' : undefined}>
-      <div className="ib-dh ib-grid-h">
-        <SidebarTrigger />
-        <h1 tabIndex={-1}>Grid</h1>
-        {!phone && <GridCounts counts={counts} />}
-        <span className="ib-grid-clock">{`${day(now)} ${hm(now)}`}</span>
-        {model && <GridFilterButton lines={allLines} filter={filter} onChange={setFilter} phone={phone} />}
-      </div>
+    <section ref={page} className="ib-dpage ib-grid" aria-label="Grid" data-grid-page="" data-phone={phone ? '' : undefined} data-tap={tap ? '' : undefined} data-picking={picks.on ? '' : undefined}>
+      {picks.on ? (
+        <GridPickBar {...pickBar} drawn={drawn} phone={phone} />
+      ) : (
+        <div className="ib-dh ib-grid-h">
+          <SidebarTrigger />
+          <h1 tabIndex={-1}>Grid</h1>
+          {!phone && <GridCounts counts={counts} />}
+          <span className="ib-grid-clock">{`${day(now)} ${hm(now)}`}</span>
+          {model && <GridFilterButton lines={allLines} filter={filter} onChange={setFilter} phone={phone} />}
+        </div>
+      )}
       {phone && <GridCounts counts={counts} />}
       {since && sinceWords && (
         <div className="ib-grid-ax">
@@ -221,8 +261,7 @@ function GridPage({ phone, outbox, onOpen }: { phone: boolean; outbox?: Readonly
       <div className="ib-grid-list" role="list" aria-label="Work">
         {shownGroups.map(({ id, lines }) => {
           const heading = GRID_GROUPS.find((g) => g.id === id)!;
-          const cap = CAP[id];
-          const cut = cap !== undefined && lines.length > cap + 1 && !more.has(id) ? cap : lines.length;
+          const cut = cutOf(id, lines);
           return (
             <div key={id} role="presentation" className="ib-grid-group" data-grid-group={id}>
               <h2 className="ib-grid-gh" data-you={id === 'you' ? '' : undefined} data-stale={id === 'stale' ? '' : undefined}>
@@ -273,6 +312,7 @@ function GridPage({ phone, outbox, onOpen }: { phone: boolean; outbox?: Readonly
           )}
         </div>
       )}
+      {picks.on && phone && <GridPickSheet {...pickBar} />}
     </section>
   );
 }

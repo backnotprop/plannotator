@@ -170,7 +170,7 @@ export interface InboxMachinesContext {
   reactionsSaid?: (value: SharedReactions) => void;
   /** A linked computer's list was read, one that keeps the one set (mark `capability-set`): this Inbox takes each newer flip. */
   capabilitySetSaid?: (value: CapabilitySet) => void;
-  /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks, and `clock_ms` shown. */
+  /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks. */
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
   canvasOn?: () => boolean;
@@ -686,7 +686,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         update: peer ? updateView(peer) : null,
         launch: peer?.launch ?? null,
         message_deletions: peer?.messageDeletions ?? false,
-        ...(context.gridOn?.() && peer?.list?.clock_ms ? { clock_ms: peer.list.clock_ms } : {}),
+        // Grid on or off: the Inbox list's Nudge reads a linked thread's quiet length on this computer's clock.
+        ...(peer?.list?.clock_ms ? { clock_ms: peer.list.clock_ms } : {}),
       } satisfies MachineView;
     }),
   ];

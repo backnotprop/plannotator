@@ -16,7 +16,7 @@
  *  3. Reduced motion (run last, so it never stops the case below): none of Grid's own animations runs, pointed at or
  *     not; any that does is named in the failure.
  *  4. Mini asleep: a nudge on its Offline sync is held: "Nudged just now", the readout says it waits, and a second
- *     window offers no second Nudge. Its work moves while it sleeps; back, it refuses the nudge, and the line says
+ *     window offers no second Nudge. Its work moves while it sleeps (a step, its Checklist on); back, it refuses the nudge, and the line says
  *     "Not delivered: …" in the status grey (the window's list read held where it was, so the line is still Stale when
  *     the refusal lands); nothing lands in its thread.
  *
@@ -370,6 +370,9 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
   // While Mini sleeps its agent moves the work on. This window's list read is held where it is, so the line is still
   // Stale when Mini's refusal reaches the outbox (a real read would move the line to Moving, and say nothing of it).
   seed(mini.root, mini.dataDir, 'move', sync);
+  // Its steps are the move, and a step moves the work only while the Checklist is on (as on Grid): on, on Mini.
+  const config = join(mini.dataDir, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? (JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>) : {}), inboxSteps: true }));
   expect(listUrl).not.toBe('');
   // The whole list (`since=` empty), never a change against the list the window held: every read is answered with it,
   // the whole reads too (the held-copy check's), and a change has no rows of its own.
