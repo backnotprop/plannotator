@@ -42,7 +42,7 @@ export function AboutUsage() {
           </span>
           <span className="ib-desc">
             {envOff ? `Off because ${envOff === 'CI' ? 'a CI variable' : envOff} is set.` : 'Once a day: which features are on and roughly how much each was used. No names, no content, no ID.'}{' '}
-            <a href="https://plannotator.ai/privacy" target="_blank" rel="noreferrer">
+            <a href="https://plannotator.ai/privacy" target="_blank" rel="noopener noreferrer">
               Privacy policy
             </a>
           </span>
