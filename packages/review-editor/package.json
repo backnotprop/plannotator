@@ -22,7 +22,7 @@
     "@pierre/trees": "1.0.0",
     "@plannotator/core": "workspace:*",
     "@plannotator/guide-viewer": "workspace:*",
-    "@plannotator/sem-jiff": "0.2.2",
+    "@plannotator/sem-jiff": "0.2.3",
     "@plannotator/shared": "workspace:*",
     "@plannotator/ui": "workspace:*",
     "lucide-react": "^1.59.0",
