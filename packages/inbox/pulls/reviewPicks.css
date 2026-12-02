@@ -16,8 +16,9 @@
 .ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]::before,
 .ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]:hover::before { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%) !important; }
 .ib-prlist[data-reviews-picking] .ib-mrow.ib-prrow[data-reviews-failed] { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%); }
-.ib-rvr-fail { display: block; flex: 0 4 auto; min-width: min(8em, 26%); max-width: 45%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
-.ib-prrow[data-reviews-failed] .ib-rvr-t { min-width: min(6em, 25%); }
+.ib-rvr-fail { display: block; flex: 0 1 auto; min-width: min(8em, 26%); max-width: 60%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
+/* The words are why the row is still picked: the title gives way first (the words take up to 60% of the line). */
+.ib-prrow[data-reviews-failed] .ib-rvr-t { flex-shrink: 3; min-width: min(6em, 25%); }
 .ib-prrow[data-reviews-failed] .ib-rvr-end { margin-left: 0; }
 
 /* An open group's box, over its heading's left in the rows' box column; its label then starts where the titles do. */
@@ -29,7 +30,7 @@
 
 /* The bar: the list header's place and height, one row ("4", Docket, Approve, Merge, ⋯, Done). */
 .ib-prlist .ib-lhead.ib-rvpick { position: relative; gap: 6px; }
-.ib-rvpick .ib-pick-n { margin: 0 4px 0 2px; }
+.ib-rvpick .ib-pick-n { flex-shrink: 0; margin: 0 4px 0 2px; }
 .ib-rvpick .ib-pick-btn[aria-pressed='true'] { background: var(--ib-sel); color: var(--primary); }
 .ib-rvpick .ib-pick-btn:disabled { opacity: 0.5; cursor: default; }
 :is(.ib-rvpick .ib-pick-btn, .ib-rvpick-sheet .ib-pick-tool)[data-confirm] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
