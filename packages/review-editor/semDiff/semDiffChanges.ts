@@ -28,8 +28,15 @@ const NAMED = new RegExp(
 const RUST_IMPL = new RegExp(`${LEAD}impl\\s*(?:${GENERIC})?\\s+(?:[\\w:]+(?:${GENERIC})?\\s+for\\s+)?([\\w:]*?)(${ID})\\s*(?:${GENERIC})?\\s*(?:where\\b|\\{|$)`);
 const PARAMS = '\\((?:[^()]|\\([^()]*\\))*\\)';
 const METHOD = new RegExp(`^(?:(?:public|private|protected|static|async|readonly|override|get|set)\\s+)*\\*?(${ID})\\s*(?:${GENERIC})?\\s*${PARAMS}\\s*(?::\\s*[^=;{}]+)?\\{\\s*$`);
-/** A Java or C# type's arguments: never across an `=`, so a local `List<String> names = new ArrayList<>()` is not a method. */
-const TYPE_ARGS = '<[^()=;]*>';
+/**
+ * A Java or C# type's arguments, nested up to three deep: never across an `=`, so a local
+ * `List<String> names = new ArrayList<>()` is not a method. Balanced, so `<a> <b>` is two, never one: a line of
+ * many such tokens cannot make the pattern backtrack exponentially.
+ */
+const TYPE_ARG = '[^<>()=;]';
+const TYPE_ARGS = `<(?:${TYPE_ARG}|<(?:${TYPE_ARG}|<${TYPE_ARG}*>)*>)*>`;
+/** Longer lines are not read as Java or C# methods: a declaration is never this long, and the pattern stays cheap. */
+const MAX_TYPED_LINE = 500;
 const TYPED_METHOD = new RegExp(
   `^\\s*((?:${ATTRIBUTE}|(?:${MODIFIERS})\\s+|${TYPE_ARGS}\\s+)*)(?:([A-Za-z_][\\w.]*(?:${TYPE_ARGS})?(?:\\[\\])*\\??)\\s+)?(${ID})\\s*(?:${TYPE_ARGS})?\\s*\\(`,
 );
@@ -37,6 +44,7 @@ const TYPED_FILE = /\.(?:java|cs)$/i;
 const NOT_A_NAME = new Set(['if', 'for', 'foreach', 'while', 'switch', 'catch', 'return', 'function', 'else', 'elif', 'do', 'try', 'with', 'match', 'loop', 'when', 'guard', 'unless', 'until', 'using', 'lock', 'fixed', 'synchronized', 'new', 'throw', 'await', 'yield', 'case', 'goto', 'sizeof', 'typeof', 'nameof', 'default']);
 
 function typedMethodName(line: string): string | null {
+  if (line.length > MAX_TYPED_LINE) return null;
   const match = TYPED_METHOD.exec(line);
   if (!match) return null;
   const [, modifiers, type, name] = match;

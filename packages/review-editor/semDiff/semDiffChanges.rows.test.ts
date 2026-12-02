@@ -109,6 +109,19 @@ describe('the Semantic diff list names each change by its declaration', () => {
     expect(sw.changes.map((c) => [c.entityType, c.container, c.entityName, c.changeType])).toEqual([['method', 'Cart', 'total', 'added']]);
   });
 
+  test('a Java or C# line of many `<a> ` tokens is read quickly, and generic methods still parse', async () => {
+    const { shortName } = await import('./semDiffChanges');
+    for (const line of ['<a> '.repeat(5000), '<a> '.repeat(100), `    ${'<a> '.repeat(100)}x(`]) {
+      const start = performance.now();
+      shortName(line, 'A.java');
+      shortName(line, 'A.cs');
+      expect(performance.now() - start).toBeLessThan(50);
+    }
+    expect(shortName('    public <T> List<T> map(Function<T, Map<String, List<T>>> f) {', 'A.java')).toBe('map');
+    expect(shortName('    Map<String, List<Integer>> index() {', 'A.java')).toBe('index');
+    expect(shortName('        final List<String> names = new ArrayList<>();', 'A.java')).toBe('        final List<String> names = new ArrayList<>();');
+  });
+
   test('a moved or renamed block with no declaration keeps its row: only plain edits become orphans', () => {
     const text = ['describe("greeter", () => {', '  test("greets", () => {', '    expect(1).toBe(1);', '  });', '});'];
     const result = rows('src/greeter.test.ts', [op('moved', [2, 2], [2, 2])], text, text);
