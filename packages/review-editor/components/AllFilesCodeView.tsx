@@ -38,6 +38,7 @@ import type { SemDiffClient, SemDiffResult } from '../semDiff/semDiffClient';
 import type { PowerUpConfig, PowerUpFileState, PowerUpStatus } from '../semDiff/powerUp';
 import { POWER_UP_PERIOD_MS, POWER_UP_ROW, powerUpCss } from '../semDiff/powerUpCss';
 import type { SemanticFileState } from '../semDiff/semanticFileState';
+import { guardSemanticDrawing, itemIdOf, itemInstance } from '../semDiff/guardSemanticDrawing';
 import type { DiffFile, AnnotationScrollTarget } from '../types';
 import type { MarkdownFileView } from '../utils/markdownPreview';
 import { buildFileTree, getVisualFileOrder } from '../utils/buildFileTree';
@@ -1403,7 +1404,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const powerUpFilesRef = useRef(new Map<string, PowerUpFileState>());
   const powerUpRef = useRef(powerUp ?? null);
   powerUpRef.current = powerUp ?? null;
-  const semDiffsRef = useRef(new Map<string, { plain: FileDiffMetadata; semantic: FileDiffMetadata }>());
+  const semDiffsRef = useRef(new Map<string, { plain: FileDiffMetadata; semantic: FileDiffMetadata; patch?: string }>());
+  /** Item id -> the semantic patch the fork threw on while drawing it: that file stays plain for that patch. */
+  const semUndrawableRef = useRef(new Map<string, string>());
   // Stable identity of the current diff. Changes whenever the file set or any
   // file's patch CONTENT changes (diff type / base / whitespace / PR switch),
   // and is used as the CodeView `key` to force a remount + fresh seed.
@@ -1474,6 +1477,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     previewAppliedRef.current = new Set();
     semStateRef.current = new Map();
     semDiffsRef.current = new Map();
+    semUndrawableRef.current = new Map();
     pendingSummaryRef.current = new Map();
     semTextsRef.current = new Map();
     powerUpFilesRef.current = new Map();
@@ -2247,12 +2251,26 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (kept.length === folds.length) return fileDiff;
     return { ...fileDiff, semanticFolds: kept.length > 0 ? kept : undefined, cacheKey: `${fileDiff.cacheKey ?? itemId}:open${folds.map((fold) => (kept.includes(fold) ? '' : fold.old.start)).join('.')}` };
   });
-  const showSemantic = useStableCallback((itemId: string, on: boolean) => {
+  // The fork threw while drawing this file's semantic diff (guardSemanticDrawing): say so once in the
+  // console and draw that file plain; its note stays, as one not shown in the diff.
+  const semanticDrawFailed = useStableCallback((instance: object, error: unknown) => {
+    const itemId = itemIdOf(viewerRef.current?.getInstance(), instance);
+    const pair = itemId == null ? undefined : semDiffsRef.current.get(itemId);
+    if (itemId == null || !pair || semUndrawableRef.current.get(itemId) === (pair.patch ?? '')) return;
+    semUndrawableRef.current.set(itemId, pair.patch ?? '');
+    console.warn(`Semantic diff of ${itemIdToFilePath.get(itemId) ?? itemId} could not be drawn; showing its plain diff: ${error instanceof Error ? error.message : String(error)}`);
+    queueMicrotask(() => {
+      if (semDiffsRef.current.get(itemId) === pair) showSemantic(itemId, false);
+    });
+  });
+  const showSemantic = useStableCallback((itemId: string, wanted: boolean) => {
     const pair = semDiffsRef.current.get(itemId);
     const handle = viewerRef.current;
     const item = handle?.getItem(itemId);
     if (!pair || handle == null || item == null || item.type !== 'diff') return;
     if (itemId === editSession.editingItemIdRef.current) return;
+    const on = wanted && semUndrawableRef.current.get(itemId) !== (pair.patch ?? '');
+    if (on) guardSemanticDrawing(itemInstance(handle.getInstance(), itemId), semanticDrawFailed);
     const state = semStateRef.current.get(itemId);
     const pending = pendingSummaryRef.current.get(itemId);
     pendingSummaryRef.current.delete(itemId);
@@ -2426,7 +2444,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       semantic.cacheKey = `${generation}::${itemId}#semantic${links.length > 0 ? `:${links.map((link) => link.candidateId).join(',')}` : ''}`;
       const previous = semDiffsRef.current.get(itemId);
       const plain = previous?.plain ?? (previewAppliedRef.current.has(itemId) ? fullDiffsRef.current.get(itemId) ?? item.fileDiff : item.fileDiff);
-      const landed = { plain, semantic };
+      const landed = { plain, semantic, patch: result.patch };
       semDiffsRef.current.set(itemId, landed);
       landInFrame(itemId, () => {
         if (stale() || semDiffsRef.current.get(itemId) !== landed) return false;
