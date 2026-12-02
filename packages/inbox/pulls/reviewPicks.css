@@ -16,8 +16,8 @@
 .ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]::before,
 .ib-prlist[data-reviews-picking] .ib-nrow.ib-prrow[data-reviews-failed]:hover::before { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%) !important; }
 .ib-prlist[data-reviews-picking] .ib-mrow.ib-prrow[data-reviews-failed] { background: linear-gradient(90deg, var(--ib-sand-100), var(--ib-sand-50) 70%); }
-.ib-rvr-fail { display: block; flex: 0 100 auto; min-width: 3em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
-/* The title keeps at least half the row; the words give way first, cut with "…" (the whole words are their title). */
+.ib-rvr-fail { display: block; flex: 0 1 auto; min-width: 3em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ib-sand-ink); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; }
+/* The title keeps at least half the row; past that the words give way, cut with "…" (the whole words are their title). */
 .ib-prrow[data-reviews-failed] .ib-rvr-t { flex-shrink: 1; min-width: 50%; }
 .ib-prrow[data-reviews-failed] .ib-rvr-end { margin-left: 0; }
 

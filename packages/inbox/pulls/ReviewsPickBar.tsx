@@ -286,7 +286,8 @@ export function ReviewsPickBar({ picks, model, phone, onToast, onRan: readList, 
         {!phone && running}
         {!phone && acts && (
           <>
-            {!docketInMore && docketButton('ib-pick-btn')}
+            {/* Always drawn, so the bar measures the same: a narrow fit hides it (reviewPicks.css) and the ⋯ has it. */}
+            {docketButton('ib-pick-btn')}
             {approve.approve.length > 0 && confirmButton('approve', 'Approve', 'ib-pick-btn')}
             {merge.merge.length > 0 && confirmButton('merge', 'Merge', 'ib-pick-btn')}
             {more('ib-pick-btn ib-pick-ico', <Icon name="dots" size={16} />)}
