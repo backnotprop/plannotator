@@ -654,11 +654,13 @@ for (const phone of [
         await page.locator('[data-thread-menu] [data-thread-read-item]').click();
       };
       // Mark unread ends the read and closes the open thread, as a mail app's does; the thread is opened again for
-      // the next step.
+      // the next step. The window closes it once its own reads after the write are back (App.tsx `markUnread`), which
+      // can be after the server's list already says unread: opened again before that close, the close would take it.
       const backToTop = async () => {
         await pane.locator('[data-thread-more]').click();
         await expect(page.locator('[data-thread-menu]')).not.toContainText('Move back');
         await page.locator('[data-thread-menu] [data-thread-unread-item]').click();
+        await expect(pane).toHaveCount(0);
         await expect.poll(isRead).toBe(false);
         await page.goto(`${world.url}#thread=${world.threads.holding}`);
         await expect(pane.getByRole('heading', { name: /Install page/ })).toBeVisible();
