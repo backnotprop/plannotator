@@ -5,10 +5,12 @@ import type { SemanticDiffChange } from '@plannotator/shared/semantic-diff-types
 import { useReviewStateOptional } from '../dock/ReviewStateContext';
 import { REVIEW_PANEL_TYPES } from '../dock/reviewPanelTypes';
 import { PaneSlotContext } from '../workspace/paneContext';
-import { SemanticDiffRows, lineSelectionForChange } from '../dock/panels/semanticDiffShared';
+import { SemanticDiffRows, lineSelectionForChange, useSemanticRowWindow } from '../dock/panels/semanticDiffShared';
 import { semanticNoteCount, semanticNoteParts, type SemanticFileState } from '../semDiff/semanticFileState';
 
 const CLOSE_DELAY_MS = 140;
+// Hover intent, as the call-flow Lens beside it: a header scrolled under a resting pointer does not pop the list open.
+const OPEN_DELAY_MS = 100;
 const BADGE = 'flex-none w-[4.25rem] h-6 inline-flex items-center justify-center gap-1 rounded font-mono text-[11px] leading-none text-muted-foreground';
 const NARROW_HIDDEN = '@max-[479px]/file-header:hidden';
 const REACH = 'relative before:absolute before:inset-x-0 before:-inset-y-1';
@@ -32,6 +34,17 @@ const ShowInDiff: React.FC<{ on: boolean; onToggle: () => void }> = ({ on, onTog
     Show in the diff
   </button>
 );
+
+/** The file's rows in the popover, mounted a few screens at a time (see `useSemanticRowWindow`). */
+const FileRows: React.FC<{ changes: SemanticDiffChange[]; onOpenChange: (change: SemanticDiffChange) => void }> = ({ changes, onOpenChange }) => {
+  const rows = useSemanticRowWindow(changes.length);
+  return (
+    <div className="semantic-diff-rows">
+      <SemanticDiffRows changes={changes} binaryChanges={[]} onOpenChange={onOpenChange} onOpenBinary={() => {}} limit={rows.shown} />
+      {rows.end}
+    </div>
+  );
+};
 
 export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: SemanticFileSwitch; touch?: boolean }> = ({ filePath, semantic, touch = false }) => {
   const state = useReviewStateOptional();
@@ -85,7 +98,7 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         openOnHover
-        delay={0}
+        delay={OPEN_DELAY_MS}
         closeDelay={CLOSE_DELAY_MS}
         render={
           <button
@@ -116,9 +129,7 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
               {found && semantic && <ShowInDiff on={on} onToggle={semantic.onToggle} />}
             </div>
             {changes.length > 0 ? (
-              <div className="semantic-diff-rows">
-                <SemanticDiffRows changes={changes} binaryChanges={[]} onOpenChange={openChange} onOpenBinary={() => {}} />
-              </div>
+              <FileRows changes={changes} onOpenChange={openChange} />
             ) : (
               <div className="px-2 py-1 text-muted-foreground">{kinds || changesText}</div>
             )}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpDown, ArrowUpRight, Minus, MoveRight, PenLine, Pilcrow, Plus, type LucideIcon } from 'lucide-react';
 import type { SelectedLineRange } from '@plannotator/ui/types';
 import type {
@@ -228,6 +228,34 @@ function SemanticDiffChangeRow({
   );
 }
 
+/** Rows mounted at first, and added each time the end of the list scrolls into view. */
+export const SEMANTIC_ROW_WINDOW = 100;
+
+/**
+ * How many of `total` rows to mount: a file with thousands of declarations mounts a few screens of rows, and
+ * more as its scroll container reaches `end` (an empty marker placed after the rows).
+ */
+export function useSemanticRowWindow(total: number): { shown: number; end: React.ReactNode } {
+  const [shown, setShown] = useState(SEMANTIC_ROW_WINDOW);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const more = shown < total;
+  useEffect(() => {
+    const element = endRef.current;
+    if (!more || !element) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShown(total);
+      return;
+    }
+    // Observed again after each step, so an end still in view keeps adding rows.
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setShown((count) => count + SEMANTIC_ROW_WINDOW);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [more, shown, total]);
+  return { shown: Math.min(shown, total), end: more ? <div ref={endRef} aria-hidden="true" data-semantic-rows-end="" /> : null };
+}
+
 /** The terminal-style entity rows, shared by the semantic panel and the file-header popover. */
 export type SemanticOpenLine = (path: string, line: number, side: 'deletions' | 'additions') => void;
 export type SemanticOpenFile = (path: string, line: number) => void;
@@ -241,9 +269,12 @@ export function SemanticDiffRows({
   onOpenLine,
   onOpenFile,
   onReject,
+  limit = Infinity,
 }: {
   changes: SemanticDiffChange[];
   binaryChanges: SemanticDiffBinaryChange[];
+  /** Mount only the first rows (changes, then binary files); see `useSemanticRowWindow`. */
+  limit?: number;
   onOpenChange: (change: SemanticDiffChange) => void;
   onOpenBinary: (change: SemanticDiffBinaryChange) => void;
   /** Loads an entity's source for its hover preview; absent, rows have no preview (the file-header popover). */
@@ -257,7 +288,7 @@ export function SemanticDiffRows({
 }) {
   return (
     <>
-      {changes.map((change, index) => (
+      {changes.slice(0, limit).map((change, index) => (
         <SemanticDiffChangeRow
           key={change.entityId ?? `${change.filePath}:${change.entityType}:${change.entityName}:${index}`}
           change={change}
@@ -268,7 +299,7 @@ export function SemanticDiffRows({
           onReject={onReject}
         />
       ))}
-      {binaryChanges.map((change, index) => {
+      {binaryChanges.slice(0, Math.max(0, limit - changes.length)).map((change, index) => {
         const status = getBinaryStatus(change);
         return (
           <button

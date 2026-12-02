@@ -100,6 +100,30 @@ describe('SemanticFileBadge', () => {
     expect([...row.children].map((cell) => cell.textContent)).toEqual(['', 'method', 'Greeter.greet', 'modified']);
   });
 
+  test.skipIf(!hasDom)('a new file with 5,000 declarations mounts a bounded number of rows, and more when the end of the list scrolls into view', async () => {
+    const original = globalThis.IntersectionObserver;
+    const watching: IntersectionObserverCallback[] = [];
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe() { watching.push(this.callback); }
+      disconnect() { watching.splice(watching.indexOf(this.callback), 1); }
+      unobserve() {}
+      takeRecords() { return []; }
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const many = Array.from({ length: 5000 }, (_, index) => change(`decl${index}`, 'added'));
+      const chip = await draw(null, many);
+      expect(chip.dataset.semanticFileBadge).toBe('5000');
+      await act(async () => chip.click());
+      const mounted = () => popover()!.querySelectorAll('.semantic-diff-row').length;
+      expect(mounted()).toBe(100);
+      await act(async () => watching.at(-1)!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+      expect(mounted()).toBe(200);
+    } finally {
+      globalThis.IntersectionObserver = original;
+    }
+  });
+
   test.skipIf(!hasDom)('a file with fewer listed changes than noted kinds names both, so the count on the chip is explained', async () => {
     const chip = await draw({ status: 'semantic', summary: { counts: { moved: 3 } } as never }, [change('b', 'moved')]);
     expect(chip.textContent).toBe('sem1');

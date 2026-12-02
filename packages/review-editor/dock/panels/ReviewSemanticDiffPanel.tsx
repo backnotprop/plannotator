@@ -12,6 +12,7 @@ import {
   groupSemanticChangesByFile,
   lineSelectionForChange,
   statusWord,
+  useSemanticRowWindow,
   type SemanticOpenLine,
 } from './semanticDiffShared';
 import { SemanticDiffPath } from './SemanticDiffPath';
@@ -120,6 +121,7 @@ export function ReviewSemanticDiffPanel() {
     if (loadState.status !== 'ready' && loadState.status !== 'empty') return [];
     return groupSemanticChangesByFile(loadState.data.changes, loadState.data.binaryChanges);
   }, [loadState]);
+  const rowWindow = useSemanticRowWindow(groupedChanges.reduce((sum, group) => sum + group.changes.length + group.binaryChanges.length, 0));
 
   const openChange = useCallback((change: SemanticDiffChange) => {
     const range = lineSelectionForChange(change);
@@ -174,11 +176,19 @@ export function ReviewSemanticDiffPanel() {
   if (loadState.status !== 'ready' && loadState.status !== 'empty') return null;
   const { data } = loadState;
   const unread = unreadLine(data);
+  // Files in order, each with the rows left in the window; a file past it is not mounted yet.
+  let budget = rowWindow.shown;
+  const shownGroups = groupedChanges.flatMap((group) => {
+    if (budget <= 0) return [];
+    const limit = budget;
+    budget -= group.changes.length + group.binaryChanges.length;
+    return [{ group, limit }];
+  });
 
   return (
     <div className="semantic-diff-panel">
       <div className="semantic-diff-terminal" aria-label="Semantic diff">
-        {groupedChanges.map((group) => (
+        {shownGroups.map(({ group, limit }) => (
           <section className="semantic-diff-file" key={group.filePath}>
             <header className="semantic-diff-file-header">
               <SemanticDiffPath filePath={group.filePath} />
@@ -193,10 +203,12 @@ export function ReviewSemanticDiffPanel() {
                 onOpenLine={openLine}
                 onOpenFile={openRepoFileAt}
                 onReject={rejectPowerUpLink}
+                limit={limit}
               />
             </div>
           </section>
         ))}
+        {rowWindow.end}
 
         {loadState.status === 'empty' && (
           <div className="semantic-diff-empty">
