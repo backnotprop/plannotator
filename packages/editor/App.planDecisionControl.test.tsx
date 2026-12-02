@@ -331,6 +331,24 @@ describe.if(hasDom)("plan review decision control", () => {
     expect(decisions[0]!.body.planSave).toBeDefined();
   });
 
+  // #4237: with planApproval "native", Claude Code's own plan dialog picks how
+  // the plan runs. Fails when the tab still shows (and Approve still sends) a
+  // permission mode that the hook would drop.
+  test("native plan approval: the menu says Claude Code confirms it, and Approve sends no permission mode", async () => {
+    await mount(planPayload({ nativePlanApproval: true }));
+    expect(primaryButton()!.textContent).toContain("Approve");
+
+    await openMenu();
+    expect(menuLabels()).toEqual(["Request changes…"]);
+    expect(document.querySelector("[data-permission-mode-line]")).toBeNull();
+    expect(document.querySelector("[data-native-plan-approval-line]")?.textContent).toContain("Claude Code");
+
+    await act(async () => primaryButton()!.click());
+    await waitFor(() => decisions.length > 0, "approve");
+    expect(decisions[0]!.endpoint).toBe("approve");
+    expect("permissionMode" in decisions[0]!.body).toBe(false);
+  });
+
   test("Change on the permission line opens Settings at the permission mode", async () => {
     await mount(planPayload());
     await openMenu();

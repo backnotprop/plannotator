@@ -1467,6 +1467,24 @@ before 2.1.287 (no mods) the command hook alone decides, with the same result.
 Version skew: a binary older than the switch opens the blocking review from
 the command hook, since the mod has already passed the call through.
 
+**Native plan approval (`PLANNOTATOR_PLAN_APPROVAL=native` / `{ "planApproval":
+"native" }`, Claude Code only, #4237).** Read at the first `session.start`
+(`resolvePlanApprovalNative`). Review, revisions, requests for changes and
+their delivery are unchanged; after Approve, Claude's next ExitPlanMode with
+the approved text passes and the mod records it for the command hook exactly
+as above. Its `classic.PermissionRequest` hook then calls `next(e)` instead of
+answering (`leavesPlanToDialog`): the plugin's command hook takes the record
+(`takeModPlanApproval`), so it opens no second review, and exits 0 with no
+decision, so Claude Code shows its own plan dialog (with "Yes, clear context"
+under `showClearContextOnPlanAccept`). Only while the record is on disk: one
+that could not be written leaves the mod's allow in place, because the command
+hook would otherwise open a second review. The tab is told
+(`nativePlanApproval` on `/api/plan`) and offers no permission mode. Version
+skew: an older binary takes the record and allows the call, so the dialog does
+not show until it is updated. Tests: `plan-approval-native.test.ts` (through
+the mod's hooks, env and config.json), `controller.test.ts`, and
+`apps/hook/server/plan-approval-native.test.ts` (the command hook as a process).
+
 **Delivery.** Each decision is one plugin turn, in arrival order, prefixed
 `Plannotator: <subject> — <outcome>.`; a message over 12 KB is written in full
 to the launch's `feedback.md` and Claude is told to Read it (the feedback

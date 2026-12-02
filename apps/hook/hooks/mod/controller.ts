@@ -333,6 +333,12 @@ export interface SessionInfo {
   cwd?: () => Promise<string>
   /** The session's root folder (`$.session.root()`), read once at the link's start: where `claude --resume` runs. */
   root?: () => Promise<string>
+  /**
+   * Native plan approval (`planApproval: "native"`, #4237): the approved
+   * ExitPlanMode's permission prompt goes on to Claude Code's own plan dialog
+   * (`leavesPlanToDialog`) instead of being allowed here.
+   */
+  nativePlanApproval?: boolean
   /** The name the person gave the session, read for each Inbox poll (`InboxLinkOptions.label`). */
   label?: () => string | Promise<string>
   title?: () => string | Promise<string>
@@ -365,6 +371,8 @@ export class PlannotatorMod {
   private approval: PendingApproval | null = null
   /** ExitPlanMode calls passed through as the approved plan, by tool_use_id. */
   private passing = new Map<string, PendingApproval>()
+  /** The passing calls whose record for the classic hook is on disk (recordPassingApproval), by tool_use_id. */
+  private recordedPassing = new Set<string>()
   private planVersion = 0
   /** The session root, read once: names the plan history project (see planHistoryRoot). */
   private historyRoot: Promise<string | null> | null = null
@@ -1445,6 +1453,7 @@ export class PlannotatorMod {
 
     if (action.kind === 'pass-approved') {
       this.passing.set(input.tool_use_id, action.approval)
+      this.recordedPassing.delete(input.tool_use_id)
       this.approval = null
       await this.persistApproval()
       await this.recordPassingApproval(input.tool_use_id, action.approval)
@@ -1554,9 +1563,28 @@ export class PlannotatorMod {
     return approvedPermissionDecision(toolInput, approval)
   }
 
+  /**
+   * Native plan approval (#4237): whether the permission prompt of this
+   * approved ExitPlanMode goes on to Claude Code's own plan dialog instead of
+   * the mod's allow. Only once the call's record is on disk: the plugin's
+   * command hook beneath takes it, so that hook gives no decision and opens no
+   * second review. Without the record it would open one, so the mod allows the
+   * call itself, as without the setting. A CLI older than the setting takes the
+   * record and allows the call, as before.
+   */
+  leavesPlanToDialog(toolUseId: string | undefined): boolean {
+    if (!this.session.nativePlanApproval) return false
+    if (toolUseId && this.passing.has(toolUseId)) return this.recordedPassing.has(toolUseId)
+    // No tool_use_id on the prompt: the one approved call in flight, as onPlanPermission takes it.
+    if (this.passing.size !== 1) return false
+    const [only] = this.passing.keys()
+    return only !== undefined && this.recordedPassing.has(only)
+  }
+
   /** The approved ExitPlanMode call finished (allowed or not). */
   async onPlanCallSettled(toolUseId: string): Promise<void> {
     this.passing.delete(toolUseId)
+    this.recordedPassing.delete(toolUseId)
     // Its record for the classic hook goes with it: answered or not, the call is over.
     const { path } = planApprovalPathOf(this.session.dataDir, this.session.sessionId, toolUseId)
     await this.host.run(removeFileArgv(path), { timeoutMs: 5_000 }).catch(() => undefined)
@@ -1579,6 +1607,7 @@ export class PlannotatorMod {
         return
       }
       await this.host.writeFile(path, JSON.stringify(planApprovalRecord(approval, await this.host.now())))
+      this.recordedPassing.add(toolUseId)
     } catch (error) {
       this.host.debug(`plan approval record not written: ${error instanceof Error ? error.message : String(error)}`)
     }

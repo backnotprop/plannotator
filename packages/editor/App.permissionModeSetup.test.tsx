@@ -125,6 +125,13 @@ describe.if(hasDom)("permission mode first-run chooser", () => {
     expect(document.body.textContent).toContain(DIALOG_HEADING);
   });
 
+  // #4237: Claude Code's own plan dialog picks the mode with native plan approval.
+  test("a plan review with native plan approval never offers it", async () => {
+    await mount({ plan: "# Plan\n\nBody.\n", origin: "claude-code", nativePlanApproval: true, sharingEnabled: false, serverConfig: {} });
+
+    expect(document.body.textContent).not.toContain(DIALOG_HEADING);
+  });
+
   test("an annotate session never offers it", async () => {
     await mount({
       plan: "# Notes\n\nBody.\n",

@@ -35,6 +35,10 @@
  *   flight (plan.ts `PLAN_APPROVALS_DIR`) and allows it without a review (#2007).
  *   With plan review off (`PLANNOTATOR_PLAN_REVIEW=0` / `{ "planReview": false }`),
  *   the two ExitPlanMode hooks call next and Claude Code shows its own dialog.
+ *   With native plan approval (`PLANNOTATOR_PLAN_APPROVAL=native` /
+ *   `{ "planApproval": "native" }`, #4237), the approved call's permission
+ *   prompt calls next too: the command hook takes the recorded approval and
+ *   gives no decision, so Claude Code's own dialog confirms the plan.
  * - `/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`
  *   (`command.run`): the user's skills keep their names; the mod answers the
  *   command itself, starting the CLI detached with the same arguments, and
@@ -113,6 +117,7 @@ import {
   resolveInboxReminderRules,
   inboxAgentWordsOf,
   resolveInboxToolEnabled,
+  resolvePlanApprovalNative,
   resolvePlanReviewEnabled,
   isPanelEntrypoint,
   isDesktopCodeTabEntrypoint,
@@ -356,6 +361,11 @@ interface Allowed {
   agentTool: boolean
   /** Review ExitPlanMode (`planReview`, on by default). Off: Claude Code's own dialog. */
   planReview: boolean
+  /**
+   * Native plan approval (`planApproval: "native"`, off by default, #4237): an approved plan's permission prompt
+   * goes on to Claude Code's own plan dialog (PlannotatorMod.leavesPlanToDialog).
+   */
+  planApprovalNative: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
   inboxTool: boolean
   /** Reload Plannotator by itself after an update (`autoReload`, on by default). Off: the manual notice. */
@@ -766,6 +776,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       // `claude --resume` folder, its Inbox project folder (InboxLink.projectFolder),
       // and where a plan's history chain is also looked for (#2197).
       root: async () => String(await $.session.root()),
+      ...(settings.planApprovalNative ? { nativePlanApproval: true } : {}),
       label: async () => (await title.read().catch(() => null)) ?? sessionNameOf($, String(sessionId)),
       title: () => title.generatedTitle() ?? '',
       model: () => readModel($),
@@ -1123,6 +1134,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     agentTool: features.reviews && resolveAgentToolEnabled(await $.env.get('PLANNOTATOR_AGENT_TOOL'), configText),
     // Another session's `0` (its marker names that session) counts as unset here.
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
+    planApprovalNative: resolvePlanApprovalNative(await $.env.get('PLANNOTATOR_PLAN_APPROVAL'), configText),
     inboxTool: inboxOn,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
     inboxReminder: features.reminder && inboxOn && resolveInboxReminderEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText),
@@ -1694,7 +1706,15 @@ export function register(on: On) {
       if (allowed?.debugPath && e.tool_name === PLAN_TOOL) hostOf($, allowed.debugPath).debug(`ExitPlanMode permission request (${e.agent_id ? 'subagent' : 'main'}): passed on (${planPassReason(allowed)})`)
       return next(e)
     }
-    const decision = instance.onPlanPermission(typeof e.tool_use_id === 'string' ? e.tool_use_id : undefined, e.tool_input)
+    const toolUseId = typeof e.tool_use_id === 'string' ? e.tool_use_id : undefined
+    const decision = instance.onPlanPermission(toolUseId, e.tool_input)
+    // Native plan approval (#4237): the approved plan goes on to Claude Code's
+    // own dialog. The plugin's command hook beneath takes the mod's record for
+    // this call and gives no decision, so it opens no second review.
+    if (decision && instance.leavesPlanToDialog(toolUseId)) {
+      if (allowed.debugPath) hostOf($, allowed.debugPath).debug("ExitPlanMode permission request (main): the approved plan, passed on to Claude Code's dialog (planApproval native)")
+      return next(e)
+    }
     if (allowed.debugPath) hostOf($, allowed.debugPath).debug(`ExitPlanMode permission request (main): ${decision ? `${String(decision.behavior)}, the approved plan` : 'no approved plan; passed on'}`)
     // Answered here, without next(e): the plugin's own classic command hook
     // below never runs for this call, so it cannot open a second review.

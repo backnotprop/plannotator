@@ -360,6 +360,16 @@ export interface PlannotatorConfig {
    */
   planReview?: boolean;
   /**
+   * Who gives the final approval of a plan Plannotator reviewed, Claude Code
+   * only (#4237). `"plannotator"` (default): Approve in Plannotator allows
+   * ExitPlanMode at once, with the permission mode picked there. `"native"`:
+   * Approve hands the plan to Claude Code's own plan dialog, which the person
+   * confirms there, keeping its options ("Yes, clear context" with Claude
+   * Code's `showClearContextOnPlanAccept`). Requesting changes is unchanged.
+   * PLANNOTATOR_PLAN_APPROVAL wins over this key.
+   */
+  planApproval?: PlanApproval;
+  /**
    * Pi: when the Plannotator extension on disk is newer than the one this
    * Pi loaded, Pi reloads itself once the session is quiet (no run, no open
    * review, question or dialog, nothing typed for a while, an empty editor).
@@ -2473,6 +2483,30 @@ export function parsePlanReviewEnv(env: NodeJS.ProcessEnv = process.env): boolea
  */
 export function resolvePlanReview(config: PlannotatorConfig, env: NodeJS.ProcessEnv): boolean {
   return parsePlanReviewEnv(env) ?? parseConfigBoolean(config.planReview) ?? true;
+}
+
+/**
+ * Who gives a reviewed plan its final approval (config.json `planApproval`,
+ * Claude Code only): Plannotator's Approve, or Claude Code's own plan dialog
+ * after it (`"native"`, #4237).
+ */
+export type PlanApproval = "plannotator" | "native";
+
+/** A `planApproval` value, case and surrounding space ignored; undefined when it names neither. */
+export function parsePlanApproval(value: unknown): PlanApproval | undefined {
+  if (typeof value !== "string") return undefined;
+  const v = value.trim().toLowerCase();
+  return v === "native" || v === "plannotator" ? v : undefined;
+}
+
+/**
+ * Who approves a plan Plannotator reviewed for Claude Code.
+ * Priority: PLANNOTATOR_PLAN_APPROVAL → config.planApproval → "plannotator".
+ * An empty or unrecognized value counts as unset. Mirrored by
+ * `resolvePlanApprovalNative` in apps/hook/hooks/mod/enabled.ts.
+ */
+export function resolvePlanApproval(config: PlannotatorConfig, env: NodeJS.ProcessEnv): PlanApproval {
+  return parsePlanApproval(env.PLANNOTATOR_PLAN_APPROVAL) ?? parsePlanApproval(config.planApproval) ?? "plannotator";
 }
 
 /**

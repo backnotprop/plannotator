@@ -112,7 +112,7 @@ import {
   handleGoalSetupServerReady,
 } from "@plannotator/server/goal-setup";
 import { type DiffType, detectManagedVcs, prepareLocalReviewDiff, gitRuntime } from "@plannotator/server/vcs";
-import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanReview, resolveSessionTailscale, sessionTailscaleOptOut, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveUpdateCheck } from "@plannotator/shared/config";
+import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanApproval, resolvePlanReview, resolveSessionTailscale, sessionTailscaleOptOut, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveUpdateCheck } from "@plannotator/shared/config";
 import { formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory, type ParsedReviewArgs } from "@plannotator/shared/review-args";
 import { resolveReviewOpenState, type ReviewOpenState } from "@plannotator/shared/review-open-state";
 import { listBranches, type AvailableBranches } from "@plannotator/shared/review-core";
@@ -3328,6 +3328,8 @@ if (args[0] === "sessions") {
     origin: "claude-code",
     planFilePath: input.planFilePath,
     permissionMode: input.permissionMode,
+    // Native plan approval (#4237): Claude Code's own dialog confirms an approval, so the tab offers no permission mode.
+    ...(resolvePlanApproval(loadConfig(), process.env) === "native" ? { nativePlanApproval: true } : {}),
     // A chain under the session root's project is continued after a shell cd (#2197).
     historyRoot: input.projectRoot,
     planRevisions: true,
@@ -3585,6 +3587,12 @@ if (args[0] === "sessions") {
   // classic.PermissionRequest hook was skipped (an organization's plugin guard
   // seated above it, #2007). Answer the approval; never open a second review.
   const modApproval = takeModPlanApproval(event, { dataDir: getPlannotatorDataDir(), now: Date.now() });
+  // Native plan approval (#4237): the mod passed its approved call on so that
+  // Claude Code's own plan dialog confirms it. The record is taken (no second
+  // review) and no decision is given, so that dialog shows.
+  if (modApproval && resolvePlanApproval(loadConfig(), process.env) === "native") {
+    process.exit(0);
+  }
   if (modApproval) {
     console.log(
       JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: modApproval } })
@@ -3635,6 +3643,11 @@ if (args[0] === "sessions") {
     process.exit(1);
   }
 
+  // Native plan approval (#4237), Claude Code's ExitPlanMode only: Approve
+  // gives no decision, so Claude Code's own plan dialog confirms the plan.
+  const nativePlanApproval =
+    !isQwen && !isGemini && event.tool_name === "ExitPlanMode" && resolvePlanApproval(loadConfig(), process.env) === "native";
+
   const planProject = (await detectProjectName()) ?? "_unknown";
 
   // Start the plan review server
@@ -3657,6 +3670,7 @@ if (args[0] === "sessions") {
       ? process.env.QWEN_PROJECT_DIR || undefined
       : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
     permissionMode,
+    ...(nativePlanApproval ? { nativePlanApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3709,7 +3723,9 @@ if (args[0] === "sessions") {
     }
   } else {
     // Claude Code: PermissionRequest hook decision
-    if (result.approved) {
+    if (result.approved && nativePlanApproval) {
+      // No decision: Claude Code's own plan dialog confirms the approved plan.
+    } else if (result.approved) {
       const updatedPermissions = [];
       if (result.permissionMode) {
         updatedPermissions.push({

@@ -357,7 +357,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, mergeExternalAnnotations, mergeExternalsIntoMessageEntries, resolveFeedbackSections } from './feedbackDocuments';
 import { buildDecisionSpec, type DecisionActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
-import { AgentSwitchMenuSection, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
+import { AgentSwitchMenuSection, NativePlanApprovalMenuLine, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
 import { resolvePlanDecisionAction } from './planDecision';
 import {
   compactPrimaryIdForDecision,
@@ -858,6 +858,8 @@ const App: React.FC = () => {
   const [pendingPasteImage, setPendingPasteImage] = useState<{ file: File; blobUrl: string; initialName: string } | null>(null);
   const [showPermissionModeSetup, setShowPermissionModeSetup] = useState(false);
   const [permissionMode, setPermissionMode] = useState<PermissionMode>('bypassPermissions');
+  // Claude Code's own plan dialog gives the final approval (`nativePlanApproval` on /api/plan, #4237): no permission mode here.
+  const [nativePlanApproval, setNativePlanApproval] = useState(false);
   const [sharingEnabled, setSharingEnabled] = useState(true);
   const [shareBaseUrl, setShareBaseUrl] = useState<string | undefined>(undefined);
   const [pasteApiUrl, setPasteApiUrl] = useState<string | undefined>(undefined);
@@ -4057,7 +4059,7 @@ const App: React.FC = () => {
         if (!res.ok) throw new Error('Not in API mode');
         return res.json();
       })
-      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
+      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; nativePlanApproval?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
         // Save to Notion: offered only when the server has NOTION_TOKEN and the session is local.
@@ -4235,9 +4237,11 @@ const App: React.FC = () => {
           // annotate-folder / archive / goal-setup sessions. Plan review is the
           // absence of a mode field (the plan server sends `mode` only for
           // archive; annotate and goal-setup always name themselves).
-          if (data.origin === 'claude-code' && data.mode === undefined && needsPermissionModeSetup()) {
+          // Not with native plan approval: Claude Code's own dialog picks how the plan runs.
+          if (data.origin === 'claude-code' && data.mode === undefined && data.nativePlanApproval !== true && needsPermissionModeSetup()) {
             setShowPermissionModeSetup(true);
           }
+          setNativePlanApproval(data.nativePlanApproval === true);
           // Load saved permission mode preference
           setPermissionMode(getPermissionModeSettings().mode);
         }
@@ -4662,8 +4666,8 @@ const App: React.FC = () => {
         ...planRevisionBodyField(),
       };
 
-      // Include permission mode for Claude Code
-      if (origin === 'claude-code') {
+      // Include permission mode for Claude Code (not with native plan approval: its own dialog picks it)
+      if (origin === 'claude-code' && !nativePlanApproval) {
         body.permissionMode = permissionMode;
       }
 
@@ -6785,6 +6789,9 @@ const App: React.FC = () => {
     if (origin === 'opencode' && availableAgents.length > 0) {
       return <AgentSwitchMenuSection agents={availableAgents} />;
     }
+    if (origin === 'claude-code' && nativePlanApproval) {
+      return () => <NativePlanApprovalMenuLine agentName={agentName} />;
+    }
     if (origin === 'claude-code') {
       return ({ closeMenu }: { closeMenu: () => void }) => (
         <PermissionModeMenuLine
@@ -6798,7 +6805,7 @@ const App: React.FC = () => {
       );
     }
     return undefined;
-  }, [agentName, availableAgents, origin, permissionModeLabel]);
+  }, [agentName, availableAgents, nativePlanApproval, origin, permissionModeLabel]);
 
   const planDecision = useMemo(() => ({
     spec: planDecisionSpec,
