@@ -14,6 +14,9 @@
  *  4. Mark reviewed: "1 of 1 reviewed".
  *  5. The PR page's Docket toggle: pressed; pressing takes it out, and the Docket view says "Nothing in your docket"
  *     (03-empty).
+ *  6. A stack, one layer put in: unfolded, that layer's mark sits left of the tree line, in the stack row's column, and
+ *     the layers' titles line up (04-stack-layer). On a phone, Reviews in the Docket view → Pull requests → Back comes
+ *     back to the Docket view.
  *
  * Shots land in PLANNOTATOR_E2E_PROOF_DIR/docket.
  */
@@ -78,7 +81,19 @@ function row(p: Pull) {
   return { id: p.key, reviewed: false, move: 'on_you', reason: 'requested', thread_id: null, review: null, stacks: [stackOf(p)], pull_keys: [p.key], link: null, pull_reason: 'requested', landed: [], updated_at: p.updated_at };
 }
 
-const pulls: Pull[] = [RECEIPT, EXPORT];
+/** A two-layer stack: the reader's split, then paging on top of it. */
+const SPLIT = pull(620, 'Split the ledger reader');
+const PAGES = pull(621, 'Read the ledger in pages', { base: 'branch-620' });
+
+/** The stack's one row, On you. */
+function stackRow(bottom: Pull, top: Pull) {
+  const stack = { id: top.key, platform: 'github', host: 'github.com', repo: top.repo, layers: [bottom, top], parents: { [bottom.key]: null, [top.key]: bottom.key }, base: 'main', open_base: 'main' };
+  return { ...row(top), id: top.key, stacks: [stack], pull_keys: [bottom.key, top.key] };
+}
+
+let pulls: Pull[] = [RECEIPT, EXPORT];
+let stacked = false;
+const rowsNow = () => (stacked ? [...pulls.filter((p) => p !== SPLIT && p !== PAGES).map(row), stackRow(SPLIT, PAGES)] : pulls.map(row));
 let url = '';
 let root = '';
 let writes: { keys: unknown; on: unknown }[] = [];
@@ -132,8 +147,8 @@ async function real(page: Page): Promise<{ docket?: Record<string, unknown>; mar
   return { docket: json.docket ?? {}, marked_reviewed: json.marked_reviewed ?? {} };
 }
 
-async function open(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function open(browser: Browser, viewport = { width: 1440, height: 900 }): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   const settings = await page.request.post(`${url}api/inbox/settings`, { data: { code_review: { on: true } } });
   expect(settings.status()).toBe(200);
@@ -144,7 +159,7 @@ async function open(browser: Browser): Promise<{ context: BrowserContext; page: 
   );
   await page.route(
     (u) => u.pathname === '/api/inbox/reviews',
-    async (route) => route.fulfill({ json: { fetched_at: ago(60_000), hosts: board().hosts, rows: pulls.map(row), projects: PROJECTS, ...(await real(page)) } }),
+    async (route) => route.fulfill({ json: { fetched_at: ago(60_000), hosts: board().hosts, rows: rowsNow(), projects: PROJECTS, ...(await real(page)) } }),
   );
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/inbox/pulls/docket') {
@@ -223,5 +238,54 @@ test('Add to docket, kept over a reload, the Docket view with the board beside i
     await shot(page, '03-empty.png');
   } finally {
     await context.close();
+  }
+});
+
+test('a stack with one layer in the docket: the layer’s mark clear of the tree line, titles in one column; a phone’s Back from the board keeps the Docket view', async ({ browser }) => {
+  writes = [];
+  pulls = [RECEIPT, EXPORT, SPLIT, PAGES];
+  stacked = true;
+  const desk = await open(browser);
+  try {
+    const page = desk.page;
+    const menu = page.locator('[data-reviews-menu]');
+    await page.locator(`[data-reviews-stack-toggle="${PAGES.key}"]`).click();
+    const top = page.locator(`[data-reviews-layer="${PAGES.key}"]`);
+    const bottom = page.locator(`[data-reviews-layer="${SPLIT.key}"]`);
+    await top.click({ button: 'right' });
+    await menu.locator('[data-reviews-docket="on"]').click();
+    await expect(top.locator('.ib-rvr-l1 > :first-child')).toHaveAttribute('data-docket-mark', '');
+    await expect(bottom.locator('[data-docket-mark]')).toHaveCount(0);
+    await expect(page.locator(`[data-reviews-row="${PAGES.key}"] [data-docket-mark]`)).toHaveCount(1);
+    await expect.poll(async () => Object.keys((await real(page)).docket ?? {})).toEqual([PAGES.key]);
+    // The layer's mark sits left of the tree line, in the same column as the stack row's mark; the titles line up.
+    const mark = (await top.locator('[data-docket-mark]').boundingBox())!;
+    const tree = (await top.locator('[data-reviews-tree]').boundingBox())!;
+    const stackMark = (await page.locator(`[data-reviews-row="${PAGES.key}"] [data-docket-mark]`).boundingBox())!;
+    expect(mark.x + mark.width).toBeLessThanOrEqual(tree.x);
+    expect(Math.round(mark.x)).toBe(Math.round(stackMark.x));
+    const layerTitle = (layer: typeof top) => layer.locator('.ib-rvr-t').evaluate((el) => Math.round(el.getBoundingClientRect().left));
+    expect(await layerTitle(top)).toBe(await layerTitle(bottom));
+    await shot(page, '04-stack-layer.png');
+  } finally {
+    await desk.context.close();
+  }
+
+  // A phone: Reviews in the Docket view → Pull requests → Back lands on the Docket view again.
+  const phone = await open(browser, { width: 390, height: 844 });
+  try {
+    const page = phone.page;
+    await page.goto(`${url}#reviews&view=docket`);
+    await expect(page.locator(`[data-reviews-row="${PAGES.key}"]`)).toBeVisible({ timeout: 30_000 });
+    await page.locator('[data-prs-entry]').click();
+    await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/^#prs.*view=docket/);
+    await page.locator('[data-prs-back]').click();
+    await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/^#reviews.*view=docket/);
+    await expect(page.locator('[data-pulls-scope]')).toContainText('Docket');
+    await expect(page.locator(`[data-reviews-row="${RECEIPT.key}"]`)).toHaveCount(0);
+  } finally {
+    pulls = [RECEIPT, EXPORT];
+    stacked = false;
+    await phone.context.close();
   }
 });

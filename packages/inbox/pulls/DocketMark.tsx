@@ -4,8 +4,9 @@
  * page's Docket toggle in its bar, beside Reviewed, pressed while the PR is in the docket.
  *
  * The front of the rows: while any row the list shows is in the docket, every row keeps the mark's room
- * (`data-docket-room` on the list, `.ib-prlist[data-docket-room]` in inbox.css), so titles and the PRs' marks stay in
- * one column whether a row has the mark or not; with none in it, the rows are drawn as they always were.
+ * (`.ib-prlist:has(.ib-rvr-dk)` in inbox.css), so titles and the PRs' marks stay in one column whether a row has the
+ * mark or not; a layer's row draws it in the same first column, left of the tree line. With none in it, the rows are
+ * drawn as they always were.
  */
 import { inboxPullIsOpen, type InboxPull } from '@plannotator/core/inbox-types';
 import { Tip } from '../components/Tip';

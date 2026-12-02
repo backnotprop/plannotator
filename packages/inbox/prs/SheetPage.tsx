@@ -730,7 +730,7 @@ export function SheetPage(props: SheetPageProps) {
       <div className="ib-prs-empty">
         <h2>{empty.kind === 'nothing' ? (props.docket ? pullFilterEmptyWords('docket').head : props.projectName ? `Nothing open in ${props.projectName}` : 'Nothing open') : empty.head}</h2>
         {(empty.kind === 'nothing'
-          ? props.docket ? [] : [props.projectName ? 'Clear the project filter in Reviews to see every repository.' :'Pull requests that ask for your review, that are yours or that are assigned to you show here, from any repository, with every open one in your projects.']
+          ? props.docket ? [] : [props.projectName ? 'Clear the project filter in Reviews to see every repository.' : 'Pull requests that ask for your review, that are yours or that are assigned to you show here, from any repository, with every open one in your projects.']
           : empty.lines
         ).map(
           (line) => (

@@ -190,6 +190,31 @@ test('the Docket view shows only the rows in the docket; with none, "Nothing in 
   expect($$('[data-reviews-row] [data-docket-mark]')).toHaveLength(2);
 });
 
+test('while Others is still being read, the Docket view says it is reading, not "Nothing in your docket"', () => {
+  if (!hasDom) return;
+  const reading: InboxPullsAnswer = { ...MODEL, hosts: [{ ...MODEL.hosts[0]!, others_pending: true }] };
+  mount(<ReviewsList answer={answer!} model={reading} rows={[]} filter="docket" projectNames={new Map()} selected={null} phone={false} onOpen={() => {}} onNew={() => {}} />);
+  expect($('[data-pulls-empty="reading"]')).not.toBeNull();
+  expect($('[data-pulls-empty="view-docket"]')).toBeNull();
+});
+
+test('a stack with one layer in the docket: the stack row has the mark; unfolded, only that layer row has its own', async () => {
+  if (!hasDom) return;
+  const stackedModel: InboxPullsAnswer = { ...MODEL, pulls: [pull(20), pull(21, { base: 'b20' })] };
+  const stackedAnswer = reviewsOfPulls(stackedModel);
+  const stackRow = stackedAnswer.rows.find((r) => r.pull_keys.includes(key(21)))!;
+  expect(stackRow.pull_keys.sort()).toEqual([key(20), key(21)]);
+  await act(async () => docket.takeDocket({ [key(21)]: IN }));
+  mount(<ReviewsList answer={stackedAnswer} model={stackedModel} rows={stackedAnswer.rows} filter="all" projectNames={new Map()} selected={null} phone={false} onOpen={() => {}} onNew={() => {}} />);
+  expect($(`[data-reviews-row="${stackRow.id}"] .ib-rvr-l1`)!.firstElementChild!.hasAttribute('data-docket-mark')).toBe(true);
+  await act(async () => $(`[data-reviews-stack-toggle="${stackRow.id}"]`)!.click());
+  const layer = (n: number) => $(`[data-reviews-layer="${key(n)}"]`)!;
+  // A layer's row (.ib-rvr-child, whose mark the stylesheet puts left of the tree line) leads with the mark.
+  expect(layer(21).classList.contains('ib-rvr-child')).toBe(true);
+  expect(layer(21).querySelector('.ib-rvr-l1')!.firstElementChild!.hasAttribute('data-docket-mark')).toBe(true);
+  expect(layer(20).querySelector('[data-docket-mark]')).toBeNull();
+});
+
 test('the line over the Docket view: "Docket · N of M reviewed" and its ×', () => {
   if (!hasDom) return;
   let cleared = 0;

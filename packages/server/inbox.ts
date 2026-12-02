@@ -1650,12 +1650,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   /**
    * Each thread's PRs still in play, for the Inbox list's Hide: its own PR list's (not merged or closed), its review's
-   * and hand-off's open PRs, and the hidden PRs that belong to it. A thread PR seen merged or closed forgets its hide.
+   * and hand-off's open PRs, and the hidden PRs that belong to it. A thread PR seen merged or closed forgets its hide and leaves the docket.
    * Until a pulls or reviews read has filled the links since start, its own PR list alone: a thread is never left out
    * on what is not known yet.
    */
   const threadPullsInPlay = (records: readonly InboxThreadPull[]) => {
-    if (pullHidden.settle(records.map((record) => ({ key: record.pull, state: record.state === "unknown" ? "open" : record.state })))) pullHiddenChanged();
+    const seen = records.map((record) => ({ key: record.pull, state: record.state === "unknown" ? ("open" as const) : record.state }));
+    if (pullHidden.settle(seen)) pullHiddenChanged();
+    // The docket forgets a thread PR seen merged or closed the same way (a PR closed unmerged is never in the lists).
+    pullDocket.settle(seen);
     const out = new Map<string, Map<string, PullToHide>>();
     const add = (threadId: string, pull: PullToHide) => {
       let pulls = out.get(threadId);

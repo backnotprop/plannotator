@@ -609,7 +609,8 @@ export function ReviewsList({
   }
   if (listedCount === 0 && rows.length === 0) {
     // Never "nothing" before Others answers, and the wait never hides a host's own failure.
-    const othersOnItsWay = (filter === 'all' || filter === 'others') && model.hosts.some((h) => h.others_pending) && !model.hosts.some((h) => h.error);
+    // The docket can hold others' PRs, so it waits for Others' read too.
+    const othersOnItsWay = (filter === 'all' || filter === 'others' || filter === 'docket') && model.hosts.some((h) => h.others_pending) && !model.hosts.some((h) => h.error);
     if (othersOnItsWay) return <p className="ib-pr-empty" data-pulls-empty="reading">Reading your pull requests…</p>;
     // A view with nothing in it, while the read was whole: what the view holds. Never while a host failed or was cut.
     if (filter !== 'all' && notices.every((n) => n.key.startsWith('unsigned:'))) {
