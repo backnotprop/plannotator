@@ -29,7 +29,8 @@
 }
 .ndr [data-selected] rect { fill: color-mix(in srgb, var(--primary) 5%, transparent); stroke: var(--primary); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .ndr [data-selected] polyline { stroke: color-mix(in srgb, var(--primary) 50%, transparent); stroke-width: 5px; }
-.ndr-targets { position: absolute; inset: 0; pointer-events: none; }
+/* A moving camera carries this layer with one transform (from its top-left) until the next render places its targets. */
+.ndr-targets { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
 .ndr-key-hit { position: absolute; padding: 0; border: none; border-radius: 5px; background: transparent; pointer-events: none; }
 .ndr-key-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ndr [data-native-ref-badge] { color: var(--primary); cursor: pointer; }

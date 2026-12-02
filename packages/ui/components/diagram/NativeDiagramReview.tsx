@@ -46,22 +46,17 @@ export interface NativeDiagramPartAction {
 /** Below this zoom a part's reference badge is a small dot. */
 export const REF_DOT_SCALE = 0.6;
 
-/** A part's box on screen from the camera's CSS variables (`DiagramCanvas` `liveOverlay`): it follows every move. */
-function cameraRect(part: Pick<DiagramPart, 'x' | 'y' | 'w' | 'h'>) {
-  return {
-    left: `calc(var(--dc-x, 0px) + ${part.x}px * var(--dc-s, 1))`,
-    top: `calc(var(--dc-y, 0px) + ${part.y}px * var(--dc-s, 1))`,
-    width: `calc(${part.w}px * var(--dc-s, 1))`,
-    height: `calc(${part.h}px * var(--dc-s, 1))`,
-  };
+/** A part's reference badge (a dot when zoomed out) at its screen size at zoom `s`: the drawing's scale undone. */
+function badgeTransform(part: Pick<DiagramPart, 'x' | 'y' | 'w'>, s: number, dot: boolean) {
+  const [dx, dy] = dot ? [-7, -5] : [-6, s < .78 ? -12 : 5];
+  return `translate(${part.x + part.w + dx / s} ${part.y + dy / s}) scale(${1 / s})`;
 }
 
-/** A badge inside the drawing at (x + dx, y + dy), where x, y are drawing units and dx, dy screen px, drawn at its
- * screen size: the camera's scale is undone by its `--dc-s`. */
-function badgeTransform(x: number, dx: number, y: number, dy: number) {
-  return {
-    transform: `translate(calc(${x}px + ${dx}px / var(--dc-s, 1)), calc(${y}px + ${dy}px / var(--dc-s, 1))) scale(calc(1 / var(--dc-s, 1)))`,
-  };
+/** The transform that carries what was placed for view `from` to where view `to` shows it (a zoom about the origin, then
+ * a pan): one write on a layer instead of one per element in it. */
+function carry(from: Viewport, to: Viewport) {
+  const k = to.scale / from.scale;
+  return `translate(${to.x - from.x * k}px, ${to.y - from.y * k}px) scale(${k})`;
 }
 
 export interface NativeDiagramReviewProps {
@@ -514,9 +509,12 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     return anchorOnPart(part, point, new DOMRect(imageRect.x + part.x * scale, imageRect.y + part.y * scale, part.w * scale, part.h * scale));
   }
 
-  // A moving camera renders nothing here (`liveOverlay`): the parts' targets and badges follow it by its CSS variables,
-  // and this moves the pins, and an open card with its part or pin, straight in the DOM; the next render (at rest) puts
-  // them where React would. `cardAt`: what the card was placed beside at the last render, and where that was.
+  // A moving camera renders nothing here (`liveOverlay`): this moves the parts' keyboard targets (one transform on their
+  // layer), the reference badges, the pins, and an open card with its part or pin, straight in the DOM, touching only
+  // those elements; the next render (at rest) puts them where React would. `rendered`: the view of the last render.
+  // `cardAt`: what the card was placed beside at the last render, and where that was.
+  const rendered = useRef<Viewport | null>(null);
+  const badgeScale = useRef(0);
   const cardAt = useRef<{ pinId?: string; part?: DiagramPart; x: number; y: number } | null>(null);
   // `onPinsMove`, at most once a frame, whether the pins moved with the camera or at a render.
   const pinsFrame = useRef(0);
@@ -533,6 +531,16 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     // Reads first, then writes: no layout forced between them.
     const box = root.querySelector<HTMLElement>('.ndr-card');
     const room = box && { width: root.clientWidth, height: root.clientHeight, w: box.offsetWidth, h: box.offsetHeight };
+    const targets = root.querySelector<HTMLElement>('.ndr-targets');
+    if (targets && rendered.current) targets.style.transform = carry(rendered.current, view);
+    // Only a zoom changes a badge (a pan carries it inside the drawing); an svg attribute written restyles it.
+    if (view.scale !== badgeScale.current) {
+      badgeScale.current = view.scale;
+      for (const badge of svg.querySelectorAll('[data-native-ref-badge]')) {
+        const part = diagram.parts[Number(badge.getAttribute('data-native-hit'))];
+        if (part) badge.setAttribute('transform', badgeTransform(part, view.scale, badge.hasAttribute('data-native-ref-dot')));
+      }
+    }
     const pins = placeCommentPins(comments, parts, view, frameSize);
     for (const button of root.querySelectorAll<HTMLElement>('[data-native-pin]')) {
       const pin = pins.find(p => p.comment.id === button.dataset.nativeComment);
@@ -562,7 +570,9 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     const selectedPin = pins.find(p => p.comment.id === card?.commentId);
     const anchorRect = selectedPin ? { left: selectedPin.x - 13, top: selectedPin.y - 13, width: 26, height: 26 } :
       activePart ? screenRect(activePart, viewport) : null;
-    cardAt.current = selectedPin ? { pinId: selectedPin.comment.id, x: selectedPin.x, y: selectedPin.y }
+    rendered.current = viewport;
+    badgeScale.current = viewport.scale;
+    cardAt.current =selectedPin ? { pinId: selectedPin.comment.id, x: selectedPin.x, y: selectedPin.y }
       : activePart && anchorRect ? { part: activePart, x: anchorRect.left + anchorRect.width / 2, y: anchorRect.top + anchorRect.height / 2 } : null;
     // In a frame that hugs the drawing, a drawing taller than the frame fades out at an edge it continues past.
     const drawingTop = viewport.y, drawingBottom = viewport.y + diagram.height * viewport.scale;
@@ -578,8 +588,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           const label = `${part.kind} ${part.title}${references && `, ${references}`}`;
           const s = viewport.scale;
           return <div key={partKey(part)}>
-            {/* Placed by the camera's CSS variables, so it follows a moving drawing with no render (`liveOverlay`). */}
-            <button type="button" data-native-focus={i} className="ndr-key-hit" style={cameraRect(part)} aria-label={label}
+            <button type="button" data-native-focus={i} className="ndr-key-hit" style={screenRect(part, viewport)} aria-label={label}
               aria-haspopup="dialog" aria-expanded={part === activePart}
               onClick={() => show(anchorOnPart(part), true)}
               onFocus={e => {
@@ -598,14 +607,13 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
               }} />
             {part.refs.length > 0 && createPortal(s < REF_DOT_SCALE
               // Zoomed out, the badge is a dot at the part's corner; its count is in the part's name and on hover.
-              // Its size stays the same on screen through a zoom by the camera's `--dc-s`, with no render.
               ? <g data-native-hit={i} data-native-ref-badge="" data-native-ref-dot="" aria-hidden="true"
-                style={badgeTransform(part.x + part.w, -7, part.y, -5)}>
+                transform={badgeTransform(part, s, true)}>
                 <title>{references}</title>
                 <circle r={3} />
               </g>
               : <g data-native-hit={i} data-native-ref-badge="" aria-hidden="true"
-                style={badgeTransform(part.x + part.w, -6, part.y, s < .78 ? -12 : 5)}>
+                transform={badgeTransform(part, s, false)}>
                 <rect x={-22 - String(part.refs.length).length * 6} width={22 + String(part.refs.length).length * 6} height={18} rx={9} />
                 <Paperclip size={11} x={-18 - String(part.refs.length).length * 6} y={3.5} />
                 <text x={-5} y={12.5} textAnchor="end">{part.refs.length}</text>
@@ -701,8 +709,11 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           onSubmit={question => onAskAI({ question, title, assetId, description: diagram.description, part: activePart ?? undefined })} />
       </AskDrawer>}
       <span className="sr-only" role="status">{notice}</span>
-      {/* Each render of the overlay places the card itself: what the moving camera added comes off. */}
-      <AfterRender run={() => { container.current?.querySelector<HTMLElement>('.ndr-card')?.style.removeProperty('translate'); }} />
+      {/* Each render of the overlay places the targets and the card itself: what the moving camera added comes off. */}
+      <AfterRender run={() => {
+        container.current?.querySelector<HTMLElement>('.ndr-card')?.style.removeProperty('translate');
+        container.current?.querySelector<HTMLElement>('.ndr-targets')?.style.removeProperty('transform');
+      }} />
       {onPinsMove && <PinsMoved schedule={schedulePinsMove}
         where={JSON.stringify([frameSize?.width, frameSize?.height, pins.map(p => [p.comment.id, p.x.toFixed(1), p.y.toFixed(1)])])} />}
     </>;

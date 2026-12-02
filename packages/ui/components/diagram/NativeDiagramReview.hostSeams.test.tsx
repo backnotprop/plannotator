@@ -8,7 +8,6 @@
  * change at all.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { preferReducedMotion } from '../../test-setup/reducedMotion';
 import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DiagramSpec } from '@plannotator/diagrams';
@@ -52,7 +51,12 @@ describe.if(hasDom)('native diagram review: host seams', () => {
   let host: HTMLElement;
   // Pans and zoom steps land at once under reduced motion, so "once per frame" counts moves, not an ease's frames.
   let restoreMotion = () => {};
-  beforeEach(() => { restoreMotion = preferReducedMotion(); });
+  beforeEach(() => {
+    const device = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings.device;
+    const was = device.prefersReducedMotion;
+    device.prefersReducedMotion = 'reduce';
+    restoreMotion = () => { device.prefersReducedMotion = was; };
+  });
   afterEach(async () => {
     restoreMotion();
     if (root) await act(async () => root!.unmount());

@@ -10,7 +10,6 @@
  * where the host gave none, or gone where it did.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { preferReducedMotion } from '../../test-setup/reducedMotion';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
@@ -35,9 +34,14 @@ const source = JSON.stringify(spec);
 describe.if(hasDom)('native diagram chrome and commenting', () => {
   let root: Root | null = null;
   let host: HTMLElement;
-  // Zoom steps land at once under reduced motion (the ease has its own tests).
+  // Zoom steps land at once under reduced motion (the ease has its own tests: DiagramCanvas.motion.test.tsx).
   let restoreMotion = () => {};
-  beforeEach(() => { restoreMotion = preferReducedMotion(); });
+  beforeEach(() => {
+    const device = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings.device;
+    const was = device.prefersReducedMotion;
+    device.prefersReducedMotion = 'reduce';
+    restoreMotion = () => { device.prefersReducedMotion = was; };
+  });
   afterEach(async () => {
     restoreMotion();
     if (root) await act(async () => root!.unmount());

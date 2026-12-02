@@ -9,7 +9,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { DiagramSpec } from '@plannotator/diagrams';
 import { NativeDiagramReview } from './NativeDiagramReview';
 import { PART_ZOOM_MAX } from './diagramCamera';
-import { preferReducedMotion } from '../../test-setup/reducedMotion';
+
+/** Reduced motion, as the person's system would ask for it (happy-dom's device setting). Returns the restore. */
+function preferReducedMotion(): () => void {
+  const device = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings.device;
+  const was = device.prefersReducedMotion;
+  device.prefersReducedMotion = 'reduce';
+  return () => { device.prefersReducedMotion = was; };
+}
 
 const hasDom = typeof document !== 'undefined';
 const spec: DiagramSpec = {

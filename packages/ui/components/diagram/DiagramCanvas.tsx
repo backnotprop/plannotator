@@ -186,9 +186,8 @@ export function DiagramCanvas({
   /** Opt-in: a host's own control at the end of the zoom strip (for example, open the drawing large). */
   stripEnd?: ReactNode;
   /**
-   * Opt-in: the overlay follows a moving camera by itself (`handle.subscribe`, and the host's CSS variables `--dc-x`,
-   * `--dc-y` in px and `--dc-s`), so React renders it only when the camera rests, not on every move of a drag, a wheel
-   * or an ease. Absent: the overlay renders with every move, as before.
+   * Opt-in: the overlay follows a moving camera by itself (`handle.subscribe`), so React renders it only when the camera
+   * rests, not on every move of a drag, a wheel or an ease. Absent: the overlay renders with every move, as before.
    */
   liveOverlay?: boolean;
   /**

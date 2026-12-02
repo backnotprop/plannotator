@@ -149,11 +149,11 @@ export function viewTransform(view: Viewport): string {
  * before.
  */
 export interface ViewportMotion {
-  /** The element the transform is written to, straight from the input handler, with no React render. The host also
-   * gets the view as CSS variables: `--dc-x`, `--dc-y` (px) and `--dc-s` (a number). */
+  /** The element the transform is written to, straight from the input handler, with no React render. Nothing else is
+   * written (a CSS variable on the host would restyle everything under it on every move). */
   readonly wrapperRef: RefObject<HTMLElement | null>;
   /** React's `viewport` changes only when the camera rests (a drag let go, a wheel stopped, an ease or a coast ended),
-   * not on every move: the host's overlays follow it through `subscribe` and the CSS variables. */
+   * not on every move: the host's overlays follow it through `subscribe`. */
   readonly commitAtRest?: boolean;
 }
 
@@ -224,14 +224,8 @@ export function useDiagramViewport(
 
   const write = useCallback((view: Viewport) => {
     const wrapper = motionRef.current?.wrapperRef.current;
-    if (!wrapper) return;
-    wrapper.style.transform = viewTransform(view);
-    const host = hostRef.current;
-    if (!host) return;
-    host.style.setProperty('--dc-x', `${view.x}px`);
-    host.style.setProperty('--dc-y', `${view.y}px`);
-    host.style.setProperty('--dc-s', String(view.scale));
-  }, [hostRef]);
+    if (wrapper) wrapper.style.transform = viewTransform(view);
+  }, []);
   // After every render too: a host that renders the wrapper again finds the camera where it is.
   useLayoutEffect(() => write(liveRef.current));
 
