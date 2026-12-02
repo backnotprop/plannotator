@@ -341,6 +341,61 @@ describe("the day files and the locks", () => {
   });
 });
 
+describe("what stays on the computer goes promptly", () => {
+  const files = (dataDir: string) => readdirSync(join(dataDir, "usage")).filter((f) => f !== "write.lock" && f !== "send.lock").sort();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  test("a temp file a crash left between writing and renaming is removed at the next check once it is a few minutes old; a fresh one is left", async () => {
+    const dataDir = dir();
+    await countDay(dataDir);
+    const stale = join(dataDir, "usage", "2026-11-30.txt.4242.deadbeef.tmp");
+    const fresh = join(dataDir, "usage", "2026-11-30.txt.4243.cafef00d.tmp");
+    writeFileSync(stale, "plan.comment 1\n");
+    writeFileSync(fresh, "plan.comment 1\n");
+    const old = new Date(Date.now() - 10 * 60_000);
+    utimesSync(stale, old, old);
+    // Even a check that has already tried today cleans up.
+    const { fetch } = recorder();
+    await checkUsageReport(base(dataDir, { now: TOMORROW, fetch }));
+    await checkUsageReport(base(dataDir, { now: TOMORROW, fetch }));
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+  });
+
+  test("days past the 7-day window are dropped when a tool starts, not only when a check runs", async () => {
+    const dataDir = dir();
+    await countDay(dataDir, NOW - 9 * DAY);
+    await countDay(dataDir, NOW - 2 * DAY);
+    expect(files(dataDir)).toEqual(["2026-11-21.txt", "2026-11-28.txt"]);
+    noteUsageGroup("plan", base(dataDir));
+    await settle();
+    expect(files(dataDir).filter((f) => f.endsWith(".txt"))).toEqual(["2026-11-28.txt"]);
+  });
+
+  test("a tool that starts with usage totals off (an environment variable or the setting) writes nothing and removes the counts at once", async () => {
+    for (const extra of [{ env: { ...SANDBOX, DO_NOT_TRACK: "1" } }, { config: () => ({ usageMetrics: false }) }]) {
+      const dataDir = dir();
+      await countDay(dataDir);
+      writeFileSync(join(dataDir, "usage", "state.json"), JSON.stringify({ tried: {}, sent: {}, last: {} }));
+      noteUsageGroup("review", base(dataDir, extra));
+      countUsage("review.comment", 2, base(dataDir, extra));
+      await settle();
+      await flushUsage(dataDir);
+      expect(files(dataDir)).toEqual([]);
+    }
+  });
+
+  test("counts still in memory when usage totals are turned off are dropped, not written", async () => {
+    const dataDir = dir();
+    const config: { usageMetrics?: boolean } = {};
+    countUsage("plan.comment", 2, base(dataDir, { config: () => config }));
+    noteUsageGroup("plan", base(dataDir, { config: () => config }));
+    config.usageMetrics = false;
+    await flushUsage(dataDir);
+    expect(existsSync(join(dataDir, "usage", "2026-11-30.txt"))).toBe(false);
+  });
+});
+
 describe("a hostile or broken data folder", () => {
   test("an unwritable data folder: counting, flushing, checking and the view throw nothing", async () => {
     const parent = dir();

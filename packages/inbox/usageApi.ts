@@ -34,13 +34,20 @@ export interface UsageState {
   on: boolean;
   /** Why nothing is sent ("setting", "DO_NOT_TRACK", "NO_ANON_PING", "CI", "dev"), or null. */
   off: string | null;
-  /** The reports waiting to be sent, built by the sender's own code, as they would be sent now. */
+}
+
+/** "See what's sent": the state with its reports. */
+export interface UsageShown extends UsageState {
+  /** The reports waiting to be sent, built by the sender's own code, as they would be sent now (none when off). */
   next: UsageShownReport[];
-  /** The last report sent for each group, exactly as it was sent. */
+  /** The last report sent for each group (its body, parsed). */
   last: UsageShownReport[];
 }
 
+/** The switch and why it is off: cheap, nothing is worked out. */
 export const readUsage = (): Promise<UsageState> => get<UsageState>(inboxUrl('/usage'));
+/** The reports, worked out on the Inbox only now ("See what's sent" was pressed). */
+export const readUsageShown = (): Promise<UsageShown> => get<UsageShown>(inboxUrl('/usage', 'show=1'));
 export const saveUsage = (on: boolean): Promise<UsageState> => post<UsageState>(inboxUrl('/usage'), { on });
 
 const BATCH_MS = 5_000;

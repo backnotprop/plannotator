@@ -465,6 +465,33 @@ export async function handleStarAskRequest(
 const USAGE_COUNT_MAX_BODY_BYTES = 4096;
 
 /**
+ * The body as text, or null once it passes `max` bytes: the read stops there (the rest flows by unkept), so a body
+ * with no Content-Length (a chunked one) is never held whole. Never rejects.
+ */
+function readCappedBody(req: IncomingMessage, max: number): Promise<string | null> {
+	return new Promise((resolve) => {
+		const chunks: Buffer[] = [];
+		let size = 0;
+		let done = false;
+		const finish = (text: string | null) => {
+			if (done) return;
+			done = true;
+			chunks.length = 0;
+			resolve(text);
+		};
+		req.on("data", (chunk: Buffer | string) => {
+			if (done) return;
+			const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+			size += bytes.byteLength;
+			if (size > max) return finish(null);
+			chunks.push(bytes);
+		});
+		req.on("end", () => finish(Buffer.concat(chunks).toString("utf-8")));
+		req.on("error", () => finish(null));
+	});
+}
+
+/**
  * The toolbar's counts for the anonymous usage totals (generated/usage-report.ts, the Bun servers' `handleUsageCount`):
  * `POST /api/usage-count`, 204. Same origin only (another site's POST gets 403 and counts nothing); a body over
  * USAGE_COUNT_MAX_BODY_BYTES is not read. Never throws; nothing at exit waits on it. False for any other path.
@@ -479,8 +506,9 @@ export async function handleUsageCountRequest(req: IncomingMessage, res: import(
 			}
 			const declared = Number(req.headers["content-length"] ?? "0");
 			if (declared <= USAGE_COUNT_MAX_BODY_BYTES) {
-				const body = await parseBody(req);
-				countToolUsage(group, body);
+				// Never more than the cap is read, with or without a Content-Length (a chunked body included).
+				const text = await readCappedBody(req, USAGE_COUNT_MAX_BODY_BYTES);
+				if (text !== null) countToolUsage(group, JSON.parse(text));
 			}
 		}
 		res.writeHead(204);

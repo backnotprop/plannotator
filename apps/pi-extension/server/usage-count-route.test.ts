@@ -55,4 +55,24 @@ describe("Pi's /api/usage-count", () => {
     const other = exchange({}, "{}", "/api/other");
     expect(await handleUsageCountRequest(other.req, other.res, other.url, "plan")).toBe(false);
   });
+
+  test("a body with no Content-Length (chunked) is read only up to the cap, then refused: an endless one is never held whole", async () => {
+    let pushed = 0;
+    const endless = new Readable({
+      read() {
+        setImmediate(() => {
+          pushed++;
+          this.push(Buffer.alloc(1024, 32));
+        });
+      },
+    });
+    const req = Object.assign(endless, { method: "POST", url: "/api/usage-count", headers: { host: "127.0.0.1:4321", origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" } }) as unknown as IncomingMessage;
+    const sent: { status?: number } = {};
+    const res = { headersSent: false, writeHead: (status: number) => ((sent.status = status), res), end() {} } as unknown as ServerResponse;
+    expect(await handleUsageCountRequest(req, res, new URL("http://127.0.0.1:4321/api/usage-count"), "plan")).toBe(true);
+    expect(sent.status).toBe(204);
+    const atAnswer = pushed;
+    expect(atAnswer).toBeLessThan(64);
+    endless.destroy();
+  });
 });

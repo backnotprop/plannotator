@@ -43,75 +43,127 @@ What the tables do not rule out, said plainly: D1 keeps a point-in-time restore 
 
 What the Worker does see: one request holds one group's facts of one computer for one day, in memory, for the length of the request. It never logs the body or an error (no `console`), never reads a header except `Content-Length` and, on `/usage`, `Content-Type`, never reads `request.cf`, and keeps nothing once the batch is written. What Cloudflare itself keeps with this `wrangler.toml` (logs, observability, Logpush and tail consumers off; `workers_dev` and preview URLs off): aggregate request analytics for the zone and the Worker (counts by status, path, country and the like, with no body), and IP addresses only in firewall events if a security rule ever acts on a request. No request body is stored by Cloudflare in this setup. Never run `wrangler tail` against production: a live tail streams each request's metadata, IP included, while it runs. (From the Cloudflare docs as we know them; check the dashboard's Analytics and Security pages after deploying.)
 
-`GET /usage-totals`: `{"days":[{"day","groups":{"inbox":{"reports":42,"facts":{"caps.board":{"0":30,"1":12},…}},"plan":{"reports":"<5"}}}]}` for the last 90 days, public, cached 5 minutes under its own key. The rules (`sumUsageDays`, `suppressFact` in `src/handler.ts`; tested in `test/usage.test.ts`):
+### Reading the usage totals
 
-- **Closed days only.** A day is published only once no report can still arrive for it: reports are accepted for days 1 to 7 days back (`USAGE_MAX_DAYS_BACK`), so the newest published day is today minus 8 (UTC), `usageNewestClosedDay` in the contract, computed from the same constant. A day still open could be read before and after one report, and the difference would be that report.
-- **A group with fewer than 5 reports** on a day shows only `"reports":"<5"`.
-- **A fact with any count from 1 to 4 is hidden whole** (`"hidden"`), its `0` count included (the `0` count is the group's reports minus the fact's other values). Hiding only the small cells is not enough: a fact's cells add up to the published report count, so subtraction gives back the hidden sum, and hiding one more cell can still pin a small one (a hidden sum of 6 split into a small cell and a cell of at least 5 is 1 + 5). With whole facts hidden, every published number is 0, a report count of at least 5, or a cell of at least 5, and the shown cells of a fact add up to its report count, so subtracting published numbers never gives back a cell's count from 1 to 4 (a hidden fact gives back only the sum of all its cells, which is the report count).
+There is no public route for the usage totals: `GET /usage-totals` is an unknown path (`404`), and nothing else reads these two tables over HTTP. The owner reads them with a read-only D1 query, from `apps/telemetry`:
+
+```sh
+# Per day, how many reports gave each value of one fact (here: plan review's comment count).
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, value, n FROM daily_usage WHERE fact = 'plan.comment' ORDER BY day, value"
+# Per day, how many reports carried each group.
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, grp, n FROM daily_usage_reports ORDER BY day, grp"
+```
+
+A fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values.
+
+Why there is no public endpoint yet: anyone can send reports. A day takes reports for 7 days after it ends, so someone could send forged reports into a day that is still open, for example 5 reports for every value of every fact. Once the day is published, every count is then at least 5, so a rule that hides counts from 1 to 4 shows them all, and subtracting the forged 5 gives back the real counts. On a day with one real report, that is that person's whole report. Some facts are also tied to each other (the Inbox's count of agents started is `0` exactly when the count for each place it can start them is `0`), so published counts can be combined to give a small count. Until both are solved, the totals are not published.
 
 `GET /totals` is unchanged.
 
 ### To deploy (the owner or the ops orchestrator runs these; never CI)
 
-Safe before any release sends: the migration only adds two tables, and the Worker only adds two routes (`/ping` and `/totals` answer exactly as before; their tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
+Safe before any release sends: the migration only adds two tables, and the Worker only adds one route, `POST /usage` (`/ping` and `/totals` answer exactly as before; their tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
 
-Run these in order, from `apps/telemetry`:
+Run every step in order. Run steps 0 and 1 from the repository root, and every later step from `apps/telemetry` (`cd apps/telemetry`). Every D1 command names the database, `plannotator-ping`.
 
-1. Before: note today's ping totals, to compare after.
+**First, on this computer only (nothing touches Cloudflare):**
+
+0. Install the pinned tools, so `bunx wrangler` is the wrangler in `bun.lock`, not another one.
+   ```sh
+   bun install --frozen-lockfile
+   ```
+   Expected: `Checked … installs` or `… packages installed`, and no lockfile change (`git status` shows `bun.lock` unchanged).
+
+1. Confirm the Cloudflare account. `wrangler.toml` has no `account_id`, so wrangler uses the account you are signed in to.
+   ```sh
+   (cd apps/telemetry && bunx wrangler whoami)
+   ```
+   Expected: `You are logged in … associated with the email …`, then a table of accounts. It must show the account that owns `ping.plannotator.ai`. If it lists more than one account, set `CLOUDFLARE_ACCOUNT_ID=<that account's id>` in your shell for every later step. If it is the wrong login, run `bunx wrangler logout` and `bunx wrangler login`, and check again.
+
+2. Make the local database (a file under `apps/telemetry/.wrangler/`, never production).
+   ```sh
+   bunx wrangler d1 migrations apply plannotator-ping --local
+   ```
+   Expected: `0001_daily.sql`, `0002_daily_favicon.sql` and `0003_daily_usage.sql` listed, each with status ✅ (or "No migrations to apply" when the local file already has them).
+
+3. Run the Worker locally. Leave it running in its own terminal.
+   ```sh
+   bunx wrangler dev --local
+   ```
+   Expected: `Ready on http://localhost:8787` (or `http://127.0.0.1:8787`), with the binding `env.DB (plannotator-ping)` shown as local.
+
+4. In a second terminal (also in `apps/telemetry`), send one valid report for yesterday. The sample's `day` is fixed, and the Worker only takes days 1 to 7 back, so give it yesterday's date first.
+   ```sh
+   YESTERDAY=$(date -u -v-1d +%F 2>/dev/null || date -u -d yesterday +%F)
+   sed "s/\"day\": \"[0-9-]*\"/\"day\": \"$YESTERDAY\"/" usage-report.sample.json > /tmp/usage-report-dry-run.json
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' --data-binary @/tmp/usage-report-dry-run.json http://localhost:8787/usage
+   ```
+   Expected: `204`. A `400` means the day did not change or the sample no longer matches the contract: stop and fix that first.
+
+5. Check that the report was counted in the local database.
+   ```sh
+   bunx wrangler d1 execute plannotator-ping --local --command "SELECT day, grp, n FROM daily_usage_reports ORDER BY day, grp"
+   bunx wrangler d1 execute plannotator-ping --local --command "SELECT COUNT(*) AS rows_written FROM daily_usage"
+   ```
+   Expected: one row per group in the sample for yesterday, each with `n` 1 (2 if you sent it twice), and `rows_written` more than 0. Stop `wrangler dev` (Ctrl-C) after this.
+
+**Then production:**
+
+6. Before: note today's ping totals, to compare after.
    ```sh
    curl -s https://ping.plannotator.ai/totals | head -c 300
    ```
    Expected: `{"days":[{"day":"…","users":…` (the live totals).
 
-2. See the pending migration.
+7. See the pending migration.
    ```sh
    bunx wrangler d1 migrations list plannotator-ping --remote
    ```
-   Expected: a table listing `0003_daily_usage.sql` as the one migration to apply (0001 and 0002 are already applied). If it says there are no migrations to apply, 0003 is already in: skip to step 4.
+   Expected: a table listing `0003_daily_usage.sql` as the one migration to apply (0001 and 0002 are already applied). If it says there are no migrations to apply, 0003 is already in: skip to step 9.
 
-3. Apply it.
+8. Apply it.
    ```sh
    bunx wrangler d1 migrations apply plannotator-ping --remote
    ```
    Expected: a prompt to confirm, then `0003_daily_usage.sql` with status ✅. Like 0001 and 0002, 0003 uses plain `CREATE TABLE` (the repo's convention): wrangler records each applied migration in `d1_migrations` and never applies one twice, so running this again only says there is nothing to apply. If it fails halfway, D1 rolls the migration back and it stays pending; run it again.
 
-4. Confirm the tables exist (read-only).
+9. Confirm the tables exist (read-only).
    ```sh
    bunx wrangler d1 execute plannotator-ping --remote --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
    ```
    Expected rows: `d1_migrations`, `daily`, `daily_favicon`, `daily_total`, `daily_usage`, `daily_usage_reports` (plus `_cf_KV` if D1 shows it).
 
-5. Deploy the Worker.
-   ```sh
-   bunx wrangler deploy
-   ```
-   Expected: `Uploaded plannotator-ping`, `Deployed plannotator-ping triggers`, `ping.plannotator.ai (custom domain)`.
+10. Deploy the Worker.
+    ```sh
+    bunx wrangler deploy
+    ```
+    Expected: `Uploaded plannotator-ping`, `Deployed plannotator-ping triggers`, `ping.plannotator.ai (custom domain)`.
 
-6. Check, after deploying. Each invalid body is refused before any write, so these add nothing to the totals. (`GET /totals` is answered from a 5-minute cache that may have been filled before the deploy, so it alone proves nothing: the POSTs below reach the new Worker directly.)
-   ```sh
-   # The ping still works: an invalid ping body is refused by the ping route.
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://ping.plannotator.ai/ping
-   # The new route is live and strict.
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://ping.plannotator.ai/usage
-   # A page's no-preflight post (text/plain) is refused unread.
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: text/plain' -d '{}' https://ping.plannotator.ai/usage
-   # Nothing is published yet: a day appears only 8 days after it ends.
-   curl -s https://ping.plannotator.ai/usage-totals
-   ```
-   Expected, line by line: `400`, `400`, `415`, `{"days":[]}`. A `404` on the second or third line means the old Worker is still serving: wait a minute and run them again.
+11. Check, after deploying. Each request below is refused before any write, so these add nothing to the totals. (`GET /totals` is answered from a 5-minute cache that may have been filled before the deploy, so it alone proves nothing: the POSTs below reach the new Worker directly.)
+    ```sh
+    # The ping still works: an invalid ping body is refused by the ping route.
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://ping.plannotator.ai/ping
+    # The new route is live and strict.
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://ping.plannotator.ai/usage
+    # A page's no-preflight post (text/plain) is refused unread.
+    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: text/plain' -d '{}' https://ping.plannotator.ai/usage
+    # The usage totals are not public.
+    curl -s -o /dev/null -w '%{http_code}\n' https://ping.plannotator.ai/usage-totals
+    ```
+    Expected, line by line: `400`, `400`, `415`, `404`. A `404` on the second or third line means the old Worker is still serving: wait a minute and run them again.
 
-7. After the cache window (5 minutes after step 6), check the ping totals again.
-   ```sh
-   curl -s https://ping.plannotator.ai/totals | head -c 300
-   ```
-   Expected: the same shape as in step 1, with today's `users` the same or higher.
+12. After the cache window (5 minutes after step 11), check the ping totals again.
+    ```sh
+    curl -s https://ping.plannotator.ai/totals | head -c 300
+    ```
+    Expected: the same shape as in step 6, with today's `users` the same or higher.
 
-Rollback, if any check fails:
+Rollback, if any check fails (from `apps/telemetry`):
 ```sh
 bunx wrangler deployments list        # recent versions, newest first; note the one before this deploy
 bunx wrangler rollback                # asks to confirm, then serves the previous version (or: bunx wrangler rollback <version-id>)
 ```
-Expected: `Successfully rolled back` and the previous version id; then step 6's first line still prints `400` and the second and third print `404` (the old Worker has no `/usage`). The two new tables can stay (nothing else reads them; no migration needs undoing). Clients that already send get the `404`, say nothing, and keep their counts for up to 7 days.
+Expected: `Successfully rolled back` and the previous version id; then step 11's first line still prints `400`, and the second and third print `404` (the old Worker has no `/usage`). The two new tables can stay (nothing else reads them; no migration needs undoing). Clients that already send get the `404`, say nothing, and keep their counts for up to 7 days.
 
 Cost: a report writes one row for its group plus one per non-zero fact (an Inbox report at most 85 rows, a tool report at most 9; about 20 to 60 rows a computer on a busy day). At 1,000 computers a day that is about 60,000 row writes a day, within the Workers Paid plan's included D1 writes.
 
@@ -123,7 +175,7 @@ The Worker keeps no per-isolate rate limit, for `/ping` or `/usage`: isolates ar
 - A body over 8 KB is refused unread (`413`, by its Content-Length or once the read passes 8 KB).
 - One report per request: one D1 batch of one row per group it carries plus one per non-zero fact (at most 110 rows, 4 + 106, for a report carrying every group).
 - Only the listed facts and values, only days 1 to 7 back: a forged report can only add 1 to counters that already exist for real days; it cannot add a new key, a larger number, or text.
-- What is published hides small counts and open days (above), so forged reports cannot be used to reveal anyone's report.
+- Nothing is published from these tables (above, "Reading the usage totals"), because forged reports could be used to reveal a real report from published totals.
 
 If counts are ever inflated on purpose, add a Cloudflare rate-limiting rule for `/ping` and `/usage` at the zone; it stores nothing in this app.
 

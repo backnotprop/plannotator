@@ -58,7 +58,12 @@ function stubUsage(state: { on: boolean; off: string | null; next?: unknown[]; l
       state.on = JSON.parse(String(init.body)).on;
       state.off = state.on ? null : 'setting';
     }
-    return new Response(JSON.stringify({ next: [{ day: REPORT.day, report: REPORT }], last: [{ day: SENT.day, report: SENT }], ...state }), { status: 200, headers: { 'content-type': 'application/json' } });
+    // Only "See what's sent" (?show=1) gets the reports; the plain read and the switch answer { on, off }. A waiting
+    // report comes back even when off (as an older Inbox answered): the window must not list it under its off line.
+    const answer = String(url).endsWith('show=1')
+      ? { next: [{ day: REPORT.day, report: REPORT }], last: [{ day: SENT.day, report: SENT }], ...state }
+      : { on: state.on, off: state.off };
+    return new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
   return { calls, restore: () => (globalThis.fetch = real) };
 }
@@ -119,6 +124,41 @@ test.skipIf(!hasDom)("See what's sent shows the waiting and the last-sent report
     expect(post.url).toBe('/api/inbox/usage');
     expect(JSON.parse(post.body!).on).toBe(false);
     expect(sw.getAttribute('aria-checked')).toBe('false');
+    // Off: the open view follows, with nothing waiting, only the last sent.
+    const offOrder = [...view.children].map((c) => (c.tagName === 'PRE' ? (c as HTMLElement).dataset.usageKind : c.textContent));
+    expect(offOrder).toEqual(['Usage totals are off, so nothing is sent.', expect.stringMatching(/^Last sent/), 'last']);
+  } finally {
+    stub.restore();
+  }
+});
+
+test.skipIf(!hasDom)("opening About asks only for the switch; the reports are asked for when See what's sent is pressed", async () => {
+  const stub = stubUsage({ on: true, off: null });
+  try {
+    const el = render(true);
+    await settle();
+    expect(stub.calls.map((c) => c.url)).toEqual(['/api/inbox/usage']);
+    const privacy = el.querySelector<HTMLElement>('[data-settings-privacy]')!;
+    await act(async () => [...privacy.querySelectorAll('button')].find((b) => b.getAttribute('aria-expanded') !== null)!.click());
+    await settle();
+    expect(stub.calls.map((c) => c.url)).toEqual(['/api/inbox/usage', '/api/inbox/usage?show=1']);
+  } finally {
+    stub.restore();
+  }
+});
+
+test.skipIf(!hasDom)("off: See what's sent lists nothing waiting under its off line, only the last sent", async () => {
+  const stub = stubUsage({ on: false, off: 'setting' });
+  try {
+    const el = render(true);
+    await settle();
+    const privacy = el.querySelector<HTMLElement>('[data-settings-privacy]')!;
+    await act(async () => [...privacy.querySelectorAll('button')].find((b) => b.getAttribute('aria-expanded') !== null)!.click());
+    await settle();
+    const view = privacy.querySelector<HTMLElement>('[data-usage-report]')!;
+    const order = [...view.children].map((c) => (c.tagName === 'PRE' ? (c as HTMLElement).dataset.usageKind : c.textContent));
+    expect(order).toEqual(['Usage totals are off, so nothing is sent.', expect.stringMatching(/^Last sent/), 'last']);
+    expect(view.querySelector('pre[data-usage-kind="next"]')).toBeNull();
   } finally {
     stub.restore();
   }

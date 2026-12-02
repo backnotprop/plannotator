@@ -25,8 +25,11 @@
  * (the ping's `parseTelemetryEnvOff`), config.json `usageMetrics: false` (the
  * Settings switch), or a build that is not a release (the ping's own gate,
  * `dailyPingEndpoint`: under the test sandbox only a loopback
- * PLANNOTATOR_TELEMETRY_URL). Off: nothing is counted, nothing is sent, and the
- * local counts are removed at the next check.
+ * PLANNOTATOR_TELEMETRY_URL). Off: nothing is counted, nothing is sent, counts
+ * still in memory are dropped before they are written (the gate is asked again
+ * at each flush), and the local files are removed: at once by the Settings
+ * switch (`clearUsageCounts`), else when a process starts (or the Inbox's
+ * hourly tick) with usage totals off, and at each check.
  *
  * On disk, `${dataDir}/usage/`:
  *  - `<day>.txt`: one line per fact, `<fact path> <n>`, and `@<group>` (the
@@ -41,7 +44,9 @@
  *  - `send.lock`: one sender at a time (a token in the file, refreshed before
  *    each report; taken over only once stale).
  * A day file is removed once all its groups are sent, or once it is older than
- * USAGE_MAX_DAYS_BACK days, sent or not.
+ * USAGE_MAX_DAYS_BACK days, sent or not (when a tool notes its day, and at each
+ * check). A `*.tmp` a crash left between write and rename goes after
+ * USAGE_TMP_STALE_MS.
  *
  * Never breaks the app: every exported function catches everything and
  * returns quietly (one debug line under PLANNOTATOR_DEBUG). Counting is an
@@ -217,6 +222,8 @@ interface Pending {
   dataDir: string;
   counts: Map<string, Map<string, number>>; // day → line key → n ("@group" keys carry 1)
   timer: ReturnType<typeof setTimeout> | null;
+  /** The gate the counts were counted under: asked again (uncached) before they are written. */
+  gate: UsageGateDeps | null;
 }
 
 const pending = new Map<string, Pending>();
@@ -263,9 +270,10 @@ function armFlush(p: Pending): void {
   (p.timer as { unref?: () => void }).unref?.();
 }
 
-function add(dataDir: string, day: string, key: string, n: number): void {
+function add(dataDir: string, day: string, key: string, n: number, gate: UsageGateDeps): void {
   let p = pending.get(dataDir);
-  if (!p) pending.set(dataDir, (p = { dataDir, counts: new Map(), timer: null }));
+  if (!p) pending.set(dataDir, (p = { dataDir, counts: new Map(), timer: null, gate: null }));
+  p.gate = { version: gate.version, release: gate.release, env: gate.env, config: gate.config };
   const counts = p.counts.get(day) ?? new Map<string, number>();
   p.counts.set(day, counts);
   mergeKey(counts, key, n);
@@ -284,7 +292,7 @@ export function countUsage(path: string, n: number = 1, given: UsageCountOptions
     const now = opts.now ?? Date.now();
     const dataDir = opts.dataDir ?? getPlannotatorDataDir();
     if (!countingOn(opts, dataDir, now)) return;
-    add(dataDir, utcDay(now), path, Math.min(n, USAGE_MAX_ADD));
+    add(dataDir, utcDay(now), path, Math.min(n, USAGE_MAX_ADD), opts);
   } catch (err) {
     debugOnce("count", err);
   }
@@ -306,8 +314,15 @@ export function noteUsageGroup(group: UsageGroup, given: UsageCountOptions = { v
     if (!USAGE_GROUPS.includes(group)) return;
     const now = opts.now ?? Date.now();
     const dataDir = opts.dataDir ?? getPlannotatorDataDir();
-    if (!countingOn(opts, dataDir, now)) return;
-    add(dataDir, utcDay(now), `@${group}`, 1);
+    if (!countingOn(opts, dataDir, now)) {
+      // Off by an environment variable or the setting: what an earlier run counted goes now, not at a later check.
+      const off = usageOff(opts);
+      if (off && off !== "dev") void clearUsageCounts(dataDir);
+      return;
+    }
+    add(dataDir, utcDay(now), `@${group}`, 1, opts);
+    // Days past the window and temp files a crash left go now too, not only when a check runs.
+    void pruneUsage(dataDir, now);
   } catch (err) {
     debugOnce("note", err);
   }
@@ -331,6 +346,8 @@ export async function flushUsage(dataDir: string = getPlannotatorDataDir()): Pro
     const counts = p.counts;
     p.counts = new Map();
     if (!counts.size) return;
+    // Turned off since they were counted (the Settings switch, in this process or another): they are dropped, not written.
+    if (p.gate && usageOff(p.gate) !== null) return;
     const kept = await writeCounts(dataDir, counts);
     if (!kept) return;
     // The lock was busy: put them back (with anything counted meanwhile) for the next flush.
@@ -567,14 +584,17 @@ export async function* pendingUsageReports(dataDir: string, today: string, sent:
 }
 
 export interface UsageCheckDeps extends UsageCountOptions {
-  /** Set only by the Inbox: its facts for a past day, worked out from its store. May throw; then the inbox group waits for the next day. */
-  inboxFacts?: (day: string) => UsageRawFacts;
+  /**
+   * Set only by the Inbox: its facts for a past day, worked out from its store, within `budgetMs` when given (its own
+   * budget otherwise). May throw; then the inbox group waits for the next day.
+   */
+  inboxFacts?: (day: string, budgetMs?: number) => UsageRawFacts;
   fetch?: typeof fetch;
 }
 
 export type UsageCheckResult = UsageOff | "tried-today" | "busy" | "nothing" | "sent" | "failed";
 
-/** Remove every day file and the state (usage totals are off). */
+/** Remove every day file, temp file and the state (usage totals are off). */
 async function clearUsage(dataDir: string): Promise<void> {
   const dir = join(dataDir, USAGE_DIR);
   let names: string[] = [];
@@ -583,7 +603,56 @@ async function clearUsage(dataDir: string): Promise<void> {
   } catch {
     return;
   }
-  for (const name of names) if (DAY_FILE_RE.test(name) || name === USAGE_STATE_FILE) await unlink(join(dir, name)).catch(() => {});
+  for (const name of names) if (DAY_FILE_RE.test(name) || name === USAGE_STATE_FILE || name.endsWith(".tmp")) await unlink(join(dir, name)).catch(() => {});
+}
+
+/**
+ * Usage totals were just turned off (the Settings switch, or a process that
+ * starts with them off): drop what this process holds in memory and remove
+ * the day files, the temp files and the state (with the last reports sent),
+ * at once. Never throws.
+ */
+export async function clearUsageCounts(dataDir: string = getPlannotatorDataDir()): Promise<void> {
+  try {
+    const p = pending.get(dataDir);
+    if (p) {
+      if (p.timer) clearTimeout(p.timer);
+      p.timer = null;
+      p.counts = new Map();
+    }
+    // A write already under way finishes first, so it cannot bring a file back after the removal.
+    await (writing.get(dataDir) ?? Promise.resolve());
+    await clearUsage(dataDir);
+  } catch (err) {
+    debugOnce("clear", err);
+  }
+}
+
+/** A temp file older than this was left by a process that died between writing and renaming (a write takes milliseconds). */
+export const USAGE_TMP_STALE_MS = 5 * 60_000;
+
+/**
+ * Remove the day files older than the window (USAGE_MAX_DAYS_BACK days, sent
+ * or not) and the temp files a crash left behind (older than
+ * USAGE_TMP_STALE_MS, by the real clock). Runs when a tool notes its day and
+ * at each check. Never throws.
+ */
+async function pruneUsage(dataDir: string, now: number): Promise<void> {
+  try {
+    const dir = join(dataDir, USAGE_DIR);
+    const oldest = reportDays(utcDay(now))[0]!;
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const m = DAY_FILE_RE.exec(name);
+      if (m) {
+        if (m[1]! < oldest) await unlink(join(dir, name)).catch(() => {});
+      } else if (name.endsWith(".tmp")) {
+        const at = await stat(join(dir, name)).then((s) => s.mtimeMs).catch(() => null);
+        if (at !== null && Date.now() - at > USAGE_TMP_STALE_MS) await unlink(join(dir, name)).catch(() => {});
+      }
+    }
+  } catch (err) {
+    debugOnce("prune", err);
+  }
 }
 
 /** The Worker refused this report for good (its body is wrong for it): drop it and go on. A 404 (not deployed), 408 or 429 is not. */
@@ -622,7 +691,7 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
     const dataDir = deps.dataDir ?? getPlannotatorDataDir();
     const off = usageOff(deps);
     if (off) {
-      if (off !== "dev") await clearUsage(dataDir);
+      if (off !== "dev") await clearUsageCounts(dataDir);
       return off;
     }
     const endpoint = usageReportEndpoint(deps.version, env, deps.release)!;
@@ -631,6 +700,8 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
     await flushUsage(dataDir);
     const dir = join(dataDir, USAGE_DIR);
     await mkdir(dir, { recursive: true, mode: 0o700 });
+    // Drop what is too old, sent or not, and temp files a crash left behind.
+    await pruneUsage(dataDir, deps.now ?? Date.now());
     const lock = await acquireUsageLock(join(dir, USAGE_LOCK_FILE), SEND_LOCK_STALE_MS);
     if (!lock) return "busy";
     try {
@@ -639,11 +710,6 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
       state.tried[sender] = today;
       await writeState(dataDir, state);
       const days = reportDays(today);
-      // Drop what is too old, sent or not.
-      for (const name of await readdir(dir).catch(() => [] as string[])) {
-        const m = DAY_FILE_RE.exec(name);
-        if (m && m[1]! < days[0]!) await unlink(join(dir, name)).catch(() => {});
-      }
       for (const day of Object.keys(state.sent)) if (day < days[0]!) delete state.sent[day];
       let result: UsageCheckResult = "nothing";
       for await (const report of pendingUsageReports(dataDir, today, state.sent, deps.inboxFacts)) {
@@ -724,22 +790,59 @@ export interface UsageReportsView {
   off: UsageOff | null;
   /** What the next check would send, built by the sender's own builder (pendingUsageReports), as it would be sent now. */
   next: UsageShownReport[];
-  /** The last report sent for each group, exactly the bytes that were sent. */
+  /** The last report sent for each group: the body that was sent, parsed (the window formats it for reading). */
   last: UsageShownReport[];
+}
+
+/** The time one "See what's sent" may spend on the Inbox's facts, for all its days together. */
+export const USAGE_VIEW_BUDGET_MS = 250;
+
+export interface UsageViewDeps extends UsageCheckDeps {
+  /** The whole view's budget for `inboxFacts` (default USAGE_VIEW_BUDGET_MS) and its clock (tests pass both). */
+  budgetMs?: number;
+  clock?: () => number;
 }
 
 /**
  * "See what's sent": the reports waiting to be sent (exactly what a check by
  * this sender would send now) and the last report sent per group (recorded
- * when it was sent). Local only, no network, writes nothing. Never throws.
+ * when it was sent). Off, nothing is waiting: only the last sent are shown.
+ * The Inbox's facts share ONE budget for every pending day: once it is spent,
+ * the view holds what was built so far and nothing more. Local only, no
+ * network, writes nothing. Never throws.
  */
-export async function usageReportsView(deps: UsageCheckDeps): Promise<UsageReportsView> {
+export async function usageReportsView(deps: UsageViewDeps): Promise<UsageReportsView> {
   const off = usageOff(deps);
   const view: UsageReportsView = { off, next: [], last: [] };
   try {
     const dataDir = deps.dataDir ?? getPlannotatorDataDir();
     const state = await readState(dataDir);
-    for await (const r of pendingUsageReports(dataDir, utcDay(deps.now ?? Date.now()), state.sent, deps.inboxFacts)) view.next.push({ day: r.day, report: JSON.parse(r.body) as UsageReport });
+    if (!off) {
+      const clock = deps.clock ?? (() => performance.now());
+      const budget = deps.budgetMs ?? USAGE_VIEW_BUDGET_MS;
+      const start = clock();
+      let spent = false;
+      const facts = deps.inboxFacts;
+      const inboxFacts =
+        facts &&
+        ((day: string): UsageRawFacts => {
+          const left = budget - (clock() - start);
+          if (spent || left <= 0) {
+            spent = true;
+            throw new Error("view budget spent");
+          }
+          try {
+            return facts(day, left);
+          } catch (err) {
+            spent = true;
+            throw err;
+          }
+        });
+      for await (const r of pendingUsageReports(dataDir, utcDay(deps.now ?? Date.now()), state.sent, inboxFacts)) {
+        if (spent) break;
+        view.next.push({ day: r.day, report: JSON.parse(r.body) as UsageReport });
+      }
+    }
     for (const g of USAGE_GROUPS) {
       const last = state.last[g];
       if (last) view.last.push({ day: last.day, report: JSON.parse(last.body) as UsageReport });

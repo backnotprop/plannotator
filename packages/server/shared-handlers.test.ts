@@ -516,4 +516,13 @@ describe("handleUsageCount (the toolbar's usage counts)", () => {
     expect((await handleUsageCount(junk.req, new URL(URL_), "annotate"))!.status).toBe(204);
     expect(await handleUsageCount(new Request("http://127.0.0.1:4321/api/other", { method: "POST" }), new URL("http://127.0.0.1:4321/api/other"), "plan")).toBeNull();
   });
+
+  test("a body with no Content-Length (chunked) is read only up to the cap, then refused: an endless one is never held whole", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull: (c) => void (pulled++, c.enqueue(new Uint8Array(1024).fill(32))) }, { highWaterMark: 0 });
+    const req = new Request(URL_, { method: "POST", headers: { "content-type": "application/json", origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" }, body: endless, duplex: "half" } as RequestInit);
+    req.headers.delete("content-length");
+    expect((await handleUsageCount(req, new URL(URL_), "plan"))!.status).toBe(204);
+    expect(pulled).toBeLessThanOrEqual(Math.ceil(USAGE_COUNT_MAX_BODY_BYTES / 1024) + 2);
+  });
 });

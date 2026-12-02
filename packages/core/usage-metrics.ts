@@ -309,16 +309,6 @@ const DAY_MS = 86_400_000;
 /** How many days back a report's `day` may be (a computer that was off for a few days still reports them). */
 export const USAGE_MAX_DAYS_BACK = 7;
 
-/**
- * The newest day whose totals may be published: the newest day no report can
- * still arrive for (parseUsageReport accepts days 1 to USAGE_MAX_DAYS_BACK days
- * before `today`). A day still open could be read twice and the difference
- * would be one report.
- */
-export function usageNewestClosedDay(today: string): string {
-  return new Date(Date.parse(`${today}T00:00:00Z`) - (USAGE_MAX_DAYS_BACK + 1) * DAY_MS).toISOString().slice(0, 10);
-}
-
 /** A parsed report: its day, the groups it carried, and each fact as (path, value). */
 export interface ParsedUsageReport {
   day: string;

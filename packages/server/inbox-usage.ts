@@ -4,12 +4,16 @@
  *  - `tick()`: on the daily ping's hourly check, note that the Inbox ran today
  *    and schedule the usage check (a random 5 to 55 minutes later, never at the
  *    ping's moment), with the Inbox's own facts (inbox-usage-facts.ts).
- *  - `GET /api/inbox/usage`: `{ on, off, next, last }`: the Settings switch's
- *    state, why it is off (null when on), the reports waiting to be sent
- *    (built by the sender's own builder) and the last report sent per group
- *    ("See what's sent").
+ *  - `GET /api/inbox/usage`: `{ on, off }`: the Settings switch's state and
+ *    why it is off (null when on). Cheap: opening Settings computes nothing.
+ *  - `GET /api/inbox/usage?show=1`: `{ on, off, next, last }`, adding the
+ *    reports waiting to be sent (built by the sender's own builder; none when
+ *    off) and the last report sent per group ("See what's sent", asked only
+ *    when it is pressed). The Inbox's facts for all pending days share one
+ *    USAGE_FACTS_BUDGET_MS budget.
  *  - `POST /api/inbox/usage` `{ on: boolean }`: the Settings switch
- *    (config.json `usageMetrics`); answers like the GET.
+ *    (config.json `usageMetrics`); answers `{ on, off }`. Off removes the
+ *    local counts at once (`clearUsageCounts`).
  *  - `POST /api/inbox/usage/count` `{ counts: { "<fact>": n } }`: the window's
  *    batch of counters it alone can see (Grid opens, artifact opens, drafts
  *    thrown away, list filters). Only the facts in USAGE_WINDOW_FACTS, n a whole
@@ -24,11 +28,14 @@
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
-import { countUsage, noteUsageGroup, resetUsageGate, scheduleUsageReport, USAGE_MAX_BATCH_KEYS, usageOff, usageReportsView, type UsageRawFacts } from "@plannotator/shared/usage-report";
-import { inboxUsageFacts, type UsageFactsDeps } from "./inbox-usage-facts";
+import { clearUsageCounts, countUsage, noteUsageGroup, resetUsageGate, scheduleUsageReport, USAGE_MAX_BATCH_KEYS, usageOff, usageReportsView, type UsageRawFacts } from "@plannotator/shared/usage-report";
+import { readCappedText } from "./capped-body";
+import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, type UsageFactsDeps } from "./inbox-usage-facts";
 
 export const INBOX_USAGE_PATH = "/api/inbox/usage";
 export const INBOX_USAGE_COUNT_PATH = "/api/inbox/usage/count";
+/** The largest body either route reads: a batch or a switch is a few hundred bytes; past this nothing is read or counted. */
+export const INBOX_USAGE_MAX_BODY_BYTES = 4096;
 
 /** The facts the window may count (what only the window sees). */
 export const USAGE_WINDOW_FACTS: ReadonlySet<string> = new Set([
@@ -65,18 +72,31 @@ export function createInboxUsage(deps: {
   release?: boolean;
 }): InboxUsage {
   const gate = { version: deps.version, env: deps.env, release: deps.release, config: () => deps.loadConfig() };
-  const inboxFacts = (day: string): UsageRawFacts => inboxUsageFacts(day, deps.facts);
+  const inboxFacts = (day: string, budgetMs?: number): UsageRawFacts => inboxUsageFacts(day, budgetMs === undefined ? deps.facts : { ...deps.facts, budgetMs });
   const opts = { ...gate, dataDir: deps.dataDir };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-  const state = async () => {
-    const view = await usageReportsView({ ...opts, inboxFacts });
-    let on = true;
+  const switchOn = () => {
     try {
-      on = deps.loadConfig().usageMetrics !== false;
+      return deps.loadConfig().usageMetrics !== false;
     } catch {
-      on = true;
+      return true;
     }
-    return { on, off: view.off, next: view.next, last: view.last };
+  };
+  /** The switch and why it is off: no facts, no day files. */
+  const state = () => ({ on: switchOn(), off: usageOff(gate) });
+  /** "See what's sent": the state with the reports, the Inbox's facts for all pending days within one budget. */
+  const shown = async () => {
+    const view = await usageReportsView({ ...opts, inboxFacts, budgetMs: deps.facts.budgetMs ?? USAGE_FACTS_BUDGET_MS, clock: deps.facts.clock });
+    return { on: switchOn(), off: view.off, next: view.next, last: view.last };
+  };
+  const readBody = async (req: Request): Promise<unknown> => {
+    const text = await readCappedText(req, INBOX_USAGE_MAX_BODY_BYTES);
+    if (text === null) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
   };
   const mismatch = (body: unknown) => (checkServerSession(body, deps.serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null);
   return {
@@ -96,7 +116,7 @@ export function createInboxUsage(deps: {
       try {
         if (url.pathname === INBOX_USAGE_COUNT_PATH) {
           if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-          const body = (await req.json().catch(() => null)) as { counts?: unknown } | null;
+          const body = (await readBody(req)) as { counts?: unknown } | null;
           const refused = mismatch(body);
           if (refused) return refused;
           const counts = body?.counts;
@@ -107,16 +127,18 @@ export function createInboxUsage(deps: {
           }
           return new Response(null, { status: 204 });
         }
-        if (req.method === "GET") return json(await state());
+        if (req.method === "GET") return json(url.searchParams.get("show") === "1" ? await shown() : state());
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
-        const body = (await req.json().catch(() => null)) as { on?: unknown } | null;
+        const body = (await readBody(req)) as { on?: unknown } | null;
         const refused = mismatch(body);
         if (refused) return refused;
         // The window's writes also carry `serverSession`.
         if (!body || typeof body.on !== "boolean" || Object.keys(body).some((k) => k !== "on" && k !== "serverSession")) return json({ error: "Send { on: boolean }." }, 400);
         deps.saveConfig({ usageMetrics: body.on });
         resetUsageGate();
-        return json(await state());
+        // Off: the counts on this computer go now, not at the next check.
+        if (!body.on) await clearUsageCounts(deps.dataDir);
+        return json(state());
       } catch {
         return url.pathname === INBOX_USAGE_COUNT_PATH ? new Response(null, { status: 204 }) : json({ on: true, off: usageOff(gate), next: [], last: [] });
       }

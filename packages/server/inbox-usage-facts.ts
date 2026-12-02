@@ -79,6 +79,13 @@ export function usageAgentKind(host: unknown): UsageAgentKind {
 
 const dayOf = (iso: unknown): string => (typeof iso === "string" ? iso.slice(0, 10) : "");
 
+/** The UTC day of a time in ms, or null when it is not a time a Date can hold. */
+function dayOfMs(at: unknown): string | null {
+  if (typeof at !== "number" || !Number.isFinite(at)) return null;
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
 /** The Inbox switches, resolved as the Inbox resolves them (env first where it applies). */
 export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Record<UsageInboxCap, boolean> {
   const launch = resolveInboxLaunch(config, platform);
@@ -150,8 +157,11 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
     tick();
     const row = decisionRowOf(q, input.byId, input.headOf, input.closedByArchive);
     if (!row) continue;
-    if (new Date(row.asked_at).toISOString().slice(0, 10) === day) inc("inbox.questions.asked");
-    if (row.answered_at !== null && new Date(row.answered_at).toISOString().slice(0, 10) === day) {
+    // A time that is not a date skips this question only, never the day's whole report.
+    const asked = dayOfMs(row.asked_at);
+    if (asked === null) continue;
+    if (asked === day) inc("inbox.questions.asked");
+    if (row.answered_at !== null && dayOfMs(row.answered_at) === day) {
       if (row.fate === "answered") inc("inbox.questions.answered");
       else if (row.fate === "skipped") inc("inbox.questions.skipped");
     }

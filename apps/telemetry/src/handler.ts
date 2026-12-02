@@ -25,10 +25,9 @@
  *                   counter per group carried (daily_usage_reports) and per
  *                   (fact, value) that is not "0" (daily_usage), in one
  *                   batch. No row holds two facts. 204.
- *  - GET  /usage-totals  the usage counters of the last TOTALS_DAYS days that
- *                   are closed (no report can still arrive for them), with a
- *                   report count under 5 shown as "<5" and any fact with a
- *                   count from 1 to 4 hidden whole (sumUsageDays).
+ *                   Nothing reads these tables back over HTTP: there is no
+ *                   public usage totals route yet (README "Reading the usage
+ *                   totals": forged reports could expose a real one).
  *
  * It stores no IP, no header, no `request.cf` field, no time finer than the
  * UTC day, and no row per request. The only headers it reads are
@@ -41,7 +40,7 @@
  * a Cloudflare rate-limiting rule on /ping and /usage at the zone (it stores
  * nothing here). What bounds /usage meanwhile: README "Abuse".
  */
-import { parseUsageReport, USAGE_FACTS, USAGE_GROUPS, USAGE_ZERO, type UsageGroup, usageFactGroup, usageFactValues, usageNewestClosedDay } from "../../../packages/core/usage-metrics";
+import { parseUsageReport, USAGE_ZERO } from "../../../packages/core/usage-metrics";
 
 /** A bound statement (D1PreparedStatement fits). */
 export interface PingStatement {
@@ -68,9 +67,6 @@ export interface TotalsCache {
   put(key: Request, res: Response): Promise<void>;
 }
 
-/** The one cache key every /usage-totals request shares. */
-const USAGE_TOTALS_CACHE_KEY = "https://ping.plannotator.ai/usage-totals";
-
 /** How long a /totals answer is served from the cache. */
 export const TOTALS_CACHE_SECONDS = 300;
 /** The one cache key every /totals request shares (no query string can split it). */
@@ -79,8 +75,6 @@ const TOTALS_CACHE_KEY = "https://ping.plannotator.ai/totals";
 export const MAX_BODY_BYTES = 160;
 /** The usage report's cap: the longest report a client can build is well under it (test/usage.test.ts). */
 export const USAGE_MAX_BODY_BYTES = 8192;
-/** GET /usage-totals shows a number under this as "<5". */
-export const USAGE_MIN_SHOWN = 5;
 export const AGE_WEEKS = [1, 2, 3, 4] as const;
 export const TOOLS = ["inbox", "plan", "review", "annotate", "last"] as const;
 /** The favicon set in Settings (packages/shared/daily-ping.ts), or none when never picked. */
@@ -103,9 +97,6 @@ export const USAGE_UPSERT_SQL =
 /** How many reports carried a group that day: n = n + 1 per group a report carries. */
 export const USAGE_REPORTS_UPSERT_SQL =
   "INSERT INTO daily_usage_reports (day, grp, n) VALUES (?1, ?2, 1) ON CONFLICT (day, grp) DO UPDATE SET n = n + 1";
-/** Closed days only (?2 = usageNewestClosedDay): a day still taking reports is never published. */
-export const USAGE_TOTALS_SQL = "SELECT day, fact, value, n FROM daily_usage WHERE day >= ?1 AND day <= ?2";
-export const USAGE_REPORTS_TOTALS_SQL = "SELECT day, grp, n FROM daily_usage_reports WHERE day >= ?1 AND day <= ?2";
 export const TOOL_TOTALS_SQL = "SELECT day, version, age_week, tool, n FROM daily WHERE day >= ?1";
 export const USER_TOTALS_SQL = "SELECT day, version, age_week, n FROM daily_total WHERE day >= ?1";
 export const FAVICON_TOTALS_SQL = "SELECT day, favicon, n FROM daily_favicon WHERE day >= ?1";
@@ -197,87 +188,6 @@ export function sumDays(users: UserRow[], tools: ToolRow[], favicons: FaviconRow
 }
 
 // ── Usage reports ──
-
-/** A shown count: the number, or "<5" when it is small enough to point at a few computers. */
-export type ShownCount = number | "<5";
-
-/** A fact's counts per value, or "hidden" when any of them is from 1 to 4 (suppressFact). */
-export type ShownFact = Record<string, number> | "hidden";
-
-export interface UsageGroupTotals {
-  /** Reports that carried this group that day (computers, like `users`). */
-  reports: ShownCount;
-  /** Per fact (its path without the group), per value: how many reports said it. Absent when `reports` is "<5". */
-  facts?: Record<string, ShownFact>;
-}
-
-export interface UsageDayTotals {
-  day: string;
-  groups: Partial<Record<UsageGroup, UsageGroupTotals>>;
-}
-
-type UsageRow = { day: string; fact: string; value: string; n: number };
-type UsageReportsRow = { day: string; grp: string; n: number };
-
-/**
- * One fact's cells (its "0" cell included), as published: every count, when
- * none is from 1 to USAGE_MIN_SHOWN - 1; otherwise the whole fact is "hidden".
- *
- * Why whole: the cells of a fact add up to the group's published report count,
- * so hiding only the small cells lets subtraction give back their sum, and
- * hiding one more cell (the smallest other) can still pin a small one (a
- * hidden sum of 6 split into a small cell and a cell of at least 5 is 1 + 5).
- * A hidden fact shows nothing but the report count; a shown fact has only
- * counts of 0 or at least USAGE_MIN_SHOWN. Every published number is then 0,
- * the report count, or at least USAGE_MIN_SHOWN, and nothing published adds
- * up to a count from 1 to 4.
- */
-export function suppressFact(cells: [string, number][]): ShownFact {
-  if (cells.some(([, n]) => n > 0 && n < USAGE_MIN_SHOWN)) return "hidden";
-  return Object.fromEntries(cells);
-}
-
-/**
- * The rows, as public per-day totals. A value's count is its row; the "0"
- * value has no row (the Worker never writes one) and is the group's reports
- * minus the fact's other values. A group with fewer than USAGE_MIN_SHOWN
- * reports that day shows only "<5".
- */
-export function sumUsageDays(rows: UsageRow[], reports: UsageReportsRow[]): UsageDayTotals[] {
-  const counts = new Map<string, number>();
-  for (const r of rows) counts.set(`${r.day}|${r.fact}|${r.value}`, (counts.get(`${r.day}|${r.fact}|${r.value}`) ?? 0) + r.n);
-  const days = new Map<string, Map<UsageGroup, number>>();
-  for (const r of reports) {
-    if (!(USAGE_GROUPS as readonly string[]).includes(r.grp)) continue;
-    const groups = days.get(r.day) ?? new Map<UsageGroup, number>();
-    days.set(r.day, groups);
-    groups.set(r.grp as UsageGroup, (groups.get(r.grp as UsageGroup) ?? 0) + r.n);
-  }
-  const out: UsageDayTotals[] = [];
-  for (const day of [...days.keys()].sort()) {
-    const totals: UsageDayTotals = { day, groups: {} };
-    for (const group of USAGE_GROUPS) {
-      const n = days.get(day)!.get(group);
-      if (n === undefined) continue;
-      if (n < USAGE_MIN_SHOWN) {
-        totals.groups[group] = { reports: "<5" };
-        continue;
-      }
-      const facts: Record<string, ShownFact> = {};
-      for (const def of USAGE_FACTS) {
-        if (usageFactGroup(def.path) !== group) continue;
-        const values = usageFactValues(def);
-        const cells: [string, number][] = values.map((v) => [v, v === USAGE_ZERO ? 0 : (counts.get(`${day}|${def.path}|${v}`) ?? 0)]);
-        const nonZero = cells.reduce((sum, [, c]) => sum + c, 0);
-        cells[values.indexOf(USAGE_ZERO)]![1] = Math.max(0, n - nonZero);
-        facts[def.path.slice(group.length + 1)] = suppressFact(cells);
-      }
-      totals.groups[group] = { reports: n, facts };
-    }
-    out.push(totals);
-  }
-  return out;
-}
 
 /** `application/json`, with or without parameters (`; charset=utf-8`). */
 function isJson(contentType: string | null): boolean {
@@ -378,16 +288,6 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
       const tools = await env.DB.prepare(TOOL_TOTALS_SQL).bind(from).all<ToolRow>();
       const favicons = await env.DB.prepare(FAVICON_TOTALS_SQL).bind(from).all<FaviconRow>();
       return { days: sumDays(users.results, tools.results, favicons.results) };
-    });
-  }
-  if (path === "/usage-totals") {
-    if (req.method !== "GET") return empty(405);
-    return cachedJson(USAGE_TOTALS_CACHE_KEY, cache, async () => {
-      const from = utcDay(now - (TOTALS_DAYS - 1) * DAY_MS);
-      const through = usageNewestClosedDay(utcDay(now));
-      const rows = await env.DB.prepare(USAGE_TOTALS_SQL).bind(from, through).all<UsageRow>();
-      const reports = await env.DB.prepare(USAGE_REPORTS_TOTALS_SQL).bind(from, through).all<UsageReportsRow>();
-      return { days: sumUsageDays(rows.results, reports.results) };
     });
   }
   return empty(404);
