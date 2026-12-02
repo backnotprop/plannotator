@@ -2605,38 +2605,18 @@ const ReviewApp: React.FC = () => {
     });
   }, [dockApi]);
 
-  const openSemanticDiffPanel = useCallback((options?: { autoFallbackOnError?: boolean }) => {
-    semanticDiffAutoFallbackPending.current = options?.autoFallbackOnError === true;
-    if (!semanticDiffUsable) {
-      openAllFilesPanel();
-      return;
-    }
-    if (!dockApi) return;
-    const existing = dockApi.getPanel(REVIEW_SEMANTIC_DIFF_PANEL_ID);
-    if (existing) {
-      existing.api.setActive();
-      return;
-    }
-    dockApi.addPanel({
-      id: REVIEW_SEMANTIC_DIFF_PANEL_ID,
-      component: REVIEW_PANEL_TYPES.SEMANTIC_DIFF,
-      title: 'Semantic diff',
-    });
-  }, [dockApi, openAllFilesPanel, semanticDiffUsable]);
-
+  // The one engine run every file's sem chip reads (count and popover rows),
+  // files not yet on screen included. There is no all-files list to open
+  // (owner, 2026-12-02): the chip is the only place it shows.
   const [semanticChanges, setSemanticChanges] = useState<readonly SemanticDiffChange[] | undefined>(undefined);
-  // The Semantic diff row's count: every row its list shows, binary files included.
-  const [semanticRowCount, setSemanticRowCount] = useState<number | undefined>(undefined);
   useEffect(() => {
     setSemanticChanges(undefined);
-    setSemanticRowCount(undefined);
     if (!semanticDiffUsable || !diffData?.rawPatch) return;
     let cancelled = false;
     loadReviewSemanticDiff()
       .then((data) => {
         if (cancelled) return;
         setSemanticChanges(data.changes);
-        setSemanticRowCount(data.changes.length + data.binaryChanges.length);
       })
       .catch(() => {});
     return () => {
@@ -2794,8 +2774,7 @@ const ReviewApp: React.FC = () => {
     if (!dockMounted) setDockApi(null);
   }, [dockMounted]);
 
-  // Open the All files overview on first load. Semantic diff stays available via
-  // the file-tree nav entry, but it's no longer the default landing view.
+  // Open the All files overview on first load.
   useEffect(() => {
     if (!dockApi || !needsInitialDiffPanel.current || files.length === 0) return;
     needsInitialDiffPanel.current = false;
@@ -6466,10 +6445,6 @@ const ReviewApp: React.FC = () => {
                 onSelectPRArtifacts={prCapabilities?.artifacts ? () => completeNavigatorSelection(openPRArtifactsPanel) : undefined}
                 isPRArtifactsActive={isPRArtifactsActive}
                 prArtifactCount={prCapabilities?.artifacts ? prArtifacts.length : undefined}
-                onSelectSemanticDiff={() => completeNavigatorSelection(openSemanticDiffPanel)}
-                isSemanticDiffActive={isSemanticDiffActive}
-                semanticDiffAvailable={semanticDiffUsable}
-                semanticDiffCount={semanticRowCount}
                 onSelectCallFlow={() => completeNavigatorSelection(openCallFlowPanel)}
                 isCallFlowActive={isCallFlowActive}
                 callFlowEnabled={callFlowEnabled}

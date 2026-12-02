@@ -1,5 +1,5 @@
 import React from 'react';
-import { Diff, GitFork } from 'lucide-react';
+import { GitFork } from 'lucide-react';
 import { useDiffCountColors } from '../hooks/useDiffCountColors';
 import { CountColumns } from './FileRowBits';
 
@@ -11,8 +11,8 @@ import { CountColumns } from './FileRowBits';
  * the analysis views.
  */
 
-/** Shared shell for the panel action rows (PR overview, Semantic diff, All
- *  changes): 24 px rows touching, the icon on the panel's content edge and
+/** Shared shell for the panel action rows (All changes, PR overview,
+ *  Artifacts, Call flow): 24 px rows touching, the icon on the panel's content edge and
  *  the label on its label edge; the selected row is a quiet grey fill. */
 export function SidebarActionRow({
   active,
@@ -40,20 +40,6 @@ export function SidebarActionRow({
     >
       {children}
     </button>
-  );
-}
-
-export function SemanticDiffRow({ active, onClick, count }: { active: boolean; onClick: () => void; count?: number }) {
-  return (
-    <SidebarActionRow active={active} onClick={onClick} title="Moved, renamed and edited code, file by file">
-      <Diff className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" data-semantic-diff-icon="" />
-      <span>Semantic diff</span>
-      {count !== undefined && (
-        <span className="ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground" data-semantic-diff-count="" data-nav-count="">
-          {count}<span className="sr-only"> semantic changes</span>
-        </span>
-      )}
-    </SidebarActionRow>
   );
 }
 

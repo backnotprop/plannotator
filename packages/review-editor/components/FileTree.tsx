@@ -29,7 +29,7 @@ import type { TreeScope } from '../hooks/useTreeScope';
 import type { RepoFiles } from '../hooks/useRepoFiles';
 import type { OverlayScrollAreaHandle } from '@plannotator/ui/components/OverlayScrollArea';
 
-import { SidebarActionRow, SemanticDiffRow, CallFlowRow, AllChangesRow } from './PanelNavRows';
+import { SidebarActionRow, CallFlowRow, AllChangesRow } from './PanelNavRows';
 import { PanelControlsRow, PanelSearchField } from './PanelChrome';
 import { countColumnVars, compactRowsProps } from './FileRowBits';
 import { useHiddenViewedFiles } from '../hooks/useHiddenViewedFiles';
@@ -126,10 +126,6 @@ interface FileTreeProps {
   onSelectPRArtifacts?: () => void;
   isPRArtifactsActive?: boolean;
   prArtifactCount?: number;
-  onSelectSemanticDiff?: () => void;
-  isSemanticDiffActive?: boolean;
-  semanticDiffAvailable?: boolean;
-  semanticDiffCount?: number;
   onSelectCallFlow?: () => void;
   isCallFlowActive?: boolean;
   callFlowEnabled?: boolean;
@@ -215,10 +211,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onSelectPRArtifacts,
   isPRArtifactsActive = false,
   prArtifactCount,
-  onSelectSemanticDiff,
-  isSemanticDiffActive = false,
-  semanticDiffAvailable = false,
-  semanticDiffCount,
   onSelectCallFlow,
   isCallFlowActive = false,
   callFlowEnabled = false,
@@ -421,7 +413,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   );
 
   const rowActiveIndex =
-    isAllFilesActive || isSemanticDiffActive || isCallFlowActive || isPROverviewActive || isPRArtifactsActive
+    isAllFilesActive || isCallFlowActive || isPROverviewActive || isPRArtifactsActive
       ? -1
       : activeFileIndex;
   const treeActivePath =
@@ -593,9 +585,6 @@ export const FileTree: React.FC<FileTreeProps> = ({
                 {prArtifactCount}
               </span>
             </SidebarActionRow>
-          )}
-          {semanticDiffAvailable && onSelectSemanticDiff && (
-            <SemanticDiffRow active={isSemanticDiffActive} onClick={onSelectSemanticDiff} count={semanticDiffCount} />
           )}
           {callFlowEnabled && onSelectCallFlow && (
             <CallFlowRow

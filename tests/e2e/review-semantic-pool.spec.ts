@@ -80,22 +80,32 @@ async function semanticCount(browser: Browser, url: string, cores: number): Prom
   await context.addInitScript(() => {
     const Base = window.Worker;
     const answers: number[] = [];
+    const found = { operations: 0 };
     (window as unknown as { __semAnswers: number[] }).__semAnswers = answers;
+    (window as unknown as { __semFound: { operations: number } }).__semFound = found;
     window.Worker = class extends Base {
       constructor(...args: ConstructorParameters<typeof Worker>) {
         super(...args);
         const at = answers.push(0) - 1;
         this.addEventListener('message', (event: MessageEvent) => {
-          if (event.data && typeof event.data === 'object' && 'semanticOperations' in event.data) answers[at]!++;
+          if (event.data && typeof event.data === 'object' && 'semanticOperations' in event.data) {
+            answers[at]!++;
+            found.operations += (event.data as { semanticOperations: unknown[] }).semanticOperations.length;
+          }
         });
       }
     };
   });
   const page = await context.newPage();
   await page.goto(url);
-  const row = page.locator('[data-semantic-diff-count]');
-  await expect(row).toBeVisible({ timeout: 60_000 });
-  const count = Number((await row.textContent())?.match(/\d+/)?.[0] ?? -1);
+  // The review's one engine run (what every file's sem chip reads) answers each file once.
+  const read = () => page.evaluate(() => ({
+    answered: (window as unknown as { __semAnswers: number[] }).__semAnswers.reduce((sum, n) => sum + n, 0),
+    operations: (window as unknown as { __semFound: { operations: number } }).__semFound.operations,
+  }));
+  await expect.poll(async () => (await read()).answered, { timeout: 60_000 }).toBeGreaterThanOrEqual(FILES);
+  await expect(page.locator('[data-file-header] [data-semantic-file-badge="pending"]')).toHaveCount(0, { timeout: 30_000 });
+  const count = (await read()).operations;
   const answering = await page.evaluate(() => (window as unknown as { __semAnswers: number[] }).__semAnswers.filter((n) => n > 0).length);
   await context.close();
   return { count, answering };

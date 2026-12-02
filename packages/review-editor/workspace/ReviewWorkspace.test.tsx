@@ -165,6 +165,37 @@ describe.skipIf(!hasDom)('the review panes', () => {
     resetStorageBackend();
   });
 
+  test('a layout saved with the old all-files Semantic diff tab open comes back without it, on All changes', async () => {
+    const { LAYOUT_MEMORY_KEY } = await import('./layoutMemory');
+    const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
+    const semantic = { id: 'review-semantic-diff', component: 'review-semantic-diff', title: 'Semantic diff', params: {} };
+    // As an older build saved it: the Semantic diff tab active in the first pane and alone in the second.
+    const memory = new Map<string, string>([[LAYOUT_MEMORY_KEY, JSON.stringify({
+      order: ['harbor#main'],
+      layouts: {
+        'harbor#main': {
+          panes: [
+            { tabs: [{ id: 'review-all-files', component: 'review-all-files', title: 'All changes', params: {} }, { id: 'review-file:a.ts', component: 'review-file', title: 'a.ts', params: { filePath: 'a.ts' } }, semantic], activeId: 'review-semantic-diff' },
+            { tabs: [semantic], activeId: 'review-semantic-diff' },
+          ],
+          activePane: 1,
+          ratio: 0.5,
+        },
+      },
+    })]]);
+    setStorageBackend({ getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => { memory.set(key, value); }, removeItem: (key) => { memory.delete(key); } });
+    try {
+      const el = await mount(false, { reviewKey: 'harbor#main' });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+      expect(el.querySelector('[data-pane-tab="review-semantic-diff"]')).toBeNull();
+      expect(el.querySelectorAll('[data-pane]').length).toBe(1);
+      expect(api!.getPanel('review-file:a.ts')).toBeDefined();
+      expect(api!.activePanel?.id).toBe('review-all-files');
+    } finally {
+      resetStorageBackend();
+    }
+  });
+
   test('every tab opened is remembered, the diff tab Go to file uses, a preview, one opened into the pane that is not focused, and comes back on reload', async () => {
     const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
     const memory = new Map<string, string>();

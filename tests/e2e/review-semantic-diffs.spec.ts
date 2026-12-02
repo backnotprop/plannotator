@@ -1,7 +1,7 @@
 /**
  * Code review draws semantic diffs: moved, renamed and reformatted code is
- * labelled in the diff, listed in the Semantic diff tab and in each file
- * header's sem menu, with the engine's
+ * labelled in the diff and listed in each file header's sem menu (there is
+ * no all-files Semantic diff list; owner, 2026-12-02), with the engine's
  * parsers served by the review server and loaded only for the languages the
  * diff holds. Proved in a real Chromium against the compiled binary, on a
  * scratch git repository under a temp PLANNOTATOR_DATA_DIR and HOME.
@@ -239,33 +239,39 @@ test('moved and renamed code is labelled in plain words, and only the TypeScript
   }
 });
 
-test('the Semantic diff row opens its own tab that lists what the diff labels, previews it on hover, and a click lands in the diff', async () => {
+test("no Semantic diff row in the left panel; each file's sem chip counts and lists that file's changes, an import-only file reads sem 0", async () => {
   const session = await review();
   try {
     const { context, page } = await open(browser, session.url);
     await expect(note(page, 'semantic')).toHaveCount(2, { timeout: 30_000 });
-    await page.getByText('Semantic diff', { exact: true }).first().click();
-    await expect(page.locator('[data-pane-tab="review-semantic-diff"]')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('[data-review-sidebar-tab="changes"]')).toHaveCount(0);
-    const tab = page.locator('[data-pane] .semantic-diff-panel');
-    await expect(tab.getByText('rate -> taxRate')).toBeVisible({ timeout: 15_000 });
+    // Owner, 2026-12-02: no all-files list in the left panel; the per-file chip is where the changes show.
+    await expect(page.locator('[data-review-sidebar]').getByText('Semantic diff', { exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-pane-tab="review-semantic-diff"]')).toHaveCount(0);
+    const chip = (file: string) => page.locator('[data-file-header]').filter({ hasText: file }).first().locator('[data-semantic-file-badge]');
+    const menu = page.locator('[data-semantic-file-popover]');
+    const rowsOf = async (file: string) => {
+      await chip(file).hover();
+      await expect(menu).toBeVisible();
+      return menu.locator('.semantic-diff-row');
+    };
+    const close = async () => {
+      await page.keyboard.press('Escape');
+      await page.mouse.move(1, 1);
+      await expect(menu).toHaveCount(0);
+    };
     // A file with only an ordinary edit is listed too; the import-only file is counted, not listed.
     // Each row reads the engine's kind, the container and the name, and the change.
-    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'config.ts' }).locator('.semantic-diff-row')).toHaveText([/^variable\s*config\s*modified$/]);
-    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'tax.ts' }).locator('.semantic-diff-row')).toHaveText([/^variable\s*addTax\.rate -> taxRate\s*renamed$/]);
-    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'users.ts' }).locator('.semantic-diff-row')).toHaveText([/^function\s*saveUser\s*moved$/, /^function\s*deleteUser\s*moved, edited$/]);
-    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'env.ts' })).toHaveCount(0);
-    await expect(tab.locator('.semantic-diff-summary')).toHaveText('Summary: 0 added, 1 modified, 0 deleted, 1 renamed, 1 moved, 1 moved & edited, 1 orphans across 4 files');
-    const entry = tab.locator('.semantic-diff-row').filter({ hasText: 'saveUser' }).first();
-    await entry.hover();
-    const preview = page.locator('[data-code-snippet-preview="src/users.ts"]');
-    await expect(preview).toContainText('export function saveUser');
-    await expect(preview.locator('[data-snippet-open-file]')).toBeVisible();
+    await expect(chip('env.ts')).toHaveAttribute('data-semantic-file-badge', '0', { timeout: 15_000 });
+    await expect(chip('config.ts')).toHaveAttribute('data-semantic-file-badge', '1');
+    await expect(await rowsOf('config.ts')).toHaveText([/^variable\s*config\s*modified$/]);
+    await close();
+    await expect(chip('tax.ts')).toHaveAttribute('data-semantic-file-badge', '1');
+    await expect(await rowsOf('tax.ts')).toHaveText([/^variable\s*addTax\.rate -> taxRate\s*renamed$/]);
+    await close();
+    await expect(chip('users.ts')).toHaveAttribute('data-semantic-file-badge', '2');
+    await expect(await rowsOf('users.ts')).toHaveText([/^function\s*saveUser\s*moved$/, /^function\s*deleteUser\s*moved, edited$/]);
     await shot(page, 'changes-hover');
-    await preview.locator('[data-snippet-line="4"]').click();
-    await expect(preview).toHaveCount(0);
-    await expect(page.locator('[data-pane-tab="review-all-files"]')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('[data-file-header]').filter({ hasText: 'users.ts' }).first()).toBeInViewport({ timeout: 10_000 });
+    await close();
     await context.close();
   } finally {
     await session.close();
@@ -376,7 +382,7 @@ test("a file's sem chip keeps its popover open while its switch flips the file, 
   }
 });
 
-test('on a 390 px phone nothing semantic runs past the window, and the Semantic diff tab still lists the changes', async () => {
+test('on a 390 px phone nothing semantic runs past the window, and the navigation sheet has no Semantic diff row', async () => {
   const session = await review();
   try {
     const { context, page } = await open(browser, session.url, { width: 390, height: 844 });
@@ -389,11 +395,10 @@ test('on a 390 px phone nothing semantic runs past the window, and the Semantic 
     await shot(page, 'phone');
     const openNavigator = page.getByRole('button', { name: 'Open review navigation' });
     if (await openNavigator.count()) await openNavigator.click();
-    await page.locator('[data-review-sidebar]').getByText('Semantic diff', { exact: true }).first().click();
-    await expect(page.locator('[data-pane-tab="review-semantic-diff"]')).toHaveAttribute('aria-selected', 'true');
-    const tab = page.locator('[data-pane] .semantic-diff-panel');
-    await expect(tab.locator('.semantic-diff-row').filter({ hasText: 'saveUser' }).first()).toBeVisible({ timeout: 15_000 });
-    await expect(tab.getByText('rate -> taxRate')).toBeVisible();
+    const sidebar = page.locator('[data-review-sidebar]');
+    await expect(sidebar.locator('[data-changes-tree-wrap]').first()).toBeAttached();
+    await expect(sidebar.getByText('Semantic diff', { exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-pane-tab="review-semantic-diff"]')).toHaveCount(0);
     await context.close();
   } finally {
     await session.close();

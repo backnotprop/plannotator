@@ -4,7 +4,9 @@ import type { PaneLayout, PaneTab } from './paneLayout';
 export const LAYOUT_MEMORY_KEY = 'plannotator-review-layouts';
 const MAX_REVIEWS = 6;
 const MAX_TABS_PER_PANE = 8;
-const RESTORABLE = new Set(['review-all-files', 'review-diff', 'review-file', 'review-pr-overview', 'review-pr-artifacts', 'review-semantic-diff', 'review-call-flow']);
+// The all-files Semantic diff tab is not here: it no longer opens (owner,
+// 2026-12-02), so a layout saved while it was open comes back without it.
+const RESTORABLE = new Set(['review-all-files', 'review-diff', 'review-file', 'review-pr-overview', 'review-pr-artifacts', 'review-call-flow']);
 
 export interface SavedLayout {
   panes: { tabs: PaneTab[]; activeId: string | null }[];
@@ -37,8 +39,12 @@ export function snapshotLayout(layout: PaneLayout, ratio: number): SavedLayout |
   return { panes, activePane: Math.min(layout.activePane, panes.length - 1), ratio };
 }
 
+/** The saved layout with only the tabs that still restore: one saved by an
+ *  older build may hold a tab that no longer opens. Empty panes drop out. */
 export function readSavedLayout(reviewKey: string): SavedLayout | null {
-  return readMemory().layouts[reviewKey] ?? null;
+  const saved = readMemory().layouts[reviewKey];
+  if (!saved || !Array.isArray(saved.panes)) return null;
+  return snapshotLayout(saved, saved.ratio);
 }
 
 export function writeSavedLayout(reviewKey: string, saved: SavedLayout | null): void {

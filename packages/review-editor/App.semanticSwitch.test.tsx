@@ -115,18 +115,19 @@ afterEach(async () => {
 afterAll(() => resetStorageBackend());
 
 describe.if(hasDom)("Settings › Reviews › Semantic changes", () => {
-  test("on: the Semantic diff row and the per-file sem slot show, and the engine runs", async () => {
+  test("on: the per-file sem slot shows and the engine runs; the left panel has no Semantic diff row (owner, 2026-12-02)", async () => {
     await mount();
-    expect(document.querySelector("[data-semantic-diff-icon]")).not.toBeNull();
     expect(document.querySelector("[data-semantic-file-badge]")).not.toBeNull();
     expect(workersCreated).toBeGreaterThan(0);
+    const navRows = [...document.querySelectorAll("[data-nav-row]")].map((row) => row.textContent ?? "");
+    expect(navRows.some((text) => /semantic/i.test(text))).toBe(false);
+    expect(document.querySelector('[data-pane-tab="review-semantic-diff"]')).toBeNull();
   });
 
-  test("off: no Semantic diff row, no sem slot, and the engine never loads", async () => {
+  test("off: no sem slot, and the engine never loads", async () => {
     memory.set("plannotator-semantic-diff-enabled", "false");
     await mount();
     expect(document.querySelector("[data-changes-tree]")).not.toBeNull();
-    expect(document.querySelector("[data-semantic-diff-icon]")).toBeNull();
     expect(document.querySelector("[data-semantic-file-badge]")).toBeNull();
     expect(workersCreated).toBe(0);
   });
