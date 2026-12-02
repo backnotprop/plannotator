@@ -382,6 +382,41 @@ describe.if(hasDom)('a file\'s own tab draws semantic changes (DOM)', () => {
     expect(note()).toBe('semantic');
   });
 
+  test('"Show moved & renamed code" switched off and on while Current shows: back on Diff the tab follows the setting, once', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const { client } = fakeClient(MOVED, gate);
+    await mount({ semDiffClient: client, semanticChoices: createSemanticChoices() });
+    document.dispatchEvent(new Event('wheel'));
+    await act(async () => {
+      release();
+      await sleep(25);
+    });
+    // Landed after the person started reading: offered off.
+    expect(await waitUntil(() => note() === 'off')).toBe(true);
+    await act(async () => root!.render(view({ semDiffClient: client, semanticChoices: createSemanticChoices(), bodyOverride: <div>Current text</div> })));
+    // The setting off and on again, as App does it: a new set of choices with each switch.
+    await act(async () => configStore.set('diffSemantic', false));
+    await act(async () => configStore.set('diffSemantic', true));
+    const choices = createSemanticChoices();
+    await act(async () => root!.render(view({ semDiffClient: client, semanticChoices: choices })));
+    expect(await waitUntil(isSemantic)).toBe(true);
+    expect(note()).toBe('semantic');
+    // That switch was answered: a later answer, landing after the person started reading, is offered off.
+    let releaseLater = () => {};
+    const later = fakeClient(MOVED, new Promise<void>((resolve) => { releaseLater = resolve; }));
+    const changed = PATCH.replace('index 3919e2c..8d27a5f', 'index 3919e2c..8d27a5e');
+    await act(async () => root!.render(view({ semDiffClient: later.client, semanticChoices: choices, patch: changed })));
+    expect(await waitUntil(() => later.asked.length === 1)).toBe(true);
+    document.dispatchEvent(new Event('wheel'));
+    await act(async () => {
+      releaseLater();
+      await sleep(25);
+    });
+    expect(await waitUntil(() => note() === 'off')).toBe(true);
+    expect(isSemantic()).toBe(false);
+  });
+
   test('switched on with the tab open and the engine finds nothing: a later answer after reading is offered off', async () => {
     configStore.set('diffSemantic', false);
     const first = fakeClient(null);

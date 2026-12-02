@@ -101,14 +101,23 @@ export function useSingleFileSemantic({ client, choices, filePath, oldPath, stat
   const stateRef = useRef(state);
   stateRef.current = state;
   useEffect(() => {
-    // Current or Original shown: nothing is asked, and what has landed is kept for the diff's return.
-    if (paused) return;
+    // Not drawn semantically at all (the setting switched off, Current or Original shown or not): nothing kept.
     if (!eligible || oldText == null || newText == null || !client) {
       setState(null);
       return;
     }
+    // Current or Original shown: nothing is asked, and what has landed is kept for the diff's return.
+    if (paused) return;
     const kept = stateRef.current;
-    if (kept && 'result' in kept && kept.key === key && kept.oldText === oldText && kept.newText === newText) return;
+    if (kept && 'result' in kept && kept.key === key && kept.oldText === oldText && kept.newText === newText) {
+      // "Show moved & renamed code" switched on since it landed: drawn as the setting asks, unless chosen since.
+      if (askedRef.current) {
+        askedRef.current = false;
+        const on = choicesRef.current?.get(key) ?? true;
+        if (on !== kept.on) setState({ ...kept, on });
+      }
+      return;
+    }
     const controller = new AbortController();
     setState({ key, phase: 'working' });
     void client.diff(filePath, oldText, newText, controller.signal).then((result) => {
