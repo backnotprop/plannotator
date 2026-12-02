@@ -42,7 +42,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: Request) => Promise<Response>) {
+export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: Request) => Promise<Response>, swarm?: boolean) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-door-content-")));
   roots.push(root);
   const store = InboxStore.open(join(root, "data"));
@@ -81,7 +81,7 @@ export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: R
     recordAttachments: (paths: readonly string[], _project: unknown, base: string) => recordInboxAttachments(store.dir, paths, { base, at: new Date().toISOString() }),
     ...mcp,
   } as InboxMcpContext;
-  const door = createInboxAgentDoor({ store, agents, devices: () => devices as never, mcp: local, ...(route ? { route } : {}) });
+  const door = createInboxAgentDoor({ store, agents, devices: () => devices as never, mcp: local, ...(route ? { route } : {}), ...(swarm === undefined ? {} : { swarm: () => swarm }) });
   const call = async (tool: string, args: Record<string, unknown>): Promise<Result> => {
     const response = await door.handle(new Request("http://127.0.0.1/api/inbox/agent/call", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ tool, arguments: args }) }));
     return ((await response.json()) as { result: Result }).result;
@@ -640,6 +640,22 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
     for (const on of [true, false]) expect(w.error(await w.call("route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on } }))).toStartWith("validation_error: method, path:");
     expect(w.error(await w.call("route", { method: "GET", path: "/api/inbox/capability" }))).toBeNull();
     expect(seen).toEqual(["GET /api/inbox/capability"]);
+  });
+
+  test("the door carries swarm only while the hidden Swarm switch is on, and names it only then", async () => {
+    const seen: string[] = [];
+    const answer = async (req: Request) => (seen.push(`${req.method} ${new URL(req.url).pathname}`), Response.json({ ok: true }));
+    const swarm = { method: "POST", path: "/api/inbox/swarm", body: { action: "status" } };
+    for (const off of [contentWorld({}, answer), contentWorld({}, answer, false)]) {
+      const refused = off.error(await off.call("route", swarm));
+      expect(refused).toStartWith("validation_error: method, path:");
+      expect(refused).not.toContain("swarm");
+    }
+    expect(seen).toEqual([]);
+    const on = contentWorld({}, answer, true);
+    expect(on.error(await on.call("route", swarm))).toBeNull();
+    expect(on.error(await on.call("route", { method: "GET", path: "/api/inbox/nowhere" }))).toContain("canvas, swarm and export-decisions");
+    expect(seen).toEqual(["POST /api/inbox/swarm"]);
   });
 });
 

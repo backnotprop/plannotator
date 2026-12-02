@@ -9,7 +9,10 @@ import { expect, test } from "bun:test";
 import { resolveExperimental, type PlannotatorConfig } from "@plannotator/shared/config";
 import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
 import { INBOX_CAPABILITY_AGENT_IDS } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_ROUTE } from "@plannotator/shared/inbox/agent-pairing";
+import type { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxSkillEntries, inboxSkillsBlockFor } from "./inbox-skills";
+import { inboxAgentRouteAction } from "./inbox-agent-routes";
 
 const NO_ENV = {} as NodeJS.ProcessEnv;
 
@@ -35,4 +38,22 @@ test("off, `/swarm` is in no skill catalog and a message naming it carries no Sw
   const on = { ...off, swarm: true };
   expect(inboxSkillEntries(on, none).map((entry) => entry.name)).toContain(SWARM_SKILL.name);
   expect(inboxSkillsBlockFor([SWARM_SKILL.name], on, { discovered: none, read: () => null })).toContain(SWARM_SKILL.body);
+});
+
+test("a paired cloud agent's `route`: off, the swarm request is refused like any other and the refusal never names swarm; on, as before", async () => {
+  const asked: string[] = [];
+  const handle = async (req: Request) => (asked.push(new URL(req.url).pathname), Response.json({ ok: true }));
+  const by = { host: "claude-cloud", session: "s1" };
+  const swarm = { method: "POST", path: "/api/inbox/swarm", body: { action: "status" } };
+  const wrong = { method: "GET", path: "/api/inbox/nowhere" };
+  const offWords = "validation_error: method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas and export-decisions make.";
+  const refusal = (call: Promise<unknown>) => call.then(() => "answered", (error: InboxError) => `${error.code}: ${error.message}`);
+  for (const args of [swarm, wrong]) expect(await refusal(inboxAgentRouteAction(handle, by, INBOX_AGENT_ROUTE, args))).toBe(offWords);
+  for (const args of [swarm, wrong]) expect(await refusal(inboxAgentRouteAction(handle, by, INBOX_AGENT_ROUTE, args, false))).toBe(offWords);
+  expect(asked).toEqual([]);
+  expect(await refusal(inboxAgentRouteAction(handle, by, INBOX_AGENT_ROUTE, wrong, true))).toBe(
+    "validation_error: method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas, swarm and export-decisions make.",
+  );
+  expect(await refusal(inboxAgentRouteAction(handle, by, INBOX_AGENT_ROUTE, swarm, true))).toBe("answered");
+  expect(asked).toEqual(["/api/inbox/swarm"]);
 });

@@ -129,7 +129,8 @@ export function inboxSkillsRoute(
   if (isCrossSiteRequest(req)) return noStore(Response.json(INBOX_CROSS_SITE_BODY, { status: 403 }));
   if (url.pathname === INBOX_SKILL_FILE_PATH) {
     // Every built-in, whatever the switches say today: its text ships here, and a reply sent while one was on names it.
-    const catalog = inboxSkillEntries({ codeReview: true, routines: true, swarm: true }, options.discovered ?? listReferenceSkills);
+    // Not `/swarm` while Swarm is off (hidden): a reply that named it opens the copy it carried (data/skillFile.ts).
+    const catalog = inboxSkillEntries({ codeReview: true, routines: true, swarm: options.swarm === true }, options.discovered ?? listReferenceSkills);
     return noStore(Response.json(inboxSkillFile(url.searchParams.get("name") ?? "", catalog, options.diagrams !== false)));
   }
   return noStore(url.pathname === INBOX_SKILLS_PATH ? inboxSkillCatalog({ codeReview: options.codeReview === true, routines: options.routines === true, swarm: options.swarm === true }) : handleReferenceSkillContent(req));

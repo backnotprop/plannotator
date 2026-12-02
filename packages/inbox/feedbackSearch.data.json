@@ -961,7 +961,6 @@
     {"title":"Ship: keep a merged ship's Reviews row while Merged shows","path":"pull/4018"},
     {"title":"Decision mode: the thread's question card, drafts, and Send only when pressed","path":"pull/4016"},
     {"title":"Capabilities: one set of switches for all your linked computers","path":"pull/4014"},
-    {"title":"Swarm, piece 1: several agents, the ghost thread and the swarm command","path":"pull/4013"},
     {"title":"Linked computers: one click links two of your computers through a third","path":"pull/4011"},
     {"title":"Linked computers: an answer with files waits for a computer that is away","path":"pull/4010"},
     {"title":"Revert Codex steering (#3987): it was merged before the owner tried it","path":"pull/4007"},

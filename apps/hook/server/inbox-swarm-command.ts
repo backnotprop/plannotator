@@ -11,7 +11,9 @@
  * AGENT-FACING WORDS (the usage, the help section, the refusals here): DRAFT, the owner approves them before merge.
  */
 
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
+import { SWARM_WORDS } from "@plannotator/shared/inbox/swarm";
 import { hasHelpFlag } from "./cli";
 import { inboxCallerOf, inboxPairedRouteFetch, inboxShellAgentOf } from "./inbox-call-command";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
@@ -151,7 +153,11 @@ export interface SwarmCommandDeps {
   err?: (text: string) => void;
   timeoutMs?: number;
   fetchRoute?: InboxRouteFetch;
+  /** The experimental Swarm switch for what is answered without the Inbox (tests). Default: this computer's config and env. */
+  swarmOn?: () => boolean;
 }
+
+const swarmOnHere = () => resolveExperimental(loadConfig({ quiet: true }), "swarm");
 
 /** Run `plannotator inbox swarm …`; resolves to the exit code. */
 export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmCommandDeps): Promise<number> {
@@ -161,11 +167,16 @@ export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmC
     err(`${code}: ${message}\n`);
     return exit;
   };
-  if (hasHelpFlag([...argv]) || argv.length === 0) {
+  const help = hasHelpFlag([...argv]) || argv.length === 0;
+  const parsed = help ? null : parseSwarmCommand(argv);
+  // Hidden while off: what is answered here without the Inbox (the usage, bad usage, the task list) says only that it
+  // is off, as the Inbox's own refusal of a subcommand does. The switch as `plannotator inbox --help` reads it, from
+  // this computer's config and env, so asking for help never starts an Inbox.
+  if ((help || !parsed?.ok) && !(deps.swarmOn ?? swarmOnHere)()) return refused("swarm_off", SWARM_WORDS.off);
+  if (!parsed) {
     await out(`${INBOX_SWARM_USAGE}\n`);
     return argv.length === 0 ? 2 : 0;
   }
-  const parsed = parseSwarmCommand(argv);
   if (!parsed.ok) {
     if (parsed.notYet) return refused("not_available", parsed.error);
     err(`usage: ${parsed.error}\n${INBOX_SWARM_USAGE}\n`);
