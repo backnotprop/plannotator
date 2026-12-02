@@ -6,6 +6,7 @@
 // drop or reorder either line.
 import '@plannotator/ui/utils/math-eager';
 import '@plannotator/ui/utils/identity-tater';
+import { countToolbarAction, flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { primeImageSizes, type ImageSizes } from './components/image-diff/imageSizes';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { type Origin, getAgentName } from '@plannotator/shared/agents';
@@ -39,6 +40,8 @@ import { RefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { refCardRouteTransport, setRefCardTransport } from '@plannotator/ui/utils/refCard';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { linearLinkCardProvider } from '@plannotator/ui/utils/linearLinkCards';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { CompletionOverlay } from '@plannotator/ui/components/CompletionOverlay';
 import { useStarAskDoneScreen } from '@plannotator/ui/components/StarAskDoneScreen';
 import { useLaunchAnnouncement } from '@plannotator/ui/components/LaunchAnnouncement';
@@ -60,7 +63,7 @@ import { monoFontStack, normalizeCssFontSize } from '@plannotator/ui/utils/cssFo
 import { getAgentSwitchSettings, getEffectiveAgentName } from '@plannotator/ui/utils/agentSwitch';
 import { adoptServerSession, currentServerSession, noteServerSessionMismatch, withServerSession, withServerSessionQuery } from '@plannotator/ui/utils/serverSession';
 import { aiChatStorageKey } from '@plannotator/ui/utils/aiChatPersistence';
-import { assertSendOk, sendErrorAfterAgentGone, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
+import { assertSendOk, decisionSendSignal, sendErrorAfterAgentGone, throwUnreachable } from '@plannotator/ui/utils/sendFailure';
 import { dismissSendFailureToast, sendSettled, sendStarted, showSendFailureToast } from '@plannotator/ui/components/SendFailureToast';
 import { agentGoneReasonFor, dismissAgentGoneNotice, noteSendFailureForAgentGone, showAgentGoneNotice } from './components/AgentGoneNotice';
 import { ServerSessionReplacedBanner } from '@plannotator/ui/components/ServerSessionReplacedBanner';
@@ -88,6 +91,7 @@ import { readPowerUpRejected, writePowerUpRejected, type PowerUpConfig, type Pow
 import { PowerUpStatusSlot } from './semDiff/PowerUpStatusSlot';
 import { usePowerUpConfig } from './semDiff/usePowerUpConfig';
 import { computeReviewSemanticDiff, loadReviewSemanticDiff, setSemanticDiffSource, type ReadFileContents } from './semDiff/semanticDiffSource';
+import { loadReviewFileContents } from './utils/loadReviewFileContents';
 import type { SemanticDiffChange, SemanticDiffResponse } from '@plannotator/shared/semantic-diff-types';
 
 import type { SemDiffAdvert } from '@plannotator/shared/sem-diff-assets';
@@ -906,21 +910,16 @@ const ReviewApp: React.FC = () => {
       setSemanticDiffSource(null);
       return;
     }
-    const read: ReadFileContents = async (file, signal) => {
-      const params = new URLSearchParams({ path: file.path });
-      if (file.oldPath) params.set('oldPath', file.oldPath);
-      const { base, snapshot } = semContentRef.current;
-      if (base) params.set('base', base);
-      if (snapshot) params.set('snapshot', snapshot);
-      const res = await fetch(`/api/file-content?${params}`, { signal });
-      return res.ok ? res.json() : null;
-    };
     let cached: { key: string; promise: Promise<SemanticDiffResponse> } | null = null;
     setSemanticDiffSource(() => {
       const { files, base, snapshot, generated, powerUp: current } = semContentRef.current;
       const opinion = current?.active ? current : undefined;
       const key = `${base ?? ''}|${snapshot ?? ''}|${[...generated].join(',')}|${opinion ? `power:${opinion.settingsRevision}:${opinion.rejected.join(',')}:${opinion.retry}` : 'plain'}|${files.map((file) => `${file.path}#${file.patch.length}`).join('|')}`;
       if (cached?.key === key) return cached.promise;
+      // Shared with the all-files view's read of the same file (#4147).
+      const patchOf = new Map(files.map((file) => [file.path, file.patch]));
+      const read: ReadFileContents = (file, signal) =>
+        loadReviewFileContents({ path: file.path, oldPath: file.oldPath, base, snapshot, patch: patchOf.get(file.path) ?? '' }, signal);
       const promise = computeReviewSemanticDiff(files, semDiffClient, read, new AbortController().signal, generated, opinion);
       cached = { key, promise };
       return promise;
@@ -941,6 +940,10 @@ const ReviewApp: React.FC = () => {
   // Linear issue links get Linear's card too (ui linearLinkCards; the server reads them with the Linear API key,
   // and without one the link stays plain). Nothing is asked until the transport below is installed.
   useEffect(() => registerRefCardProvider(linearLinkCardProvider), []);
+  // A person's or an organisation's link on GitHub or GitLab: their card, only once the forge answered (ui profileLinkCards).
+  useEffect(() => registerRefCardProvider(profileLinkCardProvider), []);
+  // An X profile link: a small card from the link alone, nothing fetched (ui xProfileCards).
+  useEffect(() => registerRefCardProvider(xProfileCardProvider), []);
 
   // Settings → General → "Hide the repository owner": the tab title and the
   // header's repository label; the header's hover keeps the full owner/repo.
@@ -3305,6 +3308,7 @@ const ReviewApp: React.FC = () => {
   const handleAddFileCommentForFile = useCallback((filePath: string, text: string, images?: ImageAttachment[]) => {
     const newAnnotation = newFileComment({ id: generateId(), filePath, text, images, createdAt: Date.now(), author: identity });
     if (!newAnnotation) return;
+    countToolbarAction('file_comment');
     addCodeAnnotationsWithHistory([withPRContext(newAnnotation)]);
   }, [identity, withPRContext, addCodeAnnotationsWithHistory]);
 
@@ -5003,8 +5007,10 @@ const ReviewApp: React.FC = () => {
       const agentSwitchSettings = getAgentSwitchSettings('review');
       const effectiveAgent = getEffectiveAgentName(agentSwitchSettings);
 
+      flushToolbarCounts();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession({
           draftGeneration: getDraftGeneration(),
@@ -5046,6 +5052,7 @@ const ReviewApp: React.FC = () => {
     setIsExiting(true);
     try {
       await flushReviewProgress();
+      flushToolbarCounts();
       const res = await fetch(withServerSessionQuery(`${exitUrl}draftGeneration=${getDraftGeneration()}`), { method: 'POST' });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
@@ -5074,8 +5081,10 @@ const ReviewApp: React.FC = () => {
     sendStarted();
     try {
       await flushReviewProgress();
+      flushToolbarCounts();
       const res = await fetch(feedbackUrl, {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession(buildReviewApprovalBody({
           draftGeneration: getDraftGeneration(),
@@ -5203,6 +5212,7 @@ const ReviewApp: React.FC = () => {
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);
+    countToolbarAction('global_comment');
     return true;
   }, [identity, addCodeAnnotationsWithHistory, busyWithDecision, submitted, localDraftTarget]);
 
@@ -5396,6 +5406,7 @@ const ReviewApp: React.FC = () => {
           ? `Changes requested on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`
           : `${mrLabel === 'MR' ? 'Merge request' : 'Pull request'} reviewed on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`;
       await flushReviewProgress();
+      flushToolbarCounts();
       fetch('/api/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -14,19 +14,18 @@ import { ok, type ToolResult } from "./inbox-mcp-result";
 const FIELDS = ["method", "path", "body"];
 const ID = "[A-Za-z0-9_-]{1,80}";
 
-/** Each route the commands use: its method and its path, as the command sends it. */
-const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
+/** Each route the commands use: its method and its path, as the command sends it (each declared in inbox-agent-door-content.test.ts). */
+export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "GET", path: /^\/api\/inbox\/settings$/ },
   { method: "POST", path: /^\/api\/inbox\/settings$/ },
   { method: "GET", path: /^\/api\/inbox\/projects$/ },
   { method: "GET", path: /^\/api\/inbox\/tidy\?surface=list$/ },
   { method: "POST", path: new RegExp(`^/api/inbox/projects/${ID}/combine$`) },
   { method: "POST", path: /^\/api\/inbox\/icon-animate$/ },
+  // `plannotator inbox export-decisions`: the download. Not `--pr`: posting on a pull request is the person's, through their own account.
   { method: "GET", path: new RegExp(`^/api/inbox/threads/${ID}/decisions\\?[A-Za-z0-9_=&%.+/-]*$`) },
-  { method: "POST", path: new RegExp(`^/api/inbox/threads/${ID}/decisions/post$`) },
-  // `plannotator inbox capability` (inbox-capability-agent.ts): a list, and a turn.
+  // `plannotator inbox capability` (inbox-capability-agent.ts): the list. A turn is not carried: a cloud agent turns no capability on or off.
   { method: "GET", path: /^\/api\/inbox\/capability$/ },
-  { method: "POST", path: /^\/api\/inbox\/capability$/ },
   // `plannotator inbox canvas` (inbox-canvas-agent.ts): a read, a picture or a change.
   { method: "POST", path: /^\/api\/inbox\/canvas\/agent$/ },
 ];
@@ -34,19 +33,15 @@ const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
 /** The settings a rows command sends: the look, and its undo. Who made it is the door's to say. */
 const ROWS_FIELDS = ["rows", "rows_undo"];
 
-/** What a capability turn sends: who turns it and where its line goes are the door's to say. */
-const CAPABILITY_FIELDS = ["capability", "on", "thread_id"];
-
 const refuse = (message: string) => new InboxError("validation_error", message);
 
 /**
  * `route` at the agent door, or null for any other action: the Inbox's answer to one of the commands' requests, as
- * `{ status, content_type, body }` (the body as text). `by`: the agent, named on a rows change and a capability turn
- * (with `project`, its own project's id, where a turn's line goes when it names no thread).
+ * `{ status, content_type, body }` (the body as text). `by`: the agent, named on a rows change and a canvas change.
  */
 export async function inboxAgentRouteAction(
   handle: ((req: Request) => Promise<Response>) | undefined,
-  by: { host: string; session: string; name?: string; project?: () => string | null },
+  by: { host: string; session: string; name?: string },
   tool: string,
   args: Record<string, unknown>,
 ): Promise<ToolResult | null> {
@@ -66,13 +61,6 @@ export async function inboxAgentRouteAction(
       const other = Object.keys(body).find((field) => !ROWS_FIELDS.includes(field));
       if (other) throw refuse(`body: ${other}: only the rows of the list are changed this way.`);
       body.rows_by = { host: by.host, session: by.session };
-    }
-    if (path === "/api/inbox/capability") {
-      const other = Object.keys(body).find((field) => !CAPABILITY_FIELDS.includes(field));
-      if (other) throw refuse(`body: ${other}: not taken here; only ${CAPABILITY_FIELDS.join(", ")}.`);
-      body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}) };
-      const project = by.project?.() ?? null;
-      if (project) body.project_id = project;
     }
     if (path === INBOX_CANVAS_AGENT_ROUTE) {
       const other = Object.keys(body).find((field) => !(CANVAS_AGENT_FIELDS as readonly string[]).includes(field));

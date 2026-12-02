@@ -186,6 +186,8 @@ export interface PeerLinkOptions {
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean }) => void;
   /** That machine removed this one (401 device_revoked): the owner of the link cleans up. */
   onRevoked: () => void;
+  /** A person's write whose file kept failing to go there ended, and its words and files were put in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Grid is on here (experimental): only then does this Inbox ask that machine for Grid's fields and looks. */
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then does this Inbox ask that machine for its canvas frames and drawing jobs. */
@@ -283,6 +285,9 @@ export class PeerLink {
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
   private readonly files: OutboxFileLane;
   private filesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the event stream now open said hello (null: none open), and when it last carried a byte. */
+  private upSince: number | null = null;
+  private heardAt = 0;
 
   constructor(private readonly options: PeerLinkOptions) {
     this.id = options.link.id;
@@ -296,6 +301,9 @@ export class PeerLink {
       onChange: () => this.flush(),
       retryMinMs: this.t.fileRetryMinMs,
       retryMaxMs: this.t.backoffMaxMs,
+      // One stream open from before the failure and heard from after it: the line was up all along.
+      stayedUp: (at) => this.state === "online" && this.upSince !== null && this.upSince <= at && this.heardAt > at,
+      onKept: () => this.options.onDraftsKept?.(),
     });
   }
 
@@ -452,6 +460,7 @@ export class PeerLink {
     }
     const abort = new AbortController();
     this.stream = abort;
+    this.upSince = null;
     const headers = this.auth(this.cursor === null ? {} : { "Last-Event-ID": String(this.cursor) });
     // A machine that sleeps between its health answer and this one must not hang the line until TCP gives up:
     // the stream's headers get the same deadline as its silence.
@@ -498,6 +507,7 @@ export class PeerLink {
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         lastByte = Date.now();
+        this.heardAt = lastByte;
         buffer += decoder.decode(chunk, { stream: true });
         let cut: number;
         while ((cut = buffer.indexOf("\n\n")) >= 0) {
@@ -510,6 +520,7 @@ export class PeerLink {
             helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
             if (this.cursor === null) this.cursor = helloCursor;
             wasOnline = true;
+            this.upSince = Date.now();
             this.setState("online");
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
@@ -556,6 +567,8 @@ export class PeerLink {
     } finally {
       clearInterval(watchdog);
       if (this.stream === abort) this.stream = null;
+      // No stream open now (a newer one keeps its own hello): the line is not known to be up.
+      if (this.stream === null) this.upSince = null;
     }
     if (silent) return "no heartbeat for 20 s";
     if (this.redial) {

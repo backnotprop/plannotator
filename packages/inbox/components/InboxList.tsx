@@ -58,7 +58,7 @@ import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, liveCount, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
@@ -164,7 +164,7 @@ export interface InboxListProps {
   lit?: ReadonlySet<string>;
   /**
    * The row's right-click menu (Copy link, Copy thread ID, Mark read or
-   * Move back, Archive). Absent: no menu, the browser's own.
+   * Mark unread, Archive). Absent: no menu, the browser's own.
    */
   onRowAction?: (row: InboxListRow, action: RowMenuAction) => unknown;
   /** The picks' actions (bulkWrites.ts): rows can be picked, from the row menu, the ⋮ or ⌘ / Shift and a click. Absent: no picking. */
@@ -302,8 +302,8 @@ export function ThreadChip({ name }: { name: string | null }) {
 }
 
 /** A three-line row's grey preview (`previewOf`), cut with "…" (its tooltip shows it whole), or nothing. */
-function Preview({ row }: { row: InboxListRow }) {
-  const preview = previewOf(row);
+function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
+  const preview = useListPreview(row) ?? (off ? null : previewOf(row));
   return preview ? <ClipText className="ib-pv" text={preview} /> : null;
 }
 
@@ -329,7 +329,7 @@ function GuideMark({ row }: { row: InboxListRow }) {
  * tooltip. The mark drops its label to its icon.
  */
 function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow; pill?: boolean; noPreview?: boolean }) {
-  const preview = noPreview ? null : previewOf(row);
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   return (
     <>
       <RowTitle row={row} className="ib-title" pill={pill} tip />
@@ -544,7 +544,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
           and the count (inbox-row-byline's line 2 without the marks). Nothing to show: no line. */}
       {!twoLines && (
         <div className="ib-l3">
-          {!noPreview && <Preview row={row} />}
+          <Preview row={row} off={noPreview} />
           <GuideMark row={row} />
           {!timeBelow && end}
         </div>
@@ -576,7 +576,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
   const wordsId = useId();
   // A phone: the marks only, no card (the thread shows the details).
   const guide = row.guide && row.section !== 'sent';
-  const preview = noPreview ? null : previewOf(row);
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   // A pin with nothing else for line 3 (no preview, book, badge or count) stays on line 1, before the time, so the
   // row never grows a line for the pin alone.
   const avatarRow = useAvatarRow();
@@ -1230,7 +1230,7 @@ export const ListRow = memo(
   function ListRow({ row, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps) {
     const open = () => onOpen(row), pickState = { picking, picked };
     const unstarRow = onUnstar && pinned ? () => onUnstar(row) : undefined;
-    const rowLook: RowLook = { noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls };
+    const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls }; // Show last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
     const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;
     if (shape === 'line' || shape === 'phone-line') return <LineRow row={row} drawn={drawn} phone={shape === 'phone-line'} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} relative={relative} statusMark={statusMark} picking={picking} picked={picked} tint={tint} tagName={tagName} onOpen={open} onUnstar={unstarRow} onPick={onPick} onMarkRead={onMarkRead} onMarkUnread={onMarkUnread} onSendNow={onSendNow} />;
     if (shape === 'phone') return <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;

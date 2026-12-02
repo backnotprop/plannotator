@@ -642,19 +642,35 @@ for (const phone of [
       await expect(pane.getByRole('heading', { name: /Install page/ })).toBeVisible();
       // A phone's Mark read leads the ⋯ sheet (approval "inbox-thread-header"); the bar has no read button.
       await expect(pane.locator('.ib-phead [data-mark-read]')).toHaveCount(0);
-      // Read is the body's read line (its Move back puts the thread back); the sheet has no pressed Read.
-      const readLine = pane.locator('[data-read-line]');
+      // A thread marked read draws no bar of its own (the owner, 2026-12-01): whether it stands read is the Inbox's
+      // own list row, and the way back is the ⋯ sheet's Mark unread (no Move back item).
+      const isRead = () =>
+        page.evaluate(async (id) => {
+          const model = (await (await fetch('/api/inbox/threads?archived=exclude&snoozed=exclude')).json()) as { sections: { threads: { thread_id: string; read_at?: string | null }[] }[] };
+          return model.sections.some((s) => s.threads.some((t) => t.thread_id === id && (t.read_at ?? null) !== null));
+        }, world.threads.holding);
       const markRead = async () => {
         await pane.locator('[data-thread-more]').click();
         await page.locator('[data-thread-menu] [data-thread-read-item]').click();
       };
-      const moveBack = () => readLine.locator('[data-move-back]').click();
-      // Undo and Move back are done once the live region says "Moved back." (Undo's toast is gone by then). The read
-      // line alone proves nothing: it is hidden while a Mark read still writes, and an event's list read can take it
-      // away before the Undo ends, whose late close would then take the next Mark read's toast.
+      // Mark unread ends the read and closes the open thread, as a mail app's does; the thread is opened again for
+      // the next step. The window closes it once its own reads after the write are back (App.tsx `markUnread`), which
+      // can be after the server's list already says unread: opened again before that close, the close would take it.
+      const backToTop = async () => {
+        await pane.locator('[data-thread-more]').click();
+        await expect(page.locator('[data-thread-menu]')).not.toContainText('Move back');
+        await page.locator('[data-thread-menu] [data-thread-unread-item]').click();
+        await expect(pane).toHaveCount(0);
+        await expect.poll(isRead).toBe(false);
+        await page.goto(`${world.url}#thread=${world.threads.holding}`);
+        await expect(pane.getByRole('heading', { name: /Install page/ })).toBeVisible();
+      };
+      // Undo is done once the live region says "Moved back." (Undo's toast is gone by then). The row
+      // alone proves nothing: an event's list read can show it moved back before the Undo ends, whose late close
+      // would then take the next Mark read's toast.
       const live = page.locator('[data-inbox-live]');
       const movedBack = async () => {
-        await expect(readLine).toHaveCount(0);
+        await expect.poll(isRead).toBe(false);
         await expect(live).toHaveText('Moved back.');
       };
       await markRead();
@@ -697,8 +713,9 @@ for (const phone of [
       expect(undoTarget).toBeGreaterThanOrEqual(44);
       expect(closeTarget).toEqual({ drawn: 24, target: 44 });
       expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(footBox!.y);
-      // The thread's banner says the rest; Undo puts it back.
-      await expect(pane.locator('[data-read-line]')).toBeVisible();
+      // Read, with no bar in the thread; Undo puts it back.
+      await expect.poll(isRead).toBe(true);
+      await expect(pane).not.toContainText('It stays out of the top');
       await toast.getByRole('button', { name: 'Undo' }).click();
       await movedBack();
 
@@ -718,11 +735,11 @@ for (const phone of [
       // is still Undo (the thread moves back); one 6 px past it is the × (the toast goes, the thread stays read).
       const tapPast = async (px: number) => {
         await markRead();
-        await expect(readLine).toBeVisible();
+        await expect.poll(isRead).toBe(true);
         await expect(toast).toBeVisible();
         // A raw tap does not wait for the toast to hold still, as a click does. The toast comes up over the foot as it
         // was; the foot then loses the reply box's line for the question Mark read closed, and the toast drops to 8 px
-        // above it, which can be after the read line shows. Tap where it rests.
+        // above it, which can be after the read lands. Tap where it rests.
         const gap = () =>
           page.evaluate(() => {
             const foot = document.querySelector('section.ib-pane .ib-pfoot')!.getBoundingClientRect();
@@ -738,9 +755,8 @@ for (const phone of [
       await movedBack();
       await tapPast(6);
       await expect(toast).toHaveCount(0);
-      await expect(readLine).toBeVisible();
-      await moveBack();
-      await movedBack();
+      await expect.poll(isRead).toBe(true);
+      await backToTop();
 
       // Swipe it away with a finger (touch pointer events): a short drag springs back, one past 40% of its
       // width dismisses it, and its Undo goes with it (the thread stays read).
@@ -767,7 +783,7 @@ for (const phone of [
           return mid;
         }, distance);
       await markRead();
-      await expect(readLine).toBeVisible();
+      await expect.poll(isRead).toBe(true);
       await expect(toast).toBeVisible();
       const short = await swipe(60);
       expect(short.translate).toBe('60px');
@@ -779,11 +795,10 @@ for (const phone of [
       await swipe(Math.round(width * 0.55));
       await expect(toast).toHaveCount(0);
       await expect(page.locator('[data-toast-ghost]')).toHaveCount(0);
-      await expect(readLine).toBeVisible();
+      await expect.poll(isRead).toBe(true);
       // Back for the tests after this one.
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await moveBack();
-      await movedBack();
+      await backToTop();
     });
 
     test('Settings fits the window', async () => {
@@ -865,8 +880,9 @@ for (const narrow of [
         await expect(page.locator('.ib-listcol')).toBeHidden();
         const [paneBox, mainBox] = await Promise.all([pane.boundingBox(), page.locator('.ib-main').boundingBox()]);
         expect(paneBox!.width).toBeGreaterThanOrEqual(480);
-        // The whole room the list had: .ib-main less its two 4 px gutters (the panes float on the ground).
-        expect(Math.abs(paneBox!.width - (mainBox!.width - 8))).toBeLessThan(2);
+        // The whole room the list had: .ib-main less its 4 px left gutter (the panes float on the ground; the last
+        // pane runs to the window's right edge).
+        expect(Math.abs(paneBox!.width - (mainBox!.width - 4))).toBeLessThan(2);
         await page.screenshot({ path: join(proofDir, `${tag}-2-thread.png`) });
         expect(await sideways(page)).toEqual([]);
         expect(await overlaps(page, '.ib-fline.ib-is-open', '.ib-mk, .ib-fl-nm, .ib-fl-meta, .ib-fl-tm')).toEqual([]);
@@ -1093,20 +1109,20 @@ test.describe('a desktop window', () => {
     await expect(rowOf(world.threads.stopped)).toBeFocused();
   });
 
-  test('an iPad on its side (1080 px) keeps the list beside a 456 px thread (the panes float in 4 px gutters)', async ({ page }) => {
+  test('an iPad on its side (1080 px) keeps the list beside a 456 px thread (a 4 px left gutter, an 8 px gap, none at the right edge)', async ({ page }) => {
     await page.setViewportSize({ width: 1080, height: 810 });
     await page.goto(`${world.url}#thread=${world.threads.stopped}`);
     const pane = page.locator('section.ib-pane');
     await expect(pane.getByRole('heading', { name: /Stripe 409/ })).toBeVisible();
     await expect(page.locator('.ib-listcol.ib-narrow')).toBeVisible();
-    expect(Math.round((await pane.boundingBox())!.width)).toBe(1080 - 232 - 380 - 3 * 4);
+    expect(Math.round((await pane.boundingBox())!.width)).toBe(1080 - 232 - 380 - 4 - 8);
     await expect(pane.getByRole('button', { name: 'Close the thread' })).toBeVisible();
     // Neither the thread nor a file stacks there.
     expect(await page.evaluate(() => document.querySelector('.pn-inbox')!.getAttribute('data-stack') ?? '')).not.toMatch(/thread|file/);
   });
 
   test('a window just wide enough keeps the list beside the thread, which keeps 480 px', async ({ page }) => {
-    // 232 + 380 + 480 and the panes' three 4 px gutters.
+    // 232 + 380 + 480, the panes' 4 px left gutter and their 8 px gap.
     await page.setViewportSize({ width: 1104, height: 800 });
     await page.goto(`${world.url}#thread=${world.threads.stopped}`);
     const pane = page.locator('section.ib-pane');

@@ -9,7 +9,7 @@
  */
 
 import { summarizeInboxQuestions } from '@plannotator/core/inbox-questions';
-import { inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
+import { guideHeldInNew, inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type InboxListRow, type InboxListGroupId, type InboxThread } from '@plannotator/core/inbox-types';
 import { plural, shortAgentName } from './format';
 import { rowAgentName } from './scriptAuthor';
 
@@ -39,11 +39,11 @@ export const waitsOnPerson = inboxRowWaitsOnPerson;
  * thread goes back to the archive.
  */
 export function canToggleRead(
-  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive'>,
+  row: Pick<InboxListRow, 'section' | 'unseen' | 'answered_not_sent' | 'resolved_at' | 'read_at' | 'agent_after_archive' | 'guide_unanswered'>,
   drawn?: InboxListGroupId | null,
 ): boolean {
   if (row.resolved_at !== null && row.agent_after_archive !== true) return false;
-  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn);
+  return (row.read_at ?? null) !== null || waitsOnPerson(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
 
 /**
@@ -51,9 +51,12 @@ export function canToggleRead(
  * hover action): on rows that wait on the person, never on Sent or Quiet,
  * except a row the list still draws in New (`seenHeldInNew`).
  */
-export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0], drawn?: InboxListGroupId | null): boolean {
-  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn);
+export function offersRowMarkRead(row: Parameters<typeof inboxRowOffersMarkRead>[0] & Pick<InboxListRow, 'guide_unanswered'>, drawn?: InboxListGroupId | null): boolean {
+  return inboxRowOffersMarkRead(row) || seenHeldInNew(row, drawn) || guideHeldInNew(row);
 }
+
+/** A thread held in New for an unanswered guided review: Mark read is offered on it (core `guideHeldInNew`). */
+export { guideHeldInNew };
 
 /**
  * A plain update the person opened, which the list still draws in New
@@ -89,10 +92,15 @@ export function seenHeldInNew(row: Pick<InboxListRow, 'section' | 'resolved_at'>
  * header's ⋯ and on `E`. A seen update the list still holds in New takes it
  * too (the owner, 2026-11-02); its Mark read stays in the row menu and on
  * `E`. A phone has neither the row menu nor `E`, so its thread ⋯ sheet
- * offers Mark read and Mark unread there.
+ * offers Mark read and Mark unread there. A thread marked read always takes
+ * it: Mark unread is the way back to the top (the owner, 2026-12-01: "drop
+ * 'Move back to the top'; Mark unread brings the thread back up"), and the
+ * store ends the Mark read too.
  */
-export function canMarkUnread(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'unread' | 'sent'>): boolean {
-  if (row.resolved_at !== null || row.unread || row.unseen > 0) return false;
+export function canMarkUnread(row: Pick<InboxListRow, 'unseen' | 'resolved_at' | 'unread' | 'sent' | 'read_at'>): boolean {
+  if (row.resolved_at !== null) return false;
+  if ((row.read_at ?? null) !== null) return true;
+  if (row.unread || row.unseen > 0) return false;
   return row.sent === null;
 }
 

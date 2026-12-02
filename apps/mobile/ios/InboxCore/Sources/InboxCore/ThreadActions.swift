@@ -293,15 +293,14 @@ public enum RowOffers {
     drawn == .new && row.section == .quiet && row.resolvedAt == nil && row.readAt == nil
   }
 
-  /// `offersRowMarkRead` (`inboxRowOffersMarkRead` or a seen update held in New).
-  public static func offersMarkRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
-    ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn)
+  /// `guideHeldInNew`: a guided review the person has not answered keeps the thread in New, not bold; Mark read takes it.
+  public static func guideHeldInNew(_ row: InboxListRow) -> Bool {
+    row.guideUnanswered == true && row.section == .new && row.unseen == 0 && row.resolvedAt == nil && row.readAt == nil
   }
 
-  /// `canToggleRead`.
-  public static func canToggleRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
-    if row.resolvedAt != nil, row.agentAfterArchive != true { return false }
-    return row.readAt != nil || waitsOnPerson(row) || seenHeldInNew(row, drawn: drawn)
+  /// `offersRowMarkRead` (`inboxRowOffersMarkRead`, a seen update held in New, or a guided review not answered).
+  public static func offersMarkRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
+    ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
   }
 
   /// `canMarkUnread`: read (not bold, its latest agent message seen), not archived, and an agent wrote after the
@@ -327,9 +326,8 @@ public enum RowOffers {
     if canSnooze, !ListRules.archived(row) { out += row.snoozed != nil ? [.snooze, .unsnooze] : [.snooze] }
     if canMarkRead, drawn != .archived {
       if offersMarkRead(row, drawn: drawn) { out.append(.read) }
+      // Mark unread brings a thread marked read back up: the menu offers no Move back (rowMenu.ts).
       if canMarkUnread(row) { out.append(.markUnread) }
-      // The window asks this one without the drawn group (rowMenu.ts).
-      if row.readAt != nil, canToggleRead(row, drawn: nil) { out.append(.unread) }
     }
     if row.resolvedAt == nil, !(row.hidePulls ?? []).isEmpty { out.append(.hidePulls) }
     if row.resolvedAt == nil { out.append(.archive) } else if drawn == .archived { out.append(.unarchive) }

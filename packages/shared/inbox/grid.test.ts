@@ -32,6 +32,7 @@ function thread(over: Partial<GridThreadIn> = {}): GridThreadIn {
     rowPull: null,
     steps: null,
     seen: null,
+    nudge: null,
     hidden: false,
     ...over,
   };
@@ -84,7 +85,8 @@ describe("groups", () => {
     const answered = thread({ section: "quiet", sent: null, last_agent_at: ago(2) });
     expect(groupOf(answered)).toBe("move");
     expect(groupOf({ ...answered, last_agent_at: ago(25) })).toBe("quiet");
-    expect(groupOf({ ...answered, created_at: ago(5000), last_agent_at: ago(3 * 24 * 60 - 1) })).toBe("quiet");
+    // Round 4: three quiet hours make it Stale, until the third quiet day.
+    expect(groupOf({ ...answered, created_at: ago(5000), last_agent_at: ago(3 * 24 * 60 - 1) })).toBe("stale");
     // Three quiet days: Dropped, not gone.
     const dropped = gridPlace({ ...answered, created_at: ago(5000), last_agent_at: ago(3 * 24 * 60 + 5) }, NOW)!;
     expect(dropped.line.group).toBe("drop");
@@ -184,7 +186,7 @@ describe("the page", () => {
       ["move", ["b"]],
       ["land", ["c"]],
     ]);
-    expect(model.counts).toEqual({ you: 1, move: 1, quiet: 0, land: 1, plan: 0, drop: 0 });
+    expect(model.counts).toEqual({ you: 1, move: 1, quiet: 0, stale: 0, land: 1, plan: 0, drop: 0 });
     expect(model.since).toEqual({ at: look.at, merged: 1, dropped: 0 });
     expect(model.earlier.map((l) => l.id)).toEqual(["e", "d"]);
   });
@@ -196,7 +198,7 @@ describe("the page", () => {
     const old = thread({ id: "e", pulls: [pull({ state: "closed", read_at: ago(5 * 60) })], seen: lookAt(4 * 60), hidden: true });
     const model = gridModel([asks, landed, old, thread({ id: "b", seen: look })], NOW);
     expect(model.groups.map((g) => [g.id, g.lines.map((l) => l.id)])).toEqual([["move", ["b"]]]);
-    expect(model.counts).toEqual({ you: 0, move: 1, quiet: 0, land: 0, plan: 0, drop: 0 });
+    expect(model.counts).toEqual({ you: 0, move: 1, quiet: 0, stale: 0, land: 0, plan: 0, drop: 0 });
     expect(model.since).toBeNull();
     expect(model.earlier).toEqual([]);
     expect(model.hidden.map((l) => l.id).sort()).toEqual(["a", "c", "e"]);
@@ -288,7 +290,7 @@ describe("the page", () => {
 describe("words", () => {
   test("lengths round as the line says them and as the readout does", () => {
     expect([gridRounded(32 * GRID_MIN), gridRounded(95 * GRID_MIN), gridRounded(130 * GRID_MIN), gridRounded(30 * GRID_HOUR), gridRounded(3 * GRID_DAY)]).toEqual(["32 min", "1.5 h", "2 h", "1 d", "3 d"]);
-    expect([gridExact(40 * GRID_MIN), gridExact(130 * GRID_MIN), gridExact(4 * GRID_HOUR + 5 * GRID_MIN)]).toEqual(["40 min", "2 h 10 min", "4 h"]);
+    expect([gridExact(40 * GRID_MIN), gridExact(130 * GRID_MIN), gridExact(4 * GRID_HOUR + 5 * GRID_MIN), gridExact(4 * GRID_HOUR)]).toEqual(["40 min", "2 h 10 min", "4 h", "4 h"]);
     expect([gridSpoken("1.5 h"), gridSpoken("1 h"), gridSpoken("32 min"), gridSpoken("3 d")]).toEqual(["1.5 hours", "1 hour", "32 minutes", "3 days"]);
     // The whole number decides: "11 h" and "21 d" are plural, only exactly 1 is singular, minutes too.
     const spoken = ["11 h", "21 d", "1 min", "1 d", "31 min", "0 min", "23.5 h", "2 h 1 min", "1 h 10 min"].map(gridSpoken);
@@ -302,7 +304,9 @@ describe("words", () => {
     expect(words(thread({ section: "stopped", waiting_since: ago(32), open: 1, pulls: [pull()] }))).toBe("Needs you 32 min");
     expect(words(thread({ created_at: ago(130), running: true }))).toBe("Working 2 h");
     // The group's own words: a line under Not moving says "Not moving", never another word for it.
-    expect(words(thread({ last_agent_at: ago(185), sent: { at: ago(190), checked_at: ago(185) } }))).toBe("Not moving 3 h");
+    expect(words(thread({ last_agent_at: ago(175), sent: { at: ago(180), checked_at: ago(175) } }))).toBe("Not moving 3 h");
+    // Round 4: three quiet hours make it Stale, said as Stale.
+    expect(words(thread({ last_agent_at: ago(185), sent: { at: ago(190), checked_at: ago(185) } }))).toBe("Stale 3 h");
     expect(words(thread({ last_agent_at: null, sent: { at: ago(95), checked_at: null } }))).toBe("Planned 1.5 h ago");
     expect(words(thread({ pulls: [pull({ state: "merged", read_at: ago(11) })] }))).toBe("Merged 11 min ago");
     expect(words(thread({ pulls: [pull({ state: "closed", read_at: ago(40) })] }))).toBe("Dropped 40 min ago");
@@ -321,7 +325,7 @@ describe("words", () => {
   });
 
   test("checks and the review follow the last piece; a closed or merged PR has none", () => {
-    expect(gridPlace(thread({ pulls: [pull({ checks: "failing" })] }), NOW)!.line.detail).toEqual({ words: "tests failing", bad: true });
+    expect(gridPlace(thread({ pulls: [pull({ checks: "failing" })] }), NOW)!.line.detail).toEqual({ words: "tests failing", bad: true, pr: "#88" });
     expect(gridPlace(thread({ pulls: [pull({ checks: "passing", review: "approved" })] }), NOW)!.line.detail?.words).toBe("reviewed");
     expect(gridPlace(thread({ pulls: [pull({ state: "draft" })] }), NOW)!.line.detail?.words).toBe("draft");
     expect(gridPlace(thread({ pulls: [pull({ state: "merged", read_at: ago(5), checks: "failing" })] }), NOW)!.line.detail).toBeNull();

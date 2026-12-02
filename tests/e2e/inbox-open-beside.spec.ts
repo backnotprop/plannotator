@@ -161,9 +161,9 @@ const sidebar = (page: Page) => page.locator('.pn-inbox .ib-sb');
 
 /**
  * A window where the list and two panes fit only with the docked sidebar folded, with a wide margin both ways
- * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1196 px): 1330 less the
- * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px gutters 1440 does
- * not fold: 1208 px beside the sidebar is 12 px more than the two panes need.)
+ * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1200 px): 1330 less the
+ * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px left gutter and two
+ * 8 px gaps 1440 does not fold: 1208 px beside the sidebar is 8 px more than the two panes need.)
  */
 const FOLDS_FOR_TWO = 1330;
 
@@ -256,6 +256,30 @@ test('a row dragged onto a pane opens there; a pane dragged by its header moves;
   await page.locator('[data-pane-close]').click();
   await expect(pane(page, b)).toHaveCount(0);
   await expect(page.locator('.ib-layout > .pierre-layout-separator')).toHaveCount(0);
+});
+
+test('with the switch on and no thread open, the list alone runs to the window edge with square right corners; beside a thread it keeps its own', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const corners = (selector: string) =>
+    page.locator(selector).first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { tl: style.borderTopLeftRadius, tr: style.borderTopRightRadius, br: style.borderBottomRightRadius, right: Math.round(el.getBoundingClientRect().right) };
+    });
+  // Sent before the page loads: a thread that arrives later waits behind the list's "N new" (held.ts), and the
+  // `#thread=` below is a same-page hash change, not a reload, so its row would not be drawn.
+  const [a] = await freshPair('edge');
+  // The thread's place stays last in `.ib-main` with nothing in it (panes/paneKeeper.tsx PaneDock): the list is still the pane at the edge.
+  await page.goto(on.url);
+  await expect(page.locator('.ib-listcol .ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.ib-main > .ib-panehost:last-child > .ib-panedock:empty')).toHaveCount(1);
+  const alone = await corners('.ib-listcol');
+  expect(alone.tl).not.toBe('0px');
+  expect(alone).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
+  expect((await corners('.ib-listcol > .ib-lbody')).br).toBe('0px');
+  // A thread open: it is the pane at the edge, and the list's right corners are round again.
+  await openThread(page, on, a);
+  expect((await corners('.ib-listcol')).tr).toBe(alone.tl);
+  expect(await corners('.ib-layout > [data-layout-pane]')).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
 });
 
 test('with the switch off there is no Open to the side; the Settings switch turns it on without a reload', async ({ page }) => {

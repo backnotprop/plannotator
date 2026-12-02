@@ -11,6 +11,7 @@ import { shipEvents } from './data/shipEvents';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
+import { learnWhatsNewSeen } from './whatsNewSeen';
 
 
 export interface MachineRecordFrame {
@@ -319,7 +320,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
           restart_claude_code?: unknown;
           restart_agents?: unknown;
           update_check_failing?: UpdateCheckFailing | null;
+          whats_new_seen?: string | null;
         };
+        // What's new looked at in another window: this one's Help menu dot goes at once (whatsNewSeen.ts).
+        learnWhatsNewSeen(data);
         handlers.onStatus(
           data.update,
           'updated' in data ? (data.updated ?? null) : undefined,

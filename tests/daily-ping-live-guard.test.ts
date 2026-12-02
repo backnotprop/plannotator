@@ -1,5 +1,7 @@
 /**
- * No test reaches the live daily ping (packages/shared/daily-ping.ts).
+ * No test reaches the live daily ping (packages/shared/daily-ping.ts), nor
+ * the usage totals' `/usage` beside it (packages/shared/usage-report.ts,
+ * which sends only where the ping would).
  *
  * Three guards:
  *  - the root: only a build release CI marks (`__PLANNOTATOR_RELEASE__`) may
@@ -21,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { YAML } from "bun";
 import { DAILY_PING_URL } from "../packages/shared/daily-ping";
+import { usageOff, usageReportEndpoint } from "../packages/shared/usage-report";
 
 const repoRoot = resolve(import.meta.dir, "..");
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git", ".wrangler", ".claude", ".turbo"]);
@@ -40,14 +43,15 @@ function testFiles(dir: string, inTests = false): string[] {
 const files = () => [...testFiles(join(repoRoot, "apps")), ...testFiles(join(repoRoot, "packages")), ...testFiles(join(repoRoot, "tests"), true), ...testFiles(join(repoRoot, "scripts"))];
 
 /** A child with a release version and the bare environment some tests hand their spawns. */
-async function probe(defineRelease: boolean): Promise<{ off: string | null; endpoint: string | null }> {
+async function probe(defineRelease: boolean): Promise<{ off: string | null; endpoint: string | null; usageOff: string | null; usageEndpoint: string | null }> {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-ping-guard-"));
   try {
     const script = join(dir, "probe.ts");
     writeFileSync(
       script,
       `import { dailyPingEndpoint, dailyPingOff } from ${JSON.stringify(join(repoRoot, "packages/shared/daily-ping.ts"))};
-process.stdout.write(JSON.stringify({ off: dailyPingOff({ version: "0.28.10" }), endpoint: dailyPingEndpoint("0.28.10") }));`,
+import { usageOff, usageReportEndpoint } from ${JSON.stringify(join(repoRoot, "packages/shared/usage-report.ts"))};
+process.stdout.write(JSON.stringify({ off: dailyPingOff({ version: "0.28.10" }), endpoint: dailyPingEndpoint("0.28.10"), usageOff: usageOff({ version: "0.28.10" }), usageEndpoint: usageReportEndpoint("0.28.10") }));`,
     );
     const args = ["--define", '__CLI_VERSION__="0.28.10"', ...(defineRelease ? ["--define", "__PLANNOTATOR_RELEASE__=true"] : []), script];
     const child = Bun.spawn([process.execPath, ...args], { env: { PATH: process.env.PATH ?? "", HOME: dir, TMPDIR: dir, PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLANNOTATOR_DATA_DIR: join(dir, "data") }, stdout: "pipe", stderr: "pipe" });
@@ -61,13 +65,24 @@ process.stdout.write(JSON.stringify({ off: dailyPingOff({ version: "0.28.10" }),
 
 describe("the live daily ping is out of reach of tests", () => {
   test("a child with a release version and a replaced environment has nowhere to send", async () => {
-    expect(await probe(false)).toEqual({ off: "dev", endpoint: null });
+    // The usage report too: nowhere to send, so off ("dev"), whatever the setting says.
+    expect(await probe(false)).toEqual({ off: "dev", endpoint: null, usageOff: "dev", usageEndpoint: null });
     // The control: the same child in a build release CI marked would send live. Nothing is sent here.
-    expect((await probe(true)).endpoint).toBe(DAILY_PING_URL);
+    const marked = await probe(true);
+    expect(marked.endpoint).toBe(DAILY_PING_URL);
+    expect(marked.usageEndpoint).toBe(DAILY_PING_URL.replace(/\/ping$/, "/usage"));
   });
 
   test("the preload turns the ping off for every test and its children", () => {
     expect(process.env.NO_ANON_PING).toBe("1");
+  });
+
+  test("in a test the usage report is off and has no live endpoint, even in a build marked as a release", () => {
+    // This process carries the preload's NO_ANON_PING (and Bun's NODE_ENV=test): off before any request is built.
+    expect(usageOff({ version: "0.28.10", release: true })).not.toBeNull();
+    const endpoint = usageReportEndpoint("0.28.10", process.env, true);
+    expect(endpoint === null || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(endpoint)).toBe(true);
+    expect(endpoint ?? "").not.toContain("plannotator.ai");
   });
 
   // Only this file may name the mark: to check release.yml (below) and to build the probe's control.

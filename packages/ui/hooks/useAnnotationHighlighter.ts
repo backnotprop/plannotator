@@ -11,7 +11,8 @@ import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../type
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
-import type { QuickLabel } from '../utils/quickLabels';
+import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
+import { countToolbarAction } from '../utils/usageCount';
 import {
   dropEmptyNodes,
   trimWhitespaceOnlyBoundaryNodes,
@@ -2835,6 +2836,7 @@ export function useAnnotationHighlighter({
   const handleAnnotate = (type: AnnotationType) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    if (type === AnnotationType.DELETION) countToolbarAction('delete');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(toolbarState.source, type);
       clearPendingSelection();
@@ -2852,6 +2854,7 @@ export function useAnnotationHighlighter({
   const handleQuickLabel = (label: QuickLabel) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(
         toolbarState.source, AnnotationType.COMMENT,
@@ -2902,6 +2905,8 @@ export function useAnnotationHighlighter({
     mentions?: readonly string[],
   ) => {
     if (!commentPopover) return;
+    countToolbarAction('comment');
+    if (images?.length) countToolbarAction('image');
     if (isMathAnnotationSource(commentPopover.source)) {
       createAnnotationFromMathSource(
         commentPopover.source,
@@ -3054,6 +3059,7 @@ export function useAnnotationHighlighter({
 
   const handleFloatingQuickLabel = useCallback((label: QuickLabel) => {
     if (!quickLabelPicker?.source) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(quickLabelPicker.source)) {
       createAnnotationFromMathSource(
         quickLabelPicker.source,

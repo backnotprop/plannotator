@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { PULLS_FOCUS_MS, PULLS_PENDING_MS, PULLS_TICK_MS } from '../pulls/usePulls';
+import { PULLS_FOCUS_MS, PULLS_FOCUS_REFRESH_MS, PULLS_TICK_MS, pullsPendingMs } from '../pulls/usePulls';
 import { onHiddenWritten, pullsShown, settleHidden, useHiddenChanges } from '../pulls/hiddenPulls';
 import type { Route } from '../app/route';
 import { boardInProject, boardProjectName, sheetModel } from './sheetModel';
@@ -26,6 +26,8 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
   const inFlight = useRef<AbortController | null>(null);
   const lastAt = useRef(0);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingStep = useRef(0);
+  const lastForcedAt = useRef(0);
 
   const read = useCallback(
     (refresh: boolean) => {
@@ -46,7 +48,9 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
           setError(null);
           // Others (the projects' other PRs) and a linked machine's board still being read: on the server's next answer.
           const pending = answer.hosts.some((h) => h.others_pending) || Object.values(answer.machines ?? {}).some((m) => m.pending);
-          if (pending) pendingTimer.current = setTimeout(() => readRef.current(false), PULLS_PENDING_MS);
+          // Later and later while it stays on its way, as the Reviews list asks (usePulls.ts `pullsPendingMs`).
+          if (pending) pendingTimer.current = setTimeout(() => readRef.current(false), pullsPendingMs(pendingStep.current++));
+          else pendingStep.current = 0;
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
@@ -69,12 +73,19 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
       inFlight.current?.abort();
       inFlight.current = null;
       if (pendingTimer.current) clearTimeout(pendingTimer.current);
+      pendingTimer.current = null;
       setLoading(false);
       return;
     }
+    pendingStep.current = 0;
     read(false);
+    lastForcedAt.current = Date.now();
     const onFocus = () => {
-      if (Date.now() - lastAt.current >= PULLS_FOCUS_MS) read(true);
+      // As the Reviews list (usePulls.ts): the forges at most once a minute, never cutting short a read on its way.
+      if (Date.now() - lastAt.current < PULLS_FOCUS_MS) return;
+      const forced = Date.now() - lastForcedAt.current >= PULLS_FOCUS_REFRESH_MS && !pendingTimer.current;
+      if (forced) lastForcedAt.current = Date.now();
+      read(forced);
     };
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') read(false);

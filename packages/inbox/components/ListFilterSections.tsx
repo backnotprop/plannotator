@@ -41,11 +41,14 @@ export interface FilterRow {
   key: string;
   label: string;
   on: boolean;
+  /** Null on a pick: no count drawn (Recent activity's view). */
   count: number | null;
   onToggle: () => void;
   mark: React.ReactNode;
   data: Record<string, string>;
   opens?: string;
+  /** A pick that closes the menu (Recent activity: turns its view on or off). */
+  closes?: boolean;
 }
 export interface FilterSection {
   id: string;
@@ -88,16 +91,16 @@ function drawRow({ row, hit }: FilterSearchRow<FilterRow>, first = false) {
       </Menu.Item>
     );
   }
-  const count = row.count ?? 0;
+  const count = row.count;
   return (
     <Menu.CheckboxItem
       key={row.key}
       className="ib-pmi"
       label={row.label}
-      aria-label={labelStart(row.label, hit) > 0 ? `${row.label} ${formatCount(count)}` : undefined}
+      aria-label={labelStart(row.label, hit) > 0 ? (count === null ? row.label : `${row.label} ${formatCount(count)}`) : undefined}
       checked={row.on}
       onCheckedChange={row.onToggle}
-      closeOnClick={false}
+      closeOnClick={!!row.closes}
       data-list-filter-first={first ? '' : undefined}
       {...row.data}
     >
@@ -106,7 +109,7 @@ function drawRow({ row, hit }: FilterSearchRow<FilterRow>, first = false) {
       <span className="ib-pmi-l" dir="auto" data-hit={hit ? '' : undefined}>
         {lit(row.label, hit)}
       </span>
-      <span className="ib-pmi-n">{formatCount(count)}</span>
+      {count !== null && <span className="ib-pmi-n">{formatCount(count)}</span>}
       {tick(row.on)}
     </Menu.CheckboxItem>
   );

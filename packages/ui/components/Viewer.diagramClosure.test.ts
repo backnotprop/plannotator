@@ -30,11 +30,12 @@ import { resolve } from 'node:path';
 const uiRoot = resolve(import.meta.dir, '..');
 
 /** One marker per edge of the chain, so a partial fix cannot pass. */
-const FORBIDDEN: ReadonlyArray<readonly [string, string]> = [
+const FORBIDDEN: ReadonlyArray<readonly [string | RegExp, string]> = [
   ['@codemirror/', 'the Source pane editor'],
   ['cm-editor', "CodeMirror's own class name (it landed even if the specifier was rewritten)"],
   ['DiagramSourcePane', 'the Source pane'],
-  ['DiagramPopout', 'the full-size popout'],
+  // A standalone identifier: the Viewer prop `nativeDiagramPopoutContainer` holds the same letters.
+  [/\bDiagramPopout\b/, 'the full-size popout'],
   ['data-diagram-canvas', 'the diagram canvas'],
   ['getScreenCTM', 'the diagram projection'],
 ];
@@ -102,13 +103,15 @@ describe('document-read closure of the Viewer entry', () => {
     expect(entryClosure).toContain('data-block-id');
   });
 
-  test.each(FORBIDDEN)('does not statically reach %s (%s)', (marker) => {
-    expect(entryClosure).not.toContain(marker);
+  test.each(FORBIDDEN)('does not statically reach %p (%s)', (marker) => {
+    if (typeof marker === 'string') expect(entryClosure).not.toContain(marker);
+    else expect(entryClosure).not.toMatch(marker);
   });
 
   test('still reaches the diagram engine through dynamic chunks', () => {
     for (const [marker] of FORBIDDEN) {
-      expect(offEntry).toContain(marker);
+      if (typeof marker === 'string') expect(offEntry).toContain(marker);
+      else expect(offEntry).toMatch(marker);
     }
   });
 

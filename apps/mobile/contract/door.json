@@ -2540,6 +2540,22 @@
       "relay": true
     },
     {
+      "name": "GET launch/places",
+      "method": "GET",
+      "path": "launch/places",
+      "params": [],
+      "call": "getLaunchPlaces",
+      "window": "/api/inbox/launch/places",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET scheduled",
       "method": "GET",
       "path": "scheduled",
@@ -2722,6 +2738,24 @@
       ],
       "call": "postRoutineRestore",
       "window": "/api/inbox/scheduled/{routine}/restore",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST scheduled/:id/seen",
+      "method": "POST",
+      "path": "scheduled/{routine}/seen",
+      "params": [
+        "routine"
+      ],
+      "call": "postRoutineSeen",
+      "window": "/api/inbox/scheduled/{routine}/seen",
       "grant": "machine",
       "auth": "token",
       "kind": "hold",

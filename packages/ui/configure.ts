@@ -30,10 +30,12 @@ import { setRefCardBitbucket, setRefCardTransport, type RefCardTransport } from 
 import { setRefCardAction, type RefCardAction } from './utils/refCardAction';
 import { setRefCardClick } from './utils/refCardClick';
 import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft } from './utils/commentDraftStore';
+import { setGlobalCommentLabels, type GlobalCommentLabels } from './utils/globalCommentLabels';
+import { setUsageCount } from './utils/usageCount';
 
 // One-stop type barrel: every seam contract a host implements is importable
 // from this module, next to configurePlannotatorUI itself.
-export type { CommentCardLayout } from './utils/commentCardPolicy';
+export type { BylineWho, CommentCardLayout } from './utils/commentCardPolicy';
 export type {
   ImageSrcResolver,
   DocPreviewFetcher,
@@ -62,6 +64,7 @@ export type {
   CodeHighlightWorker,
   CommentDraftStore,
   StoredCommentDraft,
+  GlobalCommentLabels,
 };
 
 type ExternalAnnotationBase = { id: string; source?: string };
@@ -178,7 +181,9 @@ export interface PlannotatorUIConfig {
    * `@plannotator/ui/comment-card.css` with it. An object turns it on and
    * names, as CSS selectors, the host's pane (where a docked card spans),
    * the things at its foot the card never covers, and the column a card by
-   * the words stays inside (`bounds`). Default: false, the popover
+   * the words stays inside (`bounds`), and may hold `bylineMark`, a small
+   * mark (12 px) before the author's name on every card's "author · time"
+   * line, first comments and replies alike. Default: false, the popover
    * exactly as before. The Plannotator Inbox turns it on
    * (`utils/commentCardPolicy`).
    */
@@ -289,6 +294,28 @@ export interface PlannotatorUIConfig {
    * (HANDOFF.md "Diagrams that load nothing from another host"). Read at each render.
    */
   diagramRemoteLoads?: boolean;
+  /**
+   * Replace the words for a whole-page ("global") comment
+   * (`utils/globalCommentLabels`). Strings only, shown as given: pass final,
+   * already-translated text. `type` ("Global"): the card chip and the start
+   * of a contents-rail mark's name. `label` ("Global comment"): the Viewer
+   * toolbar button's words, the comment box's heading and its `aria-label`.
+   * `addTitle` ("Add global comment"): the toolbar button's hover title
+   * (Viewer, HtmlViewer). `placeholder` ("Add a global comment…"): the empty
+   * box's placeholder. A missing key or a blank string keeps today's words.
+   * Default: none, every surface exactly as before. Export and agent-facing
+   * text never change. Read at each render.
+   */
+  globalCommentLabels?: GlobalCommentLabels;
+  /**
+   * Count annotation-toolbar actions (comment, delete, label, copy, Ask AI…)
+   * for Plannotator's anonymous usage totals and post them in small batches
+   * to `POST /api/usage-count` on the page's own server (`utils/usageCount`).
+   * Default: false: no request, no timer, no listener. Only Plannotator's own
+   * plan review, annotate and code review pages, whose servers have that
+   * route, pass true.
+   */
+  usageCount?: boolean;
   /** Re-hydrate settings from the installed (SYNCHRONOUS) storageBackend after install. */
   loadSettingsFromBackend?: boolean;
 }
@@ -330,6 +357,8 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.refCardClick !== undefined) setRefCardClick(config.refCardClick);
   if (config.deferOffscreenCodeHighlight !== undefined) setDeferOffscreenCodeHighlight(config.deferOffscreenCodeHighlight);
   if (config.codeHighlightWorker) setCodeHighlightWorker(config.codeHighlightWorker);
+  if (config.globalCommentLabels !== undefined) setGlobalCommentLabels(config.globalCommentLabels);
+  if (config.usageCount !== undefined) setUsageCount(config.usageCount);
   // Re-hydrate AFTER storageBackend is installed (load-bearing order — gated last).
   if (config.loadSettingsFromBackend) configStore.loadFromBackend();
 }

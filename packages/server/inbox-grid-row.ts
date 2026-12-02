@@ -1,17 +1,20 @@
 /**
  * What a list row carries for Grid (approval "inbox-agent-grid"), on this Inbox's own rows: `grid_seen`, the person's
  * last look at the thread's line (inbox-grid-seen.ts), `grid_hidden`, the person took it off Grid
- * (inbox-grid-hidden.ts), and `steps_progress`, its checklist as Grid reads it (only while the Checklist switch is
- * on: `lists` null otherwise). A linked machine's rows carry their own, from there, so
- * Grid draws a linked computer's work as this one's. One pass over the stored lists per list read.
+ * (inbox-grid-hidden.ts), `steps_progress`, its checklist as Grid reads it (only while the Checklist switch is on:
+ * `lists` null otherwise), and `grid_nudge`, where a nudge goes and the last one sent (inbox-grid-nudge.ts; round 4).
+ * A linked machine's rows carry their own, from there, so Grid draws a linked computer's work as this one's. One pass
+ * over the stored lists per list read. `grid_nudge` is on every list read, Grid on or off (the Inbox list's picks nudge
+ * too): a read that does not ask for Grid gets this decorator with no looks, lists or hides.
  */
-import { inboxStepsProgress, type InboxListRow, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsProgress, type InboxGridNudgeRow, type InboxListRow, type InboxSteps } from "@plannotator/core/inbox-types";
 import type { InboxGridSeenStore } from "./inbox-grid-seen";
 import type { InboxGridHiddenStore } from "./inbox-grid-hidden";
 
 /**
  * A row as a list read that did not ask for Grid gets it (`grid=1` absent): without Grid's fields, as before Grid. A
- * linked machine's row read while Grid is on here carries them; another read here must not.
+ * linked machine's row read while Grid is on here carries them; another read here must not. `grid_nudge` stays: the
+ * list's Nudge needs it whether or not Grid is on.
  */
 export function gridRowStripped<R extends InboxListRow>(row: R): R {
   const items = row.pulls?.items !== undefined;
@@ -26,6 +29,7 @@ export function gridRowDecorator(
   seen: Pick<InboxGridSeenStore, "get">,
   lists: readonly InboxSteps[] | null,
   hidden: Pick<InboxGridHiddenStore, "hidden"> = { hidden: () => false },
+  nudgeOf: (row: InboxListRow) => InboxGridNudgeRow | undefined = () => undefined,
 ): (row: InboxListRow) => InboxListRow {
   // The thread's latest list that holds steps (a thread may have one per agent session).
   const latest = new Map<string, InboxSteps>();
@@ -38,7 +42,8 @@ export function gridRowDecorator(
     const look = seen.get(row.thread_id);
     const list = latest.get(row.thread_id);
     const hid = hidden.hidden(row.thread_id);
-    if (!look && !list && !hid) return row;
+    const nudge = nudgeOf(row);
+    if (!look && !list && !hid && !nudge) return row;
     const out: InboxListRow = { ...row };
     if (look) out.grid_seen = { through: look.through, at: look.at };
     if (hid) out.grid_hidden = true;
@@ -47,6 +52,7 @@ export function gridRowDecorator(
       const at = list.steps.reduce((last, step) => (step.at > last ? step.at : last), list.steps[0]!.at);
       out.steps_progress = { done: progress.done, total: progress.total, doing: progress.doing, at };
     }
+    if (nudge) out.grid_nudge = nudge;
     return out;
   };
 }
