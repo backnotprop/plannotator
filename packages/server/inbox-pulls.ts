@@ -89,6 +89,7 @@ import { compareRepoPaths, MAX_REVIEW_FILE_CONTENT_BYTES, prepareGitCommand, rea
 import { handleRepoFileRequest, handleRepoFilesRequest, type HandlerResult, type RepoFileRead } from "@plannotator/shared/repo-files";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { childEnv } from "@plannotator/shared/child-env";
+import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { killGitTree, runtime as gitRuntime, trackIsolatedGitGroup } from "./git";
 import { createBunRefCliRunner, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, readCliHosts, refCliRunner, refErrorOf, refRunnerKill, type RefCli, type RefCommandResult, type RefRunner } from "./ref-cards";
 import { backoffAllows, failureKind, freshHealth, healthLogLine, noteFailure, noteSuccess, reportedAnswerAt, reportedError, type ReadHealth } from "./inbox-pulls-health";
@@ -1086,8 +1087,10 @@ export const pullDiffCliRunner: PullDiffRunner = async (cli, args, maxBytes, rea
   const group = process.platform !== "win32";
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([cli, ...args], {
-      env: childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1" }),
+    // The CLI by absolute path, also from a folder the Inbox's PATH lacks (packages/shared/cli-lookup.ts).
+    const { command, env: forgeEnv } = forgeCliSpawn(cli, childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1" }));
+    proc = Bun.spawn([command, ...args], {
+      env: forgeEnv,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
