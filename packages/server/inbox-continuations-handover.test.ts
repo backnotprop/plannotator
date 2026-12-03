@@ -225,6 +225,14 @@ describe("a conversation the host handed over, while its old id still polls", ()
     mkdirSync(gaveUp, { recursive: true });
     writeFileSync(join(gaveUp, "reported"), "1");
     expect(await poll("ses-new", HANDED)).toEqual([other.id, third.id]);
+    // A claim whose own process went quiet (its `alive` word is old) is the new session's too, though another
+    // connection still polls as the old id: that poll says nothing about the process that made the claim.
+    const fourth = personReplies("Tag it v2.");
+    const quiet = inboxModClaimDir(store.dir, fourth.id, "ses-old")!;
+    mkdirSync(quiet, { recursive: true });
+    writeFileSync(join(quiet, "alive"), "1"); // long before this world's clock
+    await poll("ses-old");
+    expect(await poll("ses-new", HANDED)).toEqual([other.id, third.id, fourth.id]);
   });
 
   test("an acknowledgement lands for the old id after the stand-in changed or the Inbox restarted", async () => {

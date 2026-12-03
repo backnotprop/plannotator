@@ -802,8 +802,12 @@ export function createInboxLiveSessions(options: {
     const out = [...own];
     for (const [as, list] of store.pendingRepliesFor(new Set(inherited), options)) {
       // Taken over while it still polls: an item its own connection claimed before is going in there; never twice.
+      // The old id polls throughout a hand-over, so "its connection is there" says nothing about the one process that
+      // made the claim: only that claim's own `alive` word does (a claimant rewrites it every few seconds).
+      const claimGone = (session: string, itemId: string) =>
+        inboxClaimAbandoned(store.dir, itemId, session, { there: false, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
       const claimedThere = (message: InboxMessage) =>
-        sessions.get(as) !== undefined && isLive(sessions.get(as)!) && inboxClaimDirs(store.dir, store.deliveryIdOf(message, as), as).some((dir) => existsSync(dir)) && !stuck(as, message.id);
+        sessions.get(as) !== undefined && isLive(sessions.get(as)!) && inboxClaimDirs(store.dir, store.deliveryIdOf(message, as), as).some((dir) => existsSync(dir)) && !claimGone(as, message.id);
       for (const message of list) {
         if (seen.has(message.id) || claimedThere(message)) continue;
         seen.add(message.id);
