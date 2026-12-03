@@ -247,6 +247,7 @@ import { findQwenSessionLog, getRecentQwenMessages } from "./qwen-session";
 import { isQwenPlanPermissionRequest, qwenPlanFromEvent, qwenPlanHookOutput } from "./qwen-plan";
 import { resolveClaudePlan } from "./claude-plan";
 import { takeModPlanApproval } from "./mod-plan-approval";
+import { claudeCodeDialogHere } from "./claude-dialog-approval";
 import {
   DATA_DIR_COMMAND_USAGE,
   formatInteractiveNoArgClarification,
@@ -3360,6 +3361,9 @@ if (args[0] === "sessions") {
     // approved-with-notes prompt). The classic PermissionRequest hook below
     // cannot: its allow decision carries no message.
     approvalNotesSupported: true,
+    // "Approve in Claude Code’s dialog": only when the mod opts in (a session
+    // where a person sees that dialog, and a mod that passes the call on).
+    ...(input.hostDialog ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3609,7 +3613,10 @@ if (args[0] === "sessions") {
   // Claude Code with the mod: an ExitPlanMode the mod already approved, whose
   // classic.PermissionRequest hook was skipped (an organization's plugin guard
   // seated above it, #2007). Answer the approval; never open a second review.
+  // A record from "Approve in Claude Code's dialog": no decision, so Claude
+  // Code shows its own plan dialog (the mod passed the call on to it).
   const modApproval = takeModPlanApproval(event, { dataDir: getPlannotatorDataDir(), now: Date.now() });
+  if (modApproval && "hostDialog" in modApproval) process.exit(0);
   if (modApproval) {
     console.log(
       JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: modApproval } })
@@ -3668,7 +3675,7 @@ if (args[0] === "sessions") {
     detectedOrigin === "claude-code" &&
     event.hook_event_name === "PermissionRequest" &&
     event.tool_name === "ExitPlanMode" &&
-    !isAgentSdkEntrypoint(process.env.CLAUDE_CODE_ENTRYPOINT);
+    claudeCodeDialogHere(process.env);
 
   // Start the plan review server
   const server = await startPlannotatorServer({
@@ -3692,8 +3699,9 @@ if (args[0] === "sessions") {
     permissionMode,
     // "Approve in Claude Code’s dialog": this hook can give no decision, so
     // Claude Code shows its own plan dialog. Only for Claude Code's
-    // ExitPlanMode in a session that has that dialog (not `claude -p` or an
-    // Agent SDK app, where no decision means the run's own permissions decide).
+    // ExitPlanMode in a session where a person sees that dialog
+    // (`claudeCodeDialogHere`: not `claude -p`, an Agent SDK app, T3, the
+    // desktop app, a panel host or an Inbox-launched background session).
     ...(claudeCodeDialogApproval ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,

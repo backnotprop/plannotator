@@ -223,6 +223,48 @@ describe('register', () => {
     expect(permission?.decision?.updatedPermissions).toEqual([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
   })
 
+  // "Approve in Claude Code's dialog": the mod steps aside for that one plan,
+  // so the permission prompt reaches the hooks beneath (the plugin's classic
+  // command hook, which stays silent for it) and Claude Code's own dialog asks.
+  test("approved in Claude Code's dialog: the approved call's permission prompt is passed on", async ($: any, on: any) => {
+    const w = world(on)
+    const plan = '# Plan\n\n1. Ship.\n'
+    let bottomRan = false
+    on('classic.PermissionRequest', () => {
+      bottomRan = true
+      return {}
+    })
+    let permission: any
+    on('tool.call', async (_: any, e: any) => {
+      permission = await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_use_id: e.tool_use_id, tool_input: { plan } })
+      return { result: 'ExitPlanMode ran' }
+    })
+    await $.session.start(SESSION)
+    await $.tool.call({ tool: 'ExitPlanMode', plan })
+    const dir = w.runs.find((argv) => argv[3] === 'plannotator-launch')?.[4]
+    // A terminal session the Inbox did not launch: the review may offer the row.
+    expect(JSON.parse(w.files.get(`${dir}/stdin`) ?? '{}').hostDialog).toBe(true)
+    w.files.set(
+      `${dir}/result.json`,
+      JSON.stringify({ v: 1, surface: 'plan', decision: 'approved', message: 'Plan approved.', noop: false, approvedPlan: plan, hostDialog: true }),
+    )
+    await w.clock.advance(1_000)
+
+    const answer = await $.tool.call({ tool: 'ExitPlanMode', plan })
+
+    expect(answer.result).toBe('ExitPlanMode ran')
+    expect(bottomRan).toBe(true)
+    expect(permission?.decision).toBeUndefined()
+  })
+
+  test("a session the Inbox launched (claude --bg) never offers Approve in Claude Code's dialog", async ($: any, on: any) => {
+    const w = world(on, { env: { PLANNOTATOR_LAUNCH: 'launch-1' } })
+    await $.session.start(SESSION)
+    await $.tool.call({ tool: 'ExitPlanMode', plan: '# Plan\n\n1. Ship.\n' })
+    const dir = w.runs.find((argv) => argv[3] === 'plannotator-launch')?.[4]
+    expect(JSON.parse(w.files.get(`${dir}/stdin`) ?? '{}').hostDialog).toBeUndefined()
+  })
+
   // ...while another tool's permission prompt is left to the hooks beneath.
   test("another tool's permission prompt goes past the mod untouched", async ($: any, on: any) => {
     world(on)

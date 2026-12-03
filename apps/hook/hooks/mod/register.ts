@@ -375,6 +375,16 @@ interface Allowed {
   agentTool: boolean
   /** Review ExitPlanMode (`planReview`, on by default). Off: Claude Code's own dialog. */
   planReview: boolean
+  /**
+   * The plan review may offer "Approve in Claude Code's dialog" (the mod then
+   * passes the approved call on to Claude Code's own plan dialog): a `terminal`
+   * session the Plannotator Inbox did not launch (`PLANNOTATOR_LAUNCH`, from a
+   * `claude --bg` launch's settings file: nobody may be watching it). Not a
+   * panel (VS Code: unverified; Orca draws its own card), T3, the desktop app
+   * or headless: the mod reviews no plan in the last three, and the classic
+   * hook decides there (`apps/hook/server/claude-dialog-approval.ts`).
+   */
+  planHostDialog: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
   inboxTool: boolean
   /** Reload Plannotator by itself after an update (`autoReload`, on by default). Off: the manual notice. */
@@ -779,6 +789,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       sessionId,
       dataDir: settings.dataDir,
       interactive: true,
+      ...(settings.planHostDialog ? { planHostDialog: true } : {}),
       cwd: async () => String(await $.session.cwd()),
       // The session's root (where it started; a shell cd does not move it, a /cd,
       // a host directory change or a worktree move does): its
@@ -1145,6 +1156,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     agentTool: features.reviews && resolveAgentToolEnabled(await $.env.get('PLANNOTATOR_AGENT_TOOL'), configText),
     // Another session's `0` (its marker names that session) counts as unset here.
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
+    planHostDialog: kind === 'terminal' && !(await $.env.get('PLANNOTATOR_LAUNCH')),
     inboxTool: inboxOn,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
     inboxReminder: features.reminder && inboxOn && resolveInboxReminderEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText),

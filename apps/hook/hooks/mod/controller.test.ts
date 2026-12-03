@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { PlannotatorMod, STORE_LAUNCHES } from './controller'
 import { PromptDropped } from './host'
-import { PLAN_APPROVAL_NEXT_STEP } from './delivery'
+import { PLAN_APPROVAL_HOST_DIALOG_NEXT_STEP, PLAN_APPROVAL_NEXT_STEP } from './delivery'
 import { inboxCommandBriefing } from './inbox-contract'
 import { CLASSIC_PLAN_REVIEW_TEXT } from './plan'
 import { PLANNOTATOR_BUNDLE_HINT_LINE, PLANNOTATOR_TOOL_BUNDLE_UNAVAILABLE_TEXT } from './tool'
@@ -194,6 +194,41 @@ describe('plan review', () => {
     })
     // No second review was started for the approved call.
     expect(launches(host)).toHaveLength(1)
+  })
+
+  test('"Approve in Claude Code\'s dialog" is offered on the launch\'s stdin only where the session says a person sees that dialog', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    await new PlannotatorMod(host, SESSION).onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    await new PlannotatorMod(host, { ...SESSION, sessionId: 'session-2', planHostDialog: true }).onPlanCall({ tool_use_id: 't1', plan: PLAN })
+
+    const [plain, offered] = launches(host).map((call) => JSON.parse(host.files.get(`${launchDirOf(call)}/stdin`) ?? '{}'))
+    expect(plain.hostDialog).toBeUndefined()
+    expect(offered.hostDialog).toBe(true)
+  })
+
+  test("approved in Claude Code's dialog: the approved call is passed on, never allowed by the mod; keep planning there, and the next call opens a fresh review", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const mod = new PlannotatorMod(host, { ...SESSION, planHostDialog: true })
+    await mod.onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    decide(host, launches(host)[0]!, { surface: 'plan', decision: 'approved', message: 'Plan approved.', noop: false, approvedPlan: PLAN, hostDialog: true })
+    await host.tick()
+    expect(host.submits[0]).toContain(PLAN_APPROVAL_HOST_DIALOG_NEXT_STEP)
+    expect(host.submits[0]).not.toContain(PLAN_APPROVAL_NEXT_STEP)
+
+    expect(await mod.onPlanCall({ tool_use_id: 'toolu_02', plan: PLAN })).toEqual({ pass: true })
+    // No allow, with or without the call's id: the classic hook gets it and stays silent (its record says so).
+    expect(mod.onPlanPermission('toolu_02', { plan: PLAN })).toBeNull()
+    expect(mod.onPlanPermission(undefined, { plan: PLAN })).toBeNull()
+    const record = JSON.parse(host.files.get('/data/claude-code-mod/session-1/plan-approvals/toolu_02.json') ?? '{}')
+    expect(record).toMatchObject({ plan: PLAN, hostDialog: true })
+
+    // The person keeps planning in Claude Code's dialog: the call ends denied.
+    await mod.onPlanCallSettled('toolu_02')
+    const again = await mod.onPlanCall({ tool_use_id: 'toolu_03', plan: PLAN })
+    expect('deny' in again && again.deny).toContain('NOT approved')
+    expect(launches(host)).toHaveLength(2)
   })
 
   test('approved, then a different plan: a new review instead of passing', async () => {

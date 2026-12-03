@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
+import { claudeCodeDialogHere } from "./claude-dialog-approval";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -34,7 +35,7 @@ afterAll(() => {
 const AGENT_MARKERS = [
   "PLANNOTATOR_ORIGIN", "CLAUDE_PROJECT_DIR", "PLANNOTATOR_CWD", "CODEX_THREAD_ID", "COPILOT_CLI", "OPENCODE",
   "GEMINI_CLI", "OMPCODE", "QWEN_CODE", "QWEN_CODE_SESSION_ID", "QWEN_CODE_PROJECT_DIR", "QWEN_PROJECT_DIR",
-  "PLANNOTATOR_HOST_RESULT_FILE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "PLANNOTATOR_PLAN_REVIEW",
+  "PLANNOTATOR_HOST_RESULT_FILE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "PLANNOTATOR_PLAN_REVIEW", "PLANNOTATOR_LAUNCH",
 ];
 
 function scratch(): { root: string; data: string; ready: string } {
@@ -136,6 +137,16 @@ describe("Approve in Claude Code's dialog (classic hook)", () => {
     const out = JSON.parse((await new Response(proc.stdout).text()).trim());
     expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
   }, 30_000);
+
+  test("offered only where a person sees Claude Code's dialog", () => {
+    expect(claudeCodeDialogHere({})).toBe(true);
+    expect(claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: "cli" })).toBe(true);
+    // No dialog, or one nobody checked shows there, or nobody watching.
+    for (const entrypoint of ["sdk-cli", "sdk-ts", "t3-code", "claude-desktop", "claude-desktop-3p", "claude-vscode", "orca"]) {
+      expect([entrypoint, claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: entrypoint })]).toEqual([entrypoint, false]);
+    }
+    expect(claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" })).toBe(false);
+  });
 
   test("not offered under the Agent SDK or claude -p (no dialog there); the field is ignored", async () => {
     const s = scratch();

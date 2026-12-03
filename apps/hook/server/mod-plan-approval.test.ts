@@ -11,6 +11,7 @@ import {
   MOD_PLAN_APPROVAL_MAX_AGE_MS,
   MOD_PLAN_APPROVAL_VERSION,
   MOD_PLAN_APPROVALS_DIR,
+  MOD_PLAN_HOST_DIALOG,
   modPlanApprovalsDir,
   modPlanHash,
   takeModPlanApproval,
@@ -48,13 +49,19 @@ async function modSha256(text: string): Promise<string> {
 /** Write a record exactly as the mod does (its path helper, its record builder, its hash). */
 async function writeModRecord(
   dataDir: string,
-  options: { session?: string; toolUseId?: string; plan?: string; permissionMode?: string; at?: number } = {},
+  options: { session?: string; toolUseId?: string; plan?: string; permissionMode?: string; at?: number; hostDialog?: true } = {},
 ): Promise<string> {
   const plan = options.plan ?? PLAN;
   const { dir, path } = planApprovalPathOf(dataDir, options.session ?? SESSION, options.toolUseId ?? "toolu_02");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const record = planApprovalRecord(
-    { hash: await modSha256(normalizePlanForHash(plan)), plan, permissionMode: options.permissionMode, version: 1 },
+    {
+      hash: await modSha256(normalizePlanForHash(plan)),
+      plan,
+      permissionMode: options.permissionMode,
+      version: 1,
+      ...(options.hostDialog ? { hostDialog: options.hostDialog } : {}),
+    },
     options.at ?? Date.now(),
   );
   writeFileSync(path, JSON.stringify(record));
@@ -98,6 +105,16 @@ describe("takeModPlanApproval", () => {
     expect(existsSync(path)).toBe(false);
     // Taken: the same request again finds nothing, and the classic review runs.
     expect(takeModPlanApproval(event, { dataDir, now: Date.now() })).toBeNull();
+  });
+
+  test("an approval left to Claude Code's dialog is taken once and answers with no decision", async () => {
+    const dataDir = scratch();
+    const path = await writeModRecord(dataDir, { hostDialog: true });
+
+    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toEqual(MOD_PLAN_HOST_DIALOG);
+    expect(existsSync(path)).toBe(false);
+    // Used: a later ExitPlanMode (after "keep planning" in the dialog) gets nothing from it.
+    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
   });
 
   test("the plan file wins over a stale inline plan, as the mod matched it (#1667)", async () => {
@@ -244,6 +261,19 @@ describe("the classic hook as a process", () => {
       },
     });
     // No session was registered: no server ran.
+    expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
+  }, 30_000);
+
+  test("an approval left to Claude Code's dialog: the hook prints nothing, so Claude Code shows its own dialog", async () => {
+    const dataDir = scratch();
+    const path = await writeModRecord(dataDir, { hostDialog: true });
+
+    const { stdout, stderr, code } = await runHook(dataDir, permissionRequest(), 20_000);
+
+    expect(code).toBe(0);
+    expect(stdout).toBe("");
+    expect(stderr).not.toContain("http://");
+    expect(existsSync(path)).toBe(false);
     expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
   }, 30_000);
 

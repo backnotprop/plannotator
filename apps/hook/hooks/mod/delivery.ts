@@ -22,6 +22,8 @@ export interface HostResultRecord {
   withNotes?: boolean
   approvedPlan?: string
   permissionMode?: string
+  /** Approved with "Approve in Claude Code's dialog": the approved call is passed on to Claude Code's own plan dialog. */
+  hostDialog?: boolean
   /** A dismissal the host asked for (the tool's `close`), not the reviewer's. */
   closedBy?: 'agent'
   unsentAnnotations?: number
@@ -48,6 +50,15 @@ export const INLINE_LIMIT_BYTES = 12 * 1024
 /** Added to a plan approval: the approval is completed by Claude's next ExitPlanMode. */
 export const PLAN_APPROVAL_NEXT_STEP =
   'Call ExitPlanMode once more with the approved plan, without editing the plan file first; it will be allowed.'
+
+/**
+ * PLAN_APPROVAL_NEXT_STEP for an approval made with "Approve in Claude Code's
+ * dialog": the call is not allowed by Plannotator but passed on, and Claude
+ * Code's own plan dialog asks the user (who may also keep planning there).
+ * Agent-facing words: awaiting the owner's approval.
+ */
+export const PLAN_APPROVAL_HOST_DIALOG_NEXT_STEP =
+  "Call ExitPlanMode once more with the approved plan, without editing the plan file first; the user confirms it in Claude Code's own plan dialog."
 
 export function parseHostResult(text: string): HostResultRecord | null {
   let value: unknown
@@ -187,7 +198,10 @@ export function deliveryFor(record: HostResultRecord, context: DeliveryContext):
 
   // The record's target is the submitting server's own: it wins over the launch's.
   const prefix = plannotatorDecisionHeading(subject, context.sessionId, outcomeOf(record), record.target ?? context.target)
-  const nextStep = record.surface === 'plan' && record.decision === 'approved' ? `\n\n${PLAN_APPROVAL_NEXT_STEP}` : ''
+  const nextStep =
+    record.surface === 'plan' && record.decision === 'approved'
+      ? `\n\n${record.hostDialog === true ? PLAN_APPROVAL_HOST_DIALOG_NEXT_STEP : PLAN_APPROVAL_NEXT_STEP}`
+      : ''
   const body = record.message.trim()
   const inline = body ? `${prefix}\n\n${body}${nextStep}` : `${prefix}${nextStep}`
   const limit = context.inlineLimitBytes ?? INLINE_LIMIT_BYTES

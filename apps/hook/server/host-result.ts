@@ -56,6 +56,11 @@ export interface HostResultRecord {
   approvedPlan?: string;
   /** Plan only: the permission mode the reviewer chose for execution. */
   permissionMode?: string;
+  /**
+   * Plan only: approved with "Approve in Claude Code's dialog". The mod passes
+   * the approved call on, so Claude Code's own plan dialog confirms it.
+   */
+  hostDialog?: boolean;
   /** A `dismissed` the host itself asked for (`POST /api/host/close`), not the reviewer. */
   closedBy?: "agent";
   /** With `closedBy`: the reviewer's unsent comments, kept in the draft. */
@@ -289,6 +294,7 @@ interface PlanDecisionLike {
   savedPath?: string;
   permissionMode?: string;
   answersOnly?: boolean;
+  inHostDialog?: boolean;
 }
 
 /** Plan review in a host that does not block on ExitPlanMode (the Claude Code mod). */
@@ -311,6 +317,9 @@ function planHostRecord(
       feedback: result.feedback ?? "",
     };
     const withNotes = !!result.feedback && result.feedback.trim() !== "";
+    // Claude Code's dialog takes no notes and picks the mode itself (the server
+    // already drops `inHostDialog` from an approval that carries feedback).
+    const hostDialog = result.inHostDialog === true && !withNotes;
     const message = withNotes
       ? getPlanApprovedWithNotesPrompt(runtime, context.config, vars)
       : getPlanApprovedPrompt(runtime, context.config, vars);
@@ -322,7 +331,7 @@ function planHostRecord(
       noop: false,
       ...(withNotes && { withNotes: true }),
       approvedPlan: context.approvedPlan,
-      ...(result.permissionMode && { permissionMode: result.permissionMode }),
+      ...(hostDialog ? { hostDialog: true } : result.permissionMode ? { permissionMode: result.permissionMode } : {}),
     };
   }
   const answersOnly = result.answersOnly === true;

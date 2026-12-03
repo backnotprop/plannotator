@@ -1382,6 +1382,30 @@ Decisions: deny and answers-only submit the denied / answered prompt; approval
 submits the approved (or approved-with-notes) prompt plus
 `PLAN_APPROVAL_NEXT_STEP` ("Call ExitPlanMode once more …"), the two-hop
 approval of spec open question 1 (the one-hop `$.tool.call` path is untested).
+**"Approve in Claude Code's dialog"** (plan-review.md): the mod steps aside
+for that one plan, as with plan review off. Only a `terminal` session the
+Inbox did not launch (register.ts `planHostDialog`: no `PLANNOTATOR_LAUNCH`,
+which a `claude --bg` launch's settings file sets) sends `hostDialog: true` on
+`claude-mod-plan`'s stdin; only then does the plan server advertise the row,
+so an older mod or an older binary never shows it. A panel (VS Code:
+unverified; Orca draws its own card) never sends it; T3, the desktop app and
+headless sessions have no mod plan review, and the classic hook's
+`claudeCodeDialogHere` (`apps/hook/server/claude-dialog-approval.ts`) leaves
+the row out there. Picking the row publishes an approval with
+`hostDialog: true` (`planHostResult`, never with notes, no `permissionMode`);
+`settle` stores it on the approval, the turn ends with
+`PLAN_APPROVAL_HOST_DIALOG_NEXT_STEP` instead of `PLAN_APPROVAL_NEXT_STEP`,
+the next ExitPlanMode passes `tool.call` as usual and writes the record with
+`hostDialog: true`, `onPlanPermission` answers null so
+`classic.PermissionRequest` calls `next(e)`, and `takeModPlanApproval` takes
+that record and the command hook exits 0 with no output (also under the
+guard above). Claude Code then shows its own plan dialog ("Yes, clear
+context" with `showClearContextOnPlanAccept`). The approval is used either
+way: "No, keep planning" there ends the call denied, and the next
+ExitPlanMode opens a fresh review. A permission mode that allows ExitPlanMode
+without asking raises no PermissionRequest, so the plan just proceeds. Tests:
+`controller.test.ts`, `mod-plan-approval.test.ts`, `claude-mod-plan.test.ts`,
+and the engine harness (`tests/register.test.ts`).
 The claim the subcommand records (`currentPlan` after each accepted revision) is
 what `approvedPlan` carries. If the plan server cannot start, the call falls
 back to Claude Code's own flow (and the classic hook). A subagent's

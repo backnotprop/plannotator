@@ -319,6 +319,12 @@ export interface SessionInfo {
   dataDir: string
   interactive: boolean
   /**
+   * A person sees Claude Code's own plan dialog here (register.ts
+   * `planHostDialog`): the plan review may offer "Approve in Claude Code's
+   * dialog", and such an approval is passed on to that dialog.
+   */
+  planHostDialog?: boolean
+  /**
    * The Plannotator Inbox tools this process registered as `plannotator_inbox`
    * at its first session start (inbox.ts); absent: no Inbox connection.
    */
@@ -1467,7 +1473,13 @@ export class PlannotatorMod {
     const subject = subjectFor('plan', '', version)
     const projectRoot = await this.planHistoryRoot()
     const stdin = (dir: string) =>
-      JSON.stringify({ plan, planFilePath, revisionFile: fileIn(dir, 'revision'), ...(projectRoot ? { projectRoot } : {}) })
+      JSON.stringify({
+        plan,
+        planFilePath,
+        revisionFile: fileIn(dir, 'revision'),
+        ...(projectRoot ? { projectRoot } : {}),
+        ...(this.session.planHostDialog ? { hostDialog: true } : {}),
+      })
     const started = await this.launch('plan', ['plannotator', 'claude-mod-plan'], subject, stdin, {
       version,
       revisionSeq: 0,
@@ -1541,16 +1553,21 @@ export class PlannotatorMod {
     return { deny: revisionPendingDenyText(open.version) }
   }
 
-  /** `classic.PermissionRequest` for ExitPlanMode: the decision, or null to defer. */
+  /**
+   * `classic.PermissionRequest` for ExitPlanMode: the decision, or null to
+   * defer. An approval made with "Approve in Claude Code's dialog" defers
+   * too: the call goes on to the plugin's classic command hook, which finds
+   * its record and gives no decision, so Claude Code shows its own dialog.
+   */
   onPlanPermission(toolUseId: string | undefined, toolInput: unknown): ReturnType<typeof approvedPermissionDecision> | null {
-    const approval = toolUseId ? this.passing.get(toolUseId) : undefined
+    let approval = toolUseId ? this.passing.get(toolUseId) : undefined
     if (!approval) {
       // The PermissionRequest input may not carry tool_use_id: take the one
       // approved call in flight, if exactly one.
       if (this.passing.size !== 1) return null
-      const [only] = this.passing.values()
-      return only ? approvedPermissionDecision(toolInput, only) : null
+      approval = this.passing.values().next().value
     }
+    if (!approval || approval.hostDialog) return null
     return approvedPermissionDecision(toolInput, approval)
   }
 
@@ -1819,6 +1836,7 @@ export class PlannotatorMod {
         plan: record.approvedPlan,
         permissionMode: record.permissionMode,
         version: launch.version ?? this.planVersion,
+        ...(record.hostDialog === true ? { hostDialog: true as const } : {}),
       }
       await this.persistApproval()
     }
