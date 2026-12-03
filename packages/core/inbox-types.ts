@@ -16,7 +16,7 @@
 
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewResolved } from "./review-threads";
 import type { QuestionAnswer, QuestionKind } from "./question-block";
-import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
+import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxCommentReplyRecord, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
@@ -25,6 +25,7 @@ import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pu
 import type { InboxInitiative } from "./inbox-initiatives";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
 import type { InboxPictureItPage } from "./picture-it-page";
+import type { InboxCommentSend } from "./inbox-comment-sends";
 import type { InboxReviewVerdictRecord } from "./inbox-review";
 import type { InboxReviewSource } from "./inbox-reviews";
 import type { InboxTidyMark } from "./inbox-tidy";
@@ -666,6 +667,13 @@ export interface InboxMessage {
    * drops its entry. Absent on every other message and on older records. Additive.
    */
   removed?: InboxRemoval[] | null;
+  /**
+   * On a thread's root: the Live mode of its comment threads as the person
+   * last set it (experimental "persistent-comments", review-loop-threads.ts
+   * `reviewLiveModeOf`); absent or null while it follows the default (config
+   * `reviewLiveMode`). Only the person sets it.
+   */
+  live_mode?: { on: boolean; at: string } | null;
   /** The sender's idempotency key, when one was given. */
   idempotency_key: string | null;
   /**
@@ -2687,6 +2695,13 @@ export interface InboxThread {
    */
   archive_seq?: number | null;
   /**
+   * The window's read only: the seq of the newest agent reply under a comment
+   * sent alone, with no message (experimental "persistent-comments"). Those
+   * replies are agent news as a message is, so a look through it covers them.
+   * Absent while there is none, from an older Inbox and from the MCP tools.
+   */
+  agent_replies_seq?: number;
+  /**
    * The window's read only: every pull request the person handed to this thread is a teammate's (Pull requests'
    * Hand to an agent; the Inbox's own pull list said so when the owner was kept). Its reviews take no verdict:
    * the owner's direction, "a teammate's PR shows its diff with no verdict". Absent otherwise.
@@ -2709,10 +2724,12 @@ export interface InboxThread {
  * steps in a thread (approval "inbox-thread-steps"); `initiative`: a Board
  * initiative (approval "board-initiatives"); `thread_pull`: one PR on one
  * thread (approval "inbox-pr-binding"); `scheduled`: a routine
- * (inbox-scheduled-types.ts). A reader that does not know a kind
- * skips its lines.
+ * (inbox-scheduled-types.ts); `comment_reply`: an agent's reply under a
+ * sent comment, and `comment_send`: the person's comments sent to one
+ * session (experimental "persistent-comments"). A reader that does not know
+ * a kind skips its lines.
  */
-export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled";
+export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "comment_reply" | "comment_send";
 
 /** One line of the store: a full snapshot of one record. */
 export type InboxLine =
@@ -2724,7 +2741,9 @@ export type InboxLine =
   | { v: 1; seq: number; at: string; kind: "steps"; id: string; record: InboxSteps }
   | { v: 1; seq: number; at: string; kind: "initiative"; id: string; record: InboxInitiative }
   | { v: 1; seq: number; at: string; kind: "thread_pull"; id: string; record: InboxThreadPull }
-  | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread };
+  | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread }
+  | { v: 1; seq: number; at: string; kind: "comment_reply"; id: string; record: InboxCommentReplyRecord }
+  | { v: 1; seq: number; at: string; kind: "comment_send"; id: string; record: InboxCommentSend };
 
 // ─────────────────────────────── Health ───────────────────────────────
 

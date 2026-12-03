@@ -31,6 +31,9 @@ packages/ui/components/inbox-thread/field/ComposerFieldBase.dom.test.tsx
 packages/ui/components/inbox-thread/reply/useReplyComposer.dom.test.tsx
 packages/ui/components/inbox-thread/reply/ReplyBox.dom.test.tsx
 packages/ui/components/inbox-thread/reply/openSkillsFromBox.dom.test.tsx
+packages/ui/components/inbox-thread/SentThreads.test.tsx
+packages/ui/components/inbox-thread/CommentListMeta.test.tsx
+packages/ui/components/CompletionOverlay.test.tsx
 packages/ui/components/Viewer.vimMode.integration.test.tsx
 packages/ui/components/CodeFilePopout.lineScroll.test.tsx
 packages/ui/components/CodeFilePopout.windowsPath.test.tsx
@@ -421,6 +424,8 @@ packages/inbox/messageDelete.test.tsx
 packages/inbox/messageRedraws.test.tsx
 packages/inbox/linkedMessageDelete.test.tsx
 packages/inbox/messageArming.test.tsx
+packages/inbox/sentComments.dom.test.tsx
+packages/inbox/sentThreadsUnfold.dom.test.tsx
 packages/inbox/feedbackDialog.test.tsx
 packages/ui/components/HumanOnlySkillNotice.test.tsx
 packages/ui/components/MenuVersionSection.test.tsx
@@ -596,6 +601,8 @@ packages/editor/App.htmlChrome.test.tsx
 packages/editor/App.sidebarTabsAgentTerminal.test.tsx
 packages/editor/App.htmlLinkDraft.test.tsx
 packages/editor/App.decisionControl.test.tsx
+packages/editor/App.annotationReply.test.tsx
+packages/editor/App.reviewLoop.test.tsx
 packages/editor/App.planDecisionControl.test.tsx
 packages/editor/App.planRevision.test.tsx
 packages/editor/App.liveVersion.test.tsx
@@ -618,6 +625,7 @@ packages/review-editor/components/imeEscape.review.test.tsx
 packages/review-editor/components/ReviewSidebar.outdated.test.tsx
 packages/ui/components/HtmlSurfaceControls.test.tsx
 packages/ui/components/AnnotationPanel.unanchored.test.tsx
+packages/ui/components/AnnotationPanel.cardActions.test.tsx
 packages/ui/components/AnnotationPanel.breakUi.test.tsx
 packages/ui/hooks/useHtmlRefresh.test.tsx
 packages/ui/hooks/useSharing.contentRevision.test.tsx
@@ -633,6 +641,8 @@ packages/ui/components/StickyHeaderLane.test.tsx
 packages/editor/actionsLabelMode.test.ts
 packages/ui/webmcp/useToolset.seam.test.tsx
 packages/ui/components/AnnotationPanel.inReplyTo.test.tsx
+packages/ui/components/AnnotationPanel.reply.test.tsx
+packages/ui/components/AnnotationPanel.passage.test.tsx
 packages/editor/webmcp/useDocumentWebMcp.toggle.test.tsx
 packages/editor/components/AppHeader.webmcpIndicator.test.tsx
 packages/ui/components/MathBlock.firstPaint.test.tsx
@@ -663,6 +673,7 @@ packages/ui/components/Viewer.crossBlockRestore.test.tsx
 packages/ui/components/Viewer.restoreMovedAnchors.test.tsx
 packages/ui/components/Viewer.questionContract.test.tsx
 packages/ui/components/Viewer.alertDraftRestore.test.tsx
+packages/ui/components/Viewer.belowBlock.test.tsx
 packages/ui/components/Viewer.belowTitle.test.tsx
 packages/ui/components/Viewer.sourceLineNumbers.test.tsx
 packages/ui/components/Viewer.sourceLineNumbers.toggle.test.tsx

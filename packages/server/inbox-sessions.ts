@@ -41,6 +41,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { isInboxCommentSendId } from "@plannotator/core/inbox-comment-sends";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
@@ -456,6 +457,8 @@ export function createInboxLiveSessions(options: {
   firstSeen?: InboxFirstSeen;
   /** The person's New message was just written (not a replay): inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
+  /** The person's sent comments are on: their comment sends wait on a session too (clocks, Send now). */
+  commentSendsOn?: () => boolean;
 }) {
   const { store, serverSession } = options;
   const now = options.now ?? Date.now;
@@ -588,7 +591,9 @@ export function createInboxLiveSessions(options: {
       return;
     }
     if (entry.busy !== true && !clocks) return;
-    const pending = pendingOf(session, { tags: entry.tags }).map((item) => item.message);
+    // The person's replies, and the comment sends waiting alone (sent comments on), each by its item id.
+    const sends = options.commentSendsOn?.() === true ? [...store.pendingWakeItemsFor(new Set([session, ...continuations.inheritedBy(session)]), { tags: entry.tags, sends: true }).values()].flat().filter((item) => !item.message) : [];
+    const pending: { id: string }[] = [...pendingOf(session, { tags: entry.tags }).map((item) => item.message), ...sends];
     if (clocks) {
       const ids = new Set(pending.map((item) => item.id));
       for (const id of [...clocks.keys()]) if (!ids.has(id)) clocks.delete(id);
@@ -805,7 +810,13 @@ export function createInboxLiveSessions(options: {
   /** The session `session`'s connection acts as for item `itemId`: itself, or the session it stands in for that the item goes to. */
   const actingFor = (session: string, itemId: string): string => {
     const message = store.message(itemId);
-    if (!message || store.isFor(message, session)) return session;
+    if (!message) {
+      // A comment send waiting alone (`snd_…`, sent comments on): the session it is addressed or tagged to.
+      const send = store.commentSend(itemId);
+      const to = send ? [send.to.session, ...(send.tags ?? []).map((tag) => tag.session)] : [];
+      return to.includes(session) ? session : (continuations.inheritedBy(session).find((old) => to.includes(old)) ?? session);
+    }
+    if (store.isFor(message, session)) return session;
     return continuations.inheritedBy(session).find((old) => store.isFor(message, old)) ?? session;
   };
 
@@ -1575,6 +1586,7 @@ export function createInboxLiveSessions(options: {
    * running turn (`send_now_unavailable`), or once delivered.
    */
   const sendNow = (messageId: string, session: string | null = null) => {
+    if (isInboxCommentSendId(messageId)) return sendCommentsNow(messageId, session);
     const message = store.message(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     // A tagged session's own line (approval "inbox-tag-agents"): its own Send now.
@@ -1592,6 +1604,21 @@ export function createInboxLiveSessions(options: {
       );
     }
     return store.requestDeliverNow(messageId, tag ? tag.session : null);
+  };
+
+  /** Send now for the person's comment send (`snd_…`), on the same terms as a reply's. */
+  const sendCommentsNow = (id: string, session: string | null) => {
+    if (options.commentSendsOn?.() !== true) throw new InboxError("persistent_comments_off", "Sent comments are not kept in view.");
+    const send = store.commentSend(id);
+    if (!send) throw new InboxError("message_not_found", `No comment send ${id}.`);
+    const connection = connectionOf(session ?? send.to.session);
+    if (!connection?.send_now) {
+      throw new InboxError(
+        "send_now_unavailable",
+        connection ? "This agent's connection cannot take a message mid-turn; it gets it when its turn ends." : "That session is not connected now; it gets this when it is back.",
+      );
+    }
+    return store.requestCommentSendNow(id, session);
   };
 
   /** When `session` last went idle, live or not; null when never seen idle (Tidy's "Nothing to change"). */

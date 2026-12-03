@@ -35,6 +35,8 @@ export interface FoldState {
   shown: number[];
   /** The messages the last step brought in: they fade in once (`data-fold-new`). */
   stepped: ReadonlySet<string>;
+  /** Messages opened once for a comment thread still open on them (sentComments.ts `unfoldOpenThreads`). */
+  kept?: ReadonlySet<string>;
 }
 
 /** Messages one step of the middle fold brings in, just above the newer ones (approval "inbox-thread-fold-steps"). */

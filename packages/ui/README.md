@@ -443,6 +443,30 @@ by). Use it instead of inserting into the Viewer's DOM.
 
 See HANDOFF.md § "Viewer `belowTitle` (published in ui 0.54.0)".
 
+#### Content under a block (`Viewer.belowBlock`; Unreleased)
+
+`belowBlock?: (block) => ReactNode` draws a host's node right under one of
+the document's blocks, e.g. the comment threads on it (the Inbox's sent
+comments). The Viewer asks for each block in body order.
+
+- **Where.** A list item's node goes right after that item, inside its
+  list; any other block's right after the block (a table, a code block or a
+  diagram as a whole).
+- **Outside the document text, positions unchanged.** Each wrapper
+  `[data-viewer-below-block]` (its `data-below-block` the block's id) is
+  `annotation-exclude`, `data-pinpoint-ignore`, `data-print-hide`, with no
+  `data-block-id`, as `belowTitle`'s is, and the highlighter stores and
+  restores comment positions as if no slot were there. A selection inside a
+  slot makes no comment and opens no toolbar. Match the wrapper by presence,
+  not by value.
+- **A slot never remounts its block.** It is a sibling with a key of its
+  own, so one that appears later keeps the block and the highlight painted
+  on it.
+- **Absent is absent.** No prop, or a nullish or boolean result for a block,
+  draws no wrapper: the DOM is exactly the one without the prop.
+
+See HANDOFF.md § "Viewer `belowBlock` (Unreleased)".
+
 ### Diagram engine (`components/diagram`; 0.41.0)
 
 One renderer slot and one canvas render every Mermaid and Graphviz diagram — the fences in `Viewer` (`MermaidBlock`, `GraphvizBlock`), their popout, and whatever a host renders itself. `DiagramViewer` from `@plannotator/ui/components/diagram` takes `kind`, `source`, `theme` (`{ colorTheme, mode, shadowAmount? }`), `comments: DiagramComment[]` and `onCreateComment(anchor, text, additionalTargets)`; pass `onSave(source) => Promise<{ status: 'ok' } | { status: 'stale', currentSource }>` to get the Source pane (left of the canvas on desktop, under it on the phone; `readOnlySource` shows it without Save), and `sourceOpen` to toggle it. Zoom, pan and fit are the canvas's (wheel, drag, `+` `-` `0`, arrow keys); a click opens the composer at the part beneath while a drag pans (4 px threshold, 10 px for a finger), nothing highlights on a plain mouse-over (the ring under the pointer needs the platform modifier held), every edge carries an invisible 14 px hit path in one top layer and a click is resolved by priority over everything under the pointer (node, then edge, then cluster; an edge label is its edge), a click on no part comments on the whole diagram (kind `diagram`), sequence diagrams are addressable (actors, messages, notes, frames), a saved comment paints a ring and a numbered badge from the array order, and every comment re-resolves against each render through the engine's finder (id, then label, then unanchored — reported through `onUnanchoredChange`). The anchor is `DiagramAnchor` from `@plannotator/core/diagram-anchor` (`{ v: 1, family, kind, id | from + to, label, sourceLine }`, document lines), and Plannotator stores it as `Annotation.diagramAnchor`. Runtime slots: `utils/mermaid` (as before) and `utils/graphviz` (new, same shape, `@viz-js/viz` pinned `3.31.0`), each lazy on first use or filled by the host. `DiagramPopout` is the full-size viewer in the `PopoutDialog` chrome. See HANDOFF.md § "Diagram engine (0.41.0)" for every export, the adapter, the sanitizer and the migration notes.
@@ -620,15 +644,48 @@ slot and mentions on the edit box (0.45.0)".
   their own (the Inbox sorts a video's comments by the moment they are at).
   Ties keep creation order; replies still thread under their parent. Omit it
   and the panel sorts by creation exactly as before.
-- **`title?`, `titleNote?`, `cardParts?: (annotation) => { quote?, images?, text? }`**
+- **`title?`, `titleNote?`, `cardParts?: (annotation) => { quote?, images?, text?, actions?, reply? }`**
   (ui 0.53.0; `text` ui 0.54.0) — the header's title (default "Annotations")
   and a quiet note at its right, and per card whether the built-in quote,
   image row and comment text are drawn (the Inbox's video comments draw the
   moment and the frame in `renderCardHeader` instead). `text: false` treats
   the stored text as the host's stand-in, not the person's words: it is not
   drawn and the card's edit box starts empty (the Inbox's drawing with no
-  words, whose text "See the marked-up image." is for the agent). Omit them
-  and the panel is as before.
+  words, whose text "See the marked-up image." is for the agent).
+  `actions: false` (Unreleased) draws the card without edit and delete (the
+  Inbox's sent comments) and keeps its Reply; `reply: false` (Unreleased)
+  takes the Reply off that card alone, and `passage: false` (Unreleased) the
+  offer to comment on a passage of its words. Omit them and the panel is as
+  before.
+- **`onReply?: (parentId, { text, mentions? }) => void | boolean | Promise<void | boolean>`**
+  (Unreleased) — the
+  person's Reply. Supplied (and not `readOnly`), each plan-annotation card of
+  the open document gets a Reply action that opens one box after the card's
+  own replies, where the reply will land; sending calls `onReply` and the host
+  adds the reply, built with `buildReplyAnnotation(parent, { id, text,
+  createdA, author, mentions })` from `utils/annotationReply` (the parent's
+  place and anchors, `inReplyTo`). A host that could not save the reply
+  answers `false`, or a promise of it (Unreleased): the box stays open with
+  its words. `mentions` follows the edit box's rule. Three cards take no
+  Reply: a region of an image, a checkbox toggle and a question's answer (a
+  general comment and a diff view comment do). Omit it and there is no action
+  and no box. Threads draw depth first whether or not you pass it: a reply to
+  a reply sits one indent step deeper, the same step at every level, and a
+  reply does not repeat its parent's quote.
+- **`onCommentPassage?: (parentId, { quote, offset }, { text, mentions? }) => void`,
+  `cardPassages?: (annotation) => { quote, offset }[]`** (Unreleased) — a
+  comment on a passage of a card's words (a sub-thread, as crit's). Supplied
+  (and not `readOnly`), words selected in one card's comment text, on the open
+  document, offer the package's selection toolbar, comment-only (Comment, Copy,
+  a letter typed starts the comment); Comment opens the panel's one box under
+  the card, the passage quoted at its head, and saving calls
+  `onCommentPassage`. `offset` is where the words start in the card's text as
+  drawn, whitespace runs counted as one (`@plannotator/core/passage`); a host
+  that could not save answers `false` and the box stays. `cardPassages` names
+  the passages to mark in a card's words (`mark[data-passage-mark]`). The
+  selection helpers and the toolbar are `utils/passageSelection` and
+  `components/PassageToolbar`. Omit them and a card's text is drawn exactly as
+  before.
 - **`renderCardBody?: (annotation) => ReactNode`** (ui 0.54.0) — the host's
   own body for a plan-annotation card, drawn where the comment text goes,
   inside the card (a click on it selects the card). The Inbox draws a
@@ -638,6 +695,12 @@ slot and mentions on the edit box (0.45.0)".
   `exportLinkedDocAnnotations`): one line printed under the entry's heading
   (the Inbox's `At 1:42 (102.4 s of 7:41)`). Never stored; an annotation
   without it exports byte-identically.
+- **Export: `commentIds`** (Unreleased) — an option of `exportAnnotations`,
+  and the optional last argument of `exportLinkedDocAnnotations`,
+  `exportMessageAnnotations`, `exportCodeFileAnnotations` and
+  `exportEditorAnnotations`: each entry's heading ends with its annotation's
+  own id, ` (id <id>)` (`commentIdSuffix`), for feedback an agent receives.
+  Off by default: a host that passes nothing exports byte-identically.
 
 ### Image annotator seams (`components/ImageAnnotator`; ui 0.54.0)
 
@@ -945,7 +1008,9 @@ import { GuideCard } from "@plannotator/ui/components/inbox-thread/GuideCard";
 @import "@plannotator/ui/inbox-thread.css";
 ```
 
-- **In the folder so far.** `icons` (`Icon`, `HostMark`, `AuthorMark`, `TabGlyph`, `TailscaleMark`), `Tip` (`Tip`, `isTextCut`), `FileName`, `GuideCard`, `SkillsLine`, `ReaskNote`, `reask` (the pure Re-ask rules), and `SnoozeMenu` (`SnoozeTimes`, the Snooze times and Pick a time views a host renders inside its own Base UI `Menu.Popup`, and `SnoozePicker`, the day and half-hour lists; the times come from `@plannotator/core/inbox-snooze`, and the part only calls `onPick(untilIso)`).
+- **In the folder so far.** `icons` (`Icon`, `HostMark`, `AuthorMark`, `TabGlyph`, `TailscaleMark`), `Tip` (`Tip`, `isTextCut`), `FileName`, `GuideCard`, `SkillsLine`, `ReaskNote`, `reask` (the pure Re-ask rules), `SnoozeMenu` (`SnoozeTimes`, the Snooze times and Pick a time views a host renders inside its own Base UI `Menu.Popup`, and `SnoozePicker`, the day and half-hour lists; the times come from `@plannotator/core/inbox-snooze`, and the part only calls `onPick(untilIso)`), and `SentThreads` (below).
+- **Comment thread boxes** (Unreleased; the Inbox's comments that stay after Send, experimental). `SentThreads` draws the threads on one block of a document as boxes, as crit's: the comment, its replies, and its sub-threads as boxes in the box under the message their passage is on; any box folds to one line by hand (its head's `▾`; a press on the line opens it, a draft's Send stays on it), and a resolved thread is folded by default once nothing under it is open. One code draws every box, at any depth and of any kind (a comment, a deletion, 👍 Looks good, a label): the same group of boxes and the same room above and below at every depth, and the same head (`SentChips`: the kind when it is not a comment, its round or "Not sent", its send's status, Live, "✓ Resolved", "Unanchored" for a box placed at the end because its passage was not found, a sub-thread's included). A host places its threads with `sentThreadSlots` (under the block each passage starts in, then at the document's end the general comments and the Unanchored ones), and passes `onLook` to hear of a press in a box (the box and each box around it). It takes the threads as core's `InboxAnnotationRecord`s, their rounds, replies, sub-threads and passages as a `SentCommentsTree`, one surface's `useSentThreadsView`, and the person's `onOpen`, `onResolve`, `onReply` and `onSubThread`; each one left out draws no control. Two pure modules sit beside it, each on its own subpath as `reask`: `sentCommentsTree` (the tree's types, `sentCommentsParts`, which reads its replies, sub-threads and passages from core's thread view, `inboxCommentThreadView`, and `placeThreads`, the block each thread goes under, for `Viewer`'s `belowBlock`) and `shortLabel` (the one-line quote). With comment sends (the Inbox's transport where the person's comments reach the agent as records of their own), a host also passes `onSend` (a draft, the comment, a reply under one or a sub-thread, gets Send, which sends it alone at once) and the tree's optional `statuses` (what became of each sent element: `SENT_STATUS_WORDS`, Queued, Delivered, Read, Working, Replied), `live` (a thread whose next replies go on their own) and `fresh` (an agent's reply not seen yet, New), which `sentCommentsParts` reads from the thread view too; `SentSendButton` and `SentStatusChip` are the same Send and status chip for a host's own card. Left out, nothing of them is drawn. The threads may be any client's records (`SentThreadRecord`: an id, the drawing data, what carried it, a sub-thread's parent), so a host with no records of its own (Plannotator's screens under the review loop) builds the same props from core's neutral thread view alone with `sentThreadsFromView` (`@plannotator/core/review-loop-threads`' `ReviewThreadView`, plus its own drafts beside it); a comment with no passage says "General comment" at its head. A resolved thread reads at a glance: the success colour on its "✓ Resolved" chip, its frame and its passage's bar.
+- **A flat list's line** (Unreleased). `CommentListMeta` is what a host's existing list of comments adds under one comment once comments go in rounds, one comment per item and no tree: its round or "Not sent", its send's status, "✓ Resolved" with Resolve or Reopen, Send for a draft, and "↳ N replies under the passage" (`repliesUnderPassage`), never the replies' words. `SentListLine` reads it from the boxes' `SentCommentsTree` for one entry (its id, what carried it, a reply or not), so every list says what the comment's box says. Drawn with Tailwind's theme tokens (no `ib-` rule).
 - **Host-neutral.** A part takes what it shows as props, over core's `InboxMessageWire`, `InboxAttachmentState` and related types. It makes no request and reads no route, hash, cookie or storage. `tests/inbox-thread-parts-host-neutral.test.ts` fails if one does.
 - **Tooltips.** `Tip` portals into the nearest `[data-pn-tooltip-root]`, so put that attribute on your `.pn-inbox` root, the same element: the sheet styles nothing outside that root. Without a `TooltipProvider`, each `Tip` keeps its own 150 ms delay.
 - **Styles.** The parts draw with the Inbox's `ib-` classes, and those rules stay in `packages/inbox/inbox.css`, their only source. `@plannotator/ui/inbox-thread.css` is generated from that file at `prepack` (the pattern of `bridge-script.asset.js`; gitignored, in `files`). It is the whole sheet, about 560 KB raw and 79 KB gzipped, not a subset. What a host has to do is under "Consuming it".

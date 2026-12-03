@@ -40,6 +40,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
+  INBOX_COMMENTS_POLL_FIELD,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
@@ -581,6 +582,8 @@ export class InboxWake {
   private readonly settled = new Set<string>();
   /** Delivered, not yet acknowledged to the Inbox. */
   private readonly unacked = new Set<string>();
+  /** The comment sends each delivered command carried (`comments.sends`): its acknowledgement names them. */
+  private readonly ackSends = new Map<string, string[]>();
   /** Names this wake in the session's lease. */
   private readonly instanceId = randomUUID();
   private readonly leaseFile: string;
@@ -837,6 +840,8 @@ export class InboxWake {
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
+        // Comment sends: a thread's waiting sends come as one command, and `delivered` names them.
+        [INBOX_COMMENTS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),
@@ -939,6 +944,7 @@ export class InboxWake {
       writeQuietly(join(claim, "delivered"), new Date().toISOString());
       this.settle(command.id);
       this.unacked.add(command.id);
+      if (command.comments) this.ackSends.set(command.id, command.comments.sends);
       await this.acknowledge(command.id);
       return;
     }
@@ -965,15 +971,20 @@ export class InboxWake {
     writeQuietly(join(claim, "delivered"), new Date().toISOString());
     this.settle(command.id);
     this.unacked.add(command.id);
+    if (command.comments) this.ackSends.set(command.id, command.comments.sends);
     await this.acknowledge(command.id);
   }
 
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */
   private async acknowledge(id: string): Promise<void> {
-    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "delivered", id });
+    const sends = this.ackSends.get(id);
+    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "delivered", id, ...(sends ? { sends } : {}) });
     if (!response) return;
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
-    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id);
+    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {
+      this.unacked.delete(id);
+      this.ackSends.delete(id);
+    }
   }
 }
 

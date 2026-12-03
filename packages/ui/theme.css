@@ -671,6 +671,7 @@
   --color-surface-0: var(--surface-0);
   --color-surface-1: var(--surface-1);
   --color-surface-2: var(--surface-2);
+  --color-thread-agent: var(--thread-agent);
   /* Comment-annotation indicator color. Defaults to each theme's
    * --accent-text (see :root below), which is --accent unless the theme sets
    * its own; "simple" also overrides --annotation-comment directly. */
@@ -697,6 +698,29 @@
 
 /* Base styles — apply regardless of theme */
 @layer base {
+  /* Every element a press acts on shows the hand, in every app that imports this theme (the screens, the code
+   * review, the Inbox): Tailwind v4's preflight leaves a button at the default cursor. A disabled one keeps the
+   * default. `:where` weighs nothing, so a component's or a utility's own cursor (`cursor-default`, `cursor-text`,
+   * `disabled:cursor-default`) still decides. */
+  :where(
+    button,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="radio"],
+    summary,
+    label[for],
+    select,
+    input:is([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="range"])
+  ):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
   /* Extended tokens — derived from Plannotator's theme vars so they adapt to
    * all themes. These cover gaps between Plannotator's base token set and what
    * the surface/sidebar-aware components expect. Themes that pin explicit
@@ -729,6 +753,11 @@
     /* Comment-annotation color follows the theme's accent text unless the
      * theme overrides it (neutral themes whose accent is an illegible gray). */
     --annotation-comment: var(--accent-text);
+    /* The ground of an agent's message in a comment thread (ui `SentThreads`'
+     * boxes, the comments panel's cards), the person's staying on the ground
+     * under it: a few percent of the foreground over whatever is there, so the
+     * two alternate barely, at any depth. Less on dark, where a step shows more. */
+    --thread-agent: color-mix(in oklch, var(--foreground) 3%, transparent);
     /* Sensible amber default so a "warning" color utility exists even for
      * themes that don't define --warning. Matches the plannotator theme;
      * per-theme files override these. */
@@ -774,6 +803,7 @@
   }
 
   .light {
+    --thread-agent: color-mix(in oklch, var(--foreground) 4%, transparent);
     --warning: oklch(0.55 0.18 85);
     --warning-foreground: oklch(0.18 0.02 260);
     --terminal-bright-red: color-mix(in oklab, var(--destructive) 84%, black);

@@ -35,7 +35,7 @@ import { lstat, open, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, relative as relativeTo, resolve as resolvePath, sep } from "node:path";
 import { htmlAssetPathRefused, isWithinDirectory } from "@plannotator/shared/html-assets-node";
 import { HTML_ASSET_DOCUMENT_CSP, htmlAssetDocumentHeaders, htmlAssetHeaders, MAX_HTML_ASSET_DOCUMENT_BYTES, refusesHiddenHtmlAssetPath } from "@plannotator/shared/html-assets";
-import { INBOX_ANNOTATION_CURRENT, isInboxTextKind, readInboxAttachmentKind, type InboxAttachment } from "@plannotator/core/inbox-types";
+import { INBOX_ANNOTATION_CURRENT, isInboxTextKind, readInboxAttachmentKind, type InboxAnnotationRecord, type InboxAttachment } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import {
   checkCurrentAsync,
@@ -276,6 +276,22 @@ export interface InboxAttachmentRoutesContext {
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /**
+   * Whether sent comments stay in the window (experimental
+   * "persistent-comments", read on every request): the thread's files list
+   * them as `sent_comments` with the agents' replies under them
+   * (`comment_replies`), and the window may mark one unanchored, or the
+   * person resolve one, reply under it or comment on a passage of it. Absent: off.
+   */
+  persistentCommentsOn?: () => boolean;
+  /** The person's comment just saved (a reply, a sub-thread, a comment): when it goes on its own it goes now (inbox-comment-sends.ts `liveComment`). Absent: it stays a draft. */
+  liveComment?: (record: InboxAnnotationRecord) => { annotation: InboxAnnotationRecord };
+  /** A thread's Live mode in force (inbox-comment-sends.ts `inboxThreadLiveMode`). Absent: off. */
+  liveMode?: (threadId: string) => { on: boolean; since: string };
+  /** The Live mode by default (config `reviewLiveMode`), read each time. Absent: off. */
+  liveModeDefault?: () => boolean;
+  /** The same reply saved again once it went on its own: its answer again, or null (inbox-comment-sends.ts). */
+  liveCommentReplyAgain?: (commentId: string, annotation: Record<string, unknown>) => { annotation: InboxAnnotationRecord } | null;
 }
 
 type Version = "current" | "sent";
@@ -344,6 +360,18 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         annotations: store.pendingAnnotations(threadId),
         // The comments a Send already carried, for the file view's earlier comments (additive: a reader that does not know it draws nothing extra).
         earlier_annotations: store.earlierAnnotations(threadId),
+        // The comments a Send carried, kept in view, and the agents' replies under them (experimental; additive:
+        // absent while off or from an older Inbox). The person's replies are comments: drafts, or sent, as above.
+        // Each agent's reply carries its seq, so the window marks the ones newer than the person's look.
+        ...(context.persistentCommentsOn?.()
+          ? {
+              sent_comments: store.sentAnnotations(threadId),
+              // The thread's Live mode in force (the person's, else the default): every thread live but those turned Unlive.
+              live_mode: context.liveMode?.(threadId) ?? { on: false, since: "" },
+              comment_replies: store.commentReplies(threadId).map((reply) => ({ ...reply, seq: store.commentReplyCursor(reply.id) ?? undefined })),
+              comment_sends: store.commentSends(threadId),
+            }
+          : {}),
       });
     }
 
@@ -653,7 +681,8 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
         version: body.version,
         annotation: annotationFromBody(body),
       });
-      return json({ annotation: record });
+      // In the thread's Live mode a new comment goes as soon as it is saved (experimental "persistent-comments").
+      return json(context.persistentCommentsOn?.() ? (context.liveComment?.(record) ?? { annotation: record }) : { annotation: record });
     }
 
     // A comment on the text of an agent's message (approval
@@ -665,7 +694,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
-      return json({ annotation: store.saveMessageAnnotation(messageAnnotation[1]!, annotationFromBody(body)) });
+      const record = store.saveMessageAnnotation(messageAnnotation[1]!, annotationFromBody(body));
+      // In the thread's Live mode a new comment goes as soon as it is saved (experimental "persistent-comments").
+      return json(context.persistentCommentsOn?.() ? (context.liveComment?.(record) ?? { annotation: record }) : { annotation: record });
     }
 
     // A comment on the diff of the guided review a message carries: the review
@@ -685,6 +716,79 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       return json({ annotation: store.removeAnnotation(remove[1]!) });
+    }
+
+    // A sent comment's words no longer found in the file the window shows, or found again (experimental "persistent-comments").
+    const unanchored = /^\/api\/inbox\/annotations\/([A-Za-z0-9_.:-]+)\/unanchored$/.exec(path);
+    if (unanchored) {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (!context.persistentCommentsOn?.()) return json({ error: "Sent comments are not kept in view.", code: "persistent_comments_off" }, 409);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      if (typeof body.unanchored !== "boolean") throw new InboxError("validation_error", "unanchored: a boolean.", { field: "unanchored" });
+      return json({ annotation: store.markAnnotationUnanchored(unanchored[1]!, body.unanchored) });
+    }
+
+    // The person resolves a sent comment, or opens it again (experimental "persistent-comments"). No agent tool does.
+    const resolve = /^\/api\/inbox\/annotations\/([A-Za-z0-9_.:-]+)\/resolve$/.exec(path);
+    if (resolve) {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (!context.persistentCommentsOn?.()) return json({ error: "Sent comments are not kept in view.", code: "persistent_comments_off" }, 409);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      if (typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: a boolean.", { field: "resolved" });
+      return json({ annotation: store.resolveAnnotation(resolve[1]!, body.resolved) });
+    }
+
+    // The person turns Live on or off on a sent comment or sub-thread: under it, their replies go on their own (experimental "persistent-comments").
+    const live = /^\/api\/inbox\/annotations\/([A-Za-z0-9_.:-]+)\/live$/.exec(path);
+    if (live) {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (!context.persistentCommentsOn?.()) return json({ error: "Sent comments are not kept in view.", code: "persistent_comments_off" }, 409);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      if (typeof body.live !== "boolean") throw new InboxError("validation_error", "live: a boolean.", { field: "live" });
+      return json({ annotation: store.setAnnotationLive(live[1]!, body.live, context.liveModeDefault?.() === true) });
+    }
+
+    // The person turns a thread's Live mode on or off: every comment thread in it live, and a new comment or
+    // sub-thread sent as soon as it is saved (experimental "persistent-comments"). The window sends the drafts first.
+    const liveMode = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/live-mode$/.exec(path);
+    if (liveMode) {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (!context.persistentCommentsOn?.()) return json({ error: "Sent comments are not kept in view.", code: "persistent_comments_off" }, 409);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      if (typeof body.live !== "boolean") throw new InboxError("validation_error", "live: a boolean.", { field: "live" });
+      store.setThreadLiveMode(liveMode[1]!, body.live);
+      return json({ live_mode: context.liveMode?.(liveMode[1]!) ?? { on: body.live, since: "" } });
+    }
+
+    // The person's reply under a sent comment, a draft the next Send carries (experimental "persistent-comments").
+    const reply = /^\/api\/inbox\/annotations\/([A-Za-z0-9_.:-]+)\/replies$/.exec(path);
+    if (reply) {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (!context.persistentCommentsOn?.()) return json({ error: "Sent comments are not kept in view.", code: "persistent_comments_off" }, 409);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      const annotation = body.annotation && typeof body.annotation === "object" && !Array.isArray(body.annotation) ? (body.annotation as Record<string, unknown>) : {};
+      const again = context.liveCommentReplyAgain?.(reply[1]!, annotation);
+      if (again) return json(again);
+      const saved = store.saveCommentReply(reply[1]!, annotation);
+      return json(context.liveComment?.(saved) ?? { annotation: saved });
+    }
+
+    // The person's sub-thread on a passage of a message of a comment thread, a draft the next Send carries (experimental "persistent-comments").
+    const subThread = /^\/api\/inbox\/annotations\/([A-Za-z0-9_.:-]+)\/subthreads$/.exec(path);
+    if (subThread) {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (!context.persistentCommentsOn?.()) return json({ error: "Sent comments are not kept in view.", code: "persistent_comments_off" }, 409);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      const annotation = body.annotation && typeof body.annotation === "object" && !Array.isArray(body.annotation) ? (body.annotation as Record<string, unknown>) : {};
+      const saved = store.saveSubThread(subThread[1]!, annotation);
+      // In the thread's Live mode a new sub-thread goes as soon as it is saved.
+      return json(context.liveComment?.(saved) ?? { annotation: saved });
     }
 
     const deleteThread = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/delete$/.exec(path);

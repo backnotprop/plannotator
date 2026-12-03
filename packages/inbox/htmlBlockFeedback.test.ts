@@ -56,7 +56,7 @@ describe('the text a Send carries', () => {
         '',
         "I've reviewed this message and have 1 piece of feedback:",
         '',
-        '### 1. Feedback on: "Pro, W3"',
+        '### 1. Feedback on: "Pro, W3" (id h1)',
         'HTML block 1 in the message, lines 3–40',
         '',
         '````html',
@@ -95,13 +95,13 @@ describe('the text a Send carries', () => {
     const fenced = lines.slice(lines.indexOf('````html') + 1, lines.lastIndexOf('````'));
     expect(fenced.some((line) => line.startsWith('````'))).toBe(false);
     const outside = [...lines.slice(0, lines.indexOf('````html')), ...lines.slice(lines.lastIndexOf('````') + 1)];
-    expect(outside.filter((line) => /^#{1,6} /.test(line))).toEqual(['# Feedback on your messages', '## Feedback on your message from 2:58 PM (msg_A)', '### 1. Feedback on: "A paragraph"']);
+    expect(outside.filter((line) => /^#{1,6} /.test(line))).toEqual(['# Feedback on your messages', '## Feedback on your message from 2:58 PM (msg_A)', '### 1. Feedback on: "A paragraph" (id h1)']);
     expect(text).toContain('> Tighten this.');
   });
 
   test('a comment on words selected inside a block has the location and no element lines', () => {
     const text = messageFeedback([record('h1', 'Weekly signups', 'Say which weeks.', { htmlBlockAnchor: { v: 1, index: 2, id: ID, sourceLine: [12, 12] } })], time);
-    expect(text).toContain(['### 1. Feedback on: "Weekly signups"', 'HTML block 2 in the message, line 12', '', '> Say which weeks.'].join('\n'));
+    expect(text).toContain(['### 1. Feedback on: "Weekly signups" (id h1)', 'HTML block 2 in the message, line 12', '', '> Say which weeks.'].join('\n'));
   });
 
   test('a comment on several elements lists the others, as an attached page does', () => {
@@ -127,7 +127,7 @@ describe('the location line', () => {
 describe('an element with no text of its own (a bar of a chart)', () => {
   test("is named by its label, not by the bridge's placeholder, in the agent's text and in the list", () => {
     const bar = record('h1', '[element: Pro, W3]', 'Label it.', BAR);
-    expect(messageFeedback([bar], time)).toContain('### 1. Feedback on: "Pro, W3"\nHTML block 1 in the message, lines 3–40\n');
+    expect(messageFeedback([bar], time)).toContain('### 1. Feedback on: "Pro, W3" (id h1)\nHTML block 1 in the message, lines 3–40\n');
     expect(messageFeedback([bar], time)).not.toContain('[element:');
     expect(recordQuote(bar)).toBe('Pro, W3');
   });

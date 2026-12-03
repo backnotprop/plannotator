@@ -12,6 +12,7 @@ import type { SkillCatalogEntry } from '../../../utils/skillReferences';
  * where the thread's canvas is available (`canvas`: the reply box's + → Canvas
  * is there), every other entry as listed.
  */
+// Copied, without /canvas, in packages/server/inbox-comment-send-delivery.ts (`commentSendSkillOffered`), which cannot import ui: change both together.
 export function inboxSkillFilter(reviewed: boolean, canvas = false): (entry: SkillCatalogEntry) => boolean {
   return (entry) => entry.root !== 'plannotator' || (entry.name === CANVAS_SKILL.name ? canvas : reviewed || inboxReviewSkill(entry.name)?.afterReview !== true);
 }

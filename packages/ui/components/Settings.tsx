@@ -503,6 +503,8 @@ function parseCCLabels(json: string | null): CCLabelConfig[] {
 
 const CommentsTab: React.FC = () => {
   const conventionalComments = useConfigValue('conventionalComments');
+  const persistentComments = useConfigValue('persistentComments');
+  const reviewLiveMode = useConfigValue('reviewLiveMode');
   const labelsJson = useConfigValue('conventionalLabels');
   const [labels, setLabels] = useState(() => parseCCLabels(labelsJson));
 
@@ -538,6 +540,17 @@ const CommentsTab: React.FC = () => {
 
   return (
     <>
+      {persistentComments && (
+        <>
+          <ToggleSwitch
+            checked={reviewLiveMode}
+            onChange={(v) => configStore.set('reviewLiveMode', v)}
+            label="Live mode by default"
+            description="Every review starts in Live mode: every thread live, each new comment sent as soon as it is saved. A review's own Live mode switch wins."
+          />
+          <div className="border-t border-border" />
+        </>
+      )}
       <ToggleSwitch
         checked={conventionalComments}
         onChange={(v) => configStore.set('conventionalComments', v)}

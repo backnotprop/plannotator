@@ -63,7 +63,7 @@ describe('notes on the person\x27s own messages', () => {
         '',
         "I've reviewed this message and have 1 piece of feedback:",
         '',
-        '### 1. Feedback on: "two, four and eight seconds"',
+        '### 1. Feedback on: "two, four and eight seconds" (id c1)',
         '> Cap the total wait.',
         '',
         '---',
@@ -74,7 +74,7 @@ describe('notes on the person\x27s own messages', () => {
         '',
         '## Feedback on my message from 2:58 PM (msg_ME)',
         '',
-        '### 1. Note on: "Keep the old URL"',
+        '### 1. Note on: "Keep the old URL" (id c2)',
         '> I meant the machines page too.',
         '',
         '---',
@@ -107,7 +107,7 @@ describe('a comment on a question', () => {
     const onContext = record('q2', 'list of linked computers', 'And their names.', 'msg_Q', { blockId: 'block-1' });
     expect(questionCommentLine(of(onContext), QUESTION)).toBe('In question 1: "Should the machines page sit under Accounts, or get its own entry?"');
     const text = messageFeedback([onPrompt], time, { bodies: new Map([['msg_Q', QUESTION]]) });
-    expect(text).toContain('### 1. Feedback on: "sit under Accounts"\nIn question 1: "Should the machines page sit under Accounts, or get its own entry?"\n> Not under Accounts.\n');
+    expect(text).toContain('### 1. Feedback on: "sit under Accounts" (id q1)\nIn question 1: "Should the machines page sit under Accounts, or get its own entry?"\n> Not under Accounts.\n');
   });
 
   test("on a choice's label or description: the choice's line", () => {
@@ -116,7 +116,7 @@ describe('a comment on a question', () => {
     const onDescription = record('q4', 'keeps the sidebar short', 'It is long already.', 'msg_Q', { blockId: 'block-1' });
     expect(questionCommentLine(of(onDescription), QUESTION)).toBe('In question 1, choice "Under Accounts":');
     const text = messageFeedback([onLabel], time, { bodies: new Map([['msg_Q', QUESTION]]) });
-    expect(text).toContain('### 1. Feedback on: "Its own top-level entry"\nIn question 1, choice "Its own top-level entry":\n> Below Projects.\n');
+    expect(text).toContain('### 1. Feedback on: "Its own top-level entry" (id q3)\nIn question 1, choice "Its own top-level entry":\n> Below Projects.\n');
   });
 
   test('words outside the question have no line; a message with no question is unchanged', () => {

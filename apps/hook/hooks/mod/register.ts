@@ -113,6 +113,7 @@ import {
   resolveInboxReminderRules,
   inboxAgentWordsOf,
   resolveInboxToolEnabled,
+  resolveReviewLoopEnabled,
   resolvePlanReviewEnabled,
   isPanelEntrypoint,
   isDesktopCodeTabEntrypoint,
@@ -174,7 +175,13 @@ import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
-import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
+import {
+  PLANNOTATOR_TOOL_NAME,
+  PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION,
+  PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA,
+  plannotatorToolLoopDescription,
+  plannotatorToolLoopInputSchema,
+} from './tool'
 
 // Minimal local types: the engine's declarations are written by `/plugin-types`
 // and not vendored here.
@@ -314,10 +321,12 @@ function hostOf($: Engine, debugPath: string | null): Host {
     toast: (text) => $.ui.toast(text),
     messages: async () => {
       const messages = await $.session.messages()
-      return (Array.isArray(messages) ? messages : []).map((message: { role: 'user' | 'assistant'; text: string }) => ({
-        role: message.role,
-        text: typeof message.text === 'string' ? message.text : '',
-      }))
+      return (Array.isArray(messages) ? messages : []).map((message: { role: 'user' | 'assistant'; text: string; toolResults?: unknown[] }) => {
+        const text = typeof message.text === 'string' ? message.text : ''
+        // A user row of tool results alone is no prompt: a round's turn goes on through it (recentAssistantTexts).
+        const toolResult = message.role === 'user' && Array.isArray(message.toolResults) && message.toolResults.length > 0 && !text.trim()
+        return { role: message.role, text, ...(toolResult ? { toolResult } : {}) }
+      })
     },
     fetch: (url, init) => $.http.fetch(url, init),
     abortTurn: (turnId) => $.turn.abort({ turnId }),
@@ -388,6 +397,8 @@ interface Allowed {
   reviews: boolean
   /** The Inbox reply wake: the link polls and delivers replies as turns. */
   wake: boolean
+  /** The review loop of the screens (experimental "persistent-comments", enabled.ts). */
+  reviewLoop: boolean
 }
 
 /** The session the Inbox files this one under: the T3 Code thread, else the Claude Code session itself. */
@@ -776,6 +787,8 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       place: () => placeOf($),
       // The Orca chat this session is: only Orca's own chat session (`panel` sorts out a nested run's inherited id).
       ...(settings.panel && settings.entrypoint === 'orca' ? { orcaChat: () => orcaChatOf($) } : {}),
+      // The review loop: the agent answers with the tool's `reply` once it is registered.
+      ...(settings.reviewLoop ? { reviewLoop: { toolReply: () => toolName !== null } } : {}),
       ...(inboxTools ? { inboxTools } : {}),
       ...(settings.t3Thread ? { inboxAs: inboxT3Agent(settings.t3Thread), inboxOwner: () => t3ThreadOwnHere($) } : {}),
       ...(settings.wake ? {} : { inboxWake: false }),
@@ -1138,6 +1151,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     entrypoint,
     reviews: features.reviews,
     wake: features.wake,
+    reviewLoop: resolveReviewLoopEnabled(await $.env.get('PLANNOTATOR_EXPERIMENTAL'), configText),
   }
 }
 
@@ -1164,13 +1178,14 @@ async function registerCommands($: Engine): Promise<void> {
 let toolName: string | null = null
 
 /** Register Claude's `plannotator` tool (tool.ts): agent-initiated opens get the slash commands' launch. */
-async function registerTool($: Engine): Promise<void> {
+async function registerTool($: Engine, reviewLoop: boolean): Promise<void> {
   try {
     const registered = await $.tool.register({
       // The tailscale variant: the mod's CLI launch can publish over the tailnet (#2166).
+      // With the review loop, also `reply` and `threads`: the mod carries a screen's sends to this session.
       name: PLANNOTATOR_TOOL_NAME,
-      description: PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION,
-      inputSchema: PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA,
+      description: reviewLoop ? plannotatorToolLoopDescription(PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION) : PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION,
+      inputSchema: reviewLoop ? plannotatorToolLoopInputSchema(PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA) : PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA,
     })
     toolName = registered && typeof registered.tool === 'string' ? registered.tool : null
   } catch (error) {
@@ -1443,7 +1458,7 @@ export function register(on: On) {
     if (allowed.reviews) await registerCommands($)
     // Decided once per process, here: the tool list is part of Claude's
     // prompt, so this tool never changes under a running session.
-    if (allowed.agentTool) await registerTool($)
+    if (allowed.agentTool) await registerTool($, allowed.reviewLoop)
     void checkedIn.then((reloaded) => {
       if (!reloaded || !allowed) return
       const registered = (!allowed.agentTool || toolName !== null) && (!allowed.inboxTool || inboxToolName !== null || silentInboxSpec !== null)

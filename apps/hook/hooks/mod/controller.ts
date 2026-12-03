@@ -8,8 +8,8 @@
  */
 
 import { AutoReload } from './auto-reload'
-import { BRIDGE_HOST, BRIDGE_MODES, bridgeBaseUrl, createBridge, type BridgeEnd, type BridgeHandle } from './bridge'
-import { deliveryFor, legacyResult, parseHostResult, type HostResultRecord, type SessionKind } from './delivery'
+import { BRIDGE_HOST, BRIDGE_MODES, bridgeBaseUrl, createBridge, type BridgeEnd, type BridgeHandle, type BridgeSendCommand } from './bridge'
+import { deliveryFor, legacyResult, parseHostResult, sendDeliveryFor, type HostResultRecord, type SessionKind } from './delivery'
 import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
@@ -21,6 +21,8 @@ import {
   CLAIM_EXIT,
   claimArgv,
   cleanupArgv,
+  rearmArgv,
+  takeResultArgv,
   stopArgv,
   STOP_EXIT,
   cliArgvFor,
@@ -45,6 +47,7 @@ import {
   recentAssistantTexts,
   SETTLED_BY,
   SETTLED_DIR,
+  SETTLED_RESULT,
   subjectFor,
   subjectFromServerTarget,
   wordsOf,
@@ -72,6 +75,10 @@ import {
   isOlderCliBundleRefusal,
   isOlderCliTailscaleRefusal,
   parsePlannotatorToolInput,
+  parsePlannotatorToolLoopInput,
+  plannotatorToolRepliedText,
+  PLANNOTATOR_TOOL_LOOP_UNAVAILABLE_TEXT,
+  type PlannotatorToolLoopInput,
   plannotatorDecisionSubject,
   plannotatorDistinctSubjects,
   plannotatorSameTarget,
@@ -138,6 +145,14 @@ export interface LaunchRecord {
   tailnet?: { ask: boolean }
   /** Opened by the tool with `tailscale: true`: a ready line without `tailnet` means a CLI too old for it. */
   tailscaleAsked?: boolean
+  /**
+   * The review loop: the person ended this review (its decision is Claude's)
+   * and its server stays up while its tab may reopen it (`reopenable` on the
+   * record). Watched still, for the bridge and its next decision, but no
+   * longer open: not in `list` or the status line. A `reopen` send opens it
+   * again; its server stopping is the quiet end.
+   */
+  ended?: boolean
 }
 
 /** What the mod says when a tool `tailscale` launch came up late from a CLI too old for it. */
@@ -155,6 +170,20 @@ export const HOST_STATUS_PATH = '/api/host/status'
 export const HOST_CLOSE_PATH = '/api/host/close'
 /** The code a current CLI's 404 carries while host control is off (packages/shared/host-control.ts). */
 export const HOST_CONTROL_DISABLED_CODE = 'host_control_disabled'
+/**
+ * The review loop's host paths and the code they answer while it is off for a
+ * review (copies of packages/shared/review-loop.ts; controller.test.ts keeps
+ * them equal).
+ */
+export const HOST_THREADS_PATH = '/api/host/threads'
+export const HOST_THREADS_REPLY_PATH = '/api/host/threads/reply'
+export const HOST_MESSAGES_PATH = '/api/host/messages'
+export const REVIEW_LOOP_OFF_CODE = 'review_loop_off'
+
+/** `reply` or `threads` on a review that has no comment threads (a code review, or the loop off for it). */
+function loopOffText(session: string): string {
+  return `${session} has no comment threads: the person did not send its comments in rounds. Answer in chat.`
+}
 
 function jsonObjectOf(text: string): Record<string, unknown> | null {
   try {
@@ -261,6 +290,9 @@ function recordOf(launch: LiveLaunch): LaunchRecord {
     leaseTick: _leaseTick,
     touchedAt: _touchedAt,
     checking: _checking,
+    messagePushed: _messagePushed,
+    sendStates: _sendStates,
+    keptWatched: _keptWatched,
     ...record
   } = launch
   return record
@@ -294,6 +326,15 @@ interface LiveLaunch extends LaunchRecord {
    * recent touch wins the watcher lease.
    */
   touchedAt: number
+  /** `last` under the review loop: the newest message id its server was last handed (`/api/host/messages`). */
+  messagePushed?: string
+  /** The review loop: what became of each send this process took for the review, across bridge loops. */
+  sendStates?: Map<string, 'received' | 'delivered'>
+  /**
+   * The review loop: the decision being settled leaves the review watched (its tab may reopen it). The bridge keeps
+   * polling while it goes in, whatever a `reopen` does to `ended` meanwhile; cleared once rearmed.
+   */
+  keptWatched?: boolean
 }
 
 interface WatcherLease {
@@ -355,6 +396,14 @@ export interface SessionInfo {
    * Inbox link starts without a touch, so a live lease another process holds stands.
    */
   healed?: boolean
+  /**
+   * The review loop of the screens (experimental "persistent-comments"): the
+   * bridges take a screen's sends and put them in the session, the tool
+   * answers `reply` and `threads`, and an open `last` screen gets the next
+   * messages. `toolReply`: the `plannotator` tool, with those actions, is
+   * registered. Absent: off.
+   */
+  reviewLoop?: { toolReply: () => boolean }
 }
 
 export class PlannotatorMod {
@@ -627,14 +676,19 @@ export class PlannotatorMod {
    * instance's own), or stranded (its claimant quit while waiting for Claude to
    * go idle), with the file holding the decision.
    */
-  private async claimedState(record: LaunchRecord): Promise<'done' | 'waiting' | { stranded: string }> {
+  private async claimedState(record: LaunchRecord): Promise<'done' | 'waiting' | { stranded: string; later: string | null }> {
     const dir = record.dir
     if (!(await this.host.exists(`${dir}/${SETTLED_DIR}`))) return 'done'
     if (await this.host.exists(`${dir}/${SETTLED_DELIVERED}`)) return 'done'
     if (await this.host.exists(`${dir}/${SETTLED_REPORTED}`)) return 'done'
     if (!(await this.host.exists(fileIn(dir, 'stdin')))) return 'done'
     let decision: string | null = null
-    if (await this.host.exists(fileIn(dir, 'result'))) decision = fileIn(dir, 'result')
+    // A reopenable review's decision is taken under its claim (`takeResultArgv`); a later one may wait in `result.json`.
+    let later: string | null = null
+    if (await this.host.exists(`${dir}/${SETTLED_RESULT}`)) {
+      decision = `${dir}/${SETTLED_RESULT}`
+      if (await this.host.exists(fileIn(dir, 'result'))) later = fileIn(dir, 'result')
+    } else if (await this.host.exists(fileIn(dir, 'result'))) decision = fileIn(dir, 'result')
     else if ((await this.host.readFile(fileIn(dir, 'exit')).catch(() => '')).trim() === '0') decision = fileIn(dir, 'stdout')
     // A claim on a server that stopped without a decision: nothing was lost.
     if (!decision) return 'done'
@@ -643,7 +697,7 @@ export class PlannotatorMod {
     const lease = parseWatcherLease(await this.host.readFile(fileIn(dir, 'watcher')).catch(() => ''))
     const now = await this.host.now()
     if (lease?.owner && lease.owner === by && now - lease.at < UNDELIVERED_AFTER_MS) return 'waiting'
-    return { stranded: decision }
+    return { stranded: decision, later }
   }
 
   /**
@@ -665,7 +719,7 @@ export class PlannotatorMod {
     }
     this.claimedElsewhere.delete(record.id)
     await this.host.writeFile(`${record.dir}/${SETTLED_REPORTED}`, String(await this.host.now())).catch(() => undefined)
-    this.host.log(`A decision for ${record.subject} arrived but wasn't delivered — it's saved in ${state.stranded}.`)
+    this.host.log(`A decision for ${record.subject} arrived but wasn't delivered — it's saved in ${state.stranded}${state.later ? `, and a later one in ${state.later}` : ''}.`)
     this.host.toast(`${record.subject}: a decision wasn't delivered; it is saved on disk`)
   }
 
@@ -857,7 +911,7 @@ export class PlannotatorMod {
     )
     // A decision waiting for Claude to go idle keeps its record: if this
     // process quits first, the next restore finds and reports it.
-    const mine: LaunchRecord[] = [...[...this.launches.values()].map(recordOf), ...this.awaitingIdle.values()]
+    const mine: LaunchRecord[] = [...[...this.launches.values()].map(recordOf), ...[...this.awaitingIdle.values()].filter((record) => !this.launches.has(record.id))]
     await this.host.storeSet(STORE_LAUNCHES, [...others, ...mine])
   }
 
@@ -1105,6 +1159,9 @@ export class PlannotatorMod {
   async runTool(input: unknown): Promise<{ text: string } | { deny: string }> {
     await this.adoptNewStoredLaunches()
     await this.touchLaunches()
+    // The review loop's `reply` and `threads`, registered only with it on.
+    const loop = this.session.reviewLoop ? parsePlannotatorToolLoopInput(input) : null
+    if (loop) return loop.ok ? this.runLoopAction(loop.input) : { deny: loop.error }
     // The mod's launch can publish over the tailnet, so `tailscale` is accepted (#2166).
     const parsed = parsePlannotatorToolInput(input, { tailscale: true })
     if (!parsed.ok) return { deny: parsed.error }
@@ -1181,11 +1238,112 @@ export class PlannotatorMod {
     this.host.debug(`abandoned ${launch.id}: the CLI cannot serve the tailnet session the tool asked for`)
   }
 
+  // --- The review loop: Claude's replies and reads (reply, threads) -------
+
+  /**
+   * The tool's `reply` and `threads` on a review this session opened: its
+   * server's host paths (`/api/host/threads/reply`, `/api/host/threads`,
+   * packages/shared/review-loop.ts) write the replies under the person's
+   * comments and read the threads, never a resolution.
+   */
+  private async runLoopAction(call: PlannotatorToolLoopInput): Promise<{ text: string } | { deny: string }> {
+    const launch = this.openLaunches().find((candidate) => sessionIdOf(candidate) === call.session)
+    if (!launch) return { deny: plannotatorUnknownSessionText(call.session) }
+    // A code review has no comment threads, whatever the CLI.
+    if (launch.kind === 'review') return { deny: loopOffText(call.session) }
+    if (!launch.port || !launch.bridgeToken) return { deny: `Plannotator is still opening ${call.session}; there is nothing to reply to yet.` }
+    const base = bridgeBaseUrl(launch.port)
+    let response: HttpResult
+    try {
+      response =
+        call.action === 'reply'
+          ? await this.host.fetch(`${base}${HOST_THREADS_REPLY_PATH}`, {
+              method: 'POST',
+              headers: { ...this.hostHeaders(launch), 'content-type': 'application/json' },
+              // The same call again (a retry after a timeout) writes nothing new.
+              body: JSON.stringify({ replies: call.replies, idempotency_key: `tool:${await this.host.sha256(JSON.stringify([call.session, call.replies]))}` }),
+            })
+          : await this.host.fetch(`${base}${HOST_THREADS_PATH}`, { method: 'GET', headers: this.hostHeaders(launch) })
+    } catch (error) {
+      return { deny: `Plannotator did not answer for ${call.session} (${error instanceof Error ? error.message : String(error)}).` }
+    }
+    const body = jsonObjectOf(response.text)
+    if (response.ok && body) {
+      if (call.action === 'threads') return { text: `Session: ${call.session}\n${typeof body.text === 'string' ? body.text : ''}` }
+      const replies = Array.isArray(body.replies) ? (body.replies as { re?: unknown }[]) : []
+      const ids = [...new Set(replies.map((reply) => (typeof reply.re === 'string' ? reply.re : '')).filter(Boolean))]
+      return { text: plannotatorToolRepliedText(call.session, ids) }
+    }
+    // An older CLI answers an unknown /api path with a 404 that names no code (or its page).
+    if (!body || (response.status === 404 && typeof body.code !== 'string')) return { deny: PLANNOTATOR_TOOL_LOOP_UNAVAILABLE_TEXT }
+    if (body.code === REVIEW_LOOP_OFF_CODE) return { deny: loopOffText(call.session) }
+    return { deny: typeof body.error === 'string' && body.error ? body.error : `Plannotator refused the call (HTTP ${response.status}).` }
+  }
+
+  // --- The review loop: a screen's sends, and last's next messages ---------
+
+  /**
+   * A send a screen's server handed over (the bridge's `send`): one plugin
+   * turn, in order with the decisions, headed with the review's id and round.
+   * Resolves once the turn is in the session.
+   */
+  private async deliverSend(launch: LiveLaunch, command: BridgeSendCommand): Promise<void> {
+    const delivery = sendDeliveryFor(command, {
+      subject: launch.subject,
+      sessionId: sessionIdOf(launch),
+      // One file per send: a later send or the decision never overwrites one Claude has not read yet.
+      overflowPath: /^snd_[0-9A-Z]{26}$/.test(command.sendId) ? `${launch.dir}/send-${command.sendId}.md` : fileIn(launch.dir, 'overflow'),
+      plan: launch.kind === 'plan',
+    })
+    const turn = this.delivering.then(async () => {
+      if (delivery.overflow) await this.host.writeFile(delivery.overflow.path, delivery.overflow.text)
+      await this.host.submit(delivery.text)
+    })
+    this.delivering = turn.catch(() => undefined)
+    this.host.debug(`send ${command.sendId} for ${launch.id}: round ${command.round} (${command.mode})`)
+    if (command.mode === 'reopen' && launch.ended) {
+      // The person took the review up again: it is open, in `list` and the status line.
+      launch.ended = false
+      await this.persist()
+      this.refreshStatus()
+    }
+    await turn
+  }
+
+  /**
+   * A main turn ended: each open `last` review this process watches gets the
+   * session's recent messages, the newest first, so the agent's answer joins
+   * its picker (`/api/host/messages`). Only when the newest changed; a
+   * server with the loop off refuses it, and nothing else happens.
+   */
+  private async pushLastMessages(): Promise<void> {
+    const launches = this.openLaunches().filter((launch) => launch.kind === 'last' && launch.port && launch.bridgeToken && launch.leader)
+    if (launches.length === 0) return
+    const picker = await pickerFile(recentAssistantTexts(await this.host.messages(), undefined, { skipRounds: true }), (value) => this.host.sha256(value))
+    const newest = picker.messages[0]?.messageId
+    if (!newest) return
+    for (const launch of launches) {
+      if (launch.messagePushed === newest) continue
+      try {
+        const response = await this.host.fetch(`${bridgeBaseUrl(launch.port!)}${HOST_MESSAGES_PATH}`, {
+          method: 'POST',
+          headers: { ...this.hostHeaders(launch), 'content-type': 'application/json' },
+          body: picker.json,
+        })
+        // Pushed, or refused for good (the loop off, an older CLI): not asked again for this message.
+        launch.messagePushed = newest
+        if (!response.ok) this.host.debug(`last messages for ${launch.id}: HTTP ${response.status}`)
+      } catch {
+        // The server did not answer: the next turn's end tries again.
+      }
+    }
+  }
+
   // --- The agent's own sessions (list, close) ------------------------------
 
   /** The reviews this Claude session opened that are still open (not settling, not closed by Claude). */
   private openLaunches(): LiveLaunch[] {
-    return [...this.launches.values()].filter((launch) => !launch.settling && !launch.closedByAgent)
+    return [...this.launches.values()].filter((launch) => !launch.settling && !launch.closedByAgent && !launch.ended)
   }
 
   private hostHeaders(launch: LiveLaunch): Record<string, string> {
@@ -1366,7 +1524,8 @@ export class PlannotatorMod {
     let extra: string | undefined
     const side: { messages?: string } = {}
     if (kind === 'last') {
-      const texts = recentAssistantTexts(await this.host.messages())
+      // The review loop on: what the agent wrote in a round's turn is no message to pick.
+      const texts = recentAssistantTexts(await this.host.messages(), undefined, { skipRounds: this.session.reviewLoop !== undefined })
       const text = texts[0]
       if (!text) return { state: 'error', text: 'There is no assistant message to annotate yet.' }
       // stdin always carries the newest text: all an older CLI reads.
@@ -1625,6 +1784,11 @@ export class PlannotatorMod {
     // Started from the timer, never from inside a hook: the loop outlives any one dispatch.
     if (launch.port && !launch.bridge && !launch.bridgeOff && (await this.host.now()) >= launch.bridgeRetryAt) this.startBridge(launch)
     const resultPath = fileIn(launch.dir, 'result')
+    // An ended review's server stopped with no new decision: its tab can no longer reopen it. Nothing to say.
+    if (launch.ended && !(await this.host.exists(resultPath)) && (await this.host.exists(fileIn(launch.dir, 'exit')))) {
+      await this.endQuietly(launch)
+      return
+    }
     if (launch.closedByAgent) {
       // Only a record marked closedBy "agent" (or an exit with no decision) is
       // Claude's close. A record without it, or an older CLI that exited 0, is
@@ -1657,10 +1821,22 @@ export class PlannotatorMod {
       }
     }
     if (await this.host.exists(resultPath)) {
-      const record = parseHostResult(await this.host.readFile(resultPath))
+      let record = parseHostResult(await this.host.readFile(resultPath))
       if (record) {
+        // Before the claim: the bridge keeps polling while it is delivered, so the review stays reopenable.
+        if (this.reopens(record)) launch.ended = launch.keptWatched = true
         if (!(await this.claimSettlement(launch))) return
-        this.host.debug(`result ${launch.id}: ${record.surface} ${record.decision}${record.noop ? ' (no-op)' : ''}`)
+        if (launch.keptWatched) {
+          // Its record moves under the claim: the next decision, written to the same file meanwhile, stays for the rearm.
+          await this.host.run(takeResultArgv(launch.dir), { timeoutMs: 5_000 }).catch(() => undefined)
+          record = parseHostResult(await this.host.readFile(`${launch.dir}/${SETTLED_RESULT}`).catch(() => ''))
+          if (!record) {
+            // Not moved: the next tick tries again (this instance's claim wins again).
+            launch.settling = false
+            return
+          }
+        }
+        this.host.debug(`result ${launch.id}: ${record.surface} ${record.decision}${record.noop ? ' (no-op)' : ''}${launch.ended ? ' (reopenable)' : ''}`)
         // Claude closed it from another process on this session: nothing to deliver.
         if (record.closedBy === 'agent') {
           await this.finishAgentClose(launch, record)
@@ -1721,6 +1897,10 @@ export class PlannotatorMod {
       if (!(await this.claimSettlement(launch))) return
       if (launch.closedByAgent) {
         await this.finishAgentClose(launch, null)
+        return
+      }
+      if (launch.ended) {
+        await this.endQuietly(launch)
         return
       }
       this.host.log(`The review server for ${launch.subject} is no longer running. Your draft is saved.`)
@@ -1832,7 +2012,10 @@ export class PlannotatorMod {
     }
     const stored = recordOf(launch)
     this.awaitingIdle.set(launch.id, stored)
-    await this.forget(launch)
+    // The review loop: a review its tab may reopen stays watched (its bridge, its next decision).
+    const reopenable = launch.keptWatched === true && this.reopens(record)
+    if (reopenable) this.refreshStatus()
+    else await this.forget(launch)
     await this.host
       .writeFile(fileIn(launch.dir, 'watcher'), this.leaseText(this.instanceId, await this.host.now(), 0))
       .catch(() => undefined)
@@ -1861,12 +2044,33 @@ export class PlannotatorMod {
     await this.delivering
     // Ended while a dropped decision waited for input: the claim stays undelivered, and a restore reports it.
     if (!delivered) return
+    if (reopenable) {
+      // Ready for its next decision: the claim goes, with the record taken under it, so the next one is claimed afresh.
+      await this.host.run(rearmArgv(launch.dir), { timeoutMs: 5_000 }).catch(() => undefined)
+      this.awaitingIdle.delete(launch.id)
+      launch.settling = launch.keptWatched = false
+      await this.persist()
+      return
+    }
     await this.markDelivered(launch.dir)
     this.awaitingIdle.delete(launch.id)
     await this.persist()
     this.stopTimerIfIdle()
     // The launch's copies of the plan/message and feedback are not kept once
     // delivered (feedback.md stays: Claude reads it after this turn).
+    await this.host.run(cleanupArgv(launch.dir), { timeoutMs: 5_000 }).catch(() => undefined)
+  }
+
+  /** A decision this mod keeps watching the review after (the review loop's reopen; its server says `reopenable`). */
+  private reopens(record: HostResultRecord): boolean {
+    return record.reopenable === true && this.session.reviewLoop !== undefined && record.closedBy === undefined
+  }
+
+  /** An ended review that can no longer be reopened: forgotten, its launch files gone, nothing said. */
+  private async endQuietly(launch: LiveLaunch): Promise<void> {
+    if (!(await this.claimSettlement(launch))) return
+    this.host.debug(`launch ${launch.id}: ended, its server stopped`)
+    await this.forget(launch)
     await this.host.run(cleanupArgv(launch.dir), { timeoutMs: 5_000 }).catch(() => undefined)
   }
 
@@ -1912,13 +2116,18 @@ export class PlannotatorMod {
 
   private startBridge(launch: LiveLaunch): void {
     if (launch.bridge || !launch.port || !launch.bridgeToken) return
+    const reviewLoop = this.session.reviewLoop
     const bridge = createBridge({
       host: this.host,
       baseUrl: bridgeBaseUrl(launch.port),
       token: launch.bridgeToken,
       turns: this.turns,
       isLive: () =>
-        !this.disposed && this.launches.get(launch.id) === launch && !launch.settling && !launch.closedByAgent && launch.leader,
+        !this.disposed && this.launches.get(launch.id) === launch && (!launch.settling || launch.keptWatched === true) && !launch.closedByAgent && launch.leader,
+      // The review loop: this server's sends become turns of this session.
+      ...(reviewLoop
+        ? { sends: { toolReply: reviewLoop.toolReply, deliver: (command: BridgeSendCommand) => this.deliverSend(launch, command), states: (launch.sendStates ??= new Map()) } }
+        : {}),
     })
     launch.bridge = bridge
     this.host.debug(`bridge ${launch.id}: started`)
@@ -2046,6 +2255,8 @@ export class PlannotatorMod {
     this.prompts.ended()
     this.inbox?.onMainTurnComplete(turnId)
     this.pushBridgeStatus()
+    // The review loop: the agent's answer joins an open `last` screen's picker.
+    if (this.session.reviewLoop && !aborted) void this.pushLastMessages().catch(() => undefined)
   }
 
   private pushBridgeStatus(): void {

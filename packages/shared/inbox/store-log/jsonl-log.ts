@@ -13,6 +13,8 @@ import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox
 import {
   ANNOTATIONS_FILE,
   CARDS_FILE,
+  COMMENT_REPLIES_FILE,
+  COMMENT_SENDS_FILE,
   INBOX_PROJECTS_DIR,
   INITIATIVES_FILE,
   LEGACY_DECISIONS_FILE,
@@ -37,13 +39,15 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
   thread_pull: PULLS_FILE,
   initiative: INITIATIVES_FILE,
   scheduled: SCHEDULED_FILE,
+  comment_reply: COMMENT_REPLIES_FILE,
+  comment_send: COMMENT_SENDS_FILE,
 };
 
 /** Files an older Inbox never reads: after a line there, `seq.json` keeps that Inbox from handing out its seq again. */
-const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled"]);
+const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "comment_reply", "comment_send"]);
 
 /** Every project file the store reads, in the order it always read them. */
-const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE];
+const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, COMMENT_REPLIES_FILE, COMMENT_SENDS_FILE];
 
 export function jsonlInboxLog(dir: string): InboxLog {
   return new JsonlInboxLog(dir);
@@ -112,7 +116,7 @@ class JsonlInboxLog implements InboxLog {
   deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void {
     this.keepSeqFloor(seq);
     const folder = this.folder(project);
-    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE]) {
+    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, COMMENT_REPLIES_FILE, COMMENT_SENDS_FILE]) {
       const path = join(folder, name);
       let text: string;
       try {
@@ -127,7 +131,7 @@ class JsonlInboxLog implements InboxLog {
         if (line.kind === "question") return !messageIds.has(line.record.message_id);
         if (line.kind === "annotation") return line.record.thread_id !== threadId;
         if (line.kind === "steps") return line.record.thread_id !== threadId;
-        if (line.kind === "thread_pull") return line.record.thread_id !== threadId;
+        if (line.kind === "thread_pull" || line.kind === "comment_reply" || line.kind === "comment_send") return line.record.thread_id !== threadId;
         return true;
       });
       const temp = `${path}.${process.pid}.tmp`;
@@ -160,7 +164,7 @@ class JsonlInboxLog implements InboxLog {
     const folder = this.folder(project);
     let bytes = 0;
     const lines: InboxLogUsage["lines"] = [];
-    for (const name of [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE]) {
+    for (const name of [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, COMMENT_REPLIES_FILE, COMMENT_SENDS_FILE]) {
       let text: string;
       try {
         text = readFileSync(join(folder, name), "utf8");

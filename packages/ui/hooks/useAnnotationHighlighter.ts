@@ -11,7 +11,7 @@ import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../type
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
-import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
+import { THUMBS_UP_LABEL, quickLabelText, type QuickLabel } from '../utils/quickLabels';
 import { countToolbarAction } from '../utils/usageCount';
 import {
   dropEmptyNodes,
@@ -2820,7 +2820,13 @@ export function useAnnotationHighlighter({
       if (manualMarks.length > 0) targetElements = Array.from(manualMarks);
     }
 
-    if (targetElements.length === 0) return;
+    if (targetElements.length === 0) {
+      // No words of its own painted (a comment on the whole document, or one whose words are gone): its thread's box
+      // in the text, where the host draws one (ui `SentThreads`, `data-sent-comment`), is where it is.
+      const box = containerRef.current.querySelector(`[data-sent-comment="${CSS.escape(selectedAnnotationId)}"]`);
+      box?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
 
     targetElements.forEach(el => el.classList.add('focused'));
     targetElements[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2858,7 +2864,7 @@ export function useAnnotationHighlighter({
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(
         toolbarState.source, AnnotationType.COMMENT,
-        `${label.emoji} ${label.text}`, undefined, true, label.tip
+        quickLabelText(label), undefined, true, label.tip
       );
       clearPendingSelection();
       setToolbarState(null);
@@ -2868,7 +2874,7 @@ export function useAnnotationHighlighter({
     if (!highlighter) return;
     createAnnotationFromSource(
       highlighter, toolbarState.source, AnnotationType.COMMENT,
-      `${label.emoji} ${label.text}`, undefined, true, label.tip
+      quickLabelText(label), undefined, true, label.tip
     );
     clearPendingSelection();
     setToolbarState(null);
@@ -3064,7 +3070,7 @@ export function useAnnotationHighlighter({
       createAnnotationFromMathSource(
         quickLabelPicker.source,
         AnnotationType.COMMENT,
-        `${label.emoji} ${label.text}`,
+        quickLabelText(label),
         undefined,
         true,
         label.tip,
@@ -3077,7 +3083,7 @@ export function useAnnotationHighlighter({
     if (!highlighterRef.current) return;
     createAnnotationFromSource(
       highlighterRef.current, quickLabelPicker.source, AnnotationType.COMMENT,
-      `${label.emoji} ${label.text}`, undefined, true, label.tip
+      quickLabelText(label), undefined, true, label.tip
     );
     clearPendingSelection();
     setQuickLabelPicker(null);

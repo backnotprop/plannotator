@@ -16,7 +16,7 @@ import { getRichCopyEnabled } from '../utils/richCopyPolicy';
 import { BlockRenderer } from './BlockRenderer';
 import { FootnoteList, FootnoteProvider, useFootnotes } from './footnotes/Footnotes';
 import { sourceLineAttrs } from '../utils/sourceLineAttrs';
-import { BELOW_TITLE_SLOT_MARKER } from '../utils/belowTitleSlot';
+import { BELOW_BLOCK_SLOT_ATTRIBUTE, BELOW_TITLE_SLOT_MARKER } from '../utils/belowTitleSlot';
 import { indexQuestionBlocks, isQuestionDirectiveKind, type IndexedQuestion, type ParsedQuestion, type QuestionAnswer } from '@plannotator/core/question-block';
 import { diagramTargetText, type DiagramAnchor } from '@plannotator/core/diagram-anchor';
 import type { QuestionAcceptBehavior, QuestionBlockProps } from './blocks/QuestionBlock';
@@ -92,12 +92,13 @@ import { isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from '
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
 import { getIdentity } from '../utils/identity';
-import { type QuickLabel } from '../utils/quickLabels';
+import { quickLabelText, type QuickLabel } from '../utils/quickLabels';
 import type { SelectionAction, SelectionActionContext } from '../utils/selectionActions';
 import type { MentionSource } from '../utils/mentions';
 import { DocBadges, type DocBadgesProps, type LinkedDocBadgeInfo } from './DocBadges';
 import { legacyBadgesMaxWidth } from './docBadgesWidth';
 import { PinpointOverlay } from './PinpointOverlay';
+import { ThreadHeadLane, ThreadHeadScope } from './inbox-thread/ThreadHeadBar';
 import { usePinpoint } from '../hooks/usePinpoint';
 import { useClickWord } from '../hooks/useClickWord';
 import { getClickAWord } from '../utils/clickAWordPolicy';
@@ -113,6 +114,7 @@ import {
   getScrollViewportTop,
   scrollViewportTo,
   useScrollViewport,
+  useScrollViewportPinnedBottom,
 } from '../hooks/useScrollViewport';
 import { decodeAnchorHash } from '../utils/anchors';
 import { VimModeOverlay } from './VimModeOverlay';
@@ -627,6 +629,34 @@ export interface ViewerProps {
    * absent: no wrapper is drawn and the DOM is exactly as without the prop.
    */
   belowTitle?: React.ReactNode;
+  /**
+   * Host content drawn first in the body (e.g. the comment threads on the
+   * whole document): under the document actions (Global comment, Copy),
+   * cleared past their float, before the frontmatter card and the title.
+   *
+   * Its wrapper (`data-placement` `above-title`) is `belowTitle`'s: the same
+   * `[data-viewer-below-title]` marker, so the highlighter keeps stored
+   * comment positions as if it were not there, `annotation-exclude`,
+   * `data-pinpoint-ignore`, `data-print-hide`, no `data-block-id`. `null`,
+   * `undefined` and booleans count as absent: no wrapper is drawn and the DOM
+   * is exactly as without the prop.
+   */
+  aboveTitle?: React.ReactNode;
+  /**
+   * Host content drawn right under one of the document's blocks (e.g. the
+   * comment threads on it), asked for each block in body order. A list
+   * item's goes right after that item, inside its list; any other block's
+   * right after the block (a table, a code block or a diagram as a whole).
+   *
+   * Each wrapper (`[data-viewer-below-block]`, its `data-below-block` the
+   * block's id) sits outside everything that addresses the document's text,
+   * as `belowTitle`'s does: `annotation-exclude`, `data-pinpoint-ignore`,
+   * `data-print-hide`, no `data-block-id`, and stored comment positions kept
+   * as if it were not there. A selection inside it stays the reader's. A
+   * nullish or boolean result, like an absent prop, draws no wrapper: the
+   * DOM is exactly as without the prop.
+   */
+  belowBlock?: (block: Block) => React.ReactNode;
 }
 
 export interface ViewerHandle {
@@ -843,6 +873,8 @@ const StickyActionsLane: React.FC<{ className: string; children: React.ReactNode
       window.removeEventListener('resize', measure);
     };
   }, []);
+  // Pinned, the cluster's border box spans STICKY_ACTIONS_TOP_PX to here (a comment box's head pins under it).
+  useScrollViewportPinnedBottom('--pn-sticky-actions-bottom', box ? STICKY_ACTIONS_TOP_PX + box.height : null);
 
   return (
     <>
@@ -1092,6 +1124,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onVimHudKeyPanelChange,
   onHostDraft,
   belowTitle,
+  aboveTitle,
+  belowBlock,
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
@@ -1832,7 +1866,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     if (!codeEl) return;
     applyCodeBlockAnnotation(
       codeBlockToolbar.block.id, codeEl, AnnotationType.COMMENT,
-      `${label.emoji} ${label.text}`, undefined, true, label.tip
+      quickLabelText(label), undefined, true, label.tip
     );
     setCodeBlockToolbar(null);
   };
@@ -2147,6 +2181,27 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     );
     return titleLeads ? [rendered[0], slot, ...rendered.slice(1)] : [slot, ...rendered];
   };
+  // The host's `belowBlock` slots (see the prop): the rendered node, then its
+  // block's slot when the host has content for it, as a sibling with a key of
+  // its own, so a slot that comes or goes never remounts the block (and its
+  // painted highlights). Absent → the node alone.
+  const withBelowBlock = (block: Block, rendered: React.ReactNode): React.ReactNode[] => {
+    const content = belowBlock?.(block);
+    if (content == null || typeof content === 'boolean') return [rendered];
+    return [
+      rendered,
+      <div
+        key={`below-block:${block.id}`}
+        {...{ [BELOW_BLOCK_SLOT_ATTRIBUTE]: BELOW_TITLE_SLOT_MARKER }}
+        data-below-block={block.id}
+        data-pinpoint-ignore=""
+        data-print-hide=""
+        className="annotation-exclude"
+      >
+        {content}
+      </div>,
+    ];
+  };
 
   return (
     <CodePathValidationContext.Provider value={codePathValidation}>
@@ -2155,11 +2210,14 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     <CommentDraftScopeContext.Provider value={commentDraftScope}>
     <RefUserLinksContext.Provider value={refUserLink ?? refRepo?.users !== false}>
     <FootnoteProvider index={footnotes}>
+    <ThreadHeadScope>
     <div
       className={`relative z-50 w-full${fillHeight ? ' flex flex-col print:block' : ''}`}
       data-viewer-fill-height={fillHeight ? '' : undefined}
       style={maxWidth === null ? undefined : { maxWidth: maxWidth ?? 832 }}
     >
+      {/* The bar a comment box's head pins in (inbox-thread/ThreadHeadBar), before the article: its first child is the document's. */}
+      <ThreadHeadLane />
       {taterMode && <TaterSittingSlot />}
       <article
         ref={containerRef}
@@ -2248,15 +2306,26 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             )}
           </>
         )}
+        {aboveTitle != null && typeof aboveTitle !== 'boolean' && (
+          <div
+            data-viewer-below-title={BELOW_TITLE_SLOT_MARKER}
+            data-placement="above-title"
+            data-pinpoint-ignore=""
+            data-print-hide=""
+            className="annotation-exclude clear-right"
+          >
+            {aboveTitle}
+          </div>
+        )}
         {frontmatter && <><div className="clear-right md:hidden" /><FrontmatterCard frontmatter={frontmatter} markdown={markdown} /></>}
         {!frontmatter && blocks.length > 0 && blocks[0].type !== 'heading' && <div className="mt-4" />}
-        {withBelowTitle(groupBlocks(footnotes ? footnotes.bodyBlocks : blocks).filter((group) => onlyQuestionKey === undefined || (group.type !== 'list-group' && questionIndex.byBlock.get(group.block.id)?.question.key === onlyQuestionKey)).map(group =>
+        {withBelowTitle(groupBlocks(footnotes ? footnotes.bodyBlocks : blocks).filter((group) => onlyQuestionKey === undefined || (group.type !== 'list-group' && questionIndex.byBlock.get(group.block.id)?.question.key === onlyQuestionKey)).flatMap((group): React.ReactNode | React.ReactNode[] =>
           group.type === 'list-group' ? (
             (() => {
               const indices = computeListIndices(group.blocks);
               return (
                 <div key={group.key} data-pinpoint-group="list" className="py-1 -mx-2 px-2">
-                  {group.blocks.map((block, i) => (
+                  {group.blocks.flatMap((block, i) => withBelowBlock(block,
                     <BlockRenderer
                       imageBaseDir={imageBaseDir}
                       onImageClick={onBlockImageClick}
@@ -2276,7 +2345,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 </div>
               );
             })()
-          ) : htmlEmbeds && group.block.type === 'code' && isHtmlEmbedLanguage(group.block.language) ? (
+          ) : withBelowBlock(group.block, htmlEmbeds && group.block.type === 'code' && isHtmlEmbedLanguage(group.block.language) ? (
             <LazyBlockBoundary key={group.block.id} fallback={embedFallback(group.block)}>
               <Suspense fallback={<CodeBlock block={group.block} isHovered={false} />}>
                 <HtmlEmbedBlock block={group.block} host={htmlEmbeds} commentsReadOnly={commentsReadOnly || undefined} />
@@ -2484,7 +2553,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               }
               return rendered;
             })()
-          )
+          ))
         ))}
 
         {footnotes && (
@@ -2722,7 +2791,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               if (codeEl) {
                 applyCodeBlockAnnotation(
                   codeBlockQuickLabelPicker.codeBlock.block.id, codeEl, AnnotationType.COMMENT,
-                  `${label.emoji} ${label.text}`, undefined, true, label.tip
+                  quickLabelText(label), undefined, true, label.tip
                 );
               }
               setCodeBlockQuickLabelPicker(null);
@@ -2752,6 +2821,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         document.body
       )}
     </div>
+    </ThreadHeadScope>
     </FootnoteProvider>
     </RefUserLinksContext.Provider>
     </CommentDraftScopeContext.Provider>

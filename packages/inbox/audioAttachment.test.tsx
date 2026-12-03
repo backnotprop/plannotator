@@ -366,8 +366,8 @@ test.skipIf(!hasDom)('a phone: its length and comment count under the bar, the c
 test('the reply carries each comment at its moment, as a film\'s does', () => {
   const feedback = attachmentFeedback([later, earlier], [take], new Map(), '/work/launch-site');
   expect(feedback).toContain('## audio/take-2.mp3');
-  const first = feedback.indexOf('### 1. Feedback on: "take-2.mp3 at 0:12"\nAt 0:12 (12.5 s of 1:23)\n> Say "three steps", not "a few".');
-  const second = feedback.indexOf('### 2. Feedback on: "take-2.mp3 at 1:01"\nAt 1:01 (61 s of 1:23)\n> The music drowns the last line.');
+  const first = feedback.indexOf('### 1. Feedback on: "take-2.mp3 at 0:12" (id ann-vid-a)\nAt 0:12 (12.5 s of 1:23)\n> Say "three steps", not "a few".');
+  const second = feedback.indexOf('### 2. Feedback on: "take-2.mp3 at 1:01" (id ann-vid-b)\nAt 1:01 (61 s of 1:23)\n> The music drowns the last line.');
   expect(first).toBeGreaterThan(-1);
   expect(second).toBeGreaterThan(first);
   // Without a recorded length (an Ogg whose tail held no page, AAC, WebM): the moment alone.

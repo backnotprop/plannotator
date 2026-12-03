@@ -1,5 +1,6 @@
 /** What one message's body draws from: its message, its answers and cards, its comments, and the host's handlers. */
-import type { Annotation } from '@plannotator/ui/types';
+import type { ReactNode } from 'react';
+import type { Annotation, Block } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import type { InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -157,4 +158,11 @@ export interface MessageBodyProps {
     personMessageIds: ReadonlySet<string>;
     onOpen: (attachment: InboxAttachmentState, version: 'current' | 'sent') => void;
   };
+  /**
+   * Host content at the body's top (`before`, ui Viewer `aboveTitle`), under
+   * the body's blocks (ui Viewer `belowBlock`) and after the body (`after`),
+   * given the blocks drawn: the comment threads on the message
+   * (SentComments.tsx). Absent: none.
+   */
+  belowBlocks?: (blocks: readonly Block[]) => { before?: ReactNode; below: (block: Block) => ReactNode; after: ReactNode };
 }

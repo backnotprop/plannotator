@@ -19,6 +19,10 @@
  *                                      (approval "inbox-thread-steps"): their
  *                                      own records, read by nothing that
  *                                      routes, lists or notifies
+ *     projects/<key>/comment-replies.jsonl  the agents' replies under sent
+ *                                      comments (experimental)
+ *     projects/<key>/comment-sends.jsonl    the person's comments sent to an
+ *                                      agent session (experimental)
  *     initiatives.jsonl                the Board's initiatives (approval
  *                                      "board-initiatives"): one file for every
  *                                      project, read by the Board only
@@ -54,6 +58,14 @@ export const CARDS_FILE = "cards.jsonl";
 export const STEPS_FILE = "steps.jsonl";
 /** Each thread's PRs (approval "inbox-pr-binding"), kind `thread_pull`: never read by routing, the list's sections, unread or notifications. */
 export const PULLS_FILE = "pulls.jsonl";
+/** The agents' replies under the person's sent comments (experimental "persistent-comments"; `comment_reply` lines). */
+export const COMMENT_REPLIES_FILE = "comment-replies.jsonl";
+/**
+ * The person's comments sent to an agent session (experimental
+ * "persistent-comments"; `comment_send` lines): an older Inbox never reads it,
+ * so each write keeps the seq floor.
+ */
+export const COMMENT_SENDS_FILE = "comment-sends.jsonl";
 /**
  * The Board's initiatives (approval "board-initiatives"): one file in the
  * inbox folder, not per project (an initiative crosses projects), on the
@@ -68,7 +80,7 @@ export function inboxDir(dataDir: string): string {
   return join(dataDir, INBOX_DIR_NAME);
 }
 
-const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled"]);
+const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "comment_reply", "comment_send"]);
 
 /**
  * One line of a store file, or null when it is not a line this reader can

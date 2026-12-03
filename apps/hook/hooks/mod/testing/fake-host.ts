@@ -80,6 +80,16 @@ export function fakeHost(): FakeHost {
         if (!host.files.has(`${dir}/pid`)) host.files.set(`${dir}/pid`, '4242\n')
       } else if (argv[3] === 'plannotator-rm') {
         host.files.delete(argv[4] as string)
+      } else if (argv[3] === 'plannotator-take-result') {
+        // mv the record under the claim.
+        const dir = argv[4] as string
+        const record = host.files.get(`${dir}/result.json`)
+        if (record !== undefined) host.files.set(`${dir}/settled/result.json`, record)
+        host.files.delete(`${dir}/result.json`)
+      } else if (argv[3] === 'plannotator-rearm') {
+        // rm the claim, with the record taken under it (a reopenable review's next decision is claimed afresh).
+        const dir = argv[4] as string
+        for (const path of [...host.files.keys()]) if (path === `${dir}/settled` || path.startsWith(`${dir}/settled/`)) host.files.delete(path)
       } else if (argv[3] === 'plannotator-claim') {
         // mkdir "$dir/settled" (one winner), naming the claimant; a claimant's own claim wins again.
         const dir = argv[4] as string

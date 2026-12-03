@@ -606,6 +606,22 @@ describe('the plannotator tool', () => {
     expect(host.files.get(`${launchDirOf(last!)}/stdin`)).toBe('Here is the design.')
   })
 
+  test("last opens on the newest real message with the review loop on; off, on the newest text as before", async () => {
+    const round = 'Plannotator: notes.md (pn-3f2a9c) — Round 2 done · 3 comments. Read the round with …'
+    const loop = { ...SESSION, reviewLoop: { toolReply: () => true } }
+    for (const [session, newest] of [[loop, 'Here is the design.'], [SESSION, 'Replied under the comments.']] as const) {
+      const host = fakeHost()
+      serveOnLaunch(host)
+      host.transcript = [
+        { role: 'assistant', text: 'Here is the design.' },
+        { role: 'user', text: round },
+        { role: 'assistant', text: 'Replied under the comments.' },
+      ]
+      await new PlannotatorMod(host, session).runTool({ action: 'last' })
+      expect(host.files.get(`${launchDirOf(launches(host)[0]!)}/stdin`)).toBe(newest)
+    }
+  })
+
   test('a bad call and a startup failure are error results, and nothing stays open', async () => {
     const host = fakeHost()
     host.onRun = (call) => {
@@ -1577,6 +1593,28 @@ describe('a decision claimed but never delivered', () => {
     expect(third.logs.filter((line) => line.includes(UNDELIVERED))).toEqual([])
   })
 
+  test("a reopenable review's claimant that quit while Claude was busy: the report names the decision taken and the later one", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    host.submit = () => new Promise<void>(() => undefined)
+    const mod = new PlannotatorMod(host, { ...SESSION, reviewLoop: { toolReply: () => true } })
+    await mod.runCommand('annotate', 'notes.md')
+    const [call] = launches(host)
+    const dir = launchDirOf(call!)
+    decide(host, call!, { surface: 'annotate', decision: 'annotated', message: 'please fix', noop: false, reopenable: true })
+    await host.tick()
+    // Taken under its claim; the person reopened the review and decided again meanwhile.
+    expect(host.files.has(`${dir}/settled/result.json`)).toBe(true)
+    decide(host, call!, { surface: 'annotate', decision: 'annotated', message: 'and this', noop: false, reopenable: true })
+    mod.dispose()
+
+    const other = secondProcess(host)
+    await new PlannotatorMod(other, SESSION).restore()
+    const reports = other.logs.filter((line) => line.includes(UNDELIVERED))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toContain(`saved in ${dir}/settled/result.json, and a later one in ${dir}/result.json.`)
+  })
+
   test('a claimant still waiting is not reported; once it delivers, nothing is said', async () => {
     const { host, dir, finish } = await claimantWaitingForIdle()
     const other = secondProcess(host)
@@ -1665,6 +1703,315 @@ describe('/plannotator-inbox', () => {
     const failing = fakeHost()
     failing.onRun = () => ({ exitCode: 1, stdout: '', stderr: 'The Plannotator Inbox did not start; see /data/inbox/inbox.log.\n' })
     expect((await new PlannotatorMod(failing, SESSION).openInbox()).text).toContain('/data/inbox/inbox.log')
+  })
+})
+
+// The review loop (experimental "persistent-comments"): Claude's replies and
+// reads go to the review's server, and `last` gets the next messages.
+describe('the review loop: reply, threads, and last\'s next messages', () => {
+  const LOOP_SESSION = { ...SESSION, reviewLoop: { toolReply: () => true } }
+
+  function sessionIdIn(answer: { text: string } | { deny: string }): string {
+    return /Session: (pn-[0-9a-f]{6})/.exec('text' in answer ? answer.text : '')?.[1] ?? ''
+  }
+
+  // The failure: the mod and the servers name the host paths differently, and every reply is "an older Plannotator".
+  test("the host paths are the servers' own", async () => {
+    const shared = await import('../../../../packages/shared/review-loop.ts')
+    const { HOST_MESSAGES_PATH, HOST_THREADS_PATH, HOST_THREADS_REPLY_PATH, REVIEW_LOOP_OFF_CODE } = await import('./controller')
+    expect([HOST_THREADS_PATH, HOST_THREADS_REPLY_PATH, HOST_MESSAGES_PATH, REVIEW_LOOP_OFF_CODE]).toEqual([
+      shared.HOST_THREADS_PATH,
+      shared.HOST_THREADS_REPLY_PATH,
+      shared.HOST_MESSAGES_PATH,
+      shared.REVIEW_LOOP_OFF_CODE,
+    ])
+  })
+
+  test('reply writes under the ids through the review\'s server, and names what it answered', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const asked: { url: string; body: unknown }[] = []
+    host.onFetch = (url, body) => {
+      asked.push({ url, body })
+      if (url.endsWith('/api/host/threads/reply')) {
+        return { status: 200, ok: true, text: JSON.stringify({ review: 'file-abc', replies: [{ id: 'rep_1', re: 'c1' }, { id: 'rep_2', re: 'c2' }], replayed: false }) }
+      }
+      return { status: 404, ok: false, text: '' }
+    }
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    const id = sessionIdIn(await mod.runTool({ action: 'annotate', target: 'a.md' }))
+    const answer = await mod.runTool({ action: 'reply', session: id, replies: [{ id: 'c1', text: 'Moved to Tuesday.' }, { id: 'c2', text: 'Kept: see line 4.' }] })
+    expect('text' in answer && answer.text).toContain('c1, c2')
+    const call = asked.find((entry) => entry.url.endsWith('/api/host/threads/reply'))
+    expect(call?.url).toBe('http://127.0.0.1:4321/api/host/threads/reply')
+    expect(call?.body).toMatchObject({ replies: [{ id: 'c1', text: 'Moved to Tuesday.' }, { id: 'c2', text: 'Kept: see line 4.' }] })
+    // The same call again (a retry after a timeout) carries the same key, so the server writes nothing new.
+    const key = (call?.body as { idempotency_key?: string }).idempotency_key
+    expect(key).toMatch(/^tool:/)
+    await mod.runTool({ action: 'reply', session: id, replies: [{ id: 'c1', text: 'Moved to Tuesday.' }, { id: 'c2', text: 'Kept: see line 4.' }] })
+    expect((asked.filter((entry) => entry.url.endsWith('/api/host/threads/reply')).at(-1)?.body as { idempotency_key?: string }).idempotency_key).toBe(key)
+  })
+
+  test('threads reads the review; an older CLI, a review with the loop off and an unknown id are refused', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    let answerWith: { status: number; ok: boolean; text: string } = { status: 200, ok: true, text: JSON.stringify({ review: 'file-abc', round: 2, text: 'Round 2\n- c1 (open, round 1) on a.md' }) }
+    host.onFetch = () => answerWith
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    const id = sessionIdIn(await mod.runTool({ action: 'annotate', target: 'a.md' }))
+    const read = await mod.runTool({ action: 'threads', session: id })
+    expect('text' in read && read.text).toContain('- c1 (open, round 1)')
+
+    answerWith = { status: 404, ok: false, text: JSON.stringify({ error: 'Not found', path: '/api/host/threads' }) }
+    const older = await mod.runTool({ action: 'threads', session: id })
+    expect('deny' in older && older.deny).toContain('update Plannotator')
+
+    answerWith = { status: 404, ok: false, text: JSON.stringify({ error: 'This review has no comment threads.', code: 'review_loop_off' }) }
+    const off = await mod.runTool({ action: 'threads', session: id })
+    expect('deny' in off && off.deny).toContain('Answer in chat')
+
+    const unknown = await mod.runTool({ action: 'threads', session: 'pn-000000' })
+    expect('deny' in unknown && unknown.deny).toContain('pn-000000')
+  })
+
+  // The wiring: a screen's send reaches the session as a turn headed with its review, through the review's bridge.
+  test("a review's send becomes a turn of this session, headed with the review's id and round; the plan's says how the plan comes back", async () => {
+    for (const kind of ['annotate', 'plan'] as const) {
+      const host = fakeHost()
+      serveOnLaunch(host)
+      const events: unknown[] = []
+      let served = false
+      let polls: unknown[] = []
+      host.onFetch = (url, body) => {
+        if (url.endsWith('/api/ai/bridge/poll')) {
+          polls.push(body)
+          if (served) return { status: 200, ok: true, text: JSON.stringify({ commands: [], closing: true }) }
+          served = true
+          return { status: 200, ok: true, text: JSON.stringify({ commands: [{ type: 'send', sendId: `snd_${'0'.repeat(26)}`, text: '# Comments on your work', mode: 'round', round: 1, comments: 2 }] }) }
+        }
+        if (url.endsWith('/api/ai/bridge/event')) events.push(body)
+        return { status: 404, ok: false, text: '' }
+      }
+      const mod = new PlannotatorMod(host, LOOP_SESSION)
+      const id = kind === 'plan'
+        ? (await mod.onPlanCall({ tool_use_id: 'tu-1', plan: PLAN }), 'pn-')
+        : sessionIdIn(await mod.runTool({ action: 'annotate', target: 'a.md' }))
+      for (let tick = 0; tick < 5 && host.submits.length === 0; tick += 1) await host.tick()
+      expect(host.submits).toHaveLength(1)
+      const [heading] = host.submits[0]!.split('\n')
+      expect(heading).toContain(`(${id}`)
+      expect(heading).toContain('— Round 1 done · 2 comments.')
+      expect(host.submits[0]!.includes('call ExitPlanMode again')).toBe(kind === 'plan')
+      expect((polls[0] as { features?: string[] }).features).toEqual(['send', 'reopen', 'tool_reply'])
+      expect(events).toContainEqual({ type: 'send', sendId: `snd_${'0'.repeat(26)}`, state: 'delivered' })
+      polls = []
+    }
+  })
+
+  // The owner's report (second bench, R11): after Done the page came back, but its server had stopped.
+  test('a decision its tab may reopen is delivered and the review stays watched: a reopen opens it again, its next decision arrives, its server stopping says nothing', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    let reopenSend: unknown = null
+    const events: unknown[] = []
+    host.onFetch = (url, body) => {
+      if (url.endsWith('/api/ai/bridge/poll')) {
+        const commands = reopenSend ? [reopenSend] : []
+        reopenSend = null
+        return { status: 200, ok: true, text: JSON.stringify({ commands }) }
+      }
+      if (url.endsWith('/api/ai/bridge/event')) events.push(body)
+      return { status: 404, ok: false, text: '' }
+    }
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    await mod.runCommand('annotate', 'a.md')
+    const [call] = launches(host)
+    const dir = launchDirOf(call!)
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+
+    decide(host, call!, { surface: 'annotate', decision: 'annotated', message: '# Markdown Annotations\n\nfix it', noop: false, annotationCount: 1, reopenable: true })
+    for (let tick = 0; tick < 3 && host.submits.length === 0; tick += 1) await host.tick()
+    expect(host.submits).toHaveLength(1)
+    expect(host.submits[0]).toStartWith('Plannotator: a.md (pn-ababab) — Feedback · 1 comment.')
+    // Ready for the next decision; no longer open (not in the status line), but still watched.
+    expect(host.files.has(`${dir}/result.json`)).toBe(false)
+    expect(host.files.has(`${dir}/settled/by`)).toBe(false)
+    expect(host.files.has(`${dir}/stdin`)).toBe(true)
+    expect(host.statuses.at(-1)).toBeUndefined()
+
+    // The person reopens it: one line, headed "Reopened"; it is open again.
+    reopenSend = { type: 'send', sendId: 'reopen-1', text: 'The person reopened this review after ending it.', mode: 'reopen', round: 2, comments: 0 }
+    for (let tick = 0; tick < 5 && host.submits.length === 1; tick += 1) await host.tick()
+    expect(host.submits[1]).toBe('Plannotator: a.md (pn-ababab) — Reopened. The person reopened this review after ending it.')
+    expect(events).toContainEqual({ type: 'send', sendId: 'reopen-1', state: 'delivered' })
+    expect(host.statuses.at(-1)).toBe('a.md · waiting for you')
+
+    // Its next decision comes in the same file and is delivered as the first was.
+    decide(host, call!, { surface: 'annotate', decision: 'annotated', message: '', noop: true, annotationCount: 0, reopenable: true })
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+    expect(host.logs.some((line) => line.includes('a.md closed with no annotations'))).toBe(true)
+    expect(host.files.has(`${dir}/result.json`)).toBe(false)
+
+    // Its server stops (no page, or no host, for the grace): forgotten, its files gone, nothing said.
+    const logged = host.logs.length
+    host.files.set(`${dir}/exit`, '0')
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+    expect(host.submits).toHaveLength(2)
+    expect(host.logs).toHaveLength(logged)
+    expect(host.runs.some((run) => run.argv[3] === 'plannotator-cleanup' && run.argv[4] === dir)).toBe(true)
+  })
+
+  // The review of the phase 2 merge: Claude Code dropped the first decision's turn (the person stopped the session), and
+  // the person reopened the review and decided again before typing. The rearm took the second decision's file with
+  // the first's, and the reopen stopped the bridge until the first went in.
+  test('a reopen while a reopenable decision waits to go in: the bridge keeps polling, and the next decision is not lost', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const held = { value: true }
+    host.submit = async (text) => {
+      if (held.value) throw new PromptDropped('plugin input is held')
+      host.submits.push(text)
+    }
+    let reopenSend: unknown = null
+    let polls = 0
+    let closing = false
+    host.onFetch = (url) => {
+      if (url.endsWith('/api/ai/bridge/poll')) {
+        polls += 1
+        const commands = reopenSend ? [reopenSend] : []
+        reopenSend = null
+        return { status: 200, ok: true, text: JSON.stringify({ commands, ...(closing ? { closing: true } : {}) }) }
+      }
+      return { status: 404, ok: false, text: '' }
+    }
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    await mod.runCommand('annotate', 'a.md')
+    const [call] = launches(host)
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+    decide(host, call!, { surface: 'annotate', decision: 'annotated', message: '# Markdown Annotations\n\nfix it', noop: false, annotationCount: 1, reopenable: true })
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+    expect(host.submits).toEqual([])
+
+    // The person reopens it: the bridge still polls while the first decision waits.
+    reopenSend = { type: 'send', sendId: 'reopen-1', text: 'The person reopened this review after ending it.', mode: 'reopen', round: 2, comments: 0 }
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+    const polled = polls
+    for (let tick = 0; tick < 3; tick += 1) await host.tick()
+    expect(polls).toBeGreaterThan(polled)
+
+    // They decide again (the CLI writes the same file), then type in Claude Code: both decisions go in, in order.
+    decide(host, call!, { surface: 'annotate', decision: 'annotated', message: '# Markdown Annotations\n\nand this', noop: false, annotationCount: 1, reopenable: true })
+    await host.tick()
+    held.value = false
+    mod.onPromptEntered({ text: 'carry on', fromUs: false, originKind: 'composer' })
+    await mod.onTurnStart('turn-1', 'carry on')
+    for (let tick = 0; tick < 6 && host.submits.length < 3; tick += 1) await host.tick()
+    // Its server closes, so the bridge's loop ends with the test.
+    closing = true
+    await host.tick()
+    expect(host.submits.map((text) => text.split('\n')[0])).toEqual([
+      'Plannotator: a.md (pn-ababab) — Feedback · 1 comment.',
+      'Plannotator: a.md (pn-ababab) — Reopened. The person reopened this review after ending it.',
+      'Plannotator: a.md (pn-ababab) — Feedback · 1 comment.',
+    ])
+    expect(host.submits[2]).toContain('and this')
+  })
+
+  test('a code review has no comment threads: reply is refused without asking its server', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const asked: string[] = []
+    host.onFetch = (url) => {
+      asked.push(url)
+      return { status: 404, ok: false, text: '' }
+    }
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    const id = sessionIdIn(await mod.runTool({ action: 'review' }))
+    const answer = await mod.runTool({ action: 'threads', session: id })
+    expect('deny' in answer && answer.deny).toContain('Answer in chat')
+    expect(asked.some((url) => url.includes('/api/host/threads'))).toBe(false)
+  })
+
+  test('without the review loop the tool has no reply action', async () => {
+    const mod = new PlannotatorMod(fakeHost(), SESSION)
+    const answer = await mod.runTool({ action: 'reply', session: 'pn-3f2a9c', replies: [{ id: 'c1', text: 'ok' }] })
+    expect('deny' in answer && answer.deny).toContain('Invalid plannotator call')
+  })
+
+  test("a main turn's end hands an open last review the session's messages, newest first, once per new message", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const pushed: unknown[] = []
+    host.onFetch = (url, body) => {
+      if (url.endsWith('/api/host/messages')) {
+        pushed.push(body)
+        return { status: 200, ok: true, text: JSON.stringify({ messages: 2, changed: true }) }
+      }
+      return { status: 404, ok: false, text: '' }
+    }
+    host.transcript = [{ role: 'assistant', text: 'First answer.' }]
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    await mod.runTool({ action: 'last' })
+    await host.tick()
+
+    host.transcript = [...host.transcript, { role: 'user', text: 'Comments.' }, { role: 'assistant', text: 'Second answer.' }]
+    mod.onTurnComplete('turn-1', 'Second answer.', false)
+    await host.tick()
+    expect(pushed).toHaveLength(1)
+    const list = (pushed[0] as { v: number; messages: { text: string }[] }).messages.map((message) => message.text)
+    expect(list).toEqual(['Second answer.', 'First answer.'])
+
+    // The same newest message is not pushed again; an aborted turn pushes nothing.
+    mod.onTurnComplete('turn-2', '', true)
+    mod.onTurnComplete('turn-3', 'Second answer.', false)
+    await host.tick()
+    expect(pushed).toHaveLength(1)
+  })
+
+  test("a round is not a message: what the agent writes in a round's turn joins no picker, through its tool calls, up to the next prompt", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const pushed: { messages: { text: string }[] }[] = []
+    host.onFetch = (url, body) => {
+      if (url.endsWith('/api/host/messages')) {
+        pushed.push(body as { messages: { text: string }[] })
+        return { status: 200, ok: true, text: JSON.stringify({ messages: 2, changed: true }) }
+      }
+      return { status: 404, ok: false, text: '' }
+    }
+    host.transcript = [{ role: 'assistant', text: 'First answer.' }]
+    const mod = new PlannotatorMod(host, LOOP_SESSION)
+    await mod.runTool({ action: 'last' })
+    await host.tick()
+    // The screen's own newest message, pushed once.
+    mod.onTurnComplete('turn-0', 'First answer.', false)
+    await host.tick()
+    expect(pushed).toHaveLength(1)
+    const rounds = [
+      // A screen's send as this mod submits it, framed as the engine keeps a plugin's prompt.
+      'The plannotator plugin sent a message: Plannotator: notes.md (pn-3f2a9c) — Round 2 done · 3 comments. Read the round with …',
+      // The line a terminal client pastes.
+      'Plannotator: rollout.md (file-7acd212f03a2b3bc6b2f0e1a) — Round 1 still open · 1 comment. Read the round with …',
+      // The Inbox's wake on comments alone.
+      `Plannotator Inbox: Rollout (snd_${'0'.repeat(26)})\nThe person sent 2 comments on your work from the Plannotator Inbox; they finished round 1. …`,
+    ]
+    for (const [index, wake] of rounds.entries()) {
+      host.transcript = [
+        ...host.transcript,
+        { role: 'user', text: wake },
+        { role: 'assistant', text: 'Let me read the round.' },
+        { role: 'user', text: '', toolResult: true },
+        { role: 'assistant', text: `Replied under the comments (${index}).` },
+      ]
+      mod.onTurnComplete(`round-${index}`, 'Replied.', false)
+      await host.tick()
+    }
+    // Nothing new to pick: a round's words are no message.
+    expect(pushed).toHaveLength(1)
+    host.transcript = [...host.transcript, { role: 'user', text: 'And the deploy?' }, { role: 'assistant', text: 'Deploy on Tuesday.' }]
+    mod.onTurnComplete('turn-1', 'Deploy on Tuesday.', false)
+    await host.tick()
+    expect(pushed.at(-1)!.messages.map((message) => message.text)).toEqual(['Deploy on Tuesday.', 'First answer.'])
   })
 })
 

@@ -437,3 +437,118 @@ describe('how a bridge loop ends', () => {
     expect(await client(host, () => live).run()).toEqual({ reason: 'ended', connected: true })
   })
 })
+
+// The review loop: a screen's sends, carried by the same bridge.
+describe('sends over the pull bridge', () => {
+  test('a client that takes sends says so, puts each in the session once, and reports it delivered', async () => {
+    live = true
+    server = createPullSessionBridge({ token: TOKEN, host: 'claude-code', modes: { turn: true, transient: false }, resendAfterMs: 20 })
+    const host = fakeHost()
+    wire(host, server)
+    const turns = new TurnTracker()
+    let release: () => void = () => {}
+    const delivering: string[] = []
+    const client = createBridge({
+      host,
+      baseUrl: 'http://127.0.0.1:4321',
+      token: TOKEN,
+      turns,
+      isLive: () => live,
+      sends: {
+        toolReply: () => true,
+        states: new Map(),
+        deliver: (command) => {
+          delivering.push(command.text)
+          // The turn waits for Claude to go idle: the server sends again meanwhile, and nothing is put in twice.
+          return new Promise<void>((resolve) => {
+            release = resolve
+          })
+        },
+      },
+    })
+    const running = client.run()
+    await until(() => server!.sends.ready)
+    expect(server.sends.toolReply).toBe(true)
+
+    const outcome: string[] = []
+    server.sends.deliver('snd_1', '# Comments on your work', { mode: 'round', round: 1, comments: 1 }, { delivered: () => outcome.push('delivered'), failed: (message) => outcome.push(`failed ${message}`) })
+    await until(() => delivering.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(delivering).toEqual(['# Comments on your work'])
+    expect(outcome).toEqual([])
+    release()
+    await until(() => outcome.length === 1)
+    expect(outcome).toEqual(['delivered'])
+
+    live = false
+    server.dispose()
+    await running
+  })
+
+  test('a client without the review loop takes no send: the server keeps it', async () => {
+    live = true
+    server = createPullSessionBridge({ token: TOKEN, host: 'claude-code', modes: { turn: true, transient: false } })
+    const host = fakeHost()
+    wire(host, server)
+    const client = createBridge({ host, baseUrl: 'http://127.0.0.1:4321', token: TOKEN, turns: new TurnTracker(), isLive: () => live })
+    const running = client.run()
+    await until(() => server!.bridge.status() === 'ready')
+    expect(server.sends.ready).toBe(false)
+    server.sends.deliver('snd_1', 'text', { mode: 'now', round: 1, comments: 1 }, { delivered: () => {}, failed: () => {} })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(host.submits).toEqual([])
+
+    live = false
+    server.dispose()
+    await running
+  })
+})
+
+describe('sends: what became of each, across bridge loops', () => {
+  const POLL_URL = 'http://127.0.0.1:4321/api/ai/bridge/poll'
+  function serverOnce(host: FakeHost, command: Record<string, unknown>) {
+    const events: unknown[] = []
+    let served = false
+    host.onFetch = (url, body) => {
+      if (url !== POLL_URL) {
+        events.push(body)
+        return { status: 200, ok: true, text: '{}' }
+      }
+      if (served) return { status: 200, ok: true, text: JSON.stringify({ commands: [], closing: true }) }
+      served = true
+      return { status: 200, ok: true, text: JSON.stringify({ commands: [command] }) }
+    }
+    return events
+  }
+  const send = { type: 'send', sendId: 'snd_1', text: 'Comments', mode: 'round', round: 1, comments: 1 }
+
+  // The failure this guards: a loop restarted after the server went silent put a send in twice.
+  test('a send this review already put in is answered with its state by a new loop, never put in again', async () => {
+    const states = new Map<string, 'received' | 'delivered'>([['snd_1', 'delivered']])
+    const host = fakeHost()
+    const events = serverOnce(host, send)
+    const delivered: string[] = []
+    const client = createBridge({ host, baseUrl: 'http://127.0.0.1:4321', token: TOKEN, turns: new TurnTracker(), isLive: () => true, sends: { toolReply: () => false, states, deliver: async (command) => void delivered.push(command.sendId) } })
+    await client.run()
+    expect(delivered).toEqual([])
+    expect(events).toContainEqual({ type: 'send', sendId: 'snd_1', state: 'delivered' })
+  })
+
+  // The failure this guards: a failed send was answered "failed" forever, so a retry never reached the session.
+  test('a send that failed is tried again when the server hands it over again', async () => {
+    const states = new Map<string, 'received' | 'delivered'>()
+    let attempts = 0
+    const deliver = async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('refused')
+    }
+    for (let round = 0; round < 2; round += 1) {
+      const host = fakeHost()
+      const events = serverOnce(host, send)
+      await createBridge({ host, baseUrl: 'http://127.0.0.1:4321', token: TOKEN, turns: new TurnTracker(), isLive: () => true, sends: { toolReply: () => false, states, deliver } }).run()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(events).toContainEqual({ type: 'send', sendId: 'snd_1', state: round === 0 ? 'failed' : 'delivered', ...(round === 0 ? { message: 'refused' } : {}) })
+    }
+    expect(attempts).toBe(2)
+  })
+})

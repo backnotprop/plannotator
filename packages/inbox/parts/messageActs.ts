@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from 'react';
-import type { Annotation } from '@plannotator/ui/types';
+import type { ReactNode } from 'react';
+import type { Annotation, Block } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import type { InboxAttachmentState, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -34,6 +35,8 @@ export interface MessageActs {
   takeBackOf: (message: InboxMessageWire) => (() => void) | null;
   /** A file an agent's message names opens beside the thread, read only (approval "inbox-file-refs-open-viewer"). */
   openFileRef: (messageId: string, ref: FileRef) => void;
+  /** The comment threads on an agent's message, under the blocks they are on (SentComments.tsx `slotsFor`); undefined: none. */
+  sentSlots?: (messageId: string, live: boolean) => ((blocks: readonly Block[]) => { before?: ReactNode; below: (block: Block) => ReactNode; after: ReactNode }) | undefined;
 }
 
 export type MessageActsRef = { readonly current: MessageActs };

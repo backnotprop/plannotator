@@ -24,6 +24,7 @@ import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceContr
 import { HtmlViewer, type HtmlViewerFrame } from '@plannotator/ui/components/html-viewer';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
+import { ThreadHeadLane, ThreadHeadScope } from '@plannotator/ui/components/inbox-thread/ThreadHeadBar';
 import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport';
 import type { Annotation, EditorMode, InputMethod } from '@plannotator/ui/types';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
@@ -54,6 +55,7 @@ import {
 import { whenTime, formatBytes } from '../format';
 export { relocateCodeRange };
 import { useFileRefLinks } from '../mentionLinks';
+import { FILE_CARD_TOOLBAR, useSentFileComments, type SentFileComments } from './SentComments';
 import { inboxMarkdownImageBase } from '../images';
 import { useCommentPictures } from '../commentPictures';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
@@ -164,6 +166,13 @@ export interface AttachmentPaneProps {
   records: readonly InboxAnnotationRecord[];
   /** The person's comments on the thread's files that a Send already carried (earlierComments.ts). */
   earlierRecords?: readonly InboxAnnotationRecord[];
+  /**
+   * Comments that stay after Send (experimental "persistent-comments"): the
+   * thread's file comments a Send carried, drawn with the drafts, read-only,
+   * with their round (`rounds`, by the reply that carried them). What the
+   * pane finds of their words goes to `onUnanchoredReport`. Absent: none.
+   */
+  sent?: SentFileComments;
   /**
    * Tag agents with `@` in a comment (approval "inbox-tag-agents"): markdown, text and HTML files. The
    * image, video, code and diagram comment boxes take none yet.
@@ -359,7 +368,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // The text grew past what the window reads whole (413): the Download card instead.
   const [tooLarge, setTooLarge] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(props.focusId);
-  const [unanchored, setUnanchored, reportUnanchored] = useUnanchoredSet();
+  const [unanchored, setUnanchored, mergeUnanchored] = useUnanchoredSet();
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
   const [mode, setMode] = useState<EditorMode>('selection');
   // The pen. It starts off (a click does what the page says) unless the person turned it on in this thread.
@@ -1392,14 +1401,57 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const videoRef = useRef<VideoAttachmentViewHandle>(null);
   // A PDF, any other file, and a kind this window does not know: offered as a download.
   const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
-  const fileRecords = useMemo(
-    () => props.records.filter((r) => r.path === attachment.path && r.version === annotationVersion),
-    [props.records, attachment.path, annotationVersion],
-  );
-  const annotations = useMemo(() => fileRecords.map(annotationOf), [fileRecords]);
+  // Comments a Send carried (experimental "persistent-comments"; SentComments.tsx): read-only, with their round.
+  const sentFile = useSentFileComments({
+    sent: props.sent,
+    drafts: props.records,
+    path: attachment.path,
+    version: annotationVersion,
+    isCode: kind === 'code',
+    view: view ? { text: view.text, key: `${attachment.id}\0${view.version}\0${view.attachment.current?.sha256 ?? ''}\0${view.text.length}` } : null,
+    report: mergeUnanchored,
+    readOnly: props.readOnly,
+    // A comment opened again: the markdown and HTML viewers paint it again (the others draw from their props).
+    repaint: (list) => viewerRef.current?.applySharedAnnotations(list.filter(annotationOwnsHighlight)),
+    // A Markdown or text file draws its threads in its text: its panel is a flat list.
+    inFlow: kind === 'markdown' || kind === 'text',
+  });
+  const { annotations, panelAnnotations, ownAnnotations, sentIds, withSentRound, withSentParts, withSentBody, sentFooter, reportUnanchored, onReply, onCommentPassage, cardPassages, reportRestore } = sentFile;
+  // The button's earlier number leaves out a comment it already counts as a card (sent comments kept in view): no comment counted twice.
+  const earlierUncounted = useMemo(() => { const cards = new Set(annotations.map((card) => card.id)); return earlierReplies.reduce((sum, reply) => sum + reply.comments.filter((comment) => !cards.has(comment.id)).length, 0); }, [earlierReplies, annotations]);
   // The document's blocks keep their identity across saves (the Viewer re-renders on a new array);
   // only code comments, which carry their own lines, derive blocks from the annotations.
   const documentBlocks = useMemo(() => (view && !isCode ? (source.textBlocks ?? attachmentBlocks)(kind, view.text, attachment.name) : []), [view, kind, isCode, attachment.name, source]);
+  // The texts a sent comment may have been made on, its block followed from them (packages/core/place.ts): the text
+  // shown before the file changed on disk, and the text as sent when the file changed since.
+  const [shownTexts, setShownTexts] = useState<{ id: string; text: string | null; previous: string | null }>({ id: attachment.id, text: null, previous: null });
+  if (view && (shownTexts.id !== attachment.id || shownTexts.text !== view.text)) {
+    setShownTexts({ id: attachment.id, text: view.text, previous: shownTexts.id === attachment.id ? shownTexts.text : null });
+  }
+  const [sentText, setSentText] = useState<{ id: string; sha: string; text: string } | null>(null);
+  const sentSha = attachment.sent_sha256 ?? '';
+  const changedSince = !!(view?.attachment ?? attachment).changed_since_sent;
+  useEffect(() => {
+    if (!readsText || isCode || !changedSince || effectiveVersion === 'sent' || sentSha === '') return;
+    if (sentText?.id === attachment.id && sentText.sha === sentSha) return;
+    let cancelled = false;
+    source.view(attachment, 'sent').then((next) => {
+      if (!cancelled) setSentText({ id: attachment.id, sha: sentSha, text: next.text });
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachment.id, sentSha, changedSince, effectiveVersion, readsText, isCode, source]);
+  const previousTexts = useMemo(() => {
+    if (isCode) return [];
+    const texts = [sentText?.id === attachment.id && changedSince ? sentText.text : null, shownTexts.id === attachment.id ? shownTexts.previous : null];
+    return texts
+      .filter((text, index): text is string => text !== null && texts.indexOf(text) === index)
+      .map((text) => ({ text, blocks: (source.textBlocks ?? attachmentBlocks)(kind, text, attachment.name) }));
+  }, [isCode, sentText, changedSince, shownTexts, attachment.id, kind, attachment.name, source]);
+  // A Markdown or text file's sent comments, as threads under the blocks they are on (and in the panel).
+  const sentThreads = view && isText ? sentFile.slotsFor(documentBlocks, { selected: selectedId, onEdit: (id, text) => edit(id, { text }), previous: previousTexts }) : undefined;
   const commentBlocks = useMemo(() => (isCode ? codeCommentBlocks(annotations) : []), [isCode, annotations]);
   const blocks = isCode ? commentBlocks : documentBlocks;
   // The file's question cards, answerable like the body's (issue #2828).
@@ -1504,8 +1556,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // Code comments drawn under their lines; one whose lines no longer read as they did is unanchored, and so is a text
   // comment left on a data or log file before it was drawn as code (inboxViewKind).
   const codeAnnotations = useMemo(
-    () => (isCode ? annotations.map((a) => codeAnnotationOf(a, attachment.name)).filter((a): a is NonNullable<typeof a> => a !== null) : []),
-    [isCode, annotations, attachment.name],
+    // A sent comment is in the panel only: the code view's own cards would offer to edit and delete it.
+    () => (isCode ? annotations.filter((a) => !sentIds.has(a.id)).map((a) => codeAnnotationOf(a, attachment.name)).filter((a): a is NonNullable<typeof a> => a !== null) : []),
+    [isCode, annotations, attachment.name, sentIds],
   );
   useEffect(() => {
     if (!isCode || !view) return;
@@ -1515,8 +1568,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       const range = codeRangeOf(annotation);
       if (range ? !codeRangeMatches(range, lines.slice(range.lineStart - 1, range.lineEnd).join('\n')) : annotationOwnsHighlight(annotation)) moved.add(annotation.id);
     }
-    setUnanchored(moved);
-  }, [isCode, view, annotations]);
+    reportUnanchored(annotations.map((annotation) => annotation.id), moved);
+  }, [isCode, view, annotations, reportUnanchored]);
 
   // Paint the stored text highlights once per document read; a new comment paints itself.
   const painted = useRef<string | null>(null);
@@ -2106,7 +2159,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // The panel lists the thread's other files too, each under its own name (record 2.4).
   const documents = useMemo(() => {
     const byKey = new Map<string, { path: string; label: string; annotations: Annotation[] }>();
-    for (const record of props.records) {
+    for (const record of [...props.records, ...sentFile.sentHere]) {
       const owner = props.attachments.find((a) => a.id === record.attachment_id) ?? attachment;
       const key = recordKey(record.path, record.version);
       const entry = byKey.get(key) ?? {
@@ -2117,15 +2170,18 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       entry.annotations.push(annotationOf(record));
       byKey.set(key, entry);
     }
+    // The open file's group is the panel's own list (the agents' replies, a resolved comment's folded: SentComments.tsx).
+    const open = byKey.get(recordKey(attachment.path, annotationVersion));
+    if (open) open.annotations = sentFile.panelAnnotations;
     return [...byKey.values()];
-  }, [props.records, props.attachments, props.projectRoot, attachment]);
+  }, [props.records, sentFile.sentHere, sentFile.panelAnnotations, props.attachments, props.projectRoot, attachment, annotationVersion]);
   const currentKey = recordKey(attachment.path, annotationVersion);
   const otherFiles = documents.some((d) => d.path !== currentKey);
   // A PDF or any other download takes no comments: no panel (nor a Comments button) unless other files have comments to list, or it has earlier ones.
   const hasPanel = !isDownload || otherFiles || earlierCount > 0;
   const groups = useMemo(() => groupAnnotationsByDocument(documents, currentKey), [documents, currentKey]);
   const openInDocument = (_path: string, id: string) => {
-    const record = props.records.find((r) => r.id === id);
+    const record = props.records.find((r) => r.id === id) ?? sentFile.sentHere.find((r) => r.id === id);
     if (!record) return;
     if (recordKey(record.path, record.version) === currentKey) setSelectedId(id);
     else {
@@ -2155,7 +2211,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     hosted.handle.current = { globalComment: (at) => viewerRef.current?.openGlobalComment?.(at) ?? false, copy: () => viewerRef.current?.copyDocument?.() ?? Promise.resolve(false) };
     return () => void (hosted.handle.current = null);
   });
-  const commentsButton = <PaneCommentsButton buttonRef={sheetButtonRef} open={sheet} count={annotations.length} earlier={earlierCount} controls={sheetId} onToggle={togglePanel} onEscape={closeSheet} />;
+  const commentsButton = <PaneCommentsButton buttonRef={sheetButtonRef} open={sheet} count={annotations.length} earlier={earlierUncounted} controls={sheetId} onToggle={togglePanel} onEscape={closeSheet} />;
   closeRef.current = close;
   /** Where × and Escape's last rung go: the thread (the file closes), or back beside it. */
   const exitCloses = props.exitCloses ?? props.fullLocked === true;
@@ -2318,7 +2374,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             hasPanel
               ? {
                   count: annotations.length,
-                  earlier: earlierCount,
+                  earlier: earlierUncounted,
                   open: panelOpen,
                   controls: sheetId,
                   onToggle: togglePanel,
@@ -2532,7 +2588,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               pageNavigation
               frameStart={pageStart?.id === attachment.id ? pageStart.start : undefined}
               initialFragment={linkFragment?.id === attachment.id ? linkFragment.hash : undefined}
-              onUnanchoredChange={(ids) => setUnanchored(new Set(ids))}
+              onUnanchoredChange={(ids) => reportUnanchored(annotations.map((annotation) => annotation.id), ids)}
               fullViewport
               hideControls
               // Shift-click joins more elements to one comment, as in annotate (the viewer's own cap).
@@ -2638,7 +2694,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               key={draftKey}
               attachment={attachment}
               version={effectiveVersion}
-              annotations={annotations}
+              annotations={ownAnnotations}
               selectedId={selectedId}
               readOnly={props.readOnly}
               onSave={save}
@@ -2672,7 +2728,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               ref={videoRef}
               attachment={attachment}
               version={effectiveVersion}
-              annotations={annotations}
+              annotations={ownAnnotations}
               selectedId={selectedId}
               onSelect={setSelectedId}
               readOnly={props.readOnly}
@@ -2800,9 +2856,18 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 sideButton={sideButton}
                 {...fileRefLinks}
                 readOnly={props.readOnly}
-                onRestoreReport={reportUnanchored}
+                onRestoreReport={reportRestore}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
+                belowBlock={sentThreads?.below}
+                aboveTitle={sentThreads?.before}
               />
+              {/* The boxes after the file (Unanchored) pin their heads in a bar of their own, as the Viewer's do in its. */}
+              {sentThreads?.after && (
+                <ThreadHeadScope>
+                  <ThreadHeadLane />
+                  {sentThreads.after}
+                </ThreadHeadScope>
+              )}
               </ImageResolverContext.Provider>
               </ScrollViewportProvider>
             </div>
@@ -2872,11 +2937,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 />
               ) : undefined
             }
-            annotations={annotations}
+            annotations={panelAnnotations}
             blocks={blocks}
             // A film's comments read by the moment they are at, each with its time (a click seeks there).
             compareAnnotations={isVideo ? compareVideoTimes : undefined}
-            renderCardHeader={
+            renderCardHeader={withSentRound(
               isVideo
                 ? (annotation) => {
                     const time = readInboxVideoTime(annotation);
@@ -2913,22 +2978,30 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                       </span>
                     );
                   }
-                : undefined
-            }
+                : undefined,
+            )}
             // The moment and the frame are in the card's header; the quote ("cut.mp4 at 1:42") and the image row would repeat them.
             // A drawing with no words is drawn as its picture: no quote, no image row, not the stand-in words the agent gets.
-            cardParts={(annotation) => {
+            cardParts={withSentParts((annotation) => {
               const wordless = isWordlessMarkup(annotation);
               if (isVideo && readInboxVideoTime(annotation) !== null) return wordless ? { quote: false, images: false, text: false } : { quote: false, images: false };
               return wordless ? { quote: false, images: false, text: false } : {};
-            }}
-            renderCardBody={(annotation) => fileCardBody(annotation, isVideo)}
+            })}
+            renderCardBody={withSentBody((annotation) => fileCardBody(annotation, isVideo))}
+            renderCardFooter={sentFooter}
+            onReply={onReply}
+            onCommentPassage={onCommentPassage}
+            // A passage of a card's words offers what the file's words offer: comment-only here (an HTML page, code, an image, a video).
+            passageToolbar={FILE_CARD_TOOLBAR}
+            cardPassages={cardPassages}
             title="Comments"
             // A linked page takes no comments: the panel lists the attached page's, and says so.
             titleNote={isVideo ? 'By time' : linkedTop ? `Off on ${linkedTop.name}` : undefined}
             onSelect={(id) => {
               // A card is a comment on the attached page: back to it first (a new entry, as a link followed).
               if (linkedTop) props.onLinked?.(null);
+              // Its box and every box it is in drawn open, as the terminal's rail does.
+              sentFile.reveal(id);
               setSelectedId(id);
               if (isVideo) videoRef.current?.seekTo(id);
               // A sheet over the file steps aside to show the comment; the drawer sits beside the page and stays.

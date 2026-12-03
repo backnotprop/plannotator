@@ -259,7 +259,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
  * runs; `system`, System's drawing commands, until the Inbox's
  * System surfaces ship; and `plans`, Plans' switch and list, until its screens ship.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans"]);
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "threads", "reply"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -541,6 +541,61 @@ export const FEEDBACK_COMMAND_USAGE = [
   "A short message typed by hand can also be given as words: plannotator feedback 'it works'",
   "",
   "Exit 0 sent, 1 not sent (the reason on stderr), 2 bad usage.",
+].join("\n");
+
+/**
+ * `plannotator threads` and `plannotator reply` (threads-command.ts): a
+ * review's comment threads from a shell, the review journal's CLI.
+ * Unreleased (HIDDEN_SUBCOMMANDS) until a client sends through it.
+ */
+export const THREADS_COMMAND_USAGE = [
+  "Usage:",
+  "  plannotator threads [--review <key>] [--json]",
+  "  plannotator reply --review <key> <id> [<reply> | -]",
+  "",
+  "The comment threads of a review in Plannotator: the person's comments, your",
+  "replies under them by id, and theirs.",
+  "",
+  "threads           The reviews with threads, newest first.",
+  "threads --review  That review's threads: first what the person sent that you have",
+  "                  not answered yet, then each thread with its id, state, round and",
+  "                  where it is, its replies and sub-threads, indented. --json prints",
+  "                  the thread view (v: 1) for a program.",
+  "reply             Your reply under the comment <id>: what you changed, your answer,",
+  "                  or why you did not do it. Give it after <id>, or on stdin with a",
+  "                  quoted heredoc so the shell changes nothing:",
+  "                    plannotator reply --review <key> <id> <<'END'",
+  "                    your reply",
+  "                    END",
+  "                  Only the person resolves a comment.",
+  "",
+  "A client writing the person's side (one JSON object, or - to read it from stdin,",
+  'naming the review by "review": <key> or "target": {kind: last|file|plan, ...}):',
+  "  plannotator threads <action> [<json> | -]",
+  "  view       the review's key and thread view (each thread's live: the person's",
+  "             replies under it go on their own; live_mode: every thread live but",
+  "             those turned Unlive, and a new comment or sub-thread goes on its own)",
+  "  comment    {text, on?, quote?, re?, parent?, quote_offset?, type?, id?}: a draft;",
+  "             now: true for a reply under a live thread, or any new comment or",
+  "             sub-thread in Live mode: send it at once (send",
+  '             {mode: "now", ids: [<id>]}), hand the agent its line, then delivered',
+  "  remove | resolve | reopen   {id}",
+  "  anchor     {id, on?, unanchored}: where its words are now, or that they are gone",
+  '  send       {mode: "now" | "round", ids?, to?, words?, idempotency_key?, root?}:',
+  "             the send, and the line to hand the agent (it reads the round with",
+  "             threads --review); {id, root?}: that send's line again, nothing written",
+  "  delivered  {sends: [<id>]}      close  {} (the review is approved: its journal goes)",
+  "  plannotator threads live <comment-id> on|off [<json> | - | --review <key>]",
+  "             Live on or off on a sent comment or sub-thread: {review, comment,",
+  "             live}; a draft or a reply is refused",
+  "  plannotator threads live-mode on|off [<json> | - | --review <key>]",
+  "             the review's Live mode on or off: {review, live_mode}; send the",
+  "             drafts waiting first (nothing here sends them). Default: config",
+  "             reviewLiveMode",
+  "stdout is one JSON value.",
+  "",
+  "Exit 0 ok, 1 refused (<code>: <message> on stderr; empty: a Finish with nothing",
+  "to send, no round written), 2 bad usage.",
 ].join("\n");
 
 /** Words in lines of at most `width` characters, each indented by `indent` spaces. */
@@ -1230,6 +1285,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   routine: ROUTINE_COMMAND_USAGE,
   plans: PLANS_COMMAND_USAGE,
   feedback: FEEDBACK_COMMAND_USAGE,
+  threads: THREADS_COMMAND_USAGE,
+  reply: THREADS_COMMAND_USAGE,
   system: SYSTEM_COMMAND_USAGE,
   "t3-hook": [
     "Usage:",

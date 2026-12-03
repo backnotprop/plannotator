@@ -32,7 +32,7 @@ import { INBOX_RUN_EXAMPLE, INBOX_RUN_GUIDE, INBOX_RUN_REPORT_HEADING, INBOX_SEC
 import { HARNESSES, harnessPanel, shellLine, type ConnectContext, type Harness } from "@plannotator/inbox/harnesses";
 import { HERMES_PLUGIN_INSTALL, HERMES_WAKE_GRANT_LINE } from "@plannotator/core/inbox-hermes";
 import { join } from "node:path";
-import { INBOX_CONTRACT_EXAMPLE, INBOX_MCP_TOOLS, INBOX_TRADEOFFS_EXAMPLE, inboxServedTools } from "@plannotator/server/inbox-mcp";
+import { COMMENT_REPLIES_DESCRIPTION, INBOX_CONTRACT_EXAMPLE, INBOX_MCP_TOOLS, INBOX_TRADEOFFS_EXAMPLE, inboxServedTools } from "@plannotator/server/inbox-mcp";
 import { INBOX_BODY_CUT_BYTES, INBOX_HEADER_CHOICES_CHARS, INBOX_HEADER_PROMPT_CHARS, INBOX_LINE_MAX_CHARS, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, INBOX_UNREAD_LINES, sizeText } from "@plannotator/server/inbox-mcp-read";
 import { INBOX_AGENT_SEARCH_LIMIT } from "@plannotator/server/inbox-mcp-search";
 import { INBOX_TOOL_DEFAULTS, INBOX_TOOL_HOSTS, INBOX_TOOL_OMP_DEFAULT } from "@plannotator/shared/config";
@@ -123,12 +123,15 @@ export const INBOX_REPLACES_EXAMPLE = [
  */
 export const INBOX_HELP_CODE_EXAMPLES = ["run.sh", "build.mjs", "app.ts", "main.py", "View.swift", "Makefile"] as const;
 
+/** send_message's rule on `body`; with `comment_replies` served, replies sent alone have none (`toolBlock`). */
+const SEND_BODY_REQUIRED = "`body` is required";
+
 /** One block per MCP tool, in INBOX_MCP_TOOLS order. */
 export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   send_message: {
     args: ["body", "subject", "thread", "reply_to", "supersedes", "done", "answered_in_reply", "attachments", "pulls", "priority", "idempotency_key"],
     lines: [
-      "Post a markdown message to the person. `body` is required; question blocks in it render as answerable cards (see \"Asking the reviewer questions\").",
+      `Post a markdown message to the person. ${SEND_BODY_REQUIRED}; question blocks in it render as answerable cards (see "Asking the reviewer questions").`,
       "- `subject`: used when the message starts a thread; one line of plain text (a line break or leaked tool-call text such as `</subject>` is refused with `validation_error`). Default: the first question's prompt, else the first line.",
       `- \`thread\`, \`reply_to\`: where it lands (see "Threads"). \`thread\` is a name: a message id there (\`msg_…\`) is refused with \`validation_error\`. To write in an existing thread, pass its id as \`reply_to\`; beside \`reply_to\`, leave \`thread\` out unless you are naming a thread the person started. ${INBOX_THREAD_NEW_ISSUE_RULE}`,
       "- Name a thread the person started: on your reply into it (`reply_to`), pass `thread` with a few words saying what it is about. The first name you give sets it, once; later ones are ignored. Only the session the thread is addressed to may name it (or, once the person sent it to another session, also the first agent that replied). Until then read_thread says `name_this_thread: true`, and a reply without a name says so in its result. The result's `named_thread` is the name set, or null while the thread stays unnamed. A name another open thread of the project already has is refused (`naming_refused: \"thread_name_taken\"`, an invalid one `\"invalid_thread_name\"`): pick another name and reply again with it.",
@@ -334,13 +337,19 @@ export interface InboxHelpOptions {
   branchReviews?: boolean;
   /** This computer's agent words (`inboxAgentWords(config)`, read by the caller). Absent: the full Inbox's. */
   words?: InboxAgentWords;
+  /**
+   * Sent comments stay in view (experimental "persistent-comments", read by
+   * the caller). Off (the default), the guide says nothing of replies under
+   * comments: no `comment_replies` on send_message, as the Inbox serves none.
+   */
+  comments?: boolean;
 }
 
 export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform): ConnectContext["platform"] {
   return platform === "win32" ? "windows" : platform === "darwin" ? "mac" : "linux";
 }
 
-function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false): string[] {
+function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false, comments = false): string[] {
   const guide = TOOL_GUIDE[name];
   // send_message's `steps` field exists only while steps are on.
   const withSteps = steps && name === "send_message";
@@ -348,12 +357,16 @@ function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, br
   const withReview = codeReview && name === "submit_guide";
   // send_message's `branch` field exists only while Branch reviews is on (and Code review).
   const withBranch = branchReviews && codeReview && name === "send_message";
-  const extra = [...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReview ? ["review", "walkthrough"] : [])];
+  // send_message's `comment_replies` exists only while sent comments stay in view.
+  const withReplies = comments && name === "send_message";
+  const extra = [...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReplies ? ["comment_replies"] : []), ...(withReview ? ["review", "walkthrough"] : [])];
   const args = guide.args.length > 0 ? [`Arguments: ${[...guide.args, ...extra].map(code).join(", ")}.`, ""] : [];
   const lines = [
-    ...guide.lines,
+    // Replies under comments may go alone, with no body.
+    ...(withReplies ? guide.lines.map((line) => line.replace(SEND_BODY_REQUIRED, `${SEND_BODY_REQUIRED}, unless \`comment_replies\` goes alone`)) : guide.lines),
     ...(withSteps ? ["- `steps`: your steps in the thread this message lands in, sent with it (see steps)."] : []),
     ...(withBranch ? [`- \`branch\`: ${INBOX_BRANCH_FIELD_DESCRIPTION}`] : []),
+    ...(withReplies ? [`- \`comment_replies\`: ${COMMENT_REPLIES_DESCRIPTION} An id that names no sent comment of that thread refuses the whole send, naming the entry. Without a body, no message is written: \`reply_to\` may be left out (the comments name their thread), and \`attachments\`, \`supersedes\`, \`done\`, \`answered_in_reply\`, \`pulls\`${withBranch ? ", \`priority\` and \`branch\`" : " and \`priority\`"} are refused; a retry without an \`idempotency_key\` writes no reply you already left last under its comment, word for word, unless the person wrote since. The result's \`comment_replies\` lists each reply's \`reply_id\` and \`comment_id\`; read_thread lists the replies under each comment.`] : []),
     ...(withReview ? [`- \`review\`: ${INBOX_REVIEW_FIELD_DESCRIPTION}`, `- \`walkthrough\`: ${INBOX_WALKTHROUGH_FIELD_DESCRIPTION}`] : []),
   ];
   return [`### ${name}`, "", ...args, ...lines, ""];
@@ -370,6 +383,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
   const scheduled = options.scheduled === true;
   const codeReview = options.codeReview === true || agentWords.reviewOnly;
   const branchReviews = codeReview && options.branchReviews === true;
+  const comments = options.comments === true;
   const mcpCommand = [...options.command, "inbox", "mcp"];
   const mcp = shellLine(mcpCommand);
   const self = shellLine(options.command);
@@ -471,7 +485,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     // Every tool this Inbox serves (`card` only while the Board is on and INBOX_CARD_ACTION_ON lets it ship).
     // `steps` only while the person has thread steps on.
-    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews)),
+    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews, comments)),
     "## Threads",
     "",
     "Where send_message (and submit_guide) puts a message; the first rule that applies wins:",

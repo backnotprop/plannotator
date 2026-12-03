@@ -278,6 +278,7 @@ import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command
 import { runFeedbackCommand } from "./feedback-command";
 import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
+import { runReplyCommand, runThreadsCommand } from "./threads-command";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { runClaimedRunCompanion, runCompanionOptions, startRunCompanionFromCli } from "@plannotator/server/claude-run-companion";
@@ -566,6 +567,17 @@ const rawArgs = process.argv.slice(2);
   const args = rawArgs;
   if (args[0] === "feedback") {
     process.exit(await runFeedbackCommand(args.slice(1), { env: process.env, version: getCliVersion() ?? "dev" }));
+  }
+}
+// `plannotator threads` and `plannotator reply`: a review's comment threads,
+// read and written in its journal (threads-command.ts; unreleased,
+// HIDDEN_SUBCOMMANDS). Before the strict-annotate parse: they take their own
+// flags, JSON and help.
+{
+  const args = rawArgs;
+  if (args[0] === "threads" || args[0] === "reply") {
+    const deps = { dataDir: getPlannotatorDataDir(), cwd: process.env.PLANNOTATOR_CWD || process.cwd(), liveModeDefault: loadConfig().reviewLiveMode === true };
+    process.exit(await (args[0] === "threads" ? runThreadsCommand : runReplyCommand)(args.slice(1), deps));
   }
 }
 // T3 Code (opt-in, unreleased; HIDDEN_SUBCOMMANDS): `t3` is the connection's
@@ -1174,6 +1186,19 @@ process.on("exit", () => {
     if (line) process.stderr.write(`${line}\n`);
   } catch {}
 });
+
+/**
+ * What the review loop of a screen needs from the host that launched it
+ * (packages/shared/review-loop.ts): the agent session the Claude Code mod
+ * tagged (`PLANNOTATOR_SESSION_TAG`) and the id it gave this review. The loop
+ * also needs the experimental setting and a host that carries sends; with no
+ * tag there is none.
+ */
+/** `reopen`: this command publishes each decision as it comes and keeps the server up after an end (the review loop's reopen). */
+function cliReviewLoopLaunch(options: { reopen?: boolean } = {}): { hostSession: string; reviewId?: string; reopen?: boolean } | undefined {
+  const hostSession = process.env.PLANNOTATOR_SESSION_TAG;
+  return hostSession ? { hostSession, ...(hostReviewId ? { reviewId: hostReviewId } : {}), ...(options.reopen ? { reopen: true } : {}) } : undefined;
+}
 
 function registerCliSession(info: SessionInfo): void {
   updateHintArmed = ["review", "annotate", "annotate-last", "last", "archive"].includes(args[0] ?? "");
@@ -2154,6 +2179,8 @@ if (args[0] === "sessions") {
     markdown,
     filePath: absolutePath,
     origin: detectedOrigin,
+    // A strict gate's record is written once, at the end: no reopen there.
+    reviewLoop: cliReviewLoopLaunch({ reopen: !requireApprovalFlag && !resultFile }),
     mode: liveAppResolved ? "annotate-app" : annotateMode,
     liveApp: liveAppResolved
       ? {
@@ -2235,11 +2262,12 @@ if (args[0] === "sessions") {
 
   await completeAnnotateCommand({
     waitForDecision: server.waitForDecision,
+    afterDecision: server.afterDecision,
     settleAfterDecision: () => Bun.sleep(1500),
     stopServer: server.stop,
     requireApproval: requireApprovalFlag,
     resultFile,
-    emitLegacyOutcome: (outcome) => {
+    emitLegacyOutcome: (outcome, extra) => {
       const hostContext: AnnotateHostContext = bundlePaths
         ? { kind: "bundle", bundlePaths, origin: detectedOrigin }
         : {
@@ -2247,7 +2275,7 @@ if (args[0] === "sessions") {
             target: folderPath ?? absolutePath,
             origin: detectedOrigin,
           };
-      publishHostResult(annotateHostResult(outcome, hostContext));
+      publishHostResult({ ...annotateHostResult(outcome, hostContext), ...extra });
       emitAnnotateOutcome(outcome, { runtime: detectedOrigin, context: annotateContextLine(hostContext), target: annotateTarget });
     },
   });
@@ -2499,6 +2527,7 @@ if (args[0] === "sessions") {
     markdown: annotatedMessage.text,
     filePath: "last-message",
     origin: copilotDetected ? "copilot-cli" : detectedOrigin,
+    reviewLoop: cliReviewLoopLaunch({ reopen: true }),
     mode: "annotate-last",
     title: sessionTitle,
     sharingEnabled,
@@ -2545,7 +2574,17 @@ if (args[0] === "sessions") {
     label: `annotate-last`,
   });
 
-  const result = await server.waitForDecision();
+  let result = await server.waitForDecision();
+  // The review loop: a review the person ended stays open in its tab, which may reopen it (annotate-command.ts).
+  for (let open = server.afterDecision(); open; open = server.afterDecision()) {
+    publishHostResult({ ...annotateHostResult(result, { kind: "last", origin: detectedOrigin }), reopenable: true });
+    emitAnnotateOutcome(result, { runtime: detectedOrigin });
+    if ((await open) === "over") {
+      server.stop();
+      process.exit(0);
+    }
+    result = await server.waitForDecision();
+  }
 
   await Bun.sleep(1500);
 
@@ -3333,6 +3372,7 @@ if (args[0] === "sessions") {
     historyAgent: planHistoryAgent(),
     origin: "claude-code",
     planFilePath: input.planFilePath,
+    reviewLoop: cliReviewLoopLaunch(),
     permissionMode: input.permissionMode,
     // A chain under the session root's project is continued after a shell cd (#2197).
     historyRoot: input.projectRoot,

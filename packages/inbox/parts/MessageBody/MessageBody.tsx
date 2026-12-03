@@ -38,6 +38,7 @@ import { diagramAsk, messageSideSource } from '../../ask/sideSource';
 import { useBodyComments } from './useBodyComments';
 import { useMentionLink } from '../../mentionLinks';
 import { useCommentPictures } from '../../commentPictures';
+import { ThreadHeadLane, ThreadHeadScope } from '@plannotator/ui/components/inbox-thread/ThreadHeadBar';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -70,11 +71,13 @@ export function MessageBody({
   pictureBadge,
   inlineRefOf,
   replyFiles,
+  belowBlocks,
   contextNotes,
   onTryPrototype,
   onlyQuestion,
 }: MessageBodyProps) {
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
+  const slots = belowBlocks?.(blocks);
   const refRepo = useRefRepo(repo);
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
   const refUserLink = useMentionLink(message.author, refRepo);
@@ -244,7 +247,16 @@ export function MessageBody({
         renderQuestionCard={renderReplacedCard ? questionCard : undefined}
         renderQuestionBelowPrompt={renderReplacesLine ? belowPrompt : undefined}
         renderDirectiveBlock={renderActions || renderRunBlock || noteBlocks.length > 0 ? directiveBlock : undefined}
+        belowBlock={slots?.below}
+        aboveTitle={slots?.before}
       />
+      )}
+      {/* The boxes after the message (Unanchored) pin their heads in a bar of their own, as the Viewer's do in its. */}
+      {slots?.after && (
+        <ThreadHeadScope>
+          <ThreadHeadLane />
+          {slots.after}
+        </ThreadHeadScope>
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}
       {skills && openSkill && <SkillChips bodyRef={bodyRef} messageId={message.id} skills={skills.skills} onOpen={openSkill} />}

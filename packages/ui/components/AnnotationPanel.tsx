@@ -9,7 +9,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { OverlayScrollArea } from './OverlayScrollArea';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
-import { resolveReplyParents, resolveThreadRootTimestamps } from '@plannotator/core/annotation-threads';
+import { resolveReplyParents } from '@plannotator/core/annotation-threads';
 import { basenameFromPath } from '@plannotator/core/source-save';
 import { ROOT_DOCUMENT_GROUP_KEY } from '../utils/annotationScope';
 import type { AnnotationScope, AnnotationDocumentGroup } from '../utils/annotationScope';
@@ -20,6 +20,9 @@ import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
 import { useConfigValue } from '../config/useConfig';
 import { imageRegionNumbers } from './ImageRegions';
+import type { TextPassage } from '@plannotator/core/passage';
+import { selectedPassage, type PassageComment, type PassageMark, type SelectedPassage } from '../utils/passageSelection';
+import { PassageToolbar, usePassageOffer, type PassageToolbarOptions } from './PassageToolbar';
 import {
   ANNOTATION_QUOTE_CLASS,
   ANNOTATION_TEXT_CLASS,
@@ -30,7 +33,7 @@ import {
 } from './AnnotationCardParts';
 // The plan-annotation card is its own export (AnnotationCard.tsx), so a host
 // can lay cards out itself; this panel draws every plan card with it.
-import { AnnotationCard, RegionCardContext } from './AnnotationCard';
+import { AnnotationCard, AnnotationEditComposer, RegionCardContext } from './AnnotationCard';
 import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
 
 // The card's parts (type word and colour, byline, quote and text styles) live
@@ -39,17 +42,31 @@ const TYPE_COLOR = ANNOTATION_TYPE_COLOR;
 const CardByline = AnnotationCardByline;
 export { ANNOTATION_TYPE_COLOR, ANNOTATION_TYPE_LABEL, AnnotationCardByline, ANNOTATION_QUOTE_CLASS, ANNOTATION_TEXT_CLASS };
 
+/** One annotation in thread order: how deep it sits (0 for a root) and the
+ *  annotation it replies to (null for a root). */
+export interface ThreadedAnnotation {
+  annotation: Annotation;
+  isReply: boolean;
+  depth: number;
+  parent: Annotation | null;
+}
+
+type TimelineEntry =
+  | ({ kind: 'plan' } & ThreadedAnnotation)
+  | { kind: 'code'; annotation: CodeAnnotation; depth: 0 };
+
 /**
- * Order annotations so every reply follows its parent (replies among
- * themselves stay in creation order). The threading rule is the shared one
- * (resolveReplyParents, also what the export applies): a reply whose parent
- * is absent, a self-reference, and every member of an `inReplyTo` cycle
- * render as top-level cards in input order, so nothing is ever dropped.
- * Without any `inReplyTo` the input order is returned unchanged, so
- * annotations without replies render exactly as before.
+ * Order annotations so every reply follows its parent, depth first: a reply
+ * to a reply sits under that reply, before the parent's later replies
+ * (replies to one annotation stay in input order). The threading rule is
+ * the shared one (resolveReplyParents, also what the export applies): a
+ * reply whose parent is absent, a self-reference, and every member of an
+ * `inReplyTo` cycle render as top-level cards in input order, so nothing is
+ * ever dropped. Without any `inReplyTo` the input order is returned
+ * unchanged, so annotations without replies render exactly as before.
  */
-export function threadReplies(sorted: Annotation[]): Array<{ annotation: Annotation; isReply: boolean }> {
-  if (!sorted.some((a) => a.inReplyTo)) return sorted.map((annotation) => ({ annotation, isReply: false }));
+export function threadReplies(sorted: Annotation[]): ThreadedAnnotation[] {
+  if (!sorted.some((a) => a.inReplyTo)) return sorted.map((annotation) => ({ annotation, isReply: false, depth: 0, parent: null }));
   const parents = resolveReplyParents(sorted);
   const byParent = new Map<string, Annotation[]>();
   for (const a of sorted) {
@@ -62,24 +79,65 @@ export function threadReplies(sorted: Annotation[]): Array<{ annotation: Annotat
   // Depth-first, iteratively: a 5,000-deep chain must not recurse 5,000
   // frames deep. The stack holds each node's replies in reverse so they pop
   // in creation order.
-  const out: Array<{ annotation: Annotation; isReply: boolean }> = [];
-  const stack: Array<{ annotation: Annotation; isReply: boolean }> = [];
-  const pushReplies = (a: Annotation) => {
+  const out: ThreadedAnnotation[] = [];
+  const stack: ThreadedAnnotation[] = [];
+  const pushReplies = (a: Annotation, depth: number) => {
     const replies = byParent.get(a.id);
     if (!replies) return;
-    for (let i = replies.length - 1; i >= 0; i--) stack.push({ annotation: replies[i], isReply: true });
+    for (let i = replies.length - 1; i >= 0; i--) stack.push({ annotation: replies[i], isReply: true, depth: depth + 1, parent: a });
   };
   for (const a of sorted) {
     if (parents.get(a.id)) continue;
-    out.push({ annotation: a, isReply: false });
-    pushReplies(a);
+    out.push({ annotation: a, isReply: false, depth: 0, parent: null });
+    pushReplies(a, 0);
     while (stack.length > 0) {
       const next = stack.pop()!;
       out.push(next);
-      pushReplies(next.annotation);
+      pushReplies(next.annotation, next.depth);
     }
   }
   return out;
+}
+
+/**
+ * A reply's indent: one step and one thread line per level, the same at
+ * every level, with no rule by depth, so a reply to a reply reads as nested
+ * under it and every ancestor's line runs beside it. One element draws all
+ * of a card's levels (the lines are its background), so a chain of
+ * thousands of replies, which a buggy tool can write, costs one wrapper per
+ * card. A level is the 0.75rem margin, 2px line and 0.375rem gap of
+ * `ml-3 border-l-2 border-border/40 pl-1.5`.
+ */
+const REPLY_STEP = 'calc(1.125rem + 2px)';
+const REPLY_LINES = `repeating-linear-gradient(to right, transparent 0 0.75rem, color-mix(in oklab, var(--border) 40%, transparent) 0.75rem calc(0.75rem + 2px), transparent calc(0.75rem + 2px) ${REPLY_STEP})`;
+
+const ReplyIndent: React.FC<{ depth: number; composer?: boolean; children: React.ReactNode }> = ({ depth, composer = false, children }) => {
+  const indent = `calc(${depth} * ${REPLY_STEP})`;
+  return (
+    <div
+      {...(composer ? { 'data-annotation-reply-composer': 'true' } : { 'data-annotation-reply': 'true' })}
+      data-annotation-depth={depth}
+      style={{ paddingLeft: indent, backgroundImage: REPLY_LINES, backgroundSize: `${indent} 100%`, backgroundRepeat: 'no-repeat' }}
+    >
+      {children}
+    </div>
+  );
+};
+
+/**
+ * Where the reply box for `parentId` goes in a thread-ordered list: after
+ * the parent's whole subtree, which is where the reply will land, one level
+ * under the parent. Null when the parent is not in the list.
+ */
+function replyBoxIndex(
+  entries: ReadonlyArray<{ kind?: string; annotation: { id: string }; depth: number }>,
+  parentId: string,
+): { index: number; depth: number } | null {
+  const at = entries.findIndex((entry) => entry.kind !== 'code' && entry.annotation.id === parentId);
+  if (at < 0) return null;
+  let end = at + 1;
+  while (end < entries.length && entries[end].depth > entries[at].depth) end++;
+  return { index: end, depth: entries[at].depth + 1 };
 }
 
 interface DirectEditsPanelItem {
@@ -132,12 +190,57 @@ interface PanelProps {
   renderCardFooter?: (annotation: Annotation) => React.ReactNode;
   /** Host slot rendered inside the header row of each plan-annotation card,
     *  after `author · time` and before the built-in edit/delete actions — the
-    *  place for a status stamp (resolved, needs reply, a reviewer badge). Twin
+    *  place for a status stamp (resolved, needs reply, a reviewer badge); it
+    *  fills the row up to the actions, so what the host gives `ml-auto` sits
+    *  at the top right. Twin
     *  of `renderCardFooter`: the panel stays presentation-only, clicks inside
     *  the slot do not select the card, and it renders under `readOnly` too
     *  (a stamp is a read affordance). Default: nothing rendered, and no
     *  wrapper element exists at all. */
   renderCardHeader?: (annotation: Annotation) => React.ReactNode;
+  /** Opt-in: the person replies to a plan-annotation card. Supplied (and not
+    *  `readOnly`), each card of the open document gets a Reply action that
+    *  opens a box after the card's own replies, where the reply will appear;
+    *  Reply (or the comment submit key) calls `onReply(parentId, { text,
+    *  mentions })` and the host adds the reply (`buildReplyAnnotation` in
+    *  `utils/annotationReply`). A host that could not save it answers
+    *  `false` (or a promise of it): the box stays open with its words.
+    *  `mentions` follows the edit box's rule: only
+    *  with a `mentionSource` and a surviving pick. A card whose place is drawn
+    *  by something other than a text highlight (a comment on part of an
+    *  image, a checkbox toggle, a question's answer) takes no Reply: a reply
+    *  would carry a text anchor its parent does not have. Absent: no action
+    *  and no box. */
+  onReply?: (parentId: string, reply: { text: string; mentions?: readonly string[] }) => void | boolean | Promise<void | boolean>;
+  /** Opt-in: the person comments on a passage of a card's words (a
+    *  sub-thread, as crit's). Supplied (and not `readOnly`), words selected
+    *  inside one card's comment text, on the open document, offer the
+    *  package's selection toolbar with the document's options there
+    *  (`passageToolbar`; absent, comment-only); Comment, or a letter typed,
+    *  opens the panel's one box (the Reply box, with the passage quoted at
+    *  its head) where the comment will appear, after the card's own replies;
+    *  saving calls `onCommentPassage(parentId, passage, { text, mentions })`.
+    *  Delete and a quick label call it at once with their comment
+    *  (`PassageComment`: a deletion, a label's words), as on the document.
+    *  `passage.offset` is where the words start in the card's text as drawn,
+    *  whitespace runs counted as one (`@plannotator/core/passage`). A save
+    *  the host could not make answers `false`: the box stays. `cardParts`'
+    *  `passage: false` takes the offer off a card. Absent: nothing changes,
+    *  and a card's text carries no extra attribute. */
+  onCommentPassage?: (
+    parentId: string,
+    passage: TextPassage,
+    comment: PassageComment,
+  ) => void | boolean | Promise<void | boolean>;
+  /** Opt-in, with `onCommentPassage`: the options of the document's own
+    *  selection toolbar (the host's viewer's), so a passage of a card's
+    *  words offers the same actions; Delete and a quick label then call
+    *  `onCommentPassage` at once. Absent: Comment only, as before. */
+  passageToolbar?: PassageToolbarOptions;
+  /** The passages to mark in a card's comment text (the host's open
+    *  sub-threads on it, a deletion's struck through), found again by their
+    *  words and offset. Absent: no marks. */
+  cardPassages?: (annotation: Annotation) => readonly PassageMark[];
   /** Opt-in host capability: an `@` mention source for the EDIT box of each
     *  plan-annotation card, the same `MentionSource` `Viewer` and `HtmlViewer`
     *  take for their creation composers. Supplied → the edit textarea grows
@@ -206,10 +309,15 @@ interface PanelProps {
    * Which built-in parts a plan-annotation card draws: its quoted text
    * (`quote`) and its attached images under the comment (`images`). A host
    * that draws them itself (the Inbox's video comments show the moment and
-   * the frame in `renderCardHeader`) turns them off per card. Absent: both
-   * drawn, exactly as before.
+   * the frame in `renderCardHeader`) turns them off per card. `actions:
+   * false` draws the card without its edit and delete buttons, as `readOnly`
+   * does for every card (the Inbox's comments already sent); its Reply
+   * (`onReply`) stays, and `reply: false` takes that off (a draft nobody can
+   * answer yet). Absent: all drawn, exactly as before. `agent: true`: an
+   * agent's message in a comment thread, on the agent's ground (theme.css
+   * `--thread-agent`), as ui's `SentThreads` boxes draw it.
    */
-  cardParts?: (annotation: Annotation) => { quote?: boolean; images?: boolean; text?: boolean };
+  cardParts?: (annotation: Annotation) => { quote?: boolean; images?: boolean; text?: boolean; actions?: boolean; reply?: boolean; passage?: boolean; agent?: boolean };
   /**
    * Optional: the host's own body for a plan-annotation card, drawn where the
    * comment text goes, inside the card (a click on it selects the card). The
@@ -273,6 +381,10 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
   directEdits = null,
   renderCardFooter,
   renderCardHeader,
+  onReply,
+  onCommentPassage,
+  passageToolbar,
+  cardPassages,
   mentionSource,
   readOnly = false,
   presentation = 'panel',
@@ -310,6 +422,24 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
   const mobilePanel = isMobile && !embedded;
   const [copiedText, setCopiedText] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  // The reply being written: the card it answers and its words. One box at a
+  // time; Reply on another card moves the box and keeps the words. `opened`
+  // counts the Reply presses, so each one puts the caret back in the box.
+  // With `passage`, the box comments on that passage of the card's words.
+  const [replyDraft, setReplyDraft] = useState<{ parentId: string; text: string; opened: number; passage?: TextPassage } | null>(null);
+  const canReply = onReply !== undefined && !readOnly;
+  const canCommentPassage = onCommentPassage !== undefined && !readOnly;
+  // Words selected in a card's text, let go anywhere (a drag past a card's last line ends outside the list): the
+  // toolbar that offers to comment on them, the one way a passage of a message is offered (./PassageToolbar).
+  const { offer: passageOffer, close: closePassageOffer } = usePassageOffer(canCommentPassage && isOpen, () =>
+    listRef.current ? selectedPassage(listRef.current) : null,
+  );
+  // The card the box answers is gone (deleted here, removed by an agent):
+  // its words go with it, as its box did.
+  const replyParentGone = replyDraft !== null && !annotations.some((a) => a.id === replyDraft.parentId);
+  useEffect(() => {
+    if (replyParentGone) setReplyDraft(null);
+  }, [replyParentGone]);
   // With a Questions section, answers are listed there, not as comments.
   const showQuestions = questionRows !== undefined && questionRows.length > 0;
   const timelineAnnotations = questionRows !== undefined
@@ -319,24 +449,25 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
   const byHost = compareAnnotations ? (a: Annotation, b: Annotation) => compareAnnotations(a, b) || byCreation(a, b) : byCreation;
   const sortedAnnotations = [...timelineAnnotations].sort(byHost);
   const sortedCodeAnnotations = [...codeAnnotations].sort((a, b) => a.createdAt - b.createdAt);
-  // Replies (`inReplyTo`) thread under their parent: each reply is lifted to
-  // sit right after its parent (and the parent's earlier replies) at the
-  // parent's timeline position. With no replies the order is untouched.
+  // Replies (`inReplyTo`) thread under their parent, depth first: a thread
+  // (a root and every reply under it) stays together, in thread order, at
+  // the root's place on the timeline. With no replies the order is untouched.
   const threadedAnnotations = threadReplies(sortedAnnotations);
-  // Thread timestamps are resolved once per render, linearly (shared helper),
-  // and the comparator only reads the map: resolving each chain inside the
-  // comparator with a linear parent lookup was O(n^2 log n) and froze the
-  // tab on a few thousand threaded comments.
-  const threadRootTs = resolveThreadRootTimestamps(sortedAnnotations);
-  const planEntries = threadedAnnotations.map(({ annotation, isReply }) => ({ kind: 'plan' as const, ts: annotation.createdA, threadTs: threadRootTs.get(annotation.id) ?? annotation.createdA, annotation, isReply }));
-  const codeEntries = sortedCodeAnnotations.map(annotation => ({ kind: 'code' as const, ts: annotation.createdAt, threadTs: annotation.createdAt, annotation, isReply: false }));
+  // The timeline places whole threads and code comments by when each
+  // started. Sorting threads as units keeps a reply to a reply under it
+  // (sorting cards by their own time hung it under a later sibling) and
+  // stays linear in the thread length.
+  const timelineUnits: Array<{ ts: number; entries: TimelineEntry[] }> = [];
+  for (const item of threadedAnnotations) {
+    if (item.depth === 0) timelineUnits.push({ ts: item.annotation.createdA, entries: [] });
+    timelineUnits[timelineUnits.length - 1].entries.push({ kind: 'plan', ...item });
+  }
+  for (const annotation of sortedCodeAnnotations) {
+    timelineUnits.push({ ts: annotation.createdAt, entries: [{ kind: 'code', annotation, depth: 0 }] });
+  }
   // A host order keeps the plan comments as the host sorted them (code comments after).
-  const timelineEntries = compareAnnotations
-    ? [...planEntries, ...codeEntries]
-    : [...planEntries, ...codeEntries].sort((a, b) => {
-        if (a.threadTs !== b.threadTs) return a.threadTs - b.threadTs;
-        return a.ts - b.ts;
-      });
+  if (!compareAnnotations) timelineUnits.sort((a, b) => a.ts - b.ts);
+  const timelineEntries = timelineUnits.flatMap((unit) => unit.entries);
   const totalCount = annotations.length + codeAnnotations.length + (editorAnnotations?.length ?? 0);
   const timelineCount = timelineAnnotations.length + codeAnnotations.length + (editorAnnotations?.length ?? 0);
 
@@ -398,6 +529,71 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
   }, [selectedId]);
 
   if (!isOpen) return null;
+
+  const startReply = (parentId: string) => setReplyDraft((draft) => ({ parentId, text: draft?.text ?? '', opened: (draft?.opened ?? 0) + 1 }));
+  // The toolbar closed the offer and let the selection go (the words are quoted in the box now).
+  const commentOnPassage = (passage: SelectedPassage, initialChar?: string) => {
+    setReplyDraft((draft) => ({
+      parentId: passage.parentId,
+      text: `${draft?.text ?? ''}${initialChar ?? ''}`,
+      opened: (draft?.opened ?? 0) + 1,
+      passage: { quote: passage.quote, offset: passage.offset },
+    }));
+  };
+  // A card in a thread: a root as is, a reply inside its indent.
+  const inThread = (entry: ThreadedAnnotation, card: React.ReactElement) => (
+    entry.depth === 0
+      ? <React.Fragment key={entry.annotation.id}>{card}</React.Fragment>
+      : <ReplyIndent key={entry.annotation.id} depth={entry.depth}>{card}</ReplyIndent>
+  );
+  // A reply whose quote is its parent's does not draw it again: the parent
+  // above it shows it.
+  const threadParts = (entry: ThreadedAnnotation, parts: ReturnType<NonNullable<typeof cardParts>> | undefined) => (
+    entry.parent && entry.annotation.originalText === entry.parent.originalText ? { ...parts, quote: false } : parts
+  );
+  // The reply box, spliced into a thread-ordered list after the parent's
+  // subtree, at the depth the reply will have.
+  const withReplyBox = (entries: ReadonlyArray<TimelineEntry | ThreadedAnnotation>, nodes: React.ReactNode[]): React.ReactNode[] => {
+    if (!replyDraft || !(replyDraft.passage ? canCommentPassage : canReply)) return nodes;
+    const at = replyBoxIndex(entries, replyDraft.parentId);
+    if (!at) return nodes;
+    const passage = replyDraft.passage;
+    const box = (
+      <ReplyIndent key={`reply-box-${replyDraft.opened}`} depth={at.depth} composer>
+        <div className="rounded-lg bg-surface-1 px-3 py-2.5 ring-1 ring-border/50" data-annotation-passage-composer={passage ? 'true' : undefined}>
+          {passage && (
+            <p className="mb-1.5 line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[11px] leading-relaxed text-muted-foreground/80">
+              "{passage.quote}"
+            </p>
+          )}
+          <AnnotationEditComposer
+            value={replyDraft.text}
+            onChange={(text) => setReplyDraft((draft) => (draft ? { ...draft, text } : draft))}
+            onSave={(mentions) => {
+              const text = replyDraft.text.trim();
+              if (!text) return;
+              // The box closes once sent; a host that answers false (its save failed) keeps it, words and all.
+              const opened = replyDraft.opened;
+              const close = (sent: void | boolean) => {
+                if (sent !== false) setReplyDraft((draft) => (draft?.opened === opened ? null : draft));
+              };
+              const comment = mentionSource && mentions.length > 0 ? { text, mentions } : { text };
+              const sent = passage ? onCommentPassage!(replyDraft.parentId, passage, comment) : onReply!(replyDraft.parentId, comment);
+              if (sent instanceof Promise) void sent.then(close, () => {});
+              else close(sent);
+            }}
+            onCancel={() => setReplyDraft(null)}
+            mentionSource={mentionSource}
+            placeholder={passage ? 'Comment on this passage...' : 'Reply...'}
+            label={passage ? 'Comment on passage' : 'Reply'}
+            submitLabel={passage ? 'Comment' : 'Reply'}
+            caretAtEnd
+          />
+        </div>
+      </ReplyIndent>
+    );
+    return [...nodes.slice(0, at.index), box, ...nodes.slice(at.index)];
+  };
 
   const panel = (
     <aside
@@ -546,8 +742,9 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
                   </button>
                   {!collapsed && (
                     <div className="mt-0.5 flex flex-col gap-1.5">
-                      {threaded.map(({ annotation, isReply }) => {
-                        const card = (
+                      {withReplyBox(group.isCurrent ? threaded : [], threaded.map((entry) => {
+                        const { annotation } = entry;
+                        return inThread(entry, (
                           <AnnotationCard
                             annotation={annotation}
                             isSelected={selectedId === annotation.id}
@@ -561,10 +758,13 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
                             onEdit={group.isCurrent
                               ? (onEdit ? (updates: Partial<Annotation>) => onEdit(annotation.id, updates) : undefined)
                               : (onEditInDocument ? (updates: Partial<Annotation>) => onEditInDocument(group.path, annotation.id, updates) : undefined)}
+                            onReply={group.isCurrent && canReply ? () => startReply(annotation.id) : undefined}
+                            passageBody={group.isCurrent && canCommentPassage}
+                            passages={group.isCurrent ? cardPassages?.(annotation) : undefined}
                             readOnly={readOnly}
                             footer={group.isCurrent ? renderCardFooter?.(annotation) : undefined}
                             header={group.isCurrent ? renderCardHeader?.(annotation) : undefined}
-                            parts={group.isCurrent ? cardParts?.(annotation) : undefined}
+                            parts={threadParts(entry, group.isCurrent ? cardParts?.(annotation) : undefined)}
                             body={group.isCurrent ? renderCardBody?.(annotation) : undefined}
                             reopenEdit={group.isCurrent && reopenEdit?.id === annotation.id ? reopenEdit : undefined}
                             mentionSource={mentionSource}
@@ -572,15 +772,8 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
                             sectionRefs={group.isCurrent ? sectionRefs : undefined}
                             onNavigateAnchor={onNavigateAnchor}
                           />
-                        );
-                        return isReply ? (
-                          <div key={annotation.id} data-annotation-reply="true" className="ml-3 border-l-2 border-border/40 pl-1.5">
-                            {card}
-                          </div>
-                        ) : (
-                          <React.Fragment key={annotation.id}>{card}</React.Fragment>
-                        );
-                      })}
+                        ));
+                      }))}
                     </div>
                   )}
                 </section>
@@ -670,36 +863,9 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
           )
         ) : (
           <>
-            {timelineEntries.map(entry => (
-              entry.kind === 'plan' ? (
-                entry.isReply ? (
-                  <div
-                    key={entry.annotation.id}
-                    data-annotation-reply="true"
-                    className="ml-3 border-l-2 border-border/40 pl-1.5"
-                  >
-                    <AnnotationCard
-                      annotation={entry.annotation}
-                      sectionRefs={sectionRefs}
-                      onNavigateAnchor={onNavigateAnchor}
-                      isSelected={selectedId === entry.annotation.id}
-                      isMe={isCurrentUser(entry.annotation.author)}
-                      onSelect={() => onSelect(entry.annotation.id)}
-                      onDelete={() => onDelete(entry.annotation.id)}
-                      onEdit={onEdit ? (updates: Partial<Annotation>) => onEdit(entry.annotation.id, updates) : undefined}
-                      readOnly={readOnly}
-                      footer={renderCardFooter?.(entry.annotation)}
-                      header={renderCardHeader?.(entry.annotation)}
-                  parts={cardParts?.(entry.annotation)}
-                  body={renderCardBody?.(entry.annotation)}
-                      reopenEdit={reopenEdit?.id === entry.annotation.id ? reopenEdit : undefined}
-                      mentionSource={mentionSource}
-                      unanchored={unanchoredIds?.has(entry.annotation.id) ?? false}
-                    />
-                  </div>
-                ) : (
+            {withReplyBox(timelineEntries, timelineEntries.map(entry => (
+              entry.kind === 'plan' ? inThread(entry, (
                 <AnnotationCard
-                  key={entry.annotation.id}
                   annotation={entry.annotation}
                   sectionRefs={sectionRefs}
                   onNavigateAnchor={onNavigateAnchor}
@@ -708,17 +874,19 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
                   onSelect={() => onSelect(entry.annotation.id)}
                   onDelete={() => onDelete(entry.annotation.id)}
                   onEdit={onEdit ? (updates: Partial<Annotation>) => onEdit(entry.annotation.id, updates) : undefined}
+                  onReply={canReply ? () => startReply(entry.annotation.id) : undefined}
+                  passageBody={canCommentPassage}
+                  passages={cardPassages?.(entry.annotation)}
                   readOnly={readOnly}
                   footer={renderCardFooter?.(entry.annotation)}
                   header={renderCardHeader?.(entry.annotation)}
-                  parts={cardParts?.(entry.annotation)}
+                  parts={threadParts(entry, cardParts?.(entry.annotation))}
                   body={renderCardBody?.(entry.annotation)}
                   reopenEdit={reopenEdit?.id === entry.annotation.id ? reopenEdit : undefined}
                   mentionSource={mentionSource}
                   unanchored={unanchoredIds?.has(entry.annotation.id) ?? false}
                 />
-                )
-              ) : (
+              )) : (
                 <CodeAnnotationCard
                   key={entry.annotation.id}
                   annotation={entry.annotation}
@@ -732,7 +900,7 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
                   reopenEdit={reopenEdit?.id === entry.annotation.id ? reopenEdit : undefined}
                 />
               )
-            ))}
+            )))}
             {editorAnnotations && editorAnnotations.length > 0 && (
               <>
                 {timelineEntries.length > 0 && (
@@ -757,6 +925,16 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
         {timelineFooter}
         </div>
       </OverlayScrollArea>
+      {passageOffer && canCommentPassage && (
+        <PassageToolbar
+          passage={passageOffer}
+          options={passageToolbar}
+          onComment={commentOnPassage}
+          // Delete or a label: made at once, as on the document's words.
+          onPreset={passageToolbar ? (passage, comment) => void onCommentPassage!(passage.parentId, { quote: passage.quote, offset: passage.offset }, comment) : undefined}
+          onClose={closePassageOffer}
+        />
+      )}
 
       {/* Quick Actions Footer */}
       {headerCount > 0 && (onQuickCopy || (sharingEnabled && onShare)) && (

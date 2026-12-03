@@ -50,12 +50,26 @@ import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/s
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
+import { commentSendReadText, commentSendReplyTarget } from "./inbox-comment-send-delivery";
+import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
+import {
+  checkCommentRepliesAlone,
+  COMMENT_REPLIES_FIELD,
+  commentRepliesAloneLine,
+  commentSendsShown,
+  planCommentReplies,
+  threadComments,
+  threadCommentsText,
+  writeCommentReplies,
+  writeCommentRepliesAlone,
+} from "./inbox-mcp-comments";
+export { COMMENT_REPLIES_DESCRIPTION } from "./inbox-mcp-comments";
 export { INBOX_BOARD_OFF_TEXT } from "./inbox-mcp-cards";
 import { checkStepsInput, INBOX_STEPS_OFF_TEXT, registerInboxStepsTool, rowSteps, STEPS_FIELD, stepsAgent, stepsProgressText, threadStepsText } from "./inbox-mcp-steps";
 export { INBOX_STEPS_OFF_TEXT } from "./inbox-mcp-steps";
@@ -405,6 +419,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    * Absent: off.
    */
   codeReviewOn?: () => boolean;
+  /** The skills a comment send's text may name (inbox-skills.ts, which this module never imports: it reaches "bun"). Absent: none. */
+  commentSkillCatalog?: () => SkillCatalogEntry[];
   /**
    * The person's shared Inbox rules and reminder (config.json
    * `prompts.inbox.rules` / `prompts.inbox.reminder`, read on every
@@ -430,6 +446,14 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    * Absent: on.
    */
   chapterDiagramsOn?: () => boolean;
+  /**
+   * Whether sent comments stay in view (experimental "persistent-comments",
+   * read on every request). On: read_thread lists the comments the person
+   * sent, with their ids, rounds, anchors and replies, and send_message takes
+   * `comment_replies`, the agent's replies under them (inbox-mcp-comments.ts).
+   * Absent: off.
+   */
+  persistentCommentsOn?: () => boolean;
 }
 
 
@@ -1366,7 +1390,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         .object({
           // Code review on: one more sentence, the thread agent's `:::note` (context notes, approval "inbox-context-notes").
           // Bro mode on: its line in the body's description too.
-          body: z.string().min(1).describe(((body) => (context.broOn?.() ? inboxBodyWithBro(body) : body))(context.codeReviewOn?.() ? `${SEND_BODY_DESCRIPTION}\n\n${INBOX_NOTE_BLOCK_LINE}` : SEND_BODY_DESCRIPTION)),
+          // Replies under comments may go alone, with no body (experimental "persistent-comments").
+          body: ((description: string) => (context.persistentCommentsOn?.() ? z.string().optional().describe(description) : z.string().min(1).describe(description)))(((body) => (context.broOn?.() ? inboxBodyWithBro(body) : body))(context.codeReviewOn?.() ? `${SEND_BODY_DESCRIPTION}\n\n${INBOX_NOTE_BLOCK_LINE}` : SEND_BODY_DESCRIPTION)),
           ...SEND_ROUTING_FIELDS,
           attachments: z
             .array(z.string())
@@ -1383,14 +1408,18 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
           ...(context.branches?.on() ? { branch: BRANCH_FIELD.optional() } : {}),
+          // The agent's replies under the person's sent comments, with this message (experimental "persistent-comments").
+          ...(context.persistentCommentsOn?.() ? { comment_replies: COMMENT_REPLIES_FIELD.optional() } : {}),
         })
         .strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     async (input, ctx) =>
       guarded(async () => {
+        // reply_to takes a comment send's id (a wake names the person's comments by it): it answers in that thread.
+        input = { ...input, reply_to: commentSendReplyTarget(store, input.reply_to, context.persistentCommentsOn?.() === true) };
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
-        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
+        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply({ ...input, body: input.body ?? "" }, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
         if (farSent) return ok(farSent.text, farSent.structured);
         // A list that does not read is refused before anything is sent, so a message never lands without its steps.
         const withSteps = (input as { steps?: unknown }).steps;
@@ -1398,6 +1427,28 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           if (!context.stepsOn?.()) throw new InboxError("steps_off", INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""));
           checkStepsInput(withSteps, stepsAgent(input));
         }
+        // Replies under comments are checked before anything is sent too, so a message never lands without them.
+        // With no body they go alone: no message in the thread (the person is told of them all the same).
+        const alone = context.persistentCommentsOn?.() === true && !input.body?.trim();
+        const replies = planCommentReplies(store, (input as { comment_replies?: { comment_id: string; text: string }[] }).comment_replies, ownMessageId(store, input.reply_to), { alone, key: input.idempotency_key });
+        // A replay (the same idempotency key) answers the first send and writes nothing: a list the session sent
+        // since (the steps action) is never put back to this older one.
+        const saveSteps = (threadId: string, replayed: boolean) => {
+          if (withSteps === undefined || replayed) return "";
+          const { record } = store.setThreadSteps({ thread_id: threadId, agent: stepsAgent(input), steps: withSteps });
+          return record && record.steps.length > 0 ? ` Steps saved: ${stepsProgressText(record)}.` : " Steps cleared.";
+        };
+        if (alone) {
+          checkCommentRepliesAlone(replies, input);
+          const wakes = await senderWakes(context, ctx, input);
+          const done = writeCommentRepliesAlone(store, replies, input);
+          const url = threadUrl(context.baseUrl(), done.thread_id);
+          // Only a retry by its key keeps the first call's steps; a retry without a key may bring a list of its own.
+          const stepsLine = saveSteps(done.thread_id, done.replayed && done.keyed);
+          return ok(`${commentRepliesAloneLine(done, url)}${stepsLine} ${replyNextStepText(wakes, input.agent_host)}`, { thread_id: done.thread_id, url, comment_replies: done.replies, replayed: done.replayed });
+        }
+        // Past replies alone, the message has words of its own.
+        const sendBody = input.body ?? "";
         // PRs that do not read are refused before anything is sent, so a message never lands without them.
         let pullRefs = input.pulls ? checkPullRefs(input.pulls, "pulls") : [];
         const branchInput = (input as { branch?: unknown }).branch;
@@ -1417,13 +1468,16 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         if (pullRefs.length > 0) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
-        const { steps: _steps, pulls: _pulls, branch: _branch, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
+        const { steps: _steps, pulls: _pulls, branch: _branch, comment_replies: _replies, ...message } = input as typeof input & { steps?: unknown; branch?: unknown; comment_replies?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.
         const placed = branchPlan && (branchPlan.replyTo || branchPlan.detach) ? { reply_to: branchPlan.replyTo ?? undefined, thread: undefined } : {};
         // A report's own new thread with no subject (a detached reply, say) is titled with its branch.
         const startsThread = !!branchPlan && !branchPlan.replyTo && (branchPlan.detach || (!input.reply_to && !input.thread?.trim()));
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
-        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...titled, working_folder: callerWorkingFolder(ctx) }, undefined, wakes);
+        const sent = await sendAgentMessage(context, project, { ...message, body: message.body ?? "", ...placed, ...titled, working_folder: callerWorkingFolder(ctx) }, undefined, wakes);
+        // A replay (the same idempotency key) answers with the replies the first call wrote.
+        const replied = writeCommentReplies(store, replies, { message_id: String(sent.structured.message_id), thread_id: String(sent.structured.thread_id), replayed: sent.replayed }, input);
+        const repliedLine = replied.length > 0 ? ` Replied under ${replied.length} comment${replied.length === 1 ? "" : "s"}; the person sees each under its comment.` : "";
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
         if (branchPlan && context.branches && !sent.replayed) {
@@ -1433,15 +1487,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           context.branches.recorded(report, branchPlan.reachable);
           branchLine = inboxBranchReportedLine(report.branch, report.head, branchPlan.step === "update");
         }
-        // A replay (the same idempotency key) answers the first send and writes nothing: a list the session sent
-        // since (the steps action) is never put back to this older one.
-        const stepsLine =
-          withSteps === undefined || sent.replayed
-            ? ""
-            : (() => {
-                const { record } = store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input), steps: withSteps });
-                return record && record.steps.length > 0 ? ` Steps saved: ${stepsProgressText(record)}.` : " Steps cleared.";
-              })();
+        const stepsLine = saveSteps(String(sent.structured.thread_id), sent.replayed);
         // The PRs join the thread the message landed in; the sender is in it now. A refusal here (the thread's
         // 20) never undoes the send: the result says so. Not on a replay (the first answer stands).
         let pullsLine = "";
@@ -1494,17 +1540,17 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // The quiet hints (inbox-mcp-hints.ts): one kind at most, last and on lines of their own.
         // The project's host only for a body that may name a short `group/project!45`; what the Inbox knows of
         // the project's PRs (cached, no forge call) only for one that may name `#12`.
-        const projectHost = /![1-9]/.test(input.body) ? await context.projectHost?.(project.id).catch(() => null) : null;
+        const projectHost = /![1-9]/.test(sendBody) ? await context.projectHost?.(project.id).catch(() => null) : null;
         let known: InboxKnownPulls | undefined;
         try {
-          known = /#[1-9]/.test(input.body) ? (context.knownPulls?.(project.id) ?? undefined) : undefined;
+          known = /#[1-9]/.test(sendBody) ? (context.knownPulls?.(project.id) ?? undefined) : undefined;
         } catch {
           known = undefined;
         }
         const quiet = quietHint(store, {
           session: input.agent_session,
           threadId: String(sent.structured.thread_id),
-          body: input.body,
+          body: sendBody,
           replayed: sent.replayed,
           projectHost,
           known,
@@ -1521,7 +1567,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const lookUp = known.lookUp;
           const threadId = String(sent.structured.thread_id);
           const session = input.agent_session;
-          const body = input.body;
+          const body = sendBody;
           const passed = pullRefs.map((ref) => ref.key);
           setTimeout(() => {
             try {
@@ -1534,8 +1580,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${hints.join("")}`,
-          stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${repliedLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${hints.join("")}`,
+          { ...sent.structured, ...(stale ? { not_read_since: lastContactOf(stale) } : {}), ...(replied.length > 0 ? { comment_replies: replied } : {}) },
         );
       }),
   );
@@ -1564,9 +1610,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (asked, ctx) =>
       guarded(async () => {
+        // A comment send's id (a wake names the person's comments by it) reads its thread, what it carries first.
+        const sendText = context.persistentCommentsOn?.() ? commentSendReadText({ store, skillCatalog: context.commentSkillCatalog ?? (() => []), diagramsOn: context.chapterDiagramsOn }, asked.message_id, asked.agent_session?.trim() || null) : null;
+        const withSend = (text: string) => (sendText ? `${sendText}\n\n${text}` : text);
         const input = {
           ...asked,
-          message_id: ownMessageId(store, asked.message_id),
+          // A comment send's id (a wake names the person's comments by it) reads its thread.
+          message_id: ownMessageId(store, commentSendReplyTarget(store, asked.message_id, context.persistentCommentsOn?.() === true)),
           before: ownMessageId(store, asked.before),
           after: ownMessageId(store, asked.after),
           ...(asked.expand ? { expand: asked.expand.map((id) => ownMessageId(store, id)) } : {}),
@@ -1590,8 +1640,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             if (!guest) store.settleReadPast(threadId, reader);
             // The person's 👍 (settled acks) are read now too: the window says the agent saw it.
             if (!guest) store.markAcksSeen(threadId);
-            // What this session was owed here and no wake is left to settle.
-            if (reader) store.recordOwnRead(threadId, reader);
+            // What this session was owed here and no wake is left to settle (its comment sends too, while sent comments are in view).
+            if (reader) store.recordOwnRead(threadId, reader, undefined, undefined, context.persistentCommentsOn?.() === true);
             // This session has read the thread now (send_message's "not read since" line).
             noteSessionRead(store, reader, threadId, clock());
             // The full records, as before the window (tests, scripts, a jq over the result).
@@ -1601,22 +1651,31 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m)) };
             const replies = thread.messages.filter((m) => m.author.kind === "person").length;
+            const sentComments = context.persistentCommentsOn?.() ? threadComments(store, threadId) : { comments: [], sends: [] };
             return ok(
-              `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
-              { thread, url, ...(naming?.structured ?? {}) },
+              withSend(`Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`),
+              {
+                thread,
+                url,
+                ...(naming?.structured ?? {}),
+                ...(sentComments.comments.length > 0 ? { comments: sentComments.comments } : {}),
+                ...(sentComments.sends.length > 0 ? { comment_sends: sentComments.sends } : {}),
+              },
             );
           }
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
           // Through the agent door each file is listed with its path here and the command that fetches its bytes.
           const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message, { cloud: !!context.noLocalReads }) : undefined;
-          const { result, order, shown, readThrough } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
+          const { result, order, shown, readThrough, range } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
+          // With sent comments in view, the read covers the comment sends of its range too (experimental "persistent-comments").
+          const seen = context.persistentCommentsOn?.() ? new Set([...shown, ...commentSendsShown(store, threadId, range)]) : shown;
           if (!guest) {
             store.markAgentChecked(threadId, readThrough, undefined, reader);
             store.settleReadPast(threadId, reader, shown);
             store.markAcksSeen(threadId, shown);
           }
           // What this session was owed in the messages it was shown, and no wake is left to settle.
-          if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
+          if (reader) store.recordOwnRead(threadId, reader, seen, readThrough);
           // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
           store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
           noteSessionRead(store, reader, threadId, clock());
@@ -1626,7 +1685,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
-          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
+          // The comments the person sent (experimental): a ranged read lists those its replies carried and the unanchored ones.
+          const sent = context.persistentCommentsOn?.() ? threadComments(store, threadId, input.after !== undefined || input.before !== undefined ? seen : null) : { comments: [], elsewhere: 0, sends: [] };
+          const header = [...pulls, ...steps, ...threadCommentsText(sent, result.thread.project.root, reader)];
+          return okComplete(withSend(windowedThreadText(result, order, naming?.line ?? "", header)), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs, ...(sent.comments.length > 0 ? { comments: sent.comments } : {}), ...(sent.sends.length > 0 ? { comment_sends: sent.sends } : {}) });
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");

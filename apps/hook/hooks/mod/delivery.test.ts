@@ -8,7 +8,9 @@ import {
   LEGACY_REVIEW_APPROVED_WITH_NOTES_HEADING,
   legacyResult,
   PLAN_APPROVAL_NEXT_STEP,
+  PLAN_ROUND_NEXT_STEP,
   parseHostResult,
+  sendDeliveryFor,
   type HostResultRecord,
 } from './delivery'
 import { splitShellWords } from './shell-words'
@@ -199,5 +201,28 @@ describe('splitShellWords', () => {
     expect(splitShellWords("docs\\Bob's notes.md 'x y'", { windows: true })).toEqual(["docs\\Bob's", 'notes.md', "'x", "y'"])
     // macOS and Linux keep the shell's single quotes, as before.
     expect(splitShellWords("'x y' it's'", {})).toEqual(['x y', 'its'])
+  })
+})
+
+// The review loop: a screen's send becomes one line, headed like a decision (a round is not a message).
+describe('sendDeliveryFor', () => {
+  const send = { text: 'Read it with the plannotator tool\'s "threads" action.', mode: 'round' as const, round: 2, comments: 3 }
+
+  test('one line: the review and its round, then the server\'s line; a plan review says how the revised plan comes back', () => {
+    const annotate = sendDeliveryFor(send, { subject: 'notes.md', sessionId: 'pn-3f2a9c', overflowPath: '/l/feedback.md', plan: false })
+    expect(annotate.text).toBe(`Plannotator: notes.md (pn-3f2a9c) — Round 2 done · 3 comments. ${send.text}`)
+    expect(sendDeliveryFor(send, { subject: 'Plan', sessionId: 'pn-3f2a9c', overflowPath: '/l/feedback.md', plan: true }).text.endsWith(`\n\n${PLAN_ROUND_NEXT_STEP}`)).toBe(true)
+  })
+
+  test("an older CLI's whole round goes under the heading", () => {
+    const whole = { ...send, text: '# Comments on your work\n\nThe person finished round 2. Answer under each id.' }
+    expect(sendDeliveryFor(whole, { subject: 'notes.md', sessionId: 'pn-3f2a9c', overflowPath: '/l/feedback.md', plan: false }).text).toBe(`Plannotator: notes.md (pn-3f2a9c) — Round 2 done · 3 comments.\n\n${whole.text}`)
+  })
+
+  test('a send past the inline limit goes to the overflow file, which Claude is told to read', () => {
+    const big = sendDeliveryFor({ ...send, text: 'x'.repeat(200) }, { subject: 'notes.md', overflowPath: '/l/feedback.md', plan: false, inlineLimitBytes: 100 })
+    expect(big.overflow).toEqual({ path: '/l/feedback.md', text: `${'x'.repeat(200)}\n` })
+    expect(big.text).toContain('/l/feedback.md')
+    expect(big.text).not.toContain('x'.repeat(200))
   })
 })

@@ -75,6 +75,8 @@ import { isNotionAvailable } from "./integrations";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control";
+import { createServerReviewLoop, handleReviewLoopRequest, type ReviewLoopLaunch } from "./review-loop";
+import { annotateReviewTarget, readReviewEnd } from "@plannotator/shared/review-loop";
 import { refuseTailnetPeer, sessionTailnetAudience, sessionTailnetGate } from "./session-tailnet";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "@plannotator/shared/host-control";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
@@ -178,6 +180,14 @@ export interface AnnotateServerOptions {
   /** Whether this transport can deliver feedback attached to an approval. */
   approvalNotesSupported?: boolean;
   /**
+   * The review loop (experimental "persistent-comments",
+   * packages/shared/review-loop.ts): the agent session and review id the host
+   * that launched this review named. With the setting on, a target, and a
+   * host that carries sends, the review goes on for several rounds in the
+   * same tab. Absent: off, today's single decision.
+   */
+  reviewLoop?: ReviewLoopLaunch;
+  /**
    * Whether this transport can safely resolve an abandoned gate automatically.
    * Only local direct structured annotate gates (`--gate --json`, not `--hook`,
    * not remote/shared) qualify — see supportsAnnotateClientLease in
@@ -243,7 +253,16 @@ export interface AnnotateServerResult {
     closedBy?: "agent";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
+    /** The review loop ran: how it ended, a line of its own for the agent (`readReviewEnd`). */
+    reviewEnd?: string;
   }>;
+  /**
+   * The review loop: after a decision that left the review reopenable in its
+   * tab (the launch's `reopen`), once: `reopened` when the person took it up
+   * again (wait for the next decision), `over` when it can no longer be. Null
+   * after any other decision.
+   */
+  afterDecision: () => Promise<"reopened" | "over"> | null;
   /** Stop the server */
   stop: () => void;
   /** Host-only status and close, called in-process by a host that runs this server itself. */
@@ -822,8 +841,10 @@ export async function startAnnotateServer(
     closedBy?: "agent";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
+    /** The review loop ran: how it ended, a line of its own for the agent (`readReviewEnd`). */
+    reviewEnd?: string;
   }) => void;
-  const decisionPromise = new Promise<{
+  let decisionPromise = new Promise<{
     feedback: string;
     annotations: unknown[];
     exit?: boolean;
@@ -837,6 +858,8 @@ export async function startAnnotateServer(
     closedBy?: "agent";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
+    /** The review loop ran: how it ended, a line of its own for the agent (`readReviewEnd`). */
+    reviewEnd?: string;
   }>((resolve) => {
     resolveDecision = resolve;
   });
@@ -844,7 +867,15 @@ export async function startAnnotateServer(
   // Every decision producer goes through this: connected tabs and the client
   // lease below race, and a producer that loses must not delete the reviewer's
   // draft or report success for an outcome the caller never received.
-  const decision = createAnnotateDecisionSettler(resolveDecision!);
+  let decision = createAnnotateDecisionSettler(resolveDecision!);
+  /** The review loop's reopen: the person takes up the review they ended, and decides again. */
+  const takeDecisionsAgain = () => {
+    decisionPromise = new Promise((resolve) => {
+      resolveDecision = resolve;
+    });
+    decision = createAnnotateDecisionSettler(resolveDecision!);
+    annotateDrafts.reopen();
+  };
   // Stale-tab guard (packages/core/server-session.ts): advertised on
   // /api/plan and echoed by every decision; a different nonce is refused with
   // 409 session_mismatch before anything settles. Missing is accepted.
@@ -905,6 +936,22 @@ export async function startAnnotateServer(
     },
   };
 
+  // The review loop (packages/shared/review-loop.ts): rounds in this tab, under
+  // the experimental setting, while the host that launched it carries sends.
+  const reviewLoop = createServerReviewLoop({
+    launch: options.reviewLoop,
+    target: annotateReviewTarget({ mode, filePath, folderPath, hostSession: options.reviewLoop?.hostSession }),
+    root: folderPath || process.cwd(),
+    carrier: () => aiRuntime?.sends ?? null,
+    broadcast: externalAnnotations.broadcast,
+    hostToken: hostControlToken,
+    getServerPort: () => boundPort,
+    tailnetPublished: options.tailnetPublished === true,
+    ...(mode === "annotate-last" ? { messages: recentMessages ?? [] } : {}),
+    onReopen: takeDecisionsAgain,
+    pageOpen: () => externalAnnotations.openStreams() > 0,
+  });
+
   // Live app session state, populated after the annotate port is known (the
   // editor origins carry the port) and before onReady advertises the URL.
   let liveProxy: LiveAppProxy | null = null;
@@ -946,6 +993,9 @@ export async function startAnnotateServer(
             ...(options.tailnetPublished === true ? { fromThisMachine: (r: Request) => sessionTailnetAudience(r) === "local" } : {}),
           });
           if (hostControlResponse) return hostControlResponse;
+
+          const reviewLoopResponse = await handleReviewLoopRequest(req, url, reviewLoop);
+          if (reviewLoopResponse) return reviewLoopResponse;
 
           if (agentTerminal.matches(url.pathname)) {
             if (agentTerminal.capability.enabled && agentTerminal.upgrade(req, server)) {
@@ -1069,6 +1119,9 @@ export async function startAnnotateServer(
               ...getUpdateAdvert(origin, { exposed: isRemote || options.tailnetPublished === true }),
               agentTerminal: agentTerminal.capabilityFor(req),
               ...(recentMessages ? { recentMessages } : {}),
+              // The review loop (review-loop.ts): the host's newer messages, for the page to add to its picker
+              // without selecting one; `recentMessages` stays the list the screen opened with.
+              ...(reviewLoop.messages() ? { hostMessages: reviewLoop.messages() } : {}),
               // Resolved copy-wrapper templates (config-aware, placeholders
               // intact) so clipboard Copy matches what Send Feedback produces
               // instead of the plan-deny wrap (#1107). Resolved per request so
@@ -1232,7 +1285,7 @@ export async function startAnnotateServer(
               return Response.json({ error: "Cross-origin config writes are not allowed" }, { status: 403 });
             }
             try {
-              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
+              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; reviewLiveMode?: unknown; conventionalLabels?: unknown[] | null; agentTerminalSide?: unknown; agentTerminalDefaultAgent?: unknown };
               const toSave: Record<string, unknown> = {};
               // OpenCode's agent switch (#1390): a known shape or nothing is saved.
               const agentSwitch = agentSwitchConfigToSave(body);
@@ -1253,6 +1306,7 @@ export async function startAnnotateServer(
               // The agent tool switch: boolean only; it applies to the next session.
               if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
               if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
+              if (typeof body.reviewLiveMode === "boolean") toSave.reviewLiveMode = body.reviewLiveMode;
               if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
               if (isAgentTerminalSide(body.agentTerminalSide)) toSave.agentTerminalSide = body.agentTerminalSide;
               if (typeof body.agentTerminalDefaultAgent === "string") toSave.agentTerminalDefaultAgent = body.agentTerminalDefaultAgent;
@@ -1581,7 +1635,9 @@ export async function startAnnotateServer(
             if (checkServerSession({ serverSession: url.searchParams.get("serverSession") ?? undefined }, serverSession) === "mismatch") {
               return sessionMismatch();
             }
-            if (!decision.settle({ feedback: "", annotations: [], exit: true })) {
+            // The review loop: a body may say how the review ended (`reviewEnd`); today's Close posts none.
+            const exitEnd = readReviewEnd(await req.json().catch(() => null));
+            if (!decision.settle({ feedback: "", annotations: [], exit: true, ...(exitEnd ? { reviewEnd: exitEnd } : {}) })) {
               return alreadyDecided();
             }
             // Decision-only line — a dismissal has no content, so a failed
@@ -1589,7 +1645,8 @@ export async function startAnnotateServer(
             archiveAnnotateDecision("", [], "dismissed");
             annotateDrafts.settle(readDraftGenerationFromUrl(req), url.searchParams.get("client"));
             clientLease.cancel();
-            return Response.json({ ok: true });
+            // The review loop: the review stays reopenable in this tab.
+            return Response.json({ ok: true, ...(reviewLoop.ended({ approved: false }) ? { reopenable: true } : {}) });
           }
 
           // API: Approve the annotation session (review-gate UX)
@@ -1636,8 +1693,11 @@ export async function startAnnotateServer(
                   : body.feedbackScope === "message"
                     ? "message"
                     : undefined,
+              ...(readReviewEnd(body) ? { reviewEnd: readReviewEnd(body) } : {}),
             });
             if (!approvalWon) return alreadyDecided();
+            // Approving ends the review loop's review: its journal goes, once it can no longer be reopened.
+            const approvalReopenable = reviewLoop.ended({ approved: true });
             // Approve-with-notes carries user content — make it durable before
             // the draft (the reviewer's only other copy) is deleted (#678).
             const approvalDurable = persistSubmittedDecision(
@@ -1647,7 +1707,7 @@ export async function startAnnotateServer(
             );
             if (approvalDurable) annotateDrafts.settle(readDraftGenerationFromBody(body), url.searchParams.get("client"));
             clientLease.cancel();
-            return Response.json({ ok: true });
+            return Response.json({ ok: true, ...(approvalReopenable ? { reopenable: true } : {}) });
           }
 
           // API: Submit annotation feedback
@@ -1668,6 +1728,7 @@ export async function startAnnotateServer(
                 selectedMessageId: body.selectedMessageId,
                 feedbackScope: body.feedbackScope,
                 ...(isNothingToSendFeedbackBody(body) && { nothingToSend: true }),
+                ...(readReviewEnd(body) ? { reviewEnd: readReviewEnd(body) } : {}),
               });
               if (!feedbackWon) return alreadyDecided();
               // Make the submitted feedback durable BEFORE deleting the draft:
@@ -1681,7 +1742,8 @@ export async function startAnnotateServer(
               if (feedbackDurable) annotateDrafts.settle(readDraftGenerationFromBody(body), url.searchParams.get("client"));
               clientLease.cancel();
 
-              return Response.json({ ok: true });
+              // The review loop: the review stays reopenable in this tab (a Done; feedback that went is today's decision).
+              return Response.json({ ok: true, ...(reviewLoop.ended({ approved: false }) ? { reopenable: true } : {}) });
             } catch (err) {
               const message =
                 err instanceof Error
@@ -1751,6 +1813,7 @@ export async function startAnnotateServer(
           clientLease.closeSessions();
         }],
         ["AI runtime", () => aiRuntime?.dispose()],
+        ["review loop", () => reviewLoop.dispose()],
         ["agent terminal", () => agentTerminal.dispose()],
         ["live proxy", () => liveProxy?.stop()],
       ],
@@ -1815,6 +1878,7 @@ export async function startAnnotateServer(
     url: serverUrl,
     isRemote,
     waitForDecision: () => decisionPromise,
+    afterDecision: () => reviewLoop.afterEnd(),
     stop,
     hostControl,
   };

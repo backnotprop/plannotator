@@ -790,6 +790,8 @@ void (async () => {
       poll?: { session: string; body: Record<string, unknown> };
       first?: { root: string; session: string; body: string };
       card?: { project: string; session: string; title: string; say?: string; thread?: string };
+      /** An agent's reply under a sent comment (experimental "persistent-comments"), as send_message's `comment_replies` writes it. */
+      commentReply?: { comment: string; session: string; text: string };
     };
     if (command.first) {
       // An agent's first message: its folder becomes the Inbox's first project.
@@ -820,6 +822,16 @@ void (async () => {
         threads: command.card.thread ? [command.card.thread] : [],
       });
       process.stdout.write(`${JSON.stringify({ carded: made.card.id })}\n`);
+      continue;
+    }
+    if (command.commentReply) {
+      // The agent's message, then its reply under the comment, with it (send_message's `comment_replies`).
+      const { comment, session, text } = command.commentReply;
+      const author = { kind: "agent" as const, host: "claude-code", session, name: "Claude Code" };
+      const lastReply = store.thread(store.sentComment(comment).thread_id)!.messages.filter((m) => m.author.kind === "person").at(-1)!;
+      const sent = store.sendMessage({ project_id: lastReply.project_id, author, body: "Answered under your comment.", reply_to: lastReply.id });
+      const reply = store.replyToComment(comment, { text, from: author, message_id: sent.message.id });
+      process.stdout.write(`${JSON.stringify({ replied: reply.id })}\n`);
       continue;
     }
     if (command.read) {

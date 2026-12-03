@@ -115,7 +115,7 @@ describe("the switch (Settings → Capabilities, on unless turned off)", () => {
     expect(first.experimental.grid).toEqual({ on: false, env: null });
     const on = await post(server, "/api/inbox/settings", { experimental: { grid: true } });
     expect(on.status).toBe(200);
-    expect(((await on.json()) as { experimental: unknown }).experimental).toEqual({ decision_mode: { on: true, env: null }, grid: { on: true, env: null } });
+    expect(((await on.json()) as { experimental: unknown }).experimental).toEqual({ decision_mode: { on: true, env: null }, grid: { on: true, env: null }, persistent_comments: { on: false, env: null }, review_live_mode: { on: false, env: null } });
     expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).experimental).toEqual({ decisionMode: true, grid: true });
     process.env.PLANNOTATOR_EXPERIMENTAL = "-grid";
     expect((await post(server, "/api/inbox/settings", { experimental: { grid: true } })).status).toBe(409);

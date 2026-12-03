@@ -11,7 +11,8 @@ import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter }
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
-import { cutText, sliceText } from '@plannotator/core/inbox-questions';
+import { cutText } from '@plannotator/core/inbox-questions';
+import { inboxCommentRepliesFeedback, isInboxCommentUnderAnother, type InboxCommentMessage } from '@plannotator/core/inbox-comment-threads';
 import {
   formatInboxVideoTime,
   INBOX_VIDEO_BLOCK_ID,
@@ -23,7 +24,7 @@ import {
 } from '@plannotator/core/inbox-types';
 import type { FitAxis } from '@plannotator/ui/components/imageZoom';
 import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type ImageAttachment } from '@plannotator/ui/types';
-import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
+import { additionalTargetsExportBlock, commentIdSuffix, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
 import { whenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
@@ -136,13 +137,8 @@ export function annotationTag(annotation: Annotation): string | null {
   return tag ? tag.toLowerCase() : null;
 }
 
-/** A quote as a sheet's title or a comment card names it: one line, cut at a word. */
-export function shortLabel(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim();
-  if (line.length <= 60) return line;
-  const cut = line.slice(0, 60);
-  return `${cut.lastIndexOf(' ') > 30 ? cut.slice(0, cut.lastIndexOf(' ')) : sliceText(line, 60)}…`;
-}
+/** A quote as a sheet's title or a comment card names it (moved to @plannotator/ui unchanged, for the shared comment thread boxes). */
+export { shortLabel } from '@plannotator/ui/components/inbox-thread/shortLabel';
 
 /** The quoted text a row shows: the selection, or the element or part it names. */
 export function annotationQuote(annotation: Annotation): string {
@@ -477,15 +473,16 @@ const OUTSIDE_DIFF_LABEL = '(not in the diff)';
  * One comment as the review app's export writes it (exportReviewFeedback in
  * packages/review-editor/utils/exportFeedback.ts, line scope): the line range
  * and side, the comment, the lines it is on, any suggested code. Kept equal
- * to it by guideFeedback.test.ts.
+ * to it by guideFeedback.test.ts; with `commentIds`, the heading also ends
+ * with the comment's id, as every entry of a Send does.
  */
-function guideCommentEntry(comment: CodeAnnotation, heading: string): string {
+function guideCommentEntry(comment: CodeAnnotation, heading: string, commentIds = false): string {
   const range = comment.lineStart === comment.lineEnd ? `Line ${comment.lineStart}` : `Lines ${comment.lineStart}-${comment.lineEnd}`;
   const token = comment.tokenText
     ? ` — \`\`${comment.tokenText.replace(/`/g, '\\`')}\`\`${comment.charStart != null ? ` (chars ${comment.charStart}-${comment.charEnd})` : ''}`
     : '';
   const prefix = conventionalPrefix(comment);
-  let output = `${heading} ${range} (${comment.side})${token}${comment.outsideDiff ? ` ${OUTSIDE_DIFF_LABEL}` : ''}\n`;
+  let output = `${heading} ${range} (${comment.side})${token}${comment.outsideDiff ? ` ${OUTSIDE_DIFF_LABEL}` : ''}${commentIds ? commentIdSuffix(comment.id) : ''}\n`;
   if (comment.outdated) output += '[Outdated — the code changed after this comment]\n';
   if (comment.text) output += `${prefix}${comment.text}\n`;
   else if (prefix) output += `${prefix.trimEnd()}\n`;
@@ -512,7 +509,7 @@ function isGlobalComment(comment: CodeAnnotation): boolean {
  * under "Global comments", in the order they were made; then `## path` for
  * each file, each comment by line.
  */
-export function guideCommentSections(comments: readonly CodeAnnotation[]): string {
+export function guideCommentSections(comments: readonly CodeAnnotation[], options: { commentIds?: boolean } = {}): string {
   const global = comments.filter(isGlobalComment).sort((a, b) => a.createdAt - b.createdAt);
   const byFile = new Map<string, CodeAnnotation[]>();
   for (const comment of comments) {
@@ -524,15 +521,17 @@ export function guideCommentSections(comments: readonly CodeAnnotation[]): strin
     output += `## ${GUIDE_GLOBAL_COMMENTS_HEADING}\n\n`;
     for (const comment of global) {
       const prefix = conventionalPrefix(comment);
-      if (comment.text) output += `${prefix}${comment.text}\n`;
-      else if (prefix) output += `${prefix.trimEnd()}\n`;
+      const id = options.commentIds ? commentIdSuffix(comment.id) : '';
+      if (comment.text) output += `${prefix}${comment.text}${id}\n`;
+      else if (prefix) output += `${prefix.trimEnd()}${id}\n`;
+      else if (id) output += `${id.trimStart()}\n`;
       output += pictureLines(comment);
       output += '\n';
     }
   }
   for (const [file, list] of byFile) {
     output += `## ${file}\n\n`;
-    for (const comment of [...list].sort((a, b) => a.lineStart - b.lineStart)) output += guideCommentEntry(comment, '###');
+    for (const comment of [...list].sort((a, b) => a.lineStart - b.lineStart)) output += guideCommentEntry(comment, '###', options.commentIds);
   }
   return output;
 }
@@ -554,7 +553,7 @@ export function guideFeedback(records: readonly InboxAnnotationRecord[]): string
     byMessage.set(record.message_id, entry);
   }
   return [...byMessage.values()]
-    .map(({ title, comments }) => `# ${GUIDE_FEEDBACK_TITLE}\n\n${guideFeedbackIntro(title, comments)}\n\n${guideCommentSections(comments)}`.trim())
+    .map(({ title, comments }) => `# ${GUIDE_FEEDBACK_TITLE}\n\n${guideFeedbackIntro(title, comments)}\n\n${guideCommentSections(comments, { commentIds: true })}`.trim())
     .join('\n\n');
 }
 
@@ -664,7 +663,7 @@ export function liveSiteFeedback(records: readonly InboxAnnotationRecord[], name
     group.annotations.push({ ...annotation, startOffset: index, endOffset: index, ...(record.live!.page_url ? { pageUrl: record.live!.page_url } : {}) } as Annotation);
     groups.set(label, group);
   }
-  return exportLinkedDocAnnotations(groups, LIVE_SITE_FEEDBACK_HEADING).trim();
+  return exportLinkedDocAnnotations(groups, LIVE_SITE_FEEDBACK_HEADING, { commentIds: true }).trim();
 }
 
 export const MESSAGE_FEEDBACK_HEADING = {
@@ -786,7 +785,7 @@ function messageCommentEntry(annotation: Annotation, number: number, options: { 
   const deletion = annotation.type === AnnotationType.DELETION;
   const label = annotation.isQuickLabel && annotation.text ? `[${annotation.text}] ` : '';
   const multiline = /[\r\n]/.test(words);
-  let out = `### ${number}. ${label}${deletion ? MESSAGE_DELETION.heading : (options.entry ?? 'Feedback on')}${multiline ? ':' : `: "${words}"`}\n`;
+  let out = `### ${number}. ${label}${deletion ? MESSAGE_DELETION.heading : (options.entry ?? 'Feedback on')}${multiline ? ':' : `: "${words}"`}${commentIdSuffix(annotation.id)}\n`;
   if (multiline) {
     const fence = codeFenceFor(words);
     out += `${fence}\n${words.replace(/\r\n?/g, '\n')}\n${fence}\n`;
@@ -913,6 +912,13 @@ function inlineFeedbackHeading(nouns: ReadonlySet<'image' | 'video' | 'sound'>):
  * section per file and version, then the comments on guided reviews' diffs
  * (`guideFeedback`). `texts` holds each version's text, keyed
  * `<attachment id>\0<version>`, so line numbers name the lines the person read.
+ * Every comment's heading ends with its id (`commentIdSuffix`), the record's
+ * own, so the same comment reads the same id in every Send that carries it.
+ * The person's replies under their sent comments and sub-threads on a
+ * passage of a thread's message (experimental "persistent-comments", a
+ * record's `re` or `parent`) go last, in a section of their own, each under
+ * the id of the message it is under (`inboxCommentRepliesFeedback`); a
+ * sub-thread with the words its passage is in, from `commentMessages`.
  */
 export function attachmentFeedback(
   records: readonly InboxAnnotationRecord[],
@@ -934,13 +940,17 @@ export function attachmentFeedback(
      * option it shows ("Prototype of "B · Total first": proto/b.html"), not only its address. Absent: by address.
      */
     prototypeNames?: PrototypeNames;
+    /** The messages of the thread's comment threads, by id: a sub-thread's entry quotes the words its passage is in. */
+    commentMessages?: ReadonlyMap<string, InboxCommentMessage>;
   } = {},
 ): string {
   if (records.length === 0) return '';
-  const messages = messageFeedback(records, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
+  const threads = inboxCommentRepliesFeedback(records, projectRoot, options.commentMessages);
+  const own = threads ? records.filter((record) => !isInboxCommentUnderAnother(record)) : records;
+  const messages = messageFeedback(own, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
-  for (const record of records) {
+  for (const record of own) {
     // Comments on a guided review's diff go in their own section, after the files'; a message's text has its own, before them.
     if (record.guide || record.message || record.live) continue;
     const attachment = attachments.find((a) => a.id === record.attachment_id) ?? attachments.find((a) => a.path === record.path);
@@ -1005,6 +1015,6 @@ export function attachmentFeedback(
     }
   }
   const entries = new Map([...groups].map(([label, group]) => [label, { annotations: group.annotations, globalAttachments: [], blocks: group.blocks }]));
-  const files = records.some(isFileComment) ? exportLinkedDocAnnotations(entries, inlineNouns.size > 0 ? inlineFeedbackHeading(inlineNouns) : ATTACHMENT_FEEDBACK_HEADING).trim() : '';
-  return [messages, files, liveSiteFeedback(records, options.prototypeNames), guideFeedback(records)].filter(Boolean).join('\n\n');
+  const files = own.some(isFileComment) ? exportLinkedDocAnnotations(entries, inlineNouns.size > 0 ? inlineFeedbackHeading(inlineNouns) : ATTACHMENT_FEEDBACK_HEADING, { commentIds: true }).trim() : '';
+  return [messages, files, liveSiteFeedback(own, options.prototypeNames), guideFeedback(own), threads].filter(Boolean).join('\n\n');
 }

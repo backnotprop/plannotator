@@ -72,6 +72,6 @@ test('a comment that is only an added picture: the agent reads the picture under
     sent_reply_id: null,
   };
   const text = attachmentFeedback([record], [], new Map(), '/work');
-  expect(text).toContain('Feedback on: "shot.png"\n**Attached images:**\n- [legend] `legend.png`\n');
+  expect(text).toContain('Feedback on: "shot.png" (id ann-img-2)\n**Attached images:**\n- [legend] `legend.png`\n');
   expect(text).not.toMatch(/^>\s*$/m);
 });

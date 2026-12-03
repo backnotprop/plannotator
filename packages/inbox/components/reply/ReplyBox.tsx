@@ -100,6 +100,8 @@ export interface ReplyBoxProps {
   sending: boolean;
   sendRef: RefObject<HTMLButtonElement | null>;
   sendAria: string | undefined;
+  /** Right after Send: Finish round (comment sends, experimental "persistent-comments"). Absent: none. */
+  afterSend?: ReactNode;
   /** Send pressed with nothing still uploading. */
   onSend: () => void;
   /** Send pressed while a file still uploads: the box does not send, and the host says why (required: never silent). */

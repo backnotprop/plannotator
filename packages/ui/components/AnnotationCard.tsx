@@ -34,6 +34,14 @@ import {
   AnnotationCardByline,
 } from './AnnotationCardParts';
 import { PencilIcon, TrashCardIcon } from '../icons/AnnotationCardIcons';
+import { CHECKBOX_ANNOTATION_PREFIX } from '../utils/annotationOwnsHighlight';
+import { PASSAGE_BODY_ATTRIBUTE, passageRanges, selectionWithin, splitByRanges, type PassageMark } from '../utils/passageSelection';
+
+const ReplyCardIcon = () => (
+  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
+  </svg>
+);
 
 /** What a region card (#2100) needs from its panel: each region's number on
  *  its image, and how to load the image for the crop thumbnail.
@@ -49,18 +57,46 @@ const AnnotationText: React.FC<{
   className: string;
   sectionRefs?: Map<string, string>;
   onNavigateAnchor?: (hash: string) => void;
-}> = ({ text, className, sectionRefs, onNavigateAnchor }) => {
+  /** The card whose words a passage can be selected in (`onCommentPassage`): marks the element as that card's body. */
+  passageBodyOf?: string;
+  /** Passages to mark in the words (`cardPassages`). */
+  passages?: readonly PassageMark[];
+}> = ({ text, className, sectionRefs, onNavigateAnchor, passageBodyOf, passages }) => {
   const parts = React.useMemo(
     () => (sectionRefs && onNavigateAnchor ? parseSectionRefs(text, sectionRefs) : [text]),
     [text, sectionRefs, onNavigateAnchor],
   );
+  // The passages' places in the words as drawn (a link draws its label).
+  const drawn = React.useMemo(() => parts.map((part) => (typeof part === 'string' ? part : part.label)), [parts]);
+  const ranges = React.useMemo(() => (passages && passages.length > 0 ? passageRanges(drawn.join(''), passages) : []), [drawn, passages]);
+  let base = 0;
 
   return (
-    <p className={className}>
-      {parts.map((part, i) =>
-        typeof part === 'string' ? (
-          part
-        ) : (
+    <p className={className} {...(passageBodyOf !== undefined ? { [PASSAGE_BODY_ATTRIBUTE]: passageBodyOf } : {})}>
+      {parts.map((part, i) => {
+        const start = base;
+        base += drawn[i]!.length;
+        if (typeof part === 'string') {
+          if (ranges.length === 0) return part;
+          return splitByRanges(part, start, ranges).map((piece, j) =>
+            piece.marked ? (
+              <mark
+                key={`${i}-${j}`}
+                data-passage-mark="true"
+                data-passage-deletion={piece.deletion ? 'true' : undefined}
+                data-passage-good={piece.good ? 'true' : undefined}
+                className={piece.deletion ? 'rounded-[2px] bg-destructive/20 text-inherit line-through decoration-destructive' : piece.good ? 'rounded-[2px] text-inherit' : 'rounded-[2px] bg-annotation-comment/20 text-inherit'}
+                // A 👍 Looks good's passage in the green the boxes mark it with (inbox.css `[data-passage-good]`).
+                style={piece.good ? { background: 'oklch(0.8 0.12 150 / 0.25)' } : undefined}
+              >
+                {piece.text}
+              </mark>
+            ) : (
+              <React.Fragment key={`${i}-${j}`}>{piece.text}</React.Fragment>
+            ),
+          );
+        }
+        return (
           <a
             key={i}
             href={`#${part.anchor}`}
@@ -75,14 +111,16 @@ const AnnotationText: React.FC<{
           >
             {part.label}
           </a>
-        ),
-      )}
+        );
+      })}
     </p>
   );
 };
 
 /**
- * The plan-annotation card's edit box.
+ * The plan-annotation card's edit box, and `AnnotationPanel`'s reply box (the
+ * same box with its own placeholder, name and button, and the caret at the
+ * end of the words).
  *
  * Mounted only while a card is in edit mode, which is also what scopes an
  * `@` pick to ONE edit session: `useMentionAutocomplete`'s tagged-people
@@ -99,7 +137,7 @@ const AnnotationText: React.FC<{
  * a transparent-text textarea) and duplicating that layer is not the way to
  * get them — the follow-up is to make this box use `ComposerTextarea`.
  */
-const AnnotationEditComposer: React.FC<{
+export const AnnotationEditComposer: React.FC<{
   value: string;
   onChange: (text: string) => void;
   /** Save with the mention ids the body still tags (empty without a source). */
@@ -110,14 +148,18 @@ const AnnotationEditComposer: React.FC<{
   caretAtEnd?: boolean;
   /** The comment's pictures: with one, Save takes the comment with no words. */
   images?: Annotation['images'];
-}> = ({ value, onChange, onSave, onCancel, mentionSource, caretAtEnd = false, images }) => {
+  placeholder?: string;
+  /** The field's accessible name. */
+  label?: string;
+  submitLabel?: string;
+}> = ({ value, onChange, onSave, onCancel, mentionSource, caretAtEnd = false, images, placeholder = 'Add your comment...', label = 'Annotation comment', submitLabel = 'Save' }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionAutocomplete({ text: value, setText: onChange, textareaRef, source: mentionSource });
   const listboxId = `annotation-card-mentions-${useId().replace(/:/g, '')}`;
   const menuOpen = mention.menu !== null;
   const enterSavesComment = useConfigValue('enterSavesComment');
 
-  // Focus-on-open, unchanged: this component mounts exactly when editing starts.
+  // Focus-on-open: this component mounts exactly when editing (or a reply) starts.
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.focus();
@@ -150,8 +192,8 @@ const AnnotationEditComposer: React.FC<{
         onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => { onChange(e.target.value); mention.onSelect(); }}
         onSelect={mention.onSelect}
         onKeyDown={handleKeyDown}
-        placeholder="Add your comment..."
-        aria-label="Annotation comment"
+        placeholder={placeholder}
+        aria-label={label}
         aria-autocomplete={mentionSource ? 'list' : undefined}
         aria-haspopup={mentionSource ? 'listbox' : undefined}
         aria-controls={menuOpen ? listboxId : undefined}
@@ -162,7 +204,7 @@ const AnnotationEditComposer: React.FC<{
       />
       <div className="mt-1.5 flex justify-end gap-1.5">
         <Button variant="ghost" size="xxs" onClick={onCancel}>Cancel</Button>
-        <Button size="xxs" disabled={!hasUnsavedCommentContent(value, images)} onClick={() => onSave(mention.mentionIds)}>Save</Button>
+        <Button size="xxs" disabled={!hasUnsavedCommentContent(value, images)} onClick={() => onSave(mention.mentionIds)}>{submitLabel}</Button>
       </div>
       <MentionAutocompleteMenu id={listboxId} menu={mention.menu} onSelect={mention.select} />
     </div>
@@ -177,6 +219,14 @@ export interface AnnotationCardShownParts {
   images?: boolean;
   /** The comment's words. `false`: the stored text is the host's stand-in, not drawn, and the edit box starts empty. */
   text?: boolean;
+  /** The edit and delete buttons. `false`: drawn without them, as `readOnly` does (the Inbox's comments already sent); the Reply stays. */
+  actions?: boolean;
+  /** The Reply button (`onReply`). `false`: none on this card (a draft nobody can answer yet). */
+  reply?: boolean;
+  /** The offer to comment on a passage of the words (`passageBody`). `false`: none on this card. */
+  passage?: boolean;
+  /** An agent's message in a comment thread: on the agent's ground (theme.css `--thread-agent`), as ui's `SentThreads` boxes draw it. */
+  agent?: boolean;
 }
 
 export interface AnnotationCardProps {
@@ -191,6 +241,12 @@ export interface AnnotationCardProps {
   onDelete?: () => void;
   /** Absent: no edit pencil and no edit box. */
   onEdit?: (updates: Partial<Annotation>) => void;
+  /** Open `AnnotationPanel`'s reply box under this card's thread (its `onReply`). Absent: no Reply button. */
+  onReply?: () => void;
+  /** Words selected in this card's text offer a comment on that passage (`AnnotationPanel`'s `onCommentPassage`). */
+  passageBody?: boolean;
+  /** Passages to mark in the card's text (`AnnotationPanel`'s `cardPassages`, a deletion's struck through). */
+  passages?: readonly PassageMark[];
   /** No edit pencil and no delete button. The host's header and footer still draw. */
   readOnly?: boolean;
   /** The host's own part of the header row, after "author · time" and before the edit and delete buttons
@@ -237,6 +293,9 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
     onSelect,
     onDelete,
     onEdit,
+    onReply,
+    passageBody = false,
+    passages,
     readOnly = false,
     footer,
     header,
@@ -264,6 +323,14 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
   const regionCards = useContext(RegionCardContext);
   const region = regionOf(annotation);
   const regionNumber = region ? regionCards.numbers.get(annotation.id) : undefined;
+  // A card whose place is not a text highlight (a region of an image, a
+  // checkbox toggle, a question's answer) takes no reply: the reply would
+  // carry a text anchor its parent does not have. `reply: false` (cardParts)
+  // turns it off; `actions: false` does not, so a card can take replies
+  // without edit or delete (the Inbox's comments already sent).
+  // Its words take a comment on a passage of them (`onCommentPassage`), unless the host turned that off.
+  const passageOf = passageBody && parts?.passage !== false && !isEditing ? annotation.id : undefined;
+  const replies = !!onReply && parts?.reply !== false && !region && !annotation.id.startsWith(CHECKBOX_ANNOTATION_PREFIX) && annotation.questionAnswer == null;
 
   // Update editText when annotation.text changes
   useEffect(() => {
@@ -331,7 +398,8 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
       data-annotation-id={annotation.id}
       role={role ?? undefined}
       tabIndex={tabIndex ?? undefined}
-      onClick={onSelect}
+      // A press that ends a selection of the card's words is no click: it offers a comment on them instead.
+      onClick={passageOf !== undefined ? (e: React.MouseEvent<HTMLDivElement>) => { if (!selectionWithin(e.currentTarget)) onSelect?.(); } : onSelect}
       onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>) => {
         if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
           e.preventDefault();
@@ -341,6 +409,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
       className={cn(
         'group w-full cursor-pointer rounded-lg px-3 py-2.5 text-left transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
         isSelected ? 'bg-surface-1 ring-1 ring-border/50' : 'hover:bg-surface-1/50',
+        !isSelected && parts?.agent && 'bg-thread-agent',
       )}
     >
       {/* Header: type word + author · time + actions */}
@@ -374,20 +443,34 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
         <AnnotationCardByline author={annotation.author} isMe={isMe} timestamp={annotation.createdA} annotation={annotation} lead={bylineLead} />
         {/* Host header slot (a status stamp etc.) — interactions inside it
             must not toggle card selection, exactly like the footer slot.
-            Rendered under readOnly too: its contents are host-owned. */}
+            Rendered under readOnly too: its contents are host-owned. It takes
+            the row's free space, so what the host pushes right (`ml-auto`)
+            sits at the top right, just before the actions; a press on that
+            free space, not on the host's content, still selects the card. */}
         {header != null && header !== false && (
           <div
             data-annotation-card-header="true"
-            className="flex min-w-0 items-center"
-            onClick={(e: React.MouseEvent) => e.stopPropagation()}
+            className="flex min-w-0 grow items-center"
+            onClick={(e: React.MouseEvent) => { if (e.target !== e.currentTarget) e.stopPropagation(); }}
             onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}
           >
             {header}
           </div>
         )}
-        {!readOnly && (onEdit || onDelete) && (
+        {!readOnly && ((parts?.actions !== false && (onEdit || onDelete)) || replies) && (
           <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-            {onEdit && annotation.type !== AnnotationType.DELETION && !isEditing && (
+            {replies && !isEditing && (
+              <HostTitle title="Reply" name>
+                <button
+                  type="button"
+                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); onReply(); }}
+                  className="relative rounded-md p-1.5 text-muted-foreground transition-colors before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground"
+                >
+                  <ReplyCardIcon />
+                </button>
+              </HostTitle>
+            )}
+            {parts?.actions !== false && onEdit && annotation.type !== AnnotationType.DELETION && !isEditing && (
               <HostTitle title="Edit annotation" name>
                 <button
                   type="button"
@@ -398,7 +481,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
                 </button>
               </HostTitle>
             )}
-            {onDelete && (
+            {parts?.actions !== false && onDelete && (
               <HostTitle title="Delete annotation" name>
                 <button
                   type="button"
@@ -437,6 +520,8 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
             className={ANNOTATION_TEXT_CLASS}
             sectionRefs={sectionRefs}
             onNavigateAnchor={onNavigateAnchor}
+            passageBodyOf={passageOf}
+            passages={passages}
           />
         )
       ) : (
@@ -463,6 +548,8 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
                   className={ANNOTATION_TEXT_CLASS}
                   sectionRefs={sectionRefs}
                   onNavigateAnchor={onNavigateAnchor}
+                  passageBodyOf={passageOf}
+                  passages={passages}
                 />
               )
             )

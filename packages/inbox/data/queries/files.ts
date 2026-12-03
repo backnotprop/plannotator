@@ -29,8 +29,17 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     setModel((current) => (current ? { ...current, annotations: update(current.annotations) } : current));
   }, []);
   const saveRecord = useCallback(
-    (record: InboxAnnotationRecord) => patch((list) => [...list.filter((r) => r.id !== record.id), record]),
-    [patch],
+    (record: InboxAnnotationRecord) => {
+      // A comment that went on its own as it was saved (a thread's Live mode, experimental "persistent-comments") is no
+      // draft: the files read again show it sent.
+      if (record.sent_reply_id !== null) {
+        patch((list) => list.filter((r) => r.id !== record.id));
+        void load();
+        return;
+      }
+      patch((list) => [...list.filter((r) => r.id !== record.id), record]);
+    },
+    [patch, load],
   );
   const dropRecord = useCallback((id: string) => patch((list) => list.filter((r) => r.id !== id)), [patch]);
   const removeComment = useCallback(async (id: string) => {

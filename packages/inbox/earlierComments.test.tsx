@@ -74,7 +74,7 @@ interface Harness {
   step?: (id: string) => void;
 }
 
-function Pane({ harness = {}, records: start = [], earlier = [EARLIER], full: startFull = true, phone = false, only }: { harness?: Harness; records?: InboxAnnotationRecord[]; earlier?: InboxAnnotationRecord[]; full?: boolean; phone?: boolean; only?: InboxAttachmentState }) {
+function Pane({ harness = {}, records: start = [], earlier = [EARLIER], sent, full: startFull = true, phone = false, only }: { harness?: Harness; records?: InboxAnnotationRecord[]; earlier?: InboxAnnotationRecord[]; sent?: InboxAnnotationRecord[]; full?: boolean; phone?: boolean; only?: InboxAttachmentState }) {
   const [open, setOpen] = useState(only ?? notes);
   const [records, setRecords] = useState(start);
   const noop = () => {};
@@ -86,6 +86,7 @@ function Pane({ harness = {}, records: start = [], earlier = [EARLIER], full: st
       attachments={only ? [only] : [notes, other]}
       records={records}
       earlierRecords={earlier}
+      sent={sent ? { records: sent, rounds: new Map(), agentReplies: [], replyRounds: new Map(), resolved: new Set(), openBelow: new Set(), tree: { rounds: new Map(), resolved: new Set(), replies: new Map(), subThreads: new Map(), openBelow: new Set(), passages: new Map() }, onUnanchoredReport: noop } : undefined}
       agent="Claude Code"
       projectName="shop"
       projectRoot="/work/shop"
@@ -167,6 +168,17 @@ describe('the comments button', () => {
     expect(reads()).toBe('0');
     expect(muted(button())).toEqual([]);
     expect(button().getAttribute('aria-label')).toBe('Comments, 0');
+  });
+
+  test.skipIf(!hasDom)('a sent comment kept in view as a card is not counted again as earlier', async () => {
+    await render(<Pane sent={[EARLIER]} earlier={[EARLIER, { ...EARLIER, id: 'b' }]} />);
+    expect(button().getAttribute('aria-label')).toBe('Comments, 1, 1 earlier');
+  });
+
+  test.skipIf(!hasDom)('a sent comment not drawn as a card here (another version of the file) still counts as earlier', async () => {
+    const onSent = { ...EARLIER, version: 'sent' } as InboxAnnotationRecord;
+    await render(<Pane sent={[onSent]} earlier={[onSent]} />);
+    expect(button().getAttribute('aria-label')).toBe('Comments, 1 earlier');
   });
 
   test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise today\'s number alone', async () => {

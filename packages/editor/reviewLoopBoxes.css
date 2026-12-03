@@ -1,0 +1,176 @@
+/*
+ * The review loop's comment threads on the screens (`/plannotator-last`, `/plannotator-annotate`, plan review;
+ * components/ReviewLoopPanel.tsx `belowBlock`): the Inbox window's boxes (ui's `SentThreads`), drawn with the
+ * Inbox's own rules, so a thread looks and acts the same on every web client.
+ *
+ * The block between the two markers is a copy of packages/inbox/inbox.css's, the boxes' one source;
+ * tests/review-loop-boxes-css.test.ts fails while the two differ. After it, what those boxes take from the rest of
+ * the Inbox's sheet (its icons and its buttons), under the screens' wrapper only, and the icon of a chip the panel's
+ * cards draw too (their state, ui's `SentCardChips`), and how far down the bar a box's head pins in sits on the screens.
+ */
+
+/* ── copied from packages/inbox/inbox.css ── */
+/* Comments that stay after Send (experimental "persistent-comments"; SentComments.tsx): each thread is a box right under
+   the block its passage starts in (ui Viewer `belowBlock`), as crit's. At its head the passage and its round, Reply and
+   Resolve; then its messages, the comment and each reply (who, round, words); a sub-thread is a box in the box, in the
+   message whose passage it is on, under the block of its words the passage starts in, at the same indent at each level.
+   Any box folds to one line, and opens again, by hand; by default a resolved thread with nothing open under it is folded,
+   and one with an open sub-thread under it stays open, marked Resolved.
+   A group of boxes is one element at every depth (a document block's threads, `.ib-sentb`; a message block's sub-threads,
+   `.ib-sentb-subs`): one rule gives every box, whatever its depth and its kind, the same room above and below. */
+.ib-sentb, .ib-sentb-subs { display: grid; gap: 8px; margin: 14px 0; }
+.ib-sentb { font-size: var(--ib-fs-14, 14px); line-height: 1.5; color: var(--foreground); }
+.ib-sentb-card { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in oklch, var(--muted) 28%, var(--card)); overflow: hidden; }
+.ib-sentb-card[data-sent-draft] { border-style: dashed; }
+/* Where the person is (the bench, R25): every box's frame is grey at rest, at any depth, folded or not; only the innermost
+   box under the pointer, holding the keyboard's focus or holding the comment selected on the page takes a colour, its
+   state's (R37, ui `sentBoxState`, `data-sent-box-tone`: Draft, Sent, Read and Working orange, Replied), grey for Queued,
+   green once resolved (as the terminal's rail lights its note). A box around it stays grey. */
+.ib-sentb-card { --ib-sentb-here: var(--muted-foreground); }
+.ib-sentb-card[data-sent-box-tone] { --ib-sentb-here: var(--ib-sent-tone); }
+.ib-sentb-card:is(:hover, :has(:focus-visible), [data-sent-selected]):not(:has(.ib-sentb-card:hover, .ib-sentb-card :focus-visible, .ib-sentb-card[data-sent-selected])) { border-color: var(--ib-sentb-here); }
+.ib-sentb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 8px 6px 10px; border-bottom: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 60%, var(--card)); }
+/* A long box keeps its head, and its buttons, in reach (the owner, 2026-11-13; ui `ThreadHeadBar`): one bar per document,
+   pinned under what its scroller already pins at its top (the screens' actions are at z 30), over the text and taking no
+   room, at the boxes' outer width, holds the head of the innermost box being read there, drawn by that box on its frame,
+   on one line (its passage cut short), a little above the text. It sticks inside its scroller's padding, so the Inbox's
+   file, whose top padding is its pinned tools' room, needs nothing more; the Inbox's message pane (`.ib-pbody`) and the
+   screens (packages/editor/reviewLoopBoxes.css) set `--ib-pinned-top`. */
+.ib-sentb-pin { position: sticky; top: var(--ib-pinned-top, 0px); z-index: 20; height: 0; }
+.ib-sentb-pinbar { position: absolute; top: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.5; color: var(--foreground); container-type: inline-size; }
+.ib-sentb-pinbar > .ib-sentb-card { box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+.ib-sentb-pinbar :is(.ib-sentb-head, .ib-sentb-left, .ib-sentb-end, .ib-sentb-inds) { flex-wrap: nowrap; }
+.ib-sentb-pinbar .ib-sentb-inds { flex: none; }
+.ib-sentb-pinbar .ib-sentb-qt { -webkit-line-clamp: 1; }
+/* Narrow (a pane beside a file, a phone), the passage keeps its room before the round and the state, which the box still says. */
+@container (max-width: 30em) { .ib-sentb-pinbar .ib-sentb-right { display: none; } }
+/* A box that is all head (a deletion with no words) ends on the frame, not on a second line. */
+.ib-sentb-head:last-child { border-bottom: 0; }
+.ib-sentb-quote { flex: 1 1 14em; min-width: 0; margin: 0; padding: 1px 0 1px 8px; border: 0; border-left: 3px solid color-mix(in oklab, var(--primary) 55%, transparent); background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; }
+button.ib-sentb-quote { cursor: pointer; border-radius: 0 4px 4px 0; }
+button.ib-sentb-quote:hover, button.ib-sentb-quote:focus-visible { color: var(--foreground); background: color-mix(in oklab, var(--primary) 8%, transparent); }
+.ib-sentb-qt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ib-sentb-general { font-style: italic; }
+.ib-sentb-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+/* What a box's head, its folded line and its author lines say, as the terminal's (docs/états-des-annotations.md,
+   Dispositions; ui `BoxKind`, `BoxLeftMarks`, `BoxRightMarks`): words in their colours, a dot between them, no chips.
+   Its kind before the passage; Orphaned, ⚡ Live and, folded, the counts after it, each after a dot; on the right New,
+   the round and the state, the state last; beside an author, its state or New after a dot. */
+.ib-sentb-left { flex: 1 1 14em; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.ib-sentb-left > .ib-sentb-quote { flex: 0 1 auto; }
+.ib-sentb-inds { display: inline-flex; flex-wrap: wrap; align-items: baseline; min-width: 0; }
+.ib-sentb-right { flex: none; }
+/* The right of a head and of a folded line: its buttons first, then the round and the state, last (the bench, R47). */
+.ib-sentb-end { flex: none; display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; margin-left: auto; }
+.ib-sentb-end > .ib-sentb-acts { margin-left: 0; }
+.ib-sentb-endmarks { display: inline-flex; padding-right: 10px; cursor: pointer; }
+.ib-sentb-ind { flex: none; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; }
+.ib-sentb-ind[data-sent-tone] { background: none; color: var(--ib-sent-tone); font-weight: 600; }
+.ib-sentb-inds > .ib-sentb-ind + .ib-sentb-ind::before, .ib-sentb-after > .ib-sentb-ind:first-child::before, .ib-sentb-meta > .ib-sentb-ind::before { content: "\00b7"; margin: 0 6px; color: var(--muted-foreground); font-weight: 400; }
+.ib-sentb-ind.ib-sentb-live { background: none; color: oklch(0.8 0.16 85); font-weight: 600; }
+.ib-sentb-ind.ib-sentb-new { background: none; color: oklch(0.8 0.1 195); font-weight: 600; }
+.ib-sentb-ind.ib-sentb-deletion { background: none; color: var(--destructive); font-weight: 600; }
+.ib-sentb-ind.ib-sentb-good { background: none; color: oklch(0.8 0.12 150); font-weight: 600; }
+.ib-sentb-acts { display: inline-flex; gap: 2px; margin-left: auto; }
+/* Resolved reads at a glance (the bench, R4): its chip ("Resolved", no symbol, as every state) and its passage's bar (its
+   frame too, where the person is) in its green (`data-sent-tone`, below), where an open thread keeps the primary bar; its
+   words quieter. Folded, the line's "Resolved" too. */
+.ib-sentb-card[data-sent-resolved] > .ib-sentb-head { background: color-mix(in oklch, var(--muted) 35%, var(--card)); }
+.ib-sentb-card[data-sent-resolved] > .ib-sentb-head .ib-sentb-quote { border-left-color: color-mix(in oklab, var(--ib-sent-tone) 70%, transparent); }
+/* A deletion (the person asks for the words to go, on the document or on a passage of a message): said at its head, its
+   passage struck through as the document strikes a deletion's words. */
+.ib-sentb-deletion { background: color-mix(in oklab, var(--destructive) 14%, var(--card)); color: var(--destructive); font-weight: 600; }
+/* A 👍 Looks good says so at its head, in the success colour (a label says its own words, plainly). */
+.ib-sentb-good { background: color-mix(in oklab, var(--success, var(--primary)) 16%, var(--card)); color: var(--success, var(--foreground)); font-weight: 600; }
+.ib-sentb-card[data-sent-deletion] > .ib-sentb-head .ib-sentb-qt { text-decoration: line-through; text-decoration-color: var(--destructive); }
+/* A resolved thread kept open by a sub-thread under it: its own words quieter, the open sub-thread as it is. */
+:is(.ib-sentb-card[data-sent-resolved] > .ib-sentb-msg, .ib-sentb-card[data-sent-resolved] > .ib-sentb-replies > .ib-sentb-msg) > :is(.ib-sentb-meta, .ib-sentc-said),
+:is(.ib-sentb-card[data-sent-resolved] > .ib-sentb-msg, .ib-sentb-card[data-sent-resolved] > .ib-sentb-replies > .ib-sentb-msg) > .ib-sentb-meta > .ib-sentc-who { color: var(--muted-foreground); }
+.ib-sentb-chev { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.ib-sentb-chev:hover, .ib-sentb-chev:focus-visible { background: var(--muted); color: var(--foreground); }
+.ib-sentb-msg { min-width: 0; padding: 8px 12px; }
+/* Between messages, the quietest line: dotted grey, never coloured (as the terminal's). */
+.ib-sentb-replies > .ib-sentb-msg, .ib-sentb-boxrow { border-top: 1px dotted color-mix(in oklab, var(--muted-foreground) 45%, transparent); }
+/* Who wrote it, at a glance (the owner, 2026-11-13): an agent's message on the agent's ground (theme.css
+   `--thread-agent`, a few percent of the foreground), the person's on the box's own, at any depth; nothing else changes. */
+.ib-sentb-msg[data-sent-agent] { background: var(--thread-agent); }
+.ib-sentb-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-bottom: 2px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-sentc-who { flex: none; font-weight: 600; color: var(--foreground); }
+.ib-sentc-said { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Sub-threads: boxes in the box, under the block of the message's words their passage starts in, at the same indent at
+   each level; the words go on below them. At the message's end the group keeps the same room below, the message's own
+   padding counted. */
+.ib-sentb-subs { padding-left: 12px; border-left: 2px solid var(--border); }
+.ib-sentb-msg > .ib-sentb-subs:last-child { margin-bottom: 6px; }
+.ib-sentb-subs > .ib-sentb-card { background: var(--card); }
+.ib-sentb-subs > .ib-sentb-card .ib-sentb-subs > .ib-sentb-card { background: color-mix(in oklch, var(--muted) 28%, var(--card)); }
+/* A folded box (any, by hand; a resolved thread with nothing open under it, by default): one line, its passage, what its
+   head says and how much it holds, a press on it opens the box; a draft's Send after it. */
+.ib-sentb-card[data-sent-folded] { display: flex; align-items: center; background: transparent; }
+.ib-sentb-card[data-sent-folded] > .ib-sentb-fold { flex: 1 1 auto; width: auto; }
+/* A folded line lights whole, to its end, its buttons and its state included: the fold button covers its left part only. */
+.ib-sentb-card[data-sent-folded]:is(:hover, :has(> .ib-sentb-fold:focus-visible)) { background: var(--muted); }
+.ib-sentb-card[data-sent-folded] > .ib-sentb-fold:is(:hover, :focus-visible) { background: none; }
+.ib-sentb-fold { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 10px; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); text-align: left; cursor: pointer; }
+.ib-sentb-fold:hover, .ib-sentb-fold:focus-visible { background: var(--muted); color: var(--foreground); }
+.ib-sentb-fquote { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sentc-chip { flex: none; font-size: var(--ib-fs-11, 11px); padding: 0 6px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); white-space: nowrap; }
+/* Resolve / Reopen and Reply, at a thread's head here and on a sent card's foot in the file's panel. */
+.ib-sentc-act { flex: none; padding: 2px 6px; border-radius: 6px; background: none; border: 0; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); cursor: pointer; }
+.ib-sentc-act:hover, .ib-sentc-act:focus-visible { background: var(--muted); color: var(--foreground); }
+/* In a box, a button reads as one: framed, on a light ground (the bench, R47). */
+.ib-sentb-card .ib-sentc-act { border: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 45%, var(--card)); color: var(--foreground); }
+.ib-sentb-card .ib-sentc-act:hover, .ib-sentb-card .ib-sentc-act:focus-visible { background: var(--muted); }
+.ib-sentb-card .ib-sentc-act[aria-pressed="true"] { border-color: oklch(0.8 0.16 85); }
+.ib-sentb-card .ib-sentc-act.ib-sentb-send { color: var(--primary); font-weight: 600; }
+/* A draft's Send (comment sends): the one action of a draft, so it reads as one; on a reply row, at the row's end, after its Edit. */
+.ib-sentc-act.ib-sentb-send { color: var(--primary); font-weight: 600; }
+.ib-sentc-act.ib-sentb-send:disabled { opacity: 0.55; cursor: default; }
+.ib-sentb-meta > :is(.ib-sentb-edit, .ib-sentb-send) { margin-left: auto; }
+.ib-sentb-meta > .ib-sentb-edit + .ib-sentb-send { margin-left: 0; }
+/* An agent's reply the person has not seen yet, and a thread whose next replies go on their own. */
+.ib-sentb-new { background: color-mix(in oklab, oklch(0.8 0.1 195) 16%, var(--card)); color: oklch(0.8 0.1 195); font-weight: 600; }
+.ib-sentb-live { background: color-mix(in oklab, oklch(0.8 0.16 85) 16%, var(--card)); color: oklch(0.8 0.16 85); font-weight: 600; }
+/* A comment's state in its colour, the boxes' and the lists' alike (ui `sentTone`): draft light blue, sent orange, replied violet,
+   as the terminal's and docs/états-des-annotations.md (New turquoise, above; Live yellow; Resolved green);
+   the same colour lights the frame of the box where the person is (`data-sent-box-tone`, above). */
+:is([data-sent-tone="draft"], [data-sent-box-tone="draft"]) { --ib-sent-tone: oklch(0.78 0.12 235); }
+:is([data-sent-tone="sent"], [data-sent-box-tone="sent"]) { --ib-sent-tone: oklch(0.72 0.17 55); }
+:is([data-sent-tone="replied"], [data-sent-box-tone="replied"]) { --ib-sent-tone: oklch(0.78 0.12 305); }
+:is([data-sent-tone="resolved"], [data-sent-box-tone="resolved"]) { --ib-sent-tone: oklch(0.8 0.12 150); }
+[data-sent-tone] { color: var(--ib-sent-tone); background: color-mix(in oklab, var(--ib-sent-tone) 15%, var(--card)); font-weight: 600; }
+/* An open sub-thread's passage, marked in the message's words; the box a reply or a comment on a passage is written in. */
+.ib-sentc-mark { background: oklch(0.70 0.18 60 / 0.3); border-bottom: 2px solid var(--accent); color: inherit; border-radius: 2px; }
+.light .ib-sentc-mark { background: oklch(0.70 0.20 60 / 0.15); }
+.ib-sentc-mark[data-passage-deletion] { background: oklch(from var(--destructive) l c h / 0.35); border-bottom: 0; text-decoration: line-through; text-decoration-color: var(--destructive); text-decoration-thickness: 2px; }
+.light .ib-sentc-mark[data-passage-deletion] { background: oklch(0.65 0.22 25 / 0.2); }
+/* A 👍 Looks good's passage in green, as the terminal marks it (a comment's stays in the comments' colour). */
+.ib-sentc-mark[data-passage-good] { background: oklch(0.8 0.12 150 / 0.25); border-bottom-color: oklch(0.8 0.12 150); }
+.light .ib-sentc-mark[data-passage-good] { background: oklch(0.7 0.14 150 / 0.18); }
+.ib-sentc-boxquote { margin: 0; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-sentc-box { display: grid; gap: 4px; padding: 4px 6px; }
+.ib-sentb-boxrow > .ib-sentc-box { padding: 8px 12px; }
+/* A comment's words edited in their place: the field where they were. */
+.ib-sentb-subs > .ib-sentc-box, .ib-sentb-msg > .ib-sentc-box { padding: 0; }
+.ib-sentc-area { width: 100%; resize: vertical; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); color: var(--foreground); }
+.ib-sentc-acts { display: flex; justify-content: flex-end; gap: 4px; }
+/* ── end of the copy ── */
+
+/* The bar a box's head pins in sits under what the screens pin at the document's top: the actions (ui Viewer's sticky
+   lane) and the toolstrip's lane (ui StickyHeaderLane), each saying on the scroll viewport how far down it reaches. */
+.ib-sentb-pin { --ib-pinned-top: max(var(--pn-sticky-actions-bottom, 0px), var(--pn-sticky-header-lane-bottom, 0px)); }
+
+:is(.pn-review-boxes, .ib-sentc-chip) svg.ib-ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.pn-review-boxes .ib-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 7px; border: 1px solid var(--border); background: var(--card); color: var(--foreground); font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.pn-review-boxes .ib-btn:disabled { opacity: 0.5; cursor: default; }
+.pn-review-boxes .ib-btn.ib-pri { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.pn-review-boxes .ib-btn.ib-ghost { border-color: transparent; background: transparent; color: var(--muted-foreground); }
+.pn-review-boxes .ib-btn.ib-sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+
+/* A thread's place whose quote is gone (packages/core/place.ts; ReviewLoopPanel's `data-place-marked`): the block its
+   box is under is marked, a grey bar at its left and a faint tint, as the passage is not there to highlight. */
+[data-block-id]:has(+ [data-below-block] .pn-review-boxes[data-place-marked]) {
+  box-shadow: -10px 0 0 -7px color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+  background: color-mix(in srgb, var(--muted-foreground) 7%, transparent);
+  border-radius: 2px;
+}

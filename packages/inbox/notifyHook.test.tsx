@@ -24,7 +24,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ListModel } from './api';
 import type { InboxNotifications } from './notify';
-import { FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
+import { FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG, threadNotificationText } from './notify';
 import { decideRing, QUIET_GATE, type RingGate } from './soundRing';
 
 const hasDom = typeof document !== 'undefined';
@@ -158,6 +158,12 @@ function question(messageId: string, key: string): InboxEvent {
   };
 }
 
+/** An agent's reply under a comment (`re`): sent alone (`call`) or with its message (no `call`). */
+function reply(threadId: string, call?: string, re = 'c-1'): InboxEvent {
+  const id = `rep_${++seq}`;
+  return { seq, kind: 'comment_reply', id, thread_id: threadId, ...(call ? { call, from: claude, re } : {}) } as InboxEvent;
+}
+
 function list(threads: { id: string; section: InboxSectionId; project?: string }[]): ListModel {
   const rows = threads.map(
     (t) =>
@@ -281,6 +287,38 @@ describe.if(hasDom)('useInboxNotifications', () => {
     away();
     await batch([message('m2', 'old')], list([{ id: 'old', section: 'new' }]));
     expect(raised).toHaveLength(0);
+  });
+
+  test("an agent's replies sent alone notify once per call, naming how many; with a message, or in the thread on screen, they do not", async () => {
+    // Two replies of one call, under two comments: one notice, in front too, and the sound hears nothing.
+    await batch([reply('old', 'call_a', 'c-1'), reply('old', 'call_a', 'c-2')], list([{ id: 'old', section: 'new' }]));
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.title).toStartWith('billing-svc: Claude Code ');
+    expect(raised[0]!.title).toContain('2');
+    expect(raised[0]!.body).toBe('Subject old');
+    // The sound hears them as plain news, never as a question.
+    expect(heard).toEqual([false]);
+    // A late line of the same call raises nothing more; the next call is its own notice, its count its own (two replies, one comment).
+    await batch([reply('old', 'call_a')], list([{ id: 'old', section: 'new' }]));
+    away();
+    await batch([reply('old', 'call_b', 'c-3'), reply('old', 'call_b', 'c-3')], list([{ id: 'old', section: 'new' }]));
+    expect(raised).toHaveLength(2);
+    expect(raised[1]!.title).not.toContain('2');
+    // A thread the list does not show (archived): no notice.
+    await batch([reply('gone', 'call_g')], list([{ id: 'old', section: 'new' }]));
+    expect(raised).toHaveLength(2);
+    back();
+    // Replies with a message: the message is the news, and plain news never notifies.
+    await batch([message('m1', 'old'), reply('old'), reply('old')], list([{ id: 'old', section: 'new' }]));
+    // The thread open and visible: nothing.
+    onScreen = 'old';
+    await batch([reply('old', 'call_c')], list([{ id: 'old', section: 'new' }]));
+    expect(raised).toHaveLength(2);
+    // A question in the same batch takes the notice.
+    onScreen = null;
+    await batch([reply('old', 'call_d'), message('m2', 'old'), question('m2', 'q-1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised).toHaveLength(3);
+    expect(raised[2]!.title).toBe(threadNotificationText({ project: 'billing-svc', agent: 'Claude Code', subject: 'Subject old', section: 'waiting' }).title);
   });
 
   test("the sound hears each new agent message once, a plain reply included; never the person's own, a later line, a routine change line or a snoozed thread's", async () => {

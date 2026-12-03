@@ -516,12 +516,13 @@ export interface PlannotatorConfig {
    * flag the person turns on). Read through `resolveExperimental`;
    * PLANNOTATOR_EXPERIMENTAL wins over this key. Written by the Inbox's
    * Settings → Capabilities → Experimental through POST /api/inbox/settings
-   * `{ experimental: { grid } }`. `grid`: the Inbox's Grid page
-   * (approval "inbox-agent-grid"). `decisionMode`: the old place of Decision
+   * `{ experimental: { grid } }` (or `persistent_comments`). `grid`: the Inbox's Grid page
+   * (approval "inbox-agent-grid"). `persistentComments`: the comments a Send
+   * carried stay in view, by round (packages/core/inbox-comment-threads.ts). `decisionMode`: the old place of Decision
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
    * (`inboxDecisionModeOn`), never written.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; persistentComments?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -530,6 +531,15 @@ export interface PlannotatorConfig {
    * request through `inboxDecisionModeOn`.
    */
   inboxDecisionMode?: boolean;
+  /**
+   * The review loop's Live mode by default (experimental "persistent-comments"):
+   * every review starts in Live mode, every thread live and every new comment
+   * or sub-thread sent as soon as it is saved, until the person turns the
+   * review's own Live mode off. Off unless set. Read at each request
+   * (`loadConfig`) by the screens' server, the Inbox and `plannotator threads`;
+   * written by the Inbox's and the screens' Settings.
+   */
+  reviewLiveMode?: boolean;
   /**
    * The Board's one-time first-visit dialog (approval "inbox-board", intro
    * amendment): `shownAt` once a page on this computer or the owner's phone
@@ -1936,6 +1946,10 @@ export function getServerConfig(
   gitUser?: string;
   conventionalComments?: boolean;
   conventionalLabels?: CCLabelConfig[] | null;
+  /** The review loop's Live mode by default (always explicit). */
+  reviewLiveMode: boolean;
+  /** Experimental "persistent-comments" is on: the review loop's settings show. */
+  persistentComments: boolean;
   agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
   agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
@@ -1976,6 +1990,8 @@ export function getServerConfig(
     gitUser: gitUser ?? undefined,
     ...(cfg.conventionalComments !== undefined && { conventionalComments: cfg.conventionalComments }),
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
+    reviewLiveMode: cfg.reviewLiveMode === true,
+    persistentComments: resolveExperimental(cfg, "persistent-comments"),
     ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
     ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
       cfg.agentTerminalDefaultAgent !== "" && {
@@ -2792,6 +2808,8 @@ export function resolveInboxPhones(
  */
 export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
+  /** The Inbox keeps the comments a Send carried in view, by round, and lists them in read_thread. */
+  "persistent-comments": "persistentComments",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

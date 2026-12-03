@@ -117,6 +117,8 @@ export const LAUNCH_FILES = {
 /** The claim directory `claimArgv` makes, and the file in it naming the claimant. */
 export const SETTLED_DIR = 'settled'
 export const SETTLED_BY = 'settled/by'
+/** A reopenable review's decision, taken under its claim (`takeResultArgv`). */
+export const SETTLED_RESULT = 'settled/result.json'
 
 export function fileIn(dir: string, name: keyof typeof LAUNCH_FILES): string {
   return `${dir}/${LAUNCH_FILES[name]}`
@@ -309,12 +311,30 @@ export function cleanupArgv(dir: string): string[] {
     [
       'dir=$1; shift',
       'for f in "$@"; do rm -f "$dir/$f"; done',
-      `if [ ! -e "$dir/${LAUNCH_FILES.overflow}" ]; then rm -f "$dir/${SETTLED_BY}" "$dir/${SETTLED_DIR}/delivered" "$dir/${SETTLED_DIR}/reported"; rmdir "$dir/${SETTLED_DIR}" 2>/dev/null; rmdir "$dir" 2>/dev/null; fi`,
+      `if [ ! -e "$dir/${LAUNCH_FILES.overflow}" ]; then rm -f "$dir/${SETTLED_BY}" "$dir/${SETTLED_RESULT}" "$dir/${SETTLED_DIR}/delivered" "$dir/${SETTLED_DIR}/reported"; rmdir "$dir/${SETTLED_DIR}" 2>/dev/null; rmdir "$dir" 2>/dev/null; fi`,
       'exit 0',
     ].join('\n'),
     'plannotator-cleanup',
     [dir, ...names, 'revision.json.ack', 'exit.tmp', 'scope-started'],
   )
+}
+
+/**
+ * A reopenable review's decision, claimed: its record moves under the claim
+ * (`settled/result.json`), so the next decision, which the CLI writes to the
+ * same file while this one waits to go in, is never taken with it.
+ */
+export function takeResultArgv(dir: string): string[] {
+  return ['/bin/sh', '-c', `mv -f "$1/${LAUNCH_FILES.result}" "$1/${SETTLED_RESULT}"`, 'plannotator-take-result', dir]
+}
+
+/**
+ * A decision delivered for a review its tab may reopen (the review loop): its
+ * claim goes, with the record taken under it, so the review's next decision
+ * is claimed afresh.
+ */
+export function rearmArgv(dir: string): string[] {
+  return ['/bin/sh', '-c', `rm -rf "$1/${SETTLED_DIR}"`, 'plannotator-rearm', dir]
 }
 
 /** Exit codes of `CLAIM_SCRIPT`. */
@@ -369,7 +389,7 @@ export const PRUNE_SCRIPT = [
   '  if [ ! -e "$d/stdin" ]; then echo "$d"; continue; fi',
   `  if [ -e "$d/${SETTLED_DIR}" ]; then`,
   // Delivered, reported, or a claim on a server that stopped without a decision.
-  `    if [ -e "$d/${SETTLED_DIR}/delivered" ] || [ -e "$d/${SETTLED_DIR}/reported" ] || { [ ! -e "$d/result.json" ] && [ ! -e "$d/exit" ]; }; then echo "$d"; continue; fi`,
+  `    if [ -e "$d/${SETTLED_DIR}/delivered" ] || [ -e "$d/${SETTLED_DIR}/reported" ] || { [ ! -e "$d/result.json" ] && [ ! -e "$d/${SETTLED_RESULT}" ] && [ ! -e "$d/exit" ]; }; then echo "$d"; continue; fi`,
   // Claimed and maybe never delivered: kept until its session reports it, or it expires.
   '    [ "$mode" = expired ] || continue',
   '  fi',
@@ -751,15 +771,51 @@ export const MAX_PICKER_FILE_BYTES = 8 * 1024 * 1024
  */
 export const PICKER_FILE_BUDGET_BYTES = MAX_PICKER_FILE_BYTES - 256 * 1024
 
+/** Another plugin's prompt as the transcript keeps it, framed by the engine. */
+const PLUGIN_FRAME = /^The [^\n]{1,200}? plugin sent a message:\s*/
+
+/**
+ * Whether a prompt wakes the agent for a review round (#1116): a round is not
+ * a message, so `last`'s picker leaves out what the agent writes in its turn.
+ * Read on the prompt's first line, through another plugin's frame:
+ *
+ * - a screen's send, as this mod submits it (`sendDeliveryFor`), and the line
+ *   a terminal client pastes (`plannotator threads send`), headed alike:
+ *   `Plannotator: notes.md (pn-3f2a9c) — Round 2 done · 3 comments. …`
+ *   (`plannotatorSendOutcome`);
+ * - the line a reopen of an ended review becomes (`Plannotator: notes.md
+ *   (pn-3f2a9c) — Reopened. …`);
+ * - the Inbox's wake on comments alone, named by the oldest send's id:
+ *   `Plannotator Inbox: <subject> (snd_…)` (`inboxWakeText`).
+ */
+export function isRoundWakeText(text: string): boolean {
+  const first = text.trim().replace(PLUGIN_FRAME, '').split('\n', 1)[0] ?? ''
+  return /^Plannotator: .+ — (?:Round \d+ (?:done|still open) · |Reopened\. )/.test(first) || /^Plannotator Inbox: .*\(snd_[0-9A-HJKMNP-TV-Z]{26}\)$/.test(first.trimEnd())
+}
+
 /**
  * The assistant messages that have text, newest first, at most `limit`.
  * Consecutive assistant rows (no user row between them) are one response, so
  * their texts are joined, as the transcript path groups chunks by message id.
+ * With `skipRounds` (the review loop on), what the agent writes in a turn a
+ * round's wake started (`isRoundWakeText`, up to the next prompt; a tool
+ * result is no prompt) is left out: a round is not a message.
  */
 export function recentAssistantTexts(
-  messages: readonly { role: string; text: string }[],
+  messages: readonly { role: string; text: string; toolResult?: boolean }[],
   limit: number = RECENT_MESSAGES_LIMIT,
+  options: { skipRounds?: boolean } = {},
 ): string[] {
+  if (options.skipRounds) {
+    let round = false
+    messages = messages.map((message) => {
+      if (message.role !== 'assistant') {
+        if (!message.toolResult) round = isRoundWakeText(message.text)
+        return message
+      }
+      return round ? { ...message, text: '' } : message
+    })
+  }
   const texts: string[] = []
   let run: string[] = []
   const flush = () => {

@@ -108,10 +108,11 @@ export function useSettingsSaves(
     saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
 
   /** The one experimental switch with a row: Grid (approval "inbox-agent-grid"). */
-  const toggleExperimental = (next: boolean, _feature: 'grid' = 'grid') =>
+  // `review_live_mode`: not a feature flag, the review loop's Live mode by default (config `reviewLiveMode`, no env var).
+  const toggleExperimental = (next: boolean, feature: 'grid' | 'persistent_comments' | 'review_live_mode' = 'grid') =>
     saveSetting(
-      (s) => ({ ...s, experimental: { ...s.experimental, grid: { on: next, env: s.experimental?.grid?.env ?? null } } }),
-      () => inboxApi.saveExperimental({ grid: next }),
+      (s) => ({ ...s, experimental: { ...s.experimental, [feature]: { on: next, env: s.experimental?.[feature]?.env ?? null } } }),
+      () => inboxApi.saveExperimental(feature === 'grid' ? { grid: next } : feature === 'persistent_comments' ? { persistent_comments: next } : { review_live_mode: next }),
       (s, saved) => ({ ...s, experimental: saved.experimental }),
     );
 

@@ -85,6 +85,7 @@ import { gzipped, wholeBody } from './apiBody';
 import { WITHIN, fetchFor, sendReadMs, withinFor } from './apiWrite';
 import { referencedFileUrl, type OpenInFileCode, type OpenInFileScope, type ReferencedFileScope, type ReferencedFileView } from './openInWire';
 export { InboxApiError };
+import type { InboxCommentSend } from '@plannotator/core/inbox-comment-sends';
 import type { InboxSearchAnswer, InboxSearchFrom, InboxSearchGroupId, InboxSearchSort, InboxSearchStatus } from '@plannotator/core/inbox-search';
 import type {
   InboxAgentId,
@@ -95,6 +96,7 @@ import type {
   InboxAgentsModel,
   InboxCodexAccount,
   InboxAnnotationRecord,
+  InboxCommentReplyRecord,
   InboxCardColumn,
   InboxCardHistoryEntry,
   InboxCardRef,
@@ -472,7 +474,14 @@ export interface InboxExperimentalSettings {
   decision_mode?: { on: boolean; env: boolean | null };
   /** Grid (approval "inbox-agent-grid"); absent from an older Inbox. */
   grid?: { on: boolean; env: boolean | null };
+  /** Sent comments kept in view (absent from an older Inbox). */
+  persistent_comments?: { on: boolean; env: boolean | null };
+  /** The review loop's Live mode by default, config `reviewLiveMode` (absent from an older Inbox; never decided by an env var). */
+  review_live_mode?: { on: boolean; env: null };
 }
+
+/** One experimental switch saved. */
+export type InboxExperimentalChange = { grid: boolean } | { persistent_comments: boolean } | { review_live_mode: boolean };
 
 /** One live agent session of a thread's project (New message, record 5.x). */
 export interface LiveSession {
@@ -901,7 +910,8 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
 
 /** A native pin keeps its editor open through a held write. Other threads' Sends need not wait for that machine. */
 function saveAnnotationAt(path: string, on: string, annotation: object, target: Record<string, unknown> = {}, init: Parameters<typeof post>[2] = {}) {
-  type Saved = { annotation: InboxAnnotationRecord };
+  // A comment saved in a thread's Live mode goes on its own: `sends`, or `send_refused` (experimental "persistent-comments").
+  type Saved = { annotation: InboxAnnotationRecord; sends?: InboxCommentSend[]; send_refused?: { code: string; message: string } };
   const body = annotationBody(annotation);
   const how = { on, id: (annotation as { id?: unknown }).id, annotation };
   const write = trackCommentWrite(post<Saved>(path, { ...target, ...body }, init), how);
@@ -1255,7 +1265,7 @@ export const inboxApi = {
   startTidy: (input: { sessions: readonly string[]; idempotency_key: string; project: string | null; surface: 'list' | 'board'; thread_ids?: readonly string[]; words?: string }, machine?: string | null) =>
     post<{ run: InboxTidyRun | null; asked: string[] }>(inboxUrl('/tidy', undefined, machine), { ...input, sessions: [...input.sessions], ...(input.thread_ids ? { thread_ids: [...input.thread_ids] } : {}) }),
   saveCookieHost: (on: boolean) => post<{ cookie_host: InboxCookieHost }>(inboxUrl('/settings'), { cookie_host: on }),
-  saveExperimental: (change: { grid: boolean }) =>
+  saveExperimental: (change: InboxExperimentalChange) =>
     post<{ experimental: InboxExperimentalSettings }>(inboxUrl('/settings'), { experimental: change }),
   /** The Board on or off (Settings → Capabilities): agents get the card action from their next session. */
   saveBoard: (on: boolean) => post<{ board: { on: boolean } }>(inboxUrl('/settings'), { board: { on } }),
@@ -1430,6 +1440,8 @@ export const inboxApi = {
       clear_draft?: string;
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
       review_verdict?: 'approved' | 'changes_requested';
+      /** Finish round riding this reply (comment sends, experimental): written with it, under the Finish's own key. */
+      finish_round?: { idempotency_key: string };
       /**
        * The message this reply quotes (approval "inbox-reply-quote"), with the words selected in it and its time as this
        * window shows it: the Inbox writes the lead the agent reads in front of the words.
@@ -1568,6 +1580,7 @@ export const inboxApi = {
   linkedPage: (attachmentId: string, path: string) =>
     get<LinkedPageView>(attachmentUrl(attachmentId, `/linked-page?path=${encodeURIComponent(path)}`)),
   /**
+   * A comment on a file, new or edited: a draft; in the thread's Live mode it goes on its own (`sends`, or `send_refused`).
    * `row`: a comment that may be held (heldRowComment.ts, heldFileComment.ts). Its key makes a press again the same
    * write, and its message (a row's) names the thread the write is about (forwardThread.ts).
    */
@@ -1578,6 +1591,45 @@ export const inboxApi = {
   },
   removeAnnotation: (id: string) =>
     trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true }),
+  /** A sent comment's words not found in the file shown, or found again (experimental "persistent-comments"). */
+  markUnanchored: (id: string, unanchored: boolean) =>
+    post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/unanchored`, undefined, machineOf(id)), { unanchored }),
+  /** The person resolves a sent comment, or opens it again (experimental "persistent-comments"). */
+  resolveComment: (id: string, resolved: boolean) =>
+    post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/resolve`, undefined, machineOf(id)), { resolved }),
+  /** The person turns Live on or off on a sent comment or sub-thread: under it their replies go on their own (experimental "persistent-comments"). */
+  setCommentLive: (id: string, live: boolean) =>
+    post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/live`, undefined, machineOf(id)), { live }),
+  /** The person turns a thread's Live mode on or off: every comment thread live, and a new comment or sub-thread sent as soon as it is saved (experimental "persistent-comments"). */
+  setThreadLiveMode: (threadId: string, live: boolean) =>
+    post<{ live_mode: { on: boolean; since: string } }>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/live-mode`), { live }),
+  /**
+   * The person's reply under a sent comment, new or edited: a draft (experimental "persistent-comments"). Under a
+   * live thread (the person turned Live on) it goes on its own: `sends` names what carried it, and `send_refused`
+   * says why it stayed a draft.
+   */
+  saveCommentReply: (commentId: string, reply: { id: string; text: string; mentions?: readonly string[] }) =>
+    post<{ annotation: InboxAnnotationRecord; sends?: InboxCommentSend[]; send_refused?: { code: string; message: string } }>(
+      inboxUrl(`/annotations/${encodeURIComponent(commentId)}/replies`, undefined, machineOf(commentId)),
+      { annotation: reply },
+    ),
+  /**
+   * The person's comments sent to the agent as records of their own (experimental "persistent-comments", this
+   * Inbox's threads only): `now`, the drafts named, the round stays open; `round`, the Finish, every draft left
+   * (with words, the Finish rides the reply instead: `reply`'s `finish_round`).
+   */
+  sendComments: (threadId: string, body: { mode: 'now' | 'round'; comment_ids?: readonly string[]; idempotency_key: string }) =>
+    post<{ sends: InboxCommentSend[]; message: InboxMessageWire | null; replayed: boolean }>(inboxUrl(`/threads/${encodeURIComponent(threadId)}/comment-sends`), body),
+  /**
+   * The person's sub-thread on a passage of a message of a comment thread (`parentId`): a draft the next Send carries
+   * (experimental "persistent-comments"). `type` and the label fields as a comment on a document's words has them: a
+   * deletion (a file's thread only, as a file's words), or a quick label's comment.
+   */
+  saveSubThread: (
+    parentId: string,
+    sub: { id: string; text: string; quote: string; quote_offset: number; mentions?: readonly string[]; type?: 'COMMENT' | 'DELETION'; isQuickLabel?: boolean; quickLabelTip?: string },
+  ) =>
+    post<{ annotation: InboxAnnotationRecord; sends?: InboxCommentSend[]; send_refused?: { code: string; message: string } }>(inboxUrl(`/annotations/${encodeURIComponent(parentId)}/subthreads`, undefined, machineOf(parentId)), { annotation: sub }),
   /** "Open in": the file as it is now, in a catalog app or the default app, by the attachment's id (on this computer only). */
   openIn: (attachmentId: string, appId: string) =>
     post<{ ok: boolean; error?: string }>(inboxUrl('/open-in'), { attachment_id: attachmentId, app_id: appId }),
@@ -2055,7 +2107,15 @@ export type InboxEvent =
   /** A thread's PRs changed (approval "inbox-pr-binding"): silent; the window reads that thread's PRs and the list again. Absent from an older Inbox. */
   | { seq: number; kind: 'thread_pull'; id: string; thread_id: string }
   /** A routine changed (scheduled/store.ts reads the list again): its id only. Absent from an older Inbox. */
-  | { seq: number; kind: 'scheduled'; id: string };
+  | { seq: number; kind: 'scheduled'; id: string }
+  /**
+   * An agent's reply under a sent comment (experimental "persistent-comments"): the window reads that thread's files again.
+   * With its message, silent. Sent alone (no message), `call` (shared by the replies of one send_message), `from` (the
+   * agent) and `re` (the comment): the window notifies once per call (notify.ts). Absent from an older Inbox.
+   */
+  | { seq: number; kind: 'comment_reply'; id: string; thread_id: string; call?: string; from?: InboxCommentReplyRecord['from']; re?: string }
+  /** The person's comments sent to a session, or a send read or delivered (the same switch): its thread's files list it. Absent from an older Inbox. */
+  | { seq: number; kind: 'comment_send'; id: string; thread_id: string };
 
 /** A thread's attachments as they are now, and the person's annotations waiting for a Send. */
 export interface AttachmentsModel {
@@ -2066,6 +2126,14 @@ export interface AttachmentsModel {
   annotations: InboxAnnotationRecord[];
   /** The person's comments on files that a Send already carried (additive; absent from an older Inbox or peer). */
   earlier_annotations?: InboxAnnotationRecord[];
+  /** The comments a Send carried, kept in view (experimental "persistent-comments"; absent while off or from an older Inbox). */
+  sent_comments?: InboxAnnotationRecord[];
+  /** The agents' replies under them, each with its seq on the event log (the same switch; absent while off or from an older Inbox; `seq` absent from an older one). */
+  comment_replies?: (InboxCommentReplyRecord & { seq?: number })[];
+  /** The person's comment sends, which carried some of them (the same switch; absent while off or from an older Inbox). */
+  comment_sends?: InboxCommentSend[];
+  /** The thread's Live mode in force (the person's, else config `reviewLiveMode`; the same switch; absent from an older Inbox). */
+  live_mode?: { on: boolean; since: string };
 }
 
 /** One version of a file: its text, and for HTML the page as annotate serves it. */

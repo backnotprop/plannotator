@@ -77,6 +77,7 @@
     "utils/headingScrollSpy.ts",
     "hooks/useScrollViewport.ts",
     "utils/annotationHelpers.ts",
+    "utils/annotationReply.ts",
     "config/index.ts",
     "components/inbox-thread/icons.tsx",
     "components/inbox-thread/Tip.tsx",
@@ -111,6 +112,10 @@
     "components/inbox-thread/reply/openSkillsFromBox.ts",
     "components/frame/index.ts",
     "test-consumer/frame-example.tsx",
-    "test-consumer/frame-card-example.tsx"
+    "test-consumer/frame-card-example.tsx",
+    "components/inbox-thread/SentThreads.tsx",
+    "components/inbox-thread/sentCommentsTree.ts",
+    "components/inbox-thread/CommentListMeta.tsx",
+    "components/inbox-thread/shortLabel.ts"
   ]
 }

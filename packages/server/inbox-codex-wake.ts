@@ -76,7 +76,9 @@ import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, is
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxWakeItem } from "@plannotator/core/inbox-comment-sends";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
+import { commentSendWakes, recordWakeDelivery, wakeItemId } from "./inbox-comment-send-delivery";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
 
@@ -370,12 +372,16 @@ export function createInboxCodexWake(options: {
   environment: AgentEnvironment;
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
+  /** A wake item that carries the person's comment sends (inbox-comment-send-delivery.ts): its command. Absent: messages only. */
+  commentCommandOf?: (item: InboxWakeItem, session: string) => InboxReplyCommand;
   /** A launched session's host, asked before `codex queue` (the launch engine's `deliver`): `queue` lets the CLI carry it. */
   deliver?: (session: string, text: string) => Promise<LaunchDelivery>;
   /** Whether a launch of this Inbox owns the session (its host can take an item with no Codex CLI that queues). */
   launched?: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  /** The person's sent comments are on: their comment sends wait here too, one per item (inbox-comment-send-delivery.ts). */
+  commentSends?: () => boolean;
   hold?: (session: string) => boolean;
   /** A thread T3 Code runs: how its items go into the T3 thread (inbox-t3-local.ts). Without it they wait in the Inbox. */
   t3?: T3Local;
@@ -514,7 +520,7 @@ export function createInboxCodexWake(options: {
   };
   const delivered = (itemId: string, session: string) => {
     try {
-      store.recordDelivery(itemId, { host: INBOX_CODEX_HOST, session });
+      recordWakeDelivery(store, itemId, { host: INBOX_CODEX_HOST, session }, undefined, options.commentSends?.() === true);
     } catch {
       // Gone, or no longer this session's.
     }
@@ -522,7 +528,13 @@ export function createInboxCodexWake(options: {
   };
 
   /** Whether the item goes to `session` through a wake: its owner's message woke, it is addressed to it, or a waking tag. */
-  const wakesItem = (item: InboxMessage, session: string): boolean => {
+  /** A plain reply's command as the caller words it; one that carries comment sends by the comment sends' words. */
+  const commandFor = (item: InboxWakeItem, session: string): InboxReplyCommand =>
+    item.message && (item.sends.length === 0 || !options.commentCommandOf) ? options.commandOf(item.message, session) : options.commentCommandOf!(item, session);
+  const wakesItem = (wakeItem: InboxWakeItem, session: string): boolean => {
+    // The person's comment sends waiting alone (inbox-comment-send-delivery.ts).
+    if (!wakeItem.message) return commentSendWakes(store, wakeItem, session, INBOX_CODEX_HOST);
+    const item = wakeItem.message;
     if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_CODEX_HOST && tag.wakes) ?? false;
     if (item.to) return item.to.host === INBOX_CODEX_HOST;
     const asked = item.reply_to ? store.message(item.reply_to) : null;
@@ -546,12 +558,12 @@ export function createInboxCodexWake(options: {
   };
 
   /** `path`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it). */
-  const queueOne = async (path: string | null, item: InboxMessage, session: string): Promise<void> => {
-    const id = store.deliveryIdOf(item, session);
+  const queueOne = async (path: string | null, item: InboxWakeItem, session: string): Promise<void> => {
+    const id = wakeItemId(store, item, session);
     const key = `${id}.${session}`;
     const retry = retryAt.get(key);
     if (retry && retry.at > now()) return;
-    if (id === item.id && !store.handover.hand(item, session, "codex")) return;
+    if (item.message && id === item.message.id && !store.handover.hand(item.message, session, "codex")) return;
     try {
       mkdirSync(dir, { recursive: true });
       mkdirSync(claimDir(id, session));
@@ -561,7 +573,7 @@ export function createInboxCodexWake(options: {
       return;
     }
     claimed.add(key);
-    const text = codexQueueMessage(options.commandOf(item, session));
+    const text = codexQueueMessage(commandFor(item, session));
     const at = now();
     // An idle thread starts its turn while `codex queue` still runs; that turn's tool call is kept until the call exits 0.
     const flight = { at, session, itemId: id, taken: false };
@@ -670,13 +682,14 @@ export function createInboxCodexWake(options: {
   const t3Claims = createT3Claims(join(store.dir, "t3-send-codex"), now);
   /** Items saved for the agent's next read while T3 cannot be reached here, or while a send that may have gone is read back. */
   const t3Saved = new Set<string>();
-  const sendToT3 = async (item: InboxMessage, session: string): Promise<boolean> => {
-    const id = store.deliveryIdOf(item, session);
+  const sendToT3 = async (item: InboxWakeItem, session: string): Promise<boolean> => {
+    const id = wakeItemId(store, item, session);
     const key = `${id}.${session}`;
     const routed = (route: T3Route["route"], reason?: string) =>
       options.route?.({ route, agent: "codex", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
     const waits = (reason: "closed" | null) => {
-      if (id !== item.id || !store.isOwner(item, session)) return;
+      // A comment send alone has no message to mark: it waits for the agent's next read.
+      if (!item.message || id !== item.id || !store.isOwner(item.message, session)) return;
       if (reason && store.message(item.id)?.t3_wait !== reason) routed("waiting", reason);
       try {
         store.recordT3Wait(item.id, reason);
@@ -731,8 +744,8 @@ export function createInboxCodexWake(options: {
       later(INBOX_T3_READ_BACK_AFTER_MS, `T3 Code runs Codex thread ${session}, and its T3 thread could not be found`);
       return false;
     }
-    if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
-    const command = options.commandOf(item, session);
+    if (!held && item.message && id === item.message.id && !store.handover.hand(item.message, session, "t3")) return false;
+    const command = commandFor(item, session);
     const tried = await tryThroughT3({ local: t3, claims: t3Claims, itemId: id, session, t3Thread: thread, marker: command.id, text: codexQueueMessage(command), now, signal: stopping.signal, log });
     if (tried === "delivered") {
       t3Claims.drop(id, session);
@@ -789,15 +802,15 @@ export function createInboxCodexWake(options: {
     const sessions = knownSessions();
     if (sessions.size === 0 && claimed.size === 0) return;
     // One pass over the messages, bucketed by recipient (dead sessions included, for their claims).
-    const pending = store.pendingRepliesFor(sessions, { tags: true });
+    const pending = store.pendingWakeItemsFor(sessions, { tags: true, sends: options.commentSends?.() === true });
     const pendingKeys = new Set<string>();
-    let work: { item: InboxMessage; session: string }[] = [];
+    let work: { item: InboxWakeItem; session: string }[] = [];
     for (const [session, items] of pending) {
       // Only a Codex thread id is ever handed on: never a launch's placeholder (`launch:<id>`) before its thread exists.
       if (!isCodexThreadId(session)) continue;
       for (const item of items) {
-        if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
-        const key = `${store.deliveryIdOf(item, session)}.${session}`;
+        if (!wakesItem(item, session) || (item.message && options.skip?.(item.message, session))) continue;
+        const key = `${wakeItemId(store, item, session)}.${session}`;
         pendingKeys.add(key);
         if (options.hold?.(session)) {
           retryAt.delete(key);
@@ -869,14 +882,15 @@ export function createInboxCodexWake(options: {
   // A person's item, or a Codex message that wakes, is looked at at once (one pass, after the line lands).
   let sweepQueued = false;
   const unsubscribe = store.subscribe((line) => {
-    if (line.kind !== "message") return;
-    const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    if (line.kind !== "message" && line.kind !== "comment_send") return;
+    // A comment send waits for a session its own messages made known: only a moment to look again.
+    const message = line.kind === "message" ? (line.record as InboxMessage) : null;
+    if (message?.author.kind === "agent") {
       // A Codex message that wakes: also a moment to look again (a reply that waited for a Codex CLI to appear).
       if (message.wakes !== true || message.author.host !== INBOX_CODEX_HOST || !message.author.session) return;
       knownSessions().add(message.author.session);
       wokeSessions().add(message.author.session);
-    } else {
+    } else if (message) {
       if (message.to?.host === INBOX_CODEX_HOST) knownSessions().add(message.to.session);
       for (const tag of message.tags ?? []) if (tag.host === INBOX_CODEX_HOST && tag.wakes) knownSessions().add(tag.session);
     }

@@ -28,6 +28,8 @@ import {
   parseHtmlElementContext,
 } from "./html-anchor";
 
+import type { ReviewThreadView } from "./review-loop-threads";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -56,7 +58,34 @@ export type ExternalAnnotationEvent<T = unknown> =
    * host has set it, to every stream that opens. The review stays open: the tab keeps
    * every comment and its draft, and says so.
    */
-  | { type: "agent-gone"; gone: boolean };
+  | { type: "agent-gone"; gone: boolean }
+  /**
+   * Not an annotation change: the review loop (experimental
+   * "persistent-comments", packages/shared/review-loop.ts) changed: the
+   * review's journal was written (a send, the agent's reply, a resolution),
+   * or the host that carries sends came, went, or started or ended a turn.
+   * The same body `GET /api/threads` answers.
+   */
+  | ({ type: "review-threads" } & ReviewThreadsState)
+  /**
+   * Not an annotation change: the agent's next messages reached an open
+   * `last` screen (`POST /api/host/messages`): the session's latest messages,
+   * newest first, then the screen's own not among them. The page adds the
+   * ones it does not show to its picker, selecting none.
+   */
+  | { type: "messages"; messages: { messageId: string; text: string; timestamp?: string }[] };
+
+/**
+ * The review loop as a screen's page reads it (`GET /api/threads`, the
+ * `review-threads` event): unavailable (the setting off, no target, no host
+ * that carries sends), or the review's key, its round, whether the agent's
+ * session is in a turn, the thread view (`v: 1`), and the sends the host
+ * could not put in the session (`failed`, absent when none; a retry of the
+ * same press hands one over again).
+ */
+export type ReviewThreadsState =
+  | { available: false }
+  | { available: true; review: string; round: number; busy: boolean; view: ReviewThreadView; failed?: { send: string; message: string | null }[] };
 
 // ---------------------------------------------------------------------------
 // SSE helpers

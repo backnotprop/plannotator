@@ -955,6 +955,30 @@ export const SETTINGS = {
       typeof sc.autoUpdate === 'boolean' ? sc.autoUpdate : undefined,
     toServer: (v: boolean) => ({ autoUpdate: v }),
   },
+  /** The review loop's Live mode by default (config `reviewLiveMode`): every review starts in Live mode. */
+  reviewLiveMode: {
+    defaultValue: false as boolean,
+    fromCookie: () => {
+      const v = storage.getItem('plannotator-review-live-mode');
+      return v === 'true' ? true : v === 'false' ? false : undefined;
+    },
+    toCookie: (v: boolean) => storage.setItem('plannotator-review-live-mode', String(v)),
+    serverKey: 'reviewLiveMode',
+    fromServer: (sc: Record<string, unknown>) => {
+      const v = sc.reviewLiveMode;
+      return typeof v === 'boolean' ? v : undefined;
+    },
+    toServer: (v: boolean) => ({ reviewLiveMode: v }),
+  },
+  /** Read only: experimental "persistent-comments" is on, so the review loop's settings show. Never written from a page. */
+  persistentComments: {
+    defaultValue: false as boolean,
+    fromCookie: () => undefined,
+    toCookie: () => {},
+    serverKey: 'persistentComments',
+    fromServer: (sc: Record<string, unknown>) => (typeof sc.persistentComments === 'boolean' ? sc.persistentComments : undefined),
+    toServer: () => ({}),
+  },
   conventionalComments: {
     defaultValue: false as boolean,
     fromCookie: () => {

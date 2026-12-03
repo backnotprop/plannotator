@@ -80,6 +80,16 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       }
       return out;
     },
+    // The fork's comment sends: the same far wakes among its wake items (inbox-comment-send-delivery.ts), with no send riding.
+    pendingWakeItemsFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean; together?: boolean; sends?: boolean }) => {
+      const out = store.pendingWakeItemsFor(sessions, options);
+      if (options?.tags !== true) return out;
+      for (const session of sessions) {
+        const far = waitingFor(session).map(farWakeItem).map((message) => ({ id: message.id, thread_id: message.thread_id, message, sends: [] }));
+        if (far.length > 0) out.set(session, [...(out.get(session) ?? []), ...far]);
+      }
+      return out;
+    },
     wakingSessionsOfHost: (host: string) => {
       const out = store.wakingSessionsOfHost(host);
       if (FAR_WOKEN_HOSTS.has(host)) for (const wake of farWakes.waiting()) if (wake.host === host) out.add(wake.session);

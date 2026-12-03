@@ -44,6 +44,14 @@ export type MessageBodyData = {
   farMachine?: string | null;
   /** A file the message names opens beside the thread (approval "inbox-file-refs-open-viewer"). */
   fileRefs: boolean;
+  /**
+   * The comment threads on an agent's message (experimental "persistent-comments"), as plain values so the
+   * message draws again when they change: its sent comments, the threads' tree and their view (SentComments.tsx).
+   * Null or absent: none.
+   */
+  sentThreads?: readonly unknown[] | null;
+  sentTree?: unknown;
+  sentView?: unknown;
   acts: MessageActsRef;
 };
 
@@ -63,6 +71,7 @@ export function drawMessageBody(d: MessageBodyData) {
         message={message}
         sentAnswers={d.sentAnswers}
         sentActions={d.sentActions}
+        belowBlocks={d.sentThreads ? acts.current.sentSlots?.(id, d.live) : undefined}
         replyFiles={d.files && d.personMessageIds ? { files: d.files, personMessageIds: d.personMessageIds, onOpen: (file, version) => acts.current.openFromReply(file, version) } : undefined}
         onJumpQuestion={(target) => acts.current.jumpTo(target)}
         projectRoot={d.root}

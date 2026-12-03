@@ -171,5 +171,5 @@ test('a stored comment with a string decorations or a non-string label still exp
   ] as unknown as CodeAnnotation[];
   const text = guideFeedback(bad.map((a) => record(a)));
   expect(text).toContain(`## Global comments\n\n**issue:** ${globals[0]!.text}`);
-  expect(text).toContain('### Line 3 (new)\nGuard it.');
+  expect(text).toContain('### Line 3 (new) (id l-bad)\nGuard it.');
 });

@@ -41,7 +41,7 @@ import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import { LINK_WAITS_FOR_DRAFT_TITLE, linkWaitsForDraftDescription, typedCommentDraft } from './htmlLinkDraftGuard';
 import { createPortal } from 'react-dom';
 import { annotateFileFeedback, annotateMessageFeedback, wrapFeedbackForClipboard, type AnnotateFeedbackTemplates } from '@plannotator/shared/feedback-templates';
-import { parseMarkdownToBlocks, exportAnnotations, exportLinkedDocAnnotations, exportEditorAnnotations, exportCodeFileAnnotations, exportMessageAnnotations, formatDraftAnnotationsForAsk, extractFrontmatter, wrapFeedbackForAgent, Frontmatter, type LinkedDocAnnotationEntry, type MessageAnnotationEntry } from '@plannotator/ui/utils/parser';
+import { parseMarkdownToBlocks, exportAnnotations, exportAnnotationEntry, exportLinkedDocAnnotations, exportEditorAnnotations, exportCodeFileAnnotations, exportMessageAnnotations, formatDraftAnnotationsForAsk, extractFrontmatter, wrapFeedbackForAgent, Frontmatter, type LinkedDocAnnotationEntry, type MessageAnnotationEntry } from '@plannotator/ui/utils/parser';
 import { primeSkillCatalog, primeSkillContentsForExport } from '@plannotator/ui/utils/skillCatalog';
 import { Viewer, ViewerHandle } from '@plannotator/ui/components/Viewer';
 import type { AnnotationRestoreReport } from '@plannotator/ui/hooks/useAnnotationHighlighter';
@@ -290,6 +290,11 @@ import { useLiveAnnotateVersion, type LiveAnnotateVersion } from './hooks/useLiv
 import { useHtmlRefresh, type HtmlRefreshedDocument } from './hooks/useHtmlRefresh';
 import { useAnnotationJump } from './hooks/useAnnotationJump';
 import { planRevisionBlocker, usePlanRevisions, type PlanRevisionSnapshot } from './hooks/usePlanRevisions';
+import { useReviewLoop } from './hooks/useReviewLoop';
+import { useReviewLoopPanel } from './components/ReviewLoopPanel';
+import { mergeHostMessages, reviewLoopCommentInputs, reviewLoopDraftGoesNow, reviewLoopEndState, reviewLoopPlaces, reviewLoopSentToDraw, withoutSent, type ReviewLoopCommentInput } from './reviewLoop';
+import { blockAtLine, blockLines, linesText, trackPlace } from '@plannotator/ui/utils/place';
+import type { ReviewAnchor, ReviewThreadNode } from '@plannotator/core/review-loop-threads';
 import { AgentNudgeBanner } from './components/AgentNudgeBanner';
 import { useDocumentWebMcp } from './webmcp/useDocumentWebMcp';
 import { useWebMcpActivity } from '@plannotator/ui/webmcp';
@@ -354,6 +359,8 @@ import {
 } from './annotateSubmission';
 import { applyRestoredAnchors } from './restoredAnchors';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
+import { buildReplyAnnotation } from '@plannotator/ui/utils/annotationReply';
+import { stampLivePage } from './livePageStamp';
 import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, mergeExternalAnnotations, mergeExternalsIntoMessageEntries, resolveFeedbackSections } from './feedbackDocuments';
 import { buildDecisionSpec, type DecisionActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
@@ -424,6 +431,9 @@ const countLinkedDocSessionAnnotations = (session: LinkedDocSessionState): numbe
   }
   return total;
 };
+
+/** Nothing sent by the review loop (the loop off): every annotation is feedback, as before. */
+const NO_REVIEW_SENT: ReadonlySet<string> = new Set();
 
 const countMessageAnnotations = (state: MessageAnnotationState): number =>
   countLinkedDocSessionAnnotations(state.linkedDocSession) +
@@ -532,6 +542,10 @@ type DocumentHistoryAction =
 
 const itemId = (item: { id: string }): string => item.id;
 
+/** The review loop: the server kept the review reopenable in its tab after this decision (its answer's `reopenable`). */
+const reopenableAfter = async (res: Response): Promise<boolean> =>
+  ((await res.json().catch(() => null)) as { reopenable?: unknown } | null)?.reopenable === true;
+
 
 /** Hint shown following the cursor while hovering a sidebar/panel resize handle. */
 const RESIZE_HANDLE_TOOLTIP = 'Click to close · Drag to resize';
@@ -594,6 +608,13 @@ const App: React.FC = () => {
     () => blocksForRenderAs(displayedMarkdown, renderAs, parseFrontmatter, activeParseDocPath),
     [renderAs, displayedMarkdown, parseFrontmatter, activeParseDocPath],
   );
+  // The text shown before this one (an agent's edit on disk, another file): a thread's lines follow from the
+  // text they were counted in to this one when it is that one (packages/core/place.ts, by `text_hash`).
+  const [shownTexts, setShownTexts] = useState<{ current: string; previous: string | null }>({ current: displayedMarkdown, previous: null });
+  if (shownTexts.current !== displayedMarkdown) setShownTexts({ current: displayedMarkdown, previous: shownTexts.current });
+  // The document as the page last applied it: what an edit replaces (`applyEditedDocument`).
+  const markdownRef = useRef(markdown);
+  markdownRef.current = markdown;
   // A config file's version diff shows its chunks as code, in the language
   // (and under the same size limit) its document block already resolved.
   const planDiffCodeDocument = useMemo(
@@ -603,6 +624,8 @@ const App: React.FC = () => {
   const [showExport, setShowExport] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showExitWarning, setShowExitWarning] = useState(false);
+  /** The drafts turning the Live mode on would send first, while the person decides; null when nothing is asked. */
+  const [liveModeAsk, setLiveModeAsk] = useState<number | null>(null);
   const [showSourceFileEditWarning, setShowSourceFileEditWarning] = useState(false);
   const [sourceFileEditWarningAction, setSourceFileEditWarningAction] = useState<SourceFileEditWarningAction>('send-feedback');
   const sourceFileEditWarningContinuationRef = useRef<(() => void | Promise<void>) | null>(null);
@@ -847,6 +870,13 @@ const App: React.FC = () => {
   const [isExiting, setIsExiting] = useState(false);
   // 'done': an annotate Done with nothing to send (no feedback went out).
   const [submitted, setSubmitted] = useState<'approved' | 'denied' | 'done' | 'exited' | null>(null);
+  // The review loop: a final message the person moved away from to read the page again; a review its server keeps
+  // reopenable after the person ended it (the message's button and a press outside it reopen it); Done that told
+  // the agent how the review ended.
+  const [finalOverlayDismissed, setFinalOverlayDismissed] = useState(false);
+  const [reopenable, setReopenable] = useState(false);
+  const reopeningRef = useRef(false);
+  const [doneTold, setDoneTold] = useState(false);
   // A decided review has nothing left to retry: take any send failure down.
   useEffect(() => {
     if (submitted) dismissSendFailureToast();
@@ -1713,6 +1743,11 @@ const App: React.FC = () => {
   useEffect(() => {
     annotationHistory.clear();
   }, [annotationHistory, archive.archiveMode]);
+  // The review loop (experimental "persistent-comments", a host that carries
+  // sends): rounds in this tab. What a send carried is no longer feedback to
+  // send (`reviewSent`); unavailable, it is empty and everything is today's.
+  const reviewLoop = useReviewLoop({ enabled: isApiMode && !goalSetupMode && !documentReadOnly });
+  const reviewSent = reviewLoop.available ? reviewLoop.index.sent : NO_REVIEW_SENT;
   // A Refresh lands the bytes and, for the root document, the version diff
   // the server recomputed against them (previousPlan/versionInfo still name
   // the saved baseline). The view returns to normal mode with the "Show
@@ -2097,8 +2132,18 @@ const App: React.FC = () => {
       if (count > 0) counts.set(current.messageId, count);
       else counts.delete(current.messageId);
     }
+    // The review loop's sent comments stay on their message, and are no longer feedback to send.
+    if (reviewSent.size > 0) {
+      for (const [messageId, state] of getMessageStatesWithCurrent()) {
+        let sent = state.linkedDocSession.root.annotations.filter((annotation) => reviewSent.has(annotation.id)).length;
+        for (const doc of state.linkedDocSession.docs.values()) sent += doc.annotations.filter((annotation) => reviewSent.has(annotation.id)).length;
+        const left = Number(counts.get(messageId) ?? 0) - sent;
+        if (left > 0) counts.set(messageId, left);
+        else counts.delete(messageId);
+      }
+    }
     return counts;
-  }, [cachedMessageAnnotationCounts, buildCurrentMessageState]);
+  }, [cachedMessageAnnotationCounts, buildCurrentMessageState, reviewSent, getMessageStatesWithCurrent]);
 
   const messageFeedbackAnnotationCount = React.useMemo(
     () => Array.from(activeMessageAnnotationCounts.values()).reduce((sum, count) => sum + count, 0),
@@ -2453,8 +2498,10 @@ const App: React.FC = () => {
   // mutates the Viewer DOM, so reconciling new content against the old subtree throws
   // removeChild errors — a changed key remounts it cleanly instead. StickyHeaderLane
   // observes a node inside Viewer, so it re-anchors off the same token.
+  // A linked document reloaded from disk (an agent's edit, applyEditedDocument) remounts too: the old
+  // highlights' DOM would otherwise outlive its words.
   const viewerContentKey = linkedDocHook.isActive
-    ? `doc:${linkedDocHook.filepath}`
+    ? `doc:${linkedDocHook.filepath}:${editGeneration}`
     : annotateSource === 'message' && selectedMessageId
       ? `msg:${selectedMessageId}`
       : `plan:${editGeneration}`;
@@ -2464,6 +2511,20 @@ const App: React.FC = () => {
   const activeSection = useActiveSection(planAreaRef, headingCount, scrollViewport);
 
   const { editorAnnotations, deleteEditorAnnotation } = useEditorAnnotations();
+  // `last`: the agent's next messages join the picker; the selection stays.
+  // A screen opened on one message names it from the list (`opened`).
+  const reviewOpenedMessageRef = useRef<string | null>(null);
+  const handleHostMessages = useCallback((incoming: unknown) => {
+    if (annotateSource !== 'message') return;
+    const merged = mergeHostMessages(recentMessages, incoming, recentMessages.length === 0 ? markdown : null);
+    if (!merged) return;
+    if (merged.opened) {
+      reviewOpenedMessageRef.current = merged.opened;
+      setSelectedMessageId(merged.opened);
+    }
+    setRecentMessages(merged.messages);
+  }, [annotateSource, recentMessages, markdown]);
+
   const { externalAnnotations, updateExternalAnnotation, deleteExternalAnnotation } = useExternalAnnotations<Annotation>({
     enabled: isApiMode && !goalSetupMode && !documentReadOnly,
     onSessionClosed: (event) => {
@@ -2473,6 +2534,8 @@ const App: React.FC = () => {
       setAgentClosed(event);
       setSubmitted((current) => current ?? 'exited');
     },
+    onReviewThreads: reviewLoop.receive,
+    onMessages: handleHostMessages,
   });
 
   // Drive DOM highlights for SSE-delivered external annotations. Disabled
@@ -2493,14 +2556,32 @@ const App: React.FC = () => {
     () => mergeExternalAnnotations(annotations, externalAnnotations),
     [annotations, externalAnnotations],
   );
+  // What is still feedback to send: everything, unless the review loop sent some of it.
+  const feedbackAllAnnotations = useMemo(() => withoutSent(allAnnotations, reviewSent), [allAnnotations, reviewSent]);
+  const feedbackExternalAnnotations = useMemo(() => withoutSent(externalAnnotations, reviewSent), [externalAnnotations, reviewSent]);
+  // Annotations on the documents not open now that the review loop did not send (today: linkedDocHook's count).
+  const feedbackDocAnnotationCount = useMemo(() => {
+    if (reviewSent.size === 0) return linkedDocHook.docAnnotationCount;
+    const { root, documents } = linkedDocHook.getFeedbackDocuments();
+    let sent = root ? root.annotations.filter((annotation) => reviewSent.has(annotation.id)).length : 0;
+    for (const [path, doc] of documents) {
+      if (path !== linkedDocHook.filepath) sent += doc.annotations.filter((annotation) => reviewSent.has(annotation.id)).length;
+    }
+    return Math.max(0, linkedDocHook.docAnnotationCount - sent);
+  }, [reviewSent, linkedDocHook.docAnnotationCount, linkedDocHook.getFeedbackDocuments, linkedDocHook.filepath]);
 
   // Multi-message annotate-last entries for the export and the submit body.
   // Each message's entry is built from LOCAL annotations only, so SSE
   // externals (agent / WebMCP comments) ride the current message's entry.
-  const buildFeedbackMessageEntries = useCallback(
-    () => mergeExternalsIntoMessageEntries(buildMessageAnnotationEntries(), selectedMessageId, externalAnnotations),
-    [buildMessageAnnotationEntries, selectedMessageId, externalAnnotations],
-  );
+  const buildFeedbackMessageEntries = useCallback((withSent = false) => {
+    const entries = mergeExternalsIntoMessageEntries(buildMessageAnnotationEntries(), selectedMessageId, externalAnnotations);
+    if (withSent || reviewSent.size === 0) return entries;
+    return entries.map((entry) => ({
+      ...entry,
+      annotations: withoutSent(entry.annotations, reviewSent),
+      linkedDocs: new Map([...entry.linkedDocs].map(([path, doc]) => [path, { ...doc, annotations: withoutSent(doc.annotations, reviewSent) }])),
+    }));
+  }, [buildMessageAnnotationEntries, selectedMessageId, externalAnnotations, reviewSent]);
 
   // Plan diff state — memoize filtered annotation lists to avoid new references per render
   const diffAnnotations = useMemo(() => allAnnotations.filter(a => !!a.diffContext), [allAnnotations]);
@@ -2510,29 +2591,29 @@ const App: React.FC = () => {
   const messageMultiSelectMode = annotateSource === 'message' && recentMessages.length > 1;
   const hasAnyAnnotations = useMemo(
     () => messageMultiSelectMode
-      ? messageFeedbackAnnotationCount > 0 || externalAnnotations.length > 0 || editorAnnotations.length > 0
-      : allAnnotations.length > 0
+      ? messageFeedbackAnnotationCount > 0 || feedbackExternalAnnotations.length > 0 || editorAnnotations.length > 0
+      : feedbackAllAnnotations.length > 0
         || codeAnnotations.length > 0
         || editorAnnotations.length > 0
-        || linkedDocHook.docAnnotationCount > 0
+        || feedbackDocAnnotationCount > 0
         || globalAttachments.length > 0,
     [
       messageMultiSelectMode,
       messageFeedbackAnnotationCount,
-      externalAnnotations.length,
-      allAnnotations.length,
+      feedbackExternalAnnotations.length,
+      feedbackAllAnnotations.length,
       codeAnnotations.length,
       editorAnnotations.length,
-      linkedDocHook.docAnnotationCount,
+      feedbackDocAnnotationCount,
       globalAttachments.length,
     ],
   );
   const feedbackAnnotationCount = messageMultiSelectMode
     ? messageFeedbackAnnotationCount + editorAnnotations.length
-    : allAnnotations.length +
+    : feedbackAllAnnotations.length +
       codeAnnotations.length +
       editorAnnotations.length +
-      linkedDocHook.docAnnotationCount +
+      feedbackDocAnnotationCount +
       globalAttachments.length;
 
   // Lazily fetch the SKILL.md contents of referenced HUMAN-ONLY skills so the
@@ -2587,20 +2668,34 @@ const App: React.FC = () => {
   // live state is the ACTIVE document, which getDocAnnotations() also carries,
   // so exporting both used to print the open document twice (folder sessions
   // always; any session submitted while a linked document was open).
-  const getFeedbackSections = useCallback(() => resolveFeedbackSections({
-    feedbackDocuments: linkedDocHook.getFeedbackDocuments(),
-    live: { annotations: allAnnotations, globalAttachments, blocks },
-    externalAnnotations,
-    sourceFilePath,
-    sourceConverted,
-    annotateSource,
-    bundleOrder: bundlePaths,
-  }), [
+  // `withSent`: what the person exports, copies or saves keeps the review loop's sent comments too.
+  const getFeedbackSections = useCallback((withSent = false) => {
+    const feedbackDocuments = linkedDocHook.getFeedbackDocuments();
+    if (withSent && reviewSent.size > 0) {
+      return resolveFeedbackSections({ feedbackDocuments, live: { annotations: allAnnotations, globalAttachments, blocks }, externalAnnotations, sourceFilePath, sourceConverted, annotateSource, bundleOrder: bundlePaths });
+    }
+    return resolveFeedbackSections({
+      // The review loop's sent comments are no longer feedback to send (none sent: the documents as they are).
+      feedbackDocuments: reviewSent.size === 0 ? feedbackDocuments : {
+        root: feedbackDocuments.root ? { ...feedbackDocuments.root, annotations: withoutSent(feedbackDocuments.root.annotations, reviewSent) } : null,
+        documents: new Map([...feedbackDocuments.documents].map(([path, doc]) => [path, { ...doc, annotations: withoutSent(doc.annotations, reviewSent) }])),
+      },
+      live: { annotations: feedbackAllAnnotations, globalAttachments, blocks },
+      externalAnnotations: feedbackExternalAnnotations,
+      sourceFilePath,
+      sourceConverted,
+      annotateSource,
+      bundleOrder: bundlePaths,
+    });
+  }, [
     linkedDocHook.getFeedbackDocuments,
+    reviewSent,
     allAnnotations,
+    externalAnnotations,
+    feedbackAllAnnotations,
     globalAttachments,
     blocks,
-    externalAnnotations,
+    feedbackExternalAnnotations,
     sourceFilePath,
     sourceConverted,
     annotateSource,
@@ -2608,7 +2703,7 @@ const App: React.FC = () => {
   ]);
 
   const annotationsOutput = useMemo(() => {
-    const sections = getFeedbackSections();
+    const sections = getFeedbackSections(true);
     const hasDocAnnotations = Array.from(sections.linkedDocuments.values()).some(
       (d) => d.annotations.length > 0 || d.globalAttachments.length > 0
     );
@@ -2896,6 +2991,18 @@ const App: React.FC = () => {
     return `${path}${separator}client=${encodeURIComponent(draftClientId)}`;
   }, [draftClientId]);
 
+  // The comments the drafts keep: what waits, never what was sent (the review's journal draws that back).
+  const draftableAnnotations = useMemo(() => withoutSent(annotations, reviewSent), [annotations, reviewSent]);
+  const draftFeedbackDocuments = useCallback(() => {
+    const documents = linkedDocHook.getFeedbackDocuments();
+    if (reviewSent.size === 0) return documents;
+    return {
+      ...documents,
+      root: documents.root ? { ...documents.root, annotations: withoutSent(documents.root.annotations, reviewSent) } : null,
+      documents: new Map([...documents.documents].map(([path, doc]) => [path, { ...doc, annotations: withoutSent(doc.annotations, reviewSent) }])),
+    };
+  }, [linkedDocHook.getFeedbackDocuments, reviewSent]);
+
   // Every other document's comments, saved under that document's own path.
   const {
     unbackedPaths: unbackedDraftDocuments,
@@ -2908,8 +3015,9 @@ const App: React.FC = () => {
     submitted: !!submitted || isSubmitting,
     activePath: linkedDocHook.filepath,
     rootPath: sourceFilePath ?? null,
-    getFeedbackDocuments: linkedDocHook.getFeedbackDocuments,
-    annotations,
+    getFeedbackDocuments: draftFeedbackDocuments,
+    // What was sent lives in the review's journal, which draws it back: the drafts keep only what waits.
+    annotations: draftableAnnotations,
     globalAttachments,
     setAnnotations,
     setGlobalAttachments,
@@ -2934,13 +3042,13 @@ const App: React.FC = () => {
   const { annotations: draftAnnotations, globalAttachments: draftGlobalAttachments } = useMemo(
     () => composeSessionDraft({
       enabled: documentDraftsEnabled,
-      live: { annotations: allAnnotations, globalAttachments },
-      feedbackDocuments: linkedDocHook.getFeedbackDocuments(),
+      live: { annotations: withoutSent(allAnnotations, reviewSent), globalAttachments },
+      feedbackDocuments: draftFeedbackDocuments(),
       externalAnnotations,
       rootPath: sourceFilePath ?? null,
       unbackedPaths: unbackedDraftDocuments,
     }),
-    [documentDraftsEnabled, linkedDocHook.getFeedbackDocuments, externalAnnotations, allAnnotations, globalAttachments, sourceFilePath, unbackedDraftDocuments],
+    [documentDraftsEnabled, draftFeedbackDocuments, externalAnnotations, allAnnotations, reviewSent, globalAttachments, sourceFilePath, unbackedDraftDocuments],
   );
 
   // Auto-save annotation drafts
@@ -3023,6 +3131,17 @@ const App: React.FC = () => {
     // Match the display parse (blocks memo) — the active document's
     // frontmatter rule must apply here too or the remapped blockIds drift.
     const newBlocks = parseMarkdownToBlocks(next, { frontmatter: parseFrontmatterRef.current });
+    // A comment's block follows its lines from the text replaced to this one, as a thread's place does
+    // (packages/core/place.ts): checked there, else its words looked for elsewhere, else kept as followed.
+    const before = markdownRef.current;
+    const oldBlocks = before !== next ? parseMarkdownToBlocks(before, { frontmatter: parseFrontmatterRef.current }) : null;
+    const followed = (a: Annotation): string | null => {
+      const block = oldBlocks?.find((entry) => entry.id === a.blockId);
+      const lines = block ? blockLines(block) : null;
+      if (!lines) return null;
+      const place = trackPlace({ lines, lines_text: linesText(before, lines), quote: a.originalText }, next, before);
+      return blockAtLine(newBlocks, place.lines[0]);
+    };
     // An answer follows its question by key, not by quote: the prompt is the
     // quote, and a reworded prompt is a different question (blockId '' then,
     // so the panel lists the answer as unanchored and it still exports).
@@ -3030,11 +3149,11 @@ const App: React.FC = () => {
     const remapped = sourceAnnotations.map((a) => {
       if (isQuestionAnswerRow(a)) return remapAnswer(a);
       if (a.diffContext || a.type === AnnotationType.GLOBAL_COMMENT || a.id.startsWith('ann-checkbox-')) return a;
-      const blk = newBlocks.find((b) => b.content.includes(a.originalText));
-      if ((blk?.id ?? '') === a.blockId) return a;
+      const blk = followed(a) ?? newBlocks.find((b) => b.content.includes(a.originalText))?.id ?? '';
+      if (blk === a.blockId) return a;
       // Block moved: also strip startMeta/endMeta — fromStore() anchors by
       // positional parent index without validating text. Text-search is safe.
-      return { ...a, blockId: blk?.id ?? '', startMeta: undefined, endMeta: undefined };
+      return { ...a, blockId: blk, startMeta: undefined, endMeta: undefined };
     });
     setMarkdown(next);
     setEditGeneration((g) => g + 1);
@@ -3606,7 +3725,7 @@ const App: React.FC = () => {
   const hasFeedbackContent = hasAnyAnnotations || hasDirectEdits || hasSavedFileChanges;
   // Answers to `:::question` blocks in the open document. Plan review labels
   // its primary "Send answers" when they are the only feedback.
-  const questionAnswerCount = useMemo(() => countQuestionAnswers([allAnnotations]), [allAnnotations]);
+  const questionAnswerCount = useMemo(() => countQuestionAnswers([feedbackAllAnnotations]), [feedbackAllAnnotations]);
   const answersOnlyFeedback = !annotateMode && isAnswersOnlyFeedback({
     answerCount: questionAnswerCount,
     feedbackCount: feedbackAnnotationCount,
@@ -3713,10 +3832,12 @@ const App: React.FC = () => {
       discardAnnotations?: boolean;
       /** Positive-finish framing for the non-gated discard (spec §3.1). */
       approvalFraming?: boolean;
+      /** For the person (export, copy, download): the review loop's sent comments too. */
+      withSent?: boolean;
     },
   ): string => {
     const discard = options?.discardAnnotations === true;
-    const sections = getFeedbackSections();
+    const sections = getFeedbackSections(options?.withSent === true);
     return buildCompleteAnnotateFeedback({
       blocks: sections.blocks,
       annotations: discard ? [] : sections.annotations,
@@ -3739,7 +3860,7 @@ const App: React.FC = () => {
       directEditsSection: buildEditsSection(),
       savedFileChangesSection: buildSavedChangesSection(checkedSavedFileChanges),
       ...(messageMultiSelectMode && !discard
-        ? { messageEntries: buildFeedbackMessageEntries() }
+        ? { messageEntries: buildFeedbackMessageEntries(options?.withSent === true) }
         : {}),
       ...(options?.approvalFraming ? { approvalFraming: true } : {}),
     });
@@ -4058,7 +4179,7 @@ const App: React.FC = () => {
         if (!res.ok) throw new Error('Not in API mode');
         return res.json();
       })
-      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
+      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; hostMessages?: unknown; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
         // Save to Notion: offered only when the server has NOTION_TOKEN and the session is local.
@@ -4165,13 +4286,18 @@ const App: React.FC = () => {
         if (data.mode === 'annotate-last' && data.recentMessages && data.recentMessages.length > 0) {
           messageStateCacheRef.current = new Map();
           setCachedMessageAnnotationCounts(new Map());
-          setRecentMessages(data.recentMessages);
+          // The agent's messages that came after the screen opened (the review
+          // loop's `hostMessages`) join the picker; the selection stays.
+          const withHost = data.hostMessages ? mergeHostMessages(data.recentMessages, data.hostMessages, null) : null;
+          setRecentMessages(withHost ? withHost.messages : data.recentMessages);
           setSelectedMessageId(data.recentMessages[0].messageId);
         } else {
           messageStateCacheRef.current = new Map();
           setCachedMessageAnnotationCounts(new Map());
-          setRecentMessages([]);
-          setSelectedMessageId(null);
+          const withHost = data.mode === 'annotate-last' && data.hostMessages ? mergeHostMessages([], data.hostMessages, data.plan) : null;
+          reviewOpenedMessageRef.current = withHost?.opened ?? null;
+          setRecentMessages(withHost ? withHost.messages : []);
+          setSelectedMessageId(withHost?.opened ?? null);
         }
         setSourceInfo(data.sourceInfo ?? undefined);
         setDocumentDraftsEnabled(data.documentDrafts === true);
@@ -4658,7 +4784,7 @@ const App: React.FC = () => {
         : autoSaveResultsRef.current;
 
       // Build request body - include integrations if enabled
-      const body: { draftGeneration: number; planRevision?: number; obsidian?: object; bear?: object; octarine?: object; notion?: object; feedback?: string; agentSwitch?: string; planSave?: { enabled: boolean; customPath?: string }; permissionMode?: string } = {
+      const body: { draftGeneration: number; planRevision?: number; obsidian?: object; bear?: object; octarine?: object; notion?: object; feedback?: string; agentSwitch?: string; planSave?: { enabled: boolean; customPath?: string }; permissionMode?: string; reviewEnd?: string } = {
         draftGeneration: getDraftGeneration(),
         ...planRevisionBodyField(),
       };
@@ -4717,7 +4843,7 @@ const App: React.FC = () => {
       // Direct edits count as feedback too — without the editsSection check here,
       // an edit-only approval would silently drop the user's changes.
       const hasDocAnnotations = Array.from(linkedDocHook.getDocAnnotations().values()).some(
-        (d) => d.annotations.length > 0 || d.globalAttachments.length > 0
+        (d) => withoutSent(d.annotations, reviewSent).length > 0 || d.globalAttachments.length > 0
       );
       const checkedSavedFileChanges = await validateSavedFileChangesBeforeSubmit();
       if (checkedSavedFileChanges === null) {
@@ -4726,9 +4852,13 @@ const App: React.FC = () => {
       }
       const editsSection = buildEditsSection();
       const savedChangesSection = buildSavedChangesSection(checkedSavedFileChanges);
-      if (!options?.discardFeedback && (allAnnotations.length > 0 || codeAnnotations.length > 0 || globalAttachments.length > 0 || hasDocAnnotations || editorAnnotations.length > 0 || editsSection || savedChangesSection)) {
+      if (!options?.discardFeedback && (feedbackAllAnnotations.length > 0 || codeAnnotations.length > 0 || globalAttachments.length > 0 || hasDocAnnotations || editorAnnotations.length > 0 || editsSection || savedChangesSection)) {
         body.feedback = getCurrentFeedbackPayload(checkedSavedFileChanges);
       }
+      // The review loop: the agent reads how the review ended (every thread resolved, or the ones still open).
+      // Its own field: the host gives it as a line of its own, outside the notes' prompt.
+      const planEnd = reviewLoop.available ? reviewLoopEndState(reviewLoop.index, 'approved') : null;
+      if (planEnd) body.reviewEnd = planEnd;
       sentFeedback = body.feedback;
 
       flushToolbarCounts();
@@ -4765,6 +4895,163 @@ const App: React.FC = () => {
     }
   };
 
+  // ── The review loop's rounds (experimental "persistent-comments") ──────────
+  /** Where the page's root document is, as the review's comments name it. */
+  const reviewRootAnchor = (): ReviewAnchor => {
+    if (annotateSource === 'message') return { kind: 'message', message_id: selectedMessageId ?? '' };
+    if (annotateMode) return { kind: 'file', path: sourceFilePath || 'document' };
+    return { kind: 'plan', ...(versionInfo?.version ? { version: versionInfo.version } : {}) };
+  };
+  type ReviewDraftGroup = { on: ReviewAnchor; annotations: Annotation[]; blocks?: Block[]; text?: string; globalAttachments: ImageAttachment[]; codeAnnotations?: CodeAnnotation[]; place: string | null };
+  /** The text a group's blocks were read from, when they are the document shown's: its comments' lines then follow it (packages/core/place.ts). */
+  const shownText = (groupBlocks: readonly Block[] | undefined) => (groupBlocks !== undefined && groupBlocks === blocks ? { text: displayedMarkdown } : {});
+  /** What a round carries, by what it is on: every document's (every message's on `last`) drafts and reference images, what was sent left out. */
+  const reviewDraftGroups = (): ReviewDraftGroup[] => {
+    if (messageMultiSelectMode) {
+      return buildFeedbackMessageEntries().flatMap((entry) => [
+        { on: { kind: 'message' as const, message_id: entry.messageId }, annotations: entry.annotations, globalAttachments: entry.globalAttachments, codeAnnotations: entry.codeAnnotations, place: `message ${entry.messageId}` },
+        ...[...entry.linkedDocs].map(([path, doc]) => ({ on: { kind: 'file' as const, path }, annotations: doc.annotations, blocks: doc.blocks, ...shownText(doc.blocks), globalAttachments: doc.globalAttachments, place: path })),
+      ]);
+    }
+    const sections = getFeedbackSections();
+    return [
+      { on: reviewRootAnchor(), annotations: sections.annotations, blocks: sections.blocks, ...shownText(sections.blocks), globalAttachments: sections.globalAttachments, place: null },
+      ...[...sections.linkedDocuments].map(([path, doc]) => ({ on: { kind: 'file' as const, path }, annotations: doc.annotations, blocks: doc.blocks, ...shownText(doc.blocks), globalAttachments: doc.globalAttachments, place: path })),
+    ];
+  };
+  /** The drafts as a send carries them (a reply draft is walked up to its thread through the page's annotations and the panel's cards). */
+  const reviewCommentsOf = (groups: readonly { on: ReviewAnchor; annotations: readonly Annotation[]; blocks?: readonly Block[]; text?: string }[]): ReviewLoopCommentInput[] => {
+    const byId = new Map<string, Annotation>();
+    for (const annotation of allAnnotations) byId.set(annotation.id, annotation);
+    for (const group of groups) for (const annotation of group.annotations) byId.set(annotation.id, annotation);
+    return reviewLoopCommentInputs(groups, { index: reviewLoop.index, byId, offsets: reviewLoop.offsets, entry: (annotation) => exportAnnotationEntry(annotation) });
+  };
+  /**
+   * What a round already carried that is not a comment record and that the
+   * page cannot take off every document (a reference image on a document not
+   * open, a code-file comment of another message): never in a round's words
+   * again. By image path or comment id, per place.
+   */
+  const reviewSentOtherRef = useRef<Set<string>>(new Set());
+  /**
+   * The feedback a comment record cannot hold, as the person's words before
+   * the comments, in today's sections: direct edits, saved file changes,
+   * editor and code-file comments, reference images. No comment ids: the
+   * agent answers under the ids of the comments only.
+   */
+  const reviewOtherFeedback = (groups: readonly ReviewDraftGroup[], checkedSavedFileChanges: SavedFileChangeDraftData[]): { words: string; keys: string[] } => {
+    const sent = reviewSentOtherRef.current;
+    const keys: string[] = [];
+    const code = (messageMultiSelectMode ? groups.flatMap((group) => group.codeAnnotations ?? []) : codeAnnotations).filter((annotation) => !sent.has(`code:${annotation.id}`));
+    for (const annotation of code) keys.push(`code:${annotation.id}`);
+    const images = groups.flatMap((group) => {
+      const fresh = group.globalAttachments.filter((image) => !sent.has(`image:${group.place ?? ''}:${image.path}`));
+      for (const image of fresh) keys.push(`image:${group.place ?? ''}:${image.path}`);
+      return fresh.length === 0 ? [] : [[`## Reference Images${group.place ? ` (${group.place})` : ''}`, 'Please review these reference images (use the Read tool to view):', ...fresh.map((img, idx) => `${idx + 1}. [${img.name}] \`${img.path}\``)].join('\n')];
+    });
+    const words = [
+      buildEditsSection(),
+      buildSavedChangesSection(checkedSavedFileChanges),
+      exportEditorAnnotations(editorAnnotations),
+      exportCodeFileAnnotations(code),
+      ...images,
+    ].map((part) => part.trim()).filter(Boolean).join('\n\n');
+    return { words, keys };
+  };
+  /** A round's key, kept until it went: a retry of a press whose answer was lost writes nothing twice. */
+  const reviewRoundKeyRef = useRef<string | null>(null);
+  /**
+   * Send Feedback (Deny on a plan) with the review loop: the round ends, its
+   * drafts go to the agent session as comments under their ids, and the tab
+   * stays open, the sent comments in place with their threads. Null when
+   * nothing at all counts as feedback (the caller goes on: Done); with only
+   * what went before still listed, the round ends with nothing new. False
+   * when it did not go (said so; the drafts stay).
+   */
+  const sendReviewRound = async (checkedSavedFileChanges: SavedFileChangeDraftData[]): Promise<boolean | null> => {
+    const groups = reviewDraftGroups();
+    const comments = reviewCommentsOf(groups);
+    const other = reviewOtherFeedback(groups, checkedSavedFileChanges);
+    if (comments.length === 0 && !other.words && !hasFeedbackContent) return null;
+    const key = reviewRoundKeyRef.current ?? `page-round-${generateId()}`;
+    reviewRoundKeyRef.current = key;
+    const result = await reviewLoop.send({ mode: 'round', comments, ...(other.words ? { words: other.words } : {}), key });
+    if (!result.ok) {
+      toast.error('Feedback not sent', { description: `${result.error ?? ''} Your comments are kept.`.trim() });
+      return false;
+    }
+    reviewRoundKeyRef.current = null;
+    // A replay answered an earlier press whose answer was lost: what this press added stays, for the next one.
+    if (!result.replayed && other.words) {
+      for (const sentKey of other.keys) reviewSentOtherRef.current.add(sentKey);
+      // What went as the person's words leaves the page where it can: the open document's, the editor's, the saved files'.
+      codeAnnotationsRef.current = [];
+      setCodeAnnotations([]);
+      for (const annotation of editorAnnotations) deleteEditorAnnotation(annotation.id);
+      setGlobalAttachments([]);
+      if (checkedSavedFileChanges.length > 0) editableDocuments.clearSavedFileChanges(checkedSavedFileChanges.map((change) => change.key));
+      // Direct edits that went are the document now: the next round's diff starts from them.
+      const edited = buildEditsSection() ? getEditedMarkdown() : null;
+      if (edited !== null) {
+        originalMarkdownRef.current = edited;
+        editedMarkdownRef.current = null;
+        setEditStats(null);
+        setEditorDiffersFromBaseline(false);
+      }
+    }
+    annotationHistory.clear();
+    // The round went and the tab stays the review: the agent's replies come here by themselves.
+    toast.success(`Round ${result.send!.round} sent`, { description: `This page updates by itself when ${agentName} replies.` });
+    return true;
+  };
+  /** One draft (or a live thread's reply) sent alone, at once: the round stays open. */
+  const sendReviewDraftsNow = async (drafts: readonly Annotation[]) => {
+    const group = messageMultiSelectMode || !linkedDocHook.isActive || !linkedDocHook.filepath
+      ? { on: reviewRootAnchor(), annotations: [...drafts], blocks, text: displayedMarkdown }
+      : { on: { kind: 'file' as const, path: linkedDocHook.filepath }, annotations: [...drafts], blocks, text: displayedMarkdown };
+    const comments = reviewCommentsOf([group]);
+    if (comments.length === 0) return null;
+    const result = await reviewLoop.send({ mode: 'now', comments });
+    // What went cannot be undone: its card stays, sent.
+    if (result.ok) annotationHistory.clear();
+    return result;
+  };
+  /** Every comment draft of the review, on every document, sent at once (the round stays open): what turning the Live mode on sends first. */
+  const sendAllReviewDraftsNow = async () => {
+    const comments = reviewCommentsOf(reviewDraftGroups());
+    if (comments.length === 0) return null;
+    const result = await reviewLoop.send({ mode: 'now', comments });
+    if (result.ok) annotationHistory.clear();
+    return result;
+  };
+  const turnLiveMode = async (on: boolean) => {
+    const result = await reviewLoop.setLiveMode(on);
+    if (!result.ok) toast.error(on ? 'Live mode not turned on' : 'Live mode not turned off', { description: result.error });
+  };
+  /**
+   * The review's Live mode switch: off at once; on at once when no draft
+   * waits, else after the person agrees that the drafts waiting go now, as
+   * one thread's Live sends its drafts first.
+   */
+  const toggleLiveMode = () => {
+    if (reviewLoop.liveMode) {
+      void turnLiveMode(false);
+      return;
+    }
+    const waiting = reviewCommentsOf(reviewDraftGroups()).length;
+    if (waiting === 0) void turnLiveMode(true);
+    else setLiveModeAsk(waiting);
+  };
+  const confirmLiveMode = async () => {
+    setLiveModeAsk(null);
+    const sent = await sendAllReviewDraftsNow();
+    if (sent && !sent.ok) {
+      toast.error('Drafts not sent', { description: `${sent.error ?? ''} Live mode stays off.`.trim() });
+      return;
+    }
+    await turnLiveMode(true);
+  };
+
   const handleDeny = async (): Promise<boolean> => {
     setIsSubmitting(true);
     sendStarted();
@@ -4774,6 +5061,15 @@ const App: React.FC = () => {
       if (checkedSavedFileChanges === null) {
         setIsSubmitting(false);
         return false;
+      }
+      // The review loop: Deny ends the round, the review stays open for the revised plan
+      // (with the host away, today's decision).
+      if (reviewLoop.connected) {
+        const round = await sendReviewRound(checkedSavedFileChanges);
+        if (round !== null) {
+          setIsSubmitting(false);
+          return round;
+        }
       }
       const planSaveSettings = getPlanSaveSettings();
       const payload = getCurrentFeedbackPayload(checkedSavedFileChanges);
@@ -4863,7 +5159,24 @@ const App: React.FC = () => {
         return false;
       }
       const discard = options?.discardAnnotations === true;
-      const feedback = getCurrentFeedbackPayload(checkedSavedFileChanges, options);
+      // The review loop: Send Feedback ends the round and the tab stays open
+      // (the agent terminal, when ready, still takes the feedback as today; with
+      // the host away, today's decision).
+      if (reviewLoop.connected && !discard && !options?.approvalFraming && !isAgentTerminalReady) {
+        const round = await sendReviewRound(checkedSavedFileChanges);
+        if (round !== null) {
+          setIsSubmitting(false);
+          return round;
+        }
+      }
+      const payload = getCurrentFeedbackPayload(checkedSavedFileChanges, options);
+      // The review loop: every end of the review tells the agent how it ended: Done (nothing left to send, or
+      // discarded), and a note with the approval's framing.
+      // Its own field (`reviewEnd`): the host gives it as a line of its own, outside the feedback's prompt.
+      const ending = reviewLoop.available && (discard || options?.approvalFraming || isEmptyFeedbackSentinel(payload))
+        ? reviewLoopEndState(reviewLoop.index, options?.approvalFraming ? 'approved' : 'done')
+        : null;
+      const feedback = payload;
       sentFeedback = feedback;
       const agentFeedbackDelivery = agentTerminalSessionId === null
         ? null
@@ -4900,6 +5213,7 @@ const App: React.FC = () => {
         // sentence (CLI stdout and --json print it), and this marks it so a
         // host that must not start an agent turn for it can tell (#1701).
         ...(isEmptyFeedbackSentinel(feedback) ? { nothingToSend: true } : {}),
+        ...(ending ? { reviewEnd: ending } : {}),
       };
       flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/feedback'), {
@@ -4915,10 +5229,13 @@ const App: React.FC = () => {
         return false;
       }
       await assertSendOk(res);
+      setReopenable(await reopenableAfter(res));
       dismissDraft();
       // The completion screen must not claim feedback went out when nothing
       // did: the same predicate the servers use to make this a no-op decision.
-      // 'denied' doubles as the "feedback sent" overlay state.
+      // 'denied' doubles as the "feedback sent" overlay state. Done that only
+      // told the agent how the review ended is still Done.
+      setDoneTold(ending !== null);
       setSubmitted(isNothingToSendFeedbackBody(body) ? 'done' : 'denied');
       return true;
     } catch (error) {
@@ -4963,29 +5280,34 @@ const App: React.FC = () => {
       const discard = options?.discardAnnotations === true;
       // hasFeedbackToSend (not hasFeedbackContent) so notes already delivered
       // via the agent terminal are not re-sent on approve.
-      const feedback = !discard && hasFeedbackToSend
+      const notes = !discard && hasFeedbackToSend
         ? getCurrentFeedbackPayload(checkedSavedFileChanges)
         : '';
+      // The review loop: the agent reads how the review ended (every thread resolved, or the ones still open).
+      // Its own field (`reviewEnd`): the host gives it as a line of its own, outside the notes' prompt.
+      const end = reviewLoop.available ? reviewLoopEndState(reviewLoop.index, 'approved') : null;
+      const feedback = notes;
       sentFeedback = feedback;
       flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
         signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(withServerSession(buildAnnotateApprovalBody({
+        body: JSON.stringify({ ...withServerSession(buildAnnotateApprovalBody({
           supported: approvalNotesSupported,
           draftGeneration: getDraftGeneration(),
           feedback,
           annotations: discard ? [] : getSubmittedAnnotations(),
           codeAnnotations: discard ? [] : codeAnnotations,
           ...getFeedbackMessageScope(),
-        }))),
+        })), ...(end ? { reviewEnd: end } : {}) }),
       }).catch(throwUnreachable);
       if (await noteServerSessionMismatch(res)) {
         setIsSubmitting(false);
         return false;
       }
       await assertSendOk(res);
+      setReopenable(await reopenableAfter(res));
       dismissDraft();
       setSubmitted('approved');
       return true;
@@ -5010,12 +5332,19 @@ const App: React.FC = () => {
     setIsExiting(true);
     try {
       flushToolbarCounts();
-      const res = await fetch(withDraftClient(withServerSessionQuery(withDraftGeneration('/api/exit'))), { method: 'POST' });
+      // The review loop: Close tells the agent how the review ended too (today's Close posts no body).
+      const closing = reviewLoop.available ? reviewLoopEndState(reviewLoop.index, 'closed') : null;
+      const res = await fetch(withDraftClient(withServerSessionQuery(withDraftGeneration('/api/exit'))), {
+        method: 'POST',
+        ...(closing ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewEnd: closing }) } : {}),
+      });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
         return;
       }
       if (res.ok) {
+        setReopenable(await reopenableAfter(res));
+        setDoneTold(closing !== null);
         setSubmitted('exited');
       } else {
         throw new Error('Failed to exit');
@@ -5023,7 +5352,33 @@ const App: React.FC = () => {
     } catch {
       setIsExiting(false);
     }
-  }, [withDraftGeneration, withDraftClient]);
+  }, [withDraftGeneration, withDraftClient, reviewLoop.available, reviewLoop.index]);
+
+  // The review loop: the person takes up the review they ended. The server decides again and tells the agent; the
+  // page is the review again. When it can no longer be (the server stopped), the page stays to read, as before.
+  const reopenReview = async () => {
+    if (reopeningRef.current) return;
+    reopeningRef.current = true;
+    try {
+      const reopened = await reviewLoop.reopen();
+      if (!reopened.ok) {
+        if (reopened.final) {
+          setReopenable(false);
+          setFinalOverlayDismissed(true);
+        }
+        toast.error('The review was not reopened', { description: reopened.error });
+        return;
+      }
+      setReopenable(false);
+      setFinalOverlayDismissed(false);
+      setDoneTold(false);
+      setIsSubmitting(false);
+      setIsExiting(false);
+      setSubmitted(null);
+    } finally {
+      reopeningRef.current = false;
+    }
+  };
 
   const handleGoalSetupSubmit = useCallback(() => {
     goalSetupSurfaceRef.current?.submit();
@@ -5085,6 +5440,8 @@ const App: React.FC = () => {
 
       // Let active confirmation dialogs own Cmd/Ctrl+Enter and Escape.
       if (document.querySelector('[data-plannotator-confirm-dialog="true"]')) return;
+      // A message over the page (the review loop's round, or a final one moved away from) takes no decision key.
+      if (document.querySelector('[data-completion-over-page]')) return;
 
       // Don't intercept if any modal is open
       if (showExport || showImport ||
@@ -5147,12 +5504,8 @@ const App: React.FC = () => {
   const handleAddAnnotation = (ann: Annotation) => {
     if (documentReadOnly) return;
     // Live app sessions stamp every page-located annotation with the page it
-    // was made on (restore filters per page; export groups by page). Global
-    // comments have no page location and stay unstamped.
-    const stamped =
-      liveApp && livePageUrl && ann.type !== AnnotationType.GLOBAL_COMMENT
-        ? { ...ann, pageUrl: livePageUrl }
-        : ann;
+    // was made on (restore filters per page; export groups by page).
+    const stamped = liveApp ? stampLivePage(ann, livePageUrl) : ann;
     const beforeSelection = selectionRef.current;
     const index = annotationsRef.current.length;
     annotationsRef.current = [...annotationsRef.current, stamped];
@@ -5167,6 +5520,16 @@ const App: React.FC = () => {
         beforeSelection,
         afterSelection: selectionRef.current,
       });
+    }
+    // Under the review loop, a draft that goes on its own goes now: a reply under a live thread, or any new comment or sub-thread in Live mode.
+    if (reviewLoop.available && isHumanHistoryMutation(stamped)) {
+      const byId = new Map(annotationsRef.current.map((annotation) => [annotation.id, annotation] as const));
+      for (const annotation of allAnnotations) if (!byId.has(annotation.id)) byId.set(annotation.id, annotation);
+      if (reviewLoopDraftGoesNow(stamped, { index: reviewLoop.index, byId, liveMode: reviewLoop.liveMode })) {
+        void sendReviewDraftsNow([stamped]).then((result) => {
+          if (result && !result.ok) toast.error(`Not sent: ${result.error}`);
+        });
+      }
     }
     // Annotation activity keeps the HTML-surface preferences alive: re-stamp
     // the input method and chrome records so they only expire for users who
@@ -5422,6 +5785,25 @@ const App: React.FC = () => {
   };
   const handleEditAnnotation = (id: string, updates: Partial<Annotation>) =>
     editAnnotation(id, updates, 'record');
+
+  // The person's Reply in the annotations panel: built like a browser agent's
+  // reply (the parent's place, threaded under it), then added like any
+  // comment the person makes, with its undo step and the highlight a redo or
+  // a draft restore would paint for it.
+  const handleReplyToAnnotation = (parentId: string, reply: { text: string; mentions?: readonly string[] }) => {
+    if (documentReadOnly) return;
+    const parent = allAnnotations.find((a) => a.id === parentId);
+    if (!parent) return;
+    const annotation = buildReplyAnnotation(parent, {
+      id: generateId('reply'),
+      text: reply.text,
+      createdA: Date.now(),
+      author: getIdentity(),
+      mentions: reply.mentions,
+    });
+    handleAddAnnotation(annotation);
+    if (annotationOwnsHighlight(annotation)) viewerRef.current?.applySharedAnnotations([annotation]);
+  };
   const editAnnotationSilently = (id: string, updates: Partial<Annotation>) =>
     editAnnotation(id, updates, 'silent');
 
@@ -5448,13 +5830,76 @@ const App: React.FC = () => {
     return roots;
   }, [fileBrowser.dirs, projectRoot]);
 
+  // The review loop's threads in the panel (null while unavailable: the panel is today's).
+  const reviewHere = useCallback((top: ReviewThreadNode) => {
+    const on = top.on;
+    if (on.kind === 'message') {
+      const current = selectedMessageId ?? '';
+      return on.message_id === current || (on.message_id === '' && current === (reviewOpenedMessageRef.current ?? ''));
+    }
+    if (on.kind === 'file') {
+      const current = linkedDocHook.isActive ? linkedDocHook.filepath : annotateMode ? (sourceFilePath || 'document') : null;
+      return current !== null && on.path === current;
+    }
+    return !annotateMode && !linkedDocHook.isActive;
+  }, [selectedMessageId, linkedDocHook.isActive, linkedDocHook.filepath, annotateMode, sourceFilePath]);
+  // A sent comment the page no longer holds (the page was reloaded, or it came from another tab) is drawn again
+  // from the journal: back among the page's annotations, its highlight painted, never sent again
+  // (`reviewLoopDraftGoesNow` leaves what was sent alone).
+  const reviewView = reviewLoop.available ? reviewLoop.state?.view : undefined;
+  // Where each thread on the document shown is, its lines followed through the text's changes (packages/core/place.ts).
+  const reviewPlaces = useMemo(
+    () => reviewLoopPlaces({
+      view: reviewView,
+      text: displayedMarkdown,
+      previous: [shownTexts.previous, previousPlan].filter((text): text is string => typeof text === 'string'),
+      blocks,
+      here: reviewHere,
+    }),
+    [reviewView, displayedMarkdown, shownTexts.previous, previousPlan, blocks, reviewHere],
+  );
+  useEffect(() => {
+    if (!reviewView || isLoading) return;
+    const current = annotationsRef.current;
+    const held = new Set([...current, ...allAnnotations].map((annotation) => annotation.id));
+    const added = reviewLoopSentToDraw({ view: reviewView, held, here: reviewHere, places: reviewPlaces });
+    if (added.length === 0) return;
+    annotationsRef.current = [...current, ...added];
+    setAnnotations(annotationsRef.current);
+    // Painted once the text is drawn; never cancelled by this effect running again for the annotations it just added.
+    setTimeout(() => viewerRef.current?.applySharedAnnotations(added.filter(annotationOwnsHighlight)), 100);
+  }, [reviewView, isLoading, allAnnotations, reviewHere, reviewPlaces]);
+  const reviewPanel = useReviewLoopPanel({
+    loop: reviewLoop,
+    annotations: allAnnotations,
+    here: reviewHere,
+    person: getIdentity(),
+    // Once decided, the review is closed: the page brought back is to be read.
+    readOnly: documentReadOnly || !!submitted,
+    addDraft: (annotation, paint) => {
+      handleAddAnnotation(annotation);
+      if (paint) viewerRef.current?.applySharedAnnotations([annotation]);
+    },
+    sendNow: sendReviewDraftsNow,
+    select: handleSelectAnnotation,
+    reply: handleReplyToAnnotation,
+    edit: handleEditAnnotation,
+    notify: (message) => toast.error(message),
+    // The threads go under their passage wherever the viewer draws blocks; an HTML page keeps them in the panel.
+    threadsInText: renderAs !== 'html' && !isEditingMarkdown && !isPlanDiffActive,
+    blocks,
+    selected: selectedAnnotationId,
+    places: reviewPlaces,
+  });
+
   const annotationDocumentGroups = useMemo(() => {
     return buildAnnotationDocumentGroups({
       cached: Array.from(linkedDocHook.getDocAnnotations(), ([filepath, entry]) => [filepath, entry.annotations] as const),
       current: {
         key: currentDocumentGroupKey,
         label: currentDocumentGroupLabel,
-        annotations: allAnnotations,
+        // With the review loop, the open document's cards are the panel's (the agent's replies, the folds).
+        annotations: reviewPanel?.annotations ?? allAnnotations,
       },
       roots: annotationDocumentRoots,
       // A review of several files lists them in review order.
@@ -5463,6 +5908,7 @@ const App: React.FC = () => {
   }, [
     linkedDocHook.getDocAnnotations,
     allAnnotations,
+    reviewPanel?.annotations,
     currentDocumentGroupKey,
     currentDocumentGroupLabel,
     annotationDocumentRoots,
@@ -6036,7 +6482,7 @@ const App: React.FC = () => {
 
   // Quick-save handlers for export dropdown and keyboard shortcut
   const handleDownloadAnnotations = () => {
-    const output = getCurrentFeedbackPayload();
+    const output = getCurrentFeedbackPayload(undefined, { withSent: true });
     const blob = new Blob([output], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -7072,6 +7518,14 @@ const App: React.FC = () => {
               onSelect: () => openCompactPlanSurface('ai'),
             }]
           : []),
+        ...(reviewLoop.available && !goalSetupMode && !documentReadOnly && !submitted
+          ? [{
+              id: 'live-mode' as const,
+              label: reviewLoop.liveMode ? 'Turn Live mode off' : 'Turn Live mode on',
+              subtitle: reviewLoop.liveMode ? 'New comments go as they are saved' : undefined,
+              onSelect: toggleLiveMode,
+            }]
+          : []),
         ...(compactReviewActions.length > 0
           ? [{
               id: 'review' as const,
@@ -7544,11 +7998,23 @@ const App: React.FC = () => {
       presentation={presentation}
       blocks={blocks}
       onNavigateAnchor={isEditingMarkdown ? undefined : navigateToAnchor}
-      annotations={allAnnotations}
+      annotations={reviewPanel?.annotations ?? allAnnotations}
       selectedId={selectedAnnotationId ?? selectedCodeAnnotationId}
-      onSelect={handleSelectAnnotation}
+      onSelect={reviewPanel?.onSelect ?? handleSelectAnnotation}
       onDelete={handleDeleteAnnotation}
       onEdit={handleEditAnnotation}
+      onReply={reviewPanel ? reviewPanel.onReply : handleReplyToAnnotation}
+      {...(reviewPanel
+        ? {
+            onCommentPassage: reviewPanel.onCommentPassage,
+            // A passage of a card's words offers what the document's words offer: an HTML page's toolbar is comment-only.
+            passageToolbar: isHtmlSurface ? { commentOnly: true } : {},
+            cardPassages: reviewPanel.cardPassages,
+            cardParts: reviewPanel.cardParts,
+            renderCardHeader: reviewPanel.renderCardHeader,
+            renderCardFooter: reviewPanel.renderCardFooter,
+          }
+        : {})}
       codeAnnotations={codeAnnotations}
       onSelectCodeAnnotation={handleSelectCodeAnnotation}
       onDeleteCodeAnnotation={handleDeleteCodeAnnotation}
@@ -7562,7 +8028,7 @@ const App: React.FC = () => {
         : undefined}
       onClose={presentation === 'panel' ? () => setIsPanelOpen(false) : closeCompactPlanSurface}
       onQuickCopy={async () => {
-        const output = getCurrentFeedbackPayload();
+        const output = getCurrentFeedbackPayload(undefined, { withSent: true });
         return copyTextToClipboard(wrapCopiedFeedback(output));
       }}
       onShare={canShareCurrentSession ? () => {
@@ -7693,6 +8159,8 @@ const App: React.FC = () => {
           callbackShareUrlReady={callbackShareUrlReady}
           canShareCurrentSession={canShareCurrentSession}
           questionProgress={headerQuestionProgress}
+          reviewRound={reviewLoop.available ? reviewLoop.index.count ?? undefined : undefined}
+          reviewLiveMode={reviewLoop.available && !documentReadOnly && !submitted ? { on: reviewLoop.liveMode, onToggle: toggleLiveMode } : undefined}
           annotateDecision={annotateMode ? annotateDecision : undefined}
           planDecision={annotateMode ? undefined : planDecision}
           decisionNoteRequest={decisionNoteRequest}
@@ -8292,6 +8760,8 @@ const App: React.FC = () => {
                     actionsLabelMode={actionsLabelMode}
                     onAskAI={canUseDocumentAskAI ? handleAskAI : undefined}
                     readOnly={documentReadOnly}
+                    belowBlock={reviewPanel?.belowBlock}
+                    aboveTitle={reviewPanel?.aboveTitle}
                   />
                 )}
               </div>
@@ -8392,7 +8862,7 @@ const App: React.FC = () => {
             // Computed only while the modal is open: composeFeedback runs a
             // unified diff when edits exist — not per-render work.
             showExport
-              ? getCurrentFeedbackPayload()
+              ? getCurrentFeedbackPayload(undefined, { withSent: true })
               : ''
           }
           annotationCount={allAnnotations.length + codeAnnotations.length}
@@ -8440,6 +8910,19 @@ const App: React.FC = () => {
             content would be lost. The approve flavour is gone: approving away
             feedback is now the explicit discard menu item with its own
             confirm inside the decision control. */}
+        <ConfirmDialog
+          isOpen={liveModeAsk !== null}
+          onClose={() => setLiveModeAsk(null)}
+          onConfirm={() => void confirmLiveMode()}
+          title="Turn Live mode on?"
+          message={<>{liveModeAsk} draft{liveModeAsk === 1 ? '' : 's'} waiting will be sent now.</>}
+          subMessage="Then every thread is live, and each new comment goes as soon as it is saved."
+          confirmText="Send and turn on"
+          cancelText="Cancel"
+          variant="warning"
+          showCancel
+        />
+
         <ConfirmDialog
           isOpen={showExitWarning}
           onClose={() => setShowExitWarning(false)}
@@ -8550,8 +9033,12 @@ const App: React.FC = () => {
           />
         )}
 
-        {/* Completion overlay - shown after approve/deny */}
-        <CompletionOverlay
+        {/* Completion overlay - shown after approve/deny. With the review loop it sits over the page: a press reopens the
+            review its server kept reopenable, or brings the page back to read. */}
+        {!finalOverlayDismissed && <CompletionOverlay
+          {...(reopenable && submitted
+            ? { onDismiss: () => void reopenReview(), dismissLabel: 'Reopen review' }
+            : reviewLoop.available ? { onDismiss: () => setFinalOverlayDismissed(true) } : {})}
           submitted={submitted}
           title={
             archive.archiveMode ? 'Archive Closed'
@@ -8577,7 +9064,7 @@ const App: React.FC = () => {
                     : 'document',
                 ).subtitle
             : submitted === 'exited'
-              ? 'Annotation session closed without feedback.'
+              ? (doneTold ? `${agentName} was told the review is closed.` : 'Annotation session closed without feedback.')
               : archive.archiveMode
                 ? 'You can reopen with plannotator archive.'
                 : goalSetupMode
@@ -8587,7 +9074,7 @@ const App: React.FC = () => {
                       ? `${agentName} will proceed.`
                       : `${agentName} will proceed with the implementation.`)
                   : submitted === 'done'
-                    ? `Nothing was sent to ${agentName}.`
+                    ? (doneTold ? `${agentName} was told the review is done.` : `Nothing was sent to ${agentName}.`)
                   : annotateMode
                     ? `${agentName} will address your feedback on the ${annotateSource === 'message' ? 'message' : annotateSource === 'folder' ? 'files' : 'file'}.`
                     : `${agentName} will revise the plan based on your feedback.`
@@ -8597,7 +9084,7 @@ const App: React.FC = () => {
           links={callbackReturnLink && (submitted === 'approved' || submitted === 'denied')
             ? [{ ...callbackReturnLink, sameTab: true }]
             : undefined}
-        />
+        />}
 
         <LookAndFeelAnnouncementDialog
           isOpen={shouldShowLookAndFeelAnnouncement}

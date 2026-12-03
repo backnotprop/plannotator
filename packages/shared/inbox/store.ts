@@ -172,6 +172,7 @@ import {
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachment,
+  type InboxCommentReplyRecord,
   type InboxDraftFile,
   type InboxInlineImage,
   type InboxLiveSiteRef,
@@ -228,6 +229,35 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import {
+  INBOX_COMMENT_REPLY_TEXT_MAX,
+  inboxCommentLastReplies,
+  inboxCommentReplyAnnotation,
+  inboxCommentReplyId,
+  inboxCommentReplyText,
+  inboxCommentState,
+  inboxCommentThreads,
+  inboxCommentsToCarry,
+  inboxCommentWrites,
+  inboxOpenCommentsFeedback,
+  inboxQuoteOffset,
+  inboxSubThreadAnnotation,
+  isInboxCommentReply,
+  isInboxCommentReplyRecord,
+  isInboxSubThread,
+} from "@plannotator/core/inbox-comment-threads";
+import {
+  inboxCommentSendId,
+  inboxCommentSendMark,
+  inboxCommentSendMarked,
+  inboxWakeItems,
+  isInboxCommentLiveSettable,
+  isInboxCommentSendRecord,
+  type InboxCommentSend,
+  type InboxCommentSendMode,
+  type InboxWakeItem,
+} from "@plannotator/core/inbox-comment-sends";
+import { reviewLiveModeOf, reviewLiveToggle, type ReviewLiveMode } from "@plannotator/core/review-loop-threads";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -411,6 +441,14 @@ export interface InboxReplyInput {
   sent_from?: InboxSentFrom | null;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
+  /**
+   * Send the person's comments still open from earlier rounds to the reply's
+   * session again, after the feedback (experimental "persistent-comments":
+   * the reply route sets it while the switch is on for a reply that carries
+   * comments itself, as a linked machine's Send does; with comment sends a
+   * Finish names them instead; inbox-comment-threads.ts).
+   */
+  carry_open_comments?: boolean;
   /**
    * The person chose another live session to take this reply, because the
    * session that asked has ended (the window's choice at Send). Absent: the
@@ -990,6 +1028,14 @@ export class InboxStore {
   private readonly annotations = new Map<string, InboxAnnotationRecord>();
   /** Per thread, its annotations waiting for a Send (not sent, not removed): a row's `unsent.comments`. */
   private readonly unsentAnnotations = new Map<string, number>();
+  /** The agents' replies under the person's sent comments, by id (experimental "persistent-comments"), their ids by thread, in seq order, and each one's seq. */
+  private readonly commentReplyRecords = new Map<string, InboxCommentReplyRecord>();
+  private readonly commentReplyIdsByThread = new Map<string, string[]>();
+  private readonly commentReplySeq = new Map<string, number>();
+  /** The person's comment sends (experimental "persistent-comments"), by id, their ids by thread in seq order, and each one's first seq. */
+  private readonly commentSendRecords = new Map<string, InboxCommentSend>();
+  private readonly commentSendIdsByThread = new Map<string, string[]>();
+  private readonly commentSendSeq = new Map<string, number>();
   /**
    * The words typed in each thread's reply box and not sent (reply-drafts.ts),
    * by thread id: files outside the event log, read at load and kept here.
@@ -1199,9 +1245,9 @@ export class InboxStore {
       if (reply?.taken_back_at) this.restoreQuestion(this.unsentByTakeBack(record));
       else if (!reply) this.restoreQuestion({ ...record, sent_revision: 0, sent_reply_id: null });
     }
-    // Annotations a Send marked before its reply line landed wait again.
+    // Annotations a Send marked before its reply line landed wait again (its reply, or its comment send).
     for (const record of this.annotations.values()) {
-      if (record.sent_reply_id === null || this.messages.has(record.sent_reply_id)) continue;
+      if (record.sent_reply_id === null || this.messages.has(record.sent_reply_id) || this.commentSendRecords.has(record.sent_reply_id)) continue;
       this.restoreAnnotation({ ...record, sent_reply_id: null });
     }
   }
@@ -1342,6 +1388,24 @@ export class InboxStore {
       }
       case "annotation":
         this.setAnnotation(line.record);
+        break;
+      case "comment_reply":
+        // An agent's reply under a sent comment: its own record, never the person's, never unsent work. Written once.
+        if (isInboxCommentReplyRecord(line.record) && !this.commentReplyRecords.has(line.record.id)) {
+          this.commentReplyRecords.set(line.record.id, line.record);
+          this.commentReplyIdsByThread.set(line.record.thread_id, [...(this.commentReplyIdsByThread.get(line.record.thread_id) ?? []), line.record.id]);
+          this.commentReplySeq.set(line.record.id, line.seq);
+        }
+        break;
+      case "comment_send":
+        // The person's comments sent to one session: its own record, never a message of the thread. The last line wins (a delivery, a read).
+        if (isInboxCommentSendRecord(line.record)) {
+          if (!this.commentSendRecords.has(line.record.id)) {
+            this.commentSendSeq.set(line.record.id, line.seq);
+            this.commentSendIdsByThread.set(line.record.thread_id, [...(this.commentSendIdsByThread.get(line.record.thread_id) ?? []), line.record.id]);
+          }
+          this.commentSendRecords.set(line.record.id, line.record);
+        }
         break;
       case "steps":
         // Steps are their own records: nothing here touches routing, the list, unread or notifications.
@@ -2167,7 +2231,8 @@ export class InboxStore {
     for (const id of this.threadMembers.get(threadId) ?? []) {
       if (this.messages.get(id)?.author.kind === "agent" && (this.messageSeq.get(id) ?? 0) > archiveSeq) return true;
     }
-    return false;
+    // Replies sent alone under comments, as a message would.
+    return this.repliesAloneSeqs(threadId).some((seq) => seq > archiveSeq);
   }
 
   /**
@@ -2513,9 +2578,11 @@ export class InboxStore {
       if (record.thread_id !== threadId || record.removed_at !== null || record.sent_reply_id === null) continue;
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
+    const repliesAlone = this.repliesAloneSeqs(threadId);
     return {
       ...thread,
       archive_seq: this.archiveSeq(threadId),
+      ...(repliesAlone.length > 0 ? { agent_replies_seq: Math.max(...repliesAlone) } : {}),
       messages: thread.messages.map((message) => {
         const seq = this.messageSeq.get(message.id);
         return {
@@ -2634,7 +2701,9 @@ export class InboxStore {
     }
     // A reply of the person's is a look at everything before it.
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
-    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq).length;
+    // An agent's replies sent alone under comments are news as a message is, one per call.
+    const repliesAlone = this.repliesAloneSeqs(threadId);
+    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq).length + repliesAlone.filter((seq) => seq > seenSeq).length;
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
@@ -2681,7 +2750,7 @@ export class InboxStore {
     // the agent has not read), and goes back to the archive on its own once
     // handled. Derived; the thread stays resolved until the person acts.
     const archiveSeq = this.archiveSeq(threadId);
-    const agentAfterArchive = archiveSeq !== null && messages.some((m) => m.author.kind === "agent" && seqOf(m) > archiveSeq);
+    const agentAfterArchive = archiveSeq !== null && (messages.some((m) => m.author.kind === "agent" && seqOf(m) > archiveSeq) || repliesAlone.some((seq) => seq > archiveSeq));
     // Mark read on a came-back thread sends it back to the archive: while
     // that read stands, the person's reply before it no longer holds it out.
     const readAt = this.readAt(root, messages);
@@ -2694,6 +2763,7 @@ export class InboxStore {
     const backFromArchive =
       agentAfterArchive &&
       (messages.some((m) => m.author.kind === "agent" && seqOf(m) > archiveSeq! && seqOf(m) > seenSeq) ||
+        repliesAlone.some((seq) => seq > archiveSeq! && seq > seenSeq) ||
         summary.questions.open > 0 ||
         summary.questions.picked > 0 ||
         replyUnread);
@@ -3238,6 +3308,8 @@ export class InboxStore {
       if ((message.set_aside || isUnlistedNote(message)) && message.author.kind === "person") continue;
       if ((this.messageSeq.get(message.id) ?? 0) > readSeq) return null;
     }
+    // Replies sent alone under comments end it too, as a message does.
+    if (this.repliesAloneSeqs(root.id).some((seq) => seq > readSeq)) return null;
     return root.person_read_at ?? null;
   }
 
@@ -3271,7 +3343,7 @@ export class InboxStore {
         // An action item the person marked (in their reply draft, or its Undo window running) is theirs: Mark read leaves it.
         return state === "open" || (state === "picked" && r.kind !== "action");
       });
-      let latestAgent = 0;
+      let latestAgent = Math.max(0, ...this.repliesAloneSeqs(threadId));
       for (const m of members) if (m.author.kind === "agent") latestAgent = Math.max(latestAgent, this.messageSeq.get(m.id) ?? 0);
       if (this.readAt(root, members) === null || waiting.length > 0) {
         const at = this.stamp();
@@ -3497,7 +3569,8 @@ export class InboxStore {
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
     const members = this.threadMessages(threadId);
-    let latestAgent = 0;
+    // Replies sent alone under comments are agent news too.
+    let latestAgent = Math.max(0, ...this.repliesAloneSeqs(threadId));
     let lastPerson = 0;
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
@@ -4443,7 +4516,8 @@ export class InboxStore {
     // reply (never the Inbox's notes). Only an agent message after both is
     // new, so only then is a write due.
     let seen = root.person_seen_seq ?? 0;
-    let latestAgent = 0;
+    // Replies sent alone under comments are agent news too (the window's read gives their seq, `agent_replies_seq`).
+    let latestAgent = Math.max(0, ...this.repliesAloneSeqs(threadId).filter((seq) => throughSeq === undefined || seq <= throughSeq));
     for (const id of this.threadMembers.get(threadId) ?? []) {
       const seq = this.messageSeq.get(id) ?? 0;
       const message = this.messages.get(id);
@@ -4652,7 +4726,7 @@ export class InboxStore {
             ? line.record.id
             : line.kind === "question" || line.kind === "annotation"
               ? line.record.message_id
-              : line.kind === "steps" || line.kind === "thread_pull"
+              : line.kind === "steps" || line.kind === "thread_pull" || line.kind === "comment_reply" || line.kind === "comment_send"
                 ? line.record.thread_id
                 : null;
         const threadId = messageId ? this.messages.get(messageId)?.thread_id : undefined;
@@ -6014,6 +6088,8 @@ export class InboxStore {
     // 0.29.3 every later reply carrying words or files was tagged again to each added session.
     const tags = [...typed, ...notice];
     if (composed.stillOpen && body.startsWith(composed.stillOpen, stillOpenAt)) this.stillOpenWritten.set(replyId, { line: composed.stillOpen, at: stillOpenAt });
+    // The comments still open from earlier rounds go to that session again (experimental "persistent-comments").
+    const stillOpenComments = input.carry_open_comments === true && recipient ? this.openCommentsFeedback(message, recipient) : "";
     const reply: InboxMessage = {
       id: replyId,
       project_id: message.project_id,
@@ -6021,7 +6097,7 @@ export class InboxStore {
       reply_to: message.id,
       author: { kind: "person" },
       subject: null,
-      body,
+      body: [body, stillOpenComments].filter((part) => part !== "").join("\n\n"),
       created_at: at,
       resolved_at: null,
       idempotency_key: key,
@@ -6771,6 +6847,9 @@ export class InboxStore {
    * blob's hash.
    */
   saveAnnotation(input: { attachment_id: string; version: unknown; annotation: unknown }): InboxAnnotationRecord {
+    // An edit of the person's reply or sub-thread stays one (commentReplyDraftOf).
+    const reply = this.commentReplyDraftOf(input.annotation);
+    if (reply) return this.saveCommentDraftAgain(reply, input.annotation as Record<string, unknown>);
     const hit = this.attachment(input.attachment_id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${input.attachment_id}.`);
     // A PDF and a plain file are downloads: there is nothing in the window to comment on.
@@ -6964,6 +7043,8 @@ export class InboxStore {
    * `message` names it. Sent with the reply like an attachment's annotation.
    */
   saveMessageAnnotation(messageId: string, annotation: unknown): InboxAnnotationRecord {
+    const reply = this.commentReplyDraftOf(annotation);
+    if (reply) return this.saveCommentDraftAgain(reply, annotation as Record<string, unknown>);
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.author.kind !== "agent" && (message.author.kind !== "person" || isInboxNote(message))) {
@@ -7172,6 +7253,434 @@ export class InboxStore {
     const next = { ...record, removed_at: at, updated_at: at };
     this.appendAnnotation(next, at);
     return next;
+  }
+
+  /** The person's comments in a thread that a Send carried (not removed), oldest first. */
+  sentAnnotations(threadId: string): InboxAnnotationRecord[] {
+    const out: InboxAnnotationRecord[] = [];
+    for (const record of this.annotations.values()) {
+      if (record.thread_id === threadId && record.removed_at === null && record.sent_reply_id !== null) out.push(record);
+    }
+    return out.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  }
+
+  /**
+   * What the window saw of a sent comment (experimental "persistent-comments"):
+   * its words no longer found in the file it shows (`unanchored_at`), or found
+   * again (null). Kept, so it holds from one round to the next and an agent
+   * reads it. Nothing is written when it is already so.
+   */
+  markAnnotationUnanchored(id: string, unanchored: boolean): InboxAnnotationRecord {
+    const record = this.annotations.get(id);
+    if (!record) throw new InboxError("annotation_not_found", `No annotation ${id}.`);
+    if (record.sent_reply_id === null || record.removed_at !== null) {
+      throw new InboxError("validation_error", "Only a sent comment is marked unanchored; a draft shows it in the window alone.", { field: "id" });
+    }
+    if ((typeof record.unanchored_at === "string") === unanchored) return record;
+    const at = this.stamp();
+    const next = { ...record, unanchored_at: unanchored ? at : null, updated_at: at };
+    this.appendAnnotation(next, at);
+    return next;
+  }
+
+  /**
+   * The person resolves a sent comment, or opens it again (experimental
+   * "persistent-comments"): `resolved_at` stamped, or cleared. The person
+   * alone does: no agent tool writes it. Nothing is written when it is
+   * already so.
+   */
+  resolveAnnotation(id: string, resolved: boolean): InboxAnnotationRecord {
+    const record = this.annotations.get(id);
+    if (!record) throw new InboxError("annotation_not_found", `No annotation ${id}.`);
+    if (record.sent_reply_id === null || record.removed_at !== null) {
+      throw new InboxError("validation_error", "Only a sent comment is resolved; a draft is removed instead.", { field: "id" });
+    }
+    if (isInboxCommentReply(record)) throw new InboxError("validation_error", "A reply is resolved with the comment it is under.", { field: "id" });
+    // A reply newer than its resolution opens it again (inboxCommentState): a press then resolves it anew.
+    if ((inboxCommentState(record, this.lastCommentReplyAt(record)) === "resolved") === resolved) return record;
+    const at = this.stamp();
+    const next = { ...record, resolved_at: resolved ? at : null, updated_at: at };
+    this.appendAnnotation(next, at);
+    return next;
+  }
+
+  /**
+   * The person turns Live on or off on a sent comment or sub-thread
+   * (experimental "persistent-comments"): `live_at` stamped, or cleared, the
+   * last one written winning. Under a live thread the person's replies go on
+   * their own as they are saved (inbox-comment-sends.ts). The person alone
+   * does: no agent tool writes it. Nothing is written when it is already so.
+   */
+  setAnnotationLive(id: string, live: boolean, liveModeDefault = false): InboxAnnotationRecord {
+    const record = this.annotations.get(id);
+    if (!record) throw new InboxError("annotation_not_found", `No annotation ${id}.`);
+    if (isInboxCommentReply(record)) throw new InboxError("validation_error", "A reply follows the Live of the comment it is under.", { field: "id" });
+    if (!isInboxCommentLiveSettable(record)) throw new InboxError("validation_error", "Only a sent comment is Live; a draft goes by its own Send.", { field: "id" });
+    const at = this.stamp();
+    const fields = reviewLiveToggle(record, live, reviewLiveModeOf(this.threadLiveMode(record.thread_id), liveModeDefault), at);
+    if (!fields) return record;
+    const next = { ...record, ...fields, updated_at: at };
+    this.appendAnnotation(next, at);
+    return next;
+  }
+
+  /** A thread's Live mode for its comments as the person last set it (on its root), or null while it follows the default. */
+  threadLiveMode(threadId: string): ReviewLiveMode | null {
+    return this.messages.get(threadId)?.live_mode ?? null;
+  }
+
+  /**
+   * The person turns a thread's Live mode on or off (experimental
+   * "persistent-comments"): its root again with `live_mode`, the last one
+   * written winning over the default. On, every comment thread in it is live
+   * but those turned Unlive since, and a new comment or sub-thread goes as
+   * soon as it is saved; off, each thread is back to its own Live. The window
+   * sends the drafts waiting first. Nothing is written when it is already so.
+   */
+  setThreadLiveMode(threadId: string, on: boolean): ReviewLiveMode {
+    if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const root = this.messages.get(threadId)!;
+    if (root.live_mode && root.live_mode.on === on) return root.live_mode;
+    const at = this.stamp();
+    const mode: ReviewLiveMode = { on, at };
+    this.appendMessage({ ...root, live_mode: mode }, at);
+    return mode;
+  }
+
+  /**
+   * The person's reply under a sent comment, a new one or an edit of one
+   * still waiting (experimental "persistent-comments"): a comment record
+   * whose `re` names the comment, a draft that the next Send carries like any
+   * other. Its target and place are the comment's (`inboxCommentReplyAnnotation`),
+   * so it needs nothing of the viewer. A reply under a reply goes under that
+   * reply's comment: one list per comment, as crit's.
+   */
+  saveCommentReply(commentId: string, input: { id?: unknown; text?: unknown; mentions?: unknown }): InboxAnnotationRecord {
+    const comment = this.sentComment(commentId);
+    if (!isInboxAnnotationId(input.id)) throw new InboxError("validation_error", "annotation.id: a short id.", { field: "annotation.id" });
+    const text = inboxCommentReplyText(input.text);
+    if (text === null) throw new InboxError("validation_error", `annotation.text: the reply (1 to ${INBOX_COMMENT_REPLY_TEXT_MAX} characters).`, { field: "annotation.text" });
+    const mentions = Array.isArray(input.mentions) ? input.mentions.filter((m): m is string => typeof m === "string") : undefined;
+    const message = this.messages.get(comment.message_id);
+    if (message && this.closedByArchive(message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
+    const existing = this.annotations.get(input.id);
+    if (existing && existing.re !== comment.id) throw new InboxError("validation_error", "annotation.id: already used by another comment.", { field: "annotation.id" });
+    if (existing && (existing.sent_reply_id !== null || existing.removed_at !== null)) {
+      throw new InboxError("annotation_closed", "This annotation was already sent or removed.");
+    }
+    const at = this.stamp();
+    const { unanchored_at: _unanchored, resolved_at: _resolved, live_at: _live, parent: _parent, quote_offset: _offset, ...target } = comment;
+    const record: InboxAnnotationRecord = {
+      ...target,
+      id: input.id,
+      annotation: inboxCommentReplyAnnotation(comment, { id: input.id, text, createdA: Date.parse(existing?.created_at ?? at), mentions }),
+      re: comment.id,
+      created_at: existing?.created_at ?? at,
+      updated_at: at,
+      removed_at: null,
+      sent_reply_id: null,
+    };
+    this.appendAnnotation(record, at);
+    return record;
+  }
+
+  /**
+   * The person's sub-thread, a new one or an edit of one still waiting
+   * (experimental "persistent-comments"): a comment on a passage of one
+   * message of a comment thread (`parentId`: a sent comment, a reply under
+   * one, the agent's or the person's, or a sent sub-thread), a draft the next
+   * Send carries like any other, then a thread of its own. Its target is its
+   * thread's first comment's (`inboxSubThreadAnnotation`), so it needs nothing
+   * of the viewer; `quote` is the passage as drawn and `quote_offset` where
+   * it starts in the message's words (packages/core/passage.ts). A draft is
+   * no parent: its words have not reached the agent. Its kind is what the
+   * selection toolbar made, as on the thread's own target: a comment, a
+   * quick label's (`isQuickLabel`, `quickLabelTip`), or a deletion (`type`
+   * "DELETION", words optional) on a file's thread only, since a message's
+   * words take none (`saveMessageAnnotation`).
+   */
+  saveSubThread(
+    parentId: string,
+    input: { id?: unknown; text?: unknown; mentions?: unknown; quote?: unknown; quote_offset?: unknown; type?: unknown; isQuickLabel?: unknown; quickLabelTip?: unknown },
+  ): InboxAnnotationRecord {
+    const named = this.annotations.get(parentId);
+    if (named?.removed_at) throw new InboxError("annotation_not_found", `No comment ${parentId}.`);
+    if (named && named.sent_reply_id === null) {
+      throw new InboxError("annotation_not_sent", `${parentId} is a draft: a passage is commented on once it is sent.`);
+    }
+    // The comment or sub-thread the parent is, or is a reply under: the new sub-thread lives where it does.
+    const comment = this.sentComment(parentId);
+    if (!isInboxAnnotationId(input.id)) throw new InboxError("validation_error", "annotation.id: a short id.", { field: "annotation.id" });
+    if (input.type !== undefined && input.type !== "COMMENT" && input.type !== "DELETION") {
+      throw new InboxError("validation_error", 'annotation.type: "COMMENT" or "DELETION".', { field: "annotation.type" });
+    }
+    const deletion = input.type === "DELETION";
+    if (deletion && comment.message) {
+      throw new InboxError("validation_error", 'annotation.type: "COMMENT" (a message\'s thread takes no deletion, as its words take none).', { field: "annotation.type" });
+    }
+    // A deletion asks for the words to go: its own words are optional, as on a file's words.
+    const text = deletion && (input.text === undefined || input.text === "") ? "" : inboxCommentReplyText(input.text);
+    if (text === null) throw new InboxError("validation_error", `annotation.text: the comment (1 to ${INBOX_COMMENT_REPLY_TEXT_MAX} characters).`, { field: "annotation.text" });
+    const tip = input.quickLabelTip;
+    if (tip !== undefined && (typeof tip !== "string" || tip.length > INBOX_COMMENT_REPLY_TEXT_MAX)) {
+      throw new InboxError("validation_error", `annotation.quickLabelTip: the label's tip (at most ${INBOX_COMMENT_REPLY_TEXT_MAX} characters).`, { field: "annotation.quickLabelTip" });
+    }
+    const label = !deletion && input.isQuickLabel === true ? { isQuickLabel: true, ...(typeof tip === "string" && tip.trim() ? { quickLabelTip: tip } : {}) } : {};
+    const quote = typeof input.quote === "string" ? input.quote.trim() : "";
+    if (quote === "" || quote.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX) {
+      throw new InboxError("validation_error", `annotation.quote: the passage (1 to ${INBOX_MESSAGE_COMMENT_QUOTE_MAX} characters).`, { field: "annotation.quote" });
+    }
+    const offset = input.quote_offset;
+    if (!Number.isInteger(offset) || (offset as number) < 0) throw new InboxError("validation_error", "annotation.quote_offset: a whole number from 0.", { field: "annotation.quote_offset" });
+    const mentions = Array.isArray(input.mentions) ? input.mentions.filter((m): m is string => typeof m === "string") : undefined;
+    const message = this.messages.get(comment.message_id);
+    if (message && this.closedByArchive(message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
+    const existing = this.annotations.get(input.id);
+    if (existing && existing.parent !== parentId) throw new InboxError("validation_error", "annotation.id: already used by another comment.", { field: "annotation.id" });
+    if (existing && (existing.sent_reply_id !== null || existing.removed_at !== null)) {
+      throw new InboxError("annotation_closed", "This annotation was already sent or removed.");
+    }
+    const at = this.stamp();
+    const { unanchored_at: _unanchored, resolved_at: _resolved, live_at: _live, re: _re, parent: _parent, quote_offset: _offset, ...target } = comment;
+    const createdAt = existing?.created_at ?? at;
+    const record: InboxAnnotationRecord = {
+      ...target,
+      id: input.id,
+      annotation: inboxSubThreadAnnotation(comment, { id: input.id, parent: parentId, quote, text, createdA: Date.parse(createdAt), mentions, ...(deletion ? { type: "DELETION" as const } : {}), ...label }),
+      parent: parentId,
+      quote_offset: offset as number,
+      created_at: createdAt,
+      updated_at: at,
+      removed_at: null,
+      sent_reply_id: null,
+    };
+    this.appendAnnotation(record, at);
+    return record;
+  }
+
+  /**
+   * The person's reply or sub-thread that an annotation edits, or null: one
+   * edited through its target's route (the window's list and the file's
+   * panel save every comment so) keeps its place under its message.
+   */
+  private commentReplyDraftOf(annotation: unknown): InboxAnnotationRecord | null {
+    const id = annotation && typeof annotation === "object" ? (annotation as Record<string, unknown>).id : undefined;
+    const existing = typeof id === "string" ? this.annotations.get(id) : undefined;
+    return existing && (isInboxCommentReply(existing) || isInboxSubThread(existing)) ? existing : null;
+  }
+
+  /** A reply or sub-thread saved again through its target's route, with its new words: it stays under its message, on its passage. */
+  private saveCommentDraftAgain(existing: InboxAnnotationRecord, annotation: Record<string, unknown>): InboxAnnotationRecord {
+    if (isInboxCommentReply(existing)) return this.saveCommentReply(existing.re!, annotation);
+    return this.saveSubThread(existing.parent!, { ...annotation, quote: existing.annotation.originalText, quote_offset: inboxQuoteOffset(existing) });
+  }
+
+  /**
+   * An agent's reply under a comment the person sent (experimental
+   * "persistent-comments"; send_message's `comment_replies`), whoever wrote
+   * the comment: written at once, as its own record (`comment_reply`), with
+   * the agent's message it came with (`message_id`), or sent alone (`call`,
+   * no message in the thread), never edited, removed or resolved. An id of a
+   * reply under it answers its comment. The person sees it under the comment.
+   */
+  replyToComment(
+    commentId: string,
+    input: { text: string; from: InboxCommentReplyRecord["from"] } & ({ message_id: string } | { call: string; idempotency_key?: string }),
+  ): InboxCommentReplyRecord {
+    const comment = this.sentComment(commentId);
+    const text = inboxCommentReplyText(input.text);
+    if (text === null) throw new InboxError("validation_error", `text: the reply (1 to ${INBOX_COMMENT_REPLY_TEXT_MAX} characters).`, { field: "text" });
+    const project = this.projectsById.get(comment.project_id);
+    if (!project) throw new InboxError("project_not_found", `No project ${comment.project_id}.`);
+    const at = this.stamp();
+    const record: InboxCommentReplyRecord = {
+      id: inboxCommentReplyId(),
+      project_id: comment.project_id,
+      thread_id: comment.thread_id,
+      re: comment.id,
+      from: input.from,
+      ...("message_id" in input ? { message_id: input.message_id } : { call: input.call, ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}) }),
+      text,
+      created_at: at,
+    };
+    this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "comment_reply", id: record.id, record });
+    return record;
+  }
+
+  /** The agents' replies under a thread's sent comments, in the order they were written. */
+  commentReplies(threadId: string): InboxCommentReplyRecord[] {
+    return (this.commentReplyIdsByThread.get(threadId) ?? []).map((id) => this.commentReplyRecords.get(id)!);
+  }
+
+  /** The seq of an agent's reply under a comment (when it was written, on the event log), or null. */
+  commentReplyCursor(id: string): number | null {
+    return this.commentReplySeq.get(id) ?? null;
+  }
+
+  /**
+   * The agents' replies sent alone in a thread (no message: `call`), as news
+   * for the person: the seq of each call's last reply. A message's news rules
+   * count them (unseen until a look passes them, Mark read, Mark unread).
+   */
+  private repliesAloneSeqs(threadId: string): number[] {
+    const byCall = new Map<string, number>();
+    for (const reply of this.commentReplies(threadId)) {
+      if (!reply.call) continue;
+      byCall.set(reply.call, Math.max(byCall.get(reply.call) ?? 0, this.commentReplySeq.get(reply.id) ?? 0));
+    }
+    return [...byCall.values()];
+  }
+
+  // ─────────── comment sends (experimental "persistent-comments") ───────────
+  //
+  // The person's comments sent to an agent session, as records of their own
+  // (packages/core/inbox-comment-sends.ts), in each project's
+  // comment-sends.jsonl on the store's one seq. A press is planned by
+  // packages/server/inbox-comment-sends.ts; the store keeps it.
+
+  /** A thread's comment sends, in the order they were written. */
+  commentSends(threadId: string): InboxCommentSend[] {
+    return (this.commentSendIdsByThread.get(threadId) ?? []).map((id) => this.commentSendRecords.get(id)!);
+  }
+
+  commentSend(id: string): InboxCommentSend | null {
+    return this.commentSendRecords.get(id) ?? null;
+  }
+
+  /** The seq of a comment send's first line (when it was sent, on the event log), or null. */
+  commentSendCursor(id: string): number | null {
+    return this.commentSendSeq.get(id) ?? null;
+  }
+
+  /** The sends one press wrote in a thread under its idempotency key, oldest first (none: it has not). */
+  commentSendsByKey(threadId: string, key: string): InboxCommentSend[] {
+    return key ? this.commentSends(threadId).filter((send) => send.idempotency_key === key) : [];
+  }
+
+  /** Whether what carried a sent comment (the person's reply, or a comment send) came before its thread's archive line: the comment stays with the archive. */
+  commentCarrierClosedByArchive(carrier: string): boolean {
+    const message = this.messages.get(carrier);
+    if (message) return this.closedByArchive(message);
+    const send = this.commentSendRecords.get(carrier);
+    if (!send) return false;
+    const archiveSeq = this.archiveSeq(send.thread_id);
+    return archiveSeq !== null && (this.commentSendSeq.get(carrier) ?? 0) < archiveSeq;
+  }
+
+  /**
+   * Write one press of the person's (planned by
+   * packages/server/inbox-comment-sends.ts): one comment send per agent
+   * session, linked by `batch`, all in `round`. Each draft a send carries is
+   * marked sent by it first (`sent_reply_id` = the send's id), then the sends
+   * are written, so a send whose line never landed leaves its drafts waiting
+   * again (repairUnsentAnswers at the next start, at once in memory). Each
+   * draft must be this thread's, waiting, and named once.
+   */
+  writeCommentSends(
+    threadId: string,
+    press: {
+      mode: InboxCommentSendMode;
+      round: number;
+      idempotency_key: string;
+      sends: readonly { to: InboxCommentSend["to"]; tags?: readonly InboxTag[]; drafts: readonly string[]; named: readonly string[]; with_message: string | null }[];
+    },
+  ): InboxCommentSend[] {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    if (!this.projectsById.get(root.project_id)) throw new InboxError("project_not_found", `No project ${root.project_id}.`);
+    const seen = new Set<string>();
+    const drafts = press.sends.map((planned) =>
+      planned.drafts.map((id) => {
+        const record = this.annotations.get(id);
+        if (!record || record.thread_id !== threadId) throw new InboxError("annotation_not_found", `comment_ids: no comment ${id} in this thread.`, { field: "comment_ids" });
+        if (record.removed_at !== null || record.sent_reply_id !== null) throw new InboxError("annotation_closed", `comment_ids: ${id} was already sent or removed.`, { field: "comment_ids" });
+        if (seen.has(id)) throw new InboxError("validation_error", `comment_ids: ${id} is listed twice.`, { field: "comment_ids" });
+        seen.add(id);
+        return record;
+      }),
+    );
+    const at = this.stamp();
+    const sends = press.sends.map((planned) => {
+      const tags = planned.tags && planned.tags.length > 0 ? normalizeInboxTags(planned.tags, planned.to.session) : [];
+      return {
+        id: inboxCommentSendId(),
+        project_id: root.project_id,
+        thread_id: threadId,
+        batch: "",
+        to: { host: planned.to.host, session: planned.to.session },
+        ...(tags.length > 0 ? { tags } : {}),
+        round: press.round,
+        mode: press.mode,
+        comments: [...planned.drafts, ...planned.named.filter((id) => !planned.drafts.includes(id))],
+        with_message: planned.with_message,
+        idempotency_key: press.idempotency_key,
+        created_at: at,
+      } satisfies InboxCommentSend;
+    });
+    for (const send of sends) send.batch = sends[0]!.id;
+    const marked: InboxAnnotationRecord[] = [];
+    let written = 0;
+    try {
+      sends.forEach((send, index) => {
+        for (const record of drafts[index]!) {
+          this.appendAnnotation({ ...record, sent_reply_id: send.id, updated_at: at }, at);
+          marked.push(record);
+        }
+      });
+      for (const send of sends) {
+        this.appendCommentSend(send, at);
+        written += 1;
+      }
+    } catch (error) {
+      const landed = new Set(sends.slice(0, written).map((send) => send.id));
+      for (const record of marked) if (!landed.has(this.annotations.get(record.id)?.sent_reply_id ?? "")) this.restoreAnnotation(record);
+      throw error;
+    }
+    return sends;
+  }
+
+  private appendCommentSend(send: InboxCommentSend, at: string): void {
+    const project = this.projectsById.get(send.project_id);
+    if (!project) throw new InboxError("project_not_found", `No project ${send.project_id}.`);
+    // An older Inbox never reads comment-sends.jsonl: the log keeps the seq floor for it (store-log/jsonl-log.ts FLOORED).
+    this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "comment_send", id: send.id, record: send });
+  }
+
+  /**
+   * The sent comment an id names, for a reply under it: the comment itself,
+   * or the comment a reply under it (the person's or an agent's) is under.
+   * A draft, a removed comment or an unknown id is refused.
+   */
+  sentComment(id: string): InboxAnnotationRecord {
+    const agentReply = this.commentReplyRecords.get(id);
+    const named = this.annotations.get(agentReply ? agentReply.re : id);
+    const comment = named && isInboxCommentReply(named) ? this.annotations.get(named.re!) : named;
+    if (!comment || comment.removed_at !== null) throw new InboxError("annotation_not_found", `No comment ${id}.`);
+    if (comment.sent_reply_id === null) throw new InboxError("annotation_not_sent", `${id} is a draft: a reply goes under a comment once it is sent.`);
+    return comment;
+  }
+
+  /** When the newest reply under a sent comment was written (drafts and the agents' too), or null. */
+  private lastCommentReplyAt(comment: InboxAnnotationRecord): string | null {
+    const replies = [...this.annotations.values()].filter((record) => record.re === comment.id);
+    const agents = this.commentReplies(comment.thread_id).filter((record) => record.re === comment.id);
+    return inboxCommentLastReplies(replies, agents).get(comment.id) ?? null;
+  }
+
+  /**
+   * The comments still open that the person's reply to `message` sends its
+   * session again, as feedback (none: empty). A Re-ask is no reply of the
+   * round, and comments sent before the thread's archive stay with it.
+   */
+  private openCommentsFeedback(message: InboxMessage, session: string): string {
+    const messages = this.threadMessages(message.thread_id);
+    const replies = this.commentReplies(message.thread_id);
+    const threads = inboxCommentThreads(messages, this.sentAnnotations(message.thread_id), replies, this.commentSends(message.thread_id));
+    const sentTo = (m: InboxMessage) => (m.reask ? null : (this.recipientOf(m)?.session ?? null));
+    // An agent's replies sent alone are its writing again too (inboxCommentWrites).
+    const writes = inboxCommentWrites(messages, replies);
+    const carried = inboxCommentsToCarry(writes, threads, session, (m) => ("call" in m ? null : sentTo(m))).filter((t) => !this.commentCarrierClosedByArchive(t.reply_id));
+    return inboxOpenCommentsFeedback(carried, this.projectsById.get(message.project_id)?.root ?? "");
   }
 
   /** The annotations a Send names: each in this thread and still waiting. */
@@ -7619,6 +8128,12 @@ export class InboxStore {
     this.personNamed.clear();
     this.annotations.clear();
     this.unsentAnnotations.clear();
+    this.commentReplyRecords.clear();
+    this.commentReplyIdsByThread.clear();
+    this.commentReplySeq.clear();
+    this.commentSendRecords.clear();
+    this.commentSendIdsByThread.clear();
+    this.commentSendSeq.clear();
     this.cards.clear();
     this.cardHeardSeq.clear();
     this.stepsById.clear();
@@ -7760,7 +8275,7 @@ export class InboxStore {
     // agent's read; so is a reply that tags agents. One sent again (`sendAgain`) waits whatever was read.
     // So is the note telling a session its questions moved: no read shows it (it is never listed), so only its wake
     // to that session settles it.
-    if (!message.to && !hasTags(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.messages.get(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
+    if (!message.to && !hasTags(message) && !this.carriesCommentSends(message) && !isMovedNote(message) && !isNotMarkedNote(message) && message.sent_again_to !== session && (this.messages.get(message.thread_id)?.agent_checked_seq ?? 0) >= seq) return false;
     return true;
   }
 
@@ -7822,7 +8337,7 @@ export class InboxStore {
    * session's delivery marks nothing for the owner, and `markThrough` bounds
    * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session.
    */
-  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number }): InboxMessage {
+  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number; commentSends?: boolean }): InboxMessage {
     const noticeOf = inboxStopNoticeReply(deliveryId);
     const replyId = noticeOf ?? deliveryId;
     const reply = this.messages.get(replyId);
@@ -7844,6 +8359,7 @@ export class InboxStore {
       };
       this.appendMessage(delivered, at);
       this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
+      if (by.commentSends) this.recordCommentSendsDelivery(this.commentSendsRiding(reply.id, by.session), by);
       return delivered;
     }
     if (reply.delivery) return reply;
@@ -7853,6 +8369,8 @@ export class InboxStore {
     this.appendMessage(delivered, at);
     // The answers it repeated from an earlier reply reached the agent with it.
     this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
+    // The comment sends its words carry went with it (while sent comments are on).
+    if (by.commentSends) this.recordCommentSendsDelivery(this.commentSendsRiding(reply.id, by.session), by);
     // Up to it, but never past a reply still owed to another session.
     this.markAgentChecked(reply.thread_id, Math.min(this.messageSeq.get(reply.id) ?? 0, by.markThrough ?? Number.POSITIVE_INFINITY), at, by.session);
     // A 👍 that reached the agent was seen.
@@ -7872,7 +8390,9 @@ export class InboxStore {
    * items until they are delivered, so its session keeps "only the wake
    * delivers". A Tidy note is left to its wake: a read shows it as one line.
    * `markThrough`: how far the read may mark the thread read (a delivery here
-   * never marks past a reply the read did not show). No write when nothing is new.
+   * never marks past a reply the read did not show). The person's comment sends
+   * to it that the read showed are read too (`recordOwnCommentSendsRead`). No
+   * write when nothing is new.
    */
   private cloudPolls: (session: string) => boolean = () => false;
 
@@ -7880,7 +8400,7 @@ export class InboxStore {
     this.cloudPolls = polls;
   }
 
-  recordOwnRead(threadId: string, session: string, shown?: ReadonlySet<string>, markThrough?: number): void {
+  recordOwnRead(threadId: string, session: string, shown?: ReadonlySet<string>, markThrough?: number, commentSends = true): void {
     for (const message of this.threadMessages(threadId)) {
       // A moved note is never shown by a read (it is not listed), so a read never settles it: its wake does.
       if (message.author.kind !== "person" || message.tidy || isMovedNote(message) || isNotMarkedNote(message) || (shown && !shown.has(message.id))) continue;
@@ -7902,6 +8422,120 @@ export class InboxStore {
       if (wakes && !plain && !INBOX_MCP_WAKING_HOSTS.includes(host ?? "") && !this.cloudPolls(session)) continue;
       this.recordDelivery(message.id, { host: host ?? "agent", session, markThrough });
     }
+    // `commentSends` false: the read showed no comment sends (sent comments are not in view).
+    if (commentSends) this.recordOwnCommentSendsRead(threadId, session, shown);
+  }
+
+  /**
+   * The person's comment sends to `session` that its read showed (`shown`
+   * names them; all of the thread's without it): read now, its own
+   * (`read_at`) or, for a session one tags, the tag's. Never another
+   * session's, and never a send with words while their message still waits
+   * for this session: the two settle together. No write when it already
+   * read one.
+   */
+  private recordOwnCommentSendsRead(threadId: string, session: string, shown?: ReadonlySet<string>): void {
+    for (const send of this.commentSends(threadId)) {
+      if (shown && !shown.has(send.id)) continue;
+      const words = send.with_message ? this.messages.get(send.with_message) : undefined;
+      if (words && this.pendingFor(words, session, {})) continue;
+      const own = send.to.session === session;
+      const tag = own ? undefined : send.tags?.find((t) => t.session === session);
+      if (own ? send.read_at : !tag || tag.read_at) continue;
+      const at = this.stamp();
+      const read: InboxCommentSend = own ? { ...send, read_at: at } : { ...send, tags: send.tags!.map((t) => (t.session === session ? { ...t, read_at: at } : t)) };
+      this.appendCommentSend(read, at);
+    }
+  }
+
+  // ──────────── comment sends on the wake ────────────
+  // The person's comment sends wait for their session beside its replies, on
+  // the same wake (the rules: packages/core/inbox-comment-sends.ts; the
+  // commands: packages/server/inbox-comment-send-delivery.ts). The caller
+  // says whether sent comments are on (`sends`, `commentSends`): off, no
+  // send is handed or settled here.
+
+  /** What `session`'s wake hands over (`inboxWakeItems`): its waiting replies, and while `sends`, its waiting comment sends. */
+  pendingWakeItems(session: string, options: { tags?: boolean; together?: boolean; sends?: boolean } = {}): InboxWakeItem[] {
+    return this.pendingWakeItemsFor(new Set([session]), options).get(session) ?? [];
+  }
+
+  /** `pendingWakeItems` for many sessions (the Codex and Qwen wakes, a poll standing in for the sessions it continues), one pass over the messages and one over the sends. */
+  pendingWakeItemsFor(sessions: ReadonlySet<string>, options: { tags?: boolean; together?: boolean; sends?: boolean } = {}): Map<string, InboxWakeItem[]> {
+    const messages = sessions.size === 1 ? new Map([[[...sessions][0]!, this.pendingReplies([...sessions][0]!, options)]]) : this.pendingRepliesFor(sessions, options);
+    const sends = new Map<string, InboxCommentSend[]>();
+    if (options.sends === true) {
+      for (const send of this.commentSendRecords.values()) {
+        for (const session of [send.to.session, ...(options.tags === false ? [] : (send.tags ?? []).map((tag) => tag.session))]) {
+          const mark = sessions.has(session) ? inboxCommentSendMark(send, session) : null;
+          if (mark && !mark.delivery && !mark.read_at) (sends.get(session) ?? sends.set(session, []).get(session)!).push(send);
+        }
+      }
+    }
+    const seqOf = (id: string) => this.messageSeq.get(id) ?? this.commentSendSeq.get(id) ?? 0;
+    const out = new Map<string, InboxWakeItem[]>();
+    for (const session of new Set([...messages.keys(), ...sends.keys()])) {
+      const items = inboxWakeItems(session, messages.get(session) ?? [], sends.get(session) ?? [], { together: options.together === true, seqOf });
+      if (items.length > 0) out.set(session, items);
+    }
+    return out;
+  }
+
+  /** Whether the person's message carries words a comment send names (`with_message`): it settles only by its delivery or its session's own read. */
+  private carriesCommentSends(message: InboxMessage): boolean {
+    return this.commentSendRecords.size > 0 && this.commentSends(message.thread_id).some((send) => send.with_message === message.id);
+  }
+
+  /** The ids of the sends a message's words carry for `session`. */
+  commentSendsRiding(messageId: string, session: string): string[] {
+    const message = this.messages.get(messageId);
+    if (!message || this.commentSendRecords.size === 0) return [];
+    return this.commentSends(message.thread_id)
+      .filter((send) => send.with_message === message.id && inboxCommentSendMark(send, session))
+      .map((send) => send.id);
+  }
+
+  /** Comment sends reached `by.session` (alone, or with a message): each records it on its mark there; a send for another session is skipped. Idempotent. */
+  recordCommentSendsDelivery(ids: readonly string[], by: { host: string; session: string }): InboxCommentSend[] {
+    const done: InboxCommentSend[] = [];
+    for (const id of new Set(ids)) {
+      const send = this.commentSendRecords.get(id);
+      const mark = send ? inboxCommentSendMark(send, by.session) : null;
+      if (!send || !mark) continue;
+      if (mark.delivery) {
+        done.push(send);
+        continue;
+      }
+      const at = this.stamp();
+      const next = inboxCommentSendMarked(send, by.session, { delivery: { state: "delivered", host: by.host, session: by.session, at } });
+      this.appendCommentSend(next, at);
+      done.push(next);
+    }
+    return done;
+  }
+
+  /** Send now for a comment send (as `requestDeliverNow`): its recipient's, or `session`'s, a session it tags. Refused once delivered. */
+  requestCommentSendNow(id: string, session: string | null = null, by: InboxDeliverNowBy = "person"): InboxCommentSend {
+    const send = this.commentSendRecords.get(id);
+    if (!send) throw new InboxError("message_not_found", `No comment send ${id}.`);
+    const to = session ?? send.to.session;
+    const mark = inboxCommentSendMark(send, to);
+    if (!mark) throw new InboxError("not_addressed", "That session is not one this comment send goes to.");
+    if (mark.delivery) throw new InboxError("already_delivered", "That session already took this.", { delivery: mark.delivery });
+    if (mark.deliver_now_at) return send;
+    const at = this.stamp();
+    const next = inboxCommentSendMarked(send, to, { deliver_now_at: at, deliver_now_by: by });
+    this.appendCommentSend(next, at);
+    return next;
+  }
+
+  /** The connection could not put a Send now comment send into the running turn: its mark goes (as `clearDeliverNow`), its `deliver_now_by` kept. */
+  clearCommentSendNow(id: string, session: string): void {
+    const send = this.commentSendRecords.get(id);
+    const mark = send ? inboxCommentSendMark(send, session) : null;
+    if (!send || !mark || mark.delivery || !mark.deliver_now_at) return;
+    const at = this.stamp();
+    this.appendCommentSend(inboxCommentSendMarked(send, session, { deliver_now_at: null }), at);
   }
 
   /**
@@ -8098,6 +8732,8 @@ export class InboxStore {
       afterMs: number;
       tags?: boolean;
       clockOf: (itemId: string) => { autoSince: number | null; since: number } | null;
+      /** Sent comments are on: the comment sends waiting alone go in too (`requestCommentSendNow`). */
+      commentSends?: boolean;
     },
   ): InboxMessage[] {
     const now = this.now().getTime();
@@ -8121,6 +8757,14 @@ export class InboxStore {
         : { ...item, deliver_now_at: at, deliver_now_by: "auto", wait_started_at: waited };
       this.appendMessage(next, at);
       marked.push(next);
+    }
+    // The comment sends waiting alone, while sent comments are on.
+    if (options.commentSends) {
+      for (const item of this.pendingWakeItems(session, { tags: options.tags, sends: true })) {
+        const mark = item.message ? null : inboxCommentSendMark(item.sends[0]!, session);
+        const clock = mark && !mark.deliver_now_at && !mark.deliver_now_by ? options.clockOf(item.id) : null;
+        if (clock && clock.autoSince !== null && clock.autoSince + options.afterMs <= now) this.requestCommentSendNow(item.id, session, "auto");
+      }
     }
     return marked;
   }

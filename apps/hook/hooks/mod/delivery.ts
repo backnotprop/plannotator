@@ -1,4 +1,4 @@
-import { PLANNOTATOR_OUTCOME_REVIEW_POSTED, plannotatorDecisionHeading, type PlannotatorTarget } from './tool'
+import { PLANNOTATOR_OUTCOME_REVIEW_POSTED, plannotatorDecisionHeading, plannotatorSendOutcome, type PlannotatorTarget } from './tool'
 
 /**
  * What to do with a decision the CLI published (the host result record,
@@ -31,6 +31,11 @@ export interface HostResultRecord {
    * Absent from a CLI older than the field and for annotate-last.
    */
   target?: string | string[]
+  /**
+   * The review loop: the review stays open in its tab after this decision and
+   * the person may reopen it; its next decision comes in the same file.
+   */
+  reopenable?: true
 }
 
 /** A well-formed `target`, or undefined (a malformed one is dropped, never trusted). */
@@ -48,6 +53,41 @@ export const INLINE_LIMIT_BYTES = 12 * 1024
 /** Added to a plan approval: the approval is completed by Claude's next ExitPlanMode. */
 export const PLAN_APPROVAL_NEXT_STEP =
   'Call ExitPlanMode once more with the approved plan, without editing the plan file first; it will be allowed.'
+
+/**
+ * Added to a send of the review loop from a plan review: the revised plan goes
+ * back into the same review by the next ExitPlanMode (a revision, plan.ts).
+ */
+export const PLAN_ROUND_NEXT_STEP =
+  'Before you end your turn, once you have replied: if they asked for changes, revise the plan and call ExitPlanMode again: the new version opens in the same review. Stay in plan mode.'
+
+/** How a send of mode `reopen` is headed: the person reopened the review they had ended. */
+export const PLANNOTATOR_OUTCOME_REOPENED = 'Reopened'
+
+/**
+ * The turn a send of the review loop becomes (a screen's comments, `send` on
+ * the session bridge): a round is not a message, so one line, headed like a
+ * decision with the round and what it carries (`Plannotator: notes.md
+ * (pn-3f2a9c) — Round 2 done · 3 comments.`) and no target lines (the review
+ * is the one this conversation opened), then the server's line saying how to
+ * read the round and answer; a server's text of several lines (an older CLI's
+ * whole round) goes under the heading. Past the inline limit, the text goes to
+ * the launch's overflow file, which Claude is told to Read.
+ */
+export function sendDeliveryFor(
+  send: { text: string; mode: 'now' | 'round' | 'reopen'; round: number; comments: number },
+  context: { subject: string; sessionId?: string; overflowPath: string; plan: boolean; inlineLimitBytes?: number },
+): { text: string; overflow?: { path: string; text: string } } {
+  const outcome = send.mode === 'reopen' ? PLANNOTATOR_OUTCOME_REOPENED : plannotatorSendOutcome(send.mode, send.round, send.comments)
+  const prefix = plannotatorDecisionHeading(context.subject, context.sessionId, outcome)
+  const nextStep = context.plan && send.mode !== 'reopen' ? `\n\n${PLAN_ROUND_NEXT_STEP}` : ''
+  const body = send.text.trim()
+  if (byteLength(body) <= (context.inlineLimitBytes ?? INLINE_LIMIT_BYTES)) return { text: `${prefix}${body.includes('\n') ? '\n\n' : ' '}${body}${nextStep}` }
+  return {
+    text: `${prefix}\n\nTheir comments (${Math.ceil(byteLength(body) / 1024)} KB) are too long to include here. Read all of them with the Read tool before you continue: ${context.overflowPath}${nextStep}`,
+    overflow: { path: context.overflowPath, text: `${body}\n` },
+  }
+}
 
 export function parseHostResult(text: string): HostResultRecord | null {
   let value: unknown

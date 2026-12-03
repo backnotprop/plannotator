@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAIM_EXIT, claimArgv, cleanupArgv, DEBUG_LOG_MAX_BYTES, debugAppendArgv, pruneArgv, SCOPED_WORKER, STOP_EXIT, stopArgv } from './launch'
+import { CLAIM_EXIT, claimArgv, cleanupArgv, DEBUG_LOG_MAX_BYTES, debugAppendArgv, pruneArgv, rearmArgv, SCOPED_WORKER, STOP_EXIT, stopArgv, takeResultArgv } from './launch'
 
 // The TERM fallback for an older CLI runs this script for real. The failures
 // it guards: signalling a pid that no longer belongs to Plannotator (reused
@@ -136,6 +136,17 @@ describe('the scripts several Claude Code processes share', () => {
     expect((await run(claimArgv(late, 'process-b'))).code).toBe(CLAIM_EXIT.lost)
   })
 
+  test("a reopenable review's decision moves under its claim: the next decision, written meanwhile, outlives the rearm", async () => {
+    const dir = launchDir(tempDir(), 'launch', { stdin: '', 'result.json': '{"d":1}' })
+    expect((await run(claimArgv(dir, 'process-a'))).code).toBe(CLAIM_EXIT.won)
+    expect((await run(takeResultArgv(dir))).code).toBe(0)
+    expect(readFileSync(join(dir, 'settled', 'result.json'), 'utf8')).toBe('{"d":1}')
+    writeFileSync(join(dir, 'result.json'), '{"d":2}')
+    expect((await run(rearmArgv(dir))).code).toBe(0)
+    expect(existsSync(join(dir, 'settled'))).toBe(false)
+    expect(readFileSync(join(dir, 'result.json'), 'utf8')).toBe('{"d":2}')
+  })
+
   test('prune: settled or cleaned launches always, dead servers without a decision for other sessions, anything but a live server once expired', async () => {
     const root = tempDir()
     const cleaned = launchDir(root, 'cleaned', { 'feedback.md': 'kept for Claude' })
@@ -149,6 +160,11 @@ describe('the scripts several Claude Code processes share', () => {
     // Claimed but never marked delivered (its claimant quit while Claude was busy): kept for its session to report.
     const stranded = launchDir(root, 'stranded', { stdin: '', pid: '999993', 'result.json': '{}' })
     mkdirSync(join(stranded, 'settled'))
+    // A reopenable review's decision taken under its claim, never delivered: kept too.
+    const taken = launchDir(root, 'taken', { stdin: '', pid: '999992' })
+    mkdirSync(join(taken, 'settled'))
+    writeFileSync(join(taken, 'settled', 'by'), 'process-a')
+    writeFileSync(join(taken, 'settled', 'result.json'), '{}')
     const ownDead = launchDir(root, 'own-dead', { stdin: '', pid: '999999' })
     const live = launchDir(root, 'live', { stdin: '', pid: String(process.pid) })
     const dead = launchDir(root, 'dead', { stdin: '', pid: '999998' })
@@ -160,7 +176,7 @@ describe('the scripts several Claude Code processes share', () => {
 
     const { code, stdout } = await run(
       pruneArgv({
-        cleaned: [cleaned, removed, settled, delivered, stranded, ownDead],
+        cleaned: [cleaned, removed, settled, delivered, stranded, taken, ownDead],
         dead: [live, dead, decided, exited],
         expired: [expiredDecided, expiredExited, expiredLive],
       }),

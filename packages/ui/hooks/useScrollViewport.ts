@@ -1,4 +1,4 @@
-import { createContext, useContext, createElement, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, createElement, type ReactNode } from 'react';
 
 /** Return whether this element is the browser's page-scrolling element. */
 export function isDocumentScrollViewport(
@@ -91,6 +91,23 @@ export const ScrollViewportContext = createContext<HTMLElement | null>(null);
 /** Returns the active scroll viewport element, or `null` before it mounts. */
 export function useScrollViewport(): HTMLElement | null {
   return useContext(ScrollViewportContext);
+}
+
+/**
+ * Publish how far down from the scroll viewport's top an element pinned there
+ * reaches, in px, as the CSS custom property `name` on the viewport (removed
+ * while `px` is null and on unmount), so what sticks inside it under that
+ * element (a comment box's head) can stay clear of it.
+ */
+export function useScrollViewportPinnedBottom(name: `--${string}`, px: number | null): void {
+  const viewport = useScrollViewport();
+  useLayoutEffect(() => {
+    if (!viewport || px === null) return;
+    viewport.style.setProperty(name, `${px}px`);
+    return () => {
+      viewport.style.removeProperty(name);
+    };
+  }, [viewport, name, px]);
 }
 
 /**

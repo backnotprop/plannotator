@@ -20,6 +20,7 @@ export function ReplyRow({
   phone,
   keepOpen,
   send,
+  afterSend = null,
   clip,
   skills,
   mic,
@@ -39,6 +40,8 @@ export function ReplyRow({
   /** The open questions stay open with this Send (the skip chip's quieter look). */
   keepOpen: boolean;
   send: ReactNode;
+  /** The host's own button right after Send (the Inbox's Finish round). Absent: none. */
+  afterSend?: ReactNode;
   clip: ReactNode;
   skills: ReactNode;
   mic: ReactNode;
@@ -132,6 +135,7 @@ export function ReplyRow({
         </div>
         {mic}
         {send}
+        {afterSend}
       </div>
     );
   }
@@ -139,6 +143,7 @@ export function ReplyRow({
     <div className={`ib-rrow${keepOpen ? ' ib-keep' : ''}`} data-reply-row="">
       <div className="ib-rlead">
         {send}
+        {afterSend}
         {clip}
         {skills}
         {mic}

@@ -87,6 +87,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   sending,
   sendRef,
   sendAria,
+  afterSend,
   onSend,
   onSendWhileUploading,
   onDiscardDraft,
@@ -211,6 +212,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
               </button>
             )
           }
+          afterSend={routeChoiceOpen ? null : afterSend}
           clip={onAttachFiles && PlusMenu ? <PlusMenu iconSize={phone ? 20 : 16} phone={phone} onCanvas={onCanvas} onFiles={onAttachFiles} /> : null}
           skills={
             skills ? (

@@ -159,7 +159,8 @@ import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuoted
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
-import { inboxSkillsBlockFor, inboxSkillsRoute } from "./inbox-skills";
+import { inboxSkillEntries, inboxSkillsBlockFor, inboxSkillsRoute } from "./inbox-skills";
+import { listReferenceSkills } from "./review-skill-loader";
 import { assertTestHome } from "./test-home-guard";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
@@ -198,6 +199,7 @@ import {
   INBOX_SESSION_LIVE_MS,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
+  INBOX_COMMENTS_POLL_FIELD,
   inboxStopNoticeId,
   inboxReminderRulesText,
   type InboxPlace,
@@ -425,6 +427,9 @@ import { FAR_WOKEN_HOSTS, farWakeItem, farWakeStore } from "./inbox-far-host-wak
 import { farAgentReply, farReplyDeps } from "./inbox-mcp-far-reply";
 import { createThreadPullStates, createThreadPullsRoute, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
 import { createInboxStepsRoute, inboxStepsStale, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
+import type { InboxWakeItem } from "@plannotator/core/inbox-comment-sends";
+import { createInboxCommentSendRoutes } from "./inbox-comment-sends";
+import { clearWakeItemNow, recordWakeDelivery, wakeCommandOf as commentWakeCommandOf } from "./inbox-comment-send-delivery";
 import { createInboxDebugLog } from "./inbox-debug-log";
 import { keepPullClose } from "./inbox-pull-closes";
 import { createInboxDevices, DOOR_PREFIX, MACHINE_PLATFORM, type InboxDoorCaller, type InboxDoorTimers } from "./inbox-devices";
@@ -721,6 +726,10 @@ export interface InboxServerOptions {
   system?: boolean;
   /** Chapter diagrams, decided here instead of config.json `inboxChapterDiagrams` (tests). Absent: config.json decides on every request (on unless false). */
   chapterDiagrams?: boolean;
+  /** Sent comments kept in view (experimental "persistent-comments"), decided here instead of config.json and PLANNOTATOR_EXPERIMENTAL (tests). */
+  persistentComments?: boolean;
+  /** Tests: the review loop's Live mode by default (config `reviewLiveMode` otherwise). */
+  reviewLiveMode?: boolean;
   /**
    * `plannotator inbox --tailscale`: publish over the tailnet for this run
    * whatever PLANNOTATOR_INBOX_TAILSCALE / config.json `inboxTailscale` say
@@ -985,6 +994,8 @@ const ERROR_STATUS: Record<string, number> = {
   annotation_not_allowed: 422,
   annotation_not_found: 404,
   annotation_closed: 409,
+  // A reply under a comment that is still a draft (experimental "persistent-comments").
+  annotation_not_sent: 409,
   // A comment on a guided review's diff, on a message that carries none.
   guide_not_found: 404,
   // A verdict on a review while the person has Code review off (Settings → Capabilities).
@@ -1017,6 +1028,8 @@ const ERROR_STATUS: Record<string, number> = {
   trust_warning_changed: 409,
   // Send now: the session's connection does not poll now, or cannot deliver into a running turn.
   send_now_unavailable: 409,
+  // Send now on a comment send while sent comments are off (experimental "persistent-comments").
+  persistent_comments_off: 409,
   // Tags: a live session whose Plannotator is too old to word a tag truthfully.
   tag_needs_update: 409,
   // Tags: the session is known, but as another agent than the tag says.
@@ -2041,6 +2054,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     broOn: () => broOn(),
     // Code review: submit_guide's `review` field is listed and served only while the person has it on.
     codeReviewOn: () => codeReviewOn(),
+    commentSkillCatalog: () => commentSkillCatalog(),
+    // Sent comments: read_thread lists them, and send_message takes comment_replies, only while the person has them on (experimental).
+    persistentCommentsOn: () => persistentCommentsOn(),
     // The person's own Inbox rules and reminder reach MCP sessions too, read on every connection.
     inboxReminder: () => resolveInboxMcpReminder(loadConfig()),
     // This computer's agent words (inboxAgentWords; code review only's rule), read on every connection.
@@ -3654,6 +3670,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   /** Grid (approval "inbox-agent-grid"), off by default: its sidebar row is never saved while it is off. */
   const gridOn = () => resolveExperimental(loadConfig(), "grid");
+  /** Sent comments kept in view, by round, and listed in read_thread (inbox-comment-threads.ts). */
+  const persistentCommentsOn = () => options.persistentComments ?? resolveExperimental(loadConfig(), "persistent-comments");
+  /** The review loop's Live mode by default (config `reviewLiveMode`), read on every request; a test sets it. */
+  const liveModeDefault = () => options.reviewLiveMode ?? loadConfig().reviewLiveMode === true;
   /**
    * The Board (approval "inbox-board", 2026-10-26): on only when the person
    * turned it on (config.json `inboxBoard`), and only in a build that has the
@@ -3857,6 +3877,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // Code review only (inbox-review-only.ts) holds it on, whatever its own key says: the mode never hangs on a second switch.
   const codeReviewOn = () => options.codeReview ?? (loadConfig().inboxCodeReview === true || reviewOnlyHere());
+  // The skills a comment send's text may name: the window composer's catalog, Code review's while on (no Routines).
+  const commentSkillCatalog = () => inboxSkillEntries({ codeReview: codeReviewOn(), routines: false }, listReferenceSkills);
   const branchReviewsOn = () => codeReviewOn() && (options.branchReviews ?? loadConfig().inboxBranchReviews === true);
   if (!codeReviewOn()) pulls.forgetSaved();
   /**
@@ -4438,22 +4460,35 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     decision_mode: { on: decisionModeOn(), env: inboxDecisionModeEnvOff() ? false : null },
     // Grid (approval "inbox-agent-grid"): the window's page of work in flight, drawn from what the window already reads.
     grid: { on: gridOn(), env: parseExperimentalEnv("grid") ?? null },
+    persistent_comments: { on: persistentCommentsOn(), env: parseExperimentalEnv("persistent-comments") ?? null },
+    // Not a feature flag: the review loop's Live mode by default (config `reviewLiveMode`), shown under Comments stay after Send.
+    review_live_mode: { on: liveModeDefault(), env: null },
   });
 
   /**
-   * Save `experimental: { grid }`. `validateOnly`: check and write nothing. An older window's Decision mode switch
+   * Save `experimental: { grid }` or `{ persistent_comments }`. `validateOnly`: check and write nothing. An older window's Decision mode switch
    * (`experimental: { decision_mode }`) saves the new setting, as `decision_mode: { on }` does. Remove after one release.
    */
   const saveExperimental = (input: unknown, validateOnly = false) => {
-    const switches = { grid: ["grid", "grid", "Grid"] } as const;
+    const keys = input && typeof input === "object" && !Array.isArray(input) ? Object.keys(input) : [];
+    // The review loop's Live mode by default: config.json `reviewLiveMode`, no env var.
+    if (keys.length === 1 && keys[0] === "review_live_mode") {
+      const on = (input as Record<string, unknown>).review_live_mode;
+      if (typeof on !== "boolean") throw new InboxError("validation_error", "experimental: { review_live_mode: boolean }.", { field: "experimental" });
+      if (validateOnly) return experimentalState();
+      saveConfig({ reviewLiveMode: on });
+      if ((loadConfig().reviewLiveMode === true) !== on) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+      return experimentalState();
+    }
+    const switches = { grid: ["grid", "grid", "Grid"], persistent_comments: ["persistent-comments", "persistentComments", "keeping sent comments in view"] } as const;
     const all = input && typeof input === "object" && !Array.isArray(input) ? Object.entries(input as Record<string, unknown>) : [];
     const legacy = all.find(([key]) => key === "decision_mode");
     const named = all.filter(([key]) => key !== "decision_mode");
     if (all.length === 0 || (legacy && typeof legacy[1] !== "boolean") || named.some(([key, value]) => !Object.hasOwn(switches, key) || typeof value !== "boolean")) {
-      throw new InboxError("validation_error", "experimental: { grid: boolean }.", { field: "experimental" });
+      throw new InboxError("validation_error", "experimental: { grid: boolean } or { persistent_comments: boolean }.", { field: "experimental" });
     }
     if (legacy) saveDecisionMode({ on: legacy[1] }, true);
-    const change: { grid?: boolean } = {};
+    const change: { grid?: boolean; persistentComments?: boolean } = {};
     for (const [key, on] of named as [keyof typeof switches, boolean][]) {
       const [feature, configKey, words] = switches[key];
       // The env var decides (like PLANNOTATOR_INBOX_TAILSCALE): saving to config.json would change nothing.
@@ -4691,6 +4726,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       case "scheduled":
         // A routine changed: its id only, never its prompt or folder. A reader that does not know the kind skips it.
         return { seq: line.seq, kind: line.kind, id: line.id };
+      case "comment_reply":
+        // An agent's reply under a sent comment (experimental "persistent-comments"): the open thread's files read it.
+        // With its message, silent (the message is the news). Sent alone (`call`), it is news itself: the row is unread,
+        // and the window notifies once per call, naming the agent (`from`) and counting the comments (`re`).
+        // A reader that does not know the kind skips it.
+        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id, ...(line.record.call ? { call: line.record.call, from: line.record.from, re: line.record.re } : {}) };
+      case "comment_send":
+        // The person's comments sent to a session (experimental "persistent-comments"): silent, as above.
+        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id };
     }
   };
 
@@ -5138,6 +5182,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
   };
 
+  // The person's comment sends ride the same wake (inbox-comment-send-delivery.ts): one command per item.
+  const wakeCommand = (item: InboxWakeItem, sendNow: boolean, session: string | null): InboxReplyCommand =>
+    commentWakeCommandOf({ store, skillCatalog: commentSkillCatalog, diagramsOn: () => chapterDiagramsOn() }, item, session, {
+      sendNow,
+      url: threadPageUrl(baseUrl, item.thread_id),
+      messageCommand: (message) => replyCommand(message, sendNow, session),
+    });
+
   const bridgeSession = (body: Record<string, unknown>): string => {
     const session = typeof body.session === "string" ? body.session.trim() : "";
     if (!session) throw new InboxError("validation_error", "session: the agent session id is required.", { field: "session" });
@@ -5158,6 +5210,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A busy session that can take an item mid-turn: what has waited long enough goes in now.
     const steer = live.deliveryConnectionOf(session);
     if (sendNow && steer?.busy === true && steer.send_now) autoSendFor(session, tags);
+    // A connection that posts `sends` back with `delivered` gets a thread's comment sends together.
+    const together = body[INBOX_COMMENTS_POLL_FIELD] === true;
     // What waits for this session, and for the sessions its conversation continues that no longer poll
     // (`continues`, inbox-continuations.ts): each worded for the session it waits for.
     // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
@@ -5169,7 +5223,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     };
     const commands = (items = handedOut()) => {
       // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag.
-      const list = [...items.map((item) => replyCommand(item.message, sendNow, item.as)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
+      // With sent comments on (experimental "persistent-comments"): this session's replies carry the comment sends that
+      // ride them, and the sends waiting alone go as commands of their own (inbox-comment-send-delivery.ts).
+      // The sessions this one stands in for (`continues`) too, each item worded for the session it waits for.
+      // A send for two of them (to the session this one continues, tagging this one) goes once, as its recipient's: it
+      // leaves the tag's item, which goes by its oldest send left, or not at all with no message and no send left.
+      const standsFor = new Set([session, ...live.inheritedBy(session)]);
+      const wake = persistentCommentsOn()
+        ? [...store.pendingWakeItemsFor(standsFor, { tags, together, sends: true })].flatMap(([as, list]) =>
+            list.flatMap((one) => {
+              const sends = one.sends.filter((send) => send.to.session === as || !standsFor.has(send.to.session));
+              if (sends.length === one.sends.length) return [{ one, as }];
+              return one.message || sends.length > 0 ? [{ one: { ...one, sends, id: one.message ? one.id : sends[0]!.id }, as }] : [];
+            }),
+          )
+        : [];
+      const ridingKey = (as: string, messageId: string) => `${as}\n${messageId}`;
+      const riding = new Map(wake.flatMap(({ one, as }) => (one.message && one.sends.length > 0 ? [[ridingKey(as, one.message.id), one] as const] : [])));
+      const list = [
+        ...items.map((item) => {
+          const rides = riding.get(ridingKey(item.as, item.message.id));
+          return rides ? wakeCommand(rides, sendNow, item.as) : replyCommand(item.message, sendNow, item.as);
+        }),
+        ...wake.filter(({ one }) => !one.message).map(({ one, as }) => wakeCommand(one, sendNow, as)),
+        ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
       // Handed an item for the running turn: an older connection does not poll again until it goes in.
       if (body[INBOX_STEER_POLLS_POLL_FIELD] !== true && list.some((command) => command.now === true)) live.steerHanded(session);
       return list;
@@ -5200,8 +5277,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
       };
       const timer = setTimeout(finish, waitMs);
+      // The command is worded a microtask after the line that wakes it, once the write that made it is whole: the
+      // person's words and a comment send riding them (a Finish round with words) are written in one turn.
       const unsubscribe = store.subscribe((line) => {
-        if (line.kind === "message" && line.record.author.kind === "person" && live.pendingOf(session, { tags }).length > 0) finish();
+        if (line.kind === "message" && line.record.author.kind === "person" && live.pendingOf(session, { tags }).length > 0) queueMicrotask(finish);
+        if (line.kind === "comment_send" && [...store.pendingWakeItemsFor(new Set([session, ...live.inheritedBy(session)]), { tags, sends: persistentCommentsOn() }).values()].some((list) => list.some((item) => item.sends.length > 0))) queueMicrotask(finish);
       });
       const stopAskWaits = ask.onWaits((waiting) => {
         if (waiting === session) finish();
@@ -5234,7 +5314,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Send now could not go into the running turn: the reply reads as queued again and waits for idle.
     if (body.type === "send_now_failed" && typeof body.id === "string") {
       live.steerDone(session);
-      store.clearDeliverNow(body.id, acting);
+      clearWakeItemNow(store, body.id, acting, persistentCommentsOn());
       return json({ ok: true });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
@@ -5256,10 +5336,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         (marked.deliver_now_by === "auto" ? marked.deliver_now_at : null)
       : null;
     const intoTurn = markedAt ? live.deliveredIntoTurn(session, markedAt) : undefined;
-    const reply = store.recordDelivery(body.id, { host, session: acting, ...(intoTurn !== undefined ? { intoTurn } : {}) });
+    // A command's comment sends (`sends`, from a connection that takes them together) settle with it.
+    const { delivery } = recordWakeDelivery(store, body.id, { host, session: acting, ...(intoTurn !== undefined ? { intoTurn } : {}) }, body.sends, persistentCommentsOn(), [session, ...live.inheritedBy(session)]);
+    const reply = store.message(body.id);
     // The Claude Code mod in a T3 thread's Claude put it in.
-    if (host === INBOX_T3_HOST) noteT3Route({ route: "mod", agent: "claude", thread: reply.thread_id, reply: reply.id });
-    return json({ ok: true, delivery: reply.delivery });
+    if (host === INBOX_T3_HOST && reply) noteT3Route({ route: "mod", agent: "claude", thread: reply.thread_id, reply: reply.id });
+    return json({ ok: true, delivery });
   };
 
   /**
@@ -5375,6 +5457,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farConnection: (session) => farTags.connectionOf(session),
     store,
     serverSession,
+    commentSendsOn: persistentCommentsOn,
     resolveRoot: async (path) => (await projectRoots.resolveNamed(path)).root,
     outdatedOf: (host, plugin, folder) => {
       if (host === "claude-code") {
@@ -5443,6 +5526,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
+    commentCommandOf: (item, session) => wakeCommand(item, false, session),
     // A Codex thread the Inbox launched: its host puts the item in as a turn over the app-server it runs (the launch
     // engine is made below; the wake's first look runs after this function's synchronous part, when it exists).
     // Until it exists, a launched thread's item waits (never `codex queue`), and any other goes the queue's way.
@@ -5450,6 +5534,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: (session) => launchedCodex(session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
+    commentSends: persistentCommentsOn,
     hold: offHold,
     // A Codex thread T3 Code runs: its items go into the T3 thread with T3's own `t3` command (inbox-t3-local.ts).
     t3: t3Local,
@@ -5466,8 +5551,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     environment: agentEnvironment,
     dataDir,
     commandOf: wakeCommandOf,
+    commentCommandOf: (item, session) => wakeCommand(item, false, session),
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item) => withdrawnTidy(item),
+    commentSends: persistentCommentsOn,
     hold: offHold,
     ...options.qwenWake,
   });
@@ -5576,7 +5663,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     try {
       // Its own items, and those of the sessions its conversation continues: their clocks run under this session.
       for (const owed of [session, ...live.inheritedBy(session)]) {
-        store.autoSendDue(owed, { afterMs: live.autoSendAfterMs, tags, clockOf: (id) => live.waitClockOf(session, id) });
+        store.autoSendDue(owed, { afterMs: live.autoSendAfterMs, tags, clockOf: (id) => live.waitClockOf(session, id), commentSends: persistentCommentsOn() });
       }
     } catch (error) {
       process.stderr.write(`Inbox: a reply did not go in by itself: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -5670,6 +5757,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const listener of deliveryListeners) listener(labels, moved, sessions, agents);
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
+
+  // Comment sends (experimental "persistent-comments"): the person's comments as records of their own (packages/server/inbox-comment-sends.ts).
+  const commentSends = createInboxCommentSendRoutes({ store, serverSession, readBody: (req) => readBody(req), json, persistentCommentsOn, tagTargets: live.tagTargets, liveModeDefault });
 
   // Tag an agent on another computer, this Inbox as the thread's computer (inbox-far-tags.ts).
   const farTags = createInboxFarTags({
@@ -9168,6 +9258,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // attachments on the reply, exactly as compose's become a thread's.
             // A replay answers the reply it wrote before anything is copied
             // (its uploads are gone by then); the rest checks the message first.
+            // The person's Finish round riding this reply (comment sends, experimental): checked before anything is written.
+            const finish = commentSends.finishRequest(body.finish_round);
             // A reply to an earlier run of a routine says that run ended (inbox-scheduled.ts); a replay answers as before.
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
             const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
@@ -9198,6 +9290,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 // Sent from the thread's canvas: what they drew or picked, read from the stored scene, or from the reply's
                 // own scene file when the save of it never landed (inbox-canvas.ts).
                 ...(body.sketch && canvasCap.on() ? (() => { const thread = store.message(messageId)?.thread_id; const sketch = thread ? canvas.replySketch(thread, body.sketch, attachments) : undefined; return sketch ? { sketch } : {}; })() : {}),
+                // Comments still open from earlier rounds go again with a reply that carries comments itself (experimental
+                // "persistent-comments"): a linked machine's Send, whose comments travel in its replies and which no Finish
+                // names; with comment sends a Send carries none (a guided review's go with its verdict) and a Finish names them.
+                carry_open_comments: persistentCommentsOn() && Array.isArray(body.annotation_ids) && body.annotation_ids.some((id) => typeof id === "string" && !!store.annotation(id) && !store.annotation(id)!.guide),
                 // A verdict on a review (Approve / Send feedback in the review's header): only while Code review is on.
                 ...(body.review_verdict !== undefined && body.review_verdict !== null
                   ? codeReviewOn()
@@ -9233,6 +9329,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (!result.replayed) noteSend(req, body, result.reply);
             // Written: the new session starts before anything else this Send tidies, so nothing after can leave it unstarted.
             replyLaunch.settle(launching, { message: result.reply, replayed: result.replayed });
+            // Written in this same turn as the reply, so the wake that hands the words out hands the Finish with them.
+            const finished = commentSends.finishWith(result.reply, finish);
             // The Send that carried the reply box's draft: its words go (a replay too, since the first one sent them)
             // while it is the draft those words were saved as (`updated_at`), with the files this Send carried (a file
             // it did not carry stays, as a draft of files only); or it goes whole while it holds exactly those words
@@ -9273,6 +9371,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               reply: result.reply,
               replayed: result.replayed,
               ...(threadRead ? { thread_read: threadRead } : {}),
+              ...(finished ?? {}),
             });
           }
           case "reask": {
@@ -9358,6 +9457,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Thread steps (approval "inbox-thread-steps"): a thread's lists with each session's presence (packages/server/inbox-steps.ts).
       const steps = stepsRoute.route(req, path);
       if (steps) return steps;
+      const sent = await commentSends.route(req, path);
+      if (sent) return sent;
       // A thread's canvas (inbox-canvas.ts): the window's read and save, and its answers to the server's drawing jobs.
       // Only while the canvas is on (Settings → Capabilities); off, every one is refused and nothing stored is touched.
       if (/^\/api\/inbox\/threads\/[A-Za-z0-9_]+\/canvas(\/picture|\/undo|\/files)?$/.test(path) || /^\/api\/inbox\/threads\/[A-Za-z0-9_]+\/canvas\/files\/[A-Za-z0-9_-]+$/.test(path) || path === "/api/inbox/canvases" || path.startsWith("/api/inbox/canvas/jobs/")) {
@@ -9474,7 +9575,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // tailnet listener's dispatch.
   const loopbackFetch = async (req: Request): Promise<Response> => encodeInboxResponse(req, await fetch(req));
 
-  attachmentRoutes = createInboxAttachmentRoutes({ store, serverSession, readBody, streamIdleMs: options.streamIdleMs, scheduleImageCapture: imageCapture.schedule });
+  attachmentRoutes = createInboxAttachmentRoutes({ store, serverSession, readBody, streamIdleMs: options.streamIdleMs, scheduleImageCapture: imageCapture.schedule, persistentCommentsOn, liveComment: commentSends.live, liveMode: commentSends.liveMode, liveModeDefault, liveCommentReplyAgain: commentSends.liveReplyAgain });
   const started = startOnLoopback(loopbackFetch, previous?.port ?? null);
   server = started.server;
   portChanged = started.portChanged;

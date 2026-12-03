@@ -19,6 +19,7 @@ import type {
   InboxThread,
 } from "./inbox-types";
 import type { LinkThroughView } from "./inbox-link-through";
+import type { InboxCommentSend } from "./inbox-comment-sends";
 
 /** The list model's tags (ListModel extends this). */
 export interface ListTagsFields {
@@ -234,6 +235,9 @@ export interface ReplyResult {
   replayed: boolean;
   /** Asked with `with_thread`: the thread as a read of it answers now (the sent reply in it). Absent from an older Inbox. */
   thread_read?: ThreadModel;
+  /** The Finish round that rode this reply (`finish_round`, comment sends): the sends it wrote, or why it did not go (the reply went). */
+  comment_sends?: InboxCommentSend[];
+  finish_refused?: { code: string; message: string };
   /** To another machine: held in this Inbox's outbox until that machine's Inbox answers (the thread shows it waiting). */
   held?: OutboxView;
 }

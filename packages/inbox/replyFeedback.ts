@@ -6,18 +6,23 @@
  * A Send carries the person's comments as Plannotator's feedback text
  * (`attachmentFeedback`): "# Feedback on your messages", "# Feedback on the
  * attached files" and "# Feedback on the guided review", each with `##` file
- * or message headings and `###` comments. That text is what the agent gets
- * and it is kept as it is. When the window draws the person's own reply, the
+ * or message headings and `###` comments; with experimental
+ * "persistent-comments", the person's replies under their sent comments go
+ * under "# Feedback on comment threads", and a reply also sends the comments
+ * still open under "# Feedback on comments still open"
+ * (packages/core/inbox-comment-threads.ts).
+ * That text is what the agent gets and it is kept as it is. When the window draws the person's own reply, the
  * feedback is drawn as a block of its own (`[data-reply-feedback]` in
  * `MessageBody`), whose headings inbox.css sets at text size, so it reads as
  * part of the reply and not as page headings. Display only: an agent's
  * message, and every other surface, draws its headings as before.
  */
 import { codeFenceCloseIndex } from '@plannotator/core/markdown-structure';
+import { INBOX_COMMENT_REPLIES_TITLE, INBOX_OPEN_COMMENTS_TITLE } from '@plannotator/core/inbox-comment-threads';
 import { ATTACHMENT_FEEDBACK_HEADING, GUIDE_FEEDBACK_TITLE, LIVE_SITE_FEEDBACK_HEADING, MESSAGE_FEEDBACK_HEADING, OWN_MESSAGE_FEEDBACK } from './attachments';
 
 /** The headings the export opens each feedback section with (the ones the reply's feedback block is split at). */
-const FEEDBACK_HEADINGS = new Set([MESSAGE_FEEDBACK_HEADING.title, OWN_MESSAGE_FEEDBACK.title, ATTACHMENT_FEEDBACK_HEADING.title, GUIDE_FEEDBACK_TITLE].map((title) => `# ${title}`));
+const FEEDBACK_HEADINGS = new Set([MESSAGE_FEEDBACK_HEADING.title, OWN_MESSAGE_FEEDBACK.title, ATTACHMENT_FEEDBACK_HEADING.title, GUIDE_FEEDBACK_TITLE, INBOX_COMMENT_REPLIES_TITLE, INBOX_OPEN_COMMENTS_TITLE].map((title) => `# ${title}`));
 /** Every heading a Send's feedback can start with: those, and comments on a running app's pages. */
 const ANY_FEEDBACK_HEADING = new Set([...FEEDBACK_HEADINGS, `# ${LIVE_SITE_FEEDBACK_HEADING.title}`]);
 /**

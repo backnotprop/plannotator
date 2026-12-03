@@ -15,6 +15,7 @@ import { LinearKeySettings } from './LinearKeySettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AgentStatusRow } from '../agents/AgentStatusSwitch';
 import { ContentsDotsRow } from '../parts/ContentsDotsRow';
+import { PersistentCommentsRows } from '../parts/PersistentCommentsRows';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
@@ -94,8 +95,8 @@ export interface SettingsPageProps {
   context: ConnectContext | null;
   error: string | null;
   onToggleTool: (host: AgentToolHost, next: boolean) => void;
-  /** Settings → Capabilities → Experimental: Grid's switch. Absent (or an Inbox that reports no Grid): no Grid row. */
-  onToggleExperimental?: (next: boolean, feature?: 'grid') => void;
+  /** Settings → Capabilities → Experimental: Grid's and persistent comments' switches. Absent (or an Inbox that reports neither): no such row. */
+  onToggleExperimental?: (next: boolean, feature?: 'grid' | 'persistent_comments' | 'review_live_mode') => void;
   /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
   onToggleDecisionMode?: (next: boolean) => void;
   /** Settings → General: "Open Plannotator at plannotator.localhost" (#2184). Absent: no row. */
@@ -603,7 +604,7 @@ function CapabilitiesSection({
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
   experimental: InboxExperimentalSettings | null;
-  onToggleExperimental?: (next: boolean, feature?: 'grid') => void;
+  onToggleExperimental?: (next: boolean, feature?: 'grid' | 'persistent_comments' | 'review_live_mode') => void;
   /** The Experimental group's heading, where `#settings/experimental` lands. */
   experimentalHeading: RefObject<HTMLHeadingElement | null>;
   /** Full Inbox and its switch (FullInboxRow.tsx): while it is off (code review only), no Code review, Board, Checklist or Routines row. */
@@ -627,6 +628,7 @@ function CapabilitiesSection({
   const floatRow = floatDrafts && onToggleFloatDrafts;
   const decisionRow = decisionMode && onToggleDecisionMode;
   const gridRow = experimental?.grid && onToggleExperimental;
+  const persistentRow = experimental?.persistent_comments && onToggleExperimental;
   return (
     <>
       {(fullInboxRow || boardRow || stepsRow || decisionRow || scheduledRow || codeReviewRow) && (
@@ -745,7 +747,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(gridRow || broRow || floatRow) && (
+      {(gridRow || persistentRow || broRow || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -766,6 +768,7 @@ function CapabilitiesSection({
                 </span>
               </div>
             )}
+            <PersistentCommentsRows experimental={experimental} onToggle={onToggleExperimental} />
             {broRow && (
               <div className="ib-prow" data-settings-bro="">
                 <span className="ib-txt">
@@ -1093,7 +1096,7 @@ export function SettingsPage(props: SettingsPageProps) {
   if (section !== 'capabilities') landing.current = false;
   const experimentalShown =
     section === 'capabilities' &&
-    ((!!settings?.experimental?.grid && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+    (((!!settings?.experimental?.grid || !!settings?.experimental?.persistent_comments) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -1195,7 +1198,7 @@ export function SettingsPage(props: SettingsPageProps) {
         return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.persistent_comments?.on ? 'Comments stay after Send' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }

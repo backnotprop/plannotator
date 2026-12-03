@@ -25,12 +25,13 @@
  * No state is duplicated — all props are passed through from App.tsx.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnnotationToolstrip } from './AnnotationToolstrip';
 import { DocBadges } from './DocBadges';
 import {
   getScrollViewportIntersectionRoot,
   useScrollViewport,
+  useScrollViewportPinnedBottom,
 } from '../hooks/useScrollViewport';
 import type { EditorMode, InputMethod } from '../types';
 import type { PlanDiffStats } from '../utils/planDiffEngine';
@@ -118,7 +119,9 @@ export const StickyHeaderLane: React.FC<StickyHeaderLaneProps> = ({
 }) => {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const [isStuck, setIsStuck] = useState(false);
+  const [pinnedBottom, setPinnedBottom] = useState<number | null>(null);
   const [wrapperWidth, setWrapperWidth] = useState(0);
   const [actionsWidth, setActionsWidth] = useState(0);
   const scrollViewport = useScrollViewport();
@@ -197,6 +200,28 @@ export const StickyHeaderLane: React.FC<StickyHeaderLaneProps> = ({
     return () => observer.disconnect();
   }, [scrollViewport, sticky]);
 
+  // Pinned, the bar spans its lane's top to here (a comment box's head pins
+  // under it). The top is read from the lane's classes, which change with the
+  // narrow layout and at the md breakpoint.
+  useLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
+    const bar = barRef.current;
+    if (!sticky || !wrapper || !bar) {
+      setPinnedBottom(null);
+      return;
+    }
+    const measure = () => setPinnedBottom((Number.parseFloat(window.getComputedStyle(wrapper).top) || 0) + bar.offsetHeight);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(bar);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [sticky, isNarrow]);
+  useScrollViewportPinnedBottom('--pn-sticky-header-lane-bottom', pinnedBottom);
+
   return (
     <>
       {/* Sentinel — present only for sticky positioning. It sits at the top of
@@ -239,6 +264,7 @@ export const StickyHeaderLane: React.FC<StickyHeaderLaneProps> = ({
 
             `inert` removes the bar from the tab order whenever it is hidden. */}
         <div
+          ref={barRef}
           inert={!isVisible || undefined}
           className={`absolute left-3 md:left-5 top-0 inline-flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 overflow-hidden rounded-lg py-1 md:py-1.5 ${
             showChrome ? 'bg-card/95 backdrop-blur-sm shadow-sm border border-border/30' : ''

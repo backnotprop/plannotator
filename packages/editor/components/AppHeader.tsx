@@ -92,6 +92,14 @@ interface AppHeaderProps {
   /** `:::question` progress: the "N/M answered" chip beside the decision
    *  control. Absent (or total 0): no chip. */
   questionProgress?: { done: number; total: number; hasOpen: boolean; onJump: () => void };
+  /** The review loop's count, informative only ("Round 2 · 3 open"): the
+   *  round under way and the sent threads still open (experimental
+   *  "persistent-comments"). Absent: nothing. */
+  reviewRound?: { round: number; open: number };
+  /** The review loop's Live mode switch: on, every thread is live and each
+   *  new comment goes as soon as it is saved (experimental
+   *  "persistent-comments"). Absent: no switch. */
+  reviewLiveMode?: { on: boolean; onToggle: () => void };
   /** Plan review's decision control (#1057): the same DecisionControl as
    *  annotate, without the ghost Close (a plan review ends with a decision).
    *  App owns the spec and every handler; `menuFooter` carries the OpenCode
@@ -221,6 +229,8 @@ export const AppHeader = React.memo<AppHeaderProps>(({
   callbackShareUrlReady,
   canShareCurrentSession,
   questionProgress,
+  reviewRound,
+  reviewLiveMode,
   annotateDecision,
   planDecision,
   decisionNoteRequest,
@@ -373,6 +383,25 @@ export const AppHeader = React.memo<AppHeaderProps>(({
 
         {!compactTouchLayout && isApiMode && (!linkedDocIsActive || annotateMode) && !archiveMode && !goalSetupMode && (
           <>
+            {reviewRound && (
+              <span data-review-loop-count="" className="mr-1 hidden whitespace-nowrap text-[11px] text-muted-foreground md:inline">
+                Round {reviewRound.round} · {reviewRound.open} open
+              </span>
+            )}
+            {reviewLiveMode && (
+              <button
+                type="button"
+                data-review-live-mode=""
+                aria-pressed={reviewLiveMode.on}
+                onClick={reviewLiveMode.onToggle}
+                title={reviewLiveMode.on
+                  ? 'Live mode is on: every thread is live and each new comment goes as soon as it is saved. Click to turn it off.'
+                  : 'Turn Live mode on: every thread live, and each new comment sent as soon as it is saved.'}
+                className={`mr-1 hidden items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] md:inline-flex ${reviewLiveMode.on ? 'ib-sentc-chip ib-sentb-live' : 'border border-border/60 text-muted-foreground hover:text-foreground'}`}
+              >
+                {'\u26a1'} Live mode
+              </button>
+            )}
             {questionProgress && questionProgress.total > 0 && (
               <QuestionProgressChip
                 done={questionProgress.done}

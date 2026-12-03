@@ -277,6 +277,81 @@ export interface InboxAnnotationRecord {
   removed_at: string | null;
   /** The person's reply that carried it, or null while it waits for a Send. */
   sent_reply_id: string | null;
+  /**
+   * A sent comment whose words the window no longer found in the file it
+   * shows: when that was seen; null or absent while they are found
+   * (additive; experimental "persistent-comments", inbox-comment-threads.ts).
+   */
+  unanchored_at?: string | null;
+  /**
+   * A sent comment the person resolved: when; null or absent while it is
+   * open. Only the person sets or clears it (additive; experimental
+   * "persistent-comments", inbox-comment-threads.ts).
+   */
+  resolved_at?: string | null;
+  /**
+   * A sent comment or sub-thread the person turned Live on: when; null or
+   * absent while off. Under it, the person's replies go on their own as they
+   * are saved. Only the person sets or clears it (additive; experimental
+   * "persistent-comments", inbox-comment-sends.ts `inboxLiveCommentThreads`).
+   */
+  live_at?: string | null;
+  /**
+   * A sent comment or sub-thread the person turned Unlive while its thread's
+   * Live mode was on: when; null or absent otherwise. It keeps the thread out
+   * of that Live mode until the mode comes on again (additive; experimental
+   * "persistent-comments", review-loop-threads.ts `reviewLiveThreads`).
+   */
+  unlive_at?: string | null;
+  /**
+   * The person's reply under a sent comment: that comment's id (additive;
+   * experimental "persistent-comments", inbox-comment-threads.ts). A draft
+   * until a Send carries it, like any comment; its target and anchor are the
+   * comment's, so an older reader sees a comment on the same words.
+   */
+  re?: string;
+  /**
+   * A sub-thread: the person's comment on a passage of one message of a
+   * comment thread (a sent comment, a reply under one, or another
+   * sub-thread), named by that message's id (additive; experimental
+   * "persistent-comments", inbox-comment-threads.ts). A draft until a Send
+   * carries it, then a thread of its own: replies, resolution, sub-threads.
+   * Its target is its thread's first comment's, so it lives where that
+   * comment does; the passage is its annotation's `originalText`.
+   */
+  parent?: string;
+  /** A sub-thread's passage: where it starts in its parent's words as drawn (packages/core/passage.ts). */
+  quote_offset?: number;
+}
+
+/**
+ * An agent's reply under a comment the person sent (experimental
+ * "persistent-comments"; send_message's `comment_replies`): its own record kind,
+ * `comment_reply` in `comment-replies.jsonl`, which a reader that does not
+ * know the kind skips. Written once: never edited, removed, sent or
+ * resolved, and never the person's (`re` and `from`, as a Shape answer's).
+ */
+export interface InboxCommentReplyRecord {
+  /** `rep_…` (inboxCommentReplyId). */
+  id: string;
+  project_id: string;
+  thread_id: string;
+  /** The sent comment it is under. */
+  re: string;
+  /** The agent session that wrote it, as a message's author. */
+  from: { kind: "agent"; host: string | null; session: string | null; name: string | null };
+  /** The agent's message it came with (send_message's `comment_replies`): a retry of that send answers with these. Absent for replies sent alone (`call`). */
+  message_id?: string;
+  /**
+   * Replies sent alone, with no message (send_message's `comment_replies`
+   * without a body): the id the replies of that call share (`call_…`), so
+   * the person is told of them once, and the call's `idempotency_key` when
+   * it had one, so a retry answers with these.
+   */
+  call?: string;
+  idempotency_key?: string;
+  text: string;
+  created_at: string;
 }
 
 export const INBOX_ANNOTATION_CURRENT = "current";

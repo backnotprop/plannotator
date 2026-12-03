@@ -73,6 +73,8 @@ import { createExternalAnnotationHandler } from "./external-annotations";
 import { isWSL } from "./browser";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control";
+import { createServerReviewLoop, handleReviewLoopRequest, type ReviewLoopLaunch } from "./review-loop";
+import { readReviewEnd } from "@plannotator/shared/review-loop";
 import { countUnsentDraftComments } from "@plannotator/shared/host-control";
 import { isAIEndpointPath, isLongLivedAIEndpointPath, type AIEndpoints, type SessionBridge } from "@plannotator/ai";
 import { isArchiveDocumentMutation } from "@plannotator/shared/archive-mode";
@@ -170,6 +172,15 @@ export interface ServerOptions {
    * Default false, so an unknown host is never offered a row that loses text.
    */
   approvalNotesSupported?: boolean;
+  /**
+   * The review loop (experimental "persistent-comments",
+   * packages/shared/review-loop.ts): the agent session and review id the host
+   * that launched this review named. With the setting on and a host that
+   * carries sends, a round of comments goes to the agent without a decision,
+   * and the revised plan comes back into the same tab (`updatePlan`). Absent:
+   * off, today's single decision.
+   */
+  reviewLoop?: ReviewLoopLaunch;
 }
 
 /** What `updatePlan` did with a revised plan pushed into the open review. */
@@ -200,6 +211,8 @@ export interface ServerResult {
      *  (`answersOnly: true` on /api/deny). Consumers pick the
      *  `plan.answered` prompt through `composePlanDeniedMessage`. */
     answersOnly?: boolean;
+    /** The review loop ran: how it ended (`readReviewEnd`), a line of its own for the agent. */
+    reviewEnd?: string;
   }>;
   /** Wait for user to close (archive mode only) */
   waitForDone?: () => Promise<void>;
@@ -353,12 +366,15 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    /** The review loop ran: how it ended, a line of its own for the agent. */
+    reviewEnd?: string;
   }) => void;
   let decisionPromise: Promise<{
     approved: boolean;
     feedback?: string;
     savedPath?: string;
     agentSwitch?: string;
+    reviewEnd?: string;
     permissionMode?: string;
     answersOnly?: boolean;
   }>;
@@ -385,6 +401,18 @@ export async function startPlannotatorServer(
     // Never-resolving promise — archive mode uses waitForDone instead
     decisionPromise = new Promise(() => {});
   }
+
+  // The review loop (packages/shared/review-loop.ts): its journal is the plan's
+  // history chain, so a plan sent back for a round keeps its threads.
+  const reviewLoop = createServerReviewLoop({
+    launch: mode === "archive" ? undefined : options.reviewLoop,
+    target: mode !== "archive" && project && historySlug ? { kind: "plan", project, slug: historySlug } : null,
+    root: process.cwd(),
+    carrier: () => aiRuntime?.sends ?? null,
+    broadcast: (event) => externalAnnotations?.broadcast(event),
+    hostToken: hostControlToken,
+    getServerPort: () => boundPort,
+  });
 
   // Durable feedback archive: append the decision (and any notes the reviewer
   // attached) to feedback/{project}/index.jsonl at settlement time.
@@ -477,6 +505,9 @@ export async function startPlannotatorServer(
             control: hostControl,
           });
           if (hostControlResponse) return hostControlResponse;
+
+          const reviewLoopResponse = await handleReviewLoopRequest(req, url, reviewLoop);
+          if (reviewLoopResponse) return reviewLoopResponse;
 
           // API: Get a specific plan version from history
           if (url.pathname === "/api/plan/version") {
@@ -618,7 +649,7 @@ export async function startPlannotatorServer(
               return Response.json({ error: "Cross-origin config writes are not allowed" }, { status: 403 });
             }
             try {
-              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
+              const body = (await req.json()) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; reviewLiveMode?: unknown; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
               const toSave: Record<string, unknown> = {};
               // OpenCode's agent switch (#1390): a known shape or nothing is saved.
               const agentSwitch = agentSwitchConfigToSave(body);
@@ -639,6 +670,7 @@ export async function startPlannotatorServer(
               // The agent tool switch: boolean only; it applies to the next session.
               if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
               if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
+              if (typeof body.reviewLiveMode === "boolean") toSave.reviewLiveMode = body.reviewLiveMode;
               if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
               if (body.pfmReminder !== undefined) toSave.pfmReminder = body.pfmReminder;
               // The cookie switch (#2184): its own write, which never replaces another urlHost;
@@ -931,7 +963,10 @@ export async function startPlannotatorServer(
             // Use permission mode from client request if provided, otherwise fall back to hook input
             const effectivePermissionMode = requestedPermissionMode || permissionMode;
             decisionSettled = true;
-            resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode });
+            const reviewEnd = readReviewEnd(rawApproveBody);
+            resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode, ...(reviewEnd ? { reviewEnd } : {}) });
+            // Approving ends the review loop's review: its journal goes.
+            void reviewLoop.approved();
             return Response.json({ ok: true, savedPath });
           }
 
@@ -1014,6 +1049,7 @@ export async function startPlannotatorServer(
     stopPromise ??= (async () => {
       try {
         closeAllFileBrowserWatchers();
+        reviewLoop.dispose();
         aiRuntime?.dispose();
       } finally {
         await server.stop(true);

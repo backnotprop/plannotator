@@ -12,6 +12,7 @@ import { getAllowedRootPaths, isDocServeAllowed } from "../generated/doc-resolve
 import { countUnsentDraftComments, hostSessionClosedEvent, type HostCloseOutcome } from "../generated/host-control.ts";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "../generated/server-session.ts";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control.ts";
+import { createPiReviewLoop, handleReviewLoop } from "./review-loop.ts";
 import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts";
 import { createRequestHostGuard } from "./request-host-guard.ts";
 import { isSameOriginRequest, refuseCrossOriginWrite } from "./request-origin-guard.ts";
@@ -358,6 +359,16 @@ export async function startPlanReviewServer(options: {
 	const aiRuntime = options.mode !== "archive" && resolveAIEnabled()
 		? await createPiAIRuntime({ cwd: sessionRoot(), sessionBridge: options.sessionBridge, getServerPort: () => boundPort })
 		: null;
+	// The review loop (packages/shared/review-loop.ts): off in Pi, which tags no
+	// agent session for it; its paths answer as in the Bun server.
+	const reviewLoop = createPiReviewLoop({
+		target: options.mode !== "archive" && project && historySlug ? { kind: "plan", project, slug: historySlug } : null,
+		root: process.cwd(),
+		carrier: () => aiRuntime?.sends ?? null,
+		broadcast: (event) => externalAnnotations?.broadcast(event),
+		hostToken: hostControlToken,
+		getServerPort: () => boundPort,
+	});
 
 	/**
 	 * A decision body names the revision the tab was showing. A number that
@@ -393,6 +404,7 @@ export async function startPlanReviewServer(options: {
 		const url = requestUrl(req);
 
 		if (handleHostControl(req, res, url, { token: hostControlToken, getServerPort: () => boundPort, control: hostControl })) return;
+		if (await handleReviewLoop(req, res, url, reviewLoop)) return;
 		if (await handleRefCards(req, res, url, refCards, serverSession)) return;
 		if (refuseReferenceRead(req, res, url, sessionRootPaths)) return;
 
@@ -500,7 +512,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; reviewLiveMode?: unknown; conventionalLabels?: unknown[] | null; pfmReminder?: boolean };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -521,6 +533,7 @@ export async function startPlanReviewServer(options: {
 				// The agent tool switch: boolean only; it applies to the next session.
 				if (typeof body.agentTool === "boolean") toSave.agentTool = body.agentTool;
 				if (body.conventionalComments !== undefined) toSave.conventionalComments = body.conventionalComments;
+				if (typeof body.reviewLiveMode === "boolean") toSave.reviewLiveMode = body.reviewLiveMode;
 				if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
 				if (body.pfmReminder !== undefined) toSave.pfmReminder = body.pfmReminder;
 				// The cookie switch (#2184): its own write, which never replaces another urlHost;
@@ -779,6 +792,8 @@ export async function startPlanReviewServer(options: {
 				agentSwitch,
 				permissionMode: effectivePermissionMode,
 			});
+			// Approving ends the review loop's review: its journal goes.
+			void reviewLoop.approved();
 			json(res, { ok: true, savedPath });
 		} else if (url.pathname === "/api/deny" && req.method === "POST") {
 			let body: Record<string, unknown> = {};
@@ -904,6 +919,7 @@ export async function startPlanReviewServer(options: {
 			// try/finally: a throwing dispose must never leave the listener bound.
 			try {
 				closeAllFileBrowserWatchers();
+				reviewLoop.dispose();
 				aiRuntime?.dispose();
 			} finally {
 				// Before closeAllConnections, or a session-closed just sent is lost.

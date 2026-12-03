@@ -119,7 +119,7 @@ test.skipIf(!hasDom)("words in an agent's message: Delete, Comment, 👍 (plan r
   };
   const feedback = attachmentFeedback([record], [], new Map(), '/work/widgets');
   expect(feedback).toContain(`(${MESSAGE_ID})`);
-  expect(feedback).toContain('### 1. Remove this: "and a 429 waits for Retry-After"\n> I don\'t want this in your message.');
+  expect(feedback).toContain(`### 1. Remove this: "and a 429 waits for Retry-After" (id ${saved[0]!.id})\n> I don't want this in your message.`);
 });
 
 test.skipIf(!hasDom)("the person's own message opens no toolbar, Delete included", async () => {
