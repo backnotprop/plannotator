@@ -495,10 +495,12 @@ logs a `self-heal:` line, and each reason a waiting reply is not submitted
 is logged. For a conversation that goes on under a new session id (#4208),
 each instance a module makes logs the session it serves now and the one
 before (`inbox: this module serves session …`; every line carries its
-module's tag, so two processes on one conversation and one process moving
-between its ids read apart), each item handed to the link names the session
-it polled as, and each `continued-in` look logs what it found or how many
-folders failed (ids and counts, never a path). The launch
+module's tag and its process's pid, so a reloaded module, a second process
+on one conversation and one process moving between its ids read apart), each
+item handed to the link names the session it polled as, and each
+`continued-in` look logs what it found, how many folders it read in full and
+how many only for recent records, and which of those looks failed with which
+exit code (ids, counts and exit codes, never a path). The launch
 directory is created owner-only (`umask 077`, `chmod 700`) before `stdin` is
 written; once a decision is delivered its files are removed (`cleanupArgv`),
 except `feedback.md`, which Claude reads afterwards. A launch whose server
@@ -601,7 +603,9 @@ or not. A live server always keeps its record; this session's dead servers are
 left to the timer, which reports them. The store is read again before the
 write, so a record another process added meanwhile is kept.
 The debug log (`PLANNOTATOR_MOD_DEBUG=1`) is appended (`debugAppendArgv`,
-O_APPEND) with a per-process tag on every line, because rewriting the whole
+O_APPEND) with a tag on every line (`[<per-module-load hex> pid <pid>]`;
+the pid is the shell's parent, asked twice as for the launch lease, `?` when
+unknown), because rewriting the whole
 file from each process's own buffer clobbered the other's lines and left NUL
 bytes. Past 1 MiB it is rotated to `debug.log.1` under a lock
 (`debug.log.rotating`, mkdir; one older than a minute is a dead writer's) with
@@ -1523,8 +1527,13 @@ or broken record is nothing. The work is capped: the last 64 MB of each
 transcript (`TRANSCRIPT_CONTINUED_IN_READ_BYTES`), streamed through `grep` a
 line at a time and never held whole, the 200 most recently written transcripts
 of a folder (`TRANSCRIPT_CONTINUED_IN_FILES_MAX`), each file's last 4 records,
-and 20 s a look (`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`; a look that runs out
-finds nothing). Looked for at the session's first poll in a process and, while
+and 20 s a look (`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`; a full look that runs out
+finds nothing). One failed full look changes nothing: the next look is full
+again. After two full looks in a row fail in a folder, looks there read only
+the last 1 MiB of the newest 50 files for an hour
+(`TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS`), then the next look is full again; a
+full look that works starts the count again. Looked for at the session's first
+poll in a process and, while
 nothing is found, 5 more times over about a minute (the record is written just
 after the new session starts), then once every 10 minutes
 (`TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS`); once found, kept for the session in

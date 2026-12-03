@@ -703,6 +703,12 @@ export const TRANSCRIPT_CONTINUED_IN_RETRY_MS = 2_000
 export const TRANSCRIPT_CONTINUED_IN_LOOKS_MAX = 6
 /** After those, while nothing is found: one more look this often (a record this module could not read before, a folder that came late). */
 export const TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS = 10 * 60_000
+/** After full looks in a folder fail TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX times in a row: the next full look there waits this long, and looks meanwhile read only recent records. */
+export const TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS = 60 * 60_000
+/** Full looks in a row that fail before a folder's full looks are put off: one failure alone may be passing. */
+const TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX = 2
+const TRANSCRIPT_CONTINUED_IN_RECENT_BYTES = 1024 * 1024
+const TRANSCRIPT_CONTINUED_IN_RECENT_FILES = 50
 /** The longest line of sessions followed back (the poll's `continues` takes as many). */
 export const TRANSCRIPT_CONTINUED_IN_CHAIN_MAX = 8
 
@@ -757,6 +763,8 @@ export class TranscriptContinuedIn {
   private settled: string[] | null = null
   private retryAt = Number.NEGATIVE_INFINITY
   private looks = 0
+  /** Per folder: full looks failed in a row, and when the next full look may run. */
+  private readonly fullLookFailed = new Map<string, { inARow: number; retryAt: number }>()
 
   constructor(
     private readonly host: Pick<Host, 'run' | 'now'> & Partial<Pick<Host, 'debug'>>,
@@ -778,14 +786,30 @@ export class TranscriptContinuedIn {
       if (folder && folder !== path && !folders.includes(folder)) folders.push(folder)
     }
     const handovers: { from: string; to: string }[] = []
-    /** Folders whose look failed: the shell's exit code, or `stopped` (it threw: the time ran out, or it never ran). */
-    const failed: string[] = []
+    /** Debug log only: looks that read the whole folder (the rest read only recent records). */
+    let fullLooks = 0
+    /** Debug log only: each failed look, full or recent, with the shell's exit code or `stopped` (it threw: the time ran out, or it never ran). */
+    const lookFailures: string[] = []
     for (const folder of folders) {
+      const failed = this.fullLookFailed.get(folder)
+      const fullLook = !failed || now >= failed.retryAt
+      const readBytes = fullLook ? TRANSCRIPT_CONTINUED_IN_READ_BYTES : TRANSCRIPT_CONTINUED_IN_RECENT_BYTES
+      const files = fullLook ? TRANSCRIPT_CONTINUED_IN_FILES_MAX : TRANSCRIPT_CONTINUED_IN_RECENT_FILES
       const result = await this.host
-        .run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, String(TRANSCRIPT_CONTINUED_IN_READ_BYTES), String(TRANSCRIPT_CONTINUED_IN_FILES_MAX)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+        .run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, String(readBytes), String(files)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
         .catch(() => null)
-      if (result && result.exitCode === 0) handovers.push(...transcriptHandoversOf(result.stdout))
-      else failed.push(result ? `exit ${result.exitCode}` : 'stopped')
+      if (fullLook) fullLooks += 1
+      if (result?.exitCode !== 0) lookFailures.push(`${fullLook ? 'full' : 'recent'} ${result ? `exit ${result.exitCode}` : 'stopped'}`)
+      if (result?.exitCode === 0) {
+        if (fullLook) this.fullLookFailed.delete(folder)
+        handovers.push(...transcriptHandoversOf(result.stdout))
+      } else if (fullLook) {
+        // One failure may be passing: the next look is full again, so a buried hand-over is still found within seconds.
+        // Failing again in a row: leave the deep scan for a while, and read only recent records so a fresh hand-over is still found.
+        const inARow = (failed?.inARow ?? 0) + 1
+        const retryAt = inARow >= TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX ? now + TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS : Number.NEGATIVE_INFINITY
+        this.fullLookFailed.set(folder, { inARow, retryAt })
+      }
     }
     const line = transcriptContinuedLineOf(handovers, this.sessionId)
     if (line.length > 0) this.settled = line
@@ -794,7 +818,8 @@ export class TranscriptContinuedIn {
     if (this.host.debug) {
       const took = (await this.host.now()) - now
       const outcome = line.length > 0 ? `continues ${line.join(', ')}` : 'nothing found'
-      this.host.debug(`inbox: continued-in look ${this.looks} for ${this.sessionId}: ${outcome}; ${folders.length} folders${failed.length > 0 ? `, ${failed.length} failed (${failed.join(', ')})` : ''}; ${took} ms`)
+      const failures = lookFailures.length > 0 ? `, ${lookFailures.length} failed (${lookFailures.join(', ')})` : ''
+      this.host.debug(`inbox: continued-in look ${this.looks} for ${this.sessionId}: ${outcome}; ${folders.length} folders (${fullLooks} full, ${folders.length - fullLooks} recent)${failures}; ${took} ms`)
     }
     return line
   }

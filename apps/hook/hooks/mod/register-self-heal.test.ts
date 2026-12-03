@@ -33,7 +33,7 @@ const REGISTRY = JSON.stringify({ v: 1, pid: 4242, port: 5150, token: 't'.repeat
 const DEBUG_LOG = `${DATA}/claude-code-mod/debug.log`
 
 /** The engine beneath the mod: files, a clock the test moves, and the timers it arms (the test fires them). */
-function engine(options: { debug?: boolean } = {}) {
+function engine(options: { debug?: boolean; pid?: string } = {}) {
   const files = new Map<string, string>([
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
@@ -55,6 +55,8 @@ function engine(options: { debug?: boolean } = {}) {
     sessionId: SESSION,
     /** The lines the mod appended to its debug log (`PLANNOTATOR_MOD_DEBUG=1`). */
     debugLines: [] as string[],
+    /** What the shell says its parent is: the Claude Code process the mod runs in. */
+    pid: options.pid ?? '4242',
     /** Set: `$.session.id()` never answers. */
     idHangs: false,
     live: (ms: number) => timers.filter((timer) => timer.live && timer.ms === ms),
@@ -94,6 +96,7 @@ function engine(options: { debug?: boolean } = {}) {
       process: {
         run: async (argv: readonly string[], options?: { stdin?: string }) => {
           if (argv.includes(DEBUG_LOG) && options?.stdin) world.debugLines.push(...options.stdin.split('\n').filter(Boolean))
+          if (argv.includes('plannotator-host-pid')) return { exitCode: 0, stdout: `${world.pid}\n`, stderr: '' }
           return { exitCode: 0, stdout: '', stderr: '' }
         },
       },
@@ -110,7 +113,7 @@ function engine(options: { debug?: boolean } = {}) {
 
 const pass = (e: unknown) => e
 
-async function started(name: string, options: { debug?: boolean } = {}) {
+async function started(name: string, options: { debug?: boolean; pid?: string } = {}) {
   const hook = await freshHooks(name)
   const world = engine(options)
   await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/w' }))
@@ -224,7 +227,8 @@ describe('the debug log when the session id moves (#4208)', () => {
   const served = (world: ReturnType<typeof engine>) =>
     world.debugLines.flatMap((text) => {
       const found = /serves session (\S+) now \(before: (\S+)\)/.exec(text)
-      return found ? [{ now: found[1], before: found[2], tag: /\[([0-9a-f]+)\]/.exec(text)?.[1] }] : []
+      const tag = /\[([0-9a-f]+) pid (\S+)\]/.exec(text)
+      return found ? [{ now: found[1], before: found[2], tag: tag?.[1], pid: tag?.[2] }] : []
     })
 
   test('each instance this module makes says which session it serves now and which before, by a hook or by the self-heal', async () => {
@@ -246,8 +250,19 @@ describe('the debug log when the session id moves (#4208)', () => {
       ['sess-moved', SESSION],
       [SESSION, 'sess-moved'],
     ])
-    // One module made them all: one tag.
+    // One module made them all: one tag, and the process's pid beside it.
     expect(new Set(lines.map(({ tag }) => tag)).size).toBe(1)
+    expect(lines.map(({ pid }) => pid)).toEqual(['4242', '4242', '4242'])
+  })
+
+  test('a reloaded module and a second process read apart: a new tag under the same pid, or another pid', async () => {
+    const first = served((await started('debug-first', { debug: true })).world)[0]
+    const reloaded = served((await started('debug-reloaded', { debug: true })).world)[0]
+    const other = served((await started('debug-other', { debug: true, pid: '5151' })).world)[0]
+    expect(first.tag).toMatch(/^[0-9a-f]{6}$/)
+    expect(reloaded.pid).toBe(first.pid)
+    expect(reloaded.tag).not.toBe(first.tag)
+    expect(other.pid).toBe('5151')
   })
 
   test('nothing is written with the debug log off', async () => {
