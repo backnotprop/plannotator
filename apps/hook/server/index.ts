@@ -101,6 +101,7 @@ import {
   handleReviewServerReady,
 } from "@plannotator/server/review";
 import { runGuideCli } from "@plannotator/server/guide-cli";
+import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
@@ -751,7 +752,7 @@ if (tailscaleFlag) {
  * otherwise (review and non-strict annotate; strict flags only parse on the
  * annotate subcommand, so review sessions always take the exit-1 leg).
  */
-async function handleTailscaleReady(port: number): Promise<void> {
+async function handleTailscaleReady(port: number, guide?: string): Promise<void> {
   // Who counts as the owner over the tailnet (the owner of this machine, or
   // the inboxTailscaleAllow logins when Tailscale names no owner), read before
   // the address exists: the session opens over the tailnet for them alone
@@ -787,10 +788,11 @@ async function handleTailscaleReady(port: number): Promise<void> {
   }
   setSessionTailnetServedUrl(url);
   setServerReadyTailnet({ ask: bridged });
-  await announceTailscaleSession(url, port);
+  // `review --guide`: the served address stays bare; the reader's URL carries the guide.
+  await announceTailscaleSession(reviewReaderUrl(url, guide), port);
 }
 
-async function handleCloudflareAccessReady(port: number): Promise<void> {
+async function handleCloudflareAccessReady(port: number, guide?: string): Promise<void> {
   const failStartup = (line: string): never => {
     process.stderr.write(`${line}\nTo keep working on this computer, run the same command without --cloudflare-access.\n`);
     return process.exit(annotateStartupFailureExitCode({ requireApproval: requireApprovalFlag, resultFile }));
@@ -811,7 +813,7 @@ async function handleCloudflareAccessReady(port: number): Promise<void> {
   if (!entry.cloudflare_access?.url) return failStartup(`Cloudflare Access is not open in the running Inbox${entry.cloudflare_access?.error ? `: ${entry.cloudflare_access.error}` : "; restart it with plannotator inbox restart"}.`);
   const { url } = openSessionDoor(dataDir, port, sessionHost);
   setServerReadyTailnet({ ask: resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined });
-  await announceTailscaleSession(url, port, CF_ACCESS_SESSION_LINE);
+  await announceTailscaleSession(reviewReaderUrl(url, guide), port, CF_ACCESS_SESSION_LINE);
 }
 
 // Global flag: --no-jina (disables Jina Reader for URL annotation)
@@ -1876,6 +1878,8 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    // `--guide <id>`: checked at start; only the reader's URL carries it.
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -1895,11 +1899,11 @@ if (args[0] === "sessions") {
     onCleanup: worktreeCleanup,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, reviewArgs.guide);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, reviewArgs.guide);
         return;
       }
       handleReviewServerReady(url, isRemote, port);
@@ -2963,6 +2967,7 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,

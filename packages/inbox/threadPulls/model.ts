@@ -8,7 +8,7 @@
 import type { InboxPullLink, InboxPullsAnswer, InboxReviewsAnswer, InboxThreadPullState, InboxThreadPullWire, InboxThreadPullsAnswer, InboxThreadPullsSummary } from '@plannotator/core/inbox-types';
 import { inboxPullIsOpen, inboxPullStacks, inboxThreadPullHeadline } from '@plannotator/core/inbox-types';
 import { linkAgentName } from '../pulls/model';
-import { stackLink } from '../pulls/topology';
+import { linkOnlyNamed, stackLink } from '../pulls/topology';
 import { problemOf } from '@plannotator/core/problem';
 
 /** A PR's problem (newer servers) is kept only when it reads as one; an older server sends none. */
@@ -129,8 +129,7 @@ export function pullReviewLinks(model: Pick<InboxPullsAnswer, 'pulls' | 'links' 
       return { kind: 'thread', threadId: hidden, agent: link?.thread_id === hidden ? reviewAgent(link) : null };
     }
     const link = stackLink(stack, model.links);
-    const ended = link?.agent?.ended === true;
-    const mentioned = !!link && !ended && reviews?.rows.find((row) => row.stacks.some((s) => s.id === stack.id))?.reviewed === false;
+    const mentioned = linkOnlyNamed(stack, link, reviews);
     if (!link || mentioned) return { kind: 'launchpad', stackId: stack.id };
     if (link.thread_id === here) return { kind: 'launchpad', stackId: stack.id, here: true };
     return { kind: 'thread', threadId: link.thread_id, agent: reviewAgent(link) };

@@ -70,6 +70,8 @@ interface FileTreeProps {
   onDoubleClickFile?: (index: number) => void;
   annotations: CodeAnnotation[];
   viewedFiles: Set<string>;
+  /** Marks many files viewed or not viewed at once (a folder's right-click menu in the Changes tree). */
+  onSetFilesViewed?: (paths: string[], viewed: boolean) => void;
   hideViewedFiles?: boolean;
   onToggleHideViewed?: () => void;
   showViewedControls?: boolean;
@@ -167,6 +169,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   onDoubleClickFile,
   annotations,
   viewedFiles,
+  onSetFilesViewed,
   hideViewedFiles = false,
   onToggleHideViewed,
   showViewedControls = true,
@@ -665,6 +668,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
             onSelectFile={onSelectFile}
             onDoubleClickFile={onDoubleClickFile}
             memory={changesMemory}
+            onSetFilesViewed={onSetFilesViewed}
           />}
         </div>
         {repoReady && (showRepoTree || repoVisited) && (

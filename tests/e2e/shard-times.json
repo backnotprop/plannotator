@@ -363,5 +363,7 @@
   "vscode-guides-sanitize.spec.ts": 9,
   "compact-navigation-scroll.spec.ts": 20,
   "compact-panel-swipe.spec.ts": 60,
-  "review-semantic-pool.spec.ts": 8
+  "review-semantic-pool.spec.ts": 8,
+  "inbox-thread-picker.spec.ts": 25,
+  "inbox-thread-picker-machines.spec.ts": 35
 }

@@ -1,6 +1,7 @@
 /**
  * The Inbox's own pieces of the composer field (ui inbox-thread/field/ComposerFieldBase.tsx `parts`): the `@` agent
- * picker and its notes (TagPicker, tags.ts), thread mentions (replyMentions.tsx) and the Plannotator mark on a
+ * picker and its notes (TagPicker, tags.ts), thread mentions (replyMentions.tsx), the `[[` thread picker
+ * (threadPickerPart.tsx) and the Plannotator mark on a
  * built-in skill's row. One object for the window's life: the mentions part is a hook the field calls on every render.
  * No voice code here: voice comes with its own parts (VoiceMic.tsx `fieldVoiceParts`).
  */
@@ -11,6 +12,7 @@ import { useReplyMentions } from '../replyMentions';
 import type { ThreadMentions } from '../threadMentions';
 import { builtinSkillIcon } from './BuiltinSkillIcon';
 import { TagNotes, TagPicker } from './TagPicker';
+import { INBOX_THREAD_PICKER } from './threadPickerPart';
 
 export type InboxFieldParts = FieldParts<ThreadMentions>;
 
@@ -18,6 +20,7 @@ export const INBOX_FIELD_PARTS: InboxFieldParts = {
   tags: { people: tagPeople, pickedWords: tagPickedWords, updateWords: TAG_UPDATE_WORDS, Picker: TagPicker, Notes: TagNotes },
   useThreadMentions: useReplyMentions,
   skillRowIcon: builtinSkillIcon,
+  threadPicker: INBOX_THREAD_PICKER,
 };
 
 /**
@@ -28,15 +31,17 @@ export function useInboxFieldParts(parts: InboxFieldParts | undefined): InboxFie
   const tags = parts?.tags;
   const useThreadMentions = parts?.useThreadMentions;
   const skillRowIcon = parts?.skillRowIcon;
+  const threadPicker = parts?.threadPicker;
   return useMemo(
     () =>
-      !tags && !useThreadMentions && !skillRowIcon
+      !tags && !useThreadMentions && !skillRowIcon && !threadPicker
         ? INBOX_FIELD_PARTS
         : {
             tags: tags ?? INBOX_FIELD_PARTS.tags,
             useThreadMentions: useThreadMentions ?? INBOX_FIELD_PARTS.useThreadMentions,
             skillRowIcon: skillRowIcon ?? INBOX_FIELD_PARTS.skillRowIcon,
+            threadPicker: threadPicker ?? INBOX_FIELD_PARTS.threadPicker,
           },
-    [tags, useThreadMentions, skillRowIcon],
+    [tags, useThreadMentions, skillRowIcon, threadPicker],
   );
 }

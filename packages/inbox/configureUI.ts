@@ -5,6 +5,7 @@
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
+import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
@@ -93,3 +94,9 @@ if (typeof window !== 'undefined') {
   registerRefCardProvider(profileLinkCardProvider);
   registerRefCardProvider(xProfileCardProvider);
 }
+// An attached `.excalidraw` file opens as its drawing in the diagram viewer, with Excalidraw loaded only then
+// (excalidrawDrawing.ts); its drawing fonts come from the Inbox's own pack, as the canvas's do (lazyParts.tsx).
+setExcalidrawDrawing(() => {
+  (window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = '/assets/excalidraw/';
+  return import('./excalidrawDrawing').then((mod) => mod.drawExcalidraw);
+});

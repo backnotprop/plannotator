@@ -12314,6 +12314,9 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-lm[data-n="1"][data-size="24"] { font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-lm[data-n="1"][data-size="30"] { font-size: var(--ib-fs-16, 16px); }
 .ib-lm[data-kind="emoji"] { letter-spacing: 0; }
+/* A project's icon (Set icon…, projectGlyphs.tsx): the glyph in the letters' place and colour, a little larger on the small tiles. */
+.ib-lm[data-kind="glyph"] > svg { flex: none; width: 62%; height: 62%; }
+.ib-lm[data-kind="glyph"]:is([data-size="12"], [data-size="14"], [data-size="16"]) > svg { width: 72%; height: 72%; }
 /* A project's picture covers its letters once it has loaded (until then, or with none, the letters show). */
 .ib-lm > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; }
 .ib-lm[data-pic] { background: var(--muted); color: transparent; }

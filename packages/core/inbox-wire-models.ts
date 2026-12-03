@@ -45,6 +45,11 @@ export interface ProjectFolder extends InboxProject {
   combined?: { id: string; name: string; root: string }[];
   /** When its letter mark's picture was set (Set picture…, ms). Absent when none, and from an older Inbox. */
   picture?: number;
+  /**
+   * Its icon picked with Set icon…: one of the letter marks' eight colours (`hue`, 0 to 7) and a Pierre glyph's name
+   * (`glyph`; none: its letters on that colour). Absent when none, and from an older Inbox. `picture` wins over it.
+   */
+  look?: { hue: number; glyph?: string };
   /** Its git origin's host (null: none named, links as github.com); absent with no repo and from an older Inbox. */
   repo_host?: string | null;
   repo_forge?: 'gitlab';

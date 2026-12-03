@@ -245,6 +245,15 @@ jobs:
       - name: Run Inbox launch Windows tests
         run: bun test packages/server/inbox-launch-windows.test.ts
 
+      # #1893: openBrowser from inside a host's process leaves its console,
+      # output and screen alone. A compiled stand-in is the browser (never a
+      # real one), reached through a made-up URL scheme it registers for the
+      # runner's user and removes again.
+      - name: Run browser opener Windows tests
+        env:
+          PLANNOTATOR_WINDOWS_BROWSER_PROBE: "1"
+        run: bun test packages/server/browser-windows.test.ts
+
       - name: Build Pi AI runtime smoke
         run: bun build scripts/smoke-pi-extension-ai-runtime.ts --target=node --outfile "$env:RUNNER_TEMP/pi-ai-runtime-smoke.mjs"
 

@@ -1155,6 +1155,9 @@
       "name",
       "root"
     ],
+    "ProjectFolderLook": [
+      "hue"
+    ],
     "QuestionAnswer": [
       "key",
       "kind",

@@ -351,6 +351,53 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(await finder(dir, B).found.read()).toEqual([A])
     expect(await finder(join(scratch, 'no-such-folder'), B).found.read()).toEqual([])
   })
+
+  // #4208: a continuation that never names its old session gets none of its items. Only the debug log can tell
+  // "nothing there" from "the look failed" (a folder too large for the time a look has, #4393).
+  test('each look says in the debug log what it found, or that it failed, with ids and never a path', async () => {
+    const dir = project({ [A]: turn(A, 'Which runner?') + handover(A, B), [B]: compacted(B) })
+    const paths = async () => [join(dir, `${B}.jsonl`)]
+    const { host } = realHost()
+    const said: string[] = []
+    expect(await new TranscriptContinuedIn({ ...host, debug: (text) => void said.push(text) }, B, paths).read()).toEqual([A])
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain(B)
+    expect(said[0]).toContain(A)
+    expect(said[0]).not.toContain(dir)
+
+    // The look ran out of time (the call threw), or the shell failed: nothing found, and the line says the look failed.
+    for (const run of [
+      async () => {
+        throw new Error('timed out')
+      },
+      async () => ({ exitCode: 2, stdout: '', stderr: '' }),
+    ]) {
+      const failed: string[] = []
+      expect(await new TranscriptContinuedIn({ now: host.now, run, debug: (text) => void failed.push(text) }, B, paths).read()).toEqual([])
+      expect(failed).toHaveLength(1)
+      expect(failed[0]).toContain(B)
+      expect(failed[0]).not.toContain(A)
+      expect(failed[0]).toMatch(/1 failed \(full /)
+    }
+
+    // Deep looks put off after two failures in a row: the line says the next look read only recent records.
+    const lines: string[] = []
+    const { state } = realHost()
+    const putOff = new TranscriptContinuedIn(
+      { now: async () => state.now, run: async () => ({ exitCode: 124, stdout: '', stderr: '' }), debug: (text) => void lines.push(text) },
+      B,
+      paths,
+    )
+    for (const wait of [0, TRANSCRIPT_CONTINUED_IN_RETRY_MS, TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2]) {
+      state.now += wait
+      expect(await putOff.read()).toEqual([])
+    }
+    expect(lines.map((text) => /\((\d+) full, (\d+) recent\), 1 failed \((\w+) exit 124\)/.exec(text)?.slice(1))).toEqual([
+      ['1', '0', 'full'],
+      ['1', '0', 'full'],
+      ['0', '1', 'recent'],
+    ])
+  })
 })
 
 describe('what the poll says', () => {
