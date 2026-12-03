@@ -23,6 +23,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -274,7 +275,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     await act(async () => void (await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))));
     expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 'n-docs-old']);
     expect(badge()).toBeNull();
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter funnel');
   });
 
   test('a project\'s page: no Project group, its Project picks neither filter nor count; Clear filters keeps them for Inbox', async () => {

@@ -153,8 +153,10 @@ export function useShellProgress(open: boolean): ShellProgress {
 			if (cancelled) return;
 			controls = animate(progress, target, {
 				...shellSpring,
+				// A stopped spring can still resolve `finished` (its stop ticks to now, and a run whose time is up
+				// finishes): a close cut short by a reopen must not unmount what is open again.
 				onComplete: () => {
-					if (!open) setMounted(false);
+					if (!cancelled && !open) setMounted(false);
 				},
 			});
 		};

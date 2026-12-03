@@ -1,0 +1,196 @@
+/**
+ * A guided review on a linked computer (Laptop): a comment the person adds there waits in this Inbox's outbox until
+ * Laptop's Inbox takes it (`202`), and says "Sending to Laptop: this applies once Laptop confirms." That is a status,
+ * not a failure: drawn as the review's red save line, the owner read it as broken.
+ *
+ * Failures to catch: the held sentence drawn as the review's error (`.ib-gerror`, `role="alert"`); the status still
+ * there after the outbox says Laptop took it; a refusal there not said (the review covers the thread, so nothing
+ * else on screen says it) or said twice.
+ *
+ * The real ReviewPane, its reader and its global comment composer; fetch is stubbed, no Inbox server. DOM-gated
+ * (DOM_TESTS=1), listed in tests/dom-test-list.txt.
+ */
+import { plugin } from 'bun';
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { resolve } from 'node:path';
+import { buildGuideSnapshot } from '@plannotator/core/guide-format';
+import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import type { MachineView, OutboxView } from './api';
+import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+
+
+
+// The window's tsconfig points `#guide-reader` at the reader's type shape (reader-module.d.ts), which Bun
+// would load as the module; the real reader is package.json's `imports` entry (as guideDiffStyle.test.tsx).
+plugin({
+  name: 'inbox-guide-reader',
+  setup(build) {
+    build.onLoad({ filter: /guide\/reader-module\.d\.ts$/ }, () => ({
+      contents: `export { default } from ${JSON.stringify(resolve(import.meta.dir, 'guide/GuideReader.tsx'))};`,
+      loader: 'ts',
+    }));
+  },
+});
+// The review app's worker pool imports Vite's `?worker&inline`, which Bun cannot load.
+mock.module(resolve(import.meta.dir, '../review-editor/workerPool.tsx'), () => ({
+  ReviewWorkerPoolProvider: ({ children }: { children: unknown }) => children,
+  useIsWorkerPoolReadyOrDisabled: () => true,
+  useWorkerPoolThemeSync: () => {},
+}));
+
+const hasDom = typeof document !== 'undefined';
+const { ReviewPane } = (hasDom ? await import('./components/ReviewPane') : {}) as typeof import('./components/ReviewPane');
+
+const LAPTOP_ID = `ibx_01K${'0'.repeat(22)}R`;
+const PROJECT: InboxProject = { id: 'prj_far', key: 'fern-api-abcdef', name: 'fern-api', root: '/work/fern-api', created_at: '2026-11-20T09:00:00.000Z' };
+const GUIDE = 'msg_01KHELDGUIDESTATUS00000001';
+const SENDING = 'Sending to Laptop: this applies once Laptop confirms.';
+const REFUSED = 'Not delivered: That review was closed on Laptop.';
+const laptop = (): MachineView => ({ id: LAPTOP_ID, name: 'Laptop', self: false, state: 'online', since: '2026-11-20T10:00:00.000Z', reason: null, version: '0.29.7', address: null, both_ways: true, waiting: 0, message_deletions: true });
+const snapshot = buildGuideSnapshot({
+  guide: {
+    title: 'Token refresh',
+    intent: 'Refresh tokens before they expire.',
+    sections: [{ title: 'The guard', overview: 'Where the refresh happens.', diffs: [{ file: 'src/auth.ts', summary: 'Adds the refresh guard.' }] }],
+  },
+  reviewed: [false],
+  review: { rawPatch: 'diff --git a/src/auth.ts b/src/auth.ts\n--- a/src/auth.ts\n+++ b/src/auth.ts\n@@ -1 +1 @@\n-old\n+new\n', gitRef: 'main...HEAD', source: { kind: 'local' } },
+  exportedAt: '2026-10-11T10:40:00.000Z',
+});
+
+function messageOf(id: string): InboxMessageWire {
+  return {
+    id,
+    project_id: PROJECT.id,
+    thread_id: id,
+    reply_to: null,
+    author: { kind: 'agent', host: 'claude-code', session: 'ses_review', name: null },
+    subject: 'Token refresh',
+    body: 'I wrote a review.',
+    created_at: '2026-10-11T10:41:00.000Z',
+    resolved_at: null,
+    idempotency_key: null,
+    wakes: true,
+    guide: { sha256: 'a', input_sha256: 'b', bytes: 1, title: 'Token refresh', sections: 1, files: 1, additions: 1, deletions: 0, review: true, chapters: ['The guard'] },
+  } as InboxMessageWire;
+}
+const message = messageOf(GUIDE);
+const thread: InboxThread = { thread_id: GUIDE, project: PROJECT, subject: 'Token refresh', thread_name: null, resolved_at: null, messages: [message] };
+
+const entry = (key: string, state: OutboxView['state']): OutboxView => ({
+  key,
+  machine: LAPTOP_ID,
+  route: `messages/${GUIDE}/guide/annotations`,
+  thread: GUIDE,
+  state,
+  queued_at: '2026-11-20T10:50:00.000Z',
+  settled_at: state === 'queued' ? null : '2026-11-20T11:00:00.000Z',
+  status: state === 'refused' ? 409 : state === 'delivered' ? 200 : null,
+  answer: state === 'refused' ? { error: 'That review was closed on Laptop.' } : state === 'delivered' ? {} : null,
+  notice: state === 'refused' ? { kind: 'refused', at: '2026-11-20T11:00:00.000Z' } : null,
+  dismissed: false,
+});
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let savedFetch: typeof fetch;
+let saves: string[] = [];
+
+beforeEach(() => {
+  if (!hasDom) return;
+  resetMachineRoutes();
+  savedFetch = globalThis.fetch;
+  saves = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === 'POST' && path.includes('/guide/annotations')) {
+      saves.push(path);
+      return Response.json({ outbox: entry('k1', 'queued'), machine: laptop() }, { status: 202 });
+    }
+    if (init?.method === 'POST') return Response.json({});
+    if (path.includes('/guide')) return Response.json({ message_id: GUIDE, guide: message.guide, snapshot });
+    if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
+    if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [], asker: { session: 'ses_review', live: true } });
+    return Response.json({});
+  }) as typeof fetch;
+});
+
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  globalThis.fetch = savedFetch;
+  resetMachineRoutes();
+});
+
+async function settle() {
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+  }
+}
+
+const draw = (outbox: ReadonlyMap<string, OutboxView>) => (
+  <div className="pn-inbox">
+    <ReviewPane thread={thread} message={message} outbox={outbox} codeReview onBack={() => {}} onClose={() => {}} onSent={() => {}} />
+  </div>
+);
+
+async function render() {
+  rememberMachine([GUIDE], LAPTOP_ID);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(draw(new Map()));
+  });
+  await settle();
+}
+
+async function frame(outbox: ReadonlyMap<string, OutboxView>) {
+  await act(async () => root!.render(draw(outbox)));
+  await settle();
+}
+
+/** A global comment, through the review's own composer and its Add. */
+async function comment(text: string) {
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-guide-global-comment-add]')!.click());
+  await settle();
+  const field = document.querySelector<HTMLTextAreaElement>('textarea[placeholder="Add a global comment..."]')!;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text);
+  await act(async () => field.dispatchEvent(new Event('input', { bubbles: true })));
+  const add = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent?.trim() === 'Add')!;
+  await act(async () => add.click());
+  await settle();
+}
+
+const having = (selector: string, words: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.textContent?.includes(words));
+const errorWith = (words: string) => having('.ib-error, .ib-gerror, [role="alert"]', words).length;
+const statusWith = (words: string) => having('.ib-delivered[data-outbox-line]', words).filter((el) => !el.closest('.ib-error, [role="alert"]')).length;
+
+test.skipIf(!hasDom)("a comment on Laptop's guided review, held: a status in the review, gone once Laptop confirms", async () => {
+  await render();
+  await comment('Split the guard and the retry into two PRs.');
+  expect(saves).toEqual([`/api/inbox/m/${LAPTOP_ID}/messages/${GUIDE}/guide/annotations`]);
+  expect(errorWith(SENDING)).toBe(0);
+  expect(statusWith(SENDING)).toBe(1);
+  expect(having('[role="status"][data-held-live]', SENDING).length).toBe(1);
+
+  await frame(new Map([['k1', entry('k1', 'delivered')]]));
+  expect(statusWith(SENDING)).toBe(0);
+  expect(errorWith(SENDING)).toBe(0);
+});
+
+test.skipIf(!hasDom)("refused on Laptop: the review says it once, as an error", async () => {
+  await render();
+  await comment('Split the guard and the retry into two PRs.');
+  await frame(new Map([['k1', entry('k1', 'refused')]]));
+  expect(statusWith(SENDING)).toBe(0);
+  expect(having('.ib-error, .ib-delivered', REFUSED).length).toBe(1);
+  expect(errorWith(REFUSED)).toBe(1);
+});

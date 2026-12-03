@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { findCli } from "@plannotator/shared/cli-lookup";
 import { cfAccessDir } from "@plannotator/shared/inbox/cf-access-door";
 import { cleanLogLine, freeLoopbackPort, metricsArgs, readyConnections, REGISTERED_LINE } from "./cf-ready";
 
@@ -28,18 +29,16 @@ export interface CfTunnelOptions {
 }
 
 export const CF_TUNNEL_BACKOFF = { firstMs: 1_000, maxMs: 60_000, healthyMs: 60_000 };
-const HOMEBREW_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 export function tunnelTokenPath(dataDir: string): string {
   return join(cfAccessDir(dataDir), "tunnel-token");
 }
 
+/** cloudflared on PATH, else in the login shell's PATH folders or a well-known folder (packages/shared/cli-lookup.ts). */
 export function findCloudflared(env: NodeJS.ProcessEnv = process.env): string | null {
   const name = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
-  const extra = process.platform === "darwin" ? HOMEBREW_DIRS : [];
-  const sep = process.platform === "win32" ? ";" : ":";
-  const path = [env.PATH ?? "", ...extra].filter(Boolean).join(sep);
-  return Bun.which(name, { PATH: path }) ?? null;
+  if (process.platform !== "win32") return findCli(name, { pathValue: env.PATH ?? "" })?.file ?? null;
+  return Bun.which(name, { PATH: env.PATH ?? "" }) ?? null;
 }
 
 export function cloudflaredInstallHint(platform: NodeJS.Platform = process.platform): string {

@@ -20,6 +20,46 @@
       "id",
       "name"
     ],
+    "DoorAckAnswer": [
+      "message",
+      "thread"
+    ],
+    "DoorAckBody": [
+      "idempotency_key"
+    ],
+    "DoorAckBodyReaction": [
+      "emoji"
+    ],
+    "DoorAnnotationAnswer": [
+      "annotation"
+    ],
+    "DoorAnnotationBody": [
+      "annotation",
+      "attachment_id",
+      "idempotency_key",
+      "version"
+    ],
+    "DoorAnnotationRemoveBody": [
+      "idempotency_key"
+    ],
+    "DoorComposeAnswer": [
+      "message",
+      "replayed",
+      "thread_id"
+    ],
+    "DoorComposeAnswerProject": [
+      "id",
+      "name",
+      "root"
+    ],
+    "DoorComposeBody": [
+      "body",
+      "idempotency_key",
+      "to"
+    ],
+    "DoorComposeBodyTo": [
+      "session"
+    ],
     "DoorError": [
       "code",
       "error"
@@ -35,6 +75,10 @@
       "thread",
       "through_seq",
       "wrote"
+    ],
+    "DoorMarkupAnswer": [
+      "name",
+      "path"
     ],
     "DoorPairAnswer": [
       "addresses",
@@ -133,12 +177,49 @@
     "DoorSeenBody": [
       "idempotency_key"
     ],
+    "DoorSessionsAnswer": [
+      "projects",
+      "serverSession"
+    ],
     "DoorSnoozeAnswer": [
       "snoozed"
     ],
     "DoorSnoozeBody": [
       "idempotency_key",
       "until"
+    ],
+    "DoorTaggableAnswer": [
+      "owner",
+      "serverSession",
+      "sessions"
+    ],
+    "DoorTaggableAnswerOwner": [
+      "host",
+      "session"
+    ],
+    "DoorTaggableSession": [
+      "busy",
+      "host",
+      "idle_since",
+      "kind",
+      "last_at",
+      "name",
+      "owner",
+      "project",
+      "session",
+      "started_at",
+      "taggable",
+      "wrote_thread"
+    ],
+    "DoorTaggableSessionProject": [
+      "id",
+      "name",
+      "root"
+    ],
+    "DoorTakeBackAnswer": [
+      "compose",
+      "draft",
+      "message"
     ],
     "DoorThreadAttachmentsAnswer": [
       "attachments",
@@ -147,6 +228,9 @@
     "DoorThreadDraftAnswer": [
       "draft",
       "serverSession"
+    ],
+    "DoorUploadAnswer": [
+      "upload"
     ],
     "InboxAck": [
       "at",
@@ -216,6 +300,29 @@
       "ended_today",
       "total"
     ],
+    "InboxAnnotationRecord": [
+      "annotation",
+      "attachment_id",
+      "created_at",
+      "id",
+      "message_id",
+      "path",
+      "project_id",
+      "removed_at",
+      "sent_reply_id",
+      "thread_id",
+      "updated_at",
+      "version"
+    ],
+    "InboxAnsweredInReply": [
+      "at",
+      "message_id",
+      "quote",
+      "reply_id"
+    ],
+    "InboxAnsweredInReplyRequest": [
+      "question"
+    ],
     "InboxAttachment": [
       "id",
       "kind",
@@ -258,6 +365,33 @@
       "at",
       "name",
       "state"
+    ],
+    "InboxCombineLeftOpenItem": [
+      "machine",
+      "subject"
+    ],
+    "InboxComposeProject": [
+      "project",
+      "sessions"
+    ],
+    "InboxComposeProjectProject": [
+      "id",
+      "name",
+      "root"
+    ],
+    "InboxComposeSession": [
+      "busy",
+      "host",
+      "idle_since",
+      "last_seen_at",
+      "last_thread",
+      "session",
+      "started_at"
+    ],
+    "InboxComposeSessionLastThread": [
+      "at",
+      "id",
+      "subject"
     ],
     "InboxDelivery": [
       "at",
@@ -326,12 +460,42 @@
     "InboxDraftStartClone": [
       "url"
     ],
+    "InboxDraftStartPlace": [
+      "name",
+      "place"
+    ],
     "InboxDraftTo": [
       "host",
       "project_name",
       "project_root",
       "session",
       "started_at"
+    ],
+    "InboxGridNudge": [
+      "quiet_from"
+    ],
+    "InboxGridNudgeRow": [
+      "agent",
+      "last",
+      "seq",
+      "taken",
+      "to"
+    ],
+    "InboxGridNudgeRowAgent": [
+      "host",
+      "session"
+    ],
+    "InboxGridNudgeRowLast": [
+      "answered_at",
+      "at",
+      "quiet_from"
+    ],
+    "InboxGuideCommentTarget": [
+      "file",
+      "line_end",
+      "line_start",
+      "side",
+      "title"
     ],
     "InboxGuideRef": [
       "additions",
@@ -386,6 +550,11 @@
       "machine",
       "name"
     ],
+    "InboxLaunchInner": [
+      "agent",
+      "model",
+      "provider"
+    ],
     "InboxLaunchRecord": [
       "agent",
       "folder",
@@ -420,6 +589,10 @@
       "at",
       "label"
     ],
+    "InboxListRowGridSeen": [
+      "at",
+      "through"
+    ],
     "InboxListRowLastAgent": [
       "host"
     ],
@@ -431,16 +604,30 @@
       "at",
       "checked_at"
     ],
+    "InboxListRowStepsProgress": [
+      "at",
+      "doing",
+      "done",
+      "total"
+    ],
     "InboxListSection": [
       "id",
       "label",
       "threads"
+    ],
+    "InboxLiveCommentTarget": [
+      "page_url",
+      "site_id",
+      "url"
     ],
     "InboxLiveSiteRef": [
       "id",
       "opened_at",
       "opened_by",
       "url"
+    ],
+    "InboxMessageCommentTarget": [
+      "at"
     ],
     "InboxMessageWire": [
       "author",
@@ -466,8 +653,23 @@
       "at",
       "session"
     ],
+    "InboxMessageWireSentFrom": [
+      "kind"
+    ],
+    "InboxMessageWireShipNote": [
+      "kind",
+      "ship"
+    ],
     "InboxMessageWireThreadNaming": [
       "status"
+    ],
+    "InboxMovedNote": [
+      "questions",
+      "thread_id"
+    ],
+    "InboxMovedTo": [
+      "subject",
+      "thread_id"
     ],
     "InboxNotifyReach": [
       "allowed",
@@ -546,6 +748,21 @@
       "value",
       "why"
     ],
+    "InboxQuestionScenarios": [
+      "columns",
+      "rows"
+    ],
+    "InboxQuestionScenariosColumnsItem": [
+      "choice",
+      "header"
+    ],
+    "InboxQuestionScenariosRowsItem": [
+      "cells",
+      "situation"
+    ],
+    "InboxQuestionScenariosRowsItemCellsItem": [
+      "verdict"
+    ],
     "InboxQuestionShows": [
       "kind",
       "label",
@@ -560,6 +777,12 @@
     ],
     "InboxReaction": [
       "emoji"
+    ],
+    "InboxRemoval": [
+      "after",
+      "at",
+      "host",
+      "session"
     ],
     "InboxReplyDraft": [
       "body",
@@ -576,6 +799,12 @@
     ],
     "InboxReplyQuote": [
       "of"
+    ],
+    "InboxReplySketch": [
+      "kind",
+      "reading",
+      "rev",
+      "things"
     ],
     "InboxReplyViewing": [
       "message_id",
@@ -630,6 +859,10 @@
     "InboxRowDeliveryAsking": [
       "host",
       "name"
+    ],
+    "InboxRowLastSent": [
+      "at",
+      "text"
     ],
     "InboxRowPriority": [
       "ask",
@@ -708,9 +941,37 @@
       "session",
       "wakes"
     ],
+    "InboxSkillReaction": [
+      "emoji",
+      "skill"
+    ],
+    "InboxStartPlaceT3Worktree": [
+      "base"
+    ],
     "InboxSupersededBy": [
       "key",
       "message_id"
+    ],
+    "InboxSwarmMemberWire": [
+      "host",
+      "joined",
+      "name",
+      "session"
+    ],
+    "InboxSwarmMemberWireDoing": [
+      "at",
+      "text"
+    ],
+    "InboxSwarmPlan": [
+      "at",
+      "message_id",
+      "parts"
+    ],
+    "InboxSwarmPlanPart": [
+      "at",
+      "by",
+      "does",
+      "who"
     ],
     "InboxTag": [
       "host",
@@ -754,6 +1015,19 @@
       "key",
       "state"
     ],
+    "InboxThreadPullsSummaryItem": [
+      "added_at",
+      "checks",
+      "key",
+      "read_at",
+      "review",
+      "state"
+    ],
+    "InboxThreadSwarm": [
+      "ghost_id",
+      "members",
+      "on"
+    ],
     "InboxTidyMark": [
       "id",
       "wake"
@@ -773,6 +1047,37 @@
       "sha256",
       "size",
       "upload_id"
+    ],
+    "LinkThroughPairView": [
+      "a",
+      "c",
+      "status",
+      "waiting_for",
+      "why"
+    ],
+    "LinkThroughPairViewA": [
+      "id",
+      "name"
+    ],
+    "LinkThroughPairViewC": [
+      "id",
+      "name"
+    ],
+    "LinkThroughRowView": [
+      "id",
+      "name",
+      "status",
+      "via",
+      "waiting_for",
+      "why"
+    ],
+    "LinkThroughRowViewVia": [
+      "id",
+      "name"
+    ],
+    "LinkThroughView": [
+      "pairs",
+      "through"
     ],
     "ListModel": [
       "cursor",
@@ -831,6 +1136,10 @@
     "OutboxViewNotice": [
       "at",
       "kind"
+    ],
+    "OutboxViewViewed": [
+      "path",
+      "viewed"
     ],
     "ProjectFolder": [
       "created_at",

@@ -36,11 +36,13 @@ export type DiagramFamily =
   | 'requirement'
   // A sequence diagram. Mermaid gives its parts classes, not ids, so the
   // ids are ours: an actor is its `name`, a message is `msg-<n>`, a note
-  // `note-<n>`, a loop/alt/opt frame `frame-<n>`, each by document order.
+  // `note-<n>`, each by document order, and a loop/alt/opt frame
+  // `frame-<n>` in drawing order (by where it ends: a nested frame first).
   | 'sequence'
   | 'other'
   // A Graphviz graph: the id is the DOT node name.
-  | 'graphviz';
+  | 'graphviz'
+  | 'plannotator-diagram';
 
 /** `diagram` is the WHOLE diagram: no id, the label is the diagram's first
  * source line and `sourceLine` is the fence's full range. It is what a click
@@ -62,7 +64,15 @@ export interface DiagramTarget {
   readonly label: string;
 }
 
+/** The point inside a native part, as fractions of its measured box. */
+export interface NativeDiagramPoint {
+  readonly kind: 'panel' | 'section' | 'group' | 'link';
+  readonly x: number;
+  readonly y: number;
+}
+
 export interface DiagramAnchor extends DiagramTarget {
+  readonly point?: NativeDiagramPoint;
   readonly v: 1;
   /** 1-based lines in the document that holds the source, or null when
    * the writer could not locate the part in the text. */
@@ -81,6 +91,7 @@ const FAMILIES: ReadonlySet<string> = new Set<DiagramFamily>([
   'sequence',
   'other',
   'graphviz',
+  'plannotator-diagram',
 ]);
 const KINDS: ReadonlySet<string> = new Set<DiagramTargetKind>(['node', 'edge', 'cluster', 'diagram']);
 
@@ -144,7 +155,7 @@ export function diagramAnchorLocationLine(anchor: DiagramAnchor): string {
         ? `${anchor.from} → ${anchor.to}`
         : '';
   const label = anchor.label !== '' ? anchor.label : ref;
-  let line = `Diagram ${anchor.kind} ${label}`;
+  let line = `Diagram ${anchor.point?.kind ?? anchor.kind} ${label}`;
   if (ref !== '' && ref !== label) line += ` (${ref})`;
   if (anchor.sourceLine !== null) {
     const [first, last] = anchor.sourceLine;
@@ -196,7 +207,11 @@ export function lineMentions(line: string, token: string): boolean {
  * with the optional activation `+` / `-` on the receiver. */
 const SEQUENCE_MESSAGE = /^\s*[^\s:][^:]*?\s*(?:<<)?--?(?:>>|>|x|\))\s*[+-]?\s*[^:]+:/u;
 const SEQUENCE_NOTE = /^\s*note\s+(?:left\s+of|right\s+of|over)\b/iu;
-const SEQUENCE_FRAME = /^\s*(?:loop|alt|opt|par|critical|break|rect)\b/iu;
+/** A statement that opens a block closed by `end`: a frame (`par_over` is a
+ * `par` both engines draw), or a `rect` background or a `box` around
+ * participants, which close with `end` too but are no frame. */
+const SEQUENCE_FRAME = /^\s*(?:loop|alt|opt|par_over|par|critical|break|rect|box)\b/iu;
+const SEQUENCE_UNNUMBERED_BLOCK = /^\s*(?:rect|box)\b/iu;
 
 /** The n-th (1-based) line that matches, as a line range. */
 function nthMatchingLine(lines: readonly string[], pattern: RegExp, n: number): readonly [number, number] | null {
@@ -205,6 +220,30 @@ function nthMatchingLine(lines: readonly string[], pattern: RegExp, n: number): 
     if (!pattern.test(lines[i] ?? '')) continue;
     seen += 1;
     if (seen === n) return [i + 1, i + 1];
+  }
+  return null;
+}
+
+/**
+ * The line that opens the n-th (1-based) frame, frames numbered as both
+ * engines draw them: a frame is drawn when its `end` is reached, so a frame
+ * nested in another comes BEFORE the one around it; a `rect` or a `box` (a
+ * background, not a frame) takes no number.
+ */
+function nthFrameLine(lines: readonly string[], n: number): readonly [number, number] | null {
+  const open: Array<{ readonly line: number; readonly rect: boolean }> = [];
+  let seen = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (SEQUENCE_FRAME.test(line)) {
+      open.push({ line: i + 1, rect: SEQUENCE_UNNUMBERED_BLOCK.test(line) });
+      continue;
+    }
+    if (!/^\s*end\s*$/iu.test(line)) continue;
+    const frame = open.pop();
+    if (frame === undefined || frame.rect) continue;
+    seen += 1;
+    if (seen === n) return [frame.line, frame.line];
   }
   return null;
 }
@@ -240,8 +279,8 @@ export function diagramSourceLine(
     // sequence diagram sit in that same order in the text.
     const ordinal = /^(msg|note|frame)-(\d+)$/u.exec(target.id);
     if (ordinal !== null) {
-      const pattern = ordinal[1] === 'msg' ? SEQUENCE_MESSAGE : ordinal[1] === 'note' ? SEQUENCE_NOTE : SEQUENCE_FRAME;
-      return nthMatchingLine(lines, pattern, Number(ordinal[2]));
+      if (ordinal[1] === 'frame') return nthFrameLine(lines, Number(ordinal[2]));
+      return nthMatchingLine(lines, ordinal[1] === 'msg' ? SEQUENCE_MESSAGE : SEQUENCE_NOTE, Number(ordinal[2]));
     }
   }
   const matches = (line: string): boolean => {
@@ -258,7 +297,14 @@ export function diagramSourceLine(
     return lineMentions(line, target.id);
   };
   const index = lines.findIndex(matches);
-  return index === -1 ? null : [index + 1, index + 1];
+  if (index === -1) return null;
+  if (target.kind === 'edge' && target.label !== '') {
+    // Two relationships with the same ends (`User --> Order` twice): the
+    // one whose line carries the label, else the first.
+    const labelled = lines.findIndex((line) => matches(line) && line.includes(target.label));
+    if (labelled !== -1) return [labelled + 1, labelled + 1];
+  }
+  return [index + 1, index + 1];
 }
 
 /** The wire shape of one target (no `sourceLine`, no version). */
@@ -340,6 +386,9 @@ export function parseDiagramTarget(value: unknown): DiagramTarget | null {
   };
 }
 
+export const DIAGRAM_ANCHOR_EXPECTATION =
+  'expected { v: 1, family, kind, id | from + to, label, sourceLine }. The plannotator-diagram family requires an id and point { kind: panel | section | group | link, x, y } with x and y between 0 and 1';
+
 /** Read an anchor tolerantly: a foreign, partial or unversioned value is
  * null, never a throw (the comment then lists as unanchored, the standing
  * rule). A malformed `sourceLine` drops to null while the target survives. */
@@ -355,6 +404,14 @@ export function parseDiagramAnchor(value: unknown): DiagramAnchor | null {
     line.every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0)
       ? ([line[0] as number, line[1] as number] as const)
       : null;
+  if (target.family === 'plannotator-diagram') {
+    const point = raw.point as Partial<NativeDiagramPoint> | null;
+    const unit = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1;
+    if (!target.id || !point || !unit(point.x) || !unit(point.y)) return null;
+    const kind = point.kind;
+    if (kind !== 'panel' && kind !== 'section' && kind !== 'group' && kind !== 'link') return null;
+    return { ...target, v: 1, sourceLine, point: { kind, x: point.x, y: point.y } };
+  }
   return { ...target, v: 1, sourceLine };
 }
 

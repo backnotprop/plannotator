@@ -25,9 +25,26 @@ export type ListReadAnswer<M> = M | (Omit<M, keyof InboxListDeltaModel> & { delt
 export interface ListReader<M> {
   /** The list as it is now: a read that starts after this call (shared with the other calls of this tick). */
   read: () => Promise<M>;
-  /** Forget the lists held: the next read is a whole one. */
+  /** Forget the lists held: the next read is a whole one, and a read already out keeps nothing when it lands. */
   reset: () => void;
 }
+
+/**
+ * Grid (approval "inbox-agent-grid"): the reads ask for Grid's fields (`grid=1`) only while Grid is on and its page
+ * shows (grid/gridOn.ts). Otherwise the list is the one it was before Grid, byte for byte.
+ */
+let gridAsked = false;
+export const setListGrid = (on: boolean): void => {
+  gridAsked = on;
+};
+export const listGridAsked = (): boolean => gridAsked;
+
+/**
+ * A list read with nothing arriving for this long fails (api.ts `getWithin`): a held connection (a phone back from
+ * sleep over the tailnet, a proxy that keeps a dead socket) never answers, and a refresh waiting on it would swallow
+ * every pull to refresh and Inbox click after it (App.tsx `refreshInbox` waits for the read it started).
+ */
+export const LIST_READ_MS = 12_000;
 
 /** Lists kept to put a change together with: the newest few, for reads that were out at once. */
 const KEPT_LISTS = 4;
@@ -40,6 +57,11 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
   let started = 0;
   /** The read this tick's calls join: not started yet. */
   let next: Promise<M> | null = null;
+  /**
+   * Raised by `reset`: a read asked for before it still answers its caller but keeps nothing, so a read out across a
+   * reset (a window taken off with its read still out) never becomes the list the next read is put together with.
+   */
+  let era = 0;
 
   const keep = (version: string, model: M) => {
     kept.delete(version);
@@ -47,20 +69,22 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
     while (kept.size > KEPT_LISTS) kept.delete(kept.keys().next().value!);
   };
 
-  const once = async (): Promise<M> => {
+  const once = async (asked: number): Promise<M> => {
     const mine = ++started;
     const answer = await fetchList(held?.version ?? '');
+    const current = asked === era;
     let model: M | null;
     if ('delta' in answer && answer.delta) {
       const base = kept.get(answer.delta.since);
       model = base ? applyInboxListDelta<M>(base, answer) : null;
       if (!model) {
+        if (!current) throw new Error('The list read was out across a reset.');
         kept.clear();
         held = null;
-        return once();
+        return once(asked);
       }
     } else model = answer as M;
-    if (typeof model.list_version === 'string') {
+    if (current && typeof model.list_version === 'string') {
       keep(model.list_version, model);
       if (!held || mine > held.started) held = { version: model.list_version, started: mine };
     }
@@ -69,10 +93,11 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
 
   const read = (): Promise<M> => {
     if (next) return next;
+    const asked = era;
     // A macrotask later, so every call of this tick joins it.
     const mine: Promise<M> = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
       if (next === mine) next = null;
-      return once();
+      return once(asked);
     });
     next = mine;
     return mine;
@@ -81,8 +106,10 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
   return {
     read,
     reset: () => {
+      era += 1;
       kept.clear();
       held = null;
+      next = null;
     },
   };
 }

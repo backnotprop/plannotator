@@ -3,7 +3,6 @@ import { usePhoneHeadFit } from '../headFit';
 import { useInboxTextSize } from '../textSize';
 import type { InboxPull, InboxPullLink, InboxPullStack } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
-import type { InboxShapeSummary } from '../api';
 import { Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
 import { Tip } from '../components/Tip';
@@ -14,6 +13,10 @@ import { LaunchpadLines, type LaunchPicturePage } from './LaunchpadLines';
 import { LaunchpadLiveAsks, type LaunchAsks } from './LaunchpadLiveAsks';
 import { latestPictureItPage } from './usePictureItAsk';
 import { useLaunchpadThread } from './useLaunchpadThread';
+import { shutWord } from './stateWord';
+import { ReviewedToggle } from './ReviewedMark';
+import { DocketToggle } from './DocketMark';
+import type { Toast } from './hiddenPulls';
 
 export interface LaunchpadStart {
   onStart: (opener: HTMLElement) => void;
@@ -57,12 +60,13 @@ export function PullPaneBack({ phone, stacked, onClose }: { phone: boolean; stac
 }
 
 /**
- * The PR's bar: the way back (a phone, a covering pane), the PR's mark, number and repository, Open on GitHub, Close.
+ * The PR's bar: the way back (a phone, a covering pane), the PR's mark, number and repository, Open on GitHub, the
+ * Docket and Reviewed toggles (an open PR's, DocketMark.tsx and ReviewedMark.tsx), Hide, Close.
  * The launchpad's, and an empty thread's for the PR (Start a thread, `PullThreadStart`). A phone's bar gives way as a
  * thread's header does (headFit.ts): `‹ Reviews` shows its chevron alone before the PR's number and repository (its
  * subject) lose their room.
  */
-export function PullBar({ stack, pr, phone, stacked, onClose, onHide }: { stack: InboxPullStack; pr: InboxPull; phone: boolean; stacked: boolean; onClose: () => void; onHide?: () => void }) {
+export function PullBar({ stack, pr, phone, stacked, onClose, onHide, onToast }: { stack: InboxPullStack; pr: InboxPull; phone: boolean; stacked: boolean; onClose: () => void; onHide?: () => void; onToast?: Toast }) {
   const forge = forgeName(stack);
   const repo = stack.host === 'github.com' ? stack.repo : `${stack.host}/${stack.repo}`;
   const bar = useRef<HTMLDivElement>(null);
@@ -85,6 +89,8 @@ export function PullBar({ stack, pr, phone, stacked, onClose, onHide }: { stack:
         <Icon name="external" size={15} />
         {phone ? <span className="ib-sr">Open on {forge}</span> : `Open on ${forge}`}
       </a>
+      <DocketToggle pr={pr} phone={phone} onToast={onToast} />
+      <ReviewedToggle pr={pr} phone={phone} onToast={onToast} />
       {onHide && (
         <Tip content={`Hide from your lists. It stays open on ${forge}.`}>
           <button type="button" className="ib-pr-ext" onClick={onHide} data-pulls-hide="">
@@ -116,16 +122,16 @@ export function PullLaunchpad({
   start,
   startThread = null,
   untiedThread = null,
-  shapes,
   risk = null,
+  ship = null,
   onClose,
   onDiff,
   onThread,
   onGuide,
   onPicture,
-  onShape,
   onAsked,
   onHide,
+  onToast,
   foot,
 }: {
   stack: InboxPullStack;
@@ -139,16 +145,18 @@ export function PullLaunchpad({
   start: LaunchpadStart | null;
   startThread?: (() => void) | null;
   untiedThread?: string | null;
-  shapes: ReadonlyMap<string, InboxShapeSummary> | null;
   risk?: ReactNode;
+  /** The ship log while the PR ships (useShipping.tsx `PageShipLog`). */
+  ship?: ReactNode;
   onClose: () => void;
   onDiff: () => void;
   onThread: (threadId: string) => void;
   onGuide: (threadId: string, messageId: string) => void;
   onPicture: (threadId: string, page: LaunchPicturePage) => void;
-  onShape: (shape: InboxShapeSummary) => void;
   onAsked: () => void;
   onHide?: () => void;
+  /** The Reviewed toggle's refusal (ReviewedMark.tsx). */
+  onToast?: Toast;
   foot: ReactNode;
 }) {
   const forge = forgeName(stack);
@@ -160,7 +168,6 @@ export function PullLaunchpad({
   const live = link && !link.agent?.ended ? link : null;
   const thread = useLaunchpadThread(link?.thread_id ?? null, [link?.last?.message_id, link?.ask, link?.guide?.message_id, link?.picture_it_asked_at, link?.picture_it_page?.message_id].join('|'));
   const read = thread && thread !== 'failed' ? thread : null;
-  const shape = shapes && link ? (shapes.get(link.thread_id) ?? null) : null;
   const checks = checksWords(pr);
   const inThread = read ? latestPictureItPage(read) : null;
   const known = link?.picture_it_page ?? null;
@@ -190,11 +197,6 @@ export function PullLaunchpad({
             {START_THREAD}
           </button>
         )}
-        {shape && (
-          <button type="button" className="ib-btn" onClick={() => onShape(shape)} data-launch-go="shape">
-            Shape board
-          </button>
-        )}
       </div>
       {(asks.guide.error || asks.picture.error) && (
         <div className="ib-error" role="alert" data-launch-error="">
@@ -217,7 +219,7 @@ export function PullLaunchpad({
   );
   return (
     <section className="ib-pane ib-prpane ib-lp" aria-labelledby={titleId} data-pulls-stack={stack.id} data-launchpad="">
-      <PullBar stack={stack} pr={pr} phone={phone} stacked={stacked} onClose={onClose} onHide={onHide} />
+      <PullBar stack={stack} pr={pr} phone={phone} stacked={stacked} onClose={onClose} onHide={onHide} onToast={onToast} />
       <div className="ib-pr-body ib-lp-body">
         <div className="ib-lp-wrap">
           <h2 id={titleId} ref={heading} tabIndex={-1} className="ib-pr-h" dir="auto">
@@ -225,6 +227,7 @@ export function PullLaunchpad({
           </h2>
           <div className="ib-pr-meta ib-lp-meta" data-launch-facts="">
             {pr.state === 'draft' && <span data-launch-draft="">Draft</span>}
+            {shutWord(pr.state) && <span data-launch-state={pr.state}>{shutWord(pr.state)}</span>}
             {pr.author && <span dir="auto">by {pr.mine ? 'you' : pr.author}</span>}
             <span className="ib-lp-ref">
               <Tip cut content={pr.head}>
@@ -247,6 +250,7 @@ export function PullLaunchpad({
             )}
           </div>
           {risk}
+          {ship}
           {live && read ? (
             <LaunchpadLiveAsks thread={read} stack={stack} pr={pr} link={live} onDiff={onDiff} onAsked={onAsked} onThread={onThread}>
               {draw}

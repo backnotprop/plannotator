@@ -264,20 +264,23 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const session = await open(w, 'session-long')
     const first = await send(session, w, `Round 1: the queue drains in order.\n\n${QUESTION}`)
     let last = first.message_id
+    const own = [first.message_id]
     for (let round = 2; round <= 20; round++) {
       const reply = await personSends(w, last, `Round ${round - 1}: go ahead.`)
       const answer = await session.callInbox({ action: 'send_message', reply_to: reply, body: `Round ${round}: the queue drains in order.${round === 13 ? ' The flamingo budget is set.' : ''}` }, w.project)
       if ('deny' in answer) throw new Error(answer.deny)
       last = JSON.parse(answer.text.slice(answer.text.indexOf('{'))).message_id
+      own.push(last)
     }
     const read = await session.callInbox({ action: 'read_thread', thread_id: first.thread_id }, w.project)
     if ('deny' in read) throw new Error(read.deny)
     expect(read.text.split('\n')[0]).toStartWith(`Thread ${first.thread_id} (What should the worker do on a Stripe 409?): 39 messages, 19 from the person.`)
     // The transcript is complete: the connection hands it over without the JSON.
     expect(read.text).not.toContain('{"thread"')
-    // The session reads its own messages marked as its own (core's read_thread "you").
-    expect(read.text).toContain(`- ${first.message_id} · Claude Code (you) · `)
-    expect(read.text).toContain(`Q1 `)
+    // The session reads its own messages marked as its own (core's read_thread "you"), here one of its one-line messages.
+    expect(read.text).toContain(`- ${own[9]} · Claude Code (you) · `)
+    expect(read.text).toContain(`- ${first.message_id}/`)
+    expect(read.text).toContain(`(Q1) open: What should the worker do on a Stripe 409?`)
     expect(read.text).toMatch(/\nCursor \d+: read_thread after: \d+ returns only what is new since this read\.$/)
     expect(Buffer.byteLength(read.text)).toBeLessThan(12_000)
     const found = await session.callInbox({ action: 'search', query: 'flamingo' }, w.project)
@@ -306,7 +309,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const reply = (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)!
     expect(withoutContext(text)).toBe(inboxWakeText({ id: replyId, thread_id: asked.thread_id, subject: null, body: bodyInWake(reply.body) }))
     // The details line names the thread; the closing line ends the wake.
-    expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it. Your last message was just now]`)
+    expect(lines[2]).toBe(`[Thread ${asked.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`)
     expect(lines.at(-1)).toBe(INBOX_WAKE_CLOSING_LINE)
     // The body sits whole above the closing line, after the first lines.
     expect(text.endsWith(`\n\n${bodyInWake(reply.body)}\n\n${lines.at(-1)}`)).toBe(true)
@@ -596,7 +599,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await waitFor('the wake turn', () => session.turns.find((t) => t.text.includes(replyId)))
     await Bun.sleep(3_000)
     expect(session.host.submits).toHaveLength(1)
-    expect(session.host.submits[0]!.split('\n')[2]).toBe(`[Thread ${update.thread_id}: 3 messages, 1 question open, don't re-ask it. Your last message was just now]`)
+    expect(session.host.submits[0]!.split('\n')[2]).toBe(`[Thread ${update.thread_id}: 3 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`)
   }, 120_000)
 
   test('New message: the polls make both sessions of the project live (the writer first); the message reaches the picked session once, as a turn; a gone session is refused', async () => {

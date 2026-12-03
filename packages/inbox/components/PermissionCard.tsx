@@ -35,10 +35,12 @@ import {
 } from '@plannotator/core/inbox-permission';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { InboxApiError, inboxApi } from '../api';
+import { InboxHeldError, inboxApi } from '../api';
 import { AuthorMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
+import { useHeldWrite } from './heldWrite';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** How long the answers ignore activation after the card appears or takes focus (not from a pointer). */
 export const ARM_MS = 600;
@@ -262,7 +264,8 @@ function Reason({ who, busy, onDeny, onCancel }: { who: string; busy: boolean; o
         aria-label={`Why you deny this, for ${who}`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && text.trim()) {
+          if (holdsImeEscape(e)) return;
+          if (e.key === 'Enter' && !e.shiftKey && !isImeCompositionKey(e) && text.trim()) {
             e.preventDefault();
             onDeny(text.trim());
           }
@@ -379,6 +382,9 @@ export function PermissionCard({
   const waiting = q?.state === 'open' || q?.state === 'picked';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // an answer held for the thread's linked computer: a status until it confirms
+  // Stop's own failure: its own line, so it never takes the place of an answer's status while that is on its way.
+  const [stopError, setStopError] = useState<string | null>(null);
   const [mode, setMode] = useState<'answers' | 'reason' | 'confirmFull'>('answers');
   const [stopping, setStopping] = useState(false);
   const onceRef = useRef<HTMLButtonElement>(null);
@@ -431,18 +437,34 @@ export function PermissionCard({
 
   /** One answer: the question's own label (or a Deny with words), picked and sent. Unsent-only: a stale window never reopens it. */
   const answer = async (label: string | null, reason?: string, confirmFull = false): Promise<boolean> => {
+    // One answer at a time (the reason's Enter is no button): a second while one is on its way would pick again.
+    if (busy) return false;
     setBusy(true);
     setError(null);
+    setStopError(null);
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
-    try {
-      const saved = await inboxApi.pick(message.id, q.key, q.revision, picked, { unsentOnly: true, confirmFull });
-      const revision = saved.questions.find((x) => x.key === q.key)?.revision ?? q.revision;
+    const revisionIn = (saved: unknown) => ((saved as { questions?: InboxQuestion[] } | null)?.questions ?? []).find((x) => x.key === q.key)?.revision ?? q.revision;
+    const reply = async (revision: number) => {
       await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
       await onChanged();
+    };
+    // Held for the linked computer: the card stays busy, a status, and goes on once that computer took it (the pick:
+    // its reply then goes, with the revision from its answer). Refused there, or a real failure: Try again.
+    const failed = (cause: unknown, then: (answer: unknown) => void) => {
+      if (!held.say(cause, 'Your answer was not sent. Try again.', { delivered: then, lost: () => setBusy(false) })) setBusy(false);
+    };
+    const replied = () => void onChanged();
+    try {
+      const saved = await inboxApi.pick(message.id, q.key, q.revision, picked, { unsentOnly: true, confirmFull });
+      try {
+        await reply(revisionIn(saved));
+      } catch (cause) {
+        failed(cause, replied);
+        return false;
+      }
       return true;
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'Your answer was not sent. Try again.');
-      setBusy(false);
+      failed(cause, (answer) => void reply(revisionIn(answer)).catch((late: unknown) => failed(late, replied)));
       return false;
     }
   };
@@ -493,8 +515,15 @@ export function PermissionCard({
               void inboxApi
                 .launchStop(run.launch_id, machine?.id ?? null)
                 .then(() => onChanged())
-                .catch(() => setError('Stop did not work; try again.'))
-                .finally(() => setStopping(false));
+                .then(
+                  () => setStopping(false),
+                  (cause: unknown) => {
+                    // Held for the linked computer: a status, as the answers', and Stop busy until it confirms.
+                    if (cause instanceof InboxHeldError) return void held.say(cause, '', { delivered: () => (setStopping(false), void onChanged()), lost: () => setStopping(false) });
+                    setStopError('Stop did not work; try again.');
+                    setStopping(false);
+                  },
+                );
             }}
           >
             Stop
@@ -516,7 +545,8 @@ export function PermissionCard({
               <span className="pc-strong">Switch this session to Full permissions?</span> {agentNameOf(message.author)} will run commands, edit files and open pages without asking, until this session ends.
             </p>
             <div className="pc-acts">
-              <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={() => setMode('answers')}>
+              {/* Held for hours: going back is always possible (the answers stay busy until it confirms). */}
+              <button type="button" className="ib-btn ib-ghost" disabled={busy && !held.waiting} onClick={() => setMode('answers')}>
                 Cancel
               </button>
               <button type="button" className="ib-btn" disabled={busy} onClick={act(() => void answer(INBOX_PERMISSION_FULL, undefined, true))} data-perm-full-confirm="">
@@ -600,9 +630,14 @@ export function PermissionCard({
             )}
           </>
         )}
-        {error && (
+        {held.view(error, (text) => (
           <p className="ib-error" role="alert">
-            {error}
+            {text}
+          </p>
+        ))}
+        {stopError && (
+          <p className="ib-error" role="alert">
+            {stopError}
           </p>
         )}
       </footer>

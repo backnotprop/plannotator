@@ -14,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxPermissionQuestion, inboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -166,18 +167,16 @@ async function rerender(thread: InboxThread, openedWith: ReadonlySet<string> | n
 }
 
 const once = (id: string) => host!.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] [data-perm="once"]`);
-// Compared as booleans: a failing toBe on two elements prints the whole fiber tree.
-const focused = (id: string) => document.activeElement === once(id);
 
 test.skipIf(!hasDom)('a card the thread opened with never takes focus; the next card that arrives does', async () => {
   const opened = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
   await render(opened, idsOf(opened));
   expect(once(CARD_1)).not.toBeNull();
-  expect(focused(CARD_1)).toBe(false);
+  expectFocusNotOn(once(CARD_1), 'the card that was there at the open');
 
   const later = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1), card(CARD_2, 'rm -rf apps/inbox/dist', 2));
   await rerender(later, idsOf(opened));
-  expect(focused(CARD_2)).toBe(true);
+  expectFocusOn(once(CARD_2), 'the card that arrived later');
 });
 
 test.skipIf(!hasDom)('a stale copy shown before the fresh read lands: the card that read brings counts as there at the open', async () => {
@@ -188,18 +187,18 @@ test.skipIf(!hasDom)('a stale copy shown before the fresh read lands: the card t
   const fresh = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1));
   await rerender(fresh, idsOf(fresh));
   expect(once(CARD_1)).not.toBeNull();
-  expect(focused(CARD_1)).toBe(false);
+  expectFocusNotOn(once(CARD_1), 'the card that was there at the open');
 
   // A card that arrives after that read still takes focus.
   const later = threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1), card(CARD_2, 'rm -rf apps/inbox/dist', 2));
   await rerender(later, idsOf(fresh));
-  expect(focused(CARD_2)).toBe(true);
+  expectFocusOn(once(CARD_2), 'the card that arrived later');
 });
 
 test.skipIf(!hasDom)('before the fresh read lands, a card on screen never takes focus', async () => {
   await render(threadOf(card(CARD_1, 'bun run --cwd apps/inbox build', 1)), null);
   expect(once(CARD_1)).not.toBeNull();
-  expect(focused(CARD_1)).toBe(false);
+  expectFocusNotOn(once(CARD_1), 'the card that was there at the open');
 });
 
 test.skipIf(!hasDom)('Allow once is sent where crypto.randomUUID does not exist (plain http, not localhost)', async () => {

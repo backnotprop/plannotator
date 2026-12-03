@@ -52,11 +52,13 @@ async function start(data: string, options: { phones?: boolean } = {}) {
   return server;
 }
 const base = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
+const WINDOW = { headers: { "sec-fetch-site": "same-origin" } };
 
 test("Markdown and HTML download as attachments named by subject and the reader's date; HTML embeds the picture within its cap", async () => {
   const world = seed();
   const server = await start(world.data);
-  const md = await fetch(`${base(server)}/api/inbox/threads/${world.thread}/decisions?format=md&tz=Asia/Tokyo`);
+  // As the window asks (the browser's own same-origin mark): the person's view.
+  const md = await fetch(`${base(server)}/api/inbox/threads/${world.thread}/decisions?format=md&tz=Asia/Tokyo`, WINDOW);
   expect(md.status).toBe(200);
   expect(md.headers.get("content-type")).toStartWith("text/markdown");
   const mdName = /filename="([^"]+)"/.exec(md.headers.get("content-disposition") ?? "")?.[1];
@@ -66,7 +68,7 @@ test("Markdown and HTML download as attachments named by subject and the reader'
   expect(mdName).toBe(`decisions-offline-sync-conflicts-${dayIn("Asia/Tokyo")}.md`);
   expect((await md.text()).split("\n")[0]).toBe(`<!-- plannotator-decisions v1 thread=${world.thread} -->`);
 
-  const html = await fetch(`${base(server)}/api/inbox/threads/${world.thread}/decisions?format=html&tz=America/Los_Angeles`);
+  const html = await fetch(`${base(server)}/api/inbox/threads/${world.thread}/decisions?format=html&tz=America/Los_Angeles`, WINDOW);
   expect(html.status).toBe(200);
   expect(html.headers.get("content-disposition")).toStartWith(`attachment; filename="decisions-offline-sync-conflicts-${dayIn("America/Los_Angeles")}.html"`);
   // Opened in place by mistake, it runs nothing on the Inbox's origin.
@@ -77,7 +79,7 @@ test("Markdown and HTML download as attachments named by subject and the reader'
   // The picture past 400 KB shows its alt text.
   expect(page).toContain('<span class="noimg">Side panel</span>');
 
-  const json = await fetch(`${base(server)}/api/inbox/threads/${world.thread}/decisions?format=json`);
+  const json = await fetch(`${base(server)}/api/inbox/threads/${world.thread}/decisions?format=json`, WINDOW);
   const doc = (await json.json()) as { format: string; counts: { decided: number }; images: Record<string, string> };
   expect([doc.format, doc.counts.decided, Object.keys(doc.images).length]).toEqual(["plannotator.decisions", 1, 1]);
 });

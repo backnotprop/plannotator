@@ -21,10 +21,12 @@ import { setSessionLabels } from './sessionLabels';
 import { setAgentNames } from './agents/agentNames';
 import { firstLineRtl } from './components/FieldLead';
 import { chipDropsTo, saysWords } from './components/ReplyRecipient';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'superfans-abcdef', name: 'superfans', root: '/work/superfans', created_at: '2026-11-01T10:00:00.000Z' };
 const FAR = { id: 'prj_2', name: 'plannotator', root: '/work/plannotator' };
@@ -141,13 +143,18 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
+  // The box's last save (sent as it unmounts) is answered by this test's fetch: one failing on the real fetch would
+  // be kept for the thread and show in the next test's box.
+  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const left = replyDraftUnsaved();
   globalThis.fetch = savedFetch;
+  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function settle(ms = 0) {
@@ -287,7 +294,7 @@ test.skipIf(!hasDom)('the chip opens the list the pill opened, over the words, a
   await only(el, 'ses_claude');
   expect(el.querySelector('[data-recipient-list]')).toBeNull();
   expect(pillName(el)).toBe('Claude Code');
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
 });
 
 test.skipIf(!hasDom)('words that start right to left move the chip to the right end of the first line, where the browser indents them', async () => {
@@ -429,6 +436,45 @@ test.skipIf(!hasDom)('two sessions titled alike carry their names after it, on a
     await settle();
     expect([...document.querySelectorAll('[data-recipient-row] .ib-sheet-t')].map((t) => t.textContent)).toEqual(['Review (Claude Code)', 'Review (Claude Code 2)', 'Pi tidy']);
   });
+});
+
+test.skipIf(!hasDom)('two rows that differ only after the shared title: the name the list added is its own part, never the part cut, on a computer and a phone; a title the person ended in a bracket stays whole', async () => {
+  taggable.push(tagged('ses_claude2', 'claude-code'));
+  const thread = threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, CLAUDE2, 43), agentMessage(M3, PI, 45));
+  await withLabels({ ses_claude: 'Harbor rollback notes', ses_claude2: 'Harbor rollback notes', ses_pi: 'Deploy notes (draft)' }, async () => {
+    const split = (name: Element) => [name.querySelector('.ib-rpick-h')?.textContent ?? null, name.querySelector('.ib-rpick-sfx')?.textContent ?? null, name.textContent];
+    const el = await render(thread);
+    await write(el, 'Use the old totals.');
+    await openList(el);
+    const names = [...el.querySelectorAll('[data-recipient-row] .ib-rpick-l')];
+    expect(names.map(split)).toEqual([
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      [null, null, 'Deploy notes (draft)'],
+    ]);
+    // The hover is a titled row's whole name, as before the split.
+    expect(names.map((n) => n.getAttribute('title'))).toEqual(['Harbor rollback notes (Claude Code)', 'Harbor rollback notes (Claude Code 2)', 'Deploy notes (draft)']);
+    act(() => root?.unmount());
+    host?.remove();
+    const phone = await render(thread, true);
+    await write(phone, 'Use the old totals.');
+    act(() => (phone.querySelector('[data-recipient]') as HTMLButtonElement).click());
+    await settle();
+    expect([...document.querySelectorAll('[data-recipient-row] .ib-sheet-t')].map(split)).toEqual([
+      ['Harbor rollback notes', '(Claude Code)', 'Harbor rollback notes (Claude Code)'],
+      ['Harbor rollback notes', '(Claude Code 2)', 'Harbor rollback notes (Claude Code 2)'],
+      [null, null, 'Deploy notes (draft)'],
+    ]);
+  });
+});
+
+test('splitAddedName: only the bracket the list added splits off; a name that does not end in it stays whole', async () => {
+  const { splitAddedName } = await import('@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowName');
+  expect(splitAddedName('Review (Claude Code 2)', 'Claude Code 2')).toEqual(['Review', ' ', '(Claude Code 2)']);
+  expect(splitAddedName('Deploy notes (draft)', null)).toBeNull();
+  expect(splitAddedName('Claude Code (another session)', undefined)).toBeNull();
+  expect(splitAddedName('Review (Claude Code)', 'Claude Code 2')).toBeNull();
+  expect(splitAddedName(' (Claude Code)', 'Claude Code')).toBeNull();
 });
 
 test.skipIf(!hasDom)('rows are named by the thread context of the name ladder: a session\'s own name, else its agent\'s (numbered), never the thread its agent got first', async () => {
@@ -801,7 +847,7 @@ test.skipIf(!hasDom)('a phone, several agents: who gets the reply is a pill in t
   expect(sheet.getAttribute('aria-label')).toBe('Who gets this reply');
   expect(sheetOpen(el)).toBe(true);
   // The sheet has focus (the keyboard goes down); it is not a computer's list and holds no page mark.
-  expect(document.activeElement === sheet).toBe(true);
+  expectFocusOn(sheet, 'the recipient sheet');
   expect(sheet.classList.contains('ib-rpick')).toBe(false);
   expect(el.querySelector('.pn-inbox')!.hasAttribute('data-ib-rpick')).toBe(false);
   // Live first, the ended agent last; the recipient is the selected row.
@@ -823,7 +869,7 @@ test.skipIf(!hasDom)('a phone, several agents: who gets the reply is a pill in t
   await settle();
   expect(sheetOpen(el)).toBe(false);
   expect(pill(el)!.getAttribute('data-recipient-chosen')).toBe('ses_claude');
-  expect(document.activeElement === text).toBe(true);
+  expectFocusOn(text, 'the reply box');
   // Its way out over, the sheet is gone.
   await settle(400);
   expect(el.querySelector('[data-recipient-list]')).toBeNull();

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { startFakeRex, type FakeRex } from "../../tests/helpers/fake-rex";
-import { createInboxRex, inboxAppBundleOf, inboxRexLine, inboxRexSocketOk, inboxRexSocketPath, inboxRexStatusOf, INBOX_REX_MARK_STALE_MS, INBOX_REX_SLOW_BACKOFF_MS, type InboxRex } from "./inbox-rex";
+import { createInboxRex, inboxAppBundleOf, inboxRexLine, inboxRexSocketOk, inboxRexSocketPath, inboxRexStatusOf, INBOX_REX_FRESH_MS, INBOX_REX_MARK_STALE_MS, INBOX_REX_SLOW_BACKOFF_MS, type InboxRex } from "./inbox-rex";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 
 /** Every method the Inbox may call: view (ids and labels), status records (`block.method` `program_status` only), a new session or tab with its command, focus, Stop's close of a pane. */
@@ -64,6 +64,61 @@ describe("where an agent lives", () => {
     clock += 3_000;
     expect((await placesRead(rex, hints)).get("sess-1")).toBe("Rex · renamed / tab two");
     expect(changes.length).toBe(2);
+  });
+
+  test("an idle close never drops a read that already started, and still closes once idle", async () => {
+    let clock = 1_000_000;
+    const changes: number[] = [];
+    const { fake, rex } = setup({}, { idleCloseMs: 150, readTimeoutMs: 1_000, now: () => clock, onChange: () => changes.push(rex.version()) });
+    const ids = fake.addSession("plannotator", "Claude Code");
+    fake.setStatus(ids.block, [{ state: "working", app: "claude-code", updated_at: "2026-11-20T10:00:00Z" }]);
+    const hints = new Map([["sess-1", placeOf(ids)]]);
+
+    expect((await placesRead(rex, hints)).get("sess-1")).toBe("Rex · plannotator / Claude Code");
+    expect(rex.statuses(hints).get("sess-1")).toEqual({ state: "working" });
+    expect(changes.length).toBe(1);
+    const attachesAfterFirst = fake.calls.filter((c) => c.method === "session.attach_all").length;
+    expect(attachesAfterFirst).toBe(1);
+
+    // Start the next read before idleCloseMs expires and let block.method finish well past idleCloseMs.
+    await Bun.sleep(30);
+    clock += 3_000;
+    fake.setDelay(200, "block.method");
+    expect((await placesRead(rex, hints)).get("sess-1")).toBe("Rex · plannotator / Claude Code");
+    expect(rex.statuses(hints).get("sess-1")).toEqual({ state: "working" });
+    expect(rex.appAttached()).toBe(true);
+    expect(changes.length).toBe(1);
+    // The existing connection was reused instead of dropped mid-read.
+    expect(fake.calls.filter((c) => c.method === "session.attach_all").length).toBe(attachesAfterFirst);
+
+    // Once truly idle past idleCloseMs, the connection closes and a later read opens a fresh one.
+    fake.setDelay(0, "block.method");
+    await Bun.sleep(250);
+    clock += 3_000;
+    expect((await placesRead(rex, hints)).get("sess-1")).toBe("Rex · plannotator / Claude Code");
+    expect(fake.calls.filter((c) => c.method === "session.attach_all").length).toBe(attachesAfterFirst + 1);
+  });
+
+  test("a faster overlapping read does not arm the idle close under a slower read still in flight", async () => {
+    let clock = 1_000_000;
+    const changes: number[] = [];
+    const { fake, rex } = setup({}, { idleCloseMs: 60, readTimeoutMs: 1_000, now: () => clock, onChange: () => changes.push(rex.version()) });
+    const ids = fake.addSession("plannotator", "Claude Code");
+    fake.setStatus(ids.block, [{ state: "working", app: "claude-code", updated_at: "2026-11-20T10:00:00Z" }]);
+    const hints = new Map([["sess-1", placeOf(ids)]]);
+
+    expect((await placesRead(rex, hints)).get("sess-1")).toBe("Rex · plannotator / Claude Code");
+    expect(changes.length).toBe(1);
+
+    // Delay only block.method so readNow stays in flight longer than idleCloseMs while paneGone completes immediately.
+    clock += 3_000;
+    fake.setDelay(180, "block.method");
+    rex.places(hints);
+    expect(await rex.paneGone(placeOf(ids))).toBe(false);
+    await rex.settled();
+    expect(rex.places(hints).get("sess-1")).toBe("Rex · plannotator / Claude Code");
+    expect(rex.statuses(hints).get("sess-1")).toEqual({ state: "working" });
+    expect(changes.length).toBe(1);
   });
 
   test("the last read stands until the next replaces it: no gap after a quiet spell; a slow Rex keeps it until stale", async () => {
@@ -199,6 +254,53 @@ describe("the app attached here", () => {
     gone.fake.setApp(false);
     expect(await gone.rex.appAttachedNow()).toBe(false);
     expect(fake.connections().opened).toBe(1);
+  });
+
+  test("New message's ask starts no read: not known (null) until a read comes back, then what that read said", async () => {
+    const { fake, rex } = setup();
+    expect(rex.attachedKnown()).toBeNull();
+    await rex.settled();
+    expect(fake.connections().opened).toBe(0);
+    rex.appAttached();
+    await rex.settled();
+    expect(rex.attachedKnown()).toBe(true);
+    const gone = setup();
+    gone.fake.setApp(false);
+    expect(gone.rex.attachedKnown()).toBeNull();
+    await gone.rex.appAttachedNow();
+    expect(gone.rex.attachedKnown()).toBe(false);
+  });
+
+  test("New message's ask: a read's 'not here' stands only while it is fresh (Rex may be opened since); a 'here' stays", async () => {
+    let clock = 1_000_000;
+    const gone = setup({}, { now: () => clock });
+    gone.fake.setApp(false);
+    expect(await gone.rex.appAttachedNow()).toBe(false);
+    expect(gone.rex.attachedKnown()).toBe(false);
+    gone.fake.setApp(true);
+    clock += INBOX_REX_FRESH_MS - 1;
+    expect(gone.rex.attachedKnown()).toBe(false);
+    clock += 1;
+    expect(gone.rex.attachedKnown()).toBeNull();
+    // Still no read of its own.
+    expect(gone.fake.connections().opened).toBe(1);
+
+    // A "here" however old: a Send in Rex tries Rex either way, so it is never shown as not on this computer.
+    const here = setup({}, { now: () => clock });
+    expect(await here.rex.appAttachedNow()).toBe(true);
+    clock += INBOX_REX_MARK_STALE_MS * 10;
+    expect(here.rex.attachedKnown()).toBe(true);
+  });
+
+  test("New message's ask: a slow first read says nothing, so it stays not known (null), not 'not here'", async () => {
+    let clock = 1_000_000;
+    const { fake, rex } = setup({}, { readTimeoutMs: 100, now: () => clock });
+    fake.setDelay(Infinity);
+    expect(await rex.appAttachedNow()).toBe(false);
+    expect(rex.attachedKnown()).toBeNull();
+    clock += INBOX_REX_FRESH_MS;
+    expect(rex.attachedKnown()).toBeNull();
+    fake.setDelay(0);
   });
 
   test("an app attached over the tailnet (another computer's) is never one", async () => {
