@@ -30,6 +30,7 @@ import {
   isInboxCardUnread,
   isInboxInitiativeId,
   INBOX_NO_INITIATIVE,
+  INBOX_NO_PROJECT,
   type InboxInitiative,
   type InboxCardHistoryEntry,
   type InboxAuthor,
@@ -67,6 +68,7 @@ export function boardViewOf(value: string | null): BoardView {
  * before the filter existed.
  */
 export function cardsInProject<T extends Pick<InboxCardWire, 'project_id'>>(cards: readonly T[], project: string | null): readonly T[] {
+  if (project === INBOX_NO_PROJECT) return cards.filter((card) => card.project_id === null);
   return project ? cards.filter((card) => card.project_id === project) : cards;
 }
 
@@ -111,7 +113,7 @@ export function initiativeCounts(cards: readonly Pick<InboxCardWire, 'initiative
   for (const card of cards) {
     const key = card.initiative && counts.has(card.initiative) ? card.initiative : INBOX_NO_INITIATIVE;
     counts.set(key, (counts.get(key) ?? 0) + 1);
-    for (const tag of projectTags.get(card.project_id) ?? []) if (tag !== key && counts.has(tag)) counts.set(tag, counts.get(tag)! + 1);
+    for (const tag of (card.project_id && projectTags.get(card.project_id)) || []) if (tag !== key && counts.has(tag)) counts.set(tag, counts.get(tag)! + 1);
   }
   return counts;
 }
@@ -218,6 +220,7 @@ export function newCardProject(
   projects: readonly { id: string }[],
   cards: readonly Pick<InboxCardWire, 'project_id' | 'heard_at'>[],
 ): string | null {
+  if (filter === INBOX_NO_PROJECT) return null;
   const known = (id: string | null | undefined) => (id && projects.some((p) => p.id === id) ? id : null);
   const recent = [...cards].sort((a, b) => b.heard_at.localeCompare(a.heard_at)).find((card) => known(card.project_id));
   return known(filter) ?? recent?.project_id ?? projects[0]?.id ?? null;
@@ -321,7 +324,7 @@ export function boardProjectNames(
 }
 
 /** A move the person makes on a card (the window's route `POST /api/inbox/cards/:id`). */
-export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' } | { op: 'priority'; priority: InboxCardPriority | null };
+export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' } | { op: 'priority'; priority: InboxCardPriority | null } | { op: 'project'; project: string };
 
 /** One item of a card's right-click menu. */
 export type CardMenuItem =
@@ -495,9 +498,14 @@ export function historyWords(
   entry: InboxCardHistoryEntry,
   /** An initiative's name by id (deleted ones too): the initiative line names it. */
   initiativeNameOf: (id: string) => string | null = () => null,
+  projectNameOf: (id: string) => string | null = () => null,
 ): { before: string; bold: string | null; after: string; quote: string | null } {
   const by = authorName(entry.by);
   switch (entry.kind) {
+    case 'project': {
+      const name = projectNameOf(entry.project_id);
+      return name ? { before: 'Project: ', bold: name, after: ` by ${by}`, quote: null } : { before: `Changed by ${by}`, bold: null, after: '', quote: null };
+    }
     case 'initiative':
       // Approval "board-initiatives": "Tag: Code review by you", or "Tag cleared by you" (approval "inbox-thread-tags").
       return entry.initiative
@@ -613,4 +621,10 @@ export function boardTags(across: TagsAcross | null, own: InboxInitiative[]): In
 export function cardInitiatives(own: readonly InboxInitiative[], offered: readonly InboxInitiative[]): InboxInitiative[] {
   const ids = new Set(own.map((i) => i.id));
   return [...own, ...offered.filter((i) => !ids.has(i.id))];
+}
+
+export function filterWords(project: string | null, initiative: string | null, initiativeName: string | null, projectName: string | null): { named: boolean; scope: string } {
+  const named = (project !== null || initiative !== null) && project !== INBOX_NO_PROJECT;
+  const scope = initiativeName && projectName ? `${initiativeName} in ${projectName}` : (initiativeName ?? projectName ?? 'this project');
+  return { named, scope };
 }

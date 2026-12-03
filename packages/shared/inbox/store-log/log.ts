@@ -34,7 +34,7 @@ export interface InboxLogUsage {
 export interface InboxLog {
   /** Everything stored, read whole at start and after a deletion. */
   read(): InboxLogContents;
-  /** Persist one line. `project` is the record's project (null for an initiative, which crosses projects). Throws when not written. */
+  /** Persist one line. `project` is the record's project (null for an initiative, which crosses projects, and a card made with no project). Throws when not written. */
   append(line: InboxLine, project: InboxProject | null): void;
   /** Whether a new project may not take this folder key: something is already stored under it. */
   keyTaken(key: string): boolean;
@@ -42,10 +42,10 @@ export interface InboxLog {
   createProject(project: InboxProject, line: InboxLine): void;
   /** Remove a thread's messages, questions, annotations, steps and PRs (`messageIds`: the thread's messages); keep `seq` as the floor. */
   deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void;
-  /** Remove a project and everything stored for it; keep `seq` as the floor. */
-  deleteProject(project: InboxProject, seq: number): void;
-  /** Every stored line of one card, in any order: its History. */
-  cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[];
+  /** Remove a project and everything stored for it, and the lines of `topCards` (cards made with no project that joined it); keep `seq` as the floor. */
+  deleteProject(project: InboxProject, seq: number, topCards: ReadonlySet<string>): void;
+  /** Every stored line of one card, in any order: its History. `project` null: a card made with no project, kept at the top level. */
+  cardLines(project: InboxProject | null, cardId: string): { seq: number; card: InboxCard }[];
   /** What a project takes on disk. */
   usage(project: InboxProject): InboxLogUsage;
 }

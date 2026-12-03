@@ -1060,6 +1060,7 @@ export class InboxStore {
   private readonly cards = new Map<string, InboxCard>();
   /** The seq of the line that last wrote to each card (a drop's seen mark is not a write): the Board's unread rule. */
   private readonly cardHeardSeq = new Map<string, number>();
+  private readonly topLevelCards = new Set<string>();
   /**
    * Each agent session's steps per thread, by record id (approval
    * "inbox-thread-steps"), and the id of each (thread, session)'s record.
@@ -1284,6 +1285,7 @@ export class InboxStore {
         // Cards are their own records: nothing here touches routing or the list.
         const { card, heard } = cardAfter(this.cards.get(line.record.id), line.record);
         if (heard) this.cardHeardSeq.set(card.id, line.seq);
+        if (line.record.project_id === null) this.topLevelCards.add(card.id);
         this.cards.set(card.id, card);
         break;
       }
@@ -7552,7 +7554,8 @@ export class InboxStore {
     const markups = this.markupsOf((record) => record.project_id === projectId);
     this.keepDecisionLines((question) => question.project_id === projectId);
     this.releaseScheduledThreads((id) => this.messages.get(id)?.project_id === projectId);
-    this.log.deleteProject(project, this.seq);
+    const topCards = new Set([...this.topLevelCards].filter((id) => this.cards.get(id)?.project_id === projectId));
+    this.log.deleteProject(project, this.seq, topCards);
     this.reload(markups);
   }
 
@@ -7667,6 +7670,7 @@ export class InboxStore {
     this.unsentAnnotations.clear();
     this.cards.clear();
     this.cardHeardSeq.clear();
+    this.topLevelCards.clear();
     this.stepsById.clear();
     this.stepsIdOf.clear();
     this.stepsIdsByThread.clear();
@@ -9616,7 +9620,7 @@ export class InboxStore {
     const held = card.initiative === undefined ? this.cards.get(card.id)?.initiative : card.initiative;
     const initiative = held ? (this.initiativesById.get(held)?.deleted_at === null ? held : null) : null;
     const priority = card.priority === undefined ? this.cards.get(card.id)?.priority : card.priority;
-    return { ...card, project_id: this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
+    return { ...card, project_id: card.project_id === null ? null : this.canonicalProjectId(card.project_id), threads, initiative, ...(priority === undefined ? {} : { priority }), heard_seq: this.cardHeardSeq.get(card.id) ?? 0 };
   }
 
   // ─────────────────────────── initiatives ───────────────────────────
@@ -10047,6 +10051,16 @@ export class InboxStore {
     return this.cards.get(id) ?? card;
   }
 
+  setCardProject(id: string, projectId: unknown, by: InboxAuthor): InboxCard {
+    const card = this.cards.get(id);
+    if (!card || by.kind !== "person") throw new InboxError("card_not_found", `No card ${id}.`);
+    if (card.project_id !== null) return card;
+    if (typeof projectId !== "string" || !this.projectsById.has(projectId)) throw new InboxError("project_not_found", `No project ${String(projectId)}.`);
+    const at = this.stamp();
+    this.appendCard({ ...card, project_id: projectId, heard_at: at, heard_by: by }, at);
+    return this.cards.get(id) ?? card;
+  }
+
   /**
    * The same by the tag's name (`inboxInitiativeNameKey`), as a linked machine names a tag: the live tag of that name,
    * made first (the person's) when none is and the thread goes in. A name no tag has takes nothing out.
@@ -10127,7 +10141,7 @@ export class InboxStore {
     const out: InboxCard[] = [];
     const heads = filter.projectIds ? new Set([...filter.projectIds].map((id) => this.canonicalProjectId(id))) : null;
     for (const card of this.cards.values()) {
-      if (heads && !heads.has(this.canonicalProjectId(card.project_id))) continue;
+      if (heads && (card.project_id === null || !heads.has(this.canonicalProjectId(card.project_id)))) continue;
       if (filter.columns && !filter.columns.has(card.column)) continue;
       if (filter.agentSession && !(card.agent?.kind === "agent" && card.agent.session === filter.agentSession)) continue;
       out.push(card);
@@ -10138,15 +10152,19 @@ export class InboxStore {
   }
 
   /** An agent's create is idempotent on its key, per project. */
-  private cardByKey(projectId: string, key: string): InboxCard | null {
-    for (const card of this.cards.values()) if (card.idempotency_key === key && this.sameProject(card.project_id, projectId)) return card;
+  private cardByKey(projectId: string | null, key: string): InboxCard | null {
+    for (const card of this.cards.values()) {
+      if (card.idempotency_key !== key) continue;
+      if (card.project_id === projectId || (card.project_id !== null && projectId !== null && this.sameProject(card.project_id, projectId))) return card;
+    }
     return null;
   }
 
   private appendCard(card: InboxCard, at: string): void {
-    const project = this.projectsById.get(card.project_id);
-    if (!project) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
-    this.write(project, {
+    const topLevel = card.project_id === null || this.topLevelCards.has(card.id);
+    const project = card.project_id === null ? null : this.projectsById.get(card.project_id);
+    if (!topLevel && !project) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
+    this.write(topLevel ? null : project!, {
       v: INBOX_RECORD_VERSION,
       seq: this.seq + 1,
       at,
@@ -10158,13 +10176,15 @@ export class InboxStore {
   }
 
   /** The thread roots `ids` (thread or message ids) name, each in `projectId`. */
-  private cardThreads(ids: readonly unknown[], projectId: string): string[] {
+  private cardThreads(ids: readonly unknown[], projectId: string | null): string[] {
     const out: string[] = [];
+    let within = projectId;
     for (const id of ids) {
       if (typeof id !== "string" || !id.trim()) throw new InboxError("validation_error", "thread_id: a thread or message id.", { field: "thread_id" });
       const message = this.messages.get(id.trim());
       if (!message) throw new InboxError("thread_not_found", `No thread or message ${id.trim()}.`);
-      if (!this.sameProject(message.project_id, projectId)) {
+      within ??= message.project_id;
+      if (!this.sameProject(message.project_id, within)) {
         const project = this.project(message.project_id);
         throw new InboxError(
           "card_other_project",
@@ -10242,7 +10262,7 @@ export class InboxStore {
    * `idempotency_key` per project.
    */
   createCard(input: {
-    project_id: string;
+    project_id: string | null;
     by: InboxAuthor;
     title?: unknown;
     column?: unknown;
@@ -10260,9 +10280,9 @@ export class InboxStore {
     /** The card tool's `initiative` (anyone, agents included): a name, matched or made (initiativePick); `""` is none. */
     initiative_name?: unknown;
   }): { card: InboxCard; replayed: boolean; tag_decided?: true } {
-    const project = this.projectsById.get(input.project_id);
-    if (!project) throw new InboxError("project_not_found", `No project ${input.project_id}.`);
     const byAgent = input.by.kind === "agent";
+    const project = input.project_id === null ? null : this.projectsById.get(input.project_id);
+    if (project === undefined || (project === null && byAgent)) throw new InboxError("project_not_found", `No project ${input.project_id}.`);
     const givenInitiative = input.initiative !== undefined && input.initiative !== null;
     if (givenInitiative && byAgent) throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.", { field: "initiative" });
     const givenName = input.initiative_name !== undefined && input.initiative_name !== null;
@@ -10270,11 +10290,11 @@ export class InboxStore {
     const initiativeById = givenInitiative ? this.liveInitiative(input.initiative).id : null;
     const sending = input.send_thread_id !== undefined && input.send_thread_id !== null;
     if (sending && byAgent) throw new InboxError("validation_error", "thread_id: only the person sends a card to an agent.", { field: "thread_id" });
-    const target = sending ? this.cardSendTarget(project.id, input.send_thread_id) : null;
-    const threads = this.cardThreads(input.threads ?? [], project.id);
+    const target = sending ? this.cardSendTarget(project?.id ?? null, input.send_thread_id) : null;
+    const threads = this.cardThreads(input.threads ?? [], project?.id ?? (target ? this.messages.get(target.thread)!.project_id : null));
     if (target && !threads.includes(target.thread)) threads.push(target.thread);
     // Made for a thread of a combined project: filed in that thread's folder, so an undo takes the card along.
-    const owner = threads.length > 0 ? this.messages.get(threads[0]!)!.project_id : project.id;
+    const owner = threads.length > 0 ? this.messages.get(threads[0]!)!.project_id : (project?.id ?? null);
     let titleValue = input.title;
     if ((titleValue === undefined || titleValue === null || titleValue === "") && threads.length > 0) {
       // The agent did not write the subject: characters a title refuses (bidi controls) are dropped, not refused.
@@ -10292,7 +10312,7 @@ export class InboxStore {
       throw new InboxError("validation_error", `idempotency_key: at most ${INBOX_CARD_KEY_MAX} characters, one line.`, { field: "idempotency_key" });
     }
     if (key !== null) {
-      const known = this.cardByKey(project.id, key);
+      const known = this.cardByKey(project?.id ?? owner, key);
       if (known) {
         if (known.title !== title) throw new InboxError("idempotency_key_reused", "This idempotency_key made another card.", { card_id: known.id });
         // A retry that sends: the card the key made is sent now if it was not (sendCard is a no-op when it was).
@@ -10386,8 +10406,8 @@ export class InboxStore {
     },
   ): InboxCard {
     const card = this.cards.get(id);
-    if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
     const byAgent = input.by.kind === "agent";
+    if (!card || (byAgent && card.project_id === null)) throw new InboxError("card_not_found", `No card ${id}.`);
     const given = (value: unknown) => value !== undefined && value !== null;
     if (
       !given(input.column) &&
@@ -10449,7 +10469,9 @@ export class InboxStore {
     const said = given(input.say) ? this.cardText(input.say, "say", INBOX_CARD_LINE_MAX) : card.said;
     const title = given(input.title) ? this.cardText(input.title, "title", INBOX_CARD_TITLE_MAX) : card.title;
     const threads = [...card.threads];
-    for (const thread of this.cardThreads(input.threads ?? [], card.project_id)) if (!threads.includes(thread)) threads.push(thread);
+    const linked = this.cardThreads(input.threads ?? [], card.project_id);
+    const projectId = card.project_id ?? (linked.length > 0 ? this.messages.get(linked[0]!)!.project_id : null);
+    for (const thread of linked) if (!threads.includes(thread)) threads.push(thread);
     const refs = this.cardRefs(inboxCardRefsOf(card), input.prs ?? [], input.refs ?? [], input.by);
     const prs = this.prsOf(refs);
     this.checkLinkCounts(threads.length, refs.length);
@@ -10469,6 +10491,7 @@ export class InboxStore {
           : card.aside_from;
     const next: InboxCard = {
       ...card,
+      project_id: projectId,
       title,
       column,
       you,
@@ -10611,8 +10634,8 @@ export class InboxStore {
   cardHistory(id: string): InboxCardHistoryEntry[] {
     const card = this.cards.get(id);
     if (!card) return [];
-    const project = this.projectsById.get(card.project_id);
-    const lines = project ? this.log.cardLines(project, id) : [];
+    const project = card.project_id === null ? undefined : this.projectsById.get(card.project_id);
+    const lines = this.topLevelCards.has(id) ? this.log.cardLines(null, id) : project ? this.log.cardLines(project, id) : [];
     lines.sort((a, b) => a.seq - b.seq);
     // A line an Inbox from before initiatives wrote has no `initiative`: the card kept its own (as apply reads it).
     for (let i = 0; i < lines.length; i++) {
@@ -10638,6 +10661,7 @@ export class InboxStore {
     const card = this.cards.get(id);
     if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
     const { thread, to } = this.cardSendTarget(card.project_id, input.thread_id, card.threads);
+    const projectId = card.project_id ?? this.messages.get(thread)!.project_id;
     // A retry of the same send (the window's Send or Start, after an answer that was lost) changes nothing.
     if (isInboxCardSentWaiting(card) && card.sent!.thread_id === thread && card.sent!.to.kind === "agent" && to.kind === "agent" && card.sent!.to.session === to.session) {
       return card;
@@ -10650,6 +10674,7 @@ export class InboxStore {
     const moves = card.column !== "todo";
     const next: InboxCard = {
       ...card,
+      project_id: projectId,
       column: "todo",
       moved_at: moves ? at : card.moved_at,
       moved_by: moves ? { kind: "person" } : (card.moved_by ?? null),
@@ -10672,7 +10697,7 @@ export class InboxStore {
    * to one agent session. Checked before anything is written, so a refused
    * send leaves no card and no line.
    */
-  private cardSendTarget(projectId: string, threadId: unknown, linked: readonly string[] = []): { thread: string; to: InboxAuthor } {
+  private cardSendTarget(projectId: string | null, threadId: unknown, linked: readonly string[] = []): { thread: string; to: InboxAuthor } {
     const sentMessage = typeof threadId === "string" ? this.messages.get(threadId.trim()) : undefined;
     const [thread] = sentMessage && linked.includes(sentMessage.thread_id) ? [sentMessage.thread_id] : this.cardThreads([threadId], projectId);
     if (!sentMessage || sentMessage.author.kind !== "person" || !sentMessage.to || (sentMessage.id === sentMessage.thread_id && !sentMessage.started_by_person)) {

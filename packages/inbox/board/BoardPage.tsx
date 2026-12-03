@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StatusMark } from './StatusMark';
-import { INBOX_CARD_COLUMN_LABELS, INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_COLUMN_LABELS, INBOX_CARD_LIVE_COLUMNS, INBOX_NO_PROJECT, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
@@ -29,7 +29,7 @@ import { useCardDrag } from './useCardDrag';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
 import { BoardIntro, useCopyBoardPrompt } from './BoardIntro';
 import { TidyMenu, type TidyController } from '../components/Tidy';
-import { BoardFilter, BoardFilterTokens, initiativeLabel } from './BoardFilter';
+import { BoardFilter, BoardFilterTokens, initiativeLabel, projectLabel } from './BoardFilter';
 import { InitiativesDialog } from './InitiativesDialog';
 import { restoreInitiatives } from './initiativeUndo';
 import type { TagsAcross } from '../tagsAcross';
@@ -56,7 +56,7 @@ import {
   laneWindowStart,
   cardOwnerName,
   boardProjectNames,
-  moveSaid,
+  moveSaid, filterWords,
   unseenDrops,
   boardTags,
   cardInitiatives,
@@ -155,11 +155,11 @@ export function BoardPage(props: BoardPageProps) {
   const names = useMemo(() => boardProjectNames(props.projects, machineNames), [props.projects, machineNames]);
   const homeProjects = props.homeProjects ?? props.projects;
   const offered = boardProjects(allCards, props.projects, project);
-  const projectName = project ? (names.get(project) ?? null) : null;
+  const projectName = project === INBOX_NO_PROJECT ? projectLabel(names, project) : project ? (names.get(project) ?? null) : null;
   // A card names its project while the Board spans projects and none is picked, the Project button's own rule
   // (owner, 2026-11-05): on a row of its own above the title, with the marks and the age.
   // A linked machine's card always names its project, with that machine (the quiet " · Mac-mini" of a list row).
-  const cardsShowProject = project === null && (offered.length > 1 || allCards.some((c) => farMachine(c) !== null));
+  const cardsShowProject = project === null && (offered.length + (allCards.some((c) => c.project_id === null) ? 1 : 0) > 1 || allCards.some((c) => farMachine(c) !== null));
   const across = props.tagsAcross ?? null;
   const initiatives = useMemo(() => boardTags(across, liveInitiatives(model?.initiatives)), [across, model?.initiatives]);
   const cards = cardsInInitiative(projectCards, initiative, initiatives, props.projects);
@@ -220,7 +220,6 @@ export function BoardPage(props: BoardPageProps) {
     return true;
   };
   const { model: sessions } = useComposeSessions(true);
-  const live = sessions ? sessions.projects.flatMap((g) => g.sessions) : null;
   const open = props.openCard ? (allCards.find((c) => c.id === props.openCard) ?? null) : null;
   // A linked machine's card talks to that machine's agents: its live sessions, read through the forward while its
   // card is open or being sent, as compose reads them.
@@ -440,7 +439,7 @@ export function BoardPage(props: BoardPageProps) {
     try {
       const card = await dialogCardFor(across ? { ...input, initiative: await across.here(input.initiative) } : input);
       // Made in another project than the Board shows: the card is not on screen, so the words say where it went.
-      const elsewhere = project && card.project_id !== project ? ` in ${names.get(card.project_id) ?? 'another project'}` : '';
+      const elsewhere = card.project_id === null ? ', with no project' : project && card.project_id !== project ? ` in ${names.get(card.project_id) ?? 'another project'}` : '';
       if (input.mode === 'send' && input.to) {
         const sent = card.sent ? card : await sendCardTo(card, input.to, key);
         props.onChanged(sent);
@@ -543,7 +542,7 @@ export function BoardPage(props: BoardPageProps) {
     markOf,
     projectOfCard: (card) => {
       if (!cardsShowProject) return null;
-      const name = names.get(card.project_id);
+      const name = card.project_id === null ? undefined : names.get(card.project_id);
       return name ? { name, root: projectOf(card)?.root ?? '' } : null;
     },
     onOpen: (card) => props.onOpenCard(card.id),
@@ -556,6 +555,7 @@ export function BoardPage(props: BoardPageProps) {
   const filtered = project !== null || initiative !== null;
   const filterProps = {
     projects: offered,
+    noProject: allCards.some((c) => c.project_id === null),
     names,
     project,
     onProject: (next: string | null) => props.onProject?.(next),
@@ -569,7 +569,7 @@ export function BoardPage(props: BoardPageProps) {
   const filter = showFilter ? <BoardFilter {...filterProps} tokens={!phone && !narrowHead} /> : null;
   const tokenRow = showFilter && (phone || narrowHead) && filtered ? <BoardFilterTokens {...filterProps} /> : null;
   // What the filter shows, in words: "Shape", "plannotator", "Shape in plannotator".
-  const scope = initiativeName && projectName ? `${initiativeName} in ${projectName}` : (initiativeName ?? projectName ?? 'this project');
+  const { named, scope } = filterWords(project, initiative, initiativeName, projectName);
   const inProject = <b dir="auto">{scope}</b>;
   const showAll = (
     <button
@@ -599,7 +599,7 @@ export function BoardPage(props: BoardPageProps) {
 
   let body: ReactNode;
   if (!model) body = props.error ? <div className="ib-error">{props.error}</div> : <div className="ib-bload" aria-busy="true" />;
-  else if (phone && filtered && cards.length === 0)
+  else if (phone && named && cards.length === 0)
     body = (
       <div className="ib-bempty ib-bempty-in" data-board-empty="project">
         <span>No cards in {inProject}</span>
@@ -611,13 +611,13 @@ export function BoardPage(props: BoardPageProps) {
     body = (
       <CardList
         title="Done"
-        empty={filtered ? <>Nothing done in {inProject} yet.</> : 'Nothing done yet. A card goes here when its work is merged, live or finished.'}
+        empty={named ? <>Nothing done in {inProject} yet.</> : 'Nothing done yet. A card goes here when its work is merged, live or finished.'}
         cards={cards.filter((c) => c.column === 'done')}
         {...common}
       />
     );
   else if (view === 'cancelled')
-    body = <CancelledPage cards={cards} inProject={filtered ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
+    body = <CancelledPage cards={cards} inProject={named ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
   else if (listed)
     body = (
       <BoardList
@@ -633,7 +633,7 @@ export function BoardPage(props: BoardPageProps) {
     <OpenedCard
       key={open.id}
       card={open}
-      projectName={names.get(open.project_id) ?? projectOf(open)?.name ?? ''}
+      projectName={names.get(open.project_id ?? '') ?? projectOf(open)?.name ?? ''}
       projectRoot={projectOf(open)?.root ?? null}
       sessions={sessionsOf(open)}
       live={sessionsOf(open)?.projects.flatMap((g) => g.sessions) ?? null}
@@ -653,6 +653,7 @@ export function BoardPage(props: BoardPageProps) {
       initiatives={cardInitiatives(model?.initiatives ?? [], initiatives)}
       onInitiative={(next) => void setInitiative(open, next)}
       onPriority={priority.takes(open) ? (next) => priority.set(open, next) : undefined}
+      projectPick={{ names, projects: farMachine(open) ? [] : homeProjects, pick: (id) => void props.onMove(open, { op: 'project', project: id }).then((moved) => moved === null && setFailed(`“${open.title}” did not change. Try again.`)) }}
     />
   ) : null;
 
@@ -710,7 +711,7 @@ export function BoardPage(props: BoardPageProps) {
             </a>
           </nav>
         )}
-        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} bare={phone || compactHead} onOpen={() => openCreate('backlog')} />}
+        {(view === 'lanes' || phone) && <NewCardButton bare={phone || compactHead} onOpen={() => openCreate('backlog')} />}
         {props.tidy && (view === 'lanes' || phone) && (
           <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
         )}
@@ -742,13 +743,13 @@ export function BoardPage(props: BoardPageProps) {
       >
         {body}
         {panel}
-        {model && view === 'lanes' && !phone && liveCount === 0 && !open && filtered && (
+        {model && view === 'lanes' && !phone && liveCount === 0 && !open && named && (
           <div className="ib-bempty" data-board-empty="project">
             <span>Nothing in flight in {inProject}</span>
             {showAll}
           </div>
         )}
-        {model && view === 'lanes' && !phone && liveCount === 0 && !open && !filtered && (
+        {model && view === 'lanes' && !phone && liveCount === 0 && !open && !named && (
           <div className="ib-bempty" data-board-empty="">
             No cards yet
             <button type="button" className="ib-btn ib-sm" onClick={() => void promptCopy.copy()} data-board-empty-copy="">
@@ -826,14 +827,13 @@ function SendDialog({
   );
 }
 
-function NewCardButton({ disabled, bare, onOpen }: { disabled: boolean; bare: boolean; onOpen: () => void }) {
-  const button = (
-    <button type="button" className="ib-btn ib-sm ib-bnew" data-board-new="" data-bare={bare ? '' : undefined} disabled={disabled} aria-haspopup="dialog" onClick={onOpen} aria-label={bare ? 'New card' : undefined}>
+function NewCardButton({ bare, onOpen }: { bare: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" className="ib-btn ib-sm ib-bnew" data-board-new="" data-bare={bare ? '' : undefined} aria-haspopup="dialog" onClick={onOpen} aria-label={bare ? 'New card' : undefined}>
       <Icon name="plus" size={15} />
       {!bare && 'New card'}
     </button>
   );
-  return disabled ? <Tip content="A card needs a project: an agent's first message makes one.">{button}</Tip> : button;
 }
 
 function Lanes({

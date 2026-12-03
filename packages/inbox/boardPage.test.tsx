@@ -651,7 +651,7 @@ test.if(hasDom)("a linked machine's card: its project names the machine, bold by
   restorers.push(() => resetMachineRoutes());
   const own = card('crd_own', { title: 'Release notes', column: 'todo', heard_seq: 50 });
   const far = card('crd_far', { title: 'Refund webhook', column: 'in_progress', project_id: 'prj_far', heard_seq: 50, machine: MINI });
-  rememberMachine([far.id, far.project_id], MINI);
+  rememberMachine([far.id, far.project_id!], MINI);
   scriptFetch();
   const drawn = draw({
     model: { serverSession: 's', cursor: 1, cards: [own, far], dropped_unseen: 0, seen_seq: LOOK },

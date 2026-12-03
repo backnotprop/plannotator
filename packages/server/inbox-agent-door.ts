@@ -243,7 +243,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
    * the thread's for a create with thread_id, every project for list (as read_thread's list and search), else its home.
    */
   const cardProjectRoot = (agent: InboxCloudAgent, call: Record<string, unknown>): string => {
-    const rootOf = (projectId: string | undefined) => (projectId ? store.project(projectId)?.root : undefined);
+    const rootOf = (projectId: string | null | undefined) => (projectId ? store.project(projectId)?.root : undefined);
     if (typeof call.card_id === "string") return rootOf(store.card(call.card_id.trim())?.project_id) ?? agents.homeRoot(agent);
     if (call.op === "list") return EVERY_PROJECT;
     if (typeof call.thread_id === "string") return rootOf(store.message(call.thread_id.trim())?.project_id) ?? agents.homeRoot(agent);

@@ -2,9 +2,9 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_PROJECTS_DIR, INITIATIVES_FILE, SEQ_FLOOR_FILE } from "../../schema";
+import { CARDS_FILE, INBOX_PROJECTS_DIR, INITIATIVES_FILE, SEQ_FLOOR_FILE } from "../../schema";
 
-export const JSONL_ENTRIES = [INBOX_PROJECTS_DIR, INITIATIVES_FILE, SEQ_FLOOR_FILE];
+export const JSONL_ENTRIES = [INBOX_PROJECTS_DIR, INITIATIVES_FILE, CARDS_FILE, SEQ_FLOOR_FILE];
 
 export function freeBackupName(inboxDir: string, at: Date, kind: "jsonl" | "sqlite"): string {
   const base = `backup-${at.toISOString().slice(0, 10)}-${kind}`;

@@ -309,6 +309,15 @@ test('New card goes in the filtered project, else the card heard from last, else
   expect(newCardProject(null, [], [])).toBeNull();
 });
 
+test('the No project filter keeps only cards with no project, and a New card made there has no project', () => {
+  const projects = [{ id: 'prj_a' }];
+  const cards = [card('a', { project_id: 'prj_a', heard_at: '2026-10-21T10:00:00.000Z' }), card('own', { project_id: null, heard_at: '2026-10-20T10:00:00.000Z' })];
+  expect(cardsInProject(cards, 'none').map((c) => c.id)).toEqual(['own']);
+  expect(cardsInProject(cards, 'prj_a').map((c) => c.id)).toEqual(['a']);
+  expect(newCardProject('none', projects, cards)).toBeNull();
+  expect(newCardProject(null, projects, cards)).toBe('prj_a');
+});
+
 test('an older Board link still opens: #board=icebox is the Cancelled list, #board=shipped the Done list', () => {
   expect(boardViewOf('cancelled')).toBe('cancelled');
   expect(boardViewOf('icebox')).toBe('cancelled');
