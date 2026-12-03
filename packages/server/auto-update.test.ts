@@ -817,7 +817,8 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
   // First a console started to be seen must be seen (else a pass proves
   // nothing), then the real detached launch runs a stand-in installer that
   // stays up for seconds, and no console may show while it runs.
-  test("the detached installer shows no console window, while a console started to be seen is seen", async () => {
+  // CI only: on a person's own desktop it would open a console window and print the titles of their open windows.
+  test.skipIf(!process.env.GITHUB_ACTIONS)("the detached installer shows no console window, while a console started to be seen is seen", async () => {
     const system = windowsSystemPrograms();
     const watchLog = join(dataDir, "windows.log");
     const stopFile = join(dataDir, "windows.stop");
