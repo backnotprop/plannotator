@@ -56,7 +56,7 @@ export interface InboxCoordinatorStore {
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
-  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). Past the cap a new one is refused (`flags_full`); none falls off. */
+  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). Past the cap of flags waiting on the person a new one is refused (`flags_full`); past the total, the oldest answered ones fall off, never a waiting one. */
   flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
   /** Takes a flag back. False: no such flag on a thread it holds. */
   unflag(id: string, threadId: string, questionId: string): boolean;
@@ -98,6 +98,25 @@ function flagOf(value: unknown): InboxCoordinatorFlag | null {
   };
 }
 
+/**
+ * A thread's flags, bounded at `COORDINATOR_CAPS.flagged_total`: the ones the person answered longest ago fall off
+ * first; a flag still waiting on them never does (the waiting cap keeps them well under the total; a file edited past it
+ * by hand keeps its newest).
+ */
+function boundedFlags(flags: InboxCoordinatorFlag[]): InboxCoordinatorFlag[] {
+  let over = flags.length - COORDINATOR_CAPS.flagged_total;
+  if (over <= 0) return flags;
+  const drop = new Set(
+    flags
+      .filter((f) => f.decision)
+      .sort((a, b) => (a.decided_at ?? "").localeCompare(b.decided_at ?? ""))
+      .slice(0, over),
+  );
+  over -= drop.size;
+  const kept = flags.filter((f) => !drop.has(f));
+  return over > 0 ? kept.slice(over) : kept;
+}
+
 function activityOf(value: unknown): InboxCoordinatorActivity | null {
   const a = value as Partial<InboxCoordinatorActivity> | null;
   if (!a || typeof a !== "object" || !COORDINATOR_ACTIVITY_KINDS.includes(a.kind as InboxCoordinatorActivity["kind"]) || !isText(a.at)) return null;
@@ -114,7 +133,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
   const told = rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at) ? { state: rawTold.state, at: rawTold.at } : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
-  const flags = Array.isArray(flagged) ? flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null).slice(-COORDINATOR_CAPS.flagged) : [];
+  const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
   return {
     ...rest,
     thread_id: e.thread_id,
@@ -322,11 +341,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         decided_at: null,
       };
       const others = (entry.flagged ?? []).filter((f) => f.question_id !== input.question_id);
-      // Full: refused, so no flag the person answered or still has to answer falls off.
-      if (others.length >= COORDINATOR_CAPS.flagged) {
-        throw new InboxError("flags_full", `This thread already has ${COORDINATOR_CAPS.flagged} flags, the most it keeps. Take back one the person has not answered (unflag), or leave this question unflagged.`, { limit: COORDINATOR_CAPS.flagged });
+      // Only the flags still waiting on the person count: full is refused, so none of those falls off, and every one
+      // counted can be taken back (unflag refuses an answered one). Answered ones fall off past the total, oldest first.
+      if (others.filter((f) => !f.decision).length >= COORDINATOR_CAPS.flagged) {
+        throw new InboxError("flags_full", `This thread already has ${COORDINATOR_CAPS.flagged} flags waiting on the person, the most it keeps. Take one back (unflag), or leave this question unflagged.`, { limit: COORDINATOR_CAPS.flagged });
       }
-      entry.flagged = [...others, flag];
+      entry.flagged = boundedFlags([...others, flag]);
       save();
       return { ...flag };
     },

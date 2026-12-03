@@ -96,6 +96,10 @@ describe("would_wonder", () => {
     expect(lined).toMatchObject({ would_wonder: [], last_told: { where: "status_line", at: at(2), words: "merged #212, not released yet" } });
     const summed = personOf(t(), chat([], { summary: { text: "Stuck: Retry policy\nMerged: Ledger rounding bug, #212", at: at(1) }, activity: [{ kind: "summary", thread_id: null, text: "Summary: 2 lines", at: at(1) }] }), NOW);
     expect(summed).toMatchObject({ would_wonder: [], last_told: { where: "summary", at: at(1), words: "Merged: Ledger rounding bug, #212" } });
+    // A summary line that names it only by its PR's label told them too; another number does not.
+    const byLabel = (text: string) => personOf(t(), chat([], { summary: { text, at: at(1) }, activity: [{ kind: "summary", thread_id: null, text: "Summary: 2 lines", at: at(1) }] }), NOW);
+    expect(byLabel("Stuck: Retry policy\nMerged: #212, rounding fixed")).toMatchObject({ would_wonder: [], last_told: { where: "summary", words: "Merged: #212, rounding fixed" } });
+    expect(byLabel("Stuck: Retry policy\nMerged: #2120").would_wonder).toHaveLength(1);
     // A status line since cleared still told them (its activity line keeps it).
     expect(personOf(t(), chat([], { activity: [{ kind: "status", thread_id: "msg_led", text: "merged", at: at(2) }] }), NOW).would_wonder).toEqual([]);
     // A summary that does not name it tells nothing; but an earlier summary's words are not kept, nor a full activity.
@@ -119,6 +123,8 @@ describe("would_wonder", () => {
     const flagged = (decision: "kept" | "dismissed" | null) => held(asked(30), { steps: steps(5), entry: entry("started", { flagged: [flag(decision)] }) } as Partial<CoordinatorThreadIn>);
     expect(personOf(flagged(null), chat(), NOW)).toMatchObject({ would_wonder: [], questions: [{ id: "msg_q/q-1", flagged: true }] });
     expect(personOf(flagged("kept"), chat(), NOW).would_wonder).toHaveLength(1);
+    // "Dismiss the question" records the decision but leaves the question open: the line must not come back.
+    expect(personOf(flagged("dismissed"), chat(), NOW).would_wonder).toEqual([]);
   });
 
   test("an answer with nothing after it for 2 hours: fires; acted on, or answered an hour ago: quiet", () => {

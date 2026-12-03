@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
 
 describe("parse", () => {
@@ -55,6 +56,7 @@ describe("run", () => {
         return Response.json(answer.json, { status: answer.status });
       },
       coordinatorOn: () => on,
+      runningInbox: async () => null,
     };
     return { deps, sent, out, err };
   }
@@ -114,8 +116,9 @@ describe("run", () => {
       });
       return { code, err };
     };
-    expect(await run({ coordinatorOn: () => false })).toEqual({ code: 1, err: ["coordinator_off: The experimental switch coordinator is off in this Plannotator Inbox.\n"] });
-    // The default reader: a sandboxed data dir with no config, and no PLANNOTATOR_EXPERIMENTAL, is off.
+    expect(await run({ coordinatorOn: () => false, runningInbox: async () => null })).toEqual({ code: 1, err: ["coordinator_off: The experimental switch coordinator is off in this Plannotator Inbox.\n"] });
+    // The default readers: a sandboxed data dir with no config, no PLANNOTATOR_EXPERIMENTAL and no Inbox in its
+    // registry, is off.
     const saved = { dir: process.env.PLANNOTATOR_DATA_DIR, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
     process.env.PLANNOTATOR_DATA_DIR = mkdtempSync(join(tmpdir(), "plannotator-coordinator-cli-"));
     delete process.env.PLANNOTATOR_EXPERIMENTAL;
@@ -131,6 +134,52 @@ describe("run", () => {
     // On, the same call goes to the Inbox.
     expect((await run({ coordinatorOn: () => true })).err[0]).toStartWith("inbox_not_running: ");
     expect(starts).toEqual(["started"]);
+  });
+
+  test("off here but on in the running Inbox (started with it on through its own env): the verb and the help go to it; it says off, or none runs: off, nothing started", async () => {
+    const running = { pid: 1, port: 1, serverSession: "srv_stand_in" } as unknown as InboxRegistryEntry;
+    // A stand-in for the running Inbox's route: 405 to a GET and the verb's answer while on; the plain 404 while off.
+    const inbox = (on: boolean) => {
+      const asked: string[] = [];
+      const starts: string[] = [];
+      const out: string[] = [];
+      const err: string[] = [];
+      const deps = {
+        env: ENV as Record<string, string | undefined>,
+        ensureRunning: async () => {
+          starts.push("started");
+          throw new Error("no Inbox may be started here");
+        },
+        out: (text: string) => void out.push(text),
+        err: (text: string) => void err.push(text),
+        coordinatorOn: () => false,
+        runningInbox: async () => running,
+        fetchRoute: async (path: string, init?: { method?: string; body?: string }) => {
+          asked.push(`${init?.method ?? "GET"} ${path}${init?.body ? ` ${(JSON.parse(init.body) as { verb: string }).verb}` : ""}`);
+          if (!on) return Response.json({ error: "Not found", code: "not_found" }, { status: 404 });
+          if ((init?.method ?? "GET") === "GET") return Response.json({ error: "Use POST." }, { status: 405 });
+          return Response.json({ text: "msg_1 · working", json: { open: 1 } });
+        },
+      };
+      return { deps, asked, starts, out, err };
+    };
+    const on = inbox(true);
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], on.deps)).toBe(0);
+    expect(on.out).toEqual(["msg_1 · working\n"]);
+    expect(on.asked).toEqual(["GET /api/inbox/coordinator", "POST /api/inbox/coordinator list"]);
+    expect(await runInboxCoordinatorCommand(["--help"], on.deps)).toBe(0);
+    expect(on.out.join("")).toContain("plannotator inbox coordinator point <thread>");
+    expect(on.starts).toEqual([]);
+    // The running Inbox has it off: off, and the verb is never sent.
+    const off = inbox(false);
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], off.deps)).toBe(1);
+    expect(await runInboxCoordinatorCommand(["--help"], off.deps)).toBe(1);
+    expect([off.out, off.asked, off.starts]).toEqual([[], ["GET /api/inbox/coordinator", "GET /api/inbox/coordinator"], []]);
+    expect(off.err.every((line) => line.startsWith("coordinator_off: "))).toBe(true);
+    // No Inbox running: off, without asking or starting anything.
+    const none = inbox(true);
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], { ...none.deps, runningInbox: async () => null })).toBe(1);
+    expect([none.err[0]?.startsWith("coordinator_off: "), none.asked, none.starts]).toEqual([true, [], []]);
   });
 
   test("a paired cloud agent, and a shell that names no session, are refused before anything is sent", async () => {

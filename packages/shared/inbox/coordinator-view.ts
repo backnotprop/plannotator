@@ -259,7 +259,9 @@ type Told = { at: string; where: "chat" | "thread" | "summary" | "status_line"; 
  */
 function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told | null; gap: boolean } {
   const name = threadName(t).toLowerCase();
-  const mentions = (text: string) => text.includes(t.entry.thread_id) || (name.length >= 4 && text.toLowerCase().includes(name));
+  // Its PR labels (`#212`) name it too; a longer number (`#2120`) or a word around it (`x#212`) does not.
+  const labels = activePulls(t).map((p) => new RegExp(`(?:^|[^\\w#!])${p.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`));
+  const mentions = (text: string) => text.includes(t.entry.thread_id) || (name.length >= 4 && text.toLowerCase().includes(name)) || labels.some((re) => re.test(text));
   const names = (m: InboxMessageWire) => m.id === t.entry.from_message_id || mentions(m.body ?? "");
   const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === chat.session && words(m) && names(m));
   const boundary = seenUpTo(t.thread).seq;
@@ -282,8 +284,8 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
  * - Merged, and nothing of the thread ever told to them (`lastTold` finds nothing and has no gap): "Merged #N <age> ago.
  *   They were never told." The Inbox keeps when it saw the merge, not when it happened, so anything told before that
  *   may have come after the merge: when anything was told, or the record has a gap, the line is not made.
- * - A question waiting on them more than a day with work done since, and no flag of the coordinator's on it waiting for
- *   their answer: "Asked <age> ago. The work moved on: …".
+ * - A question waiting on them more than a day with work done since, and no flag of the coordinator's on it unless they
+ *   answered that flag "It still matters": "Asked <age> ago. The work moved on: …".
  * - An answer with no agent message, step or PR change after it for 2 hours: "They answered "…" <age> ago. Nothing since."
  * - A question replaced while their pick on it was not sent: "Their pick on "…" was never sent."
  * - A thread the coordinator started that needs them and that they never opened: "They have never opened this thread."
@@ -306,8 +308,10 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
     if (waiting(q)) {
       const moved = sinceAsked(t, askedAt);
       const parts = [moved.steps_done ? `${moved.steps_done} step${moved.steps_done === 1 ? "" : "s"} done` : null, ...moved.prs, moved.messages ? `${moved.messages} message${moved.messages === 1 ? "" : "s"} from its agent` : null].filter((x): x is string => !!x);
-      const flagWaits = !!flag && !flag.decision;
-      if (!flagWaits && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
+      // A flag already puts the question to them; once they dismiss it the question stays open but is settled. Only
+      // "It still matters" (`kept`) brings the line back.
+      const flagSettles = !!flag && flag.decision !== "kept";
+      if (!flagSettles && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
       return [base];
     }
     if (q.state === "sent" || q.state === "answered_in_reply") {
