@@ -206,6 +206,8 @@
 .ib-prst-crumb { display: flex; align-items: center; gap: 4px; padding: 16px 0 0; margin-left: -4px; font-size: var(--ib-fs-14, 14px); }
 .ib-prst-repo { color: var(--muted-foreground); }
 .ib-prst-head { padding: 8px 0 14px; border-bottom: 1px solid var(--ib-line); }
+/* The PR page's row for the whole stack (StackActions.tsx): its lines end on the header's own rule, never two rules. */
+.ib-prst-acts .ib-lp-line:last-child { border-bottom: 0; padding-bottom: 0; }
 .ib-prst-head code,
 .ib-prst-basen code { font-family: var(--font-mono); font-size: 0.95em; }
 .ib-prst-list { list-style: none; margin: 8px 0 0; padding: 0; max-width: 1100px; }

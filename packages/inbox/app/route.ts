@@ -163,6 +163,9 @@ export function layerClosed(route: Route): Route {
   return { ...route, layer: null, scope: 'layer', backLayer: route.layer ?? null };
 }
 
+/** Where a PR page's lines go (madeRoutes.ts). */
+export { guideRoute, pictureRoute } from './madeRoutes';
+
 export function readRoute(): Route {
   return routeOf(window.location.hash);
 }

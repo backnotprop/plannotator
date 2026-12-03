@@ -7,6 +7,8 @@
  * or tap, picks one end, the next the other; the bar opens "Layers i–j" in the PR view. A layer whose head moved since
  * the person last opened it is marked, and the header counts them (q-6cf84c0b, `looked.ts`).
  *
+ * Under the title, the PR page's row for the whole stack (StackActions.tsx): Open the diff, Guided review, Picture it.
+ *
  * Left for later (not in this first version): the docked inspector and the merged fold.
  */
 import { useId, useRef, useState } from 'react';
@@ -22,6 +24,7 @@ import { changedSince, useLooked } from './looked';
 import { pickNext, rangeOf, rangeOpens } from './stackRange';
 import { StackRangeBar } from './StackRangeBar';
 import { useKeptStack } from '../pulls/keptStack';
+import { StackActions, type StackReview } from './StackActions';
 
 export interface StackPageProps {
   stack: InboxPullStack | null;
@@ -30,12 +33,14 @@ export interface StackPageProps {
   /** The list is still being read: nothing to say yet. */
   loading: boolean;
   /** The board the stack is read from: where each layer's look is kept. */
-  board?: Pick<InboxPullsAnswer, 'pulls' | 'machines' | 'hidden' | 'hidden_repos'> | null;
+  board?: (Pick<InboxPullsAnswer, 'pulls' | 'machines' | 'hidden' | 'hidden_repos'> & Partial<Pick<InboxPullsAnswer, 'links' | 'projects'>>) | null;
   repoLabel: string | null;
   phone: boolean;
   onBack: () => void;
   /** A row, or a range (its top layer and the view of it). */
   onOpenLayer: (pull: InboxPull, scope?: PullViewScope) => void;
+  /** The PR page's row for the whole stack (StackActions.tsx); absent, the page offers only its rows. */
+  review?: StackReview;
   now?: number;
 }
 
@@ -131,6 +136,7 @@ export function StackPage(props: StackPageProps) {
               ),
             )}
           </p>
+          {props.review && <StackActions stack={stack} board={props.board ?? null} review={props.review} now={now} onOpenLayer={props.onOpenLayer} />}
         </header>
         {picked && (
           <StackRangeBar
