@@ -18,7 +18,7 @@ import { inboxStartsOff } from "./inbox/connection";
 import { launchSwitchEndpoint } from "./launch-switch";
 import { getLiveProxyPortSelection } from "./live-proxy-port";
 import { parsePortSelection } from "./port-range";
-import { parseDotenv, projectEnvAssignments, projectEnvFiles } from "./project-env";
+import { PROJECT_ENV_MAX_FILE_BYTES, parseDotenv, projectEnvAssignments, projectEnvFiles } from "./project-env";
 import { isRemoteSessionEnv, remoteOverride } from "./remote-session";
 import { getFileBrowserMaxFiles } from "./resolve-file";
 
@@ -247,5 +247,25 @@ describe("the CLI's startup loader", () => {
     });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
     expect(JSON.parse(run.stdout.toString().trim())).toEqual({ port: "19555", browser: null, share: "real", inbox: "off" });
+  });
+
+  test("a file up to the size limit is read whole; one byte over and it counts as absent", () => {
+    const loader = resolve(import.meta.dir, "../../apps/hook/server/project-env-load.ts");
+    const print = (folder: string) => {
+      const script = join(folder, "print.ts");
+      writeFileSync(script, `import ${JSON.stringify(loader)};\nconsole.log(process.env.PLANNOTATOR_INBOX ?? "unset");\n`);
+      const run = Bun.spawnSync([process.execPath, "--no-env-file", script], { cwd: folder, env: { PATH: process.env.PATH ?? "", HOME: folder } });
+      expect(run.exitCode, run.stderr.toString()).toBe(0);
+      return run.stdout.toString().trim();
+    };
+    // The setting is the LAST line, so it applies only if the whole file was read.
+    const last = "PLANNOTATOR_INBOX=off\n";
+    const filler = (bytes: number) => "# filler line\n".repeat(Math.ceil(bytes / 14)).slice(0, bytes - 1) + "\n";
+    const atLimit = mkdtempSync(join(root, "at-limit-"));
+    writeFileSync(join(atLimit, ".env"), filler(PROJECT_ENV_MAX_FILE_BYTES - last.length) + last);
+    expect(print(atLimit)).toBe("off");
+    const over = mkdtempSync(join(root, "over-"));
+    writeFileSync(join(over, ".env"), filler(PROJECT_ENV_MAX_FILE_BYTES - last.length + 1) + last);
+    expect(print(over)).toBe("unset");
   });
 });
