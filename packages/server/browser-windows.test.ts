@@ -82,7 +82,7 @@ describe.skipIf(!enabled)("opening the browser on Windows leaves the host's cons
     mkdirSync(join(stubDir, "records"), { recursive: true });
     stubExe = join(stubDir, "stand in browser.exe");
     const build = Bun.spawnSync(
-      [process.execPath, "build", "--compile", "--windows-hide-console", join(repoRoot, "tests/helpers/windows-browser-stub.ts"), "--outfile", stubExe],
+      [process.execPath, "build", "--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--no-compile-autoload-tsconfig", "--no-compile-autoload-package-json", "--windows-hide-console", join(repoRoot, "tests/helpers/windows-browser-stub.ts"), "--outfile", stubExe],
       { cwd: repoRoot, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, ...ownHome } },
     );
     if (build.exitCode !== 0) throw new Error(`compiling the stand-in failed: ${build.stderr.toString()}`);

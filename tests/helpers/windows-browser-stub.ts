@@ -1,7 +1,7 @@
 /**
  * The stand-in browser for packages/server/browser-windows.test.ts (Windows
  * only, never a real browser). The test compiles it to a windowless .exe
- * (`bun build --compile --windows-hide-console`: no console, no window) and
+ * (compiled with `--windows-hide-console`: no console, no window) and
  * hands it to openBrowser twice: as
  * PLANNOTATOR_BROWSER, and as the handler of a made-up URL scheme, so the
  * default `start <url>` reaches it too.
