@@ -9,6 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -204,6 +205,25 @@ export function defineAnnotateBundleScenarios(runtime: string, start: StartBundl
       expect(readFileSync(spec, "utf-8")).toBe("# Spec\n\nEdited body.\n");
       // Raw HTML stays read-only, as it is for a single file.
       expect((await (await doc(server, mock)).json()).sourceSave).toMatchObject({ enabled: false });
+    });
+
+    test("a non-UTF-8 bundle file is read-only and never overwritten", async () => {
+      const original = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
+      writeFileSync(spec, original);
+      const server = await openBundle();
+      const served = await (await doc(server, spec)).json();
+      // No source save when it opens, so the editor offers no Edit Mode on it.
+      expect(served.sourceSave?.enabled ?? false).toBe(false);
+      // A save sent anyway (an older tab) is still refused.
+      const originalHash = `sha256:${createHash("sha256").update(original).digest("hex")}`;
+      const response = await save(server, spec, "Edited\n", originalHash);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        ok: false,
+        code: "not-writable",
+        message: expect.stringContaining("UTF-8"),
+      });
+      expect(readFileSync(spec)).toEqual(original);
     });
 
     test("a path outside the bundle is refused (403)", async () => {

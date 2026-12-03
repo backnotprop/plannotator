@@ -87,7 +87,7 @@ import { usePullRisk } from './usePullRisk';
 import { RISK_ASKED, RiskWaitingDialog } from './RiskWaitingDialog';
 import { useClearUnfoundStack, useFocusBackToRow } from './paneClose';
 import { useUnsentPaneWords } from './paneWords';
-import { landsNextLayer, layerBaseWords, stackLink, startLayer } from './topology';
+import { landsNextLayer, layerBaseWords, linkOnlyNamed, stackLink, startLayer } from './topology';
 import type { PullsState } from './usePulls';
 import type { SystemProjectRow } from '@plannotator/core/inbox-system';
 import { SystemButton } from '../system/SystemButton';
@@ -577,7 +577,7 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
   const bar = useRef<HTMLDivElement>(null);
   usePhoneHeadFit(bar, phone, [!!props.stacked, stack.id, useInboxTextSize()].join('|'));
   // A thread that only named the PR isn't a review of it: the page's rows say so, the stack stays Open, not reviewed.
-  const mentioned = !!link && !ended && props.state.reviews?.rows.find((row) => row.stacks.some((s) => s.id === stack.id))?.reviewed === false;
+  const mentioned = linkOnlyNamed(stack, link, props.state.reviews);
   // One review thread at a time: the picker opens only while there is none, or its agent has ended.
   const canStart = open.length > 0 && (!link || ended || mentioned);
   const primary = canStart ? (
