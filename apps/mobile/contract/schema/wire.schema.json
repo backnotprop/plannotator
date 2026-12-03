@@ -9230,6 +9230,9 @@
             },
             "glyph": {
               "type": "string"
+            },
+            "face": {
+              "type": "string"
             }
           },
           "required": [

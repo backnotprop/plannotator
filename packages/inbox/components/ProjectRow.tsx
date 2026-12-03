@@ -207,7 +207,7 @@ export function ProjectRow(props: ProjectRowProps) {
           data-refreshes={props.refreshes ? '' : undefined}
           data-refreshing={props.refreshSpin != null ? '' : undefined}
         >
-          {projectMarks && <ProjectMark projectId={project.id} name={project.name} size={marks.style === 'avatar' ? 20 : 16} solid={marks.style === 'avatar'} className="ib-lm-side" />}
+          {projectMarks && <ProjectMark projectId={project.id} name={project.name} size={marks.style === 'avatar' ? 20 : 16} solid={marks.style === 'avatar'} className="ib-lm-side" moving />}
           <span className="ib-name" dir="auto">{project.name}</span>
           {/* On the list it shows, the row refreshes it (click Inbox to refresh): ↻ on hover, one turn on a click. */}
           {(props.refreshes || props.refreshSpin != null) && (

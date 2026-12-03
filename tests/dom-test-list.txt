@@ -1041,6 +1041,7 @@ packages/inbox/guide/useSemDiffClient.test.tsx
 packages/inbox/compose/pictureItBox.test.tsx
 packages/inbox/projectTagMenu.test.tsx
 packages/inbox/projectIcons.test.tsx
+packages/inbox/projectIconSets.test.tsx
 packages/inbox/projectTagsFilter.test.tsx
 packages/inbox/tagWritesPending.test.tsx
 packages/inbox/runCardLive.test.tsx

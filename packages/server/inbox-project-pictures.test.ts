@@ -306,6 +306,26 @@ describe("Set icon…: a glyph on one of the eight colours, kept beside the pict
     expect(createProjectPictures({ dir }).look("prj_a")).toEqual({ hue: 5 });
   });
 
+  test("an icon from the agents' icons (a set's icon, an agent's picture) is kept with its colour, and only in those two shapes", () => {
+    const dir = join(scratch, "data");
+    const own = `own:${"a".repeat(64)}`;
+    expect(parseProjectLook({ hue: 2, face: "set:dcss/orc" })).toEqual({ hue: 2, face: "set:dcss/orc" });
+    // A face wins over a glyph sent with it: one icon is drawn.
+    expect(parseProjectLook({ hue: 2, glyph: "bug", face: own })).toEqual({ hue: 2, face: own });
+    for (const bad of [{ hue: 2, face: "glass-red" }, { hue: 2, face: "own:abc" }, { hue: 2, face: "set:../x" }, { hue: 2, face: "https://x.test/a.svg" }, { hue: 2, face: 7 }, { face: "set:dcss/orc" }]) {
+      expect(parseProjectLook(bad)).toBeUndefined();
+    }
+    const pictures = createProjectPictures({ dir });
+    expect(pictures.setLook("prj_a", { hue: 2, face: "set:dcss/orc" })).toBe(true);
+    expect(pictures.setLook("prj_b", { hue: 5, face: own })).toBe(true);
+    expect(pictures.setLook("prj_c", { hue: 1, glyph: "bug" })).toBe(true);
+    const again = createProjectPictures({ dir });
+    expect(again.look("prj_a")).toEqual({ hue: 2, face: "set:dcss/orc" });
+    expect(again.look("prj_b")).toEqual({ hue: 5, face: own });
+    // The pictures the projects show are kept from the agents' pictures' cap.
+    expect([...again.faces()].sort()).toEqual([own, "set:dcss/orc"].sort());
+  });
+
   test("a pick keeps the entries this version cannot read (a newer Inbox's), until that project is picked again", () => {
     const dir = join(scratch, "data");
     mkdirSync(dir, { recursive: true });
