@@ -4,8 +4,8 @@
  * (inbox-canonical.ts, `ownNode`). Pure: no Inbox, no server. The same rules
  * against a real Inbox are in inbox-agent-links-world.test.ts.
  */
-import { describe, expect, test } from "bun:test";
-import { resolveInboxPublicUrl } from "@plannotator/shared/config";
+import { describe, expect, spyOn, test } from "bun:test";
+import { INBOX_PUBLIC_URL_MAX, inboxPublicUrlForLog, resolveInboxPublicUrl } from "@plannotator/shared/config";
 import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
 import { inboxCanonicalRedirect } from "./inbox-canonical";
 
@@ -32,6 +32,28 @@ describe("the base of an agent's link", () => {
     for (const bad of ["https://x.example.com/?a=1", "https://x.example.com/#top", "https://me:pw@x.example.com/", "ftp://x.example.com", "not a url"]) {
       expect(resolveInboxPublicUrl({}, { PLANNOTATOR_INBOX_PUBLIC_URL: bad })).toBeUndefined();
     }
+  });
+
+  test("an address over 2,048 characters is refused; one at the limit is taken", () => {
+    const at = `https://inbox.example.com/${"a".repeat(INBOX_PUBLIC_URL_MAX - "https://inbox.example.com/".length)}`;
+    expect(at.length).toBe(INBOX_PUBLIC_URL_MAX);
+    expect(resolveInboxPublicUrl({ inboxPublicUrl: at }, {})).toBe(`${at}/`);
+    expect(resolveInboxPublicUrl({ inboxPublicUrl: `${at}b` }, {})).toBeUndefined();
+  });
+
+  test("the warning for a refused address never shows its credentials", () => {
+    const written: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => (written.push(String(chunk)), true));
+    try {
+      resolveInboxPublicUrl({}, { PLANNOTATOR_INBOX_PUBLIC_URL: "https://ada:s3cret-pw@inbox.example.com/" });
+      resolveInboxPublicUrl({}, { PLANNOTATOR_INBOX_PUBLIC_URL: "ada:other-pw@inbox.example.com" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(written.length).toBe(2);
+    for (const line of written) expect(line).not.toMatch(/s3cret-pw|other-pw|ada/);
+    expect(written[0]).toContain("https://***@inbox.example.com/");
+    expect(inboxPublicUrlForLog("https://inbox.example.com/a@b")).toBe("https://inbox.example.com/a@b");
   });
 });
 

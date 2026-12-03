@@ -2823,17 +2823,29 @@ export function resolveInboxPublicUrl(
   if (typeof raw !== "string") return undefined;
   const text = raw.trim();
   if (text === "") return undefined;
-  const parsed = URL.canParse(text) ? new URL(text) : null;
+  const parsed = text.length <= INBOX_PUBLIC_URL_MAX && URL.canParse(text) ? new URL(text) : null;
   if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.search && !parsed.hash && !parsed.username && !parsed.password) {
     return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}/`;
   }
   if (!warnedInvalidInboxPublicUrls.has(text)) {
     warnedInvalidInboxPublicUrls.add(text);
     process.stderr.write(
-      `[plannotator] Warning: invalid Inbox public URL ${JSON.stringify(text)}: expected an http(s) URL with no query, fragment or credentials; agents get the Inbox's own address\n`,
+      `[plannotator] Warning: invalid Inbox public URL ${JSON.stringify(inboxPublicUrlForLog(text))}: expected an http(s) URL of at most ${INBOX_PUBLIC_URL_MAX} characters with no query, fragment or credentials; agents get the Inbox's own address\n`,
     );
   }
   return undefined;
+}
+
+/** The longest address `resolveInboxPublicUrl` takes. */
+export const INBOX_PUBLIC_URL_MAX = 2048;
+
+/**
+ * A refused address as the warning shows it: never its credentials (`user:password@` becomes `***@`, parsed or not),
+ * and at most 200 characters.
+ */
+export function inboxPublicUrlForLog(text: string): string {
+  const redacted = text.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#]*@/i, "$1***@");
+  return redacted.length > 200 ? `${redacted.slice(0, 200)}…` : redacted;
 }
 
 /**
