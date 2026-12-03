@@ -6,12 +6,17 @@
  * unsent comments were unreachable. This module applies the #1590 pattern
  * (review-draft.ts) to annotate sessions:
  *
- *  - Single local file: the draft is ALSO stored under a stable path key
+ *  - Single local file: the content key includes the file's canonical path
+ *    identity. The draft is also stored under a stable path key
  *    (`annotateFileDraftKey`). Load prefers the content key unless the path
  *    copy is strictly newer by `draftGeneration`; the path copy remembers every
  *    content key it was saved on, so a delete reaches all of them; the path
  *    key's tombstone guards both keys. All of that is review-draft.ts's dual
  *    key logic, reused verbatim with the content key as the "patch" key.
+ *    The old text-only content key is still read when the file has no copy
+ *    of its own and no file's path copy claims that key
+ *    (`unclaimedContentKey`), and a delete still reaches the text-only keys a
+ *    path copy remembers.
  *  - Per-document copies: every document a session holds comments on other
  *    than its own root (a folder session's files, a single-file session's
  *    linked documents, a plan's linked documents) is saved under that
@@ -42,9 +47,9 @@
  * Runtime-agnostic: node:fs via draft.ts only. Vendored to Pi.
  */
 
-import { realpathSync, statSync } from "fs";
+import { readdirSync, realpathSync, statSync } from "fs";
 import { isAbsolute, resolve as resolvePath } from "path";
-import { contentHash, deleteDraft, getDraftGeneration, loadDraft, saveDraft } from "./draft";
+import { contentHash, deleteDraft, getDraftDir, getDraftGeneration, getDraftTombstoneGeneration, loadDraft, saveDraft } from "./draft";
 import {
   deleteReviewDraft,
   loadReviewDraft,
@@ -58,6 +63,37 @@ import {
 /** Stable draft key for a local file, by absolute path. */
 export function annotateFileDraftKey(absolutePath: string): string {
   return `file-${contentHash(`v1|file|${absolutePath}`)}`;
+}
+
+/** A file's path copy on disk (not its path-scoped content copies). */
+const PATH_COPY_FILE_RE = /^file-[0-9a-f]{16}\.json$/;
+
+/**
+ * The text-only content key, when a single-file session may still read it.
+ * Earlier versions saved a file's draft under the text alone; drafts saved
+ * before path copies existed live only there. Such a copy is offered only
+ * when no file's path copy claims it (`patchKey` / `patchKeys`): a claimed
+ * copy belongs to the file that saved it, and another file with the same
+ * text must not get those comments. A file that already has a path copy (or
+ * its tombstone) never reads it, so a save never moves a copy it did not show.
+ */
+function unclaimedContentKey(contentKey: string, targetKey: string): string | undefined {
+  // Runs while the session is built: a drafts folder that cannot be read or
+  // made means "no old copy to offer", never a failed start.
+  try {
+    if (loadDraft(targetKey) || getDraftTombstoneGeneration(targetKey) !== null) return undefined;
+    if (!loadDraft(contentKey)) return undefined;
+    for (const name of readdirSync(getDraftDir())) {
+      if (!PATH_COPY_FILE_RE.test(name)) continue;
+      const stored = loadDraft(name.slice(0, -".json".length)) as { patchKey?: unknown; patchKeys?: unknown } | null;
+      if (!stored) continue;
+      if (stored.patchKey === contentKey) return undefined;
+      if (Array.isArray(stored.patchKeys) && stored.patchKeys.includes(contentKey)) return undefined;
+    }
+    return contentKey;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -84,9 +120,9 @@ export const MAX_DRAFT_DOCUMENTS_PER_WRITE = 500;
 const MAX_INDEXED_DOCUMENTS = MAX_DRAFT_DOCUMENTS_PER_WRITE;
 
 export interface AnnotateDraftSessionOptions {
-  /** The session's historical draft key (content hash, or the folder/live identity hash). */
-  contentKey: string;
-  /** Absolute path of the single local file under review; null for every other session kind. */
+  /** Document text or the session identity for folders, bundles and live apps. */
+  draftSource: string;
+  /** Canonical path of the single local file under review, if available. */
   filePath?: string | null;
   /**
    * Per-document copies. `isAllowed` decides which absolute paths this
@@ -455,15 +491,25 @@ export function loadSessionDraftWithDocuments(
  * I/O through draft.ts; HTTP shaping is left to the two runtimes.
  */
 export function createAnnotateDraftSession(options: AnnotateDraftSessionOptions) {
+  const contentKey = contentHash(options.draftSource);
+  const targetKey = options.filePath ? annotateFileDraftKey(options.filePath) : null;
+  const patchKeyPrefix = targetKey ? `${targetKey}-content-` : "";
+  // A single file reads the old text-only copy only when no file claims it
+  // and it has no copy of its own; the next save moves it under this file's
+  // keys (review-draft.ts `legacyPatchKey`).
+  const legacyPatchKey = targetKey ? unclaimedContentKey(contentKey, targetKey) : undefined;
   const keys: ReviewDraftKeys = {
-    patchKey: options.contentKey,
-    targetKey: options.filePath ? annotateFileDraftKey(options.filePath) : null,
+    patchKey: `${patchKeyPrefix}${contentKey}`,
+    targetKey,
+    patchKeyPrefix,
+    ...(legacyPatchKey ? { legacyPatchKey } : {}),
   };
   const store = options.documents
     ? createDocumentDraftStore({
         isAllowed: options.documents.isAllowed,
         rootPath: options.filePath ?? null,
-        indexKey: documentDraftIndexKey(options.contentKey),
+        // Keep finding the linked-document copies listed by earlier versions.
+        indexKey: documentDraftIndexKey(contentKey),
       })
     : null;
   /** The reviewer decided (feedback, approve, Close): saves are refused. */

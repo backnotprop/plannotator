@@ -19,7 +19,6 @@ import {
 import { startLiveAppProxyNode } from "../generated/live-proxy-node.ts";
 import type { LiveAppProxy } from "../generated/live-proxy-core.ts";
 
-import { contentHash } from "../generated/draft.ts";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "../generated/annotate-draft.ts";
 import { isDocServeAllowed, isPathAllowed } from "../generated/doc-resolve.ts";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "../generated/host-control.ts";
@@ -479,7 +478,6 @@ export async function startAnnotateServer(options: {
 				: bundleFiles
 					? `bundle:\0${bundlePaths.join("\0")}`
 					: options.renderHtml && options.rawHtml ? options.rawHtml : options.markdown;
-	const draftKey = contentHash(draftSource);
 	// Drafts follow the file as well as its text: mirror of the Bun server
 	// (packages/server/annotate.ts), logic in annotate-draft.ts. Not governed
 	// by PLANNOTATOR_ANNOTATE_HISTORY: drafts are crash recovery.
@@ -494,7 +492,7 @@ export async function startAnnotateServer(options: {
 		filePath: options.filePath,
 	});
 	const annotateDrafts = createAnnotateDraftSession({
-		contentKey: draftKey,
+		draftSource,
 		filePath: draftFilePath,
 		documents:
 			draftFilePath !== null || (options.mode === "annotate-folder" && options.folderPath) || bundleFiles || rootlessDocuments

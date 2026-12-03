@@ -26,7 +26,6 @@ import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { handleDoc, handleDocExists, handleFileBrowserFiles, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, resolveAllowedDocPath, type FolderAnnotateHistory } from "./reference-handlers";
 import { closeAllFileBrowserWatchers, handleFileBrowserFilesStream } from "./reference-watch";
 import { getExtraMarkdownExtensions, isAnnotatableTextPath, MAX_ANNOTATABLE_FILE_BYTES, resolveUserPath, warmFileListCache } from "@plannotator/shared/resolve-file";
-import { contentHash } from "./draft";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "@plannotator/shared/annotate-draft";
 import { isDocServeAllowed, isPathAllowed } from "@plannotator/shared/doc-resolve";
 import { isSshTunnelRequest, isThisMachineRequest, notePeer } from "./this-machine";
@@ -474,7 +473,6 @@ export async function startAnnotateServer(
           // file's comments also follow the file through its path copy.
           ? `bundle:\0${bundlePaths.join("\0")}`
           : renderHtml && rawHtml ? rawHtml : markdown;
-  const draftKey = contentHash(draftSource);
   // Drafts follow the file as well as its text (annotate-draft.ts): a single
   // local file is also saved under its path, and the documents a local-file
   // or folder session holds comments on are each saved under their own path,
@@ -488,7 +486,7 @@ export async function startAnnotateServer(
   // documents do: they get per-document copies too, as in plan review.
   const rootlessDocuments = annotateSessionHasRootlessDocuments({ mode, filePath });
   const annotateDrafts = createAnnotateDraftSession({
-    contentKey: draftKey,
+    draftSource,
     filePath: draftFilePath,
     documents:
       draftFilePath !== null || (mode === "annotate-folder" && folderPath) || bundleFiles || rootlessDocuments
