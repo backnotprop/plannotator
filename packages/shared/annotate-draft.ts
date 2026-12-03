@@ -6,7 +6,8 @@
  * unsent comments were unreachable. This module applies the #1590 pattern
  * (review-draft.ts) to annotate sessions:
  *
- *  - Single local file: the draft is ALSO stored under a stable path key
+ *  - Single local file: the content key includes the file's canonical path
+ *    identity. The draft is also stored under a stable path key
  *    (`annotateFileDraftKey`). Load prefers the content key unless the path
  *    copy is strictly newer by `draftGeneration`; the path copy remembers every
  *    content key it was saved on, so a delete reaches all of them; the path
@@ -84,9 +85,9 @@ export const MAX_DRAFT_DOCUMENTS_PER_WRITE = 500;
 const MAX_INDEXED_DOCUMENTS = MAX_DRAFT_DOCUMENTS_PER_WRITE;
 
 export interface AnnotateDraftSessionOptions {
-  /** The session's historical draft key (content hash, or the folder/live identity hash). */
-  contentKey: string;
-  /** Absolute path of the single local file under review; null for every other session kind. */
+  /** Document text or the session identity for folders, bundles and live apps. */
+  draftSource: string;
+  /** Canonical path of the single local file under review, if available. */
   filePath?: string | null;
   /**
    * Per-document copies. `isAllowed` decides which absolute paths this
@@ -455,15 +456,20 @@ export function loadSessionDraftWithDocuments(
  * I/O through draft.ts; HTTP shaping is left to the two runtimes.
  */
 export function createAnnotateDraftSession(options: AnnotateDraftSessionOptions) {
+  const contentKey = contentHash(options.draftSource);
+  const targetKey = options.filePath ? annotateFileDraftKey(options.filePath) : null;
+  const patchKeyPrefix = targetKey ? `${targetKey}-content-` : "";
   const keys: ReviewDraftKeys = {
-    patchKey: options.contentKey,
-    targetKey: options.filePath ? annotateFileDraftKey(options.filePath) : null,
+    patchKey: `${patchKeyPrefix}${contentKey}`,
+    targetKey,
+    patchKeyPrefix,
   };
   const store = options.documents
     ? createDocumentDraftStore({
         isAllowed: options.documents.isAllowed,
         rootPath: options.filePath ?? null,
-        indexKey: documentDraftIndexKey(options.contentKey),
+        // Keep finding the linked-document copies listed by earlier versions.
+        indexKey: documentDraftIndexKey(contentKey),
       })
     : null;
   /** The reviewer decided (feedback, approve, Close): saves are refused. */

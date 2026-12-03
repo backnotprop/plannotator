@@ -43,6 +43,8 @@ export interface ReviewDraftKeys {
   patchKey: string;
   /** Stable review target key; absent on unsupported surfaces. */
   targetKey?: string | null;
+  /** Prefix for this target's remembered patch keys. Older unscoped keys stay on disk. */
+  patchKeyPrefix?: string;
   /** Pre-target local drafts can still be restored on their unchanged patch. */
   legacyPatchKey?: string;
 }
@@ -156,11 +158,11 @@ const MAX_REMEMBERED_PATCH_KEYS = 64;
 const PATCH_KEY_RE = /^[0-9a-f]{16}$/;
 
 /** Every patch key a stored target copy has been saved under (#1590). */
-function rememberedPatchKeys(stored: Record<string, unknown> | null): string[] {
+function rememberedPatchKeys(stored: Record<string, unknown> | null, prefix = ""): string[] {
   if (!stored) return [];
   const list = Array.isArray(stored.patchKeys) ? stored.patchKeys : [];
   const keys = [...list, stored.patchKey].filter(
-    (k): k is string => typeof k === "string" && PATCH_KEY_RE.test(k),
+    (k): k is string => typeof k === "string" && k.startsWith(prefix) && PATCH_KEY_RE.test(k.slice(prefix.length)),
   );
   return [...new Set(keys)];
 }
@@ -183,7 +185,8 @@ export function saveReviewDraft(keys: ReviewDraftKeys, body: object): boolean {
   // The target copy remembers every patch it was ever saved on, so a delete
   // can reach the patch-key copies of pushes long past, not only the last one.
   const legacyKey = keys.legacyPatchKey && loadDraft(keys.legacyPatchKey) ? keys.legacyPatchKey : undefined;
-  const patchKeys = [...new Set([...rememberedPatchKeys(loadDraft(targetKey) as Record<string, unknown> | null), ...(legacyKey ? [legacyKey] : []), patchKey])]
+  const remembered = rememberedPatchKeys(loadDraft(targetKey) as Record<string, unknown> | null, keys.patchKeyPrefix);
+  const patchKeys = [...new Set([...remembered, ...(legacyKey ? [legacyKey] : []), patchKey])]
     .slice(-MAX_REMEMBERED_PATCH_KEYS);
   const savedPatch = saveDraft(patchKey, clean);
   const savedTarget = saveDraft(targetKey, { ...clean, patchKey, patchKeys });
@@ -200,7 +203,7 @@ export function deleteReviewDraft(keys: ReviewDraftKeys, draftGeneration?: numbe
   // Every patch-key copy the target copy was saved under is part of the same
   // logical draft, so they all go, even when no generation (and so no
   // tombstone) accompanies the delete.
-  const previous = rememberedPatchKeys(loadDraft(targetKey) as Record<string, unknown> | null);
+  const previous = rememberedPatchKeys(loadDraft(targetKey) as Record<string, unknown> | null, keys.patchKeyPrefix);
   if (keys.legacyPatchKey && loadDraft(keys.legacyPatchKey)) previous.push(keys.legacyPatchKey);
   deleteDraft(patchKey, draftGeneration);
   deleteDraft(targetKey, draftGeneration);
