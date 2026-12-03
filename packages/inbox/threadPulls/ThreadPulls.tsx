@@ -351,7 +351,7 @@ function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet, revie
       <>
         <RefCardView target={target} href={pull.url} result={result} sheet={sheet} onClose={onClose} />
         {link && review && (
-          <div className="ib-prpop-row" data-rv="">
+          <div className="ib-prpop-row flex-none" data-rv="">
             <ReviewLine link={link} onOpen={review.onOpen} />
           </div>
         )}
@@ -621,7 +621,9 @@ export function PullsCard({
   return (
     <div className="ib-prpop-body flex min-h-0 flex-1 flex-col" data-pr-card="">
       {pulls.length === 1 ? (
-        <div className="ib-prpop-one min-h-0 overflow-y-auto" data-pr-one="">
+        // A column, so the hover card's description is what gives way when the card meets its height: as a block, the
+        // card kept its full height and this box scrolled, cutting off "Open review thread" under the card's foot.
+        <div className="ib-prpop-one flex min-h-0 flex-col overflow-y-auto" data-pr-one="">
           <OnePull pull={pulls[0]!} sheet={false} touch={sheet} onClose={onClose} onRetry={onRetry} retrying={retrying} review={review} />
         </div>
       ) : pulls.length > 1 ? (
