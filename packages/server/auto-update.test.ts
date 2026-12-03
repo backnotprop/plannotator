@@ -385,18 +385,19 @@ describe("installer command", () => {
     expect(installerCommand("win32", [], { SystemRoot: "Windows" }).file).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
   });
 
-  test("the detached Windows launch runs the system's own cmd.exe and powershell.exe from the data folder", () => {
+  test("the detached Windows launch runs the system's own powershell.exe in a windowless console host, from the data folder", () => {
     const paths = autoUpdatePaths(dataDir);
     const launch: InstallerLaunch = { version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] };
     const { command, args, env, cwd } = detachedInstallerSpawn(launch, "0123abcd");
-    expect(command).toMatch(/^[A-Za-z]:\\.*\\System32\\cmd\.exe$/i);
-    expect(args.slice(0, 2)).toEqual(["/d", "/c"]);
-    expect(args[2]).toMatch(SYSTEM_POWERSHELL);
+    expect(command).toMatch(/^[A-Za-z]:\\.*\\System32\\conhost\.exe$/i);
+    expect(args[0]).toBe("--headless");
+    expect(args[1]).toMatch(SYSTEM_POWERSHELL);
+    expect(args.slice(2)).toEqual(installerCommand("win32").args);
     expect(cwd).toBe(dataDir);
     expect(cwd).not.toBe(process.cwd());
     expect(env.PLANNOTATOR_UPDATE_HANDOFF).toBe("0123abcd");
-    // cmd.exe refuses a command line over 8191 characters.
-    expect([command, ...args].join(" ").length).toBeLessThan(8191);
+    // CreateProcess refuses a command line over 32767 characters.
+    expect([command, ...args].join(" ").length).toBeLessThan(32_767);
 
     // No data folder yet: the Windows folder, still never this process's folder.
     const gone = autoUpdatePaths(join(dataDir, "missing"));
@@ -682,7 +683,7 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         "Write-Output ('started ' + $Version)",
         "Write-Error 'installer stderr'",
         "Write-Output ('shell=' + (Get-Process -Id $PID).Path)",
-        "Write-Output ('handoff=' + [bool]$env:PLANNOTATOR_UPDATE_WRAPPER + [bool]$env:PLANNOTATOR_UPDATE_HANDOFF)",
+        "Write-Output ('handoff=' + [bool]$env:PLANNOTATOR_UPDATE_HANDOFF)",
         "Start-Sleep -Seconds 3",
         ...(replaceLock ? ["[IO.File]::WriteAllText($env:PLANNOTATOR_UPDATE_LOCK, 'replacement')"] : []),
         "Write-Output 'finished'",
@@ -727,7 +728,7 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         // The installer ran in the system's own PowerShell, without the launcher's handoff.
         const systemPowerShell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
         expect(readFileSync(paths.log, "utf8").toLowerCase()).toContain(`shell=${systemPowerShell}`.toLowerCase());
-        expect(readFileSync(paths.log, "utf8")).toContain("handoff=FalseFalse");
+        expect(readFileSync(paths.log, "utf8")).toContain("handoff=False");
         // The launch runs from the data folder: wait for it to end so the
         // folder can be removed after the test.
         while (Date.now() < deadline) {
@@ -856,12 +857,13 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
       Bun.spawnSync([win32.join(system.root, "System32", "taskkill.exe"), "/pid", String(controlPid), "/t", "/f"], { stdout: "ignore", stderr: "ignore" });
       await waitFor(() => !alive(controlPid), 10_000);
 
-      // The same hop without windowsHide, to show what the hidden flag does.
+      // For the record: PowerShell started through a hidden, detached cmd.exe.
       const bareStart = Date.now();
-      const bare = spawn(system.cmd, ["/d", "/c", system.powershell, "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 3"], {
+      const bare = spawn(win32.join(system.root, "System32", "cmd.exe"), ["/d", "/c", system.powershell, "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 3"], {
         detached: true,
         stdio: "ignore",
         cwd: dataDir,
+        windowsHide: true,
       });
       await waitFor(() => !alive(bare.pid!), 20_000);
       await Bun.sleep(300);
@@ -900,8 +902,9 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         [
           `window watch: ${log.split("\n").find((line) => line.startsWith("info\t")) ?? "(no info)"}`,
           `  console started to be seen (pid ${controlPid}): ${JSON.stringify(controlWindows)}`,
-          `  cmd.exe hop without windowsHide: ${JSON.stringify(bareWindows)}`,
-          `  detached update (cmd.exe pid ${holder?.pid}): ${JSON.stringify(launchWindows)}`,
+          `  powershell.exe through a hidden detached cmd.exe: ${JSON.stringify(bareWindows)}`,
+          `  detached update (holder pid ${holder?.pid}): ${JSON.stringify(launchWindows)}`,
+          `  every window shown from the control on: ${JSON.stringify(watchedWindows(log, controlStart))}`,
           `  update.log: ${existsSync(paths.log) ? readFileSync(paths.log, "utf8").replace(/\s+/g, " ").slice(0, 400) : "(none)"}`,
           `  watcher errors: ${watcherErrors() || "none"}`,
         ].join("\n"),
@@ -920,23 +923,33 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
   }, 150_000);
 });
 
-type WatchedWindow = { at: number; hwnd: string; pid: number; program: string; className: string; title: string };
+type WatchedWindow = { at: number; hwnd: string; pid: number; program: string; className: string; width: number; height: number; cloaked: boolean; title: string };
 
 // Console windows: the classic console host's, Windows Terminal's (the default
 // terminal on Windows 11), and any window of the programs a console runs in.
 const CONSOLE_CLASSES = ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow"];
 const CONSOLE_PROGRAMS = ["cmd", "powershell", "pwsh", "conhost", "openconsole", "windowsterminal"];
 
-/** The console-like windows the watcher saw become visible in [from, to). */
-function watchedConsoles(log: string, from: number, to = Infinity): WatchedWindow[] {
+/** Every window the watcher saw become visible in [from, to). */
+function watchedWindows(log: string, from: number, to = Infinity): WatchedWindow[] {
   return log
     .split("\n")
     .filter((line) => line.startsWith("shown\t"))
     .map((line) => {
-      const [, at, hwnd, pid, program, className, title] = line.replace(/\r$/, "").split("\t");
-      return { at: Number(at), hwnd, pid: Number(pid), program, className, title: title ?? "" };
+      const [, at, hwnd, pid, program, className, width, height, cloaked, title] = line.replace(/\r$/, "").split("\t");
+      return { at: Number(at), hwnd, pid: Number(pid), program, className, width: Number(width), height: Number(height), cloaked: cloaked !== "0", title: title ?? "" };
     })
-    .filter((w) => w.at >= from && w.at < to)
+    .filter((w) => w.at >= from && w.at < to);
+}
+
+/**
+ * The console-like windows a person could see that became visible in
+ * [from, to): not zero-sized (a console's stand-in window for Windows
+ * Terminal has no size) and not cloaked by the desktop window manager.
+ */
+function watchedConsoles(log: string, from: number, to = Infinity): WatchedWindow[] {
+  return watchedWindows(log, from, to)
+    .filter((w) => w.width > 0 && w.height > 0 && !w.cloaked)
     .filter((w) => CONSOLE_CLASSES.includes(w.className) || CONSOLE_PROGRAMS.includes(w.program.toLowerCase()));
 }
 
@@ -957,6 +970,9 @@ public static class PlannotatorWindowWatch {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr hwnd, StringBuilder text, int size);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
   [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
   [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint threadId);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -971,7 +987,9 @@ public static class PlannotatorWindowWatch {
       uint owner; GetWindowThreadProcessId(hwnd, out owner);
       var cls = new StringBuilder(256); GetClassName(hwnd, cls, 256);
       var title = new StringBuilder(256); InternalGetWindowText(hwnd, title, 256);
-      found.Add(hwnd.ToInt64() + "\t" + owner + "\t" + cls + "\t" + title.ToString().Replace("\t", " ").Replace("\n", " "));
+      Rect rect; GetWindowRect(hwnd, out rect);
+      int cloaked = 0; DwmGetWindowAttribute(hwnd, 14, out cloaked, 4);
+      found.Add(hwnd.ToInt64() + "\t" + owner + "\t" + cls + "\t" + (rect.Right - rect.Left) + "\t" + (rect.Bottom - rect.Top) + "\t" + cloaked + "\t" + title.ToString().Replace("\t", " ").Replace("\n", " "));
       return true;
     }, IntPtr.Zero);
     return found;
@@ -993,7 +1011,7 @@ while (-not (Test-Path -LiteralPath $Stop) -and $clock.Elapsed.TotalSeconds -lt 
     if (-not $shown.ContainsKey($parts[0])) {
       $program = '?'
       try { $program = (Get-Process -Id ([int]$parts[1]) -ErrorAction Stop).ProcessName } catch {}
-      [IO.File]::AppendAllText($Out, (@('shown', $now, $parts[0], $parts[1], $program, $parts[2], $parts[3]) -join [char]9) + [char]10)
+      [IO.File]::AppendAllText($Out, (@('shown', $now, $parts[0], $parts[1], $program, $parts[2], $parts[3], $parts[4], $parts[5], $parts[6]) -join [char]9) + [char]10)
     }
   }
   $shown = $current

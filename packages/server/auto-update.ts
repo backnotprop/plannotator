@@ -959,8 +959,8 @@ if ($env:PLANNOTATOR_UPDATE_FLAGS) {
 # run started. Never a lock another install took.
 $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
 if ($env:PLANNOTATOR_UPDATE_HANDOFF) {
-  # The launcher writes the cmd.exe PID after spawning it. Wait for that
-  # exact run's lock before starting, so a fast wrapper cannot finish first.
+  # The launcher writes the console host's PID after spawning it. Wait for
+  # that exact run's lock before starting, so a fast wrapper cannot finish first.
   for ($attempt = 0; $attempt -lt 100 -and -not $ownLock.Contains(" run=$($env:PLANNOTATOR_UPDATE_HANDOFF)"); $attempt++) {
     Start-Sleep -Milliseconds 50
     $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
@@ -971,7 +971,7 @@ if ($env:PLANNOTATOR_UPDATE_HANDOFF) {
   }
 }
 # The installer and what it starts do not need the launcher's handoff.
-Remove-Item -ErrorAction SilentlyContinue -LiteralPath Env:PLANNOTATOR_UPDATE_WRAPPER, Env:PLANNOTATOR_UPDATE_HANDOFF
+Remove-Item -ErrorAction SilentlyContinue -LiteralPath Env:PLANNOTATOR_UPDATE_HANDOFF
 # The installer runs in this same Windows PowerShell, by absolute path.
 $powershell = Join-Path $PSHOME 'powershell.exe'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("plannotator-install-" + [guid]::NewGuid().ToString('N') + ".ps1")
@@ -999,17 +999,17 @@ try {
 `;
 
 /**
- * The system's own Windows folder, cmd.exe and Windows PowerShell, by absolute
- * path, so an update never looks either program up by name. The folder comes
- * from the environment (Windows may sit on any drive), as
+ * The system's own Windows folder, console host and Windows PowerShell, by
+ * absolute path, so an update never looks either program up by name. The
+ * folder comes from the environment (Windows may sit on any drive), as
  * apps/hook/hooks/mod/shell.ts finds it.
  */
-export function windowsSystemPrograms(env: NodeJS.ProcessEnv = process.env): { root: string; cmd: string; powershell: string } {
+export function windowsSystemPrograms(env: NodeJS.ProcessEnv = process.env): { root: string; conhost: string; powershell: string } {
   const root = [env.SystemRoot, env.SYSTEMROOT, env.windir, env.WINDIR].find((dir) => dir && /^[A-Za-z]:[\\/]/.test(dir)) ?? "C:\\Windows";
   const system32 = win32.join(root, "System32");
   return {
     root,
-    cmd: win32.join(system32, "cmd.exe"),
+    conhost: win32.join(system32, "conhost.exe"),
     powershell: win32.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe"),
   };
 }
@@ -1127,9 +1127,18 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
 
 /**
  * What launchInstaller spawns. POSIX: the wrapper itself. Windows (a
- * `handoff` token): the system's own cmd.exe and powershell.exe by absolute
- * path, started from the data folder (the Windows folder when the data folder
- * is missing), never from the folder this process runs in.
+ * `handoff` token): Windows PowerShell inside a console host with no window
+ * (`conhost.exe --headless`), both by absolute path, started from the data
+ * folder (the Windows folder when the data folder is missing), never from the
+ * folder this process runs in.
+ *
+ * Why the console host: a detached powershell.exe has no console and exits
+ * without running its script (#4456). Started through another program it
+ * gets a new console, and that console's window shows (with Windows Terminal
+ * as the default terminal, a Terminal window), whatever windowsHide says. A
+ * headless console host gives PowerShell a console that has no window, and
+ * Windows never hands a headless console to Windows Terminal. It lives as
+ * long as the programs in its console, so its PID is the lock's holder.
  */
 export function detachedInstallerSpawn(
   launch: InstallerLaunch,
@@ -1137,18 +1146,12 @@ export function detachedInstallerSpawn(
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd?: string } {
   const { file, args, env } = installerEnv(launch);
   if (!handoff) return { command: file, args, env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1" } };
-  // cmd.exe limits its command line to 8191 characters. Keep the full
-  // encoded wrapper in the environment and pass only a short bootstrap.
-  const bootstrap = Buffer.from(
-    "[ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($env:PLANNOTATOR_UPDATE_WRAPPER))).Invoke()",
-    "utf16le",
-  ).toString("base64");
   const system = windowsSystemPrograms();
   const dataFolder = join(launch.logPath, "..");
   return {
-    command: system.cmd,
-    args: ["/d", "/c", file, ...args.slice(0, -1), bootstrap],
-    env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", PLANNOTATOR_UPDATE_HANDOFF: handoff, PLANNOTATOR_UPDATE_WRAPPER: args[args.length - 1] },
+    command: system.conhost,
+    args: ["--headless", file, ...args],
+    env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", PLANNOTATOR_UPDATE_HANDOFF: handoff },
     cwd: existsSync(dataFolder) ? dataFolder : system.root,
   };
 }

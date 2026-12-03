@@ -1,11 +1,12 @@
 ## Environment Variables
 
-On Windows, detached updates launch Windows PowerShell through a hidden
-`cmd.exe`. The encoded wrapper is passed in `PLANNOTATOR_UPDATE_WRAPPER`
-to stay within the command-line limit. `PLANNOTATOR_UPDATE_HANDOFF` ties
-the wrapper to the launcher's lock record before the install begins.
-The wrapper writes installer output and errors to `PLANNOTATOR_UPDATE_LOG`.
-These variables are internal to the launcher.
+On Windows, detached updates launch Windows PowerShell inside a console
+host that has no window (`conhost.exe --headless`), so PowerShell has the
+console it needs and no window shows, also when Windows Terminal is the
+default terminal. `PLANNOTATOR_UPDATE_HANDOFF` ties the wrapper to the
+launcher's lock record before the install begins. The wrapper writes
+installer output and errors to `PLANNOTATOR_UPDATE_LOG`. These variables
+are internal to the launcher.
 
 ### Settings from a project `.env` file
 
