@@ -724,6 +724,8 @@ export function Sidebar(props: SidebarProps) {
         <div className="ib-sidescroll-top" data-scroll-top="" aria-hidden="true" />
         {/* A phone's sheet has one scroll: the places scroll with the sections. */}
         {phone && stack(layout.top)}
+        {/* Two or more coordinators (the `coordinator` switch): their group, first under the places. Nothing while it is off. */}
+        <CoordinatorNav wrap={pick} place="group" />
         {starredShown && pins.length > 0 && !starredAbove && sheetSection('pinned',
           <>
             {sheetHeading(

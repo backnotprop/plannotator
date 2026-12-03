@@ -1,7 +1,7 @@
 /**
- * The sidebar's entries for coordinators (docs/agent-guides/inbox-coordinator.md): one per coordinator chat, under
- * Inbox, only while the `coordinator` switch is on. Its name (or its chat's thread name), and how many of its threads
- * need the person. A press opens the chat as the coordinator screen (CoordinatorScreen.tsx). Small and loaded with the
+ * The sidebar's entries for coordinators (docs/agent-guides/inbox-coordinator.md), only while the `coordinator` switch
+ * is on: one coordinator under Inbox; two or more in a "Coordinators" group above Agents. Each: its face, its name (or
+ * its chat's thread name), and how many of its threads need the person. A press opens the chat as the coordinator screen (CoordinatorScreen.tsx). Small and loaded with the
  * window: off, it draws nothing and asks for nothing; the entries come from the coordinator's chunk.
  */
 import { useSyncExternalStore } from 'react';
@@ -18,12 +18,12 @@ const subscribeHash = (listener: () => void) => {
   };
 };
 
-function Entries({ wrap }: { wrap: (fn: () => void) => () => void }) {
+function Entries({ wrap, group }: { wrap: (fn: () => void) => () => void; group: boolean }) {
   const { live } = useCoordinators();
   const current = useSyncExternalStore(subscribeHash, () => readRoute().thread ?? null, () => null);
   return (
     <CoordinatorBoundary retry={CoordinatorNavPart.retry}>
-      <CoordinatorNavPart.Part live={live} current={current} wrap={wrap} />
+      <CoordinatorNavPart.Part live={live} current={current} wrap={wrap} group={group} />
     </CoordinatorBoundary>
   );
 }
@@ -31,8 +31,12 @@ function Entries({ wrap }: { wrap: (fn: () => void) => () => void }) {
 /** Whether this open thread is a coordinator's chat: its screen shows, so its entry is the current one and Inbox is not. Off: never. */
 export const useCoordinatorChatOpen = (threadId: string | null | undefined): boolean => coordinatorOfChat(useCoordinators(), threadId) !== null;
 
-export function CoordinatorNav({ wrap = (fn) => fn }: { wrap?: (fn: () => void) => () => void }) {
+/**
+ * `place`: `inbox` (under Inbox) draws the one coordinator there is; `group` (above Agents) draws the "Coordinators"
+ * group once there are two or more. Each draws nothing otherwise, so a coordinator has one entry in one place.
+ */
+export function CoordinatorNav({ wrap = (fn) => fn, place = 'inbox' }: { wrap?: (fn: () => void) => () => void; place?: 'inbox' | 'group' }) {
   const { on, live } = useCoordinators();
-  if (!on || live.length === 0) return null;
-  return <Entries wrap={wrap} />;
+  if (!on || live.length === 0 || (place === 'inbox' ? live.length > 1 : live.length < 2)) return null;
+  return <Entries wrap={wrap} group={place === 'group'} />;
 }

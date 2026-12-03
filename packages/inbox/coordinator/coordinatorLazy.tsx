@@ -11,6 +11,7 @@ const parts = () => import('./CoordinatorParts');
 export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
 export const CoordinatorNavPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNavEntries })));
+export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
 
 /** Its boundary: nothing while the chunk arrives or if it cannot. */
 export function CoordinatorBoundary({ children, retry }: { children: ReactNode; retry: () => void }) {

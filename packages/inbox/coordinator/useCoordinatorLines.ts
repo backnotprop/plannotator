@@ -30,6 +30,8 @@ export interface CoordinatorLines {
   lines: CoordinatorLine[];
   groups: { group: CoordinatorGroup; lines: CoordinatorLine[] }[];
   byId: ReadonlyMap<string, CoordinatorLine>;
+  /** It holds threads and the Inbox list is not read yet: nothing is counted, so nothing may be said of the counts. */
+  pending?: boolean;
 }
 
 /** The time, again each minute: the groups move with the clock (Grid's thresholds). */
@@ -58,7 +60,7 @@ export function useCoordinatorLines(coordinator: InboxCoordinator | null): Coord
   const machines = useMemo(() => machinesModel(list?.machines), [list?.machines]);
   return useMemo(() => {
     const entries = coordinator ? heldEntries(coordinator) : [];
-    if (!sections || entries.length === 0) return { lines: [], groups: [], byId: new Map() };
+    if (!sections || entries.length === 0) return { lines: [], groups: [], byId: new Map(), pending: entries.length > 0 };
     const rows = gridRows(sections);
     const wanted = new Set(entries.map((e) => e.thread_id));
     const threads = new Map(gridThreads({ sections, rows, groups, machines, labels, seenOf: (row) => row.grid_seen, hiddenOf: () => false }).filter((t) => wanted.has(t.id)).map((t) => [t.id, t]));

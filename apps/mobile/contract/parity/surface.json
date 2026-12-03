@@ -264,6 +264,7 @@
       "/api/inbox/control/tailscale",
       "/api/inbox/coordinator",
       "/api/inbox/coordinators",
+      "/api/inbox/coordinators/:id/clear",
       "/api/inbox/coordinators/:id/end",
       "/api/inbox/coordinators/:id/flags",
       "/api/inbox/coordinators/:id/instructions",

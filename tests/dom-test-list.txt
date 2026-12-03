@@ -108,7 +108,9 @@ packages/inbox/copyFile.test.tsx
 packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
+packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
+packages/inbox/coordinator/presenceClear.test.tsx
 packages/inbox/fileViewClean.test.tsx
 packages/inbox/documentContents.test.tsx
 packages/inbox/contentsDots.test.tsx
@@ -139,6 +141,7 @@ packages/inbox/answeredInReply.test.tsx
 packages/inbox/reask.test.tsx
 packages/inbox/openQuestions.test.tsx
 packages/inbox/threadPulls/ThreadPulls.test.tsx
+packages/inbox/threadPulls/PullActions.test.tsx
 packages/inbox/threadSteps.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx

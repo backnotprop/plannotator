@@ -6,8 +6,9 @@
  * What regresses: with one PR whose description is long, the card met its height (560 px) and the box around the
  * hover card scrolled instead of the description giving way, so "Open review thread" under the card's foot showed
  * only the top few pixels of its words. Checked at 1440 by 900 and 1440 by 700, with no description, and with two PRs.
- * Also its alignment: the line's icon on the comment count's left edge (it sat 26 px in), the Add field on the
- * header's, and Add's right edge on Open on GitHub's.
+ * Also its alignment, now that the card's foot is one row of actions: the row's first control on the header's left
+ * edge and its last on the same inset from the right, every control one height with no word cut, the dividers the
+ * card's whole width (prs.css's padding once doubled the edges), and Add a PR's field on the same edges.
  *
  * Build the binary first (see inbox.spec.ts). PLANNOTATOR_E2E_BINARY names another binary (an older release, to see
  * the bug).
@@ -169,7 +170,43 @@ function inView(el: Element) {
   };
 }
 
-test('one PR with a long description: the description scrolls, Open review thread stays whole under the foot (900 and 700 px tall)', async ({ browser }) => {
+/**
+ * The card's edges as drawn (runs in the page): the header's text, the row's first and last controls, every control's
+ * height and words, and the dividers against the card's inside edges.
+ */
+function edges(card: Element) {
+  const firstText = (el: Element) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent!.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+    const node = walker.nextNode()!;
+    const range = document.createRange();
+    const start = node.textContent!.length - node.textContent!.trimStart().length;
+    range.setStart(node, start);
+    range.setEnd(node, start + 1);
+    return range.getBoundingClientRect().left;
+  };
+  const inner = card.getBoundingClientRect();
+  const border = parseFloat(getComputedStyle(card).borderLeftWidth) || 0;
+  const row = card.querySelector('[data-pr-actions], form.ib-prpop-add')!;
+  const controls = [...row.querySelectorAll<HTMLElement>(':scope > button, :scope > a, :scope > input')];
+  const body = card.querySelector('[data-ref-card-body]');
+  return {
+    head: firstText(card.querySelector('[data-ref-card-head]') ?? card.querySelector('.ib-prpop-head')!),
+    insideLeft: inner.left + border,
+    insideRight: inner.right - border,
+    first: controls[0]!.getBoundingClientRect().left,
+    last: controls.at(-1)!.getBoundingClientRect().right,
+    rowRight: row.getBoundingClientRect().right,
+    heights: controls.map((el) => Math.round(el.getBoundingClientRect().height)),
+    cut: controls.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.getAttribute('aria-label') ?? el.textContent),
+    divider: body ? { left: body.getBoundingClientRect().left, right: body.getBoundingClientRect().right } : null,
+    footDivider: (() => {
+      const r = card.querySelector('[data-pr-edit]')!.getBoundingClientRect();
+      return { left: r.left, right: r.right };
+    })(),
+  };
+}
+
+test('one PR with a long description: the description scrolls, Open review thread stays whole in the row under it (900 and 700 px tall)', async ({ browser }) => {
   for (const height of [900, 700]) {
     const { context, page, links } = await openCard(browser, { thread: world.one, nums: [412], height, body: LONG });
     const body = page.locator('[data-pr-popover] [data-ref-card-body]');
@@ -180,32 +217,32 @@ test('one PR with a long description: the description scrolls, Open review threa
     // The description is what gives way and scrolls; the box around the card does not.
     expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight + 1)).toBe(true);
     expect(await page.locator('[data-pr-one]').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
-    // The foot (Open on GitHub) is whole above it.
-    const foot = (await page.locator('[data-pr-popover] [data-ref-card-foot]').boundingBox())!;
+    // The recap ends above the row; Open review thread is the row's first action.
+    const recapBottom = (await body.boundingBox())!;
     const link = (await links.first().boundingBox())!;
-    expect(foot.y + foot.height).toBeLessThanOrEqual(link.y + 1);
-    // One left edge: the line's icon under the comment count's, which starts where the card's header does.
-    const lefts = await page.locator('[data-pr-popover]').evaluate((card) => {
-      const firstText = (el: Element) => {
-        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent!.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
-        const range = document.createRange();
-        range.selectNodeContents(walker.nextNode()!);
-        return range.getBoundingClientRect().left;
-      };
-      return {
-        head: firstText(card.querySelector('[data-ref-card-head]')!),
-        count: firstText(card.querySelector('[data-ref-card-count]')!),
-        line: card.querySelector('[data-pr-review] svg')!.getBoundingClientRect().left,
-        field: card.querySelector('[data-pr-add-input]')!.getBoundingClientRect().left,
-      };
-    });
-    expect(Math.abs(lefts.line - lefts.count), JSON.stringify(lefts)).toBeLessThanOrEqual(1);
-    expect(Math.abs(lefts.count - lefts.head), JSON.stringify(lefts)).toBeLessThanOrEqual(1);
-    expect(Math.abs(lefts.field - lefts.head), JSON.stringify(lefts)).toBeLessThanOrEqual(1);
-    // Add ends where Open on GitHub does.
-    const open = (await page.locator('[data-pr-popover] [data-ref-card-open]').boundingBox())!;
-    const add = (await page.locator('[data-pr-popover] [data-pr-add]').boundingBox())!;
-    expect(Math.abs(open.x + open.width - (add.x + add.width))).toBeLessThanOrEqual(1);
+    expect(recapBottom.y + recapBottom.height).toBeLessThanOrEqual(link.y + 1);
+    // One left and one right edge: the row's first control starts where the header's text does, its last (⋯) ends
+    // the row; all one height, no word cut; the dividers run the card's whole inside width.
+    const e = await page.locator('[data-pr-popover]').evaluate(edges);
+    const seen = JSON.stringify(e);
+    expect(Math.abs(e.first - e.head), seen).toBeLessThanOrEqual(1);
+    expect(Math.abs(e.last - e.rowRight), seen).toBeLessThanOrEqual(1);
+    expect(Math.abs(e.insideRight - e.rowRight - (e.head - e.insideLeft)), seen).toBeLessThanOrEqual(1);
+    expect(new Set(e.heights).size, seen).toBe(1);
+    expect(e.cut, seen).toEqual([]);
+    for (const divider of [e.divider!, e.footDivider]) {
+      expect(Math.abs(divider.left - e.insideLeft), seen).toBeLessThanOrEqual(1);
+      expect(Math.abs(divider.right - e.insideRight), seen).toBeLessThanOrEqual(1);
+    }
+    // Add a PR (under ⋯): the field takes the row's place on the same edges.
+    await page.locator('[data-pr-popover] [data-pr-more]').click();
+    await page.locator('[data-pr-popover] [data-pr-menu-add]').click();
+    await expect(page.locator('[data-pr-popover] [data-pr-add-input]')).toBeFocused();
+    const f = await page.locator('[data-pr-popover]').evaluate(edges);
+    expect(Math.abs(f.first - e.head), JSON.stringify(f)).toBeLessThanOrEqual(1);
+    expect(Math.abs(f.last - e.rowRight), JSON.stringify(f)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-pr-popover] [data-pr-more]')).toBeFocused();
     await context.close();
   }
 });
@@ -215,12 +252,16 @@ test('one PR with no description, and two PRs: every Open review thread whole', 
     { thread: world.one, nums: [412], height: 900, body: '' },
     { thread: world.two, nums: [412, 415], height: 700, body: LONG },
   ]) {
-    const { context, links } = await openCard(browser, options);
+    const { context, page, links } = await openCard(browser, options);
     for (const link of await links.all()) {
       const view = await link.evaluate(inView);
       expect(view.whole, `${options.nums.length} PRs: ${view.seen}`).toBe(true);
       expect(view.onTop, `${options.nums.length} PRs: ${view.seen}`).toBe(true);
     }
+    // The row under the list or the recap starts on the header's edge, its controls one height.
+    const e = await page.locator('[data-pr-popover]').evaluate(edges);
+    expect(Math.abs(e.first - e.head), JSON.stringify(e)).toBeLessThanOrEqual(1);
+    expect(new Set(e.heights).size, JSON.stringify(e)).toBe(1);
     await context.close();
   }
 });
