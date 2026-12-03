@@ -87,8 +87,15 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
   expect((await make(window, { thread_id: chat.thread_id, serverSession: server.serverSession })).status).toBe(404);
   expect((await fetch(end, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession }) })).status).toBe(404);
   expect(existsSync(file)).toBe(false);
+  // Nor is the switch named in the settings answer (the window's, a cloud agent's) or a save's answer.
+  const settings = async () => ((await (await fetch(`${base}/api/inbox/settings`)).json()) as { experimental: Record<string, unknown> }).experimental;
+  expect("coordinator" in (await settings())).toBe(false);
+  const saved = await fetch(`${base}/api/inbox/settings`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, experimental: { grid: true } }) });
+  expect(saved.status).toBe(200);
+  expect("coordinator" in ((await saved.json()) as { experimental: Record<string, unknown> }).experimental).toBe(false);
 
   process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+  expect((await settings()).coordinator).toEqual({ on: true, env: true });
   const stream = frameNames(await fetch(`${base}/api/inbox/events?window=w-coordinator-1`, { headers: { "Sec-Fetch-Site": "same-origin" } }));
   try {
     await until(() => stream.names.includes("hello"));

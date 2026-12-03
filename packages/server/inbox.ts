@@ -4486,8 +4486,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     grid: { on: gridOn(), env: parseExperimentalEnv("grid") ?? null },
     // Swarm (docs/agent-guides/inbox-swarm.md): its Settings row, and every swarm piece of the window.
     swarm: { on: swarmOn(), env: parseExperimentalEnv("swarm") ?? null },
-    // `coordinator` (inbox-coordinator.md): no Settings row reads it.
-    coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
+    // `coordinator` (inbox-coordinator.md): absent while off; no Settings row reads it.
+    ...(coordinatorOn() ? { coordinator: { on: true, env: parseExperimentalEnv("coordinator") ?? null } } : {}),
   });
 
   /**
@@ -4860,8 +4860,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A ship changed (started, stopped, the watch saw a change, the agent logged a step): the ships are read again. Windows only.
         const onShips = () => send(`event: ships\ndata: {}\n\n`);
         if (windowId) shipListeners.add(onShips);
-        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. Windows only, and only while the switch is on.
-        const stopCoordinators = windowId ? coordinators.subscribe(() => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`)) : () => {};
+        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows only (never through a device door), and only while the switch is on.
+        const stopCoordinators = windowId && !fromDeviceDoor.has(req) ? coordinators.subscribe(() => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`)) : () => {};
         // A run card's state changed here (any window's press, a phone's, a run ending): the cards showing it read
         // again, so a window polls only while a command it shows is running. Windows only (additive).
         const onRunState = (messageIds: readonly string[] | null) => send(`event: runs\ndata: ${JSON.stringify(messageIds ? { message_ids: messageIds } : { all: true })}\n\n`);
@@ -6087,6 +6087,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     root: (threadId) => store.message(threadId),
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
+    json,
     serverSession,
   });
   const shipRoutes = createInboxShipRoutes({

@@ -40,6 +40,7 @@ function setup(start: { on?: boolean } = {}) {
     root: (threadId) => ROOTS[threadId] ?? null,
     fromDeviceDoor: (req) => doors.has(req),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
   });
   const call = async (path: string, init: { method?: string; body?: Record<string, unknown>; window?: boolean; door?: boolean } = {}) => {
@@ -54,6 +55,8 @@ function setup(start: { on?: boolean } = {}) {
     const req = new Request(`http://${HOST}${path}`, { method, headers, body });
     if (init.door) doors.add(req);
     const res = await route(req, path);
+    // Every answer is the Inbox's own JSON answer (its headers), the off 404 too.
+    if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
   return { dir, state, coordinators, call, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };

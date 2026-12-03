@@ -12,7 +12,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/core/inbox-coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 

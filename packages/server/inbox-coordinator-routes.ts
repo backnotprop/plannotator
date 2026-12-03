@@ -11,7 +11,7 @@
  *
  * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
  */
-import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/core/inbox-coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
 import { chatRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
@@ -30,6 +30,8 @@ export interface InboxCoordinatorRoutesOptions {
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
+  /** The Inbox's JSON answer (its headers: no-store, nosniff). */
+  json: (body: unknown, status?: number) => Response;
   serverSession: string;
 }
 
@@ -43,9 +45,6 @@ const STATUS: Record<string, number> = {
   coordinator_ended: 409,
 };
 
-const json = (body: unknown, status = 200) => Response.json(body, { status });
-const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
-const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
 
 function nameOf(value: unknown): string | null {
   if (value === undefined || value === null) return null;
@@ -54,6 +53,10 @@ function nameOf(value: unknown): string | null {
 }
 
 export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOptions) {
+  const { json } = options;
+  // The same answer, body and headers, as a route the Inbox does not have.
+  const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
+  const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
   const view = (c: InboxCoordinator): InboxCoordinator => ({ ...c, name: c.name ?? options.root(c.thread_id)?.thread_name ?? null });
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {

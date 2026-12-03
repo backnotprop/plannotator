@@ -5,7 +5,7 @@
  * or the switch copied to linked computers or offered to agents.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxCoordinator } from "@plannotator/core/inbox-coordinator-types";
+import type { InboxCoordinator } from "./coordinator-types";
 import { INBOX_CAPABILITY_AGENT_IDS, INBOX_CAPABILITY_SET_KEYS, INBOX_CAPABILITY_SWITCH_KEYS } from "@plannotator/core/inbox-types";
 import { EXPERIMENTAL_FEATURES, resolveExperimental } from "../config";
 import { addRefusal, chatRefusal, coordinatorHolding, coordinatorStateOf, makeRefusal } from "./coordinator";

@@ -9,7 +9,7 @@
  *   A live chat is never held by another coordinator, and a held thread is never made a chat.
  * - A held thread's state is computed, never stored (`coordinatorStateOf`), on Grid's thresholds.
  */
-import type { InboxCoordinator, InboxCoordinatorThread, InboxCoordinatorThreadState } from "@plannotator/core/inbox-coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorThread, InboxCoordinatorThreadState } from "./coordinator-types";
 import { GRID_QUIET_MS, GRID_STALE_MS } from "./grid";
 
 /** A refusal: a stable code and its words. */
