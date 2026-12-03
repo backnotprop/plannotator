@@ -58,6 +58,7 @@
     "./html-anchor": "./html-anchor.ts",
     "./inbox-types": "./inbox-types.ts",
     "./inbox-swarm-types": "./inbox-swarm-types.ts",
+    "./inbox-coordinator-types": "./inbox-coordinator-types.ts",
     "./swarm-skill": "./swarm-skill.ts",
     "./inbox-inline-media": "./inbox-inline-media.ts",
     "./inbox-push": "./inbox-push.ts",

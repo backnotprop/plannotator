@@ -25743,6 +25743,48 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-window-api-inbox-coordinators",
+      "title": "window:/api/inbox/coordinators",
+      "surface": [
+        "window:/api/inbox/coordinators"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-coordinators-id-end",
+      "title": "window:/api/inbox/coordinators/:id/end",
+      "surface": [
+        "window:/api/inbox/coordinators/:id/end"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-frame-coordinators",
+      "title": "frame:coordinators",
+      "surface": [
+        "frame:coordinators"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }
