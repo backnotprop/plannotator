@@ -19,6 +19,7 @@ import { useRefHoverCards } from './RefHoverCard';
 import { setRefCardTransport } from '../utils/refCard';
 import { refreshRefCardAction, setRefCardAction } from '../utils/refCardAction';
 import { REF_CARD_PROSE_ATTR, refUrlIsWhole, setRefCardClick } from '../utils/refCardClick';
+import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const PR = 'https://github.com/acme/widgets/pull/12';
@@ -253,7 +254,7 @@ describe.if(hasDom)('a click on a ref link opens its card', () => {
     expect(card()).not.toBeNull();
     await key(a, 'Escape');
     expect(card()).toBeNull();
-    expect(document.activeElement).toBe(a);
+    expectFocusOn(a, 'the ref link');
     await click(a);
     await settle();
     expect(card()).not.toBeNull();
@@ -603,15 +604,15 @@ describe.if(hasDom)('a screen reader', () => {
     a.focus();
     await click(a, { detail: 0 });
     await settle();
-    expect(card()!.contains(document.activeElement)).toBe(true);
+    expectFocusWithin(card(), 'the ref card');
     // The answer redraws the card: the focus stays in it.
     await act(async () => held.get(PR)?.(answers.get(PR) ?? null));
     await settle();
     expect(card()?.querySelector('[data-ref-card-title]')).not.toBeNull();
-    expect(card()!.contains(document.activeElement)).toBe(true);
+    expectFocusWithin(card(), 'the redrawn ref card');
     await key(document.activeElement!, 'Escape');
     expect(card()).toBeNull();
-    expect(document.activeElement).toBe(a);
+    expectFocusOn(a, 'the ref link');
   });
 
   test('a pin by the pointer leaves the focus where it was', async () => {

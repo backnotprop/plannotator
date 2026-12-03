@@ -752,6 +752,20 @@ describe("a paired cloud agent's change to a routine the person turned on", () =
   });
 });
 
+describe("a model or effort cleared", () => {
+  test('"" from the window clears it, and it stays cleared after a restart', async () => {
+    const w = world();
+    const { record } = await w.make({ model: "big-model", effort: "high" });
+    expect([record.model, record.effort]).toEqual(["big-model", "high"]);
+    const { record: after, changed } = await w.scheduled.update(record.id, { model: "", effort: "" }, { kind: "person" });
+    expect(changed).toBe(true);
+    expect([after.model, after.effort]).toEqual([undefined, undefined]);
+    w.restart();
+    const read = w.store.scheduledThread(record.id)!;
+    expect(["model" in read, "effort" in read]).toEqual([false, false]);
+  });
+});
+
 describe("a routine's name in a change line", () => {
   // A plain name (Maya's triage, written as it is, as on main), then each a name that would draw as something else were
   // it written into the line as it is (the window's drawing of these lines: packages/inbox/scheduled/changeLineNames.test.tsx).

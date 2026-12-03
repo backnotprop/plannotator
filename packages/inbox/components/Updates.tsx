@@ -24,10 +24,12 @@ import { Icon } from '../icons';
 import { CopyButton } from './ConnectPicker';
 import { SidebarTrigger } from '../shell/sidebar';
 import { releasesBetween } from '../whatsNew';
+import { useMarkWhatsNewSeen } from '../whatsNewSeen';
 import { useBackdropClose } from '../parts/backdropClose';
 import { KnownLine, NotesMissing, ReleasesPanel, ReleasesSheet, TldrLedger, centerRow } from './WhatsNewReleases';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { useImeCancelHold } from '../shortcuts/imeCancelHold';
+import { AboutUsage } from './AboutUsage';
 
 type Update = NonNullable<InboxHealth['update']>;
 
@@ -56,7 +58,7 @@ export interface UpdateButtonProps {
   update: InboxHealth['update'];
   /** Set by the page after Restart (or Update now's restart): "Restarting…". */
   restarting: boolean;
-  /** This run started on a newer version: the quiet "What's new in X" link instead of a button. */
+  /** This run started on a newer version and its notes were not looked at yet: the quiet "What's new in X" link instead of a button. */
   updated: string | null;
   onPress: () => void;
   onWhatsNew: (version: string) => void;
@@ -86,7 +88,7 @@ function tipFor(update: Update, restarting: boolean): string {
 /**
  * Up to date: nothing. Available and Ready: the filled Update. Updating and
  * Restarting: the same button, disabled, with a small spinner. Failed: a
- * neutral outline button. Updated: no button, a quiet link for this run.
+ * neutral outline button. Updated: no button, a quiet link until the notes were looked at.
  */
 export function UpdateButton({ update, restarting, updated, onPress, onWhatsNew }: UpdateButtonProps) {
   if (!update) {
@@ -611,6 +613,8 @@ export interface WhatsNewError {
   message: string;
   /** `notes_unreachable`: GitHub could not be reached; `notes_not_found`: no source has them. */
   code: string | null;
+  /** The release it was for: the page shows none of another release's (the one before a switch). */
+  version?: string | null;
 }
 
 /**
@@ -678,9 +682,14 @@ export function WhatsNewPage({
   const canUpdate = whatsNewCanUpdate(model, update);
   const standing = model ? whatsNewStanding(model, rows.map((r) => r.version)) : current && version ? whatsNewStanding({ version, current, skipped: [] }, rows.map((r) => r.version)) : null;
   const releaseUrl = model?.release_url ?? (version ? `https://github.com/backnotprop/plannotator/releases/tag/v${version}` : null);
-  const err: WhatsNewError | null = typeof error === 'string' ? { message: error, code: null } : error;
+  const err: WhatsNewError | null = typeof error === 'string' ? { message: error, code: null } : error && (!error.version || error.version === version) ? error : null;
   const missing = !model && err && (err.code === 'notes_unreachable' || err.code === 'notes_not_found');
   const loading = !model && !err && !!version;
+  // Shown: this release's notes are looked at, so the Help menu's dots go (whatsNewSeen.ts). Not while they load, and
+  // when they could not be fetched only for a release this window knows (the one it runs, its update, a panel row): a
+  // mistyped `#whats-new=9.9.9` link would clear every release before it.
+  const known = !!version && (version === current || version === update?.version || version === update?.current || rows.some((r) => r.version === version));
+  useMarkWhatsNewSeen(model?.version ?? (err && err.code !== 'notes_not_found' && known ? version : null));
 
   const [sheet, setSheet] = useState<{ focus: string | null } | null>(null);
   const page = useRef<HTMLDivElement>(null);
@@ -1061,7 +1070,9 @@ export function GeneralUpdateRow({
 /**
  * Settings → About (design of record `.product/approved/inbox-settings-tabs/`):
  * the version with its status, Check now, Update now when a release is
- * available, the two update switches, and where things are on this computer.
+ * available, the update switches (with whether Claude Code and Pi sessions
+ * reload an update by themselves, config.json `autoReload`), and where things
+ * are on this computer.
  */
 export function AboutBlock({
   version,
@@ -1094,7 +1105,7 @@ export function AboutBlock({
   checking: boolean;
   error: string | null;
   onCheckNow: () => void;
-  onToggle: (change: { update_check?: boolean; auto_update?: boolean }) => void;
+  onToggle: (change: { update_check?: boolean; auto_update?: boolean; auto_reload?: boolean }) => void;
   /** The sidebar's update state: Update now while a release is available, ready or failed. */
   update?: InboxHealth['update'];
   onUpdate?: () => void;
@@ -1113,6 +1124,7 @@ export function AboutBlock({
   const checked = version === 'dev' ? 'not checked' : checkStatusWords(details, status !== '');
   const checks = switches?.update_check;
   const auto = switches?.auto_update;
+  const reload = switches?.auto_reload;
   const autoSupported = details?.auto_update.supported ?? false;
   const available = update?.version ?? (latest && newerThan(latest.version, version) ? latest.version : null);
   const updateLabel = update?.state === 'ready' ? 'Restart to update' : update?.state === 'failed' ? 'Update failed…' : 'Update now';
@@ -1233,6 +1245,25 @@ export function AboutBlock({
               />
             </span>
           </div>
+          <div className="ib-prow">
+            <span className="ib-txt">
+              <span className="ib-l" id="ib-upd-reload">
+                Reload sessions after an update
+              </span>
+              <span className="ib-desc">Idle Pi sessions, and Claude Code sessions with the Inbox tool, reload by themselves. Off: you get a note and reload when you choose.</span>
+            </span>
+            <span className="ib-ctl">
+              <button
+                type="button"
+                role="switch"
+                className="ib-sw"
+                aria-checked={reload?.on ?? true}
+                aria-labelledby="ib-upd-reload"
+                disabled={!reload}
+                onClick={() => onToggle({ auto_reload: !(reload?.on ?? true) })}
+              />
+            </span>
+          </div>
         </div>
         <div className="ib-note">
           <Icon name="info" />
@@ -1240,7 +1271,7 @@ export function AboutBlock({
             ? checks?.env !== null && checks?.env !== undefined
               ? `PLANNOTATOR_UPDATE_CHECK is set in this Inbox's environment, so update checks are ${checks.env ? 'on' : 'off'}. Restart the Inbox without it to change that.${checks.env ? '' : ' Check now and Update still work.'}`
               : `PLANNOTATOR_AUTO_UPDATE is set in this Inbox's environment, so automatic updates are ${auto?.env ? 'on' : 'off'}.`
-            : 'Off makes no request to GitHub at all. Check now always asks.'}
+            : 'Update checks off: no request to GitHub at all. Check now always asks.'}
         </div>
         {failing && details && <CheckFailingCommand command={details.command} />}
         {error && <div className="ib-error">{error}</div>}
@@ -1252,20 +1283,26 @@ export function AboutBlock({
 }
 
 /**
- * The daily ping (packages/shared/daily-ping.ts), in words. There is no switch:
- * NO_ANON_PING is the one way to turn it off, so it is the one named.
+ * The daily ping (packages/shared/daily-ping.ts) and the usage totals
+ * (packages/shared/usage-report.ts), in words, with the usage totals' switch
+ * and "See what's sent" (AboutUsage). The ping has no switch: NO_ANON_PING
+ * turns off both.
  */
 function AboutPrivacy() {
   return (
     <section className="ib-sgroup" aria-labelledby="ib-g-privacy" data-settings-privacy="">
       <h2 id="ib-g-privacy">Privacy</h2>
+      <AboutUsage />
       <p>
         Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
-        version, and how many weeks since this computer first used Plannotator. There&apos;s no ID and nothing about you or your work. It helps us see how many
-        people use Plannotator and where to put our effort.
+        version, and how many weeks since this computer first used Plannotator. With usage totals on, Plannotator also sends, a while later, which features
+        were on during a finished day and roughly how much each was used, as counts like &quot;2-5&quot;. There&apos;s no ID and nothing about you or your work:
+        no names, titles, tags, paths, searches or messages. Our server keeps only daily totals. It helps us see how many people use Plannotator and where to
+        put our effort.
       </p>
       <p>
-        To turn it off, set <code>NO_ANON_PING=1</code> and restart Plannotator.{' '}
+        To turn usage totals off, use the switch above or set <code>DO_NOT_TRACK=1</code>. To turn off both the ping and usage totals, set{' '}
+        <code>NO_ANON_PING=1</code>. Restart Plannotator after changing an environment variable.{' '}
         <a className="ib-lnk" href="https://plannotator.ai/privacy" target="_blank" rel="noreferrer">
           Privacy policy
         </a>

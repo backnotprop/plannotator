@@ -66,7 +66,7 @@ export interface Route {
   reviews?: { project: string | null; view: PullFilter } | null;
   /** `#reviews&new`: open the New review box (a link from outside, Workspaces among them). Taken off the address as it opens. */
   new?: boolean;
-  /** Reviews' view (`&view=mine|review|others`; absent: All), beside `project`. */
+  /** Reviews' view (`&view=docket|mine|review|others`; absent: All), beside `project`; the board's page keeps it too. */
   view?: PullFilter;
   /**
    * System in Reviews (approval "system-inbox", screens 4a and 4b): the project whose drawing is open in the pane
@@ -124,7 +124,7 @@ export interface Route {
    * "inbox-file-refs-open-viewer"). `ref=` its path as written, `in=` the message, `line=` / `to=` its lines. Never with `file`.
    * `skill`: `ref=` names a skill the person's message used, whose SKILL.md is shown (SkillFilePane).
    */
-  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; skill?: true } | null;
+  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true } | null;
   /** The message whose guided review is open over the window (`#thread=…&guide=msg_…`). */
   guide?: string | null;
   /**
@@ -210,8 +210,9 @@ export function routeOf(fullHash: string): Route {
     const layer = stack ? params.get('layer') || null : null;
     return {
       page: 'prs',
-      // Reviews' project filter, which the board follows (`boardInProject`).
+      // Reviews' project filter and view, which the board follows (`boardInProject`, `boardInDocket`).
       project: params.get('project') || null,
+      view: pullFilterOf(params.get('view')),
       thread: null,
       prsView: params.get('state') === 'merged' ? 'merged' : 'open',
       prsLayout: sheetLayoutOf(params.get('layout')),
@@ -260,7 +261,7 @@ export function routeOf(fullHash: string): Route {
     agent: fromReviews ? null : params.get('agent'),
     tag: fromReviews ? null : params.get('tag'),
     thread,
-    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
+    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,

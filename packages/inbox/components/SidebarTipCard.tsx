@@ -14,23 +14,27 @@ export function SidebarTipCard(props: {
   gone: boolean;
   /** The window's polite region says it once. */
   onSay: (text: string) => void;
-  /** It left: closed for good (the claim stamped it). */
-  onLeave: () => void;
+  /** It left: `seen` when the person closed it (Got it, Escape, a right-click on the sidebar), so it is shown for good. */
+  onLeave: (seen: boolean) => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<SidebarTipPlace | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const closedByPerson = useRef(false);
   const titleId = useId();
   const latest = useRef(props);
   latest.current = props;
 
-  const leave = () => setLeaving(true);
+  const leave = () => {
+    closedByPerson.current = true;
+    setLeaving(true);
+  };
   useEffect(() => {
     if (props.gone) setLeaving(true);
   }, [props.gone]);
   useEffect(() => {
     if (!leaving) return;
-    const timer = setTimeout(() => latest.current.onLeave(), SIDEBAR_TIP_TIMES.leaveMs);
+    const timer = setTimeout(() => latest.current.onLeave(closedByPerson.current), SIDEBAR_TIP_TIMES.leaveMs);
     return () => clearTimeout(timer);
   }, [leaving]);
 

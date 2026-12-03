@@ -30,12 +30,14 @@ export { inboxPullLabel };
 /**
  * The list's views (approval "pr-list-filters", round 7 take B): every open PR in the Inbox projects' repositories
  * (`all`), the person's own (`mine`), the ones asked of them (`review`: a review requested, directly or through a
- * team, or assigned to them), and everyone else's (`others`). Each PR is in exactly one of the last three.
+ * team, or assigned to them), and everyone else's (`others`). Each PR is in exactly one of those three. The docket
+ * (`docket`, docket.ts) is the PRs the person put in it, first in the menu, apart from the rest.
  */
-export type PullFilter = 'all' | 'mine' | 'review' | 'others';
+export type PullFilter = 'docket' | 'all' | 'mine' | 'review' | 'others';
 
 /** The views in the menu's order, with their words. */
 export const PULL_FILTERS: readonly (readonly [PullFilter, string])[] = [
+  ['docket', 'Docket'],
   ['all', 'All'],
   ['mine', 'Mine'],
   ['review', 'To review'],
@@ -52,7 +54,7 @@ export function pullFilterOf(value: string | null | undefined): PullFilter {
 }
 
 /** The one view a PR is in: the person wrote it, else it is asked of them, else it is someone else's. */
-export function pullViewOf(pull: Pick<InboxPull, 'mine' | 'requested' | 'assigned'>): Exclude<PullFilter, 'all'> {
+export function pullViewOf(pull: Pick<InboxPull, 'mine' | 'requested' | 'assigned'>): Exclude<PullFilter, 'all' | 'docket'> {
   if (pull.mine) return 'mine';
   if (pull.requested || pull.assigned) return 'review';
   return 'others';
@@ -72,11 +74,13 @@ export function pullInProject(pull: Pick<InboxPull, 'host' | 'repo' | 'head_repo
 
 /**
  * The answer as the page shows it: the rows by whose move it is, only the chosen project's when one is, and only the
- * chosen view's. A stack stays whole: it is built from every PR, then kept when any open layer is in the view.
+ * chosen view's. A stack stays whole: it is built from every PR, then kept when any open layer is in the view (the
+ * Docket view: in `docket`, the person's, docket.ts).
  */
-export function pullGroups(answer: InboxPullsAnswer, project: string | null, filter: PullFilter = 'all'): InboxPullGroups {
+export function pullGroups(answer: InboxPullsAnswer, project: string | null, filter: PullFilter = 'all', docket: Readonly<Record<string, unknown>> = {}): InboxPullGroups {
   const pulls = project ? answer.pulls.filter((p) => pullInProject(p, project, answer.projects, answer.links[p.key]?.project_id)) : answer.pulls;
-  const stacks = inboxPullStacks(pulls).filter((stack) => filter === 'all' || stack.layers.some((l) => isOpenPull(l) && pullViewOf(l) === filter));
+  const inView = (l: InboxPull) => isOpenPull(l) && (filter === 'docket' ? Object.hasOwn(docket, l.key) : pullViewOf(l) === filter);
+  const stacks = inboxPullStacks(pulls).filter((stack) => filter === 'all' || stack.layers.some(inView));
   return inboxPullGroups(inboxPullItems(stacks, (pull) => !!answer.links[pull.key]));
 }
 
@@ -87,8 +91,10 @@ export function pullCount(answer: InboxPullsAnswer, project: string | null, filt
 }
 
 /** What the list says when a view (not All) has nothing in it. */
-export function pullFilterEmptyWords(filter: Exclude<PullFilter, 'all'>): { head: string; line: string } {
+export function pullFilterEmptyWords(filter: Exclude<PullFilter, 'all'>): { head: string; line?: string } {
   switch (filter) {
+    case 'docket':
+      return { head: 'Nothing in your docket' };
     case 'mine':
       return { head: 'Nothing of yours open', line: 'Pull requests you opened show here.' };
     case 'review':

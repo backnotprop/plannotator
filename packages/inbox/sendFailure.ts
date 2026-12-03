@@ -11,6 +11,7 @@
  * - Given up with nothing arriving (`InboxWriteTimeout`): the request may still be on its way (a slow Inbox, a phone's
  *   connection sending it again after a network change), so "was not sent" could be false: `SEND_MAY_NOT_HAVE_GONE`.
  */
+import { REPLY_BOX_WORDS } from '@plannotator/ui/components/inbox-thread/reply';
 import { InboxApiError } from './api';
 import { InboxWriteTimeout } from './apiWrite';
 
@@ -24,9 +25,10 @@ const LINE_MAX = 160;
 /** A path (`/Users/…/inbox/x.jsonl`, `C:\…`) or an errno code: words for the Details, not the line. */
 const TECHNICAL = /(?:^|[\s'"(])(?:\/[^\s/'"]+){2,}|[A-Za-z]:\\|\bE[A-Z]{3,}\b/;
 
-export const SEND_NOT_SENT = 'The reply was not sent. Send again to retry.';
+/** The reply box's controller (ui) says the same words: one source, ui's `REPLY_BOX_WORDS`. */
+export const SEND_NOT_SENT = REPLY_BOX_WORDS.sendFailed;
 /** A Send pressed while a file still uploads (the reply box's controller says it; Thread.tsx says the same words). */
-export const UPLOADING_LINE = 'Wait for the files to finish uploading.';
+export const UPLOADING_LINE = REPLY_BOX_WORDS.uploading;
 /** A Send whose reply may have gone: its next Send looks for it first (`unconfirmed` in data/actions/sendLanded.ts). */
 export const SEND_MAY_NOT_HAVE_GONE = 'The reply may not have gone. Send again: it looks for this one first, so it is not sent twice.';
 

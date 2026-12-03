@@ -19,17 +19,19 @@ import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import { openItemsLabel } from "@plannotator/core/inbox-open-questions";
 import { inboxQuestionKeysWithRecommendedMarker, inboxQuestionsToCheck, parseInboxQuestionBlocks, type InboxQuestionToCheck, type PrototypeAppTarget } from "@plannotator/core/inbox-questions";
-import { checkSendPrototypes } from "./inbox-prototypes";
+import { checkSendPrototypes, contentOnlyPrototypeApps } from "./inbox-prototypes";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { prototypesNotFramedText } from "./inbox-web-prototypes";
-import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
+import { questionsToCheckFields, questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
-import { antigravityConversationOfCall, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
-import { inboxBodyWithBro, inboxStopNoticeReply, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
+import { inboxBodyWithBro, inboxStopNoticeReply, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
+import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
 import { bodyShowsLocalImages, captureInboxInlineImages, INBOX_INLINE_IMAGES_MAX, type InlineImageFailure } from "@plannotator/shared/inbox/inline-images";
 import { inboxMessageImageRefsInOrder, inboxMessageRemoteImageRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
@@ -45,12 +47,14 @@ import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpener
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
+import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
-import { inboxAgentFilesOf } from "./inbox-agent-files";
+import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
 import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
+import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
 export { INBOX_BOARD_OFF_TEXT } from "./inbox-mcp-cards";
@@ -63,6 +67,7 @@ export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
+import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
 import { farReplyRefusal, farThreadRead, farThreadWords, type InboxFarReadMcpContext } from "./inbox-mcp-far-read";
 import { farThreadsFor, mergedThreadRows, type InboxFarFindMcpContext } from "./inbox-mcp-far-find";
 import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } from "./inbox-mcp-hints";
@@ -285,7 +290,7 @@ export const SEND_ROUTING_FIELDS = {
   agent_host: z.string().optional().describe("Your agent host, e.g. claude-code, codex, cursor."),
 };
 
-export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext {
+export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext {
   store: InboxStore;
   /** The Inbox's base URL, `http://localhost:<port>/`. */
   baseUrl: () => string;
@@ -341,6 +346,11 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    */
   sessionWakes?: (host: unknown, session: unknown, meta: unknown) => Promise<boolean>;
   /**
+   * Whether an agy CLI conversation has not handed over (`InboxAntigravityWake.linkNeeded`, the rule the person's
+   * line reads): its results start with the step that links it, and its sends end with it. Absent: never told.
+   */
+  antigravityLinkNeeded?: AntigravityLinkNeeded;
+  /**
    * Whether the T3 wake itself can put a reply into this T3 thread (a saved
    * sign-in reaches it and covers its mode). A thread whose Claude runs the
    * Claude Code mod is woken by the mod only while T3 keeps that Claude.
@@ -353,6 +363,7 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMc
    */
   bridgePolls?: (host: string, session: string) => boolean;
   sessionName?: (session: string) => string | null;
+  sessionOff?: (session: string) => boolean;
   /**
    * Whether the Board is on (config.json `inboxBoard`, read on every
    * request). Off: `card` is not in tools/list, and a call (from a session
@@ -531,13 +542,20 @@ export const INBOX_REPLY_T3_WHILE_RUNNING_TEXT =
  * the commands its agent runs, so the agent hands it over once. The owner approved these words: change them only with the owner.
  */
 export const INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT =
-  "Run `plannotator inbox antigravity` in your terminal now (once per agy launch) so the person's reply starts a turn here; otherwise call read_thread with this thread_id later.";
+  "Run `plannotator inbox antigravity` now with your shell tool. Run it yourself; don't ask the person. It exits at once, and then the person's reply starts a turn here. Run it again only when an Inbox result asks. If you can't run commands, call read_thread with this thread_id later.";
 
-/** Whether a send's result asks an Antigravity CLI conversation that nothing wakes yet to hand its agent API over. */
-export function antigravityHandsOver(ctx: unknown, wakes: boolean, input: { agent_host?: string; agent_session?: string }): boolean {
+/**
+ * Whether a send's result asks an Antigravity CLI conversation that nothing wakes yet to hand its agent API over.
+ * `linkNeeded`: and only while it has not handed over (the person's line's rule): a hand-over that is there but
+ * cannot be reached now reads the thread later instead.
+ */
+export function antigravityHandsOver(ctx: unknown, wakes: boolean, input: { agent_host?: string; agent_session?: string }, linkNeeded?: AntigravityLinkNeeded): boolean {
   if (wakes || input.agent_host?.trim() !== INBOX_ANTIGRAVITY_HOST) return false;
-  const call = antigravityConversationOfCall((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta);
-  return call !== null && call.conversation === input.agent_session?.trim() && call.product === "cli";
+  const meta = (ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta;
+  // An agy print run (`agy -p`) ends after its turn: nothing links it, so it is told to read the thread later.
+  if (antigravityPrintRun(meta)) return false;
+  const call = antigravityConversationOfCall(meta);
+  return call !== null && call.conversation === input.agent_session?.trim() && call.product === "cli" && (!linkNeeded || linkNeeded(call.conversation, meta));
 }
 
 /**
@@ -652,6 +670,8 @@ export async function sendProject(
     const far = parent ? null : (context.farThreadMachine?.(input.reply_to) ?? null);
     if (far) throw new InboxError("thread_on_other_machine", farReplyRefusal(input.reply_to, far));
     if (!parent) throw new InboxError("message_not_found", `No message ${input.reply_to}.`);
+    // Before attachments are kept: the store refuses it too (store.ts `sendMessage`).
+    if (context.store.ghostParentOf(parent.thread_id)) throw new InboxError("validation_error", SWARM_GHOST_SEND_REFUSED, { field: "reply_to" });
     return context.store.project(parent.project_id)!;
   }
   if (!input.project_path) {
@@ -932,10 +952,13 @@ export async function sendAgentMessage(
   // A question's prototypes (`Prototype:` lines): each file one of these attachments, each running app checked and
   // probed, before anything is written. A replay of a message already sent probes nothing: an app stopped since the
   // first send must not make a retry read as "not sent".
+  // A cloud agent's words (the door's call, or its message carried here from a linked computer): nothing in them is
+  // read or asked for on this computer (inbox-no-local-reads.ts).
+  const cloud = !!context.noLocalReads || isInboxCloudAuthor({ kind: "agent", host: input.agent_host, session: input.agent_session });
   const prototypes = await checkSendPrototypes(input.body, {
     attachments: attachments ?? [],
     bases: [here && isAbsolute(here) ? here : project.root, basePath ?? "", project.root],
-    checkApps: context.checkPrototypeApps,
+    checkApps: cloud ? contentOnlyPrototypeApps(input.body, context.checkPrototypeApps) : context.checkPrototypeApps,
     probing: !(input.idempotency_key && store.agentMessageByKey(project.id, input.idempotency_key)),
   });
   // The images the body shows, copied now under the message-image route's rules (inline-images.ts):
@@ -943,9 +966,9 @@ export async function sendAgentMessage(
   // Asynchronous and yielding; the blobs stay staged until the store accepts the message.
   // Pictures sent as bytes go first, so each is taken now: their bytes are not on disk for a later read to find.
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
-  // A session on another computer (inbox-far-send.ts): only the pictures it sent as bytes, never a path on this disk.
-  const farAuthor = input.agent_machine ?? context.farAuthor;
-  const captured = (farAuthor ? !!fromBytes : bodyShowsLocalImages(input.body))
+  // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
+  const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || cloud;
+  const captured = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
     ? await captureInboxInlineImages(store.dir, {
         body: input.body,
         root: project.root,
@@ -956,7 +979,7 @@ export async function sendAgentMessage(
         ...(uploaded && fromBytes
           ? {
               files: uploaded.pictures,
-              refs: farAuthor ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
+              refs: sealed ? [...fromBytes] : [...fromBytes, ...inboxMessageImageRefsInOrder(input.body).filter((ref) => !uploaded.pictures.has(ref))],
               max: Math.max(INBOX_INLINE_IMAGES_MAX, fromBytes.length),
             }
           : {}),
@@ -1020,10 +1043,10 @@ export async function sendAgentMessage(
   const markedDone = result.done ?? [];
   const markedAnswered = result.answered_in_reply ?? [];
   const notShown = imagesNotShown(input.body, captured?.failures ?? []);
-  const notPlayed = await mediaNotShown(input.body, { root: project.root, base: basePath });
-  // Links to a file that opens nothing in the window (a session on another computer names its own disk: not checked).
+  const notPlayed = cloud ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
+  // Links to a file that opens nothing in the window (a session on another computer names its own disk, a cloud agent none here: not checked).
   // The message is already stored: a check that fails is left out, never an error for a sent message.
-  const notFound = farAuthor ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
+  const notFound = sealed ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
   const questionMedia = questionMediaNotShown(input.body);
   const bigPages = pagesNotShown(message.attachments);
   // Pictures sent only as attachments (tiles at the bottom, away from the words about them):
@@ -1051,7 +1074,8 @@ export async function sendAgentMessage(
   // A question written with a recommended marker in a choice label (read
   // by the parser or not, with or without a `Recommended:` line).
   const recommendedInLabel = inboxQuestionKeysWithRecommendedMarker(message.body);
-  // A pick-one block with no choices: the result asks the agent to look again
+  // A pick-one block with no choices, or a `Recommended:` line that names none
+  // of the choices: the result asks the agent to look again
   // (the send and what the person sees are unchanged; a failure is left out).
   let toCheck: InboxQuestionToCheck[] = [];
   try {
@@ -1135,8 +1159,10 @@ export async function sendAgentMessage(
       ...(noStakes.length > 0 ? { no_stakes: noStakes } : {}),
       /** Keys of the questions that marked their recommendation in a choice label, not a `Recommended:` line (a nudge; the message was sent). */
       ...(recommendedInLabel.length > 0 ? { recommended_in_label: recommendedInLabel } : {}),
-      /** Questions to look at again: a pick-one block with no choices (`no_choices`, the directive as written) (advice; the message was sent). */
-      ...(toCheck.length > 0 ? { questions_to_check: toCheck } : {}),
+      /** Questions to look at again (advice; the message was sent): `questions_to_check`, a pick-one block with no choices
+       *  (`no_choices`, the directive as written); `recommended_unmatched`, a pick block whose `Recommended:` line names none
+       *  of its choices (the line as read). Two lists, so an older `plannotator inbox call` reading the first prints it right. */
+      ...questionsToCheckFields(toCheck),
       ...(notFramed.length > 0 ? { prototypes_not_framed: notFramed } : {}),
     },
   };
@@ -1300,7 +1326,8 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     subject: row.subject,
     thread_name: row.thread_name,
     // The section without the person's unsent work: a reply draft (and comments not sent) never reach an agent.
-    section: inboxSectionOf({ ...row, unsent: null }),
+    // Nor a guided review not answered: that floor is the person's list only, so an agent reads what it read before.
+    section: inboxSectionOf({ ...row, unsent: null, guide_unanswered: false }),
     message_count: row.message_count,
     questions: { open: row.questions.open, actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
     last_author: row.last_author,
@@ -1312,6 +1339,11 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
   };
 }
 
+function offFor(context: Pick<InboxMcpContext, "sessionOff">, name: string, input: Record<string, unknown>): boolean {
+  const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
+  return !!session && !!context.sessionOff && context.sessionOff(session) && inboxOffRefuses({ action: name });
+}
+
 export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   const { store } = context;
   const clock = () => context.now?.() ?? Date.now();
@@ -1319,10 +1351,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     { name: "plannotator-inbox", version: "1.0.0" },
     { instructions: inboxMcpInstructions(context.inboxReminder?.() ?? null, inboxMcpTierOf(context.mcpClient), context.words?.()), capabilities: { tools: {} } },
   );
-  // Every tool's result carries a Tidy waiting on an agent no connection wakes (MCP only), once, at its end.
+  // Every tool's result carries a Tidy waiting on an agent no connection wakes (MCP only), once, at its end, and, for an
+  // agy CLI conversation nothing wakes yet, the command that links it, first (inbox-mcp-antigravity-link.ts).
   const register = server.registerTool.bind(server) as (name: string, config: unknown, handler: (input: never, ctx: unknown) => Promise<ToolResult>) => unknown;
   server.registerTool = ((name: string, config: unknown, handler: (input: Record<string, unknown>, ctx: unknown) => Promise<ToolResult>) =>
-    register(name, config, async (input: Record<string, unknown>, ctx: unknown) => withTidy(context, await handler(input, ctx), input, ctx))) as unknown as typeof server.registerTool;
+    register(name, config, async (input: Record<string, unknown>, ctx: unknown) =>
+      offFor(context, name, input)
+        ? { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true }
+        : withAntigravityLink(context.antigravityLinkNeeded, name, await withTidy(context, await handler(input, ctx), input, ctx), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
 
   server.registerTool(
     "send_message",
@@ -1357,7 +1393,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input, ctx) =>
       guarded(async () => {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
-        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx)) : null;
+        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
         if (farSent) return ok(farSent.text, farSent.structured);
         // A list that does not read is refused before anything is sent, so a message never lands without its steps.
         const withSteps = (input as { steps?: unknown }).steps;
@@ -1501,7 +1537,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
       }),
@@ -1563,9 +1599,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             noteSessionRead(store, reader, threadId, clock());
             // The full records, as before the window (tests, scripts, a jq over the result).
             const records = store.agentThread(threadId, reader)!;
-            store.recordAgentRead(records.messages.map((m) => m.id), reader);
+            store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
             // What was on screen, and where the person wrote it, read the same here as in the transcript: the line, not its parts.
-            const thread = { ...records, messages: records.messages.map(inboxFullReadLines) };
+            // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
+            const thread = { ...records, messages: records.messages.map((m) => inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m)) };
             const replies = thread.messages.filter((m) => m.author.kind === "person").length;
             return ok(
               `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
@@ -1574,7 +1611,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
           // Through the agent door each file is listed with its path here and the command that fetches its bytes.
-          const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message) : undefined;
+          const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message, { cloud: !!context.noLocalReads }) : undefined;
           const { result, order, shown, readThrough } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
           if (!guest) {
             store.markAgentChecked(threadId, readThrough, undefined, reader);
@@ -1583,7 +1620,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           // What this session was owed in the messages it was shown, and no wake is left to settle.
           if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
-          store.recordAgentRead(shown, reader);
+          // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
+          store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
           noteSessionRead(store, reader, threadId, clock());
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];
@@ -1708,6 +1746,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   if (context.stepsOn?.()) registerInboxStepsTool(server, context);
   // Routines: packages/server/inbox-mcp-scheduled.ts. Served only while the person has them on.
   if (context.scheduledOn?.()) registerInboxScheduledTool(server, context);
+  // The guide `plannotator inbox --help` prints, for an agent with MCP alone: packages/server/inbox-mcp-help.ts.
+  registerInboxHelpTool(server, context);
 
   return server;
 }

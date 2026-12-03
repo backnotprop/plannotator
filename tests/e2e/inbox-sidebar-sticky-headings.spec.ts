@@ -116,19 +116,22 @@ interface Frame {
   heads: Heading[];
 }
 
-/** Scrolls the sidebar to each place in turn and reads, after the browser has drawn it, where each heading is and what is marked. */
+/**
+ * Scrolls the sidebar to each place in turn and reads, once the browser has drawn it and told its observers, where
+ * each heading is and what is marked. The marks come from IntersectionObserver callbacks, which the browser delivers
+ * as a task after the frame that moved the boxes, and the scroll's first pixel and the headings can be told in
+ * batches a frame apart: under load that can be later than two frames, when the headings are already in place but
+ * not yet marked. So each place is read frame after frame until three reads in a row agree (at most 60 frames).
+ */
 const sweep = (page: Page, scope: string, places: number[] | 'all') =>
   page.evaluate(
     async ({ selector, places }) => {
       const scroll = document.querySelector<HTMLElement>(`${selector} .ib-sidescroll`)!;
       const max = scroll.scrollHeight - scroll.clientHeight;
       const list = places === 'all' ? [...Array.from({ length: Math.ceil(max / 3) + 1 }, (_, i) => Math.min(i * 3, max)), ...Array.from({ length: Math.ceil(max / 3) + 1 }, (_, i) => Math.max(max - i * 3, 0))] : places;
-      const frames: Frame[] = [];
-      for (const place of list) {
-        scroll.scrollTop = place;
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const read = (): Frame => {
         const top = scroll.getBoundingClientRect().top;
-        frames.push({
+        return {
           at: scroll.scrollTop,
           edge: scroll.hasAttribute('data-edge'),
           heads: [...scroll.querySelectorAll<HTMLElement>('.ib-secrow')].map((row) => ({
@@ -137,7 +140,24 @@ const sweep = (page: Page, scope: string, places: number[] | 'all') =>
             bottom: row.getBoundingClientRect().bottom - top,
             stuck: row.hasAttribute('data-stuck'),
           })),
-        });
+        };
+      };
+      // A frame drawn, then the tasks it queued (the observers' callbacks) run.
+      const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+      const frames: Frame[] = [];
+      for (const place of list) {
+        scroll.scrollTop = place;
+        let frame = read();
+        let last = '';
+        let agreeing = 0;
+        for (let i = 0; i < 60 && agreeing < 2; i++) {
+          await nextFrame();
+          frame = read();
+          const now = JSON.stringify(frame);
+          agreeing = now === last ? agreeing + 1 : 0;
+          last = now;
+        }
+        frames.push(frame);
       }
       return { max, frames };
     },

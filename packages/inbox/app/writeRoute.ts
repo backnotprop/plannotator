@@ -42,6 +42,7 @@ export function hashOf(route: Route): string {
     hash =
       'prs' +
       (route.project ? `&project=${encodeURIComponent(route.project)}` : '') +
+      (route.view && route.view !== 'all' ? `&view=${route.view}` : '') +
       (route.prsView === 'merged' ? '&state=merged' : '') +
       sheetLayoutHash(route.prsLayout) +
       (route.stack ? `&stack=${encodeURIComponent(route.stack)}` : '') +
@@ -74,6 +75,7 @@ export function hashOf(route: Route): string {
     if (route.thread && route.ref && !route.file) {
       params.set('ref', route.ref.path);
       params.set('in', route.ref.messageId);
+      if (route.ref.from) params.set('from', route.ref.from);
       if (route.ref.line) params.set('line', String(route.ref.line));
       if (route.ref.lineEnd) params.set('to', String(route.ref.lineEnd));
       if (route.ref.skill) params.set('skill', '');

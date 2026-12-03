@@ -6,6 +6,7 @@ import { scheduledApi } from '../../scheduled/client';
 import { saveFullInbox } from './fullInbox';
 import { onInboxReconnected } from '../../sessionAdopt';
 import { noteDeletedHere } from '../deletedHere';
+import { setCodeReviewSwitch } from '../../sidebarShow';
 
 export interface SettingsHost {
   setSettings: Dispatch<SetStateAction<SettingsModel | null>>;
@@ -14,7 +15,14 @@ export interface SettingsHost {
 }
 
 export function settingsSaver(host: SettingsHost) {
-  return async <A>(change: (current: SettingsModel) => SettingsModel, save: () => Promise<A>, adopt: (current: SettingsModel, saved: A) => SettingsModel, landed?: () => void): Promise<void> => {
+  /** `undo`: put back what the switch showed when the save fails, so it is right even if the read again fails too (offline). */
+  return async <A>(
+    change: (current: SettingsModel) => SettingsModel,
+    save: () => Promise<A>,
+    adopt: (current: SettingsModel, saved: A) => SettingsModel,
+    landed?: () => void,
+    undo?: (current: SettingsModel) => SettingsModel,
+  ): Promise<void> => {
     host.setError(null);
     host.setSettings((current) => (current ? change(current) : current));
     try {
@@ -22,6 +30,7 @@ export function settingsSaver(host: SettingsHost) {
       landed?.();
       host.setSettings((current) => (current ? adopt(current, saved) : current));
     } catch (cause) {
+      if (undo) host.setSettings((current) => (current ? undo(current) : current));
       host.setError(cause instanceof Error ? cause.message : 'The setting was not saved.');
       void host.refresh();
     }
@@ -64,8 +73,17 @@ export function useSettingsSaves(
 
   const toggleSteps = (next: boolean) => saveSetting((s) => ({ ...s, steps: { on: next } }), () => inboxApi.saveSteps(next), (s, saved) => ({ ...s, steps: saved.steps }));
 
+  // A failed save puts the switch back (here, in the sidebar's menu and in Customize sidebar's Reviews line).
   const toggleCodeReview = (next: boolean) =>
-    saveSetting((s) => ({ ...s, code_review: { on: next } }), () => inboxApi.saveCodeReview(next), (s, saved) => ({ ...s, code_review: saved.code_review }), reloadSkillCatalog);
+    saveSetting(
+      (s) => ({ ...s, code_review: { on: next } }),
+      () => inboxApi.saveCodeReview(next),
+      (s, saved) => ({ ...s, code_review: saved.code_review }),
+      reloadSkillCatalog,
+      (s) => ({ ...s, code_review: { on: !next } }),
+    );
+  // The Reviews line (the sidebar's menu, Customize sidebar) is this same switch (sidebarShow.ts).
+  setCodeReviewSwitch(toggleCodeReview);
 
   /** Full Inbox (reviewOnly.ts): off is the Inbox for code review only; the answer carries Code review, which stays on. */
   const toggleFullInbox = (next: boolean) =>
@@ -89,11 +107,11 @@ export function useSettingsSaves(
   const toggleDecisionMode = (next: boolean) =>
     saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
 
-  /** The one experimental switch with a row: Grid (approval "inbox-agent-grid"). */
-  const toggleExperimental = (next: boolean, _feature: 'grid' = 'grid') =>
+  /** One experimental switch: Grid (approval "inbox-agent-grid") or Swarm; the other keeps what it was. */
+  const toggleExperimental = (next: boolean, feature: 'grid' | 'swarm' = 'grid') =>
     saveSetting(
-      (s) => ({ ...s, experimental: { ...s.experimental, grid: { on: next, env: s.experimental?.grid?.env ?? null } } }),
-      () => inboxApi.saveExperimental({ grid: next }),
+      (s) => ({ ...s, experimental: { ...s.experimental, [feature]: { on: next, env: s.experimental?.[feature]?.env ?? null } } }),
+      () => inboxApi.saveExperimental({ [feature]: next }),
       (s, saved) => ({ ...s, experimental: saved.experimental }),
     );
 

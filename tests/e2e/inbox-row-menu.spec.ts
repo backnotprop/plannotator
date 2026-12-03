@@ -11,7 +11,10 @@
  *  - Mark read and Archive from the menu, with the row's own toasts;
  *  - Mention in reply only while a reply holds words not sent yet (the owner,
  *    2026-11-22): none with no thread open or with the open thread's box
- *    empty, there once words are typed, and it puts the row in that reply.
+ *    empty, there once words are typed, and it puts the row in that reply;
+ *  - Rename thread… on a thread that is not open: the thread opens with its
+ *    name as a field that keeps focus, and Enter saves the new name to the bar
+ *    and the row.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * Screenshots at 1440, light and dark, land in /tmp/row-menu-shots/ (or
@@ -104,7 +107,7 @@ test('a right-click opens the menu without opening the thread; Copy link copies 
   await expect(row).toBeVisible();
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
-  await expect(menu(page).getByRole('menuitem')).toHaveText(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  await expect(menu(page).getByRole('menuitem')).toHaveText(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   await expect(page.locator(`[data-row="${threads.search}"]`)).toHaveAttribute('data-menu', '');
   expect(page.url()).not.toContain('thread=');
   await shot(page, '01-menu-light.png');
@@ -144,6 +147,9 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   await expect(page.locator('[data-row-action="priority-add"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-add-tag-item]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  // "Rename thread…" leads the copies.
+  await expect(page.locator('[data-row-action="rename"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-row-action="copy-thread"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -191,12 +197,14 @@ test('Mark read from the menu reads the row in place with its toast; the list’
   await expect(page.locator('[data-section-id="quiet"]')).toBeVisible();
 });
 
-test('Archive from the menu shows the row archived in place with the Archived toast, out at the tidy; dark look', async () => {
+test('Archive from the menu takes the row out of the list at once with the Archived toast, and Undo puts it back in its slot; dark look', async () => {
   const { page, threads } = world;
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   const row = rowButton(page, threads.release);
   await expect(row).toBeVisible();
+  const listed = () => page.locator('.ib-lbody [data-thread-id]').evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0).map((el) => el.getAttribute('data-thread-id')));
+  const before = await listed();
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
   await shot(page, '04-menu-dark.png');
@@ -204,11 +212,16 @@ test('Archive from the menu shows the row archived in place with the Archived to
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Archived');
   await expect(toast).toContainText('Release notes drafted');
-  // Archived in place, faded, until the list settles (R7); the list's title tidies it away.
-  await expect(page.locator(`.ib-lbody [data-row="${threads.release}"]`)).toHaveAttribute('data-archived', '');
-  await page.locator('[data-list-refresh]').click();
+  // The row leaves at once (the owner, 2026-11-29): no faded row, no tidy needed; the others keep their order.
   await expect(rowButton(page, threads.release)).toHaveCount(0);
+  await expect(page.locator('.ib-lbody [data-row][data-archived]')).toHaveCount(0);
+  expect(await listed()).toEqual(before.filter((id) => id !== threads.release));
   await shot(page, '05-archived-dark.png');
+  // Undo: back between the same neighbours, nothing opened.
+  await toast.locator('[data-toast-undo]').click();
+  await expect(rowButton(page, threads.release)).toBeVisible();
+  await expect.poll(listed).toEqual(before);
+  expect(page.url()).not.toContain('thread=');
   // The search row's menu in dark, opened on the row at its right edge.
   await rowButton(page, threads.search).click({ button: 'right', position: { x: 1000, y: 10 } });
   await expect(menu(page)).toBeVisible();
@@ -267,4 +280,33 @@ test('Mention in reply shows only while a reply holds words not sent yet, and pu
   await expect(mention).toHaveCount(0);
   await page.keyboard.press('Escape');
   expect(world.errors).toEqual([]);
+});
+
+test('Rename thread… on the row of a thread that is not open opens it with its name as a field that keeps focus; Enter saves', async () => {
+  const { threads } = world;
+  // A page of its own: the last test left words unsent in a reply, which would hold a reload with its question.
+  const page = await world.context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(world.url);
+  const pane = page.locator(`section.ib-pane[data-thread-id="${threads.search}"]`);
+  await expect(rowButton(page, threads.search)).toBeVisible();
+  await expect(pane).toHaveCount(0);
+  await rowButton(page, threads.search).click({ button: 'right' });
+  await page.locator('[data-row-action="rename"]').click();
+  await expect(pane).toBeVisible();
+  const field = pane.getByRole('textbox', { name: 'Thread name' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('search');
+  // The thread opening after the field drew must not take its focus (leaving the field cancels it).
+  await page.waitForTimeout(400);
+  await expect(field).toBeFocused();
+  await page.keyboard.type('Search index pick');
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveCount(0);
+  await expect(pane.locator('[data-header-subject]')).toContainText('Search index pick');
+  await expect(rowButton(page, threads.search)).toContainText('Search index pick');
+  expect(errors).toEqual([]);
+  await page.close();
 });

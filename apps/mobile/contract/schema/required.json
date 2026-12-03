@@ -460,12 +460,35 @@
     "InboxDraftStartClone": [
       "url"
     ],
+    "InboxDraftStartPlace": [
+      "name",
+      "place"
+    ],
     "InboxDraftTo": [
       "host",
       "project_name",
       "project_root",
       "session",
       "started_at"
+    ],
+    "InboxGridNudge": [
+      "quiet_from"
+    ],
+    "InboxGridNudgeRow": [
+      "agent",
+      "last",
+      "seq",
+      "taken",
+      "to"
+    ],
+    "InboxGridNudgeRowAgent": [
+      "host",
+      "session"
+    ],
+    "InboxGridNudgeRowLast": [
+      "answered_at",
+      "at",
+      "quiet_from"
     ],
     "InboxGuideCommentTarget": [
       "file",
@@ -777,6 +800,12 @@
     "InboxReplyQuote": [
       "of"
     ],
+    "InboxReplySketch": [
+      "kind",
+      "reading",
+      "rev",
+      "things"
+    ],
     "InboxReplyViewing": [
       "message_id",
       "name"
@@ -830,6 +859,10 @@
     "InboxRowDeliveryAsking": [
       "host",
       "name"
+    ],
+    "InboxRowLastSent": [
+      "at",
+      "text"
     ],
     "InboxRowPriority": [
       "ask",
@@ -912,9 +945,33 @@
       "emoji",
       "skill"
     ],
+    "InboxStartPlaceT3Worktree": [
+      "base"
+    ],
     "InboxSupersededBy": [
       "key",
       "message_id"
+    ],
+    "InboxSwarmMemberWire": [
+      "host",
+      "joined",
+      "name",
+      "session"
+    ],
+    "InboxSwarmMemberWireDoing": [
+      "at",
+      "text"
+    ],
+    "InboxSwarmPlan": [
+      "at",
+      "message_id",
+      "parts"
+    ],
+    "InboxSwarmPlanPart": [
+      "at",
+      "by",
+      "does",
+      "who"
     ],
     "InboxTag": [
       "host",
@@ -965,6 +1022,11 @@
       "read_at",
       "review",
       "state"
+    ],
+    "InboxThreadSwarm": [
+      "ghost_id",
+      "members",
+      "on"
     ],
     "InboxTidyMark": [
       "id",

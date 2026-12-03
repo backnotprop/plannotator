@@ -133,8 +133,8 @@ test('Mark read, then the row menu’s Mark unread: the row is bold in place, ba
   await row(page, threads.nightly).click({ button: 'right' });
   const item = page.locator(`[data-row-menu="${threads.nightly}"] [data-row-action="mark-unread"]`);
   await expect(item).toHaveText('Mark unread');
-  // Move back stays beside it: only Move back reopens what the Mark read closed.
-  await expect(page.locator(`[data-row-menu="${threads.nightly}"] [data-row-action="unread"]`)).toHaveText('Move back');
+  // No Move back beside it (the owner, 2026-12-01): Mark unread ends the Mark read too.
+  await expect(page.locator(`[data-row-menu="${threads.nightly}"]`)).not.toContainText('Move back');
   await item.click();
 
   // Bold where it is, in Quiet (R7), and the toast does not say it moved; the next tidy puts it in New.

@@ -7,6 +7,7 @@ import {
 const INTERNAL_SUBCOMMANDS = [
   "install-runtime",
   "update-prepare",
+  "claude-run-companion",
   "opencode-plan",
   "opencode-review",
   "opencode-review-directory",

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { RUN_COMPANION_COMMAND } from "@plannotator/server/claude-run-companion";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import {
   findClosestSubcommand,
@@ -18,6 +19,8 @@ describe("unknown subcommand", () => {
 
     expect(dispatched.size).toBeGreaterThan(10);
     expect(dispatched).toEqual(KNOWN_SUBCOMMANDS);
+    // The detached child a CLI session starts for Claude Code's companion plugin runs this name.
+    expect(dispatched.has(RUN_COMPANION_COMMAND)).toBe(true);
   });
 
   test("leaves flags and the no-argument hook invocation to the dispatcher", () => {

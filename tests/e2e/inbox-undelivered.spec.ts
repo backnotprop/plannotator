@@ -4,7 +4,8 @@
  * proved in a real browser against the compiled binary.
  *
  * Nothing is mocked: the binary runs `plannotator inbox --background` under a
- * temp PLANNOTATOR_DATA_DIR and HOME; Claude Code agents write through
+ * temp PLANNOTATOR_DATA_DIR and HOME and PLANNOTATOR_TEST_SANDBOX (Claude
+ * Code's plugin registry in its agents' home); Claude Code agents write through
  * `plannotator inbox mcp` with the wake meta (scripts/inbox-sim.ts); each
  * session's connection is the bridge's real doors driven as the mod drives
  * them (busy, whether it can take a reply mid-turn, what plugin it loaded,
@@ -196,16 +197,21 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-undelivered-e2e-');
   const dataDir = join(root, 'data');
-  // Claude Code's plugin registry in the scratch HOME: plugin 0.28.25 installed, so a session that loaded 0.28.21 has no Send now.
-  const pluginFolder = (version: string) => join(root, '.claude', 'plugins', 'cache', 'plannotator', 'plannotator', version);
+  // A sandboxed Inbox reads Claude Code's files in its agents' home (`<dataDir>/agents-home`), never HOME.
+  const agentsHome = join(dataDir, 'agents-home');
+  // Claude Code's plugin registry in the agents' scratch home: plugin 0.28.25 installed, so a session that loaded 0.28.21 has no Send now.
+  const pluginFolder = (version: string) => join(agentsHome, '.claude', 'plugins', 'cache', 'plannotator', 'plannotator', version);
   mkdirSync(pluginFolder('0.28.25'), { recursive: true });
   mkdirSync(pluginFolder('0.28.21'), { recursive: true });
   writeFileSync(
-    join(root, '.claude', 'plugins', 'installed_plugins.json'),
+    join(agentsHome, '.claude', 'plugins', 'installed_plugins.json'),
     JSON.stringify({ version: 2, plugins: { 'plannotator@plannotator': [{ scope: 'user', installPath: pluginFolder('0.28.25'), version: '0.28.25', installedAt: '2026-10-04T22:07:24.658Z', lastUpdated: '2026-10-17T05:27:07.299Z' }] } }),
   );
   const env = {
-    PATH: process.env.PATH ?? '',
+    // A PATH of its own and the sandbox: with the plugin enabled, the agents read asks `claude --version` (Claude
+    // Code's floor for the mod), and the runner's PATH would hand it the agent CLI stubs (agent-cli-stubs.ts).
+    PATH: '/usr/bin:/bin',
+    PLANNOTATOR_TEST_SANDBOX: root,
     HOME: root,
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,

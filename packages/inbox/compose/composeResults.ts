@@ -21,6 +21,8 @@ export interface ComposeHeld {
   agentName: string;
   first?: string;
   draftId: string | null;
+  /** The files it carries (this Inbox's uploads, held with it): a Cancel keeps them in Drafts with the words. */
+  files?: string[];
   words: { body: string; thread_name?: string; card?: InboxDraft['card']; pulls?: InboxDraft['pulls']; board_request?: true };
 }
 

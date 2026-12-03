@@ -49,7 +49,9 @@ export type InboxDeliveryState = "delivered" | "undelivered" | "saved" | "queued
  * not poll now), `next_turn` (queued: the Inbox does not know the session's
  * state), `ack_pending` (a 👍 inside its Undo window), `stopped` (queued:
  * Claude Code refused it after the person stopped that session, and holds it
- * until they type there; #2780, approval "inbox-stopped-reply").
+ * until they type there; #2780, approval "inbox-stopped-reply"), `link`
+ * (saved: an agy CLI conversation that has not handed its agent API over yet,
+ * so nothing wakes it until its agent runs the connection's `link_command`).
  */
 export type InboxDeliveryReason =
   | "delivered"
@@ -65,7 +67,8 @@ export type InboxDeliveryReason =
   | "ack_pending"
   | "stopped"
   | "inbox_off"
-  | "handed";
+  | "handed"
+  | "link";
 
 /** How the session the item goes to is connected now: the fields the rule reads. */
 export interface InboxDeliveryConnection {
@@ -77,6 +80,8 @@ export interface InboxDeliveryConnection {
   held?: boolean;
   inbox_off?: boolean;
   polls?: boolean;
+  /** An agy CLI conversation not handed over yet: the command its agent runs once (`plannotator inbox antigravity`). Absent: none. */
+  link_command?: string;
 }
 
 export interface InboxDeliveryInput {
@@ -157,6 +162,8 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   // Queued, never "Sending": the thread's line and the row then say it waits on T3 (approval "inbox-t3-reply-waiting-line").
   if (input.waitsOnT3) return { state: "queued", reason: "next_turn", ...no };
   if (input.askerEnded) return { state: "saved", reason: "ended", ...no };
+  // Nothing wakes it until its agent hands over, whatever the item said when it was sent: it waits, saved.
+  if (input.connection?.link_command) return { state: "saved", reason: "link", ...no };
   if (!input.wakes || input.connection?.polls === true) return { state: "saved", reason: "reads", ...no };
   const connection = input.connection;
   // Its session does not poll now: it waits for the session to come back, whatever was pressed before.
@@ -249,6 +256,20 @@ export function inboxSessionlessSend(message: { author: { kind: string; host?: s
  */
 export function inboxScriptAuthor(author: { kind: string; host?: string | null; session?: string | null; name?: string | null } | null | undefined): boolean {
   return !!author && author.kind === "agent" && !author.session && !author.host && !author.name;
+}
+
+/**
+ * A person's message that only its tagged agents get: it has no `to` and answers no agent message with a session, so
+ * the store gives it no owner (`recipientOf` is null) and hands it to its tags alone. Swarm's Add an agent writes one:
+ * it answers the person's own first message and tags the agent added. The thread names those agents as its "to" and
+ * draws only their delivery lines, never the thread's first agent's; its row has no owner's delivery.
+ */
+export function inboxTagsOnly(
+  message: { author: { kind: string }; to?: unknown; tags?: readonly unknown[] | null },
+  answers: { author: { kind: string; session?: string | null } } | null | undefined,
+): boolean {
+  if (message.author.kind !== "person" || message.to || (message.tags?.length ?? 0) === 0) return false;
+  return !(answers?.author.kind === "agent" && answers.author.session);
 }
 
 /** What a person reads for a script's post (`inboxScriptAuthor`): the window, and the phone's push. Agents read "An agent". */

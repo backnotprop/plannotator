@@ -16,6 +16,8 @@ export interface FileRef {
   path: string;
   line?: number;
   lineEnd?: number;
+  /** File paths authored in a diagram start at its repository root. */
+  from?: 'root';
   /** `path` is a skill's name: its SKILL.md opens read only (SkillFilePane), from a sent message's skill chip or skills line. */
   skill?: true;
 }

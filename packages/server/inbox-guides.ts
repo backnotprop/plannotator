@@ -55,7 +55,7 @@ import {
   inboxReviewTitleLine,
 } from "@plannotator/core/inbox-review";
 import { checkGuideNotes, readGuideDiffNotes, type GuideDiffNote } from "@plannotator/core/inbox-context-notes";
-import { readInboxWalkthrough } from "./inbox-walkthrough";
+import { readInboxWalkthrough, walkthroughRootTooWide } from "./inbox-walkthrough";
 import { inboxBlobPath, writeBlob } from "@plannotator/shared/inbox/attachments";
 import { questionOpenersWithTextText } from "@plannotator/shared/inbox/question-openers";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
@@ -706,7 +706,10 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
         const walkthrough = codeReviewOn && ((input as { walkthrough?: boolean }).walkthrough === true || (!!replyThread && !!context.walkthroughThread?.(replyThread)));
         let submitted: { snapshot?: unknown; guide?: unknown; patch?: string } = input;
         if (walkthrough && input.snapshot === undefined && input.guide !== undefined) {
-          const read = readInboxWalkthrough(input.guide, [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder)));
+          // A cloud agent's: inside the project only (its project_path names one), never a hidden folder, and nothing
+          // when the project is the home folder or above it.
+          const folders = context.noLocalReads ? (walkthroughRootTooWide(project.root) ? [] : [project.root]) : [callerWorkingFolder(ctx), input.project_path, project.root].filter((folder): folder is string => !!folder && isAbsolute(folder));
+          const read = readInboxWalkthrough(input.guide, folders, undefined, !context.noLocalReads);
           if (!read.ok) throw new InboxError("invalid_guide", read.error);
           submitted = { guide: read.guide, patch: read.patch };
         }
@@ -732,7 +735,7 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
         const guide = context.store.message(String(sent.structured.message_id))?.guide ?? described.ref;
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} the ${guide.review ? "review" : "guided review"} "${guide.title}" (${guide.sections} section${guide.sections === 1 ? "" : "s"}, ${guide.files} file${guide.files === 1 ? "" : "s"}) to the Plannotator Inbox, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input))}`.trimStart()}${imagesNotShownText(sent.imagesNotShown)}${mediaNotShownText(sent.mediaNotShown)}${linksNotFoundText(sent.linksNotFound)}${questionMediaNotShownText(sent.questionMediaNotShown)}${pagesNotShownText(sent.pagesNotShown)}${noStakesText(sent.noStakes)}${recommendedInLabelText(sent.recommendedInLabel)}${questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck)}${questionOpenersWithTextText(sent.questionOpenersWithText)}${inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined)}${removedFromThreadText(context.store, sent.structured, input.agent_session)}`,
+          `${sent.replayed ? "Already sent" : "Sent"} the ${guide.review ? "review" : "guided review"} "${guide.title}" (${guide.sections} section${guide.sections === 1 ? "" : "s"}, ${guide.files} file${guide.files === 1 ? "" : "s"}) to the Plannotator Inbox, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${imagesNotShownText(sent.imagesNotShown)}${mediaNotShownText(sent.mediaNotShown)}${linksNotFoundText(sent.linksNotFound)}${questionMediaNotShownText(sent.questionMediaNotShown)}${pagesNotShownText(sent.pagesNotShown)}${noStakesText(sent.noStakes)}${recommendedInLabelText(sent.recommendedInLabel)}${questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck)}${questionOpenersWithTextText(sent.questionOpenersWithText)}${inboxSupersedeSkipsText(sent.structured.skipped as InboxSupersedeSkip[] | undefined)}${removedFromThreadText(context.store, sent.structured, input.agent_session)}`,
           { ...sent.structured, guide },
         );
       }),

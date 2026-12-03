@@ -64,6 +64,7 @@ import {
   INBOX_AUTO_RELOAD_POLL_FIELD,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_ORCA_CHAT_POLL_FIELD,
   INBOX_TITLE_POLL_FIELD,
   INBOX_MODEL_POLL_FIELD,
   INBOX_EFFORT_POLL_FIELD,
@@ -702,6 +703,12 @@ export const TRANSCRIPT_CONTINUED_IN_RETRY_MS = 2_000
 export const TRANSCRIPT_CONTINUED_IN_LOOKS_MAX = 6
 /** After those, while nothing is found: one more look this often (a record this module could not read before, a folder that came late). */
 export const TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS = 10 * 60_000
+/** After full looks in a folder fail TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX times in a row: the next full look there waits this long, and looks meanwhile read only recent records. */
+export const TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS = 60 * 60_000
+/** Full looks in a row that fail before a folder's full looks are put off: one failure alone may be passing. */
+const TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX = 2
+const TRANSCRIPT_CONTINUED_IN_RECENT_BYTES = 1024 * 1024
+const TRANSCRIPT_CONTINUED_IN_RECENT_FILES = 50
 /** The longest line of sessions followed back (the poll's `continues` takes as many). */
 export const TRANSCRIPT_CONTINUED_IN_CHAIN_MAX = 8
 
@@ -756,6 +763,8 @@ export class TranscriptContinuedIn {
   private settled: string[] | null = null
   private retryAt = Number.NEGATIVE_INFINITY
   private looks = 0
+  /** Per folder: full looks failed in a row, and when the next full look may run. */
+  private readonly fullLookFailed = new Map<string, { inARow: number; retryAt: number }>()
 
   constructor(
     private readonly host: Pick<Host, 'run' | 'now'>,
@@ -778,10 +787,23 @@ export class TranscriptContinuedIn {
     }
     const handovers: { from: string; to: string }[] = []
     for (const folder of folders) {
+      const failed = this.fullLookFailed.get(folder)
+      const fullLook = !failed || now >= failed.retryAt
+      const readBytes = fullLook ? TRANSCRIPT_CONTINUED_IN_READ_BYTES : TRANSCRIPT_CONTINUED_IN_RECENT_BYTES
+      const files = fullLook ? TRANSCRIPT_CONTINUED_IN_FILES_MAX : TRANSCRIPT_CONTINUED_IN_RECENT_FILES
       const result = await this.host
-        .run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, String(TRANSCRIPT_CONTINUED_IN_READ_BYTES), String(TRANSCRIPT_CONTINUED_IN_FILES_MAX)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+        .run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, String(readBytes), String(files)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
         .catch(() => null)
-      if (result && result.exitCode === 0) handovers.push(...transcriptHandoversOf(result.stdout))
+      if (result?.exitCode === 0) {
+        if (fullLook) this.fullLookFailed.delete(folder)
+        handovers.push(...transcriptHandoversOf(result.stdout))
+      } else if (fullLook) {
+        // One failure may be passing: the next look is full again, so a buried hand-over is still found within seconds.
+        // Failing again in a row: leave the deep scan for a while, and read only recent records so a fresh hand-over is still found.
+        const inARow = (failed?.inARow ?? 0) + 1
+        const retryAt = inARow >= TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX ? now + TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS : Number.NEGATIVE_INFINITY
+        this.fullLookFailed.set(folder, { inARow, retryAt })
+      }
     }
     const line = transcriptContinuedLineOf(handovers, this.sessionId)
     if (line.length > 0) this.settled = line
@@ -1173,6 +1195,12 @@ export interface InboxLinkOptions {
    * nothing sent.
    */
   place?: () => Promise<InboxPlace | null>
+  /**
+   * The Orca chat this session is (`inboxOrcaChatFromEnv`), read for every poll and sent as
+   * INBOX_ORCA_CHAT_POLL_FIELD when there is one: the Inbox wakes that chat through Orca while the session sleeps.
+   * Set by the host, never by the model. Absent, null or a rejection: nothing sent.
+   */
+  orcaChat?: () => Promise<string | null>
   /** Names this process in the lease and the claims. */
   instanceId: string
   /** Who the session is in the Inbox (a T3 Code thread); absent: the Claude Code session `sessionId`. */
@@ -1794,6 +1822,7 @@ export class InboxLink {
     const effort = this.options.effort ? this.options.effort() : null
     const context = this.options.contextPercent ? await this.options.contextPercent().catch(() => null) : null
     const place = this.options.place ? await this.options.place().catch(() => null) : null
+    const orcaChat = this.options.orcaChat ? await this.options.orcaChat().catch(() => null) : null
     if (this.startedAt && !this.firstStartedAt && this.options.firstStart) {
       const started = this.startedAt
       this.firstStartedAt = await this.options.firstStart(started).catch(() => started)
@@ -1804,6 +1833,8 @@ export class InboxLink {
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
       // Where it lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
+      // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
+      ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),
@@ -2036,6 +2067,62 @@ export class InboxLink {
     this.settle(command.id)
     this.unacked.add(command.id)
     await this.acknowledge(command.id)
+  }
+
+  /**
+   * The Orca doorbell (#3869, `isInboxOrcaDoorbell`): the Inbox's mail woke this chat, and the oldest reply waiting
+   * here goes into that very turn as its prompt's context, under the same lease, claim, `delivered` and
+   * acknowledgement as a wake turn. Null when none waits (the person took it back), the Inbox does not answer, or a
+   * delivery is under way here: the doorbell's note then ends the turn, and what waits goes in as any reply does.
+   * `entered` says, once, whether the prompt went in; until then no other delivery starts here.
+   */
+  async takeForDoorbell(): Promise<{ words: string; entered: (ok: boolean) => Promise<void> } | null> {
+    if (this.disposed || this.delivering || this.inboxOff || !(await this.ownsSession())) return null
+    if (!(await this.host.exists(this.registryPath)) || !(await this.ensureDir()) || this.delivering) return null
+    this.delivering = true
+    let handed = false
+    try {
+      const fresh = await this.pendingNow(0)
+      const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id))
+      if (!command || this.disposed || !(await this.holdLease(await this.host.now()))) return null
+      const dir = this.claimDir(command.id)
+      const claim = await this.host.run(inboxClaimArgv(dir, this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
+      if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
+        this.pending.delete(command.id)
+        this.elsewhere.set(command.id, { command, since: await this.host.now() })
+        return null
+      }
+      if (claim?.exitCode !== INBOX_CLAIM_EXIT.won) return null
+      this.submitting = command.id
+      this.held.add(command.id)
+      await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+      // No launch reminder here: the doorbell is a prompt of its own, and `prompt.submit` gives it the conversation's
+      // first-prompt reminder itself (a second copy would be the same words twice).
+      const words = inboxWakeText(command)
+      this.host.debug(`inbox: delivering ${command.type} ${command.id} into the Orca doorbell's turn`)
+      handed = true
+      let said = false
+      return {
+        words,
+        entered: async (ok) => {
+          if (said) return
+          said = true
+          this.submitting = null
+          try {
+            // Not entered: the claim is given back, and it goes in as any reply does.
+            if (!ok) return await this.release(command.id)
+            await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
+            this.settle(command.id)
+            this.unacked.add(command.id)
+            await this.acknowledge(command.id)
+          } finally {
+            this.delivering = false
+          }
+        },
+      }
+    } finally {
+      if (!handed) this.delivering = false
+    }
   }
 
   /** One debug line for a reply not submitted now, at most once a minute per reason. */

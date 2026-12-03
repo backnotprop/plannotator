@@ -6,7 +6,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { QUESTION_ANSWERS_HEADING } from '@plannotator/core/question-block';
-import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { composeInboxReplyBody, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { threadOpenQuestions } from '@plannotator/core/inbox-open-questions';
 import { KEPT_CHARS_MAX, SNIPPET_PROMPT_MAX, answerWords, cleanInline, cutAtWord, firstWords, foldSnippet, holdingsOf, keptFirstWords, keptFirstWordsChars, lookBoundary, newSinceLook, plainLabel, planFolds, replyWords, snippetText } from './folding';
 
@@ -40,6 +40,17 @@ test("the Inbox's own notes (set-aside, reopened) are not a look: news before a 
   expect([...newSinceLook(messages, lookBoundary(thread(messages)))]).toEqual(['m2']);
   // The person's real reply still is one.
   expect(lookBoundary(thread([...messages, msg('m5', PERSON, 9)]))).toBe(9);
+});
+
+test("a routine's run divider is not a look: the earlier run's result the person has not opened stays new", () => {
+  const run = (n: number) => ({ scheduled_run: { scheduled_id: 'sch_1', name: 'Nightly ledger check', run: n, due_at: '2026-10-10T10:00:00.000Z', by: 'schedule' as const } });
+  // Run 1's divider starts the thread, its result lands, then run 2's divider: the person never opened the thread.
+  const messages = [msg('m1', PERSON, 1, run(1)), msg('m2', AGENT, 3), msg('m3', PERSON, 5, run(2))];
+  expect(lookBoundary(thread(messages))).toBe(0);
+  expect([...newSinceLook(messages, lookBoundary(thread(messages)))]).toEqual(['m2']);
+  // Their look still counts, and so does their own reply after it.
+  expect(lookBoundary(thread([{ ...messages[0]!, person_seen_seq: 3 }, ...messages.slice(1)]))).toBe(3);
+  expect(lookBoundary(thread([...messages, msg('m4', PERSON, 7)]))).toBe(7);
 });
 
 test("the fold plan keeps the last real message open when the Inbox's notes trail it (its reply line sits there)", () => {
@@ -240,6 +251,15 @@ test("a reply that answered nothing: the store's still-open line and what follow
   expect(replyWords("Later.\n\nNo new answers in this reply; 2 questions are still open. Don't re-ask them; the person will answer in the Inbox.").trim()).toBe('Later.');
   // The person's own sentence that merely starts the same way is kept.
   expect(replyWords('No questions answered yet, sorry.')).toBe('No questions answered yet, sorry.');
+});
+
+test("the still-open line the store writes today (with its supersedes sentence) is dropped too, so the person sees only their words", () => {
+  const open = (key: string) => ({ key, kind: 'single', prompt: 'Which?', answer: null, revision: 0, sent_revision: 0, superseded_by: null, parsed: { choices: [] } }) as never;
+  for (const questions of [[open('q0')], [open('q0'), open('q1')]]) {
+    const body = composeInboxReplyBody({ questions, sent: [], earlier: [], words: 'Redo the designs.' });
+    expect(body).toContain('supersedes');
+    expect(replyWords(body).trim()).toBe('Redo the designs.');
+  }
 });
 
 test("a reply that answered some (approval inbox-explicit-skip): the line about the others is dropped with the answers", () => {

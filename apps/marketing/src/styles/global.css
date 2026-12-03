@@ -359,9 +359,11 @@
   color: var(--foreground);
 }
 
-/* OpenCode icon — invert in light mode (dark icon by default) */
-.light .icon-opencode {
-  filter: invert(1);
+/* A mark the vendor ships in two versions: its dark-background one on the dark
+   theme, its light-background one on the light theme (never recoloured). */
+.light .mark-on-dark,
+:root:not(.light) .mark-on-light {
+  display: none;
 }
 
 /* Copilot icon — white by default, invert in light mode */

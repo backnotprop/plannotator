@@ -914,6 +914,50 @@ describe("default uninstall", () => {
     expect(snapshotTree(fixture.root)).toEqual(before);
   });
 
+  test.each([
+    ["removed with the main plugin", 0],
+    ["a failure there is a warning, never an uninstall error", 1],
+  ] as const)("the plannotator-run companion Plannotator added by itself: %s", async (_name, companionExit) => {
+    const fixture = createFixture();
+    const settings = join(fixture.homeDir, ".claude", "settings.json");
+    writeJson(settings, { enabledPlugins: { "plannotator@plannotator": true, "plannotator-run@plannotator": true } });
+    const calls: string[] = [];
+
+    const result = await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      {
+        ...fixture.environment,
+        which: (command) => (command === "claude" ? "/fake/claude" : null),
+        runCommand: async (command, args) => {
+          calls.push([command, ...args].join(" "));
+          const id = args[2]!;
+          if (id === "plannotator-run@plannotator" && companionExit !== 0) return { exitCode: companionExit, timedOut: false, stdout: "" };
+          const current = JSON.parse(readFileSync(settings, "utf8"));
+          delete current.enabledPlugins[id];
+          writeJson(settings, current);
+          return { exitCode: 0, timedOut: false, stdout: "" };
+        },
+      },
+    );
+
+    expect(calls).toContain("/fake/claude plugin uninstall plannotator-run@plannotator --scope user --keep-data --yes");
+    expect(result.removed).toContain("Claude Code plugin plannotator@plannotator");
+    expect(result.errors.filter((line) => line.includes("plannotator-run"))).toEqual([]);
+    if (companionExit === 0) expect(result.removed).toContain("Claude Code plugin plannotator-run@plannotator");
+    else expect(result.warnings.some((line) => line.startsWith("Claude Code plugin plannotator-run@plannotator was not removed (exit 1)"))).toBe(true);
+  });
+
+  test("an install that never had the companion runs no command for it", async () => {
+    const fixture = createFixture();
+    writeJson(join(fixture.homeDir, ".claude", "settings.json"), { enabledPlugins: { "plannotator@plannotator": true } });
+    const calls: string[] = [];
+    await runPlannotatorUninstall(
+      { purge: false, dryRun: false },
+      { ...fixture.environment, which: (command) => (command === "claude" ? "/fake/claude" : null), runCommand: async (command, args) => (calls.push([command, ...args].join(" ")), { exitCode: 0, timedOut: false, stdout: "" }) },
+    );
+    expect(calls.some((call) => call.includes("plannotator-run"))).toBe(false);
+  });
+
   test("strips the managed Vibe block, reports it, and keeps CRLF line endings", async () => {
     const fixture = createFixture();
     const vibeHooks = join(fixture.homeDir, ".vibe", "hooks.toml");

@@ -441,8 +441,18 @@ describe('review entry assets', () => {
     });
   }
 
-  const packedBundles = ['apps/review/dist/index.html', 'apps/hook/dist/index.html', 'apps/hook/dist/review.html'];
-  for (const path of packedBundles) {
+  // Up-front bytes (page + entry chunk + stylesheet + preloaded fonts) each
+  // packed page may move on first load. Re-inlining takes the first load to
+  // roughly the whole bundle (~17 MB review, ~30 MB plan), far past these; the
+  // budget also fails when the first load itself gets heavier. A library update
+  // that grows the first load must raise its budget knowingly.
+  // Measured with @pierre/diffs 1.7.2 (patched, sem.11): review 5,846,272, plan 5,180,682.
+  const packedBundles: Record<string, number> = {
+    'apps/review/dist/index.html': 6_000_000,
+    'apps/hook/dist/index.html': 5_400_000,
+    'apps/hook/dist/review.html': 6_000_000,
+  };
+  for (const [path, upFrontBudget] of Object.entries(packedBundles)) {
     test.skipIf(!existsSync(resolve(root, path)))(`${path} loads only its entry chunk and stylesheet up front`, async () => {
       const bundle = readFileSync(resolve(root, path), 'utf8');
       const app = openPackedApp(bundle);
@@ -454,7 +464,7 @@ describe('review entry assets', () => {
         bytes += answer.body.length;
       }
       expect(upFront.length).toBeGreaterThan(0);
-      expect(bytes / bundle.length).toBeLessThan(1 / 3);
+      expect(bytes).toBeLessThanOrEqual(upFrontBudget);
     });
 
     // Packing before vite:build-import-analysis has rewritten the chunks ships
@@ -598,6 +608,7 @@ describe('review entry assets', () => {
     // above); on, it is a lazy part like Mermaid.
     ...(DIAGRAM_ENGINE_MODE === 'mermaid' ? {} : { Pele: 'pele-shape-' }),
   };
+  const CANVAS_FONT = /^\/assets\/excalidraw\/fonts\/[A-Za-z]+\/[A-Za-z0-9._-]+\.woff2$/;
   test.skipIf(!existsSync(resolve(root, inboxWindow)))(`${inboxWindow} loads its entry script up front and the review, diagrams and grammars on first use`, async () => {
     const bundle = readFileSync(resolve(root, inboxWindow), 'utf8');
     const app = openPackedApp(bundle);
@@ -628,12 +639,16 @@ describe('review entry assets', () => {
     const facts = {
       // The stylesheet stays in the page, so it paints as the single-file page did; only scripts are packed.
       stylesheetInline: app.html.includes('<style') && !/<link rel="stylesheet"/.test(app.html),
-      onlyScriptsPacked: packed.every((asset) => asset.endsWith('.js')),
+      // Beside the scripts, only the canvas's drawing fonts (build/excalidraw-local.ts), which Excalidraw fetches by name when a canvas opens.
+      onlyScriptsPacked: packed.every((asset) => asset.endsWith('.js') || CANVAS_FONT.test(asset)),
       entryScripts: [...app.html.matchAll(/<script type="module"[^>]*\ssrc="\/assets\//g)].length,
       preloadPlaceholder: bundle.includes('__VITE_PRELOAD__'),
       lazyPartsPacked: Object.entries(INBOX_LAZY_MARKERS).filter(([, marker]) => !has(all.values(), marker)).map(([part]) => part),
       lazyPartsUpFront: Object.entries(INBOX_LAZY_MARKERS).filter(([, marker]) => has(upFront.values(), marker)).map(([part]) => part),
-      nonAsciiScripts: [...all].filter(([, code]) => /[^\x00-\x7f]/.test(code)).map(([asset]) => asset),
+      nonAsciiScripts: [...all].filter(([asset, code]) => !CANVAS_FONT.test(asset) && /[^\x00-\x7f]/.test(code)).map(([asset]) => asset),
+      // The canvas (Excalidraw) arrives only when a canvas is opened: none of it up front.
+      canvasUpFront: has(upFront.values(), 'excalidraw-host'),
+      canvasPacked: has(all.values(), 'excalidraw-host'),
       upFrontUnderAThird: upFrontBytes / bundle.length < 1 / 3,
     };
     expect(facts).toEqual({
@@ -644,6 +659,8 @@ describe('review entry assets', () => {
       lazyPartsPacked: [],
       lazyPartsUpFront: [],
       nonAsciiScripts: [],
+      canvasUpFront: false,
+      canvasPacked: true,
       upFrontUnderAThird: true,
     });
   });

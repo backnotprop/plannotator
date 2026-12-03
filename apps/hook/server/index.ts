@@ -83,7 +83,10 @@
  *   PLANNOTATOR_PORT   - Fixed port to use (default: random locally, 19432 for remote)
  */
 
-// First import: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
+// First import: the allowed Plannotator settings from the start folder's `.env`
+// files reach process.env before any module reads it (project-env-load.ts).
+import "./project-env-load";
+// Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
@@ -102,6 +105,7 @@ import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
+import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
 import {
   startAnnotateServer as startAnnotateServerUnguarded,
   handleAnnotateServerReady,
@@ -194,7 +198,7 @@ import {
 } from "@plannotator/shared/prompts";
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
-import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck } from "@plannotator/server/auto-update";
+import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
 import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
@@ -271,14 +275,17 @@ import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxSwarmCommand } from "./inbox-swarm-command";
+import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
 import { runFeedbackCommand } from "./feedback-command";
-import { formatInboxHelp } from "./inbox-help";
-import { inboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { runClaimedRunCompanion, runCompanionOptions, startRunCompanionFromCli } from "@plannotator/server/claude-run-companion";
+import { createAgentEnvironment } from "@plannotator/server/inbox-agents";
 import { isAgentSdkEntrypoint } from "@plannotator/shared/t3-hook-command";
 import {
   annotateStartupFailureExitCode,
@@ -385,6 +392,13 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
+{
+  const args = rawArgs;
+  if (args[0] === "diagram") {
+    const { runDiagramCommand } = await import("./diagram-command");
+    process.exit(await runDiagramCommand(args.slice(1), process.env.PLANNOTATOR_CWD || process.cwd(), getPlannotatorDataDir()));
+  }
+}
 // `plannotator system …`: System's drawing of a project (system-command.ts;
 // unreleased, HIDDEN_SUBCOMMANDS), for the agents that draw it and the launchd
 // job that keeps it current. Before the strict-annotate parse: it takes its own
@@ -414,9 +428,17 @@ const rawArgs = process.argv.slice(2);
         cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
         env: process.env,
         askAiChild: isAskAiChild(process.env),
+        dataDir: callDataDir,
         ensureRunning: () => ensureInboxRunning(callDataDir),
       }),
     );
+  }
+}
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && (args[1] === "off" || args[1] === "on")) {
+    const { inboxOffDeps, runInboxOffCommand } = await import("./inbox-off-command");
+    process.exit(await runInboxOffCommand(args[1], args.slice(2), inboxOffDeps()));
   }
 }
 // `plannotator inbox antigravity`: an Antigravity CLI conversation hands its agent API to the Inbox (inbox-antigravity-command.ts).
@@ -489,6 +511,35 @@ const rawArgs = process.argv.slice(2);
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(capabilityDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "swarm") {
+    const swarmDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxSwarmCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(swarmDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox canvas <thread> …`: a thread's canvas, a thin client over the Inbox's `/api/inbox/canvas/agent` (inbox-canvas-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "canvas") {
+    const canvasDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxCanvasCommand(args.slice(2), {
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(canvasDataDir),
       }),
     );
   }
@@ -911,15 +962,11 @@ if (isVersionInvocation(args)) {
   process.exit(0);
 }
 
-/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does either help mention cards. */
+/** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does the top-level help mention cards. */
 const boardOnForHelp = () => INBOX_CARD_ACTION_ON && loadConfig().inboxBoard === true;
-// Thread steps (approval "inbox-thread-steps"): the guide says nothing of them while the person has them off.
-const stepsOnForHelp = () => loadConfig().inboxSteps === true;
-/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does either help name them. */
+/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does the top-level help name them. */
 // Read quietly: a broken config.json is routines off, and the help's other read already warns once.
 const scheduledOnForHelp = () => process.platform !== "win32" && loadConfig({ quiet: true }).inboxScheduledThreads === true;
-/** The person turned code review on (config.json `inboxCodeReview`): only then does the guide name submit_guide's `review`. */
-const codeReviewOnForHelp = () => loadConfig().inboxCodeReview === true;
 
 if (isTopLevelHelpInvocation(args)) {
   console.log(formatTopLevelHelp({ board: boardOnForHelp(), scheduled: scheduledOnForHelp() }));
@@ -941,7 +988,7 @@ if (helpSubcommand) {
   // `inbox --help` is the Plannotator Inbox guide for agents (inbox-help.ts).
   const help =
     helpSubcommand === "inbox"
-      ? formatInboxHelp({ command: inboxSelfCommand(), dataDir: getPlannotatorDataDir(), board: boardOnForHelp(), steps: stepsOnForHelp(), scheduled: scheduledOnForHelp(), codeReview: codeReviewOnForHelp(), branchReviews: codeReviewOnForHelp() && loadConfig().inboxBranchReviews === true, words: inboxAgentWords(loadConfig({ quiet: true })) })
+      ? inboxHelpText(inboxSelfCommand())!
       : formatSubcommandHelp(helpSubcommand);
   await writeWholeToStdout(`${help}\n`);
   process.exit(0);
@@ -1086,6 +1133,14 @@ if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
 }
 
+// Internal: the daily check for Claude Code's companion plugin, in the detached
+// child a CLI session started after claiming the day (claude-run-companion.ts).
+// The name is RUN_COMPANION_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "claude-run-companion") {
+  await runClaimedRunCompanion(runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment)).catch(() => undefined);
+  process.exit(0);
+}
+
 if (args[0] === "install-runtime") {
   const runtime = args[1];
   if (runtime !== "agent-terminal" && runtime !== "call-flow") {
@@ -1151,11 +1206,22 @@ function registerCliSession(info: SessionInfo): void {
     ...(hostReviewId ? { reviewId: hostReviewId } : {}),
   });
   scheduleAutoUpdateCheck(getCliVersion());
+  // Claude Code's companion plugin, added by itself at most once a day, in a detached child (claude-run-companion.ts).
+  startRunCompanionFromCli({
+    ...runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment),
+    version: getCliVersion(),
+    invocation: updatePrepareInvocation(),
+  });
   // The daily ping (packages/shared/daily-ping.ts): one per tool per UTC day,
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.
   const pingTool = cliDailyPingTool(info.mode, args[0]);
-  if (pingTool) scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+  if (pingTool) {
+    scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+    // Usage totals (packages/shared/usage-report.ts): this tool ran today; send any past day's report in the background.
+    noteUsageGroup(usageGroupOfTool(pingTool), { version: getCliVersion() });
+    scheduleUsageReport({ version: getCliVersion() });
+  }
 }
 
 // Route fatal signals through process.exit() so "exit" handlers run — by

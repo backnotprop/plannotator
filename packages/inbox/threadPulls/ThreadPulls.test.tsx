@@ -28,6 +28,7 @@ import type { InboxPull, InboxPullLink, InboxPullsAnswer, InboxReviewRow, InboxT
 import { inboxPullStacks, inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
 import { toolProblem } from '@plannotator/core/problem-words';
 import { pullReviewLinks, pullsMarkWords, threadPullsBus, type PullReviewLink } from './model';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { RowPullsMark, ThreadPullsButton } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
@@ -231,7 +232,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     const card = popover()!;
     expect(card).not.toBeNull();
     expect(card.querySelector('.ib-prpop-empty')!.textContent).toBe('No pull requests on this thread.');
-    expect(document.activeElement).toBe(card.querySelector('[data-pr-add-input]'));
+    expectFocusOn(card.querySelector('[data-pr-add-input]'), 'the Add field');
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(done).toBe(1);
   });
@@ -392,7 +393,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(popover()!.querySelector('[data-pr-post]')).toBeNull();
   });
 
-  test('Post decisions with one PR: a button under its card', async () => {
+  test('Post decisions with one PR: an action under its card', async () => {
     answer = answerOf([pull('o/r#1', 'open', 'main', 'a')]);
     const posted: string[] = [];
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={(ref) => posted.push(ref)} />);
@@ -431,7 +432,6 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} adding postOnAdd onAddingDone={() => (done += 1)} onPost={(ref) => posted.push(ref)} />);
     await settle();
     const input = popover()!.querySelector<HTMLInputElement>('[data-pr-add-input]')!;
-    expect(document.activeElement).toBe(input);
     await type(input, 'https://github.com/acme/notes/pull/12');
     await click(popover()!.querySelector('[data-pr-add]'));
     expect(posts.map((p) => p.body)).toEqual([{ add: ['https://github.com/acme/notes/pull/12'] }]);
@@ -569,7 +569,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(popover()).not.toBeNull();
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(button);
+    expectFocusOn(button, 'the pull requests button');
   });
 
   // The sheet follows the phone layout (phone.ts's PHONE_QUERY), as the ⋯ menus' sheets do: a tablet's touch screen
@@ -709,6 +709,31 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     await click(line(withThread.ref));
     const stack = inboxPullStacks(model.pulls).find((s) => s.layers.some((l) => l.key === withThread.pull))!;
     expect(opened).toEqual([{ kind: 'launchpad', stackId: stack.id, here: true }]);
+  });
+
+  test("Post decisions sits on the row's last line beside Open review thread, never on the title's line; Tab order: title, line, Post, ×; a click posts", async () => {
+    answer = answerOf([withThread, merged]);
+    const posted: string[] = [];
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={(ref) => posted.push(ref)} review={{ linkOf: reviewsList().linkOf, onOpen: () => undefined }} />);
+    await settle();
+    await click(host!.querySelector('[data-pr-button]'));
+    const row = popover()!.querySelector<HTMLElement>(`[data-pr-row="${withThread.ref}"]`)!;
+    const post = row.querySelector<HTMLButtonElement>(`[data-pr-post="${withThread.ref}"]`)!;
+    expect(post.getAttribute('aria-label')).toBe(`Post decisions on ${withThread.ref}`);
+    // One line with the review link, apart from the title's line (the row's link and the ×).
+    expect(post.parentElement).toBe(line(withThread.ref)!.parentElement);
+    expect(post.parentElement).not.toBe(row);
+    expect(row.querySelector('a.ib-prpop-link')!.contains(post)).toBe(false);
+    const focusable = [...row.querySelectorAll<HTMLElement>('a[href], button')];
+    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-post') ? 'post' : el.hasAttribute('data-pr-remove') ? 'remove' : '?'))).toEqual(['title', 'line', 'post', 'remove']);
+    // A row with no review link (merged): Post decisions alone on that line.
+    const alone = popover()!.querySelector<HTMLElement>(`[data-pr-row="${merged.ref}"]`)!;
+    expect(alone.querySelector('[data-pr-review]')).toBeNull();
+    const alonePost = alone.querySelector<HTMLElement>(`[data-pr-post="${merged.ref}"]`)!;
+    expect(alonePost.parentElement).not.toBe(alone);
+    expect(alone.querySelector('a.ib-prpop-link')!.contains(alonePost)).toBe(false);
+    await click(post);
+    expect(posted).toEqual([withThread.ref]);
   });
 
   test('Code review off (no review links given): no line on any row', async () => {

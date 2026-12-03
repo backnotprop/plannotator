@@ -8,7 +8,7 @@
  * Build first (the same flags release.yml compiles with):
  *
  *   bun run --cwd apps/review build && bun run build:hook && \
- *     bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+ *     bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
  *     --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
  *   bun run test:e2e:inbox
  *
