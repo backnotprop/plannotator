@@ -4,7 +4,6 @@ import { Modal } from './Updates';
 import { HUES, LetterMark, hueOf, useRowMarks } from '../letterMarks';
 import { PROJECT_GLYPHS, glyphOf } from '../projectGlyphs';
 import { defaultPictureUrl, hasSetPicture, knownLook, type ProjectLook } from '../projectPictures';
-import { GITHUB_PICTURES_LABEL, REPO_LOGO_LABEL } from '../rowsControls';
 import { OWN_LABEL } from '../agents/FaceFan';
 import { USE_THIS_ICON } from '../agents/SelectedIcon';
 
@@ -42,7 +41,7 @@ export function ProjectIconDialog({ projectId, name, picture, onLook, onOwn, onC
   const { marks, pictures } = useRowMarks();
   const fallback = hue === hueOf(projectId) && pictures ? defaultPictureUrl(projectId, marks) : null;
   const [fallbackShown, setFallbackShown] = useState<string | null>(null);
-  const firstLabel = fallback && fallbackShown === fallback ? (marks.logo && marks.github ? 'Default' : marks.logo ? REPO_LOGO_LABEL : GITHUB_PICTURES_LABEL) : 'Letters';
+  const firstLabel = fallback && fallbackShown === fallback ? 'Default' : 'Letters';
   const preview = (size: 16 | 24 | 30) => <LetterMark name={name} seed={projectId} size={size} solid hue={own ? undefined : hue} glyph={Glyph} picture={own ? picture : choice.kind === 'letters' ? fallback : null} />;
   const keep = async () => {
     if (own) return onClose();

@@ -37,10 +37,6 @@ export type RowsControl = RowsSegControl | RowsSwitchControl;
 
 const seg = (control: Omit<RowsSegControl, 'kind'>): RowsSegControl => ({ kind: 'seg', ...control });
 /** A switch that is on while its option is. */
-/** The two picture switches' names; also Set icon…'s first tile's name when it draws that picture (ProjectIconDialog.tsx). */
-export const REPO_LOGO_LABEL = 'Repo logo on project badges';
-export const GITHUB_PICTURES_LABEL = 'GitHub pictures on project badges';
-
 const onSwitch = (id: RowsControlId, key: ListLookKey, label: string, desc?: string): RowsSwitchControl => ({ kind: 'switch', id, label, keys: [key], desc: desc ? () => desc : undefined, get: (look) => look[key], set: (on) => ({ [key]: on }) });
 /** A switch that shows a part: on while its `hide…` option is off. */
 const showSwitch = (id: RowsControlId, key: ListLookKey, label: string, desc?: string): RowsSwitchControl => ({ kind: 'switch', id, label, keys: [key], desc: desc ? () => desc : undefined, get: (look) => !look[key], set: (on) => ({ [key]: !on }) });
@@ -180,8 +176,8 @@ export const ROWS_MORE_CONTROLS: readonly RowsControl[] = [
     get: (look) => (lookMarks(look).what === 'off' ? null : lookMarks(look).style),
     set: (value, look) => markStyleLook(value as MarkStyle, look),
   }),
-  onSwitch('logo', 'repoLogo', REPO_LOGO_LABEL, 'Stays on this computer'),
-  onSwitch('github', 'githubPictures', GITHUB_PICTURES_LABEL, 'Asks GitHub once a week'),
+  onSwitch('logo', 'repoLogo', 'Repo logo on project badges', 'Stays on this computer'),
+  onSwitch('github', 'githubPictures', 'GitHub pictures on project badges', 'Asks GitHub once a week'),
 ];
 
 export const ROWS_CONTROLS: readonly RowsControl[] = [...ROWS_MAIN_CONTROLS, ...ROWS_MORE_CONTROLS];

@@ -1,4 +1,4 @@
-import { Suspense, cloneElement, lazy, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { Suspense, cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_PROJECT_NAME_MAX } from '@plannotator/core/inbox-types';
@@ -13,9 +13,11 @@ import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { hasSetPicture, projectPictureUrl, useKnownProjects, type ProjectIconPick } from '../projectPictures';
 import { useProjectTagSwap } from './ProjectTagMenu';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
+import { Failed, lazyPart } from '../lazyParts';
 
-// Set icon…'s dialog loads when it first opens: the picker is not in the Inbox's first chunk.
-const ProjectIconDialog = lazy(async () => ({ default: (await import('./ProjectIconDialog')).ProjectIconDialog }));
+// Set icon…'s dialog is its own chunk (lazyParts.tsx `lazyPart`): the picker is not in the Inbox's first chunk.
+const IconDialogPart = lazyPart(async () => ({ default: (await import('./ProjectIconDialog')).ProjectIconDialog }));
 
 export interface ProjectRowProps {
   project: ProjectFolder;
@@ -87,6 +89,12 @@ export function ProjectRow(props: ProjectRowProps) {
   const [renaming, setRenaming] = useState(false);
   // Set icon…'s dialog (ProjectIconDialog.tsx), open over the window.
   const [iconOpen, setIconOpen] = useState(false);
+  // A fresh boundary per open after its chunk failed to load (SearchHost.tsx's pattern).
+  const [iconAttempt, setIconAttempt] = useState(0);
+  // The dialog's chunk is fetched as either menu opens, so Set icon… opens at once.
+  useEffect(() => {
+    if ((menuOpen || contextOpen) && props.onPicture) void IconDialogPart.preload().catch(() => undefined);
+  }, [menuOpen, contextOpen, props.onPicture]);
   // Set icon… was picked: the closing menu leaves focus where it is (the dialog takes it, then gives it back to ⋯).
   const toDialog = useRef(false);
   const more = useRef<HTMLButtonElement>(null);
@@ -232,9 +240,21 @@ export function ProjectRow(props: ProjectRowProps) {
   );
   // Beside the row, never inside it: the row's hover and right-click stay the row's.
   const onPicture = props.onPicture;
+  const closeIcon = () => {
+    toDialog.current = false;
+    setIconOpen(false);
+  };
+  // Its chunk could not load: the dialog closes, focus goes back to ⋯, and the next open asks for the chunk again.
+  const iconFailed = () => {
+    IconDialogPart.retry();
+    setIconAttempt((n) => n + 1);
+    closeIcon();
+    more.current?.focus();
+  };
   const dialog = iconOpen && onPicture && (
+    <LazyBlockBoundary key={iconAttempt} fallback={() => <Failed run={iconFailed} />}>
     <Suspense fallback={null}>
-    <ProjectIconDialog
+    <IconDialogPart.Part
       projectId={project.id}
       name={project.name}
       picture={hasSetPicture(project.id) ? projectPictureUrl(project.id, marks) : null}
@@ -242,18 +262,15 @@ export function ProjectRow(props: ProjectRowProps) {
       onOwn={() =>
         pickPicture((file) => {
           // The dialog closes without onClose: the menus' Escape gives focus back to ⋯ again.
-          toDialog.current = false;
-          setIconOpen(false);
+          closeIcon();
           void onPicture(file);
         })
       }
-      onClose={() => {
-        toDialog.current = false;
-        setIconOpen(false);
-      }}
+      onClose={closeIcon}
       backTo={() => more.current}
     />
     </Suspense>
+    </LazyBlockBoundary>
   );
   if (props.phone)
     return (

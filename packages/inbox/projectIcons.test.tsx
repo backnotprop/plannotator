@@ -278,7 +278,7 @@ test.skipIf(!hasDom)('with Repo logo on, the first tile and the preview draw the
   // Before it loads (or when the repo has none) the tile draws the letters and says so.
   expect(first().getAttribute('aria-label')).toBe('Letters');
   await act(async () => void logo.dispatchEvent(new Event('load')));
-  expect(first().getAttribute('aria-label')).toBe('Repo logo on project badges');
+  expect(first().getAttribute('aria-label')).toBe('Default');
   expect(first().querySelector('.ib-lm')?.hasAttribute('data-pic')).toBe(true);
   // On another colour the first tile is the letters on it, a look of its own.
   await click($(`[data-project-hue="${OTHER}"]`));
