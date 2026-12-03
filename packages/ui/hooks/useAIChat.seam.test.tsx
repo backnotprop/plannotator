@@ -254,7 +254,7 @@ describe('AITransport seam', () => {
     setAITransport({
       session: async () => Response.json({ sessionId: 's1' }),
       query: async (body, signal) => {
-        requests.push(body.prompt);
+        requests.push((body as { prompt: string }).prompt);
         return requests.length === 1 ? makeAbortableSseResponse(signal) : makeSseResponse('answer');
       },
       abort: async ({ reason }) => {
