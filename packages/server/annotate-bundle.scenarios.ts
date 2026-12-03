@@ -206,6 +206,21 @@ export function defineAnnotateBundleScenarios(runtime: string, start: StartBundl
       expect((await (await doc(server, mock)).json()).sourceSave).toMatchObject({ enabled: false });
     });
 
+    test("a non-UTF-8 bundle file is never overwritten", async () => {
+      const original = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
+      writeFileSync(spec, original);
+      const server = await openBundle();
+      const served = await (await doc(server, spec)).json();
+      const response = await save(server, spec, "Edited\n", served.sourceSave.hash);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        ok: false,
+        code: "not-writable",
+        message: expect.stringContaining("UTF-8"),
+      });
+      expect(readFileSync(spec)).toEqual(original);
+    });
+
     test("a path outside the bundle is refused (403)", async () => {
       const outside = join(root, "elsewhere.md");
       writeFileSync(outside, "# Elsewhere\n");
