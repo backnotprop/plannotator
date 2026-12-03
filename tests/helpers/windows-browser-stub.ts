@@ -1,14 +1,15 @@
 /**
  * The stand-in browser for packages/server/browser-windows.test.ts (Windows
- * only, never a real browser). The test compiles it to an .exe with
- * `bun build --compile` and hands it to openBrowser twice: as
+ * only, never a real browser). The test compiles it to a windowless .exe
+ * (`bun build --compile --windows-hide-console`: no console, no window) and
+ * hands it to openBrowser twice: as
  * PLANNOTATOR_BROWSER, and as the handler of a made-up URL scheme, so the
  * default `start <url>` reaches it too.
  *
  * It records what it got in `records\<pid>.json` beside the .exe: its
  * arguments, its parent (the cmd.exe that ran `start`) and the show state
- * `start` gave it (STARTUPINFO), then stays alive LINGER_MS (so its window
- * can be seen, and so an opener that waited on it would show) and writes
+ * `start` gave it (STARTUPINFO), then stays alive LINGER_MS (so an opener
+ * that waited on it would show) and writes
  * `records\<pid>.done`.
  */
 import { dlopen, FFIType, ptr } from "bun:ffi";

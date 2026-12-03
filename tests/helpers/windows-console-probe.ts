@@ -19,9 +19,12 @@
  *    process (EnumWindows + IsWindowVisible): the positive control that this
  *    runner shows windows and the hook sees them.
  *
- * Scenario kinds: `open` (openBrowser), `detached` (openBrowserDetached) and
+ * Scenario kinds: `open` (openBrowser), `detached` (openBrowserDetached),
  * `legacy`, the Bun Shell launch openBrowser used before the fix, as the
- * control that proves the console detectors can see cmd.exe join.
+ * control that proves the console detectors can see cmd.exe join, and
+ * `window`, which starts the config's `visibleProgram` (Notepad) with a
+ * normal window and ends it again, as the control that the window detectors
+ * see a window on this runner.
  */
 import { $ } from "bun";
 import { dlopen, FFIType, JSCallback, ptr } from "bun:ffi";
@@ -31,13 +34,13 @@ import { openBrowser, openBrowserDetached } from "../../packages/server/browser"
 
 export type ProbeScenario = {
   name: string;
-  kind: "open" | "detached" | "legacy";
+  kind: "open" | "detached" | "legacy" | "window";
   url: string;
   /** PLANNOTATOR_BROWSER for the call; unset when absent. */
   plannotatorBrowser?: string;
 };
 
-export type ProbeConfig = { scenarios: ProbeScenario[]; records: string; result: string };
+export type ProbeConfig = { scenarios: ProbeScenario[]; records: string; result: string; visibleProgram: string };
 
 export type StubRecord = { pid: number; ppid: number; argv: string[]; startFlags: number; showWindow: number; at: number };
 
@@ -53,6 +56,8 @@ export type ProbeResult = {
   joinedConsole: number[];
   modesSet: { input: number; output: number } | null;
   modesAfter: { input: number; output: number } | null;
+  /** Every distinct pair of modes read during the call and the watch after it, in order. */
+  modesSeen: { input: number; output: number }[];
   /** Top-level windows shown during the scenario (the probe's own excluded). */
   shown: ShownWindow[];
   stubs: StubRecord[];
@@ -60,6 +65,8 @@ export type ProbeResult = {
   stubsDoneAtReturn: number;
   /** Visible top-level windows of each stand-in, by pid, after the call. */
   stubVisibleWindows: Record<string, string[]>;
+  /** The `window` control: the program's pid and its visible top-level windows. */
+  control: { pid: number; visible: string[] } | null;
 };
 
 if (import.meta.main) {
@@ -178,9 +185,14 @@ if (import.meta.main) {
 
   const recordNames = () => new Set(readdirSync(config.records).filter((name) => name.endsWith(".json")));
 
+  let controlChild: ReturnType<typeof Bun.spawn> | null = null;
   async function call(scenario: ProbeScenario): Promise<boolean | string> {
     if (scenario.kind === "open") return openBrowser(scenario.url);
     if (scenario.kind === "detached") return openBrowserDetached(scenario.url);
+    if (scenario.kind === "window") {
+      controlChild = Bun.spawn([config.visibleProgram], { stdio: ["ignore", "ignore", "ignore"], windowsHide: false });
+      return true;
+    }
     // The launch openBrowser made before the fix (browser.ts on main before #3851).
     await $`${["cmd.exe", "/c", "start", scenario.url]}`.quiet();
     return true;
@@ -196,11 +208,16 @@ if (import.meta.main) {
     const modesSet = setTuiModes();
     const baseline = new Set(consoleProcesses());
     const joined = new Set<number>();
+    const modesSeen: { input: number; output: number }[] = [];
     pump();
     shown = [];
+    controlChild = null;
     const tick = () => {
       pump();
       for (const pid of consoleProcesses()) if (!baseline.has(pid)) joined.add(pid);
+      const now = modes();
+      const last = modesSeen.at(-1);
+      if (now && (!last || last.input !== now.input || last.output !== now.output)) modesSeen.push(now);
     };
     const timer = setInterval(tick, 1);
     const started = Date.now();
@@ -225,6 +242,12 @@ if (import.meta.main) {
     const modesAfter = modes();
     const stubs = fresh().map((name) => JSON.parse(readFileSync(join(config.records, name), "utf8")) as StubRecord);
     const stubVisibleWindows = Object.fromEntries(stubs.map((stub) => [String(stub.pid), visibleWindowsOf(stub.pid)]));
+    const controlRun = controlChild as ReturnType<typeof Bun.spawn> | null;
+    const control = controlRun ? { pid: controlRun.pid, visible: visibleWindowsOf(controlRun.pid) } : null;
+    if (controlRun) {
+      controlRun.kill();
+      await controlRun.exited;
+    }
     results.push({
       name: scenario.name,
       opened,
@@ -234,10 +257,12 @@ if (import.meta.main) {
       joinedConsole: [...joined],
       modesSet,
       modesAfter,
+      modesSeen,
       shown,
       stubs,
       stubsDoneAtReturn,
       stubVisibleWindows,
+      control,
     });
     // Let this scenario's stand-ins finish before the next one starts.
     await Bun.sleep(3_500);

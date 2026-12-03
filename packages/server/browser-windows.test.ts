@@ -3,18 +3,21 @@
  * (OpenCode's embedded plan review calls openBrowser in OpenCode's own
  * process) must not touch the host's console, its output or its screen.
  *
- * A stand-in browser (tests/helpers/windows-browser-stub.ts, compiled to an
- * .exe in a folder whose name has a space, never a real browser) is reached
+ * A stand-in browser (tests/helpers/windows-browser-stub.ts, compiled to a
+ * windowless .exe in a folder whose name has a space, never a real browser,
+ * so nothing at all should appear on screen) is reached
  * two ways: as PLANNOTATOR_BROWSER, and as the handler of a made-up URL
  * scheme registered for this user, so the default `start <url>` reaches it
  * too. A probe process (tests/helpers/windows-console-probe.ts) with a
  * console and piped stdout/stderr calls the openers and reports what
  * happened: who joined its console, its console modes, every window shown.
  * The old Bun Shell launch runs too, as the control that the console
- * detector sees cmd.exe join; the stand-in's own window is the control
- * that the window detector sees windows on this runner.
+ * detector sees cmd.exe join; Notepad started with a normal window is the
+ * control that the window detectors see windows on this runner.
  *
- * Not shown here: OpenCode's TUI itself on a real desktop.
+ * Not shown here: OpenCode's TUI itself on a real desktop. On the runner the
+ * old launch joins the console but leaves its modes as they were, so the
+ * exact mode change behind #1893 is not reproduced here.
  *
  * Windows only (skipped elsewhere); it runs in the Windows workflow's
  * `pi-extension-ai-runtime-windows` job.
@@ -40,6 +43,7 @@ const SCENARIOS: ProbeScenario[] = [
   { name: "configured", kind: "open", url: `http://localhost:1/configured?${HOSTILE}&e=f g` },
   { name: "detached", kind: "detached", url: `http://localhost:1/detached?${HOSTILE}&e=f g` },
   { name: "legacy", kind: "legacy", url: `${SCHEME}://plan/legacy` },
+  { name: "window", kind: "window", url: "" },
 ];
 
 setDefaultTimeout(240_000);
@@ -68,7 +72,7 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
     mkdirSync(join(stubDir, "records"), { recursive: true });
     stubExe = join(stubDir, "stand in browser.exe");
     const build = Bun.spawnSync(
-      [process.execPath, "build", "--compile", join(repoRoot, "tests/helpers/windows-browser-stub.ts"), "--outfile", stubExe],
+      [process.execPath, "build", "--compile", "--windows-hide-console", join(repoRoot, "tests/helpers/windows-browser-stub.ts"), "--outfile", stubExe],
       { cwd: repoRoot, stdout: "pipe", stderr: "pipe", windowsHide: true },
     );
     if (build.exitCode !== 0) throw new Error(`compiling the stand-in failed: ${build.stderr.toString()}`);
@@ -85,6 +89,7 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
       ),
       records: join(stubDir, "records"),
       result: join(root, "result.json"),
+      visibleProgram: join(windowsSystemPrograms().root, "System32", "notepad.exe"),
     };
     writeFileSync(join(root, "config.json"), JSON.stringify(config));
     // A console of its own when this process has none; stdout and stderr are pipes, as a host's are.
@@ -125,7 +130,8 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
     for (const name of FIXED) {
       const found = result(name);
       expect({ name, joined: found.joinedConsole }).toEqual({ name, joined: [] });
-      if (found.consoleAttached) expect({ name, modes: found.modesAfter }).toEqual({ name, modes: found.modesSet });
+      // Read every millisecond during the call, not only after it: a change cmd.exe undid on exit still broke the TUI meanwhile.
+      if (found.consoleAttached) expect({ name, modes: found.modesSeen }).toEqual({ name, modes: [found.modesSet] });
     }
   });
 
@@ -142,15 +148,17 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
     }
   });
 
-  test("no window is shown for cmd.exe; the stand-in's own window is seen (the detector works here)", () => {
+  test("nothing appears on screen: no window is shown, for cmd.exe or anything else", () => {
     for (const name of FIXED) {
       const found = result(name);
-      const stub = found.stubs[0]!;
-      const others = found.shown.filter((window) => window.pid !== stub.pid);
-      expect({ name, cmdPid: stub.ppid, others }).toEqual({ name, cmdPid: stub.ppid, others: [] });
-      expect({ name, hookSawStub: found.shown.some((window) => window.pid === stub.pid) }).toEqual({ name, hookSawStub: true });
-      expect({ name, visible: found.stubVisibleWindows[String(stub.pid)]!.length > 0 }).toEqual({ name, visible: true });
+      expect({ name, cmdPid: found.stubs[0]!.ppid, shown: found.shown }).toEqual({ name, cmdPid: found.stubs[0]!.ppid, shown: [] });
     }
+  });
+
+  test("control: a program started with a normal window is seen by both window detectors, by its pid", () => {
+    const control = result("window").control!;
+    expect(result("window").shown.some((window) => window.pid === control.pid)).toBe(true);
+    expect(control.visible.length).toBeGreaterThan(0);
   });
 
   test("start does not hand the browser a hidden show state", () => {
