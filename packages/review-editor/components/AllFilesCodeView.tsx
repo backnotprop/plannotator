@@ -3733,12 +3733,15 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
 
   // Scroll to `range` in `itemId` (opening a closed gap that holds it first) and
   // flash it, unless an active compose owns the selection. Returns the cleanup.
-  const jumpToLines = useStableCallback((itemId: string, range: SelectedLineRange, onArrive?: () => void): (() => void) => {
+  // `fallback` moves the view first, in the same frame: Pierre leaves the view
+  // where it was when it cannot draw the range, so the fallback is where it lands then.
+  const jumpToLines = useStableCallback((itemId: string, range: SelectedLineRange, onArrive?: () => void, fallback?: () => void): (() => void) => {
     let raf = 0;
     let clear: ReturnType<typeof setTimeout> | undefined;
     const jump = () => {
       raf = requestAnimationFrame(() => {
         onArrive?.();
+        fallback?.();
         viewerRef.current?.scrollTo({ type: 'range', id: itemId, range });
         revealOnArrival(itemId);
         if (pendingSelectionRef.current != null) return;
@@ -3748,7 +3751,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       });
     };
     const stopOpening = revealClosedLines(itemId, null, range, jump);
-    if (!stopOpening) jump();
+    // Opening the gap takes frames: land on the fallback while it does.
+    if (stopOpening) fallback?.();
+    else jump();
     return () => {
       stopOpening?.();
       cancelAnimationFrame(raf);
@@ -3779,13 +3784,17 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         syncAllCollapsedMirror();
         reportFileCollapsed(itemId, false);
       }
-      // A guide `code:` link with a line lands on that line, as a line target does.
+      // With the page as the scroller the host moves it to the file; this would fight that move.
+      const toFileTop = () => {
+        if (!scrollsWithPageRef.current) viewerRef.current?.scrollTo({ type: 'item', id: itemId, align: 'start' });
+      };
+      // A guide `code:` link with a line lands on that line, as a line target does. Lines that cannot be drawn
+      // (past the end, a deleted file, a closed gap with nothing to open it) land on the file's top, as before.
       if (lines) {
-        stopJump = jumpToLines(itemId, { start: lines.start, end: lines.end, side: 'additions' });
+        stopJump = jumpToLines(itemId, { start: lines.start, end: lines.end, side: 'additions' }, undefined, toFileTop);
         return;
       }
-      // With the page as the scroller the host moves it to the file; this would fight that move.
-      if (!scrollsWithPageRef.current) handle.scrollTo({ type: 'item', id: itemId, align: 'start' });
+      toFileTop();
       revealOnArrival(itemId);
     });
     return () => {
