@@ -12969,6 +12969,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-edit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
 .ib-prpop-add { display: flex; gap: 6px; }
 .ib-prpop-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); color: var(--foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+/* A narrow field (a phone's sheet) ends the hint with an ellipsis instead of cutting it mid-word. */
+.ib-prpop-input:placeholder-shown { text-overflow: ellipsis; }
 .ib-prpop-input:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -1px; }
 .ib-prpop-input[aria-invalid] { border-color: var(--ib-ref-closed); }
 .ib-prpop-tbtn { flex: none; height: 28px; padding: 0 10px; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: var(--foreground); background: var(--muted); }
