@@ -68,7 +68,7 @@ const errors: string[] = [];
 
 function build(version: string, name: string): string {
   const out = join(builds, name);
-  const run = spawnSync('bun', ['build', 'apps/hook/server/index.ts', '--compile', '--define', `__CLI_VERSION__="${version}"`, '--outfile', out], { cwd: repo, encoding: 'utf8', timeout: 180_000 });
+  const run = spawnSync('bun', ['build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', '--no-compile-autoload-tsconfig', '--no-compile-autoload-package-json', '--define', `__CLI_VERSION__="${version}"`, '--outfile', out], { cwd: repo, encoding: 'utf8', timeout: 180_000 });
   expect(run.status, run.stderr).toBe(0);
   return out;
 }

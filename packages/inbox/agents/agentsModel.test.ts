@@ -13,7 +13,8 @@ import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAgentsGroup, InboxListRow } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import { machinesModel } from '../machines';
-import { agentFacts, agentListFilter, agentRowName, agentsGroups, agentThread, filterAgentRows } from './model';
+import { agentFacts, agentListFilter, agentRowName, agentsGroups, agentThread, filterAgentRows, sortAgentEntries } from './model';
+import { holdAgentOrder } from './heldOrder';
 
 const SELF = 'ibx_01K0000000000000000000000S';
 const MAC = 'ibx_01K0000000000000000000000M';
@@ -58,6 +59,28 @@ test('linked: one group per machine in the machines\' order, each with its own a
   expect(groups.map((g) => g.agents.map((e) => e.agent.id))).toEqual([['ses_s'], ['ses_m', 'ses_w'], []]);
   // A waiting agent whose session ended still waits on the person: listed.
   expect(groups[1]!.agents[1]!.agent.state).toBe('waiting');
+});
+
+test('when agent status is on, waiting marks sort first, then working marks, while other agents keep their order', () => {
+  const entries = [
+    { agent: agent('idle-1'), machine: null, name: 'Idle 1', thread: null },
+    { agent: agent('working-1', { status_mark: { state: 'working' } }), machine: null, name: 'Working 1', thread: null },
+    { agent: agent('waiting-1', { status_mark: { state: 'blocked', where: 'inbox' } }), machine: null, name: 'Waiting 1', thread: null },
+    { agent: agent('idle-2'), machine: null, name: 'Idle 2', thread: null },
+    { agent: agent('waiting-2', { status_mark: { state: 'blocked', kind: 'question', where: 'terminal' } }), machine: null, name: 'Waiting 2', thread: null },
+  ];
+  expect(sortAgentEntries(entries, true).map((entry) => entry.agent.id)).toEqual(['waiting-1', 'waiting-2', 'working-1', 'idle-1', 'idle-2']);
+  expect(sortAgentEntries(entries, false).map((entry) => entry.agent.id)).toEqual(['idle-1', 'working-1', 'waiting-1', 'idle-2', 'waiting-2']);
+});
+
+test('a held list keeps its drawn order: a new agent joins at the end, a gone one leaves, each row carries its new state', () => {
+  const entry = (id: string, over: Partial<InboxAgent> = {}) => ({ agent: agent(id, over), machine: null, name: id, thread: null });
+  const drawn = [{ machine: null, agents: [entry('a'), entry('b'), entry('c')] }];
+  const next = [{ machine: null, agents: [entry('c', { status_mark: { state: 'blocked', where: 'inbox' } }), entry('d'), entry('a')] }];
+  const held = holdAgentOrder(drawn, next);
+  expect(held[0]!.agents.map((e) => e.agent.id)).toEqual(['a', 'c', 'd']);
+  expect(held[0]!.agents[1]!.agent.status_mark?.state).toBe('blocked');
+  expect(holdAgentOrder(null, next)[0]!.agents.map((e) => e.agent.id)).toEqual(['c', 'd', 'a']);
 });
 
 test("an agent opens its launch's thread, else its own thread on its machine, one waiting on the person first", () => {
@@ -108,6 +131,12 @@ test("an unnamed agent's row keeps its first thread's name while another thread 
   expect(entry.thread?.id).toBe('t_waits');
 });
 
+test("the hover card says a session's Inbox is off", () => {
+  const now = new Date('2026-11-09T12:00:00.000Z');
+  const facts = (extra: Record<string, unknown>) => agentFacts({ agent: agent('ses_f', { started_at: null, last_seen_at: null, ...extra }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect(facts({ state: 'idle', inbox_off: true }).state).toBe('Idle · Inbox off');
+});
+
 test('the hover card says where and when from what the window has, and leaves out what it does not', () => {
   const now = new Date('2026-11-09T12:00:00.000Z');
   const launched = agent('lch_1', { launch: { id: 'lch_1', thread_id: 't1' }, state: 'waiting', waiting: 1 });
@@ -122,8 +151,26 @@ test('the hover card says where and when from what the window has, and leaves ou
   expect(bare.sub).toBe('Claude Code');
   expect(bare.state).toBe('Working');
   expect(bare.rows).toEqual([['Thread', 'Docs pass']]);
+  const sized = agentFacts({ agent: agent('ses_e', { model: 'claude-opus-5-5', effort: 'high', context: 63 }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect(sized.rows.slice(-2)).toEqual([['Model', 'Opus 5.5 · high'], ['Context', '63% used']]);
+  expect(agentFacts({ agent: agent('ses_e', { model: 'claude-sonnet-4-5-20250929' }), machine: null, name: 'x', thread: null }, null, now).rows.at(-1)).toEqual(['Model', 'Sonnet 4.5']);
+  expect(agentFacts({ agent: agent('ses_e', { model: 'us.anthropic.claude-opus-4-1-v1:0', effort: 'max' }), machine: null, name: 'x', thread: null }, null, now).rows.at(-1)).toEqual(['Model', 'us.anthropic.claude-opus-4-1-v1:0 · max']);
+  expect(agentFacts({ agent: agent('ses_e', { model: 'claude-opus-5-5', effort: 'high', live: false, state: 'ended' }), machine: null, name: 'x', thread: null }, null, now).rows.some(([k]) => k === 'Model')).toBe(false);
+  const full = agentFacts({ agent: agent('ses_c', { context: 63 }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect(full.rows.at(-1)).toEqual(['Context', '63% used']);
+  const gone = agentFacts({ agent: agent('ses_d', { context: 63, live: false, state: 'ended' }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect(gone.rows.some(([k]) => k === 'Context')).toBe(false);
   // An asleep machine says so, in place of the agent's state.
   expect(agentFacts({ agent: agent('ses_c'), machine: MAC, name: 'x', thread: null }, view(MAC, 'MacBook', { state: 'offline' }), now).state).toStartWith('MacBook asleep since ');
+  // A T3 Code thread, once T3 said what it runs: the agent and model inside, in words.
+  const t3 = agent('lch_t3', { host: 't3', launch: { id: 'lch_t3', thread_id: 't3', inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: t3, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  // Before it connects, its row's host is still the person's agent: never "Claude Code (Claude Code · opus)".
+  const early = agent('lch_t3b', { host: 'claude-code', launch: { id: 'lch_t3b', thread_id: 't3b', t3: true, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  // An Orca chat the Inbox started on the person's model: Orca is where it runs, never "Claude Code (Claude Code · opus)".
+  const orca = agent('lch_orca', { host: 'claude-code', launch: { id: 'lch_orca', thread_id: 'orca', orca: true, inner: { provider: 'claude', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('Orca (Claude Code · opus) · billing-svc · MacBook');
 });
 
 test('a sidebar cookie from before Agents keeps its choice: Machines closed is Agents closed', async () => {

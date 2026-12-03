@@ -22,6 +22,7 @@ import type { CodeFileAnnotationInput } from '@plannotator/ui/components/CodeFil
 import type { ChangedFileView } from '../components/FileViewSwitch';
 import type { DiagramEngineUrls } from '../utils/diagramEngineContract';
 import type { SemDiffClient } from '../semDiff/semDiffClient';
+import type { SemanticChoices } from '../semDiff/semanticChoices';
 import type { PowerUpConfig, PowerUpStatus } from '../semDiff/powerUp';
 import type { AllFilesLineTarget } from '../components/AllFilesCodeView';
 
@@ -49,6 +50,8 @@ export interface CallTreeRequest {
 export interface ReviewState {
   // Files & diff
   files: DiffFile[];
+  filteredDiffFiles?: DiffFile[];
+  onClearFileFilter?: () => void;
   rawPatch: string;
   focusedFileIndex: number;
   focusedFilePath: string | null;
@@ -107,6 +110,8 @@ export interface ReviewState {
    *  such fence; absent, they show as code. */
   diagramEngine?: DiagramEngineUrls | null;
   semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared by All changes and the file's own tab. */
+  semanticChoices?: SemanticChoices;
   powerUp?: PowerUpConfig;
   onPowerUpStatus?: (status: PowerUpStatus) => void;
   rejectPowerUpLink?: (candidateId: string) => void;
@@ -150,8 +155,9 @@ export interface ReviewState {
   /** Sink for a comment authored through the edit session's Selection Action
    * ("Make annotation"): line-scoped comment on pristine new-side lines. */
   onAddEditorCommentForFile: (filePath: string, comment: EditSelectionComment) => void;
-  onAddFileComment: (text: string) => void;
-  onAddFileCommentForFile: (filePath: string, text: string) => void;
+  /** A file's comment box: its words and what was attached (pictures, files). */
+  onAddFileComment: (text: string, images?: ImageAttachment[]) => void;
+  onAddFileCommentForFile: (filePath: string, text: string, images?: ImageAttachment[]) => void;
   /** Explorer (step 2): a changed file's view, Changes or Whole file. Absent: no switch. */
   fileViewOf?: (filePath: string) => ChangedFileView;
   onFileViewChange?: (filePath: string, view: ChangedFileView) => void;

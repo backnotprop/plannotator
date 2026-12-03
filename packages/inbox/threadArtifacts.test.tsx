@@ -21,6 +21,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PHONE_QUERY } from './phone';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -209,7 +210,7 @@ test.skipIf(!hasDom)('the button swaps the messages for the grid, newest first; 
   expect(button(el)!.getAttribute('aria-pressed')).toBe('true');
   expect(messagesBody(el).hidden).toBe(true);
   expect(el.querySelector<HTMLElement>('section.ib-pane > .ib-pfoot')!.hidden).toBe(true);
-  expect(document.activeElement).toBe(view(el)!.querySelector('h2'));
+  expectFocusOn(view(el)!.querySelector('h2'), "the grid's heading");
   expect(el.querySelector('[data-artifacts-switch-one]')!.textContent).toBe('Artifacts7');
   const guideTitle = 'Guided review: Token refresh';
   expect(tileNames(el)).toEqual(['flow.sql', guideTitle, 'after.png', 'traces.zip', 'sketch.png', 'before.png', 'spec.md']);
@@ -255,12 +256,12 @@ test.skipIf(!hasDom)('Escape, the pressed button and Back to the thread return t
     });
     expect(event.defaultPrevented).toBe(false);
   }
-  expect(document.activeElement).toBe(heading);
+  expectFocusOn(heading, "the grid's heading");
   press('Escape', heading);
   await until(() => view(el) === null, 'the messages back');
   expect(window.location.hash).toBe(`#thread=${ids.artifacts.thread}`);
   expect(messagesBody(el).hidden).toBe(false);
-  expect(document.activeElement).toBe(button(el));
+  expectFocusOn(button(el), 'the Artifacts button');
   act(() => button(el)!.click());
   await until(() => view(el) !== null, 'the grid again');
   act(() => button(el)!.click());
@@ -269,7 +270,7 @@ test.skipIf(!hasDom)('Escape, the pressed button and Back to the thread return t
   await until(() => view(el) !== null, 'the grid a third time');
   act(() => el.querySelector<HTMLButtonElement>('[data-artifacts-back]')!.click());
   await until(() => view(el) === null, 'Back to the thread');
-  expect(document.activeElement).toBe(button(el));
+  expectFocusOn(button(el), 'the Artifacts button');
   // With the grid gone, Escape closes the thread as before.
   press('Escape', document.body);
   await until(() => el.querySelector('section.ib-pane') === null, 'the thread closed');

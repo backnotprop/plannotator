@@ -6,10 +6,11 @@
  * linked: every label, line and filter needs a linked machine. Pure.
  */
 
-import type { InboxLinkedMark, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { windowProjectNames } from './projectLabels';
+import { QUESTION_CHANGED_WORDS, questionChanged } from './decisions/questionChanged';
 
 export interface MachinesModel {
   /** This Inbox's own id, or null (an Inbox that cannot link). */
@@ -74,13 +75,13 @@ export function machineTakes(row: Pick<InboxListRow, 'machine'>, model: Machines
  * The line for a machine that cannot show its threads now: "MacBook asleep since 10:42 AM", or what to do when it
  * runs an older Plannotator (rule 22: "update", never "reconnecting"). Null for a machine that is there.
  */
-export function awayLine(machine: Pick<MachineView, 'name' | 'state' | 'since' | 'version'>, now: Date = new Date()): string | null {
+export function awayLine(machine: Pick<MachineView, 'name' | 'state' | 'since' | 'version'>, now: Date | null = new Date()): string | null {
   // A machine this Inbox just updated is restarting, not asleep.
   const phase = (machine as Pick<MachineView, 'update'>).update?.phase;
   if (phase === 'restarting') return `${machine.name} is restarting to finish its update`;
   // Nor is one that did not come back: "asleep" says to wait.
   if (phase === 'not_back') return `${machine.name} has not come back after restarting`;
-  if (machine.state === 'offline') return `${machine.name} asleep since ${shortTime(machine.since, now)}`;
+  if (machine.state === 'offline') return now ? `${machine.name} asleep since ${shortTime(machine.since, now)}` : `${machine.name} is asleep`;
   if (machine.state === 'needs_update') return `Update Plannotator on ${machine.name} to see its threads here`;
   return null;
 }
@@ -175,7 +176,7 @@ export function filterMachineRows(sections: readonly InboxListSection[], model: 
 export function machineCounts(sections: readonly InboxListSection[], model: MachinesModel): Map<string, number> {
   const counts = new Map<string, number>(model.all.map((m) => [m.id, 0]));
   for (const section of sections) {
-    if (section.id !== 'stopped' && section.id !== 'holding' && section.id !== 'waiting') continue;
+    if (!inboxGroupWaitsOnPerson(section.id)) continue;
     for (const row of section.threads) {
       const owner = row.machine ?? model.self;
       if (owner && counts.has(owner)) counts.set(owner, counts.get(owner)! + 1);
@@ -242,6 +243,18 @@ export function threadOutbox(entries: ReadonlyMap<string, OutboxView>, thread: {
     .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
 }
 
+/** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */
+const outboxReads = new WeakMap<ReadonlyMap<string, OutboxView>, number>();
+/** Marks `read` as the whole outbox, as asked for at `asked` (performance.now()); returns it. */
+export function outboxRead<M extends ReadonlyMap<string, OutboxView>>(read: M, asked: number): M {
+  outboxReads.set(read, asked);
+  return read;
+}
+/** When the whole read `entries` was asked for; null for one an `outbox` frame changed since. */
+export function outboxReadAskedAt(entries: ReadonlyMap<string, OutboxView>): number | null {
+  return outboxReads.get(entries) ?? null;
+}
+
 /** Still on its way: never "delivered" before the other machine's Inbox answered (rule 12). */
 export function outboxPending(entry: Pick<OutboxView, 'state'>): boolean {
   return entry.state === 'queued' || entry.state === 'sending';
@@ -262,6 +275,8 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
   if (entry.dismissed || !entry.notice) return null;
   switch (entry.notice.kind) {
     case 'refused': {
+      // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
+      if (questionChanged(entry)) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
       return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
     }

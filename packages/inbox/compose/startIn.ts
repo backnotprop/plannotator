@@ -1,0 +1,73 @@
+/**
+ * New message's "Starts in" (approval "new-message-starts-in", .product/approved/new-message-starts-in/): where a new
+ * session starts, beside Send. With nothing picked it is the computer's own Settings → Agents' "Start new agents in";
+ * a pick is for this message only (kept with its draft) and never writes the setting.
+ *
+ * The lists, from the computer's launch block (`InboxComposeLaunch.start_in`): "Runs in" offers the background and each
+ * place that can start the agent, as Settings → Agents offers them (on that computer, or its setting; a place that is
+ * its setting but not there now is listed and can't be picked; its setting not known yet is listed as there); a place
+ * that can't start the agent is not listed.
+ */
+import { INBOX_START_IN_PLACES, type InboxComposeStartIn, type InboxStartIn } from '@plannotator/core/inbox-types';
+import { tildePath } from '../format';
+
+export const START_IN_NAMES: Readonly<Record<InboxStartIn, string>> = { inbox: 'In the background', orca: 'Orca', rex: 'Rex', t3: 'T3 Code' };
+
+/**
+ * Whether `id` can start `agent` now on the computer whose block this is (the background always can). A place not
+ * known yet (`here: null`: Rex not read since that Inbox started) counts as there when it is the setting, since a Send
+ * to the setting tries it; otherwise it is not offered.
+ */
+export function startInUsable(block: InboxComposeStartIn | undefined, agent: string, id: InboxStartIn): boolean {
+  if (id === 'inbox') return true;
+  const place = block?.places.find((p) => p.id === id);
+  return !!place && there(place, block!) && takes(place, agent);
+}
+
+type Place = InboxComposeStartIn['places'][number];
+const takes = (place: Place, agent: string) => (place.agents as readonly string[]).includes(agent);
+const there = (place: Place, block: InboxComposeStartIn) => place.here === true || (place.here === null && block.default === place.id);
+
+/** Where it starts with nothing picked: the computer's setting when it can start this agent there now, else the background (where it starts then). */
+export function startInDefault(block: InboxComposeStartIn | undefined, agent: string): InboxStartIn {
+  return block && startInUsable(block, agent, block.default) ? block.default : 'inbox';
+}
+
+/** One "Runs in" row: `note` is "default" or why it can't be picked (`off`). */
+export interface StartInRow {
+  id: InboxStartIn;
+  name: string;
+  note: string | null;
+  off: boolean;
+}
+
+/** The "Runs in" rows for `agent` on that computer (`machineName`: a linked one's name; null: this computer). */
+export function startInRows(block: InboxComposeStartIn, agent: string, machineName: string | null): StartInRow[] {
+  const rows: StartInRow[] = [{ id: 'inbox', name: START_IN_NAMES.inbox, note: block.default === 'inbox' ? 'default' : null, off: false }];
+  for (const id of INBOX_START_IN_PLACES) {
+    const place = block.places.find((p) => p.id === id);
+    if (!place || !takes(place, agent) || (!there(place, block) && block.default !== id)) continue;
+    const off = !there(place, block);
+    rows.push({ id, name: START_IN_NAMES[id], note: off ? `Not on ${machineName ?? 'this computer'}` : block.default === id ? 'default' : null, off });
+  }
+  return rows;
+}
+
+/** The menu is offered: the computer says where it can start, and somewhere besides the background is listed for this agent. */
+export const startInOffered = (block: InboxComposeStartIn | undefined, agent: string | null): block is InboxComposeStartIn =>
+  !!block && agent !== null && startInRows(block, agent, null).length > 1;
+
+/** The right list: the one place each runtime starts a new session in today (null: the background, nothing to pick). */
+export function startInPlace(id: InboxStartIn, project: { name: string; root: string }, home: string | null): { cap: string; name: string; sub: string } | null {
+  if (id === 'orca') return { cap: 'New chat in', name: project.name, sub: 'the folder’s workspace' };
+  if (id === 'rex') return { cap: 'New tab in', name: project.name, sub: 'the Inbox’s session' };
+  if (id === 't3') return { cap: 'New thread in', name: project.name, sub: tildePath(project.root, home) };
+  return null;
+}
+
+/** The background's right list: nothing to pick. */
+export const START_IN_NOTHING = 'Nothing to pick. It runs with no window; its line offers Open in Terminal.';
+
+/** The button's accessible name (`place`: the place picked in that runtime, approval "starts-in-places"). */
+export const startInButtonName = (id: InboxStartIn, place?: string | null): string =>
+  `${id === 'inbox' ? 'Starts in the background' : `Starts in ${START_IN_NAMES[id]}${place ? `, ${place}` : ''}`}, change where it runs`;

@@ -17,6 +17,7 @@ import { isAbsolutePath } from './paths'
 import { inboxCommandBriefing, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import {
   aliveArgv,
+  hostPidArgv,
   CLAIM_EXIT,
   claimArgv,
   cleanupArgv,
@@ -224,6 +225,8 @@ export const BRIDGE_RETRY_MS = { first: 5_000, max: 60_000 } as const
  */
 const LEASE_EVERY_TICKS = 5
 export const LEASE_STALE_MS = 20_000
+/** A launch timer silent this long while it has work is re-armed (`ensureLaunchTicking`). */
+export const LAUNCH_TICK_STALL_MS = 10_000
 /**
  * The minimum age of a stored record `pruneStoredLaunches` looks at: a
  * younger one's wrapper may not have written its pid yet.
@@ -231,6 +234,8 @@ export const LEASE_STALE_MS = 20_000
 export const LAUNCH_SETTLED_AGE_MS = 60_000
 /** Another session's launch this old whose server is gone is pruned even with a decision waiting. */
 export const LAUNCH_EXPIRED_MS = 14 * 24 * 60 * 60_000
+/** The review CLI's exit code when it ended a review whose session was gone (apps/hook/server/review-agent-watch.ts `AGENT_GONE_EXIT_CODE`). */
+export const REVIEW_AGENT_GONE_EXIT_CODE = 3
 /**
  * A claimed decision whose claimant has not renewed its watcher lease for
  * this long (or released it at `session.end`) and never marked it delivered
@@ -331,14 +336,20 @@ export interface SessionInfo {
   /** The name the person gave the session, read for each Inbox poll (`InboxLinkOptions.label`). */
   label?: () => string | Promise<string>
   title?: () => string | Promise<string>
+  model?: () => Promise<string | null>
+  effort?: () => string | null
+  contextPercent?: () => Promise<number | null>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
   continues?: () => Promise<readonly string[]>
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
   place?: () => Promise<InboxPlace | null>
+  /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
+  orcaChat?: () => Promise<string | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */
   launchReminder?: () => Promise<InboxLaunchReminder | null>
+  owedSentence?: () => InboxLaunchReminder | null
   /**
    * Made by the self-heal (self-heal.ts), not by anything the person did: the
    * Inbox link starts without a touch, so a live lease another process holds stands.
@@ -385,6 +396,15 @@ export class PlannotatorMod {
   /** Launches another process claimed: watched until delivered, or reported once its claimant is gone. */
   private claimedElsewhere = new Map<string, LaunchRecord>()
   private tickCount = 0
+  /** When the launch timer last ticked, or was armed (the host's clock): a timer the engine ended is re-armed (`ensureLaunchTicking`). */
+  private lastTickAt = 0
+  /**
+   * The Claude Code process this instance runs in, as the review CLI checks it
+   * (`hostPidArgv`); written into every launch lease so a CLI can tell a quit
+   * session from a live one whose timer stalled. Undefined until asked, null
+   * when it could not be known for sure.
+   */
+  private hostPid: number | null | undefined = undefined
   /** This session's connection to the Plannotator Inbox (the tool and the reply wake); null without one. */
   readonly inbox: InboxLink | null
   /**
@@ -438,9 +458,13 @@ export class PlannotatorMod {
           ...(session.root ? { root: session.root } : {}),
           ...(session.label ? { label: session.label } : {}),
           ...(session.title ? { title: session.title } : {}),
+          ...(session.model ? { model: session.model } : {}),
+          ...(session.effort ? { effort: session.effort } : {}),
+          ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
           ...(session.firstStart ? { firstStart: session.firstStart } : {}),
           ...(session.continues ? { continues: session.continues } : {}),
           ...(session.place ? { place: session.place } : {}),
+          ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
           instanceId: this.instanceId,
           ...(session.inboxAs ? { agent: session.inboxAs } : {}),
           ...(session.inboxWake === false ? { wake: false } : {}),
@@ -448,6 +472,7 @@ export class PlannotatorMod {
           turns: this.turns,
           ...(this.autoReload ? { reload: this.autoReload } : {}),
           ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
+          ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
         })
       : null
     this.inbox?.start({ touch: !session.healed })
@@ -475,6 +500,11 @@ export class PlannotatorMod {
 
   /** The PLANNOTATOR_SESSION_PROJECT value last exported (null: none yet, or the write failed). */
   private exportedProject: string | null = null
+
+  /** The Orca doorbell's turn: what waits in the Inbox goes into it (`InboxLink.takeForDoorbell`), from register.ts. */
+  takeInboxForDoorbell(): Promise<{ words: string; entered: (ok: boolean) => Promise<void> } | null> {
+    return !this.inbox || this.disposed ? Promise.resolve(null) : this.inbox.takeForDoorbell()
+  }
 
   /**
    * Exports the folder this session files under in the Inbox
@@ -671,11 +701,11 @@ export class PlannotatorMod {
     for (const launch of this.launches.values()) {
       if (!launch.leader) continue
       launch.leader = false
-      void this.host.writeFile(fileIn(launch.dir, 'watcher'), JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
+      void this.host.writeFile(fileIn(launch.dir, 'watcher'), this.leaseText(null, 0, 0)).catch(() => undefined)
     }
     // A decision still waiting for Claude to go idle: say at once that nobody waits for it any more.
     for (const record of this.awaitingIdle.values()) {
-      void this.host.writeFile(fileIn(record.dir, 'watcher'), JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
+      void this.host.writeFile(fileIn(record.dir, 'watcher'), this.leaseText(null, 0, 0)).catch(() => undefined)
     }
   }
 
@@ -694,6 +724,62 @@ export class PlannotatorMod {
    */
   carryQueued(previous: PlannotatorMod | null): void {
     if (previous && previous !== this) this.turns.dropQueued(previous.turns.queuedPrompts())
+  }
+
+  /**
+   * Re-arms the launch timer when the engine ended it (it ends an interval
+   * at a refused period, as it did the Inbox tick): without its ticks no
+   * lease is renewed and no decision delivered. Called from every hook that
+   * reaches the mod and from the 30 s self-heal look.
+   */
+  async ensureLaunchTicking(): Promise<void> {
+    if (this.disposed || !this.hasWork()) return
+    if (!this.timer) {
+      this.ensureTimer()
+      return
+    }
+    const now = await this.host.now()
+    if (this.lastTickAt > 0 && now - this.lastTickAt > LAUNCH_TICK_STALL_MS) {
+      this.host.debug(`launch timer silent for ${now - this.lastTickAt} ms: armed again`)
+      this.timer.cancel()
+      this.timer = null
+      this.lastTickAt = now
+      this.ensureTimer()
+    }
+  }
+
+  /** Records that the launch timer is alive now (not awaited: a tick's work does not wait on the clock). */
+  private noteTick(): void {
+    void Promise.resolve()
+      .then(() => this.host.now())
+      .then(
+        (now) => {
+          this.lastTickAt = Math.max(this.lastTickAt, Number(now))
+        },
+        () => undefined,
+      )
+  }
+
+  /** `watcher.json`'s text: the holder, when it was renewed, the person's last touch, and this process's pid when known. */
+  private leaseText(owner: string | null, at: number, touchedAt: number): string {
+    return JSON.stringify({ owner, at, touchedAt, ...(typeof this.hostPid === 'number' ? { pid: this.hostPid } : {}) })
+  }
+
+  /**
+   * Asks the shell for this process's pid, twice: a script's parent that
+   * differs between two runs is a per-call helper, not Claude Code, and is
+   * not recorded (no pid: the CLI then never ends the review on its own).
+   */
+  private async knowHostPid(): Promise<void> {
+    if (this.hostPid !== undefined) return
+    const ask = async () => {
+      const result = await this.host.run(hostPidArgv(), { timeoutMs: 5_000 }).catch(() => null)
+      const text = result && result.exitCode === 0 ? result.stdout.trim() : ''
+      return /^\d+$/.test(text) ? Number(text) : null
+    }
+    const first = await ask()
+    const second = first === null ? null : await ask()
+    this.hostPid = first !== null && first > 1 && first === second ? first : null
   }
 
   private adopt(record: LaunchRecord, touchedAt = 0): LiveLaunch {
@@ -792,6 +878,7 @@ export class PlannotatorMod {
     this.timer = this.host.every(TICK_MS, () => {
       void this.tick()
     })
+    this.noteTick()
   }
 
   private stopTimerIfIdle(): void {
@@ -981,12 +1068,12 @@ export class PlannotatorMod {
    * `context` (no turn starts). `toolName` is `plannotator_inbox` as this
    * session registered it, when it did.
    */
-  async openInbox(toolName?: string | null): Promise<{ text: string; context?: string[] }> {
+  async openInbox(toolName?: string | null, brief = true): Promise<{ text: string; context?: string[] }> {
     const result = await this.host
       .run(inboxOpenArgv(), { env: { PLANNOTATOR_DATA_DIR: this.session.dataDir }, timeoutMs: INBOX_OPEN_TIMEOUT_MS })
       .catch((error: unknown) => ({ exitCode: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) }))
     const text = inboxOpenAnswer(result)
-    return inboxOpened(result) ? { text, context: [inboxCommandBriefing(toolName ?? undefined)] } : { text }
+    return brief && inboxOpened(result) ? { text, context: [inboxCommandBriefing(toolName ?? undefined)] } : { text }
   }
 
   /** `/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`: open and return at once. */
@@ -1501,12 +1588,13 @@ export class PlannotatorMod {
 
   private async tick(): Promise<void> {
     if (this.disposed) return
+    this.noteTick()
     this.tickCount += 1
     if (this.tickCount % LEASE_EVERY_TICKS === 0) {
       const now = await this.host.now()
       // Still waiting for Claude to go idle: keep saying so.
       for (const record of this.awaitingIdle.values()) {
-        await this.host.writeFile(fileIn(record.dir, 'watcher'), JSON.stringify({ owner: this.instanceId, at: now, touchedAt: 0 })).catch(() => undefined)
+        await this.host.writeFile(fileIn(record.dir, 'watcher'), this.leaseText(this.instanceId, now, 0)).catch(() => undefined)
       }
       for (const record of [...this.claimedElsewhere.values()]) await this.watchClaimedElsewhere(record).catch(() => undefined)
     }
@@ -1601,6 +1689,13 @@ export class PlannotatorMod {
           .then(() => this.submitDecision(launch.subject, `Plannotator: ${launch.subject} — not opened.\n\n${CLASSIC_PLAN_RETRY_TEXT}`, { quiet: true }))
           .then(() => undefined, () => undefined)
         await this.delivering
+        return
+      }
+      // The CLI ended a review whose session was gone (no Claude Code process held its lease, and no tab had it open): no decision was taken.
+      // The words are a copy of `REVIEW_AGENT_GONE_MOD_LOG` in packages/shared/review-agent-gone-words.ts (this folder imports nothing outside it).
+      if (code === String(REVIEW_AGENT_GONE_EXIT_CODE) && launch.kind === 'review') {
+        this.host.log(`The review of ${launch.subject} ended while no Claude Code session was open for it. Your comments are saved as a draft; open a review of the same changes to get them back.`)
+        await this.forget(launch)
         return
       }
       // Exited without a decision: a crash, a kill, or a startup failure we did not wait for.
@@ -1709,7 +1804,8 @@ export class PlannotatorMod {
       launch.leader = false
       return false
     }
-    await this.host.writeFile(path, JSON.stringify({ owner: this.instanceId, at: now, touchedAt: launch.touchedAt })).catch(() => undefined)
+    await this.knowHostPid()
+    await this.host.writeFile(path, this.leaseText(this.instanceId, now, launch.touchedAt)).catch(() => undefined)
     if (!launch.leader) this.host.debug(`launch ${launch.id}: watching it (lease ${this.instanceId})`)
     launch.leader = true
     return true
@@ -1738,7 +1834,7 @@ export class PlannotatorMod {
     this.awaitingIdle.set(launch.id, stored)
     await this.forget(launch)
     await this.host
-      .writeFile(fileIn(launch.dir, 'watcher'), JSON.stringify({ owner: this.instanceId, at: await this.host.now(), touchedAt: 0 }))
+      .writeFile(fileIn(launch.dir, 'watcher'), this.leaseText(this.instanceId, await this.host.now(), 0))
       .catch(() => undefined)
     const delivery = deliveryFor(record, {
       // A review switched in place to another PR is named after that PR.

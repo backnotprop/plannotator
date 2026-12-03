@@ -3,6 +3,9 @@
  * first render. Imported by App.tsx for this alone.
  */
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
 import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
@@ -50,6 +53,8 @@ configurePlannotatorUI({
   // Hover cards for issue, PR and MR links: the server fetches with this computer's gh or glab, and Bitbucket Cloud
   // pull requests with the review app's Bitbucket token (ref-cards.ts). Given up after REF_CARD_READ_MS (the card then shows what the Inbox knows), so no read holds a connection for good.
   refCardBitbucket: true,
+  // A click on a #12, an owner/repo#12 or a pasted PR / issue URL in the words opens its card pinned (utils/refCardClick).
+  refCardClick: true,
   refCardTransport: inboxRefTransport((href, signal) => {
     const within = signalWithin(REF_CARD_READ_MS, signal);
     return fetch(inboxUrl(`/ref?url=${encodeURIComponent(href)}`), { signal: within.signal, headers: { accept: 'application/json' } }).finally(within.done);
@@ -82,3 +87,9 @@ configurePlannotatorUI({
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).
 if (typeof window !== 'undefined') installLinearCards();
+// Hover cards for links to a person or an organisation on GitHub or GitLab (only once the forge answered), and for
+// X profile links (from the link alone, nothing fetched).
+if (typeof window !== 'undefined') {
+  registerRefCardProvider(profileLinkCardProvider);
+  registerRefCardProvider(xProfileCardProvider);
+}

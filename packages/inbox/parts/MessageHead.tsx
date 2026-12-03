@@ -56,6 +56,7 @@ export function drawMessageHead(d: MessageHeadData) {
       newest={d.copy}
       message={message}
       takeBackOf={() => acts.current.takeBackOf(message)}
+      live={d.live}
       head={(more) => (
         <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined}>
           {!one && (
@@ -93,6 +94,12 @@ export function drawMessageHead(d: MessageHeadData) {
                   <span data-tagged-names="">
                     {' · tagged '}
                     {d.tagNames}
+                  </span>
+                )}
+                {!isAgent && message.nudge && (
+                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
+                  <span className="ib-m-nudge" data-grid-nudge-mark="">
+                    <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
                   </span>
                 )}
                 {!isAgent && message.board_request === true && (

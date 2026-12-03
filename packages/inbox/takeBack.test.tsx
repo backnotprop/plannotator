@@ -7,6 +7,7 @@ import type { RecipientConnection } from './deliveryLine';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-10-16T10:00:00.000Z' };
 const ASKED = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMB';
@@ -87,13 +88,18 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
   root = null;
   host = null;
+  // The box's last save (sent as it unmounts) is answered by this test's fetch: one failing on the real fetch would
+  // be kept for the thread as not saved and show in the next test's box.
+  for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const left = replyDraftUnsaved();
   globalThis.fetch = savedFetch;
+  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function settle() {
@@ -206,9 +212,33 @@ const answeredBy = (reply: string): Partial<InboxMessageWire> => ({
   ),
 });
 
-test.skipIf(!hasDom)('not offered on a reply that sent answers: those stay with the questions, so the server never takes it back', async () => {
+/** Base UI opens a menu on the pointer's press, as a person's click does. */
+async function pressMenu(button: HTMLElement) {
+  await act(async () => {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    button.click();
+  });
+  await settle();
+}
+
+test.skipIf(!hasDom)('offered on a reply that sent answers, no agent has it yet: beside Send now and in its ⋯ menu', async () => {
   connection = working();
+  takeBackAnswer = () => Response.json({ message: {}, draft: DRAFT, compose: null });
   const el = await render(thread({ asked: answeredBy(REPLY) }));
+  expect(el.querySelectorAll('[data-take-back]').length).toBe(1);
+  await pressMenu(document.querySelector<HTMLElement>(`[data-message-more="${REPLY}"]`)!);
+  for (let i = 0; i < 20 && !document.querySelector('[data-take-back-item]'); i++) await settle();
+  expect(document.querySelector('[data-take-back-item]')).not.toBeNull();
+  await press(el);
+  expect(posted.map((p) => p.path)).toContain(`/api/inbox/messages/${REPLY}/take-back`);
+});
+
+test.skipIf(!hasDom)('a reply that sent comments on files is still not offered', async () => {
+  connection = working();
+  const el = await render(thread({ reply: { sent_annotations: 1 } }));
   expect(el.querySelectorAll('[data-take-back]').length).toBe(0);
 });
 

@@ -11,10 +11,10 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
-import { formatCount } from '@plannotator/core/inbox-format';
+import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
-import { bulkTargets, type BoxState, type BulkAction, type PickRules } from '../rowPicks';
+import { bulkTargets, offersPicksReask, type BoxState, type BulkAction, type PickRules } from '../rowPicks';
 import type { BulkWrites } from '../bulkWrites';
 import { useToastAbove } from '../toastAbove';
 import { BulkTagList, useBulkTagsShown } from './BulkTags';
@@ -113,6 +113,8 @@ export function WorkItems({ act, anchor }: { act: PickActions; anchor?: () => HT
 
 const ITEMS: { action: BulkAction; label: string; icon: IconName; iconClass?: string }[] = [
   { action: 'read', label: 'Mark read', icon: 'checkCircle' },
+  { action: 'reask', label: 'Re-ask', icon: 'refresh' },
+  { action: 'nudge', label: 'Nudge', icon: 'bell' },
   { action: 'unread', label: 'Mark unread', icon: 'envelope' },
   { action: 'star', label: 'Star threads', icon: 'star' },
   { action: 'unstar', label: 'Unstar threads', icon: 'star', iconClass: 'ib-star-on' },
@@ -129,6 +131,8 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
   if (action === 'archive') void bulk.archive(rows);
   else if (action === 'snooze' && until) void bulk.snooze(rows, until);
   else if (action === 'read') return bulk.markRead(rows);
+  else if (action === 'reask') void bulk.reaskAll(rows);
+  else if (action === 'nudge') void bulk.nudge(rows.flatMap((row) => act.rules.nudge?.(row) ?? []));
   else if (action === 'unread') void bulk.markUnread(rows);
   else if (action === 'star' || action === 'unstar') void bulk.star(rows, action === 'star');
   else if (action === 'priority-add' || action === 'priority-remove') void bulk.priority(rows, action === 'priority-add');
@@ -137,21 +141,24 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
 }
 
 /**
- * The ⋯'s items (and a picked row's menu's, after Archive and Snooze): Mark read, Mark unread, Star or Unstar, Add to
- * or Remove from Priority, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
+ * The ⋯'s items (and a picked row's menu's, after Archive and Snooze): Mark read, Re-ask, Nudge, Mark unread, Star or Unstar,
+ * Add to or Remove from Priority, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
  * is not starred, Unstar once all are.
  */
 export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () => void; skip?: BulkAction }) {
   const has = (action: BulkAction) => bulkTargets(act.rows, action, act.rules).length > 0;
-  const shown = ITEMS.filter(({ action }) => action !== skip).filter(({ action }) => (action === 'unstar' ? !has('star') && has('unstar') : action === 'priority-remove' ? !has('priority-add') && has('priority-remove') : has(action)));
+  const shown = ITEMS.filter(({ action }) => action !== skip).filter(({ action }) =>
+    action === 'unstar' ? !has('star') && has('unstar') : action === 'priority-remove' ? !has('priority-add') && has('priority-remove') : action === 'reask' ? offersPicksReask(act.rows, act.rules) : has(action),
+  );
   const tags = useBulkTagsShown(act.rows);
   return (
     <>
       {/* Mention 3 in reply (approval "inbox-drag-threads"): the picked rows, in the reply on screen. */}
       <MentionMenuItem rows={act.rows} phone={isPhone()} />
       {shown.map(({ action, label: fixed, icon, iconClass }) => {
-        // Hide names the PRs it takes: "Hide pull request", "Hide 4 pull requests".
-        const label = action === 'hide-pulls' ? hideKeysWords([...new Set(bulkTargets(act.rows, action, act.rules).flatMap((row) => row.hide_pulls ?? []))]) : fixed;
+        // Hide names the PRs it takes: "Hide pull request", "Hide 4 pull requests"; Nudge the threads: "Nudge 2 threads".
+        const label =
+          action === 'hide-pulls' ? hideKeysWords([...new Set(bulkTargets(act.rows, action, act.rules).flatMap((row) => row.hide_pulls ?? []))]) : action === 'nudge' ? `Nudge ${plural(bulkTargets(act.rows, action, act.rules).length, 'thread')}` : fixed;
         return (
           <Menu.Item key={action} className="ib-pmi" label={label} data-bulk-action={action} onClick={() => runBulk(act, action)}>
             <Icon name={icon} size={15} className={iconClass} />
