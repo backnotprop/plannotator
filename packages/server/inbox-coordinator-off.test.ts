@@ -87,8 +87,8 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
   expect((await make(window, { thread_id: chat.thread_id, serverSession: server.serverSession })).status).toBe(404);
   expect((await fetch(end, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession }) })).status).toBe(404);
   // The window's other writes are not there either.
-  for (const action of ["instructions", "settings", "flags"]) {
-    const res = await fetch(end.replace(/end$/, action), { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, instructions: "x", summary: "x" }) });
+  for (const action of ["instructions", "settings", "flags", "clear"]) {
+    const res = await fetch(end.replace(/end$/, action), { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, instructions: "x", summary: "x", lines: ["x"] }) });
     expect(res.status).toBe(404);
   }
   // Nor the coordinator's commands (`plannotator inbox coordinator`): the plain 404, the chat's own session too.

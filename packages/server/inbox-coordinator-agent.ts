@@ -175,9 +175,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const list = deps.list();
       if (ask.verb === "person" && !ask.thread) {
         const threads = live.map((entry) => personOf(inOf(entry, list, ids), chat, t));
-        const json = { ...chatPersonOf(chat), threads };
+        // The summary lines the person cleared, newest first: the window draws none of them, nor the same words written again.
+        const cleared = [...(c.cleared ?? [])].reverse();
+        const json = { ...chatPersonOf(chat), cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
-        return { text: [head, ...threads.map(personText)].join("\n"), json };
+        const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
+        return { text: [head, ...clears, ...threads.map(personText)].join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
       if (!entry) {

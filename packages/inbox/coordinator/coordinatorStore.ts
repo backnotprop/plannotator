@@ -11,6 +11,14 @@ import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
+// Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
+import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
+
+/** The clear rules (coordinator-cleared.ts), from the lazy part that draws the lines. */
+export interface ClearRules {
+  withCleared: typeof withCleared;
+  clearedKey: typeof clearedKey;
+}
 
 export interface CoordinatorsState {
   on: boolean;
@@ -109,7 +117,28 @@ export const coordinatorWrites = {
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   decide: (id: string, threadId: string, questionId: string, decision: 'dismissed' | 'kept') => write(`/coordinators/${id}/flags`, { thread_id: threadId, question_id: questionId, decision }),
+  clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
 };
+
+/**
+ * Summary lines the person cleared: gone from the screen at once, then written. Refused, only this press's clears go
+ * (the lines that were not cleared before it): another press meanwhile, or a read that came, keeps what it brought; the
+ * refusal is thrown for the caller's toast.
+ */
+async function clearLines(id: string, lines: readonly string[], rules: ClearRules): Promise<InboxCoordinator> {
+  const swap = (fn: (c: InboxCoordinator) => InboxCoordinator) => {
+    if (state.on) publish(true, all.map((c) => (c.id === id ? fn(c) : c)));
+  };
+  const had = new Set((all.find((c) => c.id === id)?.cleared ?? []).map((c) => rules.clearedKey(c.text)));
+  const added = new Set(lines.map(rules.clearedKey).filter((key): key is string => !!key && !had.has(key)));
+  swap((c) => ({ ...c, cleared: rules.withCleared(c.cleared, lines, new Date().toISOString(), c.summary) }));
+  try {
+    return await write(`/coordinators/${id}/clear`, { lines });
+  } catch (error) {
+    swap((c) => ({ ...c, cleared: (c.cleared ?? []).filter((x) => !added.has(rules.clearedKey(x.text) ?? '')) }));
+    throw error;
+  }
+}
 
 /** Tests only: the record as a read would leave it, without a read. */
 export function setCoordinatorsForTest(on: boolean, list: InboxCoordinator[]): void {

@@ -22,7 +22,8 @@ import type {
   InboxCoordinatorThread,
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
@@ -50,6 +51,8 @@ export interface InboxCoordinatorStore {
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
   /** The person's answer to a flag. Null: no such flag on a thread it holds. */
   decideFlag(id: string, threadId: string, questionId: string, decision: "dismissed" | "kept", now?: Date): InboxCoordinatorFlag | null;
+  /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
+  clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
 
   // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
@@ -64,6 +67,8 @@ export interface InboxCoordinatorStore {
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
   /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
   point(id: string, threadId: string | null, now?: Date): InboxCoordinator | null;
+  /** Its pass over its threads: begun (with how many it looks at), or ended (`false`; nothing when none was begun). */
+  setPass(id: string, running: { threads: number } | false, now?: Date): InboxCoordinator;
 }
 
 /** The settings a coordinator runs with: its own, else the defaults. */
@@ -152,8 +157,10 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, summary: rawSummary, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, ...rest } = c;
+  const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, ...rest } = c;
+  const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
+  const cleared = clearedOf(rawCleared, summary);
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
   const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
@@ -166,10 +173,12 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
     ...(summary ? { summary } : {}),
+    ...(cleared.length ? { cleared } : {}),
     ...(instructions ? { instructions } : {}),
     ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
+    ...(pass ? { pass } : {}),
   };
 }
 
@@ -310,6 +319,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return { ...flag };
     },
+    clearLines(id, lines, now = new Date()) {
+      const c = live(id);
+      const cleared = withCleared(c.cleared, lines, now.toISOString(), c.summary);
+      if (cleared.length) c.cleared = cleared;
+      else delete c.cleared;
+      save();
+      return copy(c);
+    },
     setStatusLine(id, threadId, text, now = new Date()) {
       const entry = heldEntry(live(id), threadId);
       if (!entry) return null;
@@ -324,6 +341,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const clean = cleanLines(text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
       if (clean) c.summary = { text: clean, at: now.toISOString() };
       else delete c.summary;
+      // The person's clears of lines the new summary keeps stay (same words); the rest go with their lines.
+      const cleared = boundedCleared(clearedStillIn(c.cleared ?? [], c.summary), c.summary);
+      if (cleared.length) c.cleared = cleared;
+      else delete c.cleared;
       save();
       return copy(c);
     },
@@ -373,6 +394,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (threadId !== null && !heldEntry(c, threadId)) return null;
       if (threadId === null) delete c.pointed;
       else c.pointed = { thread_id: threadId, at: now.toISOString() };
+      save();
+      return copy(c);
+    },
+    setPass(id, running, now = new Date()) {
+      const c = live(id);
+      if (running) c.pass = passOf({ started_at: now.toISOString(), threads: running.threads, ended_at: null }, now.getTime());
+      else if (c.pass && !c.pass.ended_at) c.pass = { ...c.pass, ended_at: now.toISOString() };
+      else return copy(c);
       save();
       return copy(c);
     },

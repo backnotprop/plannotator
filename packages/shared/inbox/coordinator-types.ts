@@ -36,6 +36,12 @@ export interface InboxCoordinatorFlag {
   decided_at?: string | null;
 }
 
+/** A summary line the person cleared: its cleaned text, and when. */
+export interface InboxCoordinatorCleared {
+  text: string;
+  at: string;
+}
+
 /** How a coordinator runs: the person's, from its page. */
 export interface InboxCoordinatorSettings {
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
@@ -70,6 +76,8 @@ export interface InboxCoordinator {
   ended_at?: string | null;
   /** The coordinator's "since you were last here" lines, and when it wrote them. */
   summary?: { text: string; at: string } | null;
+  /** The summary lines the person cleared, newest last: not drawn, now or when written again (coordinator-cleared.ts). */
+  cleared?: InboxCoordinatorCleared[];
   /** The person's own instructions for it, kept in the Inbox (never in an agent's files), and when they were saved. */
   instructions?: { text: string; at: string } | null;
   /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
@@ -78,6 +86,12 @@ export interface InboxCoordinator {
   activity?: InboxCoordinatorActivity[];
   /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
   pointed?: { thread_id: string; at: string } | null;
+  /**
+   * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
+   * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
+   * and not ended), and "up to date" with the age of the last one that ended.
+   */
+  pass?: { started_at: string; threads: number; ended_at: string | null } | null;
 }
 
 /** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */
