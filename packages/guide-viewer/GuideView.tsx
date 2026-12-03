@@ -47,6 +47,8 @@ interface GuideViewProps {
   fitFileHeights?: boolean;
   /** Given the guide's root element, for a host's own listeners on it (the Inbox's link hover cards). */
   rootRef?: React.RefObject<HTMLDivElement | null>;
+  /** Filled with "go to the next (1) / previous (-1) chapter" while drawn, for a host's keys (the review app's J / K). */
+  chapterStepRef?: React.MutableRefObject<((step: 1 | -1) => void) | null>;
 }
 
 export interface ResolvedGuideSections {
@@ -103,6 +105,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
   threadHeading = false,
   fitFileHeights,
   rootRef,
+  chapterStepRef,
 }) => {
   const fit = fitFileHeights ?? bare;
   const host = useGuideHost();
@@ -214,6 +217,39 @@ export const GuideView: React.FC<GuideViewProps> = ({
         : null,
     [guide.unplacedFiles, hasUnplaced],
   );
+
+  // A step starts from the chapter last stepped to while the focused file is still the one that step left, else from
+  // the focused file's chapter (the reader clicked or jumped since). "Everything else" is the last stop; the first and
+  // last chapters are the ends, never wrapping.
+  const chapterCount = guide.sections.length + (unplacedSection ? 1 : 0);
+  const lastStepRef = useRef<{ index: number; file: string | null } | null>(null);
+  const stepChapter = useCallback(
+    (step: 1 | -1) => {
+      if (chapterCount === 0) return;
+      const cards = [...resolved.sectionFiles, resolved.unplacedFiles];
+      const last = lastStepRef.current;
+      const focusedIndex = effectiveFocusedFile === null
+        ? -1
+        : cards.findIndex((files) => files.some((file) => file.path === effectiveFocusedFile));
+      const current = last && last.file === effectiveFocusedFile ? last.index : focusedIndex;
+      const next = Math.min(Math.max(current + step, 0), chapterCount - 1);
+      const first = (next < guide.sections.length ? resolved.sectionFiles[next] : resolved.unplacedFiles)?.[0];
+      lastStepRef.current = { index: next, file: first?.path ?? effectiveFocusedFile };
+      if (first) {
+        handleRequestReveal(first.path);
+        return;
+      }
+      viewRef.current?.querySelector(`[data-guide-section="${next}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    },
+    [chapterCount, effectiveFocusedFile, resolved, guide.sections.length, handleRequestReveal],
+  );
+  useEffect(() => {
+    if (!chapterStepRef) return;
+    chapterStepRef.current = stepChapter;
+    return () => {
+      chapterStepRef.current = null;
+    };
+  }, [chapterStepRef, stepChapter]);
 
   // The thread's heading holds the actions itself, on its title's line.
   const actions = !threadHeading && (headerActions || addGlobalComment) ? (
