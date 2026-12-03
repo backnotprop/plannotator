@@ -20,6 +20,7 @@ import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
+  INBOX_HANDED_OVER_POLL_FIELD,
   INBOX_SESSION_LIVE_MS,
   INBOX_WAKES_META_KEY,
   inboxWakeText,
@@ -60,8 +61,15 @@ async function world() {
   ).structuredContent as { message_id: string; thread_id: string };
   const bridge = (path: string, body: unknown) =>
     fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify(body) });
-  const poll = async (session: string, continues?: string[]) => {
-    const response = await bridge(INBOX_BRIDGE_POLL_PATH, { session, host: "claude-code", project_path: project, waitMs: 0, ...(continues ? { [INBOX_CONTINUES_POLL_FIELD]: continues } : {}) });
+  const poll = async (session: string, continues?: string[], handedOver?: string[]) => {
+    const response = await bridge(INBOX_BRIDGE_POLL_PATH, {
+      session,
+      host: "claude-code",
+      project_path: project,
+      waitMs: 0,
+      ...(continues ? { [INBOX_CONTINUES_POLL_FIELD]: continues } : {}),
+      ...(handedOver ? { [INBOX_HANDED_OVER_POLL_FIELD]: handedOver } : {}),
+    });
     expect(response.status).toBe(200);
     return parseInboxBridgeCommands(await response.text());
   };
@@ -123,6 +131,28 @@ describe("a reply after the conversation moved to a new session id", () => {
     pass(GONE_MS);
     expect((await postStart("ses-old")).status).toBe(409);
     expect((await saveDraft("ses-old")).draft.status).toBe("ended");
+  });
+
+  test("a conversation the host handed over gets the person's new thread and reply once, while its old id still polls (#4208)", async () => {
+    const { bridge, poll, personReplies, personStarts, thread } = await world();
+    await poll("ses-old");
+    await poll("ses-new", ["ses-old"], ["ses-old"]);
+    const sent = await personStarts("ses-old");
+    const reply = await personReplies("Use the ARM runner.");
+    expect(await poll("ses-old")).toEqual([]);
+    const commands = await poll("ses-new", ["ses-old"], ["ses-old"]);
+    expect(commands.map((command) => [command.type, command.id])).toEqual([
+      ["message", sent.message.id],
+      ["reply", reply.id],
+    ]);
+    // The same words the old session would get: no redirect line.
+    expect(commands.every((command) => command.redirected_from === undefined)).toBe(true);
+    for (const id of [sent.message.id, reply.id]) {
+      expect((await bridge(INBOX_BRIDGE_EVENT_PATH, { session: "ses-new", host: "claude-code", type: "delivered", id })).status).toBe(200);
+    }
+    expect((await thread()).messages.at(-1)?.delivery).toMatchObject({ state: "delivered", session: "ses-old" });
+    expect(await poll("ses-new", ["ses-old"], ["ses-old"])).toEqual([]);
+    expect(await poll("ses-old")).toEqual([]);
   });
 
   test("a live old session keeps its new thread even if another session claims it", async () => {
