@@ -213,6 +213,10 @@ The advertised `appUrl` is the proxy under its LOCALHOST spelling with the targe
 
 **Known limitations (documented, not bugs):** hardcoded absolute origins in the app, origin-pinned CORS to secondary APIs, and OAuth `redirect_uri` flows land outside the proxy; frame-busting apps break the wrapper; content-encoded HTML that survives the encoding strip renders without the bridge; cross-page annotation clicks do not navigate; a redirect to a DIFFERENT loopback service (another port) is passed through un-rewritten and the iframe leaves the proxy, which is why the probe refuses such targets up front. Manual smoke loop: `scripts/live-annotate-smoke.sh` (not CI).
 
+### Recent assistant message order
+
+The Messages sidebar lets you switch between Newest first (the default) and Oldest first. It remembers the choice using the UI storage backend (cookies by default, so it persists across review ports). The star stays on the newest assistant message in either order; selecting a message and its annotation count still follow that message. Each message keeps its number (#1 is the newest) in both orders, so the list agrees with the "Message N of M" control above the document; the order never changes the feedback sent to the agent.
+
 ## Measured diagrams
 
 Run `plannotator diagram new checkout` to create a starter under the configured Plannotator data directory for this project. The command prints its absolute path. An explicit path such as `./checkout.diagram.json` creates the file there. Keep its top-level ID and its part IDs when revising it.
