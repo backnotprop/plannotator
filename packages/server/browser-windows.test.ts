@@ -23,7 +23,7 @@
  * `pi-extension-ai-runtime-windows` job.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LINGER_MS } from "../../tests/helpers/windows-browser-stub";
@@ -68,12 +68,17 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), "plannotator-browser-win-"));
+    // A home of its own, inside this test's folder, for the build and the probe: what the
+    // programs they start leave there goes with it.
+    const home = join(root, "home");
+    mkdirSync(home);
+    const ownHome = { HOME: home, USERPROFILE: home };
     const stubDir = join(root, "stand in");
     mkdirSync(join(stubDir, "records"), { recursive: true });
     stubExe = join(stubDir, "stand in browser.exe");
     const build = Bun.spawnSync(
       [process.execPath, "build", "--compile", "--windows-hide-console", join(repoRoot, "tests/helpers/windows-browser-stub.ts"), "--outfile", stubExe],
-      { cwd: repoRoot, stdout: "pipe", stderr: "pipe", windowsHide: true },
+      { cwd: repoRoot, stdout: "pipe", stderr: "pipe", windowsHide: true, env: { ...process.env, ...ownHome } },
     );
     if (build.exitCode !== 0) throw new Error(`compiling the stand-in failed: ${build.stderr.toString()}`);
 
@@ -98,7 +103,12 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, PLANNOTATOR_DATA_DIR: join(root, "data"), PLANNOTATOR_INBOX_CONNECT: "0" },
+      env: {
+        ...process.env,
+        ...ownHome,
+        PLANNOTATOR_DATA_DIR: join(root, "data"),
+        PLANNOTATOR_INBOX_CONNECT: "0",
+      },
     });
     const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     probe = { stdout, stderr, exitCode };
@@ -112,7 +122,13 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
     if (registered) reg("delete", SCHEME_KEY, "/f");
     // Let the last stand-ins finish before their folder goes.
     await Bun.sleep(LINGER_MS);
-    if (root) rmSync(root, { recursive: true, force: true });
+    if (!root) return;
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    } catch (error) {
+      // Name what is still held, for the job log.
+      throw new Error(`${error}; left: ${JSON.stringify(readdirSync(root, { recursive: true }))}`);
+    }
   }, 60_000);
 
   const FIXED = ["default", "configured", "detached"];
