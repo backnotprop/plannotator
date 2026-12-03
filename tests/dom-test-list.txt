@@ -650,6 +650,7 @@ packages/editor/App.editModeShortcut.test.tsx
 packages/editor/App.editModeCrossBlockHighlights.test.tsx
 packages/editor/App.markdownUnanchored.test.tsx
 packages/editor/App.restoreAcrossEdit.test.tsx
+packages/editor/App.notUtf8Edit.test.tsx
 packages/editor/App.documentDrafts.test.tsx
 packages/editor/App.planLinkedDrafts.test.tsx
 packages/editor/App.bundle.test.tsx
