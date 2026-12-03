@@ -6,7 +6,7 @@
  * looked for gh on that PATH alone, so a gh in /opt/homebrew/bin was "not installed".
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findCli, findCliCached, forgeCliSpawn, setCliLookupFoldersForTests, wellKnownCliFolders } from "./cli-lookup";
@@ -93,6 +93,21 @@ describe.if(posix)("finding a forge CLI", () => {
     expect(findCli("gh", { ...lookup, folders: [open, loose, plain, dirs, good] })?.file).toBe(gh);
   });
 
+  test("a gh that is a symlink to a world-writable file is skipped", () => {
+    const loose = program(folder("loose"), "real-gh", 0o777);
+    const links = folder("links");
+    symlinkSync(loose, join(links, "gh"));
+    expect(findCli("gh", { pathValue: links, loginFolders: [], folders: [links], cwd: "/" })).toBeNull();
+  });
+
+  test("a folder that is a symlink to a world-writable folder is skipped", () => {
+    const open = folder("open", 0o777);
+    program(open, "gh");
+    const linked = join(folder("links"), "bin");
+    symlinkSync(open, linked);
+    expect(findCli("gh", { pathValue: linked, loginFolders: [], folders: [linked], cwd: "/" })).toBeNull();
+  });
+
   test("found nowhere: null, and Windows is left to the system's own lookup", () => {
     const fallback = folder("empty");
     expect(findCli("gh", { pathValue: fallback, loginFolders: [], folders: [fallback], cwd: "/" })).toBeNull();
@@ -140,6 +155,17 @@ describe.if(posix)("what a forge CLI spawn runs (forgeCliSpawn)", () => {
     expect(forgeCliSpawn("gh", env)).toEqual({ command: "gh", env });
     program(empty, "git");
     expect(forgeCliSpawn("git", env)).toEqual({ command: "git", env });
+  });
+
+  test("a gh only where the lookup refuses to look: the bare name is returned for spawning, the env unchanged", () => {
+    const open = folder("open", 0o777);
+    program(open, "gh");
+    setCliLookupFoldersForTests({ folders: [open] });
+    const env = { PATH: `.:${open}`, GH_PROMPT_DISABLED: "1" };
+    const spawnAs = forgeCliSpawn("gh", env);
+    expect(spawnAs.command).toBe("gh");
+    expect(spawnAs.env).toBe(env);
+    expect(env).toEqual({ PATH: `.:${open}`, GH_PROMPT_DISABLED: "1" });
   });
 
   test("a gh installed while the process runs is found on the next lookup; a kept one that went is looked up again", () => {

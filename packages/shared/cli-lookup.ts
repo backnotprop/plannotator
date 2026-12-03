@@ -10,7 +10,10 @@
  * them (the Inbox's agent launches do; `setLoginPathFolders`; no shell is ever run here), then a fixed list of
  * well-known folders (`wellKnownCliFolders`). Only absolute folders count: an empty or relative PATH entry, the
  * current working folder and a world-writable folder are skipped, and only a regular executable file that is not
- * world-writable is taken. Windows is left to the system's own PATH lookup (`findCli` answers null there).
+ * world-writable is taken. So the lookup itself never returns a path in the working folder, in a relative PATH entry,
+ * or in a world-writable folder or file. When it finds nothing, the caller starts the bare name as before, and the
+ * runtime's own PATH search applies (`forgeCliSpawn`). Windows is left to the system's own PATH lookup (`findCli`
+ * answers null there).
  *
  * Bun-free and Node-safe: vendored into the Pi extension (apps/pi-extension/vendor.sh).
  */
@@ -28,7 +31,7 @@ export interface CliLookup {
   loginFolders?: readonly string[];
   /** The fixed fallback folders (default: `wellKnownCliFolders` for this home and platform). */
   folders?: readonly string[];
-  /** Never taken from (default: `process.cwd()`). */
+  /** The lookup never returns a program in this folder (default: `process.cwd()`). */
   cwd?: string;
 }
 
@@ -171,7 +174,8 @@ export function isForgeCli(command: string): command is "gh" | "glab" {
  * What to spawn for `command` with the child environment `env`: for `gh` or `glab` found by `findCliCached`, its
  * absolute path, and when it was found outside `env`'s PATH, `env` with that folder put first on PATH (gh runs git
  * and credential helpers, which may live beside it). Anything else, Windows, or a CLI found nowhere: `command` and
- * `env` as they were, so a missing CLI fails exactly as before (exit 127, "not found").
+ * `env` as they were, so the bare name is started as before: the runtime's own PATH search applies (the lookup's
+ * skips do not), and a missing CLI fails exactly as before (exit 127, "not found").
  */
 export function forgeCliSpawn<E extends Record<string, string | undefined>>(command: string, env: E): { command: string; env: E } {
   if (!isForgeCli(command) || process.platform === "win32") return { command, env };
