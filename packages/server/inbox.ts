@@ -135,6 +135,7 @@ import {
   savedExperimental,
   parseInboxToolEnv,
   resolveInboxPhones,
+  resolveInboxPublicUrl,
   resolveInboxTool,
   saveConfig,
   configuredInboxTool,
@@ -466,6 +467,7 @@ import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-ne
 /** What's new's releases panel (inbox-whats-new-releases.ts). */
 const INBOX_WHATS_NEW_RELEASES_PATH = "/api/inbox/whats-new/releases";
 import { inboxCanonicalBaseUrl, inboxCanonicalRedirect } from "./inbox-canonical";
+import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
 import { createInboxWindows, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
@@ -1408,6 +1410,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const follows = inboxSessionLineage(previous, home);
   let port = 0;
   let baseUrl = "";
+  // Over your tailnet (packages/server/inbox-tailscale.ts), made once the port is known.
+  let tailscale: InboxTailscale;
+  // The links agents are handed: the address the person set, else the tailnet's while it serves, else baseUrl
+  // (inbox-agent-links.ts). The window, the registry and the startup line keep baseUrl.
+  const publicUrl = resolveInboxPublicUrl(loadConfig());
+  const agentBaseUrl = () => inboxAgentBaseUrl({ configured: publicUrl, tailnet: tailscale?.url() ?? null, local: baseUrl });
   let portChanged = false;
   const statusListeners = new Set<(restartAgents: InboxRestartAgents) => void>();
   /**
@@ -1992,7 +2000,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   const mcpContext: InboxMcpContext = {
     store,
-    baseUrl: () => baseUrl,
+    baseUrl: agentBaseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
     recordAttachments: (paths, project, base) =>
@@ -4987,7 +4995,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waits for are read from the store (`pendingReplies`), so a reply is handed
   // out again on every poll until it is delivered or an agent read it, and it
   // survives an Inbox restart.
-  const threadPageUrl = (base: string, threadId: string) => `${base}#thread=${threadId}`;
+  const threadPageUrl = (threadId: string) => inboxThreadLink(agentBaseUrl(), threadId);
   /** The session a person's message without `to` goes to: the author of the message it answers. */
   const recipientOf = (reply: InboxMessage): string | null => {
     const parent = reply.reply_to ? store.message(reply.reply_to) : null;
@@ -5114,7 +5122,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         reply_to: reply.reply_to,
         subject,
         body: inboxHandedAwayLine(to),
-        url: threadPageUrl(baseUrl, reply.thread_id),
+        url: threadPageUrl(reply.thread_id),
         handed_away: { to },
       };
     }
@@ -5126,7 +5134,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         reply_to: reply.reply_to,
         subject,
         body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-        url: threadPageUrl(baseUrl, reply.thread_id),
+        url: threadPageUrl(reply.thread_id),
         // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
         tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
         // Added to the thread ("Add instead"): it works alongside the owner.
@@ -5142,7 +5150,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
     // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything.
     if (reply.tidy) {
-      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
+      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(reply.thread_id), tidy: true };
     }
     // A reply the person sent to another session because the one that asked
     // had ended: the wake says so, naming the agent that asked.
@@ -5161,7 +5169,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       reply_to: reply.reply_to,
       subject,
       body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-      url: threadPageUrl(baseUrl, reply.thread_id),
+      url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
       ...(reply.started_by_person && reply.thread_id === reply.id ? { new_thread: true } : {}),
@@ -5637,7 +5645,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store: farHosts.store,
     agents: cloudAgents,
     pin: (session, root, name, host) => live.pinCloud(session, root, name, host),
-    threadUrl: (threadId) => threadPageUrl(baseUrl, threadId),
+    threadUrl: (threadId) => threadPageUrl(threadId),
     ...options.cloudWake,
   });
 
@@ -6390,8 +6398,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Linked machines (inbox-machines.ts): made with the door, once the port is known.
   let machines: InboxMachines;
   let relay: ReturnType<typeof createInboxRelay> | null = null;
-  // Over your tailnet (packages/server/inbox-tailscale.ts), made once the port is known.
-  let tailscale: InboxTailscale;
   let cfAccess: InboxCfAccess | null = null;
   let cfRoutes: ReturnType<typeof createCfAccessRoutes> | null = null;
   const fromCfDoor = new WeakSet<Request>();
@@ -9438,8 +9444,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       if (path === "/" && (req.method === "GET" || req.method === "HEAD")) {
-        // One origin: notification permission is per origin (inbox-canonical.ts).
-        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via);
+        // One origin: notification permission is per origin (inbox-canonical.ts). A browser on this computer at the
+        // tailnet address (an agent's thread link) is sent to it too.
+        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via, fromOwnTailnetNode.has(req));
         if (canonical) return canonical;
         const page = currentWindowPage();
         // A page load (or a refresh) asks for a new release when the answer is
@@ -9707,7 +9714,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // for one of them (kept until it polls, inbox-far-wakes.ts), and that computer's sessions' answers and deliveries here.
       farTags: {
         agents: () => json({ sessions: tagsRoute.liveHere() }),
-        wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(baseUrl, threadId)),
+        wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId)),
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
         swarm: (machine, body) => farSwarmAnswer(swarmCtx, machine, body),
