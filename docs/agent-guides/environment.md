@@ -2,19 +2,20 @@
 
 ### Settings from a project `.env` file
 
-The compiled binary never reads `bunfig.toml` from the folder it starts in, and Bun's own `.env` loading is off (the build flags in project-and-development.md, "No autoloaded files in the binary"). At startup the binary itself reads the `.env` files of the folder it starts in, the same files and order Bun used: `.env.<mode>.local`, `.env.local` (not when the mode is `test`), `.env.<mode>`, then `.env`, where the mode is `NODE_ENV` (default `development`). From them it takes only the settings in the first list below, and only when the real environment does not already set them. `$NAME` in a value is not expanded. The list and the reason for each entry: `PROJECT_ENV_SETTINGS` in `packages/shared/project-env.ts`, applied by `apps/hook/server/project-env-load.ts`, the first import of the CLI entry. The Pi extension runs under Node, which never read `.env` files, and does not read them.
+The compiled CLI never reads `bunfig.toml` from the folder it starts in, and Bun's own `.env` loading is off (the build flags in project-and-development.md, "No autoloaded files in the binary"). At startup the CLI itself reads these `.env` files of the folder it starts in, highest precedence first: `.env.<mode>.local`, `.env.local` (not when the mode is `test`), `.env.<mode>`, then `.env`. The mode is `NODE_ENV` from the real environment when it is exactly `production` or `test`, and `development` otherwise (unset, empty or any other value), which is what Bun 1.4 does. From them it takes only the settings in the first list below, only when the real environment does not already set them, and stores each in the form its consumer reads (an off word lowercased, a number as its digits). Unlike Bun's loader: `$NAME` in a value is not expanded, a quoted value does not span lines (a line whose quote is not closed is skipped), a line over 4096 characters is skipped, and a file over 64 KiB is ignored whole. The list and the reason for each entry: `PROJECT_ENV_SETTINGS` in `packages/shared/project-env.ts`, applied by `apps/hook/server/project-env-load.ts`, the first import of the CLI entry. The Pi extension runs under Node, which never read `.env` files, and does not read them. The self-hosted paste service's binary is the exception: it still reads a `.env` in the folder it starts in (its operator's file).
 
 Read from a project `.env` file (when not set in the real environment):
 
-- `PLANNOTATOR_PORT` (a port number), `PLANNOTATOR_LIVE_PORT` (a port or range)
-- `PLANNOTATOR_FILE_BROWSER_MAX_FILES`, `PLANNOTATOR_GLIMPSE_WIDTH`, `PLANNOTATOR_GLIMPSE_HEIGHT` (positive whole numbers)
+- `PLANNOTATOR_PORT` (a port or range; only when the real environment makes the session local: `PLANNOTATOR_REMOTE` is `0` / `false`, or it is unset and neither `SSH_TTY` nor `SSH_CONNECTION` is set), `PLANNOTATOR_LIVE_PORT` (a port or range)
+- `PLANNOTATOR_FILE_BROWSER_MAX_FILES` (a whole number, held to 1-200000), `PLANNOTATOR_GLIMPSE_WIDTH` (held to 400-8192), `PLANNOTATOR_GLIMPSE_HEIGHT` (held to 300-8192)
 - `PLANNOTATOR_SHARE` (only `disabled`)
+- `PLANNOTATOR_REMOTE` (only `0` or `false`)
 - `PLANNOTATOR_INBOX`, `PLANNOTATOR_INBOX_CONNECT`, `PLANNOTATOR_INBOX_NOTES`, `PLANNOTATOR_REVIEW_PROGRESS`, `PLANNOTATOR_PACKAGE_LOOKUP` (only their off values: `0`, `false`, `off`, `disabled`)
 - `PLANNOTATOR_JINA`, `PLANNOTATOR_ANNOTATE_HISTORY`, `PLANNOTATOR_FEEDBACK_HISTORY`, `PLANNOTATOR_GUIDE_HISTORY` (only `0` or `false`), `PLANNOTATOR_GIT_REMOTE_CHECK` (only `0`, `false` or `disabled`)
 - `PLANNOTATOR_LAUNCH_URL` (only `off`)
-- `DO_NOT_TRACK`, `NO_ANON_PING`
+- `DO_NOT_TRACK`, `NO_ANON_PING` (only a value that opts out)
 
-Only from the real environment: every other variable in this guide, and every variable that is not Plannotator's own (for example `PATH`, `HOME`, `NODE_ENV`, git and gh settings, proxy settings, API keys and tokens).
+Off words are read in any case, with spaces around them ignored. Only from the real environment: every other variable in this guide, and every variable that is not Plannotator's own (for example `PATH`, `HOME`, `NODE_ENV`, `SSH_TTY`, git and gh settings, proxy settings, API keys and tokens).
 
 ### All variables
 

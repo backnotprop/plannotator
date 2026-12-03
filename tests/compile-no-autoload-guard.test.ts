@@ -2,13 +2,17 @@
  * Every `bun build --compile` in the repository turns off Bun's autoloading
  * of `.env`, `bunfig.toml`, tsconfig.json and package.json in the compiled
  * binary (scripts/bun-compile-flags.ts), so the binary takes its settings only
- * from the real environment, whatever folder it starts in.
+ * from the real environment, whatever folder it starts in. One exception,
+ * named below: the self-hosted paste service keeps reading its own `.env`.
  *
- * The scan reads every tracked workflow, script, test, package.json and doc,
- * finds each compile invocation (a `bun build <entry> … --compile` command, or
- * a `'--compile'` element of an argument list) and fails when its logical line
- * (shell `\` continuations joined) lacks one of the flags. Keep the flags on
- * the same line as `--compile`.
+ * The scan reads every tracked workflow, script, test, package.json and doc
+ * and finds each compile invocation: a `build` command whose arguments hold
+ * `--compile` and anything a real command has (an entry, a path, a variable or
+ * another flag), wherever `--compile` sits among them; a `'--compile'` element
+ * of an argument list; or a `Bun.build({ compile })` call. It fails when the
+ * invocation's logical line (shell `\` and PowerShell `` ` `` continuations
+ * joined) lacks one of the flags, or the `Bun.build` call one of the matching
+ * `autoload*: false` options. Keep the flags on the same line as `--compile`.
  * tests/compile-no-autoload.test.ts proves the flags work on the Bun in use.
  */
 import { describe, expect, test } from "bun:test";
@@ -25,14 +29,23 @@ const EXEMPT: Readonly<Record<string, string>> = {
   "packages/ui/utils/codeHighlight.test.ts": "sample text for the code highlighter",
 };
 
+/**
+ * The one compile site that keeps an autoload on purpose: the paste service's
+ * binary is started by its operator, in a folder they choose, and reads their
+ * `.env` (PASTE_PORT, PASTE_DATA_DIR and the rest). It still carries the other flags.
+ */
+const KEEPS_DOTENV = { entry: "apps/paste-service/targets/bun.ts", flag: "--no-compile-autoload-dotenv" } as const;
+
+/** The `Bun.build({ compile })` options that match the flags. */
+const NO_AUTOLOAD_OPTIONS = ["autoloadDotenv", "autoloadBunfig", "autoloadTsconfig", "autoloadPackageJson"] as const;
+
 const SCANNED = /\.(?:ya?ml|[cm]?[jt]sx?|sh|bash|ps1|cmd|bat|md|mdx|toml)$|(?:^|\/)package\.json$/;
 
-/** A `'--compile'` element of an argument list. */
-const ARG_ELEMENT = /['"]--compile['"]\s*[,\]]/;
-/** `bun build <entry> … --compile` on one logical line. */
-const ENTRY_THEN_COMPILE = /\bbuild\s+['"]?[^\s'"`]+\.[cm]?[jt]sx?['"]?(?:\s[^\n]*)?\s--compile(?![\w-])/;
-/** `bun build --compile <entry>`. */
-const COMPILE_THEN_ENTRY = /\bbuild\s+--compile\s+['"]?[^\s'"`]+\.[cm]?[jt]sx?\b/;
+const COMPILE_FLAG = /--compile(?![\w-])/;
+/** A `'--compile'` element of an argument list (quoted or a template literal). */
+const ARG_ELEMENT = /['"`]--compile['"`]\s*[,\]]/;
+/** Where one shell or code command ends. */
+const COMMAND_END = /;|&&|\|\||\||`|\)/;
 
 function trackedFiles(): string[] {
   const out = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: repoRoot, env: { ...process.env } });
@@ -55,12 +68,58 @@ function logicalLines(text: string): { line: number; text: string }[] {
   return result;
 }
 
-function isCompileInvocation(line: string): boolean {
-  return ARG_ELEMENT.test(line) || ENTRY_THEN_COMPILE.test(line) || COMPILE_THEN_ENTRY.test(line);
+/** An argument a real command has besides `build` and `--compile`: a flag, a path or entry, or a variable. */
+function isArgument(token: string): boolean {
+  const t = token.replace(/^['"]+|['",.;:]+$/g, "");
+  if (!t || t === "build" || t === "--compile") return false;
+  return t.startsWith("-") || /[\\/]/.test(t) || /\.[cm]?[jt]sx?$/.test(t) || t.includes("$");
 }
 
-function missingFlags(line: string): string[] {
-  return COMPILE_NO_AUTOLOAD_FLAGS.filter((flag) => !new RegExp(`${flag}(?![\\w-])`).test(line));
+/**
+ * The text from the `build` word of a compile invocation to the end of the
+ * logical line, or null. Prose such as "`bun build --compile` embeds it" has
+ * no argument besides the two words and is not an invocation.
+ */
+function compileCommand(line: string): string | null {
+  if (ARG_ELEMENT.test(line)) return line;
+  for (const match of line.matchAll(/\bbuild\b/g)) {
+    const rest = line.slice(match.index);
+    const command = rest.split(COMMAND_END)[0];
+    if (COMPILE_FLAG.test(command) && command.split(/\s+/).some(isArgument)) return rest;
+  }
+  return null;
+}
+
+function isCompileInvocation(line: string): boolean {
+  return compileCommand(line) !== null;
+}
+
+function missingFlags(command: string): string[] {
+  return COMPILE_NO_AUTOLOAD_FLAGS.filter((flag) => !new RegExp(`${flag}(?![\\w-])`).test(command))
+    .filter((flag) => !(flag === KEEPS_DOTENV.flag && command.includes(KEEPS_DOTENV.entry)));
+}
+
+/** Each `Bun.build(...)` call's text that sets `compile`, with its line number. */
+function bunBuildCompileCalls(text: string): { line: number; text: string }[] {
+  const calls: { line: number; text: string }[] = [];
+  for (const match of text.matchAll(/\bBun\.build\s*\(/g)) {
+    let depth = 0;
+    let end = match.index;
+    for (let i = match.index + match[0].length - 1; i < text.length && i < match.index + 20_000; i++) {
+      if (text[i] === "(") depth++;
+      else if (text[i] === ")" && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    const call = text.slice(match.index, end + 1);
+    if (/\bcompile\s*:/.test(call)) calls.push({ line: text.slice(0, match.index).split("\n").length, text: call });
+  }
+  return calls;
+}
+
+function missingOptions(call: string): string[] {
+  return NO_AUTOLOAD_OPTIONS.filter((option) => !new RegExp(`\\b${option}\\s*:\\s*false\\b`).test(call));
 }
 
 describe("compiled binaries do not autoload files from the folder they start in", () => {
@@ -68,18 +127,34 @@ describe("compiled binaries do not autoload files from the folder they start in"
     expect(isCompileInvocation("bun build apps/hook/server/index.ts --compile --outfile x")).toBe(true);
     expect(isCompileInvocation("bun build ../../apps/hook/server/index.ts --target bun --compile --outfile dist/plannotator")).toBe(true);
     expect(isCompileInvocation("bun build --compile ./cli.ts")).toBe(true);
+    expect(isCompileInvocation("bun build --minify --compile ./cli.ts")).toBe(true);
+    expect(isCompileInvocation("bun build --compile --target=bun-linux-x64 ./cli.ts")).toBe(true);
+    expect(isCompileInvocation('bun build "$ENTRY" --compile')).toBe(true);
+    expect(isCompileInvocation("run: bun run build:hook && bun build apps/x.ts --compile --outfile y")).toBe(true);
     expect(isCompileInvocation(`spawnSync('bun', ['build', 'apps/hook/server/index.ts', '--compile', '--define', x])`)).toBe(true);
     expect(isCompileInvocation(`    '--compile',`)).toBe(true);
+    expect(isCompileInvocation("    `--compile`,")).toBe(true);
     expect(isCompileInvocation("which `bun build --compile` embeds like the HTML pages")).toBe(false);
+    expect(isCompileInvocation("doesn't work the same way (e.g., bun build --compile).")).toBe(false);
+    expect(isCompileInvocation('Built by: "bun build --compile, six targets (release.yml)"')).toBe(false);
     expect(isCompileInvocation(`.filter((c) => c.includes("--compile"))`)).toBe(false);
     expect(isCompileInvocation("bun build apps/x.ts --compile-exec-argv=--smol")).toBe(false);
     const continued = logicalLines("bun build apps/x.ts --compile \\\n  --no-compile-autoload-dotenv \\\n  --outfile y\n");
     expect(continued[0].text).toContain("--no-compile-autoload-dotenv");
-    expect(missingFlags(continued[0].text)).toEqual([
+    expect(missingFlags(compileCommand(continued[0].text)!)).toEqual([
       "--no-compile-autoload-bunfig",
       "--no-compile-autoload-tsconfig",
       "--no-compile-autoload-package-json",
     ]);
+    // The paste service may leave out only the dotenv flag.
+    expect(missingFlags("bun build apps/paste-service/targets/bun.ts --compile --outfile p")).toEqual([
+      "--no-compile-autoload-bunfig",
+      "--no-compile-autoload-tsconfig",
+      "--no-compile-autoload-package-json",
+    ]);
+    const calls = bunBuildCompileCalls('await Bun.build({\n  entrypoints: ["x.ts"],\n  compile: { target: "bun", autoloadDotenv: false },\n});\nawait Bun.build({ entrypoints: ["y.ts"], target: "node" });\n');
+    expect(calls.length).toBe(1);
+    expect(missingOptions(calls[0].text)).toEqual(["autoloadBunfig", "autoloadTsconfig", "autoloadPackageJson"]);
   });
 
   test("every bun build --compile in the repository carries the no-autoload flags", () => {
@@ -90,12 +165,21 @@ describe("compiled binaries do not autoload files from the folder they start in"
     for (const file of files) {
       if (EXEMPT[file]) continue;
       const text = readFileSync(join(repoRoot, file), "utf8");
-      if (!text.includes("--compile")) continue;
-      for (const { line, text: logical } of logicalLines(text)) {
-        if (!isCompileInvocation(logical)) continue;
-        invocations.push(`${file}:${line}`);
-        const missing = missingFlags(logical);
-        if (missing.length) findings.push(`${file}:${line} lacks ${missing.join(" ")}`);
+      if (text.includes("--compile")) {
+        for (const { line, text: logical } of logicalLines(text)) {
+          const command = compileCommand(logical);
+          if (command === null) continue;
+          invocations.push(`${file}:${line}`);
+          const missing = missingFlags(command);
+          if (missing.length) findings.push(`${file}:${line} lacks ${missing.join(" ")}`);
+        }
+      }
+      if (text.includes("Bun.build")) {
+        for (const call of bunBuildCompileCalls(text)) {
+          invocations.push(`${file}:${call.line}`);
+          const missing = missingOptions(call.text);
+          if (missing.length) findings.push(`${file}:${call.line} Bun.build compile lacks ${missing.map((option) => `${option}: false`).join(", ")}`);
+        }
       }
     }
     // The release workflow alone compiles 12 binaries; a scan that finds few has stopped seeing them.
