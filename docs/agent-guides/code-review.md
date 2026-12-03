@@ -234,6 +234,36 @@ session, with `withReviewDirectory` naming the active directory at submission wh
 (a bare approval stays bare). File operations, AI jobs and persistence continue
 using the resulting `gitContext.cwd` / workspace root.
 
+### Opening on a saved guide (`review --guide <id>`)
+
+`plannotator review --guide <id> [PR_URL]` (the `plannotator` tool's `options.guide`,
+`/plannotator-review` on OpenCode and Pi, and the Claude Code mod's take-over of
+that Bash command) opens the page on a guide already saved for that review, the
+id `plannotator guide import` prints with the ready-to-run command. Shared logic
+is `packages/shared/review-guide-open.ts` (vendored to Pi). `parseReviewArgs`
+takes any word; both review servers then look the id up on the session's own
+shelf (`assertReviewGuide` over `GuideStoreSession.locateEnvelope`) right after
+the guide store is built and before anything listens. An unknown id, a file name
+such as `guide.json` or a guide saved for another repository or PR throws
+`ReviewGuideError` (one line naming `plannotator guide import` and
+`plannotator guide list`), after running `onCleanup`; the CLI exits 1 with that
+line (`exitOnPortInUse`), so the tool answers "could not open" with it, Pi
+notifies it and OpenCode logs it. Nothing is read from a path or fetched.
+
+Only the reader's URL carries `?guide=<id>` (`reviewReaderUrl`): the URL
+`onReady` gets (ready line, ready file, browser open), Pi's `readerUrl`, and the
+tailnet and Cloudflare Access addresses (`handleTailscaleReady` /
+`handleCloudflareAccessReady` add it to the served URL); the server's own `url`,
+which `registerCliSession` records and hosts match by, stays bare. The page
+(`useOpenGuideFromUrl`) reads the query of its first render and opens
+`saved:<id>` once the first `/api/diff` has answered (`origin` set), after the
+review-context effect that clears a saved guide, so that effect cannot undo it.
+A CLI older than this refuses the flag (`Unknown review option: --guide`, since
+0.27.13), so a newer tool on an older CLI fails to open rather than opening the
+plain review. Tests: `packages/server/review-open-guide.test.ts` and its Pi
+mirror, `review-guide-open.test.ts`, the import case in `guide-cli.test.ts`, and
+the DOM test `hooks/guide/useOpenGuideFromUrl.test.tsx`.
+
 ### Review header decision control (agent mode)
 
 The agent-destination review header uses the same adaptive split control the annotate surfaces

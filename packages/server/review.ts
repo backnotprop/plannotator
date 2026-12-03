@@ -154,6 +154,7 @@ import {
 import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "./guide/guide-review";
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "./guide/guide-share";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "@plannotator/shared/guide-store";
+import { assertReviewGuide, reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import {
   buildGuideSnapshot,
@@ -307,6 +308,12 @@ export interface ReviewServerOptions {
    * deliberately not persisted.
    */
   openStatePinned?: boolean;
+  /**
+   * `review --guide <id>`: a guide saved for this review. Checked at start
+   * (`ReviewGuideError` when it is not on this review's shelf); the URL
+   * `onReady` gets then carries `?guide=<id>`, the returned `url` stays bare.
+   */
+  guide?: string;
   /** Freshness token captured atomically with the initial provider patch. */
   initialFingerprint?: string;
   initialFileIdentities?: Record<string, string>;
@@ -325,7 +332,7 @@ export interface ReviewServerOptions {
   approvalNotesSupported?: boolean;
   /** Custom base URL for share links (default: https://share.plannotator.ai) */
   shareBaseUrl?: string;
-  /** Called when server starts with the URL, remote status, and port */
+  /** Called when server starts with the URL the reader opens, remote status, and port */
   onReady?: (url: string, isRemote: boolean, port: number) => void | Promise<void>;
   /** OpenCode client for querying available agents (OpenCode only) */
   opencodeClient?: OpencodeClient;
@@ -522,6 +529,16 @@ export async function startReviewServer(
     getFallbackDir: () => workspace?.root ?? options.agentCwd ?? process.cwd(),
     writesEnabled: () => resolveGuideHistory(loadConfig()),
   });
+  // `--guide <id>`: a wrong id stops the start before anything listens, and
+  // gives back what the caller prepared (a PR's temp worktree).
+  if (options.guide !== undefined) {
+    try {
+      await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+    } catch (error) {
+      try { await options.onCleanup?.(); } catch { /* best effort */ }
+      throw error;
+    }
+  }
 
   /** Job fields the store persists for export provenance (engine/model already on the job). */
   const guideSaveJob = (job: AgentJobInfo) => ({
@@ -4661,7 +4678,8 @@ export async function startReviewServer(
   // loopback server keeps listening and the session hangs forever.
   if (onReady) {
     try {
-      await onReady(serverUrl, isRemote, port);
+      // The reader's URL (with `?guide=` when asked); the returned url stays bare.
+      await onReady(reviewReaderUrl(serverUrl, options.guide), isRemote, port);
     } catch (error) {
       stop();
       throw error;
