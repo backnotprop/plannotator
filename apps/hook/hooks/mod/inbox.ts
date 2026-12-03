@@ -767,7 +767,7 @@ export class TranscriptContinuedIn {
   private readonly fullLookFailed = new Map<string, { inARow: number; retryAt: number }>()
 
   constructor(
-    private readonly host: Pick<Host, 'run' | 'now'>,
+    private readonly host: Pick<Host, 'run' | 'now'> & Partial<Pick<Host, 'debug'>>,
     private readonly sessionId: string,
     /** Where this session's transcript may be (`claudeTranscriptPaths`): their folders are looked in. */
     private readonly candidates: () => Promise<readonly string[]>,
@@ -786,6 +786,10 @@ export class TranscriptContinuedIn {
       if (folder && folder !== path && !folders.includes(folder)) folders.push(folder)
     }
     const handovers: { from: string; to: string }[] = []
+    /** Debug log only: looks that read the whole folder (the rest read only recent records). */
+    let fullLooks = 0
+    /** Debug log only: each failed look, full or recent, with the shell's exit code or `stopped` (it threw: the time ran out, or it never ran). */
+    const lookFailures: string[] = []
     for (const folder of folders) {
       const failed = this.fullLookFailed.get(folder)
       const fullLook = !failed || now >= failed.retryAt
@@ -794,6 +798,8 @@ export class TranscriptContinuedIn {
       const result = await this.host
         .run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, String(readBytes), String(files)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
         .catch(() => null)
+      if (fullLook) fullLooks += 1
+      if (result?.exitCode !== 0) lookFailures.push(`${fullLook ? 'full' : 'recent'} ${result ? `exit ${result.exitCode}` : 'stopped'}`)
       if (result?.exitCode === 0) {
         if (fullLook) this.fullLookFailed.delete(folder)
         handovers.push(...transcriptHandoversOf(result.stdout))
@@ -807,6 +813,14 @@ export class TranscriptContinuedIn {
     }
     const line = transcriptContinuedLineOf(handovers, this.sessionId)
     if (line.length > 0) this.settled = line
+    // Debug log only (#4208): whether this session found the one handed over to it, and if not, whether a look failed.
+    // Ids and counts, never a path or a transcript's words.
+    if (this.host.debug) {
+      const took = (await this.host.now()) - now
+      const outcome = line.length > 0 ? `continues ${line.join(', ')}` : 'nothing found'
+      const failures = lookFailures.length > 0 ? `, ${lookFailures.length} failed (${lookFailures.join(', ')})` : ''
+      this.host.debug(`inbox: continued-in look ${this.looks} for ${this.sessionId}: ${outcome}; ${folders.length} folders (${fullLooks} full, ${folders.length - fullLooks} recent)${failures}; ${took} ms`)
+    }
     return line
   }
 }
@@ -1930,7 +1944,8 @@ export class InboxLink {
         const known = this.pending.get(command.id)
         // A later poll carries `now` once the person pressed Send now: the newest command wins.
         if (known && known.now === command.now) continue
-        this.host.debug(`inbox: ${command.type} ${command.id} for this session${command.now ? ' (send now)' : ''}`)
+        // The session this link polls as (#4208: which of a conversation's ids was handed it).
+        this.host.debug(`inbox: ${command.type} ${command.id} for this session (${this.agent.session})${command.now ? ' (send now)' : ''}`)
         this.pending.set(command.id, command)
       }
     } finally {

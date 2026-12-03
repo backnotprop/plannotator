@@ -134,7 +134,7 @@ test.skipIf(!hasDom)('Add tag sits under Star thread with the thread’s tag cou
   draw(<RowMenuWith rows={rows} />);
   await rightClick(document.querySelector('[data-thread-id="a"]')!);
   await until(() => !!menu(), 'the menu');
-  expect(labels().slice(0, 2)).toEqual(['Star thread', 'Add tag1']);
+  expect(labels().slice(0, 3)).toEqual(['Open in its own tab', 'Star thread', 'Add tag1']);
   await press(menu()!.querySelector('[data-add-tag-item]'));
   await until(() => !!menu()?.querySelector('[data-add-tag-list]'), 'the tags');
   expect(menu()!.querySelector('[data-add-tag-back]')?.textContent).toBe('Add tag');
@@ -219,7 +219,7 @@ test.skipIf(!hasDom)('with Add to Priority and Add tag above it, Snooze by keybo
     const button = document.querySelector<HTMLElement>('[data-thread-id="a"]')!;
     await rightClick(button);
     await until(() => !!menu(), 'the menu');
-    expect(labels().slice(0, 3)).toEqual(['Star thread', 'Add to Priority', 'Add tag']);
+    expect(labels().slice(0, 4)).toEqual(['Open in its own tab', 'Star thread', 'Add to Priority', 'Add tag']);
     await press(menu()!.querySelector('[data-row-action="snooze"]'));
     const times = () => [...(menu()?.querySelectorAll<HTMLElement>('[data-snooze-choice]') ?? [])];
     await until(() => document.activeElement === times()[0], 'focus on the first time');
@@ -239,7 +239,7 @@ test.skipIf(!hasDom)('in a tag’s list a row in it offers Remove from <tag>; a 
   draw(<RowMenuWith rows={rows} listed={RELEASE} calls={calls} />);
   await rightClick(document.querySelector('[data-thread-id="a"]')!);
   await until(() => !!menu(), 'the menu');
-  expect(labels().slice(0, 3)).toEqual(['Star thread', 'Add tag1', 'Remove from Release']);
+  expect(labels().slice(0, 4)).toEqual(['Open in its own tab', 'Star thread', 'Add tag1', 'Remove from Release']);
   await press(menu()!.querySelector(`[data-tag-remove="${RELEASE.id}"]`));
   expect(calls).toEqual(['remove Release a']);
   await until(() => !menu(), 'the menu to close');

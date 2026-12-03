@@ -82,6 +82,7 @@ import { useResizablePanel } from '@plannotator/ui/hooks/useResizablePanel';
 import { useCodeAnnotationDraft, type CodeDraftMergeItems, type CodeDraftTargetState } from '@plannotator/ui/hooks/useCodeAnnotationDraft';
 import { useGitAdd } from './hooks/useGitAdd';
 import { useHasSavedGuides } from './hooks/guide/useHasSavedGuides';
+import { useOpenGuideFromUrl } from './hooks/guide/useOpenGuideFromUrl';
 import { generateId } from './utils/generateId';
 import { parseDiagramEngineUrls } from './utils/diagramEngine';
 import { parseSemDiffAdvert } from './semDiff/protocol';
@@ -2542,6 +2543,11 @@ const ReviewApp: React.FC = () => {
     }
   }, [guideOpen, origin, activeGuideJobId]);
 
+  // `review --guide <id>`: open on that saved guide once the first diff has
+  // loaded. Declared after the context-switch clear above, which runs in the
+  // same commit and must not undo it.
+  useOpenGuideFromUrl(!!origin, handleOpenGuide, window.location.search);
+
   // Open the combined PR overview (summary + checks + comments) as a center dock panel
   const openPROverviewPanel = useCallback(() => {
     const api = dockApi;
@@ -3572,6 +3578,25 @@ const ReviewApp: React.FC = () => {
       syncPlatformViewed([filePath], willBeViewed);
       return next;
     });
+  }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
+
+  // A folder's right-click "Mark N files viewed" (or "not viewed"): the per-file
+  // Viewed checkbox's gesture for each file it changes (persist, auto-view
+  // suppression, the platform's Viewed state in PR mode).
+  const handleSetFilesViewed = useCallback((paths: string[], viewed: boolean) => {
+    const changed = paths.filter(path => viewedFilesRef.current.has(path) !== viewed);
+    if (changed.length === 0) return;
+    setViewedFiles(prev => {
+      const next = new Set(prev);
+      for (const path of changed) {
+        if (viewed) next.add(path);
+        else next.delete(path);
+      }
+      return next;
+    });
+    for (const path of changed) applyAutoViewSuppression(path, viewed);
+    persistViewed(changed, viewed);
+    syncPlatformViewed(changed, viewed);
   }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
 
   // Auto-mark-viewed. The marker never decides anything the reviewer can't
@@ -6491,6 +6516,7 @@ const ReviewApp: React.FC = () => {
                 onDoubleClickFile={(index) => completeNavigatorSelection(() => handleFilePinned(index))}
                 annotations={allAnnotations}
                 viewedFiles={viewedFiles}
+                onSetFilesViewed={handleSetFilesViewed}
                 hideViewedFiles={hideViewedFiles}
                 onToggleHideViewed={() => setHideViewedFiles(prev => !prev)}
                 showViewedControls={reviewShowViewedControls}

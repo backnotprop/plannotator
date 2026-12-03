@@ -492,7 +492,15 @@ cancelled). With `PLANNOTATOR_MOD_DEBUG=1` each `session.end` logs its
 `sessionId`, `agentId`, reason and whether it disposed, a rebuild or re-arm
 logs a `self-heal:` line, and each reason a waiting reply is not submitted
 (`inbox: not delivering <id>: <reason>`, at most once a minute per reason)
-is logged. The launch
+is logged. For a conversation that goes on under a new session id (#4208),
+each instance a module makes logs the session it serves now and the one
+before (`inbox: this module serves session …`; every line carries its
+module's tag and its process's pid, so a reloaded module, a second process
+on one conversation and one process moving between its ids read apart), each
+item handed to the link names the session it polled as, and each
+`continued-in` look logs what it found, how many folders it read in full and
+how many only for recent records, and which of those looks failed with which
+exit code (ids, counts and exit codes, never a path). The launch
 directory is created owner-only (`umask 077`, `chmod 700`) before `stdin` is
 written; once a decision is delivered its files are removed (`cleanupArgv`),
 except `feedback.md`, which Claude reads afterwards. A launch whose server
@@ -595,7 +603,9 @@ or not. A live server always keeps its record; this session's dead servers are
 left to the timer, which reports them. The store is read again before the
 write, so a record another process added meanwhile is kept.
 The debug log (`PLANNOTATOR_MOD_DEBUG=1`) is appended (`debugAppendArgv`,
-O_APPEND) with a per-process tag on every line, because rewriting the whole
+O_APPEND) with a tag on every line (`[<per-module-load hex> pid <pid>]`;
+the pid is the shell's parent, asked twice as for the launch lease, `?` when
+unknown), because rewriting the whole
 file from each process's own buffer clobbered the other's lines and left NUL
 bytes. Past 1 MiB it is rotated to `debug.log.1` under a lock
 (`debug.log.rotating`, mkdir; one older than a minute is a dead writer's) with

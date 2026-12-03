@@ -1898,6 +1898,7 @@
       "ProjectFolder.id",
       "ProjectFolder.key",
       "ProjectFolder.listed",
+      "ProjectFolder.look",
       "ProjectFolder.machine",
       "ProjectFolder.merged_into",
       "ProjectFolder.name",

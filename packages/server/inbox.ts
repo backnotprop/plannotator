@@ -135,6 +135,7 @@ import {
   savedExperimental,
   parseInboxToolEnv,
   resolveInboxPhones,
+  resolveInboxPublicUrl,
   resolveInboxTool,
   saveConfig,
   configuredInboxTool,
@@ -413,7 +414,7 @@ import { createPullRiskAuto, type PullRiskAuto } from "./inbox-pull-risk-auto";
 import { lastStartedReviewAgent, pullRiskAutoAgent, pullRiskAutoSettled, pullRiskAutoStart } from "./inbox-pull-risk-auto-start";
 import { createPullAvatars, type PullAvatarOptions } from "./inbox-pull-avatars";
 import { pullMediaResponse, pullMediaSizesResponse } from "./inbox-pull-media";
-import { createProjectPictures, pictureSources, type ProjectPictureOptions } from "./inbox-project-pictures";
+import { createProjectPictures, parseProjectLook, pictureSources, type ProjectPictureOptions } from "./inbox-project-pictures";
 import { INBOX_INITIATIVE_PEEK_THREADS, INBOX_PULL_OWNER_KEYS_MAX, inboxPullIsOpen, inboxPullItems, inboxPullSafeBranch, inboxPullStacks, inboxReviewLandingChanges, inboxReviewLinkOf, inboxReviewRows, inboxReviewStartOf, type InboxPullReason, type InboxReviewStart, inboxPullRepoKey } from "@plannotator/core/inbox-types";
 import { createInboxPullStates, createInboxReviewIndex, readInboxReviewLink } from "./inbox-reviews";
 import { INBOX_PULL_ASKS, inboxPullRiskAutoOf, inboxPullRefOfKey, inboxPullUrlOfKey, isInboxPullAsk, type InboxPull, type InboxPullLink } from "@plannotator/core/inbox-types";
@@ -468,7 +469,8 @@ import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-ne
 /** What's new's releases panel (inbox-whats-new-releases.ts). */
 const INBOX_WHATS_NEW_RELEASES_PATH = "/api/inbox/whats-new/releases";
 import { inboxCanonicalBaseUrl, inboxCanonicalRedirect } from "./inbox-canonical";
-import { createInboxWindows, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
+import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
+import { createInboxWindows, parseThreadTab, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
@@ -1410,6 +1412,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const follows = inboxSessionLineage(previous, home);
   let port = 0;
   let baseUrl = "";
+  // Over your tailnet (packages/server/inbox-tailscale.ts), made once the port is known.
+  let tailscale: InboxTailscale;
+  // The links agents are handed: the address the person set, else the tailnet's while it serves, else baseUrl
+  // (inbox-agent-links.ts). The window, the registry and the startup line keep baseUrl.
+  const publicUrl = resolveInboxPublicUrl(loadConfig());
+  const agentBaseUrl = () => inboxAgentBaseUrl({ configured: publicUrl, tailnet: tailscale?.url() ?? null, local: baseUrl });
   let portChanged = false;
   const statusListeners = new Set<(restartAgents: InboxRestartAgents) => void>();
   /**
@@ -1996,7 +2004,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   const mcpContext: InboxMcpContext = {
     store,
-    baseUrl: () => baseUrl,
+    baseUrl: agentBaseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
     recordAttachments: (paths, project, base) =>
@@ -2201,14 +2209,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const combined = store.combinedInto(project.id).map(({ id, name, root }) => ({ id, name, root }));
       // A snoozed thread is listed (its project stays, for the band) and not unread (nothing shows until it is back).
       const unread = mine.filter((row) => row.unread && !inboxRowSnoozed(row)).length;
-      // When its letter mark's picture was set (Set picture…), additive: the window's key for the picture.
+      // When its letter mark's picture was set (Set icon… → Your own…), additive: the window's key for the picture.
       const picture = projectPictures.uploadedAt(project.id);
+      // Its icon picked with Set icon… (a glyph on one of eight colours), additive: an older window passes over it.
+      const look = projectPictures.look(project.id);
       // Its git origin's host (null: a remote that names none), additive and only for a project with a repo: the window
       // links an owner/repo#123 in a repoless thread on the host most projects use. `peek` never runs git.
       const repo = repos.peek(project.root);
       // Its tags, additive and only when there are any.
       const tags = tagsOf?.(project.id) ?? [];
-      return { ...project, ...(tags.length > 0 ? { tags } : {}), ...(combined.length > 0 ? { combined } : {}), ...(picture !== undefined ? { picture } : {}), ...(repo ? { repo_host: repo.host, ...(gitlabRemote(repo.host) ? { repo_forge: "gitlab" as const } : {}) } : {}), threads: mine.length, unread, listed: mine.length - archived, archived };
+      return { ...project, ...(tags.length > 0 ? { tags } : {}), ...(combined.length > 0 ? { combined } : {}), ...(picture !== undefined ? { picture } : {}), ...(look ? { look } : {}), ...(repo ? { repo_host: repo.host, ...(gitlabRemote(repo.host) ? { repo_forge: "gitlab" as const } : {}) } : {}), threads: mine.length, unread, listed: mine.length - archived, archived };
     });
   };
 
@@ -4998,7 +5008,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // waits for are read from the store (`pendingReplies`), so a reply is handed
   // out again on every poll until it is delivered or an agent read it, and it
   // survives an Inbox restart.
-  const threadPageUrl = (base: string, threadId: string) => `${base}#thread=${threadId}`;
+  const threadPageUrl = (threadId: string) => inboxThreadLink(agentBaseUrl(), threadId);
   /** The session a person's message without `to` goes to: the author of the message it answers. */
   const recipientOf = (reply: InboxMessage): string | null => {
     const parent = reply.reply_to ? store.message(reply.reply_to) : null;
@@ -5125,7 +5135,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         reply_to: reply.reply_to,
         subject,
         body: inboxHandedAwayLine(to),
-        url: threadPageUrl(baseUrl, reply.thread_id),
+        url: threadPageUrl(reply.thread_id),
         handed_away: { to },
       };
     }
@@ -5137,7 +5147,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         reply_to: reply.reply_to,
         subject,
         body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-        url: threadPageUrl(baseUrl, reply.thread_id),
+        url: threadPageUrl(reply.thread_id),
         // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
         tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
         // Added to the thread ("Add instead"): it works alongside the owner.
@@ -5153,7 +5163,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
     // Tidy: the note's body is the whole wake (inboxWakeText words it); never a reply to anything.
     if (reply.tidy) {
-      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(baseUrl, reply.thread_id), tidy: true };
+      return { type: "message", id: reply.id, thread_id: reply.thread_id, reply_to: null, subject: isInboxCombineRun(reply.tidy.id) ? "Combine" : "Tidy", body: reply.body, url: threadPageUrl(reply.thread_id), tidy: true };
     }
     // A reply the person sent to another session because the one that asked
     // had ended: the wake says so, naming the agent that asked.
@@ -5172,7 +5182,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       reply_to: reply.reply_to,
       subject,
       body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
-      url: threadPageUrl(baseUrl, reply.thread_id),
+      url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
       ...(reply.started_by_person && reply.thread_id === reply.id ? { new_thread: true } : {}),
@@ -5214,66 +5224,84 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const requested = typeof body.waitMs === "number" && Number.isFinite(body.waitMs) ? body.waitMs : 0;
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
     // Step 8: a polling session is live (New message can reach it) while its poll is held.
-    const answered = await live.pollStarted(session, bridgeHost(body), body);
-    const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
-    // Tags: what this session was only tagged in goes to a connection that words it truthfully.
-    const tags = body[INBOX_TAGS_POLL_FIELD] === true;
-    // A busy session that can take an item mid-turn: what has waited long enough goes in now.
-    const steer = live.deliveryConnectionOf(session);
-    if (sendNow && steer?.busy === true && steer.send_now) autoSendFor(session, tags);
-    // What waits for this session, and for the sessions its conversation continues that no longer poll
-    // (`continues`, inbox-continuations.ts): each worded for the session it waits for.
-    // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
-    const t3Thread = bridgeHost(body) === INBOX_T3_HOST;
-    const handedOut = () => {
-      const t3Handed = t3Thread ? new Set(store.handover.handedTo(session)) : null;
-      // Nor anything the T3 wake works on now or holds a `t3 thread send` claim for (on disk: across restarts too).
-      return live.pendingOf(session, { tags }).filter((item) => !withdrawnTidy(item.message) && !t3Handed?.has(item.message.id) && !(t3Thread && t3Wake.holds(item.as, item.message)));
+    const started = await live.pollStarted(session, bridgeHost(body), body);
+    // Released once, whatever happens (#4208): a poll that threw before it answered left its session live until a restart,
+    // so the person's new threads went to a session that never read them. Released twice, it would end another poll's hold.
+    let released = false;
+    const answered = () => {
+      if (released) return;
+      released = true;
+      started();
     };
-    const commands = (items = handedOut()) => {
-      // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag.
-      const list = [...items.map((item) => replyCommand(item.message, sendNow, item.as)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
-      // Handed an item for the running turn: an older connection does not poll again until it goes in.
-      if (body[INBOX_STEER_POLLS_POLL_FIELD] !== true && list.some((command) => command.now === true)) live.steerHanded(session);
-      return list;
-    };
-    // Ask AI: said on every answer until the client connects, so an answer that no one read loses nothing.
-    const askWaits = () => (ask.waits(session) ? { [INBOX_ASK_WAITS_FIELD]: true } : {});
-    // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
-    // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
-    const reloadOffer = () => live.reloadAnswerFor(session, body);
-    const items = handedOut();
-    const now = commands(items);
-    if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-    if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
-      answered();
-      return json({ commands: now, ...askWaits(), ...reloadOffer() });
-    }
-    return new Promise<Response>((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        unsubscribe();
-        stopFarWakes();
-        stopAskWaits();
-        req.signal.removeEventListener("abort", finish);
-        answered();
-        resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
+    // Set once a held poll's listeners are all in place: from then on its `finish` releases it.
+    let held = false;
+    try {
+      const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
+      // Tags: what this session was only tagged in goes to a connection that words it truthfully.
+      const tags = body[INBOX_TAGS_POLL_FIELD] === true;
+      // A busy session that can take an item mid-turn: what has waited long enough goes in now.
+      const steer = live.deliveryConnectionOf(session);
+      if (sendNow && steer?.busy === true && steer.send_now) autoSendFor(session, tags);
+      // What waits for this session, and for the sessions its conversation continues that no longer poll
+      // (`continues`, inbox-continuations.ts): each worded for the session it waits for.
+      // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
+      const t3Thread = bridgeHost(body) === INBOX_T3_HOST;
+      const handedOut = () => {
+        const t3Handed = t3Thread ? new Set(store.handover.handedTo(session)) : null;
+        // Nor anything the T3 wake works on now or holds a `t3 thread send` claim for (on disk: across restarts too).
+        return live.pendingOf(session, { tags }).filter((item) => !withdrawnTidy(item.message) && !t3Handed?.has(item.message.id) && !(t3Thread && t3Wake.holds(item.as, item.message)));
       };
-      const timer = setTimeout(finish, waitMs);
-      const unsubscribe = store.subscribe((line) => {
-        if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) finish();
+      const commands = (items = handedOut()) => {
+        // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag.
+        const list = [...items.map((item) => replyCommand(item.message, sendNow, item.as)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
+        // Handed an item for the running turn: an older connection does not poll again until it goes in.
+        if (body[INBOX_STEER_POLLS_POLL_FIELD] !== true && list.some((command) => command.now === true)) live.steerHanded(session);
+        return list;
+      };
+      // Ask AI: said on every answer until the client connects, so an answer that no one read loses nothing.
+      const askWaits = () => (ask.waits(session) ? { [INBOX_ASK_WAITS_FIELD]: true } : {});
+      // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
+      // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
+      const reloadOffer = () => live.reloadAnswerFor(session, body);
+      const items = handedOut();
+      const now = commands(items);
+      if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
+      if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
+        answered();
+        return json({ commands: now, ...askWaits(), ...reloadOffer() });
+      }
+      return new Promise<Response>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          try {
+            clearTimeout(timer);
+            unsubscribe();
+            stopFarWakes();
+            stopAskWaits();
+            req.signal.removeEventListener("abort", finish);
+          } finally {
+            answered();
+          }
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
+        };
+        const timer = setTimeout(finish, waitMs);
+        const unsubscribe = store.subscribe((line) => {
+          if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) finish();
+        });
+        const stopAskWaits = ask.onWaits((waiting) => {
+          if (waiting === session) finish();
+        });
+        const stopFarWakes = farWakes.onWake((waiting) => {
+          if (waiting === session && tags) finish();
+        });
+        req.signal.addEventListener("abort", finish);
+        held = true;
       });
-      const stopAskWaits = ask.onWaits((waiting) => {
-        if (waiting === session) finish();
-      });
-      const stopFarWakes = farWakes.onWake((waiting) => {
-        if (waiting === session && tags) finish();
-      });
-      req.signal.addEventListener("abort", finish);
-    });
+    } finally {
+      if (!held) answered();
+    }
   };
 
   const bridgeHost = (body: Record<string, unknown>): string => (typeof body.host === "string" && body.host.trim() ? body.host.trim() : "agent");
@@ -5630,7 +5658,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store: farHosts.store,
     agents: cloudAgents,
     pin: (session, root, name, host) => live.pinCloud(session, root, name, host),
-    threadUrl: (threadId) => threadPageUrl(baseUrl, threadId),
+    threadUrl: (threadId) => threadPageUrl(threadId),
     ...options.cloudWake,
   });
 
@@ -6394,8 +6422,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Linked machines (inbox-machines.ts): made with the door, once the port is known.
   let machines: InboxMachines;
   let relay: ReturnType<typeof createInboxRelay> | null = null;
-  // Over your tailnet (packages/server/inbox-tailscale.ts), made once the port is known.
-  let tailscale: InboxTailscale;
   let cfAccess: InboxCfAccess | null = null;
   let cfRoutes: ReturnType<typeof createCfAccessRoutes> | null = null;
   const fromCfDoor = new WeakSet<Request>();
@@ -6924,8 +6950,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         return json({ connect: await connectAgents() });
       }
-      // `plannotator inbox --open <thread>`: the window on this computer the person used last shows the thread,
-      // as a row click would. `shown: false`: no window is open, and the caller opens one at the thread.
+      // `plannotator inbox --open <thread>`: the window on this computer the person used last shows the thread, as a row click would, when it is
+      // an Inbox tab or the thread's own tab. `shown: false`: no window is open, or the one in front shows another thread alone, and the caller opens one at the thread.
       // `{ page: <capability key> }` (`plannotator plans`): that capability's page, only while it is on.
       if (path === "/api/inbox/control/show") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -6933,7 +6959,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body?.page !== undefined) {
           // Reviews too, while Code review is on (`plannotator inbox --review`).
           const page = body.page === "reviews" && codeReviewOn() ? "reviews" : capabilities.find((c) => c.key === body.page && c.on())?.key;
-          const target = page ? windows.lastUsed() : null;
+          const target = page ? windows.showTarget(null) : null;
           if (page && target) for (const listener of showListeners) listener(null, target, page);
           return json({ shown: target !== null });
         }
@@ -6941,7 +6967,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A thread id, or any message's id (its thread).
         const threadId = ref ? (store.message(ref)?.thread_id ?? null) : null;
         if (!threadId || !store.thread(threadId)) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
-        const target = windows.lastUsed();
+        // The window used last, if it is an Inbox tab or the thread's own tab; never another thread's own tab (inbox-windows.ts `pickShowWindow`).
+        const target = windows.showTarget(threadId);
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });
       }
@@ -7884,7 +7911,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "served_by: 8 to 64 letters, digits, - or _.", { field: "served_by" });
         }
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
-        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true });
+        // `thread_tab` (additive): the thread this tab shows alone ("Open in its own tab"); `--open` never moves it to another.
+        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, threadTab: parseThreadTab(body.thread_tab) });
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
       if (path === "/api/inbox/restart") {
@@ -8996,10 +9024,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       // A project's letter-mark picture (approval "inbox-letter-marks"; inbox-project-pictures.ts). GET: the picture
-      // in order (the one set with Set picture…, then the repo's logo and the GitHub owner's picture when Settings →
+      // in order (the one set with Set icon… → Your own…, passed over with `upload=0`; then the repo's logo and the GitHub owner's picture when Settings →
       // Rows has them on, read from config.json `inboxRows`; the repo's logo also with `logo=1`, a local file, while
       // GitHub is never turned on by the request: `pictureSources`), or an empty 204 and the window draws the letters
-      // (an <img> errors on it the same as on a 404, and the console stays clear; an older window draws its letters too). POST `{ picture: "data:image/…;base64,…" | null }`: Set picture…, or take it away; the same
+      // (an <img> errors on it the same as on a 404, and the console stays clear; an older window draws its letters too). POST `{ picture: "data:image/…;base64,…" | null }`: a picture, or take it away; `{ look: { hue, glyph? } | null }`: Set icon…'s pick (inbox-project-pictures.ts `setLook`); the same
       // guards as every window write. Every window, and a linked
       // machine's window through the door; never an agent's.
       const projectPictureMatch = /^\/api\/inbox\/projects\/([A-Za-z0-9_]+)\/picture$/.exec(path);
@@ -9032,7 +9060,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        if (body.picture === null) {
+        if ("look" in body) {
+          // Set icon…: `{ look: { hue, glyph? } | null }`, kept beside the pictures; it takes the uploaded picture's place.
+          const look = parseProjectLook(body.look);
+          if (look === undefined) throw new InboxError("validation_error", "look: a color (0 to 7) and a glyph's name, or null.", { field: "look" });
+          if (!projectPictures.setLook(projectId, look)) throw new InboxError("config_not_saved", "That was not saved.");
+        } else if (body.picture === null) {
           projectPictures.removeUpload(projectId);
         } else {
           // Only the approved words reach the toast: too big (however long the data URL), or not one of the five.
@@ -9448,8 +9481,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       if (path === "/" && (req.method === "GET" || req.method === "HEAD")) {
-        // One origin: notification permission is per origin (inbox-canonical.ts).
-        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via);
+        // One origin: notification permission is per origin (inbox-canonical.ts). A browser on this computer at the
+        // tailnet address (an agent's thread link) is sent to it too.
+        const canonical = inboxCanonicalRedirect(req, url, baseUrl, via, fromOwnTailnetNode.has(req));
         if (canonical) return canonical;
         const page = currentWindowPage();
         // A page load (or a refresh) asks for a new release when the answer is
@@ -9717,7 +9751,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // for one of them (kept until it polls, inbox-far-wakes.ts), and that computer's sessions' answers and deliveries here.
       farTags: {
         agents: () => json({ sessions: tagsRoute.liveHere() }),
-        wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(baseUrl, threadId)),
+        wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId)),
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
         swarm: (machine, body) => farSwarmAnswer(swarmCtx, machine, body),
