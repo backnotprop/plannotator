@@ -107,7 +107,7 @@ test('a right-click opens the menu without opening the thread; Copy link copies 
   await expect(row).toBeVisible();
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
-  await expect(menu(page).getByRole('menuitem')).toHaveText(['Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   await expect(page.locator(`[data-row="${threads.search}"]`)).toHaveAttribute('data-menu', '');
   expect(page.url()).not.toContain('thread=');
   await shot(page, '01-menu-light.png');
@@ -139,7 +139,11 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   // Focus moves into the menu; the arrows walk its items.
   await expect(menu(page)).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  // Select leads (approval "inbox-multi-select"), then Star thread, Add to Priority, Add tag, Copy thread and Copy link.
+  // The first item first: Open in its own tab (Open to the side is offered only with a thread open), then Select
+  // (approval "inbox-multi-select"), Star thread, Add to Priority, Add tag, Copy thread and Copy link.
+  await expect(menu(page).getByRole('menuitem').first()).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: 'Open in its own tab' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(menu(page).getByRole('menuitem', { name: 'Select' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menu(page).getByRole('menuitem', { name: 'Star thread' })).toBeFocused();

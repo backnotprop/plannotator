@@ -132,7 +132,7 @@ export interface AnnotateServerResult {
 	liveProxyPort?: number;
 	portSource: "env" | "remote-default" | "random";
 	url: string;
-	waitForDecision: () => Promise<{ feedback: string; annotations: unknown[]; exit?: boolean; approved?: boolean; selectedMessageId?: string; feedbackScope?: "message" | "messages"; closedBy?: "agent"; unsentAnnotations?: number }>;
+	waitForDecision: () => Promise<{ feedback: string; annotations: unknown[]; exit?: boolean; approved?: boolean; selectedMessageId?: string; feedbackScope?: "message" | "messages"; closedBy?: "agent" | "tab"; unsentAnnotations?: number }>;
 	stop: () => void;
 	/** Host-only status and close (packages/shared/host-control.ts), for Pi to call in-process. */
 	hostControl: HostControl;
@@ -399,8 +399,10 @@ export async function startAnnotateServer(options: {
 		feedbackScope?: "message" | "messages";
 		/** A Done with nothing to send (see isNothingToSendFeedbackBody). */
 		nothingToSend?: boolean;
-		/** The host closed the session: an `exit` that keeps the draft. */
-		closedBy?: "agent";
+		/** An `exit` that keeps the draft: the host closed the session ("agent"),
+		 *  or the gate's tab went away with no decision and the client lease
+		 *  expired ("tab"). */
+		closedBy?: "agent" | "tab";
 		/** With `closedBy`: the reviewer's unsent comments kept in the draft. */
 		unsentAnnotations?: number;
 	}) => void;
@@ -413,8 +415,10 @@ export async function startAnnotateServer(options: {
 		feedbackScope?: "message" | "messages";
 		/** A Done with nothing to send (see isNothingToSendFeedbackBody). */
 		nothingToSend?: boolean;
-		/** The host closed the session: an `exit` that keeps the draft. */
-		closedBy?: "agent";
+		/** An `exit` that keeps the draft: the host closed the session ("agent"),
+		 *  or the gate's tab went away with no decision and the client lease
+		 *  expired ("tab"). */
+		closedBy?: "agent" | "tab";
 		/** With `closedBy`: the reviewer's unsent comments kept in the draft. */
 		unsentAnnotations?: number;
 	}>((r) => {
@@ -458,8 +462,9 @@ export async function startAnnotateServer(options: {
 		renderHtml: options.renderHtml,
 		sourceConverted: options.sourceConverted,
 	});
+	// Marked closedBy "tab", as on Bun: an accidental close, not the reviewer's Close.
 	const clientLease = createAnnotateClientLeaseTracker(
-		() => decision.settle({ feedback: "", annotations: [], exit: true }),
+		() => decision.settle({ feedback: "", annotations: [], exit: true, closedBy: "tab" }),
 		{ graceMs: clientLeaseGraceMs },
 	);
 
