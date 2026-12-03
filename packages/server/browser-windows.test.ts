@@ -126,8 +126,10 @@ describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's co
     try {
       rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     } catch (error) {
-      // Name what is still held, for the job log.
-      throw new Error(`${error}; left: ${JSON.stringify(readdirSync(root, { recursive: true }))}`);
+      // Windows' URL handling (what `start <url>` goes through) makes an
+      // INetCache under the probe's home that it keeps open after the test.
+      // Only a scratch folder on the runner stays behind; say so in the log.
+      console.log(`left behind (still held by Windows): ${root}: ${error}; ${JSON.stringify(readdirSync(root, { recursive: true }))}`);
     }
   }, 60_000);
 
