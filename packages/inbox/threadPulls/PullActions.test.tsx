@@ -19,7 +19,7 @@ import type { InboxPull, InboxPullLink, InboxPullsAnswer, InboxThreadPullWire, I
 import { inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { pullReviewLinks, type PullReviewLink } from './model';
-import { expectFocusOn } from '../../../tests/helpers/focus';
+import { expectFocusNotOn, expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPullsButton, PullsCard } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
@@ -353,7 +353,7 @@ describe.skipIf(!hasDom)("one PR: the card's row", () => {
     x.focus();
     await click(x);
     expect(find('[data-pr-removed]')).not.toBeNull();
-    expect(document.activeElement).not.toBe(find('[data-pr-undo]'));
+    expectFocusNotOn(find('[data-pr-undo]'), 'Undo');
   });
 });
 
