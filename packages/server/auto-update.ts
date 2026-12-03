@@ -959,7 +959,7 @@ if ($env:PLANNOTATOR_UPDATE_FLAGS) {
 # run started. Never a lock another install took.
 $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
 if ($env:PLANNOTATOR_UPDATE_HANDOFF) {
-  # The launcher writes the console host's PID after spawning it. Wait for
+  # The launcher writes the update host's PID after spawning it. Wait for
   # that exact run's lock before starting, so a fast wrapper cannot finish first.
   for ($attempt = 0; $attempt -lt 100 -and -not $ownLock.Contains(" run=$($env:PLANNOTATOR_UPDATE_HANDOFF)"); $attempt++) {
     Start-Sleep -Milliseconds 50
@@ -999,17 +999,16 @@ try {
 `;
 
 /**
- * The system's own Windows folder, console host and Windows PowerShell, by
- * absolute path, so an update never looks either program up by name. The
- * folder comes from the environment (Windows may sit on any drive), as
- * apps/hook/hooks/mod/shell.ts finds it.
+ * The system's own Windows folder and Windows PowerShell, by absolute path, so
+ * an update never looks PowerShell up by name. The folder comes from the
+ * environment (Windows may sit on any drive), as apps/hook/hooks/mod/shell.ts
+ * finds it.
  */
-export function windowsSystemPrograms(env: NodeJS.ProcessEnv = process.env): { root: string; conhost: string; powershell: string } {
+export function windowsSystemPrograms(env: NodeJS.ProcessEnv = process.env): { root: string; powershell: string } {
   const root = [env.SystemRoot, env.SYSTEMROOT, env.windir, env.WINDIR].find((dir) => dir && /^[A-Za-z]:[\\/]/.test(dir)) ?? "C:\\Windows";
   const system32 = win32.join(root, "System32");
   return {
     root,
-    conhost: win32.join(system32, "conhost.exe"),
     powershell: win32.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe"),
   };
 }
@@ -1127,19 +1126,18 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
 
 /**
  * What launchInstaller spawns. POSIX: the wrapper itself. Windows (a
- * `handoff` token): Windows PowerShell inside a console host with no window
- * (`conhost.exe --headless`), both by absolute path, started from the data
- * folder (the Windows folder when the data folder is missing), never from the
- * folder this process runs in.
+ * `handoff` token): this Plannotator again, detached, as `update-host`
+ * (runUpdateHost), started from the data folder (the Windows folder when the
+ * data folder is missing), never from the folder this process runs in.
  *
- * Why the console host: a detached powershell.exe has no console and exits
- * without running its script (#4456). Started through another program it
- * gets a new console, and that console's window shows (with Windows Terminal
- * as the default terminal, a Terminal window), whatever windowsHide says. A
- * headless console host gives PowerShell a console that has no window, and
- * Windows never hands a headless console to Windows Terminal. It lives as
- * long as the programs in its console, so its PID is the lock's holder. Its
- * own output goes to the null device (consoleHostOutput).
+ * Why a host: a detached powershell.exe has no console and exits without
+ * running its script (#4456). Started through cmd.exe it gets a new console,
+ * and that console's window shows for the whole install (with Windows
+ * Terminal as the default terminal, a Terminal window), whatever windowsHide
+ * says. The host needs no console; it starts PowerShell attached, with
+ * windowsHide and no inherited handles, which gives PowerShell a console with
+ * no window (CREATE_NO_WINDOW). It lives as long as the wrapper, so its PID
+ * is the lock's holder.
  */
 export function detachedInstallerSpawn(
   launch: InstallerLaunch,
@@ -1147,41 +1145,51 @@ export function detachedInstallerSpawn(
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd?: string } {
   const { file, args, env } = installerEnv(launch);
   if (!handoff) return { command: file, args, env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1" } };
-  const system = windowsSystemPrograms();
+  const host = launch.prepare ?? updatePrepareInvocation();
   const dataFolder = join(launch.logPath, "..");
   return {
-    command: system.conhost,
-    args: ["--headless", file, ...args],
+    command: host.binary,
+    args: [...(host.entry ? [host.entry] : []), UPDATE_HOST_COMMAND],
     env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", PLANNOTATOR_UPDATE_HANDOFF: handoff },
-    cwd: existsSync(dataFolder) ? dataFolder : system.root,
+    cwd: existsSync(dataFolder) ? dataFolder : windowsSystemPrograms().root,
   };
 }
 
+/** The internal subcommand the detached Windows update runs in (runUpdateHost). */
+export const UPDATE_HOST_COMMAND = "update-host";
+
 /**
- * Where the Windows console host writes its own output: terminal escape codes
- * that draw the console, which no one reads. It needs somewhere to write, or
- * the program in its console never runs; the null device, else update.log.
+ * `plannotator update-host` (Windows, internal): the detached update's host.
+ * Runs the Windows wrapper in Windows PowerShell with a console that has no
+ * window, waits for it, and exits with its code. Everything it needs is in
+ * the environment launchInstaller gave it; without a handoff token it runs
+ * nothing.
  */
-function consoleHostOutput(logFd: number): number {
-  if (process.platform !== "win32") return logFd;
-  try {
-    return openSync("\\\\.\\NUL", "w");
-  } catch {
-    return logFd;
-  }
+export function runUpdateHost(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  if (process.platform !== "win32" || !env.PLANNOTATOR_UPDATE_HANDOFF) return Promise.resolve(2);
+  const { file, args } = installerCommand("win32", [], env);
+  return new Promise((resolve) => {
+    try {
+      // windowsHide with no inherited handle: CREATE_NO_WINDOW.
+      const child = spawn(file, args, { stdio: "ignore", env, windowsHide: true });
+      child.on("error", () => resolve(1));
+      child.on("exit", (code) => resolve(code ?? 1));
+    } catch {
+      resolve(1);
+    }
+  });
 }
 
 export function launchInstaller(launch: InstallerLaunch): void {
   const logFd = openSync(launch.logPath, "a");
-  const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
-  const outFd = handoff ? consoleHostOutput(logFd) : logFd;
   try {
+    const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
     const { command, args, env, cwd } = detachedInstallerSpawn(launch, handoff);
     const child = spawn(command, args, {
       detached: true,
       ...(cwd && { cwd }),
       // Its own process group: the wrapper writes it into update.lock (POSIX_WRAPPER).
-      stdio: ["ignore", outFd, outFd],
+      stdio: handoff ? "ignore" : ["ignore", logFd, logFd],
       env,
       windowsHide: true,
     });
@@ -1200,7 +1208,6 @@ export function launchInstaller(launch: InstallerLaunch): void {
     }
     child.unref();
   } finally {
-    if (outFd !== logFd) closeSync(outFd);
     closeSync(logFd);
   }
 }

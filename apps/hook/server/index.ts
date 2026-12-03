@@ -198,7 +198,7 @@ import {
 } from "@plannotator/shared/prompts";
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
-import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
+import { enableAutoUpdateNotice, isManagedBinary, runUpdateHost, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
 import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
@@ -1131,6 +1131,13 @@ if (args[0] === "update") {
 // checksums into a private temp dir and prints the dir (update-prepare.ts).
 if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
+}
+
+// Internal: the detached Windows update's host. It runs the update wrapper in
+// Windows PowerShell with a console that has no window (runUpdateHost). The
+// name is UPDATE_HOST_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "update-host") {
+  process.exit(await runUpdateHost());
 }
 
 // Internal: the daily check for Claude Code's companion plugin, in the detached

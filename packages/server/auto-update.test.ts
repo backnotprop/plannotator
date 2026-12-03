@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { getPriority, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -32,6 +32,7 @@ import {
   runInstallerForeground,
   startManualUpdate,
   windowsSystemPrograms,
+  runUpdateHost,
   type AutoUpdateDeps,
   type InstallerLaunch,
 } from "./auto-update";
@@ -385,25 +386,28 @@ describe("installer command", () => {
     expect(installerCommand("win32", [], { SystemRoot: "Windows" }).file).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
   });
 
-  test("the detached Windows launch runs the system's own powershell.exe in a windowless console host, from the data folder", () => {
+  test("the detached Windows launch starts this Plannotator as the update host, from the data folder", async () => {
     const paths = autoUpdatePaths(dataDir);
-    const launch: InstallerLaunch = { version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] };
+    const compiled = { binary: "C:\\Users\\u\\AppData\\Local\\plannotator\\plannotator.exe", entry: "" };
+    const launch: InstallerLaunch = { version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [], prepare: compiled };
     const { command, args, env, cwd } = detachedInstallerSpawn(launch, "0123abcd");
-    expect(command).toMatch(/^[A-Za-z]:\\.*\\System32\\conhost\.exe$/i);
-    expect(args[0]).toBe("--headless");
-    expect(args[1]).toMatch(SYSTEM_POWERSHELL);
-    expect(args.slice(2)).toEqual(installerCommand("win32").args);
+    expect(command).toBe(compiled.binary);
+    expect(args).toEqual(["update-host"]);
     expect(cwd).toBe(dataDir);
     expect(cwd).not.toBe(process.cwd());
     expect(env.PLANNOTATOR_UPDATE_HANDOFF).toBe("0123abcd");
-    // CreateProcess refuses a command line over 32767 characters.
-    expect([command, ...args].join(" ").length).toBeLessThan(32_767);
+    expect(env.PLANNOTATOR_UPDATE_DETACHED).toBe("1");
+    // A source run passes its entry first.
+    expect(detachedInstallerSpawn({ ...launch, prepare: { binary: "bun", entry: "C:\\src\\index.ts" } }, "0123abcd").args).toEqual(["C:\\src\\index.ts", "update-host"]);
 
     // No data folder yet: the Windows folder, still never this process's folder.
     const gone = autoUpdatePaths(join(dataDir, "missing"));
     const fallback = detachedInstallerSpawn({ ...launch, logPath: gone.log }, "0123abcd").cwd;
     expect(fallback).toMatch(/^[A-Za-z]:[\\/]/);
     expect(fallback).not.toBe(process.cwd());
+
+    // The host runs nothing without the launcher's handoff token.
+    expect(await runUpdateHost({})).toBe(2);
 
     // POSIX is unchanged: the wrapper itself, in this process's folder.
     const posix = detachedInstallerSpawn({ ...launch, platform: "linux" }, "");
@@ -696,7 +700,7 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
       writeFileSync(entry, `
         import { acquireUpdateLock, launchInstaller } from ${JSON.stringify(moduleUrl)};
         if (!acquireUpdateLock(${JSON.stringify(paths.lock)})) throw new Error("lock not acquired");
-        launchInstaller(${JSON.stringify({ version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] })});
+        launchInstaller(${JSON.stringify({ version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [], prepare: PREPARE })});
       `);
       try {
         const child = Bun.spawn([process.execPath, entry], {
@@ -804,68 +808,6 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
     expect(installerBaseEnv(inherited, "linux")).toBe(inherited);
   }, 60_000);
 
-  // TEMPORARY diagnostic: which launches run their script, and which show a window.
-  test("diagnostic: hidden launch variants", async () => {
-    const system = windowsSystemPrograms();
-    const cmdExe = win32.join(system.root, "System32", "cmd.exe");
-    const watchLog = join(dataDir, "windows.log");
-    const stopFile = join(dataDir, "windows.stop");
-    writeFileSync(join(dataDir, "watch-windows.ps1"), WINDOW_WATCHER);
-    const watcher = Bun.spawn(
-      [system.powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(dataDir, "watch-windows.ps1"), watchLog, stopFile],
-      { stdout: "ignore", stderr: "ignore", windowsHide: true },
-    );
-    const read = () => (existsSync(watchLog) ? readFileSync(watchLog, "utf8") : "");
-    const enc = (script: string) => Buffer.from(script, "utf16le").toString("base64");
-    const psArgs = (script: string) => ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc(script)];
-    const markerScript = "Start-Sleep -Seconds 2; [IO.File]::WriteAllText($env:PROBE_MARKER, 'ran ' + $PID)";
-    const lines: string[] = [];
-    const end0 = Date.now() + 60_000;
-    while (!read().includes("ready\t") && Date.now() < end0) await Bun.sleep(100);
-    const launcherFile = (name: string, body: string) => {
-      const file = join(dataDir, `${name}.mjs`);
-      writeFileSync(file, `import { spawn } from "node:child_process";\n${body}\n`);
-      return file;
-    };
-    const variants: [string, (marker: string) => void | Promise<unknown>][] = [
-      ["conhost-headless-cmd", (marker) => {
-        const out = openSync(join(dataDir, "out-a.txt"), "w");
-        spawn(system.conhost, ["--headless", cmdExe, "/d", "/c", `echo ran> "${marker}"`], { detached: true, stdio: ["ignore", out, out], windowsHide: true, cwd: dataDir });
-      }],
-      ["conhost-plain-ps", (marker) => {
-        spawn(system.conhost, [system.powershell, ...psArgs(markerScript)], { detached: true, stdio: "ignore", windowsHide: true, cwd: dataDir, env: { ...process.env, PROBE_MARKER: marker } });
-      }],
-      ["attached-ps-startprocess-hidden-parent-exits", (marker) => {
-        const hop = `Start-Process -WindowStyle Hidden -FilePath '${system.powershell}' -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${enc(markerScript)}'`;
-        const file = launcherFile("hop-exit", `spawn(${JSON.stringify(system.powershell)}, ${JSON.stringify(psArgs(hop))}, { stdio: "ignore", windowsHide: true }).unref();`);
-        return Bun.spawn([process.execPath, file], { env: { ...process.env, PROBE_MARKER: marker }, stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
-      }],
-      ["attached-ps-startprocess-hidden-parent-waits", (marker) => {
-        const hop = `Start-Process -WindowStyle Hidden -FilePath '${system.powershell}' -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${enc(markerScript)}'`;
-        const file = launcherFile("hop-wait", `spawn(${JSON.stringify(system.powershell)}, ${JSON.stringify(psArgs(hop))}, { stdio: "ignore", windowsHide: true }).unref(); await new Promise((r) => setTimeout(r, 4000));`);
-        return Bun.spawn([process.execPath, file], { env: { ...process.env, PROBE_MARKER: marker }, stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
-      }],
-      ["detached-bun-host-attached-ps", (marker) => {
-        const host = launcherFile("host", `const c = spawn(${JSON.stringify(system.powershell)}, ${JSON.stringify(psArgs(markerScript))}, { stdio: "ignore", windowsHide: true }); await new Promise((r) => c.on("exit", r));`);
-        const file = launcherFile("host-launch", `spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(host)}], { detached: true, stdio: "ignore", windowsHide: true }).unref();`);
-        return Bun.spawn([process.execPath, file], { env: { ...process.env, PROBE_MARKER: marker }, stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
-      }],
-    ];
-    for (const [name, run] of variants) {
-      const marker = join(dataDir, `ran-${name}.txt`);
-      const started = Date.now();
-      await run(marker);
-      const until = Date.now() + 15_000;
-      while (!existsSync(marker) && Date.now() < until) await Bun.sleep(100);
-      await Bun.sleep(1500);
-      const shown = watchedConsoles(read(), started).map((w) => `${w.program}/${w.className} ${w.width}x${w.height}`);
-      lines.push(`${name}: ran=${existsSync(marker)} after=${Date.now() - started}ms windows=${JSON.stringify(shown)}`);
-    }
-    writeFileSync(stopFile, "");
-    await watcher.exited;
-    console.log(`launch diagnostic:\n  ${lines.join("\n  ")}`);
-  }, 150_000);
-
   // A person must never see a console window open for a detached update. The
   // watcher lists every visible top-level window on this desktop every 50 ms.
   // First a console started to be seen must be seen (else a pass proves
@@ -928,7 +870,7 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
       writeFileSync(entry, `
         import { acquireUpdateLock, launchInstaller } from ${JSON.stringify(moduleUrl)};
         if (!acquireUpdateLock(${JSON.stringify(paths.lock)})) throw new Error("lock not acquired");
-        launchInstaller(${JSON.stringify({ version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] })});
+        launchInstaller(${JSON.stringify({ version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [], prepare: PREPARE })});
       `);
       const launchStart = Date.now();
       // The launcher stands in for Plannotator, which already runs; only what
