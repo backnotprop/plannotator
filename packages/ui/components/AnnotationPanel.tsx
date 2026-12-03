@@ -390,12 +390,12 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
 
   // Scroll selected annotation card into view
   useEffect(() => {
-    if (!selectedId || !listRef.current) return;
+    if (!isOpen || !selectedId || !listRef.current) return;
     const card = listRef.current.querySelector(`[data-annotation-id="${selectedId}"]`);
     if (card) {
       card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-  }, [selectedId]);
+  }, [isOpen, selectedId]);
 
   if (!isOpen) return null;
 
