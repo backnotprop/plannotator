@@ -89,8 +89,11 @@ export function StackActions({
   const { link, named } = owner ? { link: owner, named: false } : threads.length > 1 || !here ? { link: null, named: false } : stackLinkShown(stack, links);
   // A new review is of the whole stack; after the stack's review thread ended, of the layers that thread had.
   const pick = reviewBoxPull(stack, { reviewed: false, thread_id: null, link: named ? null : link, review: null }, named || !link ? {} : links, projects);
+  // Reviews' rows not read (yet, or the read failed) while a live thread holds a layer: that thread may be a review, so
+  // nothing is started from here until the rows say (a new review would take its layers). Open the diff still works.
+  const unknown = !review.reviews && open.some((layer) => links[layer.key] && links[layer.key]!.agent?.ended !== true);
   const start =
-    projects.length > 0 && threads.length === 0
+    projects.length > 0 && threads.length === 0 && !unknown
       ? { onStart: (opener: HTMLElement) => review.onNewReview(pick, opener), onPictureIt: (opener: HTMLElement) => review.onNewReview(pick, opener, 'picture_it') }
       : null;
   return (

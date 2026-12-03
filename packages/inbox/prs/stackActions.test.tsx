@@ -292,17 +292,27 @@ test('two review threads hold the stack’s layers: only Open the diff and a Thr
   expect(holders(links)).toEqual({ 2: 'thr-1', 3: 'thr-2', 4: 'thr-2' });
 });
 
-test('Reviews’ rows not read: a live link is no review on a guess: named, never asked; the box starts a whole-stack review', async () => {
+test('Reviews’ rows not read while a live thread holds a layer: its line names it, and nothing is started or re-tied from here', async () => {
   if (!hasDom) return;
-  // Read, Reviews would list this stack under thr-1 (the case above); not read, nothing vouches for it.
+  // Read, Reviews would list this stack under thr-1 (the case above); not read, the row cannot tell a review from a
+  // thread that only named a PR, so it neither asks thr-1 nor starts a review that would take thr-1's layers.
   const links: Links = { [key(2)]: linkTo('thr-1'), [key(3)]: linkTo('thr-1'), [key(4)]: linkTo('thr-1') };
   draw(layers, { links, projects: PROJECTS }, false);
   await settle();
-  expect(drawn()).toEqual(['diff', 'guide', 'picture']);
+  expect(drawn()).toEqual(['diff']);
   expect(threadLines()).toEqual(['thr-1']);
+  expect(posts).toEqual([]);
+  expect(boxes).toEqual([]);
+  expect(holders(links)).toEqual({ 2: 'thr-1', 3: 'thr-1', 4: 'thr-1' });
+});
+
+test('Reviews’ rows not read and no thread on any layer: the box still starts a whole-stack review', async () => {
+  if (!hasDom) return;
+  draw(layers, { links: {}, projects: PROJECTS }, false);
+  await settle();
+  expect(drawn()).toEqual(['diff', 'guide', 'picture']);
   click(go('guide')!);
   await settle();
-  expect(posts).toEqual([]);
   expect(boxes.map((b) => b.pick.label)).toEqual(['#2 to #4']);
 });
 
