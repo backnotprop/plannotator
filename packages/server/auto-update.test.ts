@@ -804,52 +804,67 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
     expect(installerBaseEnv(inherited, "linux")).toBe(inherited);
   }, 60_000);
 
-  // TEMPORARY diagnostic: which console host launches run their script.
-  test("diagnostic: conhost --headless variants", async () => {
+  // TEMPORARY diagnostic: which launches run their script, and which show a window.
+  test("diagnostic: hidden launch variants", async () => {
     const system = windowsSystemPrograms();
-    let nul: number | string;
-    try {
-      nul = openSync("\\\\.\\NUL", "w");
-    } catch (err) {
-      nul = String(err);
-    }
-    const lines: string[] = [`nul=${nul}`];
-    const variants: [string, "ignore" | "nul" | "file", number, string[]][] = [
-      ["ignore-short", "ignore", 0, ["--headless"]],
-      ["nul-short", "nul", 0, ["--headless"]],
-      ["file-short", "file", 0, ["--headless"]],
-      ["file-long", "file", 9000, ["--headless"]],
-      ["nul-long", "nul", 9000, ["--headless"]],
-      ["file-short-bare", "file", 0, ["--headless"]],
+    const cmdExe = win32.join(system.root, "System32", "cmd.exe");
+    const watchLog = join(dataDir, "windows.log");
+    const stopFile = join(dataDir, "windows.stop");
+    writeFileSync(join(dataDir, "watch-windows.ps1"), WINDOW_WATCHER);
+    const watcher = Bun.spawn(
+      [system.powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(dataDir, "watch-windows.ps1"), watchLog, stopFile],
+      { stdout: "ignore", stderr: "ignore", windowsHide: true },
+    );
+    const read = () => (existsSync(watchLog) ? readFileSync(watchLog, "utf8") : "");
+    const enc = (script: string) => Buffer.from(script, "utf16le").toString("base64");
+    const psArgs = (script: string) => ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc(script)];
+    const markerScript = "Start-Sleep -Seconds 2; [IO.File]::WriteAllText($env:PROBE_MARKER, 'ran ' + $PID)";
+    const lines: string[] = [];
+    const end0 = Date.now() + 60_000;
+    while (!read().includes("ready\t") && Date.now() < end0) await Bun.sleep(100);
+    const launcherFile = (name: string, body: string) => {
+      const file = join(dataDir, `${name}.mjs`);
+      writeFileSync(file, `import { spawn } from "node:child_process";\n${body}\n`);
+      return file;
+    };
+    const variants: [string, (marker: string) => void | Promise<unknown>][] = [
+      ["conhost-headless-cmd", (marker) => {
+        const out = openSync(join(dataDir, "out-a.txt"), "w");
+        spawn(system.conhost, ["--headless", cmdExe, "/d", "/c", `echo ran> "${marker}"`], { detached: true, stdio: ["ignore", out, out], windowsHide: true, cwd: dataDir });
+      }],
+      ["conhost-plain-ps", (marker) => {
+        spawn(system.conhost, [system.powershell, ...psArgs(markerScript)], { detached: true, stdio: "ignore", windowsHide: true, cwd: dataDir, env: { ...process.env, PROBE_MARKER: marker } });
+      }],
+      ["attached-ps-startprocess-hidden-parent-exits", (marker) => {
+        const hop = `Start-Process -WindowStyle Hidden -FilePath '${system.powershell}' -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${enc(markerScript)}'`;
+        const file = launcherFile("hop-exit", `spawn(${JSON.stringify(system.powershell)}, ${JSON.stringify(psArgs(hop))}, { stdio: "ignore", windowsHide: true }).unref();`);
+        return Bun.spawn([process.execPath, file], { env: { ...process.env, PROBE_MARKER: marker }, stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
+      }],
+      ["attached-ps-startprocess-hidden-parent-waits", (marker) => {
+        const hop = `Start-Process -WindowStyle Hidden -FilePath '${system.powershell}' -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${enc(markerScript)}'`;
+        const file = launcherFile("hop-wait", `spawn(${JSON.stringify(system.powershell)}, ${JSON.stringify(psArgs(hop))}, { stdio: "ignore", windowsHide: true }).unref(); await new Promise((r) => setTimeout(r, 4000));`);
+        return Bun.spawn([process.execPath, file], { env: { ...process.env, PROBE_MARKER: marker }, stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
+      }],
+      ["detached-bun-host-attached-ps", (marker) => {
+        const host = launcherFile("host", `const c = spawn(${JSON.stringify(system.powershell)}, ${JSON.stringify(psArgs(markerScript))}, { stdio: "ignore", windowsHide: true }); await new Promise((r) => c.on("exit", r));`);
+        const file = launcherFile("host-launch", `spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(host)}], { detached: true, stdio: "ignore", windowsHide: true }).unref();`);
+        return Bun.spawn([process.execPath, file], { env: { ...process.env, PROBE_MARKER: marker }, stdout: "ignore", stderr: "ignore", windowsHide: true }).exited;
+      }],
     ];
-    for (const [name, out, pad, pre] of variants) {
+    for (const [name, run] of variants) {
       const marker = join(dataDir, `ran-${name}.txt`);
-      const outPath = join(dataDir, `out-${name}.txt`);
-      const script = `[IO.File]::WriteAllText($env:PROBE_MARKER, 'ran ' + $PID)\r\n# ${"x".repeat(pad)}`;
-      const encoded = Buffer.from(script, "utf16le").toString("base64");
-      const fd = out === "file" ? openSync(outPath, "w") : out === "nul" && typeof nul === "number" ? nul : undefined;
-      const exe = name.endsWith("bare") ? "powershell.exe" : system.powershell;
-      const child = spawn(system.conhost, [...pre, exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
-        detached: true,
-        stdio: fd === undefined ? "ignore" : ["ignore", fd, fd],
-        env: { ...process.env, PROBE_MARKER: marker },
-        cwd: dataDir,
-        windowsHide: true,
-      });
-      let exit: string = "running";
-      child.on("exit", (code) => (exit = `exit ${code}`));
-      const end = Date.now() + 12_000;
-      while (!existsSync(marker) && Date.now() < end) await Bun.sleep(100);
-      await Bun.sleep(500);
-      const outText = existsSync(outPath) ? readFileSync(outPath, "utf8") : "";
-      lines.push(`${name}: pid=${child.pid} ran=${existsSync(marker)} ${exit} cmdlen=${encoded.length} out=${JSON.stringify(outText.slice(0, 160))}`);
-      if (out === "file" && fd !== undefined) closeSync(fd);
-      try {
-        process.kill(child.pid!);
-      } catch {}
+      const started = Date.now();
+      await run(marker);
+      const until = Date.now() + 15_000;
+      while (!existsSync(marker) && Date.now() < until) await Bun.sleep(100);
+      await Bun.sleep(1500);
+      const shown = watchedConsoles(read(), started).map((w) => `${w.program}/${w.className} ${w.width}x${w.height}`);
+      lines.push(`${name}: ran=${existsSync(marker)} after=${Date.now() - started}ms windows=${JSON.stringify(shown)}`);
     }
-    console.log(`conhost diagnostic:\n  ${lines.join("\n  ")}`);
-  }, 120_000);
+    writeFileSync(stopFile, "");
+    await watcher.exited;
+    console.log(`launch diagnostic:\n  ${lines.join("\n  ")}`);
+  }, 150_000);
 
   // A person must never see a console window open for a detached update. The
   // watcher lists every visible top-level window on this desktop every 50 ms.
