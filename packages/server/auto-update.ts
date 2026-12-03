@@ -970,14 +970,18 @@ if ($env:PLANNOTATOR_UPDATE_HANDOFF) {
     exit 1
   }
 }
+# The installer and what it starts do not need the launcher's handoff.
+Remove-Item -ErrorAction SilentlyContinue -LiteralPath Env:PLANNOTATOR_UPDATE_WRAPPER, Env:PLANNOTATOR_UPDATE_HANDOFF
+# The installer runs in this same Windows PowerShell, by absolute path.
+$powershell = Join-Path $PSHOME 'powershell.exe'
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("plannotator-install-" + [guid]::NewGuid().ToString('N') + ".ps1")
 try {
   Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $env:PLANNOTATOR_UPDATE_SCRIPT_URL -OutFile $tmp
   if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
-    & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags *>&1 |
+    & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags *>&1 |
       Out-File -LiteralPath $env:PLANNOTATOR_UPDATE_LOG -Append -Encoding UTF8
   } else {
-    & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
+    & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
   }
   $code = $LASTEXITCODE
 } catch {
@@ -995,6 +999,22 @@ try {
 `;
 
 /**
+ * The system's own Windows folder, cmd.exe and Windows PowerShell, by absolute
+ * path, so an update never looks either program up by name. The folder comes
+ * from the environment (Windows may sit on any drive), as
+ * apps/hook/hooks/mod/shell.ts finds it.
+ */
+export function windowsSystemPrograms(env: NodeJS.ProcessEnv = process.env): { root: string; cmd: string; powershell: string } {
+  const root = [env.SystemRoot, env.SYSTEMROOT, env.windir, env.WINDIR].find((dir) => dir && /^[A-Za-z]:[\\/]/.test(dir)) ?? "C:\\Windows";
+  const system32 = win32.join(root, "System32");
+  return {
+    root,
+    cmd: win32.join(system32, "cmd.exe"),
+    powershell: win32.join(system32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+  };
+}
+
+/**
  * The detached process to spawn. Windows gets the wrapper as
  * -EncodedCommand (base64 UTF-16LE), so its quotes and newlines never go
  * through command-line quoting at all, and the flags as an env var; POSIX gets
@@ -1003,11 +1023,12 @@ try {
 export function installerCommand(
   platform: NodeJS.Platform,
   flags: readonly InstallFlagId[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): { file: string; args: string[]; env: Record<string, string> } {
   const flagArgs = installerFlagArgs(flags, platform);
   if (platform === "win32") {
     return {
-      file: "powershell.exe",
+      file: windowsSystemPrograms(env).powershell,
       args: [
         "-NoProfile",
         "-NonInteractive",
@@ -1104,24 +1125,45 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
   };
 }
 
+/**
+ * What launchInstaller spawns. POSIX: the wrapper itself. Windows (a
+ * `handoff` token): the system's own cmd.exe and powershell.exe by absolute
+ * path, started from the data folder (the Windows folder when the data folder
+ * is missing), never from the folder this process runs in.
+ */
+export function detachedInstallerSpawn(
+  launch: InstallerLaunch,
+  handoff: string,
+): { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd?: string } {
+  const { file, args, env } = installerEnv(launch);
+  if (!handoff) return { command: file, args, env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1" } };
+  // cmd.exe limits its command line to 8191 characters. Keep the full
+  // encoded wrapper in the environment and pass only a short bootstrap.
+  const bootstrap = Buffer.from(
+    "[ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($env:PLANNOTATOR_UPDATE_WRAPPER))).Invoke()",
+    "utf16le",
+  ).toString("base64");
+  const system = windowsSystemPrograms();
+  const dataFolder = join(launch.logPath, "..");
+  return {
+    command: system.cmd,
+    args: ["/d", "/c", file, ...args.slice(0, -1), bootstrap],
+    env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", PLANNOTATOR_UPDATE_HANDOFF: handoff, PLANNOTATOR_UPDATE_WRAPPER: args[args.length - 1] },
+    cwd: existsSync(dataFolder) ? dataFolder : system.root,
+  };
+}
+
 export function launchInstaller(launch: InstallerLaunch): void {
   const logFd = openSync(launch.logPath, "a");
   try {
-    const { file, args, env } = installerEnv(launch);
     const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
-    const command = handoff ? "cmd.exe" : file;
-    // cmd.exe limits its command line to 8191 characters. Keep the full
-    // encoded wrapper in the environment and pass only a short bootstrap.
-    const bootstrap = Buffer.from(
-      "[ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($env:PLANNOTATOR_UPDATE_WRAPPER))).Invoke()",
-      "utf16le",
-    ).toString("base64");
-    const commandArgs = handoff ? ["/d", "/c", file, ...args.slice(0, -1), bootstrap] : args;
-    const child = spawn(command, commandArgs, {
+    const { command, args, env, cwd } = detachedInstallerSpawn(launch, handoff);
+    const child = spawn(command, args, {
       detached: true,
+      ...(cwd && { cwd }),
       // Its own process group: the wrapper writes it into update.lock (POSIX_WRAPPER).
       stdio: handoff ? "ignore" : ["ignore", logFd, logFd],
-      env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", ...(handoff && { PLANNOTATOR_UPDATE_HANDOFF: handoff, PLANNOTATOR_UPDATE_WRAPPER: args[args.length - 1] }) },
+      env,
       windowsHide: true,
     });
     // A spawn that fails after returning (no pid): Failed with Try again at once.

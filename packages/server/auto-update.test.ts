@@ -11,6 +11,7 @@ import {
   autoUpdateCanInstall,
   compareStableVersions,
   deriveAutoUpdateNotice,
+  detachedInstallerSpawn,
   installerCommand,
   installerBaseEnv,
   installerFlagArgs,
@@ -40,6 +41,8 @@ import { UPDATE_EXIT_CHECKSUM_MISMATCH as MISMATCH } from "@plannotator/core/upd
 import type { SessionInfo } from "./sessions";
 
 const NOW = 1_800_000_000_000;
+// Windows PowerShell by absolute path under a drive's Windows folder.
+const SYSTEM_POWERSHELL = /^[A-Za-z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i;
 
 function session(pid: number): SessionInfo {
   return { pid, port: 1, url: "http://localhost:1", mode: "review", project: "p", startedAt: "2026-01-01", label: "x" };
@@ -364,11 +367,46 @@ describe("managed binary", () => {
 describe("installer command", () => {
   test("Windows passes the wrapper encoded, so it survives command-line quoting intact", () => {
     const { file, args } = installerCommand("win32");
-    expect(file).toBe("powershell.exe");
+    expect(file).toMatch(SYSTEM_POWERSHELL);
     const encoded = args[args.indexOf("-EncodedCommand") + 1];
     const script = Buffer.from(encoded, "base64").toString("utf16le");
     expect(script).toContain("$env:PLANNOTATOR_UPDATE_VERSION");
     expect(script).toContain('\'{"version":"\'');
+    // The wrapper starts the installer in its own PowerShell, never by name.
+    expect(script).not.toMatch(/&\s*["']?powershell/i);
+  });
+
+  test("Windows names the system's own PowerShell by absolute path, under the Windows folder the environment gives", () => {
+    expect(installerCommand("win32", [], { SystemRoot: "E:\\Win" }).file).toBe("E:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    expect(installerCommand("win32", [], { windir: "D:\\Windows" }).file).toBe("D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    // Missing or relative: still an absolute path, never a bare name.
+    expect(installerCommand("win32", [], {}).file).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    expect(installerCommand("win32", [], { SystemRoot: "Windows" }).file).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+  });
+
+  test("the detached Windows launch runs the system's own cmd.exe and powershell.exe from the data folder", () => {
+    const paths = autoUpdatePaths(dataDir);
+    const launch: InstallerLaunch = { version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] };
+    const { command, args, env, cwd } = detachedInstallerSpawn(launch, "0123abcd");
+    expect(command).toMatch(/^[A-Za-z]:\\.*\\System32\\cmd\.exe$/i);
+    expect(args.slice(0, 2)).toEqual(["/d", "/c"]);
+    expect(args[2]).toMatch(SYSTEM_POWERSHELL);
+    expect(cwd).toBe(dataDir);
+    expect(cwd).not.toBe(process.cwd());
+    expect(env.PLANNOTATOR_UPDATE_HANDOFF).toBe("0123abcd");
+    // cmd.exe refuses a command line over 8191 characters.
+    expect([command, ...args].join(" ").length).toBeLessThan(8191);
+
+    // No data folder yet: the Windows folder, still never this process's folder.
+    const gone = autoUpdatePaths(join(dataDir, "missing"));
+    const fallback = detachedInstallerSpawn({ ...launch, logPath: gone.log }, "0123abcd").cwd;
+    expect(fallback).toMatch(/^[A-Za-z]:[\\/]/);
+    expect(fallback).not.toBe(process.cwd());
+
+    // POSIX is unchanged: the wrapper itself, in this process's folder.
+    const posix = detachedInstallerSpawn({ ...launch, platform: "linux" }, "");
+    expect(posix.command).toBe("/bin/sh");
+    expect(posix.cwd).toBeUndefined();
   });
 
   test("POSIX runs the wrapper through /bin/sh with inputs only in the environment", () => {
@@ -636,12 +674,14 @@ describe.skipIf(process.platform === "win32")("the detached update runs at low p
 // this proves the flags bind as switches rather than arriving as text.
 describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("Windows wrapper end to end", () => {
   test.each([[0, false], [23, false], [0, true]])(
-    "the detached installer records exit %i and preserves a replacement lock: %s",
+    "the detached installer records exit %i and preserves a replacement lock: %p",
     async (exitCode, replaceLock) => {
       const fake = [
         "param([string]$Version, [switch]$NonInteractive)",
         "Write-Output ('started ' + $Version)",
         "Write-Error 'installer stderr'",
+        "Write-Output ('shell=' + (Get-Process -Id $PID).Path)",
+        "Write-Output ('handoff=' + [bool]$env:PLANNOTATOR_UPDATE_WRAPPER + [bool]$env:PLANNOTATOR_UPDATE_HANDOFF)",
         "Start-Sleep -Seconds 3",
         ...(replaceLock ? ["[IO.File]::WriteAllText($env:PLANNOTATOR_UPDATE_LOCK, 'replacement')"] : []),
         "Write-Output 'finished'",
@@ -683,6 +723,10 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         }
         expect(readFileSync(paths.log, "utf8")).toContain("finished");
         expect(readFileSync(paths.log, "utf8")).toContain("stderr");
+        // The installer ran in the system's own PowerShell, without the launcher's handoff.
+        const systemPowerShell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        expect(readFileSync(paths.log, "utf8").toLowerCase()).toContain(`shell=${systemPowerShell}`.toLowerCase());
+        expect(readFileSync(paths.log, "utf8")).toContain("handoff=FalseFalse");
       } finally {
         server.stop(true);
       }
