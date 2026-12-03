@@ -1,8 +1,8 @@
 /**
- * The `coordinator` switch's record in the window (docs/agent-guides/inbox-coordinator.md). Read from
- * `GET /api/inbox/coordinators` when something first draws it, and again on each `event: coordinators` or
- * `capabilities` frame. The route answers 404 while the switch is off (and through a device door): then `on` is false
- * and nothing coordinator-shaped draws. Writes are the person's (the window's routes); each answer replaces its
+ * The `coordinator` switch's record in the window (docs/agent-guides/inbox-coordinator.md). Only while the switch is
+ * on (`setCoordinatorSwitch`, from the settings): read from `GET /api/inbox/coordinators` when something first draws
+ * it, again when the switch turns on, and on each `event: coordinators`. Off, nothing is requested. The route's 404
+ * (off on the server) or 403 (a device door) still leave `on` false, and nothing coordinator-shaped draws. Writes are the person's (the window's routes); each answer replaces its
  * coordinator here at once.
  */
 import { useSyncExternalStore } from 'react';
@@ -41,7 +41,8 @@ export function readCoordinators(): Promise<void> {
   reading = (async () => {
     try {
       const wire = await get<InboxCoordinatorsWire>(inboxUrl('/coordinators'));
-      publish(true, wire.coordinators);
+      // Turned off while the read ran: it stays off.
+      if (switchOn) publish(true, wire.coordinators);
     } catch (error) {
       // Off (404), or not this computer's window (403): nothing draws. Any other failure keeps what was read.
       if (error instanceof InboxApiError && (error.status === 404 || error.status === 403)) publish(false, []);
@@ -49,20 +50,37 @@ export function readCoordinators(): Promise<void> {
       reading = null;
       if (again) {
         again = false;
-        void readCoordinators();
+        if (switchOn) void readCoordinators();
       }
     }
   })();
   return reading;
 }
 
+/**
+ * Whether the switch is on, from the window's settings (`experimental.coordinator`, present only while it is on: the
+ * settings answer and the `capabilities` frame). Off, nothing is asked: no read, no timer, the record is empty.
+ */
+let switchOn = false;
+export function setCoordinatorSwitch(on: boolean): void {
+  if (on === switchOn) return;
+  switchOn = on;
+  if (!on) {
+    started = false;
+    publish(false, []);
+  } else if (listeners.size > 0) {
+    started = true;
+    void readCoordinators();
+  }
+}
+
 coordinatorEvents.subscribe(() => {
-  if (started) void readCoordinators();
+  if (switchOn && started) void readCoordinators();
 });
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (!started) {
+  if (switchOn && !started) {
     started = true;
     void readCoordinators();
   }
@@ -96,5 +114,15 @@ export const coordinatorWrites = {
 /** Tests only: the record as a read would leave it, without a read. */
 export function setCoordinatorsForTest(on: boolean, list: InboxCoordinator[]): void {
   started = true;
+  switchOn = on;
   publish(on, list);
+}
+
+/** Tests only: the store as a fresh window has it (switch off, nothing read). */
+export function resetCoordinatorsForTest(): void {
+  started = false;
+  switchOn = false;
+  reading = null;
+  again = false;
+  publish(false, []);
 }

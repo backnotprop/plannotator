@@ -5,7 +5,7 @@
  * activity, and Stop being a coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. Reminders are not drawn yet: nothing sets one.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorSettings } from '../../shared/inbox/coordinator-types';
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS } from '../../shared/inbox/coordinator-fields';
@@ -17,25 +17,9 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorPick } from './CoordinatorPick';
+import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
-let pageOf: string | null = null;
-const pageListeners = new Set<() => void>();
-const setPage = (thread: string | null) => {
-  pageOf = thread;
-  for (const listener of pageListeners) listener();
-};
-/** Opens (a chat's thread id) or closes (null) the page. */
-export const openCoordinatorPage = (thread: string | null) => setPage(thread);
-export const useCoordinatorPageOpen = (thread: string): boolean =>
-  useSyncExternalStore(
-    (listener) => {
-      pageListeners.add(listener);
-      return () => pageListeners.delete(listener);
-    },
-    () => pageOf === thread,
-    () => false,
-  );
 
 const AGENTS = ['claude-code', 'codex', 'pi', 'opencode'] as const;
 const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof Icon>[0]['name']> = {
@@ -70,7 +54,8 @@ function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
         setDraft(null);
         setFailed(null);
       })
-      .catch((error: Error) => setFailed(error.message));
+      // The Inbox's own neutral words, never the route's sentence (written for agents and logs).
+      .catch(() => setFailed('The setting was not saved.'));
   };
   return (
     <section className="ib-co-sec" aria-labelledby="ib-co-instr-h" data-co-instructions="">
@@ -207,8 +192,16 @@ function Activity({ coordinator, lines, onOpen }: { coordinator: InboxCoordinato
 export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { coordinator: InboxCoordinator; name: string; agent: string | null; lines: CoordinatorLines; onOpen: (thread: string) => void }) {
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => back.current?.focus(), []);
+  const chat = coordinator.thread_id;
+  // Back to chat, or the chat is a coordinator's no more: the page closes and focus goes to the chat's "…".
+  const close = () => {
+    closeCoordinatorPage(chat);
+    focusChatMore(chat);
+  };
   return (
-    <section className="ib-pane ib-co-page" aria-label="Instructions and setup" data-coordinator-page="">
+    <section className="ib-pane ib-co-page" aria-label="Instructions and setup" data-coordinator-page={chat}>
+      {/* The page takes this chat's place only: its own pane hides, any other pane (split view) stays. */}
+      <style>{`.pn-inbox section.ib-pane[data-thread-id="${CSS.escape(chat)}"]:not(.ib-co-page){display:none}`}</style>
       <header className="ib-co-pagehead">
         <h2>
           <span>{name}</span>
@@ -225,7 +218,7 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           )}
           <span>{`coordinator since ${shortTime(coordinator.created_at)}`}</span>
         </span>
-        <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={() => openCoordinatorPage(null)} data-co-back="">
+        <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={close} data-co-back="">
           <Icon name="back" size={14} />
           Back to chat
         </button>
@@ -235,7 +228,7 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} />
           <div className="ib-co-stop">
-            <button type="button" className="ib-co-stopbtn" onClick={() => void coordinatorWrites.end(coordinator.id).then(() => openCoordinatorPage(null)).catch(() => {})} data-co-stop="">
+            <button type="button" className="ib-co-stopbtn" onClick={() => void coordinatorWrites.end(coordinator.id).then(close).catch(() => {})} data-co-stop="">
               Stop being a coordinator
             </button>
             <span className="ib-co-hint">The chat and its threads stay.</span>

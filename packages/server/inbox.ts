@@ -6085,6 +6085,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     root: (threadId) => store.message(threadId),
+    knownAgent: (host) => (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
+    projectExists: (id) => store.project(id) !== null,
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
     json,

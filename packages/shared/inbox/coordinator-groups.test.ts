@@ -66,8 +66,8 @@ describe("one group per thread", () => {
     expect(place({ pulls: [pull({ state: "merged", read_at: iso(GRID_MIN) }), pull({ key: "gh:o/r#13", label: "#13" })] }).group).toBe("in_review");
   });
 
-  test("done by the coordinator with nothing merged sits with the merged, marked done", () => {
-    expect(place({ agentState: "ended", session_ended: true }, { done: true })).toMatchObject({ group: "merged", mark: "done" });
+  test("done by the coordinator with nothing merged sits under Done, never under Merged", () => {
+    expect(place({ agentState: "ended", session_ended: true }, { done: true })).toMatchObject({ group: "done", mark: "done" });
   });
 
   test("in review: an open PR (not a draft) with tests not failing, however quiet or gone its agent", () => {

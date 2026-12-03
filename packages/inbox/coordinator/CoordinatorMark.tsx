@@ -16,6 +16,7 @@ export const GROUP_WORDS: Record<CoordinatorGroup, string> = {
   working: 'Working',
   in_review: 'In review',
   merged: 'Merged',
+  done: 'Done',
 };
 
 const MARK_WORDS: Record<Mark, string> = {

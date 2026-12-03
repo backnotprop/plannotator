@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
+import { setCoordinatorSwitch } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
 let reader: (() => unknown) | null = null;
@@ -25,6 +26,9 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   const on = settings?.experimental?.grid?.on === true;
   setSidebarUnsaved('grid', !on);
   isOn = on;
+  // The `coordinator` switch (coordinator/coordinatorStore.ts), from the same settings: off, its record is never asked for.
+  const coordinatorOn = settings?.experimental?.coordinator?.on === true;
+  useEffect(() => setCoordinatorSwitch(coordinatorOn), [coordinatorOn]);
   useEffect(() => {
     const read = () => refreshList(false);
     reader = read;

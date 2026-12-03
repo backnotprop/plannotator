@@ -26,7 +26,11 @@ const ROOTS: Record<string, Root> = {
   msg_chat2: { id: "msg_chat2", thread_id: "msg_chat2", started_by_person: true, launch: { id: "lch_2" } },
   msg_agent: { id: "msg_agent", thread_id: "msg_agent" },
   msg_typed: { id: "msg_typed", thread_id: "msg_typed", started_by_person: true },
+  msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
+  msg_a: { id: "msg_a", thread_id: "msg_a" },
+  msg_b: { id: "msg_b", thread_id: "msg_b" },
 };
+const PROJECTS = new Set(["prj_a", "prj_b"]);
 
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
@@ -38,6 +42,8 @@ function setup(start: { on?: boolean } = {}) {
     on: () => state.on,
     coordinators,
     root: (threadId) => ROOTS[threadId] ?? null,
+    knownAgent: (host) => ["claude-code", "codex", "pi", "opencode"].includes(host),
+    projectExists: (id) => PROJECTS.has(id),
     fromDeviceDoor: (req) => doors.has(req),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
@@ -200,12 +206,24 @@ describe("the person's parts and the trial's dev route", () => {
       { looks_after: [] },
       { looks_after: Array.from({ length: 51 }, (_, i) => `prj_${i}`) },
       { looks_after: "some" },
+      // Well formed, but not an agent the Inbox knows, or not one of its projects.
+      { starts_with: "nobody" },
+      { looks_after: ["prj_a", "prj_gone"] },
       { colour: "red" },
       null,
     ]) {
       expect((await call(at(id, "settings"), { body: { settings } }))?.status).toBe(422);
     }
     expect(coordinators.get(id)?.settings?.max_open).toBe(2);
+    expect(coordinators.get(id)?.settings?.looks_after).toEqual(["prj_a", "prj_b"]);
+  });
+
+  test("the dev route adds only threads on this computer: one unknown thread refuses the whole add", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const res = await call(at(id, "dev-set"), { body: { add: [{ thread_id: "msg_a" }, { thread_id: "msg_elsewhere" }] } });
+    expect(res).toMatchObject({ status: 422, json: { code: "validation_error", field: "thread_id" } });
+    expect(coordinators.get(id)?.managed).toEqual([]);
   });
 
   test("flags: the person dismisses or keeps what the coordinator flagged; an ended coordinator takes no writes", async () => {

@@ -120,9 +120,13 @@ test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its
       <CoordinatorList coordinator={c} lines={lines} onOpen={() => {}} />
     </>,
   );
+  const listRowSteps = () => document.querySelector('[data-co-row="msg_export"] .ib-co-steps')?.textContent;
+  expect(listRowSteps()).toBe('2/6');
   const chatLine = pane.querySelector<HTMLElement>('[data-co-line="msg_ledger"]')!;
   const listRow = document.querySelector<HTMLElement>('[data-co-row="msg_ledger"]')!;
   expect(chatLine).not.toBeNull();
+  // Steps read the same in the chat as in the list.
+  expect(pane.querySelector('[data-co-line="msg_export"] .ib-co-tsteps')?.textContent).toBe(listRowSteps());
   await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
   expect(listRow.hasAttribute('data-co-hover')).toBe(true);
   expect(document.querySelector('[data-co-row="msg_retry"]')!.hasAttribute('data-co-hover')).toBe(false);

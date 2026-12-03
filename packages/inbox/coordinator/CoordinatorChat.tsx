@@ -88,7 +88,7 @@ function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
         {line.place.steps && (
           <span className="ib-co-tsteps">
             <Icon name="todo" size={13} />
-            {`${line.place.steps.done} of ${line.place.steps.total}`}
+            {`${line.place.steps.done}/${line.place.steps.total}`}
           </span>
         )}
       </button>

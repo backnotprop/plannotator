@@ -8,7 +8,7 @@ import { Menu } from '@base-ui/react/menu';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { chatRefusal, makeRefusal } from '../../shared/inbox/coordinator';
 import { Icon } from '../icons';
-import { openCoordinatorPage } from './CoordinatorPage';
+import { openCoordinatorPage } from './coordinatorPageOpen';
 import { coordinatorOfChat, coordinatorWrites, useCoordinators } from './coordinatorStore';
 
 export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thread_id' | 'messages'> }) {

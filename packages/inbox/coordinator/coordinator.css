@@ -141,8 +141,8 @@
 .ib-co-phone .ib-co-sidehead { display: none; }
 .ib-co-phone .ib-co-scroll { padding: 0; overflow: visible; }
 
-/* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). */
-.ib-main:has(> .ib-co-page) > section.ib-pane:not(.ib-co-page) { display: none; }
+/* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). Only that chat's pane
+   hides: the page draws the rule for its own chat (CoordinatorPage.tsx), so another pane in a split view stays. */
 .ib-co-page { --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); font-size: var(--ib-fs-14, 14px); }
 /* Title and meta share one baseline (the header's items align by baseline from a fixed top inset); Back to chat is
    centred in the header's height. */

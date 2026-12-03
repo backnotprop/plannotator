@@ -34,6 +34,10 @@ export interface InboxCoordinatorRoutesOptions {
   coordinators: InboxCoordinatorStore;
   /** This computer's message by the thread's id (its root), or null. */
   root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null }) | null;
+  /** Whether `starts_with` names an agent the Inbox knows (its hosts). */
+  knownAgent: (host: string) => boolean;
+  /** Whether a `looks_after` project id is one of this Inbox's projects. */
+  projectExists: (id: string) => boolean;
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -85,11 +89,17 @@ function listOf(value: unknown, field: string): Record<string, unknown>[] {
  * summary?: text | null, flags?: [{ thread_id, question_id, why, question?, from_message_id? }],
  * activity?: [{ kind, thread_id?, text }], point?: thread_id | null }`, applied in that order; a refusal stops it there.
  */
-function devSet(store: InboxCoordinatorStore, id: string, body: Record<string, unknown>): InboxCoordinator {
-  for (const add of listOf(body.add, "add")) {
-    const how = add.how === "adopted" ? "adopted" : "started";
+function devSet(store: InboxCoordinatorStore, id: string, body: Record<string, unknown>, local: (threadId: string) => boolean): InboxCoordinator {
+  const adds = listOf(body.add, "add").map((add) => {
+    const how: "adopted" | "started" = add.how === "adopted" ? "adopted" : "started";
     const from = add.from_message_id === undefined || add.from_message_id === null ? null : keyOf(add.from_message_id, "from_message_id");
-    store.add(id, { thread_id: threadIdOf(add.thread_id), how, from_message_id: from });
+    const threadId = threadIdOf(add.thread_id);
+    // A thread on this computer only: checked for all before any is added.
+    if (!local(threadId)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
+    return { thread_id: threadId, how, from_message_id: from };
+  });
+  for (const add of adds) {
+    store.add(id, add);
   }
   for (const thread of Array.isArray(body.done) ? body.done.slice(0, 50) : []) store.done(id, threadIdOf(thread));
   for (const line of listOf(body.status_lines, "status_lines")) {
@@ -156,6 +166,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       if (action === "settings") {
         const patch = settingsPatchOf(body.settings);
         if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
+        if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
+        if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
         return done(options.coordinators.setSettings(id, patch));
       }
       if (action === "flags") {
@@ -165,7 +177,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         if (!flag) throw new InboxError("flag_not_found", "No such flagged question.");
         return done(options.coordinators.get(id)!);
       }
-      return done(devSet(options.coordinators, id, body));
+      return done(devSet(options.coordinators, id, body, (threadId) => options.root(threadId) !== null));
     }
     const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);
