@@ -7,13 +7,22 @@
  * coordinator is made, so a switch that stays off leaves no file. Written whole to a temp file, then renamed, 0600. A
  * file that cannot be read counts as empty and is moved aside (`.unreadable-<ms>`), never written over. A read-only
  * folder keeps the change in memory. The rules (one coordinator per thread) are packages/shared/inbox/coordinator.ts's;
- * a refusal throws an `InboxError` with the rule's code.
+ * a refusal throws an `InboxError` with the rule's code. Every text is cleaned and capped as
+ * packages/shared/inbox/coordinator-fields.ts says, on write and again on read; fields this build does not know are
+ * kept as they are on every write.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type {
+  InboxCoordinator,
+  InboxCoordinatorActivity,
+  InboxCoordinatorFlag,
+  InboxCoordinatorSettings,
+  InboxCoordinatorThread,
+} from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
+import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
@@ -33,24 +42,88 @@ export interface InboxCoordinatorStore {
   end(id: string, now?: Date): InboxCoordinator | null;
   /** Called after every change; answers the unsubscribe. */
   subscribe(listener: () => void): () => void;
+
+  // The person's parts (the window's routes). Refused for an ended coordinator (`coordinator_ended`).
+  /** The person's instructions; null or blank clears them. The text is cleaned; past `COORDINATOR_CAPS.instructions` it is refused (`validation_error`). */
+  setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
+  /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
+  setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
+  /** The person's answer to a flag. Null: no such flag on a thread it holds. */
+  decideFlag(id: string, threadId: string, questionId: string, decision: "dismissed" | "kept", now?: Date): InboxCoordinatorFlag | null;
+
+  // The coordinator's parts. No route an agent reaches calls these yet (the window's temporary `dev-set` does).
+  /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
+  setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
+  /** The summary; null clears it. Cut at its caps. */
+  setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
+  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). The oldest flags fall off past the cap. */
+  flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
+  /** Appends one activity line; the oldest fall off past the cap. */
+  log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
+  /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
+  point(id: string, threadId: string | null, now?: Date): InboxCoordinator | null;
 }
+
+/** The settings a coordinator runs with: its own, else the defaults. */
+export const coordinatorSettings = (c: InboxCoordinator): InboxCoordinatorSettings => c.settings ?? { ...COORDINATOR_DEFAULT_SETTINGS };
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isOptionalText = (value: unknown) => value === undefined || value === null || typeof value === "string";
 
+/** A `{ text, at }` field, cleaned and cut as written; null when it is not one. */
+function stampedOf(value: unknown, clean: (text: unknown) => string | null): { text: string; at: string } | null {
+  const v = value as { text?: unknown; at?: unknown } | null;
+  if (!v || typeof v !== "object" || !isText(v.at)) return null;
+  const text = clean(v.text);
+  return text ? { text, at: v.at } : null;
+}
+
+function flagOf(value: unknown): InboxCoordinatorFlag | null {
+  const f = value as Partial<InboxCoordinatorFlag> | null;
+  if (!f || typeof f !== "object" || !isText(f.question_id) || !isText(f.at)) return null;
+  const why = cleanLine(f.why, COORDINATOR_CAPS.why);
+  if (!why) return null;
+  const decided = (f.decision === "dismissed" || f.decision === "kept") && isText(f.decided_at);
+  return {
+    ...f,
+    question_id: f.question_id,
+    why,
+    question: cleanLine(f.question, COORDINATOR_CAPS.question),
+    from_message_id: isText(f.from_message_id) ? f.from_message_id : null,
+    at: f.at,
+    decision: decided ? f.decision! : null,
+    decided_at: decided ? f.decided_at! : null,
+  };
+}
+
+function activityOf(value: unknown): InboxCoordinatorActivity | null {
+  const a = value as Partial<InboxCoordinatorActivity> | null;
+  if (!a || typeof a !== "object" || !COORDINATOR_ACTIVITY_KINDS.includes(a.kind as InboxCoordinatorActivity["kind"]) || !isText(a.at)) return null;
+  const text = cleanLine(a.text, COORDINATOR_CAPS.activity_text);
+  if (!text) return null;
+  return { ...a, kind: a.kind!, thread_id: isText(a.thread_id) ? a.thread_id : null, text, at: a.at };
+}
+
+// Fields this build does not know are kept as they are, so a newer build's record survives an older build's write.
 function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as Partial<InboxCoordinatorThread> | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const told = e.told && typeof e.told === "object" && isText(e.told.state) && isText(e.told.at) ? { state: e.told.state, at: e.told.at } : null;
+  const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
+  const told = rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at) ? { state: rawTold.state, at: rawTold.at } : null;
+  const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
+  const flags = Array.isArray(flagged) ? flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null).slice(-COORDINATOR_CAPS.flagged) : [];
   return {
+    ...rest,
     thread_id: e.thread_id,
     how: e.how,
     from_message_id: e.from_message_id ?? null,
     added_at: e.added_at,
-    ...(e.done_at ? { done_at: e.done_at } : {}),
-    ...(e.released_at ? { released_at: e.released_at } : {}),
+    ...(done_at ? { done_at } : {}),
+    ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
+    ...(line ? { status_line: line } : {}),
+    ...(flags.length ? { flagged: flags } : {}),
   };
 }
 
@@ -58,13 +131,24 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
+  const { ended_at, summary: rawSummary, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, ...rest } = c;
+  const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
+  const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
+  const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
+  const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
   return {
+    ...rest,
     id: c.id,
     thread_id: c.thread_id,
     name: c.name ?? null,
     managed: c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null),
     created_at: c.created_at,
-    ...(c.ended_at ? { ended_at: c.ended_at } : {}),
+    ...(ended_at ? { ended_at } : {}),
+    ...(summary ? { summary } : {}),
+    ...(instructions ? { instructions } : {}),
+    ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
+    ...(activity.length ? { activity } : {}),
+    ...(pointed ? { pointed } : {}),
   };
 }
 
@@ -117,8 +201,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     }
   };
 
-  const copy = (c: InboxCoordinator): InboxCoordinator => ({ ...c, managed: c.managed.map((m) => ({ ...m })) });
+  const copy = (c: InboxCoordinator): InboxCoordinator => structuredClone(c);
   const find = (id: string) => load().find((c) => c.id === id) ?? null;
+  /** Coordinator `id`, not ended: else the rule's refusal. */
+  const live = (id: string): InboxCoordinator => {
+    const c = find(id);
+    if (!c) return refused({ code: "coordinator_not_found", message: "No such coordinator." });
+    if (c.ended_at) return refused({ code: "coordinator_ended", message: "That coordinator has ended." });
+    return c;
+  };
+  /** Its newest entry for the thread that it has not let go of (live or done). */
+  const heldEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null =>
+    c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
   const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date): InboxCoordinatorThread | null => {
     const entry = find(id)?.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
@@ -168,6 +262,83 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    setInstructions(id, text, now = new Date()) {
+      const c = live(id);
+      const clean = text === null ? null : cleanLines(text, COORDINATOR_CAPS.instructions + 1);
+      if (clean && Array.from(clean).length > COORDINATOR_CAPS.instructions) {
+        throw new InboxError("validation_error", `instructions: up to ${COORDINATOR_CAPS.instructions} characters.`, { field: "instructions" });
+      }
+      if (clean) c.instructions = { text: clean, at: now.toISOString() };
+      else delete c.instructions;
+      save();
+      return copy(c);
+    },
+    setSettings(id, patch) {
+      const c = live(id);
+      c.settings = { ...coordinatorSettings(c), ...patch };
+      save();
+      return copy(c);
+    },
+    decideFlag(id, threadId, questionId, decision, now = new Date()) {
+      const c = live(id);
+      const flag = heldEntry(c, threadId)?.flagged?.find((f) => f.question_id === questionId);
+      if (!flag) return null;
+      flag.decision = decision;
+      flag.decided_at = now.toISOString();
+      save();
+      return { ...flag };
+    },
+    setStatusLine(id, threadId, text, now = new Date()) {
+      const entry = heldEntry(live(id), threadId);
+      if (!entry) return null;
+      const clean = cleanLine(text, COORDINATOR_CAPS.status_line);
+      if (clean) entry.status_line = { text: clean, at: now.toISOString() };
+      else delete entry.status_line;
+      save();
+      return structuredClone(entry);
+    },
+    setSummary(id, text, now = new Date()) {
+      const c = live(id);
+      const clean = cleanLines(text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
+      if (clean) c.summary = { text: clean, at: now.toISOString() };
+      else delete c.summary;
+      save();
+      return copy(c);
+    },
+    flag(id, threadId, input, now = new Date()) {
+      const entry = heldEntry(live(id), threadId);
+      const why = cleanLine(input.why, COORDINATOR_CAPS.why);
+      if (!entry || !why || !isText(input.question_id)) return null;
+      const flag: InboxCoordinatorFlag = {
+        question_id: input.question_id,
+        why,
+        question: cleanLine(input.question, COORDINATOR_CAPS.question),
+        from_message_id: isText(input.from_message_id) ? input.from_message_id : null,
+        at: now.toISOString(),
+        decision: null,
+        decided_at: null,
+      };
+      entry.flagged = [...(entry.flagged ?? []).filter((f) => f.question_id !== input.question_id), flag].slice(-COORDINATOR_CAPS.flagged);
+      save();
+      return { ...flag };
+    },
+    log(id, input, now = new Date()) {
+      const c = live(id);
+      const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
+      if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
+      const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at: now.toISOString() };
+      c.activity = [...(c.activity ?? []), line].slice(-COORDINATOR_CAPS.activity);
+      save();
+      return { ...line };
+    },
+    point(id, threadId, now = new Date()) {
+      const c = live(id);
+      if (threadId !== null && !heldEntry(c, threadId)) return null;
+      if (threadId === null) delete c.pointed;
+      else c.pointed = { thread_id: threadId, at: now.toISOString() };
+      save();
+      return copy(c);
     },
   };
 }

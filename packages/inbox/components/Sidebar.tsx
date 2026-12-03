@@ -9,6 +9,7 @@ import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '.
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
+import { CoordinatorNav, useCoordinatorChatOpen } from '../coordinator/CoordinatorNav';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { starPopping } from '../starPop';
@@ -345,6 +346,9 @@ export function Sidebar(props: SidebarProps) {
     next?.focus({ preventScroll: true });
   });
   const inboxRef = useRef<HTMLButtonElement>(null);
+  // A coordinator's chat open: its own entry is the current one, as another destination would be.
+  const coordinatorChatOpen = useCoordinatorChatOpen(props.openThreadId);
+  const inboxOn = props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId && !coordinatorChatOpen;
   const inboxRefreshes = props.refreshes === true && props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId;
   const spinOf = (scope: string | null) => (props.refreshSpin && props.refreshSpin.scope === scope ? props.refreshSpin.key : null);
   const refreshHintId = useId();
@@ -525,9 +529,9 @@ export function Sidebar(props: SidebarProps) {
         <button
           ref={inboxRef}
           type="button"
-          className={`ib-nav ib-nav-inbox${props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId ? ' ib-on' : ''}`}
+          className={`ib-nav ib-nav-inbox${inboxOn ? ' ib-on' : ''}`}
           onClick={pick(props.onInbox)}
-          aria-current={props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId ? 'page' : undefined}
+          aria-current={inboxOn ? 'page' : undefined}
           aria-describedby={inboxRefreshes ? refreshHintId : undefined}
           data-refreshes={inboxRefreshes ? '' : undefined}
           data-refreshing={spinOf(null) != null ? '' : undefined}
@@ -544,6 +548,8 @@ export function Sidebar(props: SidebarProps) {
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
+      {/* The `coordinator` switch's chats (coordinator/CoordinatorNav.tsx): nothing while it is off. */}
+      <CoordinatorNav wrap={pick} />
           </>
         );
       case 'board':

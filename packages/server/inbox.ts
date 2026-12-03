@@ -267,6 +267,8 @@ import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/s
 import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
+import { parseInboxContinues } from "./inbox-continuations";
+import { INBOX_CONTINUES_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
 import { createInboxFirstSeen } from "./inbox-first-seen";
@@ -278,6 +280,7 @@ import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect } from "./inbox-t3-wake";
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
+import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
 import { DIFF_FONT_SOURCES } from "@plannotator/shared/diff-fonts";
@@ -470,7 +473,7 @@ import { INBOX_WHATS_NEW_IMAGE_PATH, whatsNewImageRoute } from "./inbox-whats-ne
 const INBOX_WHATS_NEW_RELEASES_PATH = "/api/inbox/whats-new/releases";
 import { inboxCanonicalBaseUrl, inboxCanonicalRedirect } from "./inbox-canonical";
 import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
-import { createInboxWindows, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
+import { createInboxWindows, parseThreadTab, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { handleInboxTourRequest } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
@@ -507,7 +510,7 @@ import {
   type InboxNoteAgentId,
   type InboxStepsWire,
 } from "@plannotator/core/inbox-types";
-import { createInboxSessionLabels } from "./inbox-session-labels";
+import { createInboxSessionLabels, inboxListSessionNames } from "./inbox-session-labels";
 
 /**
  * The hosts whose own connection polls the bridge and wakes its session with the reply: the waking hosts but Codex,
@@ -5321,7 +5324,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     // An item this session took for a session its conversation continues is recorded for that one, the session
     // the thread knows (`continues`, inbox-continuations.ts).
-    const acting = typeof body.id === "string" ? live.actingFor(session, body.id) : session;
+    // The acknowledgement names those ids again (`continues`), so it lands even after the stand-in changed.
+    const acting = typeof body.id === "string" ? live.actingFor(session, body.id, parseInboxContinues(body[INBOX_CONTINUES_POLL_FIELD], session)) : session;
     // Send now could not go into the running turn: the reply reads as queued again and waits for idle.
     if (body.type === "send_now_failed" && typeof body.id === "string") {
       live.steerDone(session);
@@ -5417,6 +5421,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!session) live.seenOverMcp(antigravity.conversation, { host: INBOX_ANTIGRAVITY_HOST });
           antigravityWake.noteToolCall(antigravity.conversation, meta);
           if (await antigravityWake.wakes(INBOX_ANTIGRAVITY_HOST, antigravity.conversation, meta)) await live.seenWakeOnly(antigravity.conversation, INBOX_ANTIGRAVITY_HOST, args?.project_path);
+          // Named by its conversation's own title (inbox-antigravity-title.ts): it never polls to say it.
+          void antigravityNames.refresh(antigravity.conversation);
         } else if (thread && (!session || session === thread)) {
           if (!session) live.seenOverMcp(thread, { host: INBOX_CODEX_HOST });
           codexWake.noteToolCall(thread, codexTurnStartedAt(meta));
@@ -5564,13 +5570,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
 
   // The Antigravity wake: the person's items for an Antigravity conversation go in through Antigravity's own
-  // `agentapi send-message`, once each (inbox-antigravity-wake.ts).
+  // `agentapi send-message`, once each (inbox-antigravity-wake.ts). Its sessions are named by their conversations'
+  // own titles, read on their calls and when a lookup finds them (inbox-antigravity-title.ts).
+  const antigravityNames = createAntigravityNames({
+    titleOf: (conversation) => antigravityWake.title(conversation),
+    note: (session, label, title) => sessionLabelStore.note(session, label, title),
+    name: (session, label, title) => live.nameWakeOnly(session, label, title),
+  });
   const antigravityWake = createInboxAntigravityWake({
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
     skip: (item) => withdrawnTidy(item),
     hold: offHold,
+    onFound: (conversation) => void antigravityNames.refresh(conversation),
     ...options.antigravityWake,
   });
 
@@ -6113,6 +6126,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     root: (threadId) => store.message(threadId),
+    knownAgent: (host) => (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
+    projectExists: (id) => store.project(id) !== null,
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
     json,
@@ -6948,8 +6963,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         return json({ connect: await connectAgents() });
       }
-      // `plannotator inbox --open <thread>`: the window on this computer the person used last shows the thread,
-      // as a row click would. `shown: false`: no window is open, and the caller opens one at the thread.
+      // `plannotator inbox --open <thread>`: the window on this computer the person used last shows the thread, as a row click would, when it is
+      // an Inbox tab or the thread's own tab. `shown: false`: no window is open, or the one in front shows another thread alone, and the caller opens one at the thread.
       // `{ page: <capability key> }` (`plannotator plans`): that capability's page, only while it is on.
       if (path === "/api/inbox/control/show") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -6957,7 +6972,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body?.page !== undefined) {
           // Reviews too, while Code review is on (`plannotator inbox --review`).
           const page = body.page === "reviews" && codeReviewOn() ? "reviews" : capabilities.find((c) => c.key === body.page && c.on())?.key;
-          const target = page ? windows.lastUsed() : null;
+          const target = page ? windows.showTarget(null) : null;
           if (page && target) for (const listener of showListeners) listener(null, target, page);
           return json({ shown: target !== null });
         }
@@ -6965,7 +6980,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A thread id, or any message's id (its thread).
         const threadId = ref ? (store.message(ref)?.thread_id ?? null) : null;
         if (!threadId || !store.thread(threadId)) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
-        const target = windows.lastUsed();
+        // The window used last, if it is an Inbox tab or the thread's own tab; never another thread's own tab (inbox-windows.ts `pickShowWindow`).
+        const target = windows.showTarget(threadId);
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });
       }
@@ -7042,18 +7058,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const merged = url.searchParams.get("machines") === "1";
         const snoozedMode = snoozedModeOf(url);
         // A linked machine's read lists every thread: its own window hides by its own records (inbox-pull-hidden.ts).
-        // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there.
-        const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn());
+        // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there,
+        // and this computer's own window while the `coordinator` switch is on (its list reads threads as Grid does).
+        const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn() || (coordinatorOn() && !fromDeviceDoor.get(req)));
         const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
         const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead));
         const liveNow = new Set(live.allLive().map((s) => s.session));
-        const remembered = (all: Record<string, string>) => {
-          const out: Record<string, string> = {};
-          for (const [session, text] of Object.entries(all)) if (!liveNow.has(session)) out[session] = text;
-          return out;
-        };
-        const labels = { ...remembered(sessionLabelStore.labels()), ...(merged ? machines.sessionNames().labels : {}), ...live.labels() };
-        const titles = { ...remembered(sessionLabelStore.titles()), ...(merged ? machines.sessionNames().titles : {}), ...live.titles() };
+        const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
         // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here
         // (inbox-linked-marks), and that machine's windows show them. This Inbox's own windows read them apart.
         const door = fromDeviceDoor.get(req);
@@ -7907,7 +7918,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           throw new InboxError("validation_error", "served_by: 8 to 64 letters, digits, - or _.", { field: "served_by" });
         }
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
-        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true });
+        // `thread_tab` (additive): the thread this tab shows alone ("Open in its own tab"); `--open` never moves it to another.
+        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, threadTab: parseThreadTab(body.thread_tab) });
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
       if (path === "/api/inbox/restart") {

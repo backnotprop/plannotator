@@ -22,7 +22,8 @@
  * `continues`) is listed once, as the live session that stands in for the old id. The old id's launch and its
  * waiting threads are that agent's, and an old id that no longer polls is no agent of its own (nor "ended today":
  * it did not end). The agent says which ids its conversation continues (`continues`), so the window finds its
- * threads under them. An old id that still polls keeps its own row here (both conversations may go on).
+ * threads under them. An old id that still polls keeps its own row here (both conversations may go on), unless the
+ * host handed it over to the live session (`handed_over`): then it is that agent's, as a gone one is.
  *
  * The order is fixed (owner, 2026-11-15: "each agent stays where it first appeared"): the newest first seen first,
  * ties by session id, never by state or by when it was last heard. First seen is the earliest of what this machine
@@ -192,8 +193,8 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const heir = evidence.continuedBy(session);
     return heir !== null && bySession.get(heir)?.live ? heir : session;
   };
-  // An old id whose conversation goes on is no agent of its own.
-  for (const entry of evidence.sessions) if (!entry.live && nowAs(entry.session) !== entry.session) bySession.delete(entry.session);
+  // An old id whose conversation goes on is no agent of its own: gone, or handed over while it still polls.
+  for (const entry of evidence.sessions) if (nowAs(entry.session) !== entry.session) bySession.delete(entry.session);
 
   // A routine is one agent however many runs it has: its newest run's. An earlier run's session is listed
   // only while it is live.

@@ -15,6 +15,47 @@ export interface InboxCoordinatorThread {
   released_at?: string | null;
   /** The last state told for this thread, and when. */
   told?: { state: string; at: string } | null;
+  /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
+  status_line?: { text: string; at: string } | null;
+  /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
+  flagged?: InboxCoordinatorFlag[];
+}
+
+/** A question in a held thread the coordinator flagged: it proposes; the person decides. */
+export interface InboxCoordinatorFlag {
+  question_id: string;
+  /** Why it may no longer matter, in the coordinator's words. */
+  why: string;
+  /** The question's words as the coordinator quoted them, when it did. */
+  question?: string | null;
+  /** The chat message it hangs under, when there is one. */
+  from_message_id?: string | null;
+  at: string;
+  /** The person's answer: dismissed (it no longer matters) or kept (it still matters). */
+  decision?: "dismissed" | "kept" | null;
+  decided_at?: string | null;
+}
+
+/** How a coordinator runs: the person's, from its page. */
+export interface InboxCoordinatorSettings {
+  /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
+  starts_with: string | null;
+  /** At most this many of its started threads open at once. */
+  max_open: number;
+  /** "starts": it starts a thread by itself; "proposes": it asks the person first. */
+  before_start: "starts" | "proposes";
+  /** Every project, or these project ids. */
+  looks_after: "all" | string[];
+}
+
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note";
+
+/** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
+export interface InboxCoordinatorActivity {
+  kind: InboxCoordinatorActivityKind;
+  thread_id: string | null;
+  text: string;
+  at: string;
 }
 
 export interface InboxCoordinator {
@@ -27,6 +68,16 @@ export interface InboxCoordinator {
   managed: InboxCoordinatorThread[];
   created_at: string;
   ended_at?: string | null;
+  /** The coordinator's "since you were last here" lines, and when it wrote them. */
+  summary?: { text: string; at: string } | null;
+  /** The person's own instructions for it, kept in the Inbox (never in an agent's files), and when they were saved. */
+  instructions?: { text: string; at: string } | null;
+  /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
+  settings?: InboxCoordinatorSettings;
+  /** Newest last. */
+  activity?: InboxCoordinatorActivity[];
+  /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
+  pointed?: { thread_id: string; at: string } | null;
 }
 
 /** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */

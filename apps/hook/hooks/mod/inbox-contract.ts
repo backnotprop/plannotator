@@ -1782,6 +1782,19 @@ export function inboxStartsOff(value: unknown): boolean {
 export const INBOX_CONTINUES_POLL_FIELD = 'continues'
 
 /**
+ * The poll field by which a connection says which ids of its `continues`
+ * (INBOX_CONTINUES_POLL_FIELD) the host itself handed over to this
+ * conversation (a list): Claude Code's `continued-in` record in the old
+ * transcript names this session (or a nearer one of its line), and no turn
+ * followed it there. Set by the host from its own records, never by the
+ * model. Such an id's waiting items are this session's even while that id
+ * still polls; every other id keeps the `continues` rule. An older Inbox
+ * ignores it (the `continues` rule holds); an older connection never sends
+ * it.
+ */
+export const INBOX_HANDED_OVER_POLL_FIELD = 'handed_over'
+
+/**
  * The poll field by which a connection says where its session lives: the ids
  * of the terminal pane it runs in, read from the environment the session
  * started with (`inboxPlaceFromEnv`). Set by the host, never by the model.

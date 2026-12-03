@@ -284,7 +284,8 @@ import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
-import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
+import { inboxTabCount, setAppBadge, useOpenThreadName, useTabCount } from './tabCount';
+import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
@@ -423,7 +424,7 @@ function Inbox() {
   const faviconBadgeHref = useInboxFaviconBadgeHref();
   const faviconInUse = useInboxFavicon();
   const tabCount = useMemo(() => (latest ? inboxTabCount(latest.sections) : 0), [latest]);
-  useTabCount(tabCount, faviconHref, faviconBadgeHref);
+  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(route.thread ?? null));
   // The installed app's badge is shared by every window: only a window that has read a list writes it.
   useEffect(() => {
     if (latest) setAppBadge(tabCount);
@@ -2359,11 +2360,10 @@ function Inbox() {
   // A window too narrow for two panes (an iPad in portrait, a narrow desktop window): the pane on top covers the one under it (stack.ts).
   // The docked sidebar folded on screen for room, the person's choice unchanged (‹ Inbox from a file, leaving full screen, Open to the side): panes/sidebarHold.ts.
   const { held: sidebarHeld, setHeld: setSidebarHeld, holdIfTight: holdSidebarIfTight } = useSidebarHold(rootRef, routeRef, route, windowPanes.columns, sidebarOpen);
-  // The thread in full screen (a click on the list column's edge, or Enter on it): the sidebar and the list hide, without
-  // writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a
-  // notification, a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts
-  // as full screen (`full` below), so widening it again returns to full screen.
-  const [threadFull, setThreadFull] = useState(false);
+  // The thread in full screen (a click on the list column's edge, or Enter on it; a thread's own tab opens in it, threadTab.ts): the sidebar and the
+  // list hide, without writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a notification,
+  // a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts as full screen (`full` below), so widening it returns to it.
+  const [threadFull, setThreadFull] = useThreadTabFull(route.thread ?? null);
   useEffect(() => {
     if (!route.thread) setThreadFull(false);
   }, [route.thread]);
