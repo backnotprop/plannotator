@@ -187,6 +187,8 @@
     "./inbox/grid": "./inbox/grid.ts",
     "./inbox/coordinator": "./inbox/coordinator.ts",
     "./inbox/coordinator-types": "./inbox/coordinator-types.ts",
+    "./inbox/coordinator-fields": "./inbox/coordinator-fields.ts",
+    "./inbox/coordinator-groups": "./inbox/coordinator-groups.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",
     "./inbox/answered-words": "./inbox/answered-words.ts",
     "./inbox/person-pictures": "./inbox/person-pictures.ts",

@@ -1,0 +1,151 @@
+/**
+ * The `coordinator` record's text fields and settings (docs/agent-guides/inbox-coordinator.md): their caps, their
+ * cleaning, and the settings' rules. Pure, so the file store, its routes and the tests share them.
+ *
+ * Every text is cleaned the same way: control characters and bidirectional overrides are taken out (a tab reads as a
+ * space; CRLF as one line break), and outer space is trimmed. A one-line field folds line breaks into spaces. What the
+ * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
+ * coordinator writes (status lines, summary, flags, activity) is cut at its cap.
+ */
+import type { InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
+
+export const COORDINATOR_CAPS = {
+  /** Characters in a held thread's status line. */
+  status_line: 120,
+  /** Characters and lines in the summary. */
+  summary: 1200,
+  summary_lines: 8,
+  /** Characters in the person's instructions. */
+  instructions: 4000,
+  /** A flag: its reason, its quoted question; flags kept per thread. */
+  why: 280,
+  question: 400,
+  flagged: 10,
+  /** Activity lines kept (the oldest fall off), and characters in one. */
+  activity: 100,
+  activity_text: 200,
+  /** `max_open`'s range. */
+  max_open_min: 1,
+  max_open_max: 12,
+  /** `looks_after`: project ids, and characters in one. */
+  looks_after: 50,
+  project: 200,
+  /** Characters in `starts_with`. */
+  agent: 40,
+} as const;
+
+export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({
+  starts_with: null,
+  max_open: 4,
+  before_start: "starts",
+  looks_after: "all",
+}) as InboxCoordinatorSettings;
+
+export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note"];
+
+const AGENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
+// C0 and C1 controls but tab and line feed, line/paragraph separators, and the bidirectional embeddings, overrides and isolates.
+const range = (from: number, to: number) => `${String.fromCharCode(from)}-${String.fromCharCode(to)}`;
+const CONTROL_RE = new RegExp(`[${range(0x00, 0x08)}${range(0x0b, 0x1f)}${range(0x7f, 0x9f)}${range(0x2028, 0x2029)}${range(0x202a, 0x202e)}${range(0x2066, 0x2069)}]`, "g");
+
+const codePoints = (text: string) => Array.from(text);
+const cut = (text: string, max: number) => (text.length <= max ? text : codePoints(text).slice(0, max).join(""));
+
+/** The text without control characters; tabs read as spaces, CRLF and CR as line feeds. Not trimmed. */
+export function stripControls(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/\t/g, " ").replace(CONTROL_RE, "");
+}
+
+/** One line, cleaned and cut at `max` characters; null when not a string or nothing is left. */
+export function cleanLine(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const line = cut(stripControls(value).replace(/\s*\n\s*/g, " ").replace(/ {2,}/g, " ").trim(), max).trim();
+  return line || null;
+}
+
+/** Lines, cleaned: blank runs fold to one blank line, each line's end space goes, cut at `maxLines` and `max` characters; null when nothing is left. */
+export function cleanLines(value: unknown, max: number, maxLines = Number.POSITIVE_INFINITY): string | null {
+  if (typeof value !== "string") return null;
+  const lines = stripControls(value)
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .split("\n")
+    .slice(0, maxLines)
+    .join("\n");
+  const text = cut(lines, max).trim();
+  return text || null;
+}
+
+/** Characters as the caps count them (code points). */
+export const textLength = (text: string) => codePoints(text).length;
+
+/** A settings refusal: the field and its words. */
+export interface CoordinatorFieldRefusal {
+  field: string;
+  message: string;
+}
+
+/**
+ * The person's change to the settings, checked strictly: a refusal names the first field that is wrong. Fields not
+ * named are left as they are; an empty object changes nothing.
+ */
+export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSettings> | CoordinatorFieldRefusal {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { field: "settings", message: "settings: an object." };
+  const raw = input as Record<string, unknown>;
+  const patch: Partial<InboxCoordinatorSettings> = {};
+  for (const key of Object.keys(raw)) {
+    if (!(key in COORDINATOR_DEFAULT_SETTINGS)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
+  }
+  if ("starts_with" in raw) {
+    const agent = raw.starts_with;
+    if (agent === null) patch.starts_with = null;
+    else if (typeof agent === "string" && agent.length <= COORDINATOR_CAPS.agent && AGENT_RE.test(agent)) patch.starts_with = agent;
+    else return { field: "starts_with", message: "starts_with: an agent's id, or null." };
+  }
+  if ("max_open" in raw) {
+    const n = raw.max_open;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < COORDINATOR_CAPS.max_open_min || n > COORDINATOR_CAPS.max_open_max) {
+      return { field: "max_open", message: `max_open: a whole number from ${COORDINATOR_CAPS.max_open_min} to ${COORDINATOR_CAPS.max_open_max}.` };
+    }
+    patch.max_open = n;
+  }
+  if ("before_start" in raw) {
+    if (raw.before_start !== "starts" && raw.before_start !== "proposes") return { field: "before_start", message: 'before_start: "starts" or "proposes".' };
+    patch.before_start = raw.before_start;
+  }
+  if ("looks_after" in raw) {
+    const scope = raw.looks_after;
+    if (scope === "all") patch.looks_after = "all";
+    else if (Array.isArray(scope) && scope.length > 0 && scope.length <= COORDINATOR_CAPS.looks_after) {
+      const ids: string[] = [];
+      for (const id of scope) {
+        const clean = typeof id === "string" ? cleanLine(id, COORDINATOR_CAPS.project + 1) : null;
+        if (!clean || textLength(clean) > COORDINATOR_CAPS.project) return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+        if (!ids.includes(clean)) ids.push(clean);
+      }
+      patch.looks_after = ids;
+    } else return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+  }
+  return patch;
+}
+
+export const isFieldRefusal = (value: unknown): value is CoordinatorFieldRefusal =>
+  !!value && typeof value === "object" && typeof (value as CoordinatorFieldRefusal).field === "string" && typeof (value as CoordinatorFieldRefusal).message === "string";
+
+/** Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not know is kept. */
+export function settingsOf(value: unknown): InboxCoordinatorSettings {
+  const settings: InboxCoordinatorSettings = { ...COORDINATOR_DEFAULT_SETTINGS };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return settings;
+  const unknown: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    if (!(key in COORDINATOR_DEFAULT_SETTINGS)) unknown[key] = field;
+    else {
+      const patch = settingsPatchOf({ [key]: field });
+      if (!isFieldRefusal(patch)) Object.assign(settings, patch);
+    }
+  }
+  return { ...unknown, ...settings };
+}
