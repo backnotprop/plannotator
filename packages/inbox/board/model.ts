@@ -17,11 +17,14 @@
  *   The store decides what is allowed; these say what the menu offers.
  */
 
+import { projectMachineLabels } from '../projectLabels';
 import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
   inboxAgentName,
   inboxCardLine,
+  inboxCardPriorityOf,
+  inboxGroupWaitsOnPerson,
   isInboxCardDropUnseen,
   isInboxCardPersonColumn,
   isInboxCardSentWaiting,
@@ -32,6 +35,7 @@ import {
   type InboxCardHistoryEntry,
   type InboxAuthor,
   type InboxCardColumn,
+  type InboxCardPriority,
   type InboxCardWire,
 } from '@plannotator/core/inbox-types';
 
@@ -39,6 +43,8 @@ import type { ForgeRefCardData } from '@plannotator/core/forge-ref-card';
 import { projectNames } from '../search/model';
 import { cardInTag, projectTagMap } from '../projectTags';
 import type { ProjectFolder } from '../api';
+import type { TagsAcross } from '../tagsAcross';
+import { byPriority, priorityLabel, priorityLabelPart } from './cardPriority';
 /** The projects as the list gives them, for their tags (projectTags.ts). */
 type TaggedProjects = readonly Pick<ProjectFolder, 'id' | 'tags'>[];
 
@@ -185,13 +191,10 @@ export function boardLanes(cards: readonly InboxCardWire[], now: number = Date.n
     cards: cards
       .filter((card) => (column === 'done' ? inDoneLane(card, now) : card.column === column))
       .map((card, index) => ({ card, index }))
-      .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || a.index - b.index)
+      .sort((a, b) => Number(isInboxCardSentWaiting(b.card)) - Number(isInboxCardSentWaiting(a.card)) || byPriority(column, a.card, b.card) || a.index - b.index)
       .map(({ card }) => card),
   }));
 }
-
-/** The Inbox sections that say a thread waits on the person (Stopped on you, Holding up work, Waiting on you). */
-const WAITING_SECTIONS: ReadonlySet<string> = new Set(['stopped', 'holding', 'waiting']);
 
 /**
  * "Waiting on you" (display only): a card on the lanes before In review with a
@@ -202,7 +205,8 @@ const WAITING_SECTIONS: ReadonlySet<string> = new Set(['stopped', 'holding', 'wa
  */
 export function waitingThread(card: Pick<InboxCardWire, 'column' | 'threads'>, rowOf: (threadId: string) => { section?: string } | null | undefined): string | null {
   if (!INBOX_CARD_LIVE_COLUMNS.includes(card.column) || isInboxCardPersonColumn(card.column)) return null;
-  return card.threads.find((threadId) => WAITING_SECTIONS.has(rowOf(threadId)?.section ?? '')) ?? null;
+  // The sections that say a thread waits on the person (core's `inboxGroupWaitsOnPerson`: Stopped on you, Holding up work, Waiting on you, Tagged you).
+  return card.threads.find((threadId) => inboxGroupWaitsOnPerson(rowOf(threadId)?.section)) ?? null;
 }
 
 /**
@@ -222,6 +226,7 @@ export function newCardProject(
 
 /** Under this page width the Board's Project chip sits on a row of its own under the header (BoardPage). */
 export const BOARD_FILTER_ROW_BELOW = 880;
+export const BOARD_HEAD_COMPACT_BELOW = 720;
 
 /** A lane's least width, and the gap between lanes (inbox.css `.ib-lane`, `.ib-blanes`). */
 export const BOARD_LANE_MIN = 188;
@@ -296,11 +301,14 @@ export function boardLookOf(card: Pick<InboxCardWire, 'machine'>, visitLook: num
 
 /**
  * The Board's one name per project (`projectNames`), told apart within each machine: a linked machine's project
- * carries that machine's name the way a list row does ("web · Mac-mini"). `machineNames`: the linked machines only.
+ * carries that machine's name the way a list row does ("web · Mac-mini"); with `short` (Settings → Rows "Computer
+ * names on projects" off) only while another project reads the same name (`projectMachineLabels`).
+ * `machineNames`: the linked machines only.
  */
 export function boardProjectNames(
   projects: readonly (Parameters<typeof projectNames>[0][number] & { machine?: string })[],
   machineNames: ReadonlyMap<string, string>,
+  short = false,
 ): Map<string, string> {
   if (machineNames.size === 0) return projectNames(projects);
   const groups = new Map<string, (typeof projects)[number][]>();
@@ -308,16 +316,14 @@ export function boardProjectNames(
     const owner = project.machine && machineNames.has(project.machine) ? project.machine : '';
     groups.set(owner, [...(groups.get(owner) ?? []), project]);
   }
-  const out = new Map<string, string>();
-  for (const [owner, group] of groups) {
-    const machine = machineNames.get(owner);
-    for (const [id, name] of projectNames(group)) out.set(id, machine ? `${name} · ${machine}` : name);
-  }
-  return out;
+  return projectMachineLabels([...groups].map(([owner, group]) => ({
+    names: projectNames(group),
+    machine: machineNames.get(owner),
+  })), short);
 }
 
 /** A move the person makes on a card (the window's route `POST /api/inbox/cards/:id`). */
-export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' };
+export type BoardMove = { op: 'move'; column: InboxCardColumn } | { op: 'drop'; reason?: string | null } | { op: 'restore' } | { op: 'priority'; priority: InboxCardPriority | null };
 
 /** One item of a card's right-click menu. */
 export type CardMenuItem =
@@ -453,32 +459,17 @@ export function columnChoices(card: InboxCardWire): { column: InboxCardColumn; l
 }
 
 /**
- * What a card sent to an agent says (owner's amendment: its notes are the
- * agent's message; the title when there are none), with one line naming the
- * card so the agent finds it in `card list` and moves it as the work goes.
+ * The messages the Board sends from a card (core, where the server knows them again: a card's words are not the
+ * person's typing, so their pictures are not read from this computer): what a card sent to an agent says, "Ask for
+ * an update", and Start.
  */
-export function cardMessageBody(title: string, notes: string | null, cardId: string | null): string {
-  const text = notes?.trim() ? notes.trim() : title;
-  const which = cardId ? `, card ${cardId}` : "";
-  return `${text}\n\n(This is “${title}” on my Board${which}. It is yours now: move it there as the work goes.)`;
-}
+export { inboxCardMessageBody as cardMessageBody, inboxCardAskBody as askWhereBody, inboxCardStartBody as startBody } from '@plannotator/core/inbox-types';
 
 /** An idempotency key for one message a dialog sends: its key, the session and the words, so a retry with the same words replays and a changed one is a new message. */
 export function messageKey(key: string, session: string, body: string): string {
   let hash = 5381;
   for (let i = 0; i < body.length; i += 1) hash = ((hash << 5) + hash + body.charCodeAt(i)) >>> 0;
   return `${key}:${session}:${hash.toString(36)}`;
-}
-
-/** "Where is this?": the message "Ask for an update" sends to the card's agent. */
-export function askWhereBody(card: Pick<InboxCardWire, 'id' | 'title'>): string {
-  return `Where is “${card.title}”? (Board card ${card.id}) Move the card, or say where it stands with the card action.`;
-}
-
-/** Start (a Backlog or Todo card that has an agent): the short message telling it to begin, with the card's title and notes. */
-export function startBody(card: Pick<InboxCardWire, 'id' | 'title' | 'notes'>): string {
-  const notes = card.notes?.trim() ? `\n\n${card.notes.trim()}` : '';
-  return `Please start on “${card.title}” (Board card ${card.id}).${notes}\n\nMove the card as the work goes.`;
 }
 
 /** `owner/repo#12` or `group/project!7` from a PR or MR URL (the history keeps URLs); the URL itself when it is neither. */
@@ -514,6 +505,12 @@ export function historyWords(
       return entry.initiative
         ? { before: 'Tag: ', bold: initiativeNameOf(entry.initiative) ?? 'a deleted tag', after: ` by ${by}`, quote: null }
         : { before: `Tag cleared by ${by}`, bold: null, after: '', quote: null };
+    case 'priority': {
+      const priority = inboxCardPriorityOf(entry);
+      if (entry.priority === null) return { before: `Priority cleared by ${by}`, bold: null, after: '', quote: null };
+      if (priority) return { before: 'Priority: ', bold: priorityLabel(priority), after: ` by ${by}`, quote: null };
+      return { before: `Changed by ${by}`, bold: null, after: '', quote: null };
+    }
     case 'created':
       return { before: `Created by ${by}`, bold: null, after: '', quote: null };
     case 'sent':
@@ -596,8 +593,26 @@ export function cardLabel(card: InboxCardWire, unread: boolean, now: number = Da
   const line = cardLine(card);
   if (line) parts.push(line.you ? `You: ${line.text}` : line.text);
   parts.push(INBOX_CARD_COLUMN_LABELS[card.column]);
+  const priority = priorityLabelPart(card);
+  if (priority) parts.push(priority);
   const age = cardAge(card.heard_at, now).long;
   if (age) parts.push(`last heard ${age}`);
   if (unread) parts.push(`new from ${cardOwnerName(card)}`);
   return parts.join('. ');
+}
+
+/**
+ * The tags the Board offers: one per name across the linked machines, and an initiative of this Inbox's the list has
+ * not read yet. A card's tag is this Inbox's copy, whose id the merged tag carries when this Inbox holds one.
+ */
+export function boardTags(across: TagsAcross | null, own: InboxInitiative[]): InboxInitiative[] {
+  if (!across) return own;
+  const known = new Set(across.tags.flatMap((tag) => [tag.id, ...Object.values(tag.machines ?? {})]));
+  return [...across.tags, ...own.filter((i) => !known.has(i.id))];
+}
+
+/** The opened card's: every initiative of this Inbox's, deleted ones too (its history names them), and the linked machines' tags. */
+export function cardInitiatives(own: readonly InboxInitiative[], offered: readonly InboxInitiative[]): InboxInitiative[] {
+  const ids = new Set(own.map((i) => i.id));
+  return [...own, ...offered.filter((i) => !ids.has(i.id))];
 }

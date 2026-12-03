@@ -36,10 +36,10 @@
 
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -48,6 +48,12 @@ import { createInboxContinuations, parseInboxContinues } from "./inbox-continuat
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
 import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
+
+/** `{ runtime }` for a session that runs in another app than its host's own (Oh My Pi), else nothing. */
+const runtimeField = (entry: { host: string; plugin: LoadedPlugin | null }): { runtime?: InboxAgentRuntime } => {
+  const runtime = inboxAgentRuntimeOf(entry.host, entry.plugin?.host);
+  return runtime ? { runtime } : {};
+};
 
 export function modelIdOf(value: unknown): string | null {
   return typeof value === "string" && /^[\w.:/@\[\]-]{1,120}$/.test(value) ? value : null;
@@ -75,6 +81,7 @@ export interface InboxLiveSession {
   wrote_thread: boolean;
   /** Its connection can deliver into a running turn (Send now); false when it does not say. */
   send_now: boolean;
+  inbox_off?: true;
   /** The session's label (issue #2450), on the window's route; absent when it has none. */
   label?: string;
 }
@@ -98,12 +105,15 @@ export interface InboxAgentSession {
    * said it in the last INBOX_BLOCKED_STALE_MS (live only); null when none, stale, or not said. Optional: absent is none.
    */
   blocked?: InboxBlockedKind | null;
+  inboxOff?: true;
   label: string | null;
   model: string | null;
   effort: string | null;
   context: number | null;
   /** The title its host generated (INBOX_TITLE_POLL_FIELD); null when it sent none. */
   title: string | null;
+  /** The app it runs in when not its host's own (Oh My Pi); absent otherwise. */
+  runtime?: InboxAgentRuntime;
 }
 
 /**
@@ -124,6 +134,7 @@ export interface InboxRecipientConnection {
    * "inbox-stopped-reply"). Present only while true. Additive.
    */
   held?: true;
+  inbox_off?: true;
   /**
    * The session runs an older Plannotator plugin than a restart would load,
    * or one the installed plugin is itself behind (packages/server/inbox-restart.ts);
@@ -156,6 +167,12 @@ export interface InboxRecipientConnection {
    * away or an Inbox restart starts the clock again. Additive.
    */
   waits: Record<string, { since: string; auto_since: string | null }>;
+  /**
+   * An agy CLI conversation that has not handed its agent API over: the
+   * command its agent runs once (`plannotator inbox antigravity`). The line
+   * says so, with Copy (reason `link`). Absent otherwise. Additive.
+   */
+  link_command?: string;
 }
 
 /** The server's clock for one item waiting on a busy session (ms). */
@@ -196,6 +213,7 @@ interface SeenSession {
   sendNow: boolean;
   /** Its connection said Claude Code holds its replies until the person types there (`held`). Absent: no. */
   held?: boolean;
+  inboxOff?: boolean;
   /** Its poll said it understands a reply it was tagged in (`tags`): only then can it be tagged. */
   tags: boolean;
   /** The title its latest poll sent (`label`, cleaned). Display only: nothing routes on it, and no MCP call reaches it. */
@@ -232,6 +250,12 @@ interface SeenSession {
   blocked?: { kind: InboxBlockedKind; at: number } | null;
   /** When, by its connection's clock, the word above last changed (INBOX_BLOCKED_AT_FIELD); absent from an older connection. */
   blockedSaid?: number;
+  /**
+   * The `idle_since` its last busy word carried (its connection's last idle start, ms), and when that word came (this
+   * Inbox's clock): an idle word carrying that same `idle_since`, within STALE_IDLE_MS of it, was built before that busy one.
+   * Absent: the busy word carried none.
+   */
+  busySaid?: { idleSince: number; at: number };
   /**
    * A session the Inbox wakes itself, with no connection that polls (Codex:
    * `codex queue`; packages/server/inbox-codex-wake.ts): seen from its MCP
@@ -380,6 +404,17 @@ function readsAsYou(label: string): boolean {
 const iso = (ms: number) => new Date(ms).toISOString();
 const finiteMs = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
 
+/**
+ * How long after a busy word an idle word carrying the busy word's own `idle_since` is taken as said before it, and
+ * dropped. A poll built idle just before a turn began can land after the turn's busy `state` event (it waits on its
+ * project's root first); taken as it came, the session read idle for a second after busy was seen, and a routine's
+ * run read "didn't finish". A connection keeps its `idle_since` when a turn starts, so that stale poll carries exactly
+ * the busy word's value. Only that value is dropped: an older one is no stale poll of that connection but a real word
+ * (another process of the session, or a turn that ended after the clock stepped back), and stands at once. Bounded,
+ * so even the same value stands once the busy word has gone quiet.
+ */
+export const STALE_IDLE_MS = 5_000;
+
 export function createInboxLiveSessions(options: {
   store: InboxStore;
   serverSession: string;
@@ -405,12 +440,17 @@ export function createInboxLiveSessions(options: {
   /** A session on another linked computer, live there as that computer last said (inbox-far-tags.ts). */
   farLive?: (session: string) => boolean;
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
-  farConnection?: (session: string) => { busy: boolean | null; send_now: boolean } | null;
+  farConnection?: (session: string) => { busy: boolean | null; send_now: boolean; inbox_off?: true } | null;
   pollsItself?: (session: string) => boolean;
+  sessionOff?: (session: string) => boolean;
   /** The items of a session the Inbox wakes itself that may not have reached it (a `codex queue` that ran out of time). */
   uncertainItemsOf?: (session: string) => string[];
+  /** An agy CLI conversation nothing wakes until its agent hands over: the command it runs once; null otherwise. */
+  linkCommandOf?: (session: string) => string | null;
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
   onPoll?: (session: string, continues: readonly string[]) => void;
+  /** Each Claude Code poll, with the Orca chat it named (INBOX_ORCA_CHAT_POLL_FIELD) or null: the Orca wake keeps it (inbox-orca-chat-wake.ts). */
+  onOrcaChat?: (session: string, chat: string | null) => void;
   onLabel?: (session: string, label: string | null, title: string | null) => void;
   /** Where each session's first-seen time is kept across restarts (inbox-first-seen.ts); absent: in memory only. */
   firstSeen?: InboxFirstSeen;
@@ -483,6 +523,14 @@ export function createInboxLiveSessions(options: {
     if ((entry.held === true) !== held) deliveryChanges += 1;
     entry.held = held;
   };
+  const setInboxOff = (entry: SeenSession, value: unknown) => {
+    if (typeof value !== "boolean") return;
+    if ((entry.inboxOff === true) !== value) {
+      deliveryChanges += 1;
+      agentChanges += 1;
+    }
+    entry.inboxOff = value;
+  };
 
   /**
    * A poll's or `state` event's `blocked` (INBOX_BLOCKED_FIELD): the latest word stands, with when it was said. A body
@@ -503,12 +551,18 @@ export function createInboxLiveSessions(options: {
 
   const applyState = (entry: SeenSession, body: Record<string, unknown>, at: number) => {
     if (typeof body.busy !== "boolean") return;
+    const said = finiteMs(body.idle_since);
     if (body.busy) {
+      entry.busySaid = said === null ? undefined : { idleSince: said, at };
       if (entry.busy !== true) entry.busySince = at;
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
-      entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (finiteMs(body.idle_since) ?? at);
+      // Built before the busy word that stands (the same idle start it carried), within STALE_IDLE_MS of it either way:
+      // that turn is still the latest word.
+      const mark = entry.busy === true ? entry.busySaid : undefined;
+      if (said !== null && mark && said === mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
+      entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;
       setDeliveryFlags(entry, false, entry.sendNow);
@@ -627,6 +681,7 @@ export function createInboxLiveSessions(options: {
     delete entry.wakeOnly;
     setDeliveryFlags(entry, entry.busy, body[INBOX_SEND_NOW_POLL_FIELD] === true);
     setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
+    setInboxOff(entry, body[INBOX_OFF_POLL_FIELD] === true);
     entry.tags = body[INBOX_TAGS_POLL_FIELD] === true;
     // Sent on every poll, so the latest stands: a poll without it (an older connection, or no longer in Rex) says none.
     entry.place = parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]);
@@ -636,6 +691,8 @@ export function createInboxLiveSessions(options: {
     const continues = parseInboxContinues(body[INBOX_CONTINUES_POLL_FIELD], session);
     continuations.claim(session, continues);
     options.onPoll?.(session, continues);
+    // Sent on every poll by a mod in an Orca chat, so the latest stands; an older mod never sends it (as before).
+    if (host === "claude-code") options.onOrcaChat?.(session, parseInboxOrcaChat(body[INBOX_ORCA_CHAT_POLL_FIELD]));
     // Sent on every poll, so the latest stands: empty clears it, and an older connection never has one.
     const label = cleanInboxSessionLabel(body.label);
     if ((entry.label ?? null) !== label) labelChanges += 1;
@@ -683,6 +740,7 @@ export function createInboxLiveSessions(options: {
     applyState(entry, body, at);
     if (typeof body[INBOX_SEND_NOW_POLL_FIELD] === "boolean") setDeliveryFlags(entry, entry.busy, body[INBOX_SEND_NOW_POLL_FIELD] === true);
     if (typeof body[INBOX_HELD_POLL_FIELD] === "boolean") setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
+    setInboxOff(entry, body[INBOX_OFF_POLL_FIELD]);
     // Every `state` event of a connection that knows the field carries it while a prompt is up: without it, none.
     setBlocked(entry, body, at);
     trackWaitsOf(session, entry, at);
@@ -784,8 +842,16 @@ export function createInboxLiveSessions(options: {
     entry.lastSeen = at;
     if (root !== null) entry.root = root;
     if (typeof projectPath === "string" && projectPath) entry.cwd = projectPath;
+    if (options.sessionOff) setInboxOff(entry, options.sessionOff(session));
     sessions.set(session, entry);
   };
+
+  const markOff = (session: string, off: boolean): void => {
+    const entry = sessions.get(session);
+    if (entry?.wakeOnly !== undefined) setInboxOff(entry, off);
+    else deliveryChanges += 1;
+  };
+  const wakeOnlyOff = (session: string) => (options.sessionOff?.(session) ? { inbox_off: true as const } : {});
 
   const pinCloud = (session: string, root: string | null, name: string, host = "cloud"): void => {
     if (root === null) {
@@ -935,12 +1001,22 @@ export function createInboxLiveSessions(options: {
         idle_since: entry.busy === false && entry.idleSince !== null ? iso(entry.idleSince) : null,
         wrote_thread: lastWrote.has(session),
         send_now: entry.sendNow,
+        ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
         order: lastWrote.get(session) ?? -1,
         started: entry.startedAt,
       });
     }
     out.sort((a, b) => b.order - a.order || a.started - b.started);
     return { project, sessions: out.map(({ order: _order, started: _started, ...session }) => session) };
+  };
+
+  /**
+   * A session of this host has polled this Inbox since it started, live now or not: entries stay in memory until the
+   * Inbox stops (Settings → Agents: a Claude Code whose mod polled is new enough, inbox-claude-code-floor.ts).
+   */
+  const hostPolled = (host: string): boolean => {
+    for (const entry of sessions.values()) if (entry.host === host && entry.wakeOnly === undefined) return true;
+    return false;
   };
 
   /**
@@ -958,9 +1034,12 @@ export function createInboxLiveSessions(options: {
     /** Its connection understands a reply it was tagged in (`tags`). */
     tags: boolean;
     sendNow: boolean;
+    inboxOff: boolean;
     label: string | null;
     /** Its connection polls this Inbox (false: a session the Inbox wakes itself, Codex, Qwen, T3, Antigravity). */
     polls: boolean;
+    /** The app it runs in when not its host's own (Oh My Pi). */
+    runtime?: InboxAgentRuntime;
   }[] => {
     const out = [];
     for (const [session, entry] of sessions) {
@@ -976,11 +1055,19 @@ export function createInboxLiveSessions(options: {
         idleSince: entry.busy === false ? entry.idleSince : null,
         tags: entry.tags,
         sendNow: entry.sendNow,
+        inboxOff: entry.inboxOff === true,
         // Its name where it has one: the name given in its host, else the title its host generated.
         label: entry.label ?? entry.title ?? null,
+        ...runtimeField(entry),
       });
     }
     return out;
+  };
+
+  /** The app a session runs in when not its host's own (Oh My Pi), as its latest poll said; undefined for any other or an unknown one. */
+  const runtimeOfSession = (session: string): InboxAgentRuntime | undefined => {
+    const entry = sessions.get(session);
+    return entry ? inboxAgentRuntimeOf(entry.host, entry.plugin?.host) : undefined;
   };
 
   /**
@@ -1005,11 +1092,13 @@ export function createInboxLiveSessions(options: {
         live,
         busy: live ? entry.busy : null,
         blocked: live ? blockedOf(entry) : null,
+        ...(live && entry.inboxOff === true ? { inboxOff: true as const } : {}),
         label: entry.label ?? null,
         model: live ? entry.model : null,
         effort: live ? entry.effort : null,
         context: live ? entry.context : null,
         title: entry.title ?? null,
+        ...runtimeField(entry),
       });
     }
     return out;
@@ -1154,10 +1243,13 @@ export function createInboxLiveSessions(options: {
     const stand = standInOf(asked);
     const polls = options.pollsItself?.(asked) ? { polls: true as const } : {};
     if (!stand) {
-      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...polls };
+      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...wakeOnlyOff(asked), ...polls };
+      // An agy CLI conversation that has not handed over: its line says what links it (the rule reads only that).
+      const link = options.linkCommandOf?.(asked) ?? null;
+      if (link) return { ...wakeOnlyConnection(), link_command: link };
       // A session on another linked computer: as its computer last said it (busy, Send now), woken there.
       const far = options.farConnection?.(asked) ?? null;
-      return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now } : null;
+      return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;
     }
     const { session, entry } = stand;
     return {
@@ -1166,6 +1258,7 @@ export function createInboxLiveSessions(options: {
       idle_since: entry.busy === false && entry.idleSince !== null ? iso(entry.idleSince) : null,
       send_now: entry.sendNow,
       ...(entry.held === true ? { held: true as const } : {}),
+      ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
       outdated: outdatedOf(entry),
       engine: entry.engine,
       restart_command: restartCommandOf(session, entry),
@@ -1194,14 +1287,17 @@ export function createInboxLiveSessions(options: {
   };
 
   /** The fields a list row's delivery reads (`InboxStore.setDeliveryPresence`): `connectionOf` without its plugin checks. */
-  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; polls?: true } | null => {
+  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; inbox_off?: true; polls?: true; link_command?: string } | null => {
     const entry = standInOf(session)?.entry;
     const polls = options.pollsItself?.(session) ? { polls: true as const } : {};
     if (!entry) {
-      if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...polls };
+      if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...wakeOnlyOff(session), ...polls };
+      // As `connectionOf`: the row's tooltip is then the thread's link line word for word.
+      const link = options.linkCommandOf?.(session) ?? null;
+      if (link) return { busy: null, send_now: false, link_command: link };
       return options.farConnection?.(session) ?? null;
     }
-    return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...polls };
+    return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...(entry.inboxOff === true ? { inbox_off: true as const } : {}), ...polls };
   };
 
   /**
@@ -1231,7 +1327,7 @@ export function createInboxLiveSessions(options: {
       if (!recent) continue;
       const clocks = waits.get(id);
       const clocked = clocks ? `w${clocks.size}a${[...clocks.values()].filter((clock) => clock.autoSince !== null).length}` : "";
-      parts.push(`${id}:${isLive(entry) ? 1 : 0}${entry.busy === null ? "n" : entry.busy ? "b" : "i"}${entry.sendNow ? "s" : ""}${entry.held ? "h" : ""}${clocked}`);
+      parts.push(`${id}:${isLive(entry) ? 1 : 0}${entry.busy === null ? "n" : entry.busy ? "b" : "i"}${entry.sendNow ? "s" : ""}${entry.held ? "h" : ""}${entry.inboxOff ? "o" : ""}${clocked}`);
     }
     for (const [id, entry] of mcpSeen) {
       if (t - entry.lastSeen <= INBOX_ASKER_GRACE_MS) parts.push(`m:${id}`);
@@ -1374,7 +1470,7 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.host === host && entry.wakeOnly === undefined && entry.holding > 0;
   };
 
-  /** `{ host?, session }` naming a live session in any project, or null when it is not live (compose's Send). */
+  /** `{ host?, session }` naming a live session or its live continuation, in any project (compose's Send). */
   const composeTarget = (to: unknown): { host: string; session: string; root: string | null } | null => {
     if (!to || typeof to !== "object" || Array.isArray(to)) {
       throw new InboxError("validation_error", "to: { host, session } of a live session.", { field: "to" });
@@ -1382,9 +1478,9 @@ export function createInboxLiveSessions(options: {
     const { host, session } = to as Record<string, unknown>;
     if (typeof session !== "string" || !session) throw new InboxError("validation_error", "to.session: the live session to send to.", { field: "to.session" });
     if (host !== undefined && typeof host !== "string") throw new InboxError("validation_error", "to.host: a string.", { field: "to.host" });
-    const entry = sessions.get(session);
-    if (!entry || !isLive(entry) || (host !== undefined && entry.host !== host)) return null;
-    return { host: entry.host, session, root: entry.root };
+    const target = standInOf(session);
+    if (!target || (host !== undefined && target.entry.host !== host)) return null;
+    return { host: target.entry.host, session: target.session, root: target.entry.root };
   };
 
   const answer = (body: unknown, status = 200) =>
@@ -1549,10 +1645,28 @@ export function createInboxLiveSessions(options: {
     /** Every session id `session`'s conversation continues, nearest first. */
     continuesOf: continuations.lineOf,
     stuck,
+    inboxOff: (session: string): boolean => {
+      const entry = standInOf(session)?.entry;
+      if (entry) return isLive(entry) && entry.inboxOff === true;
+      return options.wakeOnlyStatus?.(session) === "alive" && options.sessionOff?.(session) === true;
+    },
+    /** Whether the session's own connection, at its last poll or `state` event, said the Inbox is off, live or not
+     *  (Claude Code's `/plannotator-inbox off` lives only in its process: a chat that sleeps since says nothing). */
+    lastPollSaidOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
+    },
+    markOff,
+    keepsOwnOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.pinned !== true && isLive(entry);
+    },
     replyTarget,
     seenOverMcp,
     route,
     allLive,
+    hostPolled,
+    runtimeOfSession,
     agentSessions,
     agentsSignature,
     /** The sessions' clock (ms): "today" for the Agents section is by it. */

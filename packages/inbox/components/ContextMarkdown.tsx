@@ -11,7 +11,8 @@ import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
-import { inboxMessageImageBase } from '../images';
+import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
+import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, inboxMessageImageBase, type CloudMediaSender } from '../images';
 
 const noop = () => {};
 const NO_ANNOTATIONS: never[] = [];
@@ -19,18 +20,24 @@ const NO_ANNOTATIONS: never[] = [];
 export function ContextMarkdown({
   markdown,
   messageId,
+  sender,
   onImage = noop,
   className,
   refRepo = null,
+  refUserLink,
   resolveLocalLink,
   ...data
 }: {
   markdown: string;
   /** The message whose images the markdown may show. None: the host's `ImageResolverContext` decides. */
   messageId?: string;
+  /** Who wrote the markdown and what media it sent (`cloudMediaNotSent`): a cloud agent's media by a path it did not send asks for nothing. */
+  sender?: CloudMediaSender;
   onImage?: (src: string, alt: string) => void;
   /** The thread's repo, so `#123` and `owner/repo#123` link as in the message (none: `#123` stays plain, `owner/repo#123` links on github.com). */
   refRepo?: { display: string; host?: string } | null;
+  /** Where a bare `@name` links, by who wrote the markdown (`useMentionLink`). None: the repo's user page. */
+  refUserLink?: ((handle: string) => string | null) | null;
   /** What a path in the markdown is. None: the renderer's default, which is an address of this window. */
   resolveLocalLink?: LocalLinkResolver;
   /** The wrapper's classes: `ib-body` plus the place's own. */
@@ -39,10 +46,15 @@ export function ContextMarkdown({
   const blocks = useMemo(() => parseMarkdownToBlocks(markdown, { frontmatter: false }), [markdown]);
   const base = messageId ? inboxMessageImageBase(messageId) : undefined;
   const parent = useImageResolver();
+  const sentKey = sender ? `${isInboxCloudAuthor(sender.author)}:${sender.picturesOnly === true}\n${(sender.inline_images ?? []).map((image) => image.ref).join('\n')}` : '';
   const resolveMedia = useMemo<ImageResolver>(() => (src) => {
+    // Media a cloud agent named by a path it did not send: no request, its alt text only (the parent's answer too).
+    if (sender && cloudMediaNotSent(sender, src)) return CLOUD_MEDIA_NOT_SENT;
+    const up = parent?.(src) ?? null;
+    if (up?.kind === 'unavailable') return up;
     const media = base && !/^(https?:|data:|blob:)/i.test(src) ? inboxInlineMediaKind(src) : null;
-    return media ? { kind: 'src', src: getImageSrc(src, base), media } : (parent?.(src) ?? null);
-  }, [base, parent]);
+    return media ? { kind: 'src', src: getImageSrc(src, base), media } : up;
+  }, [base, parent, sentKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!markdown) return null;
   const body = (
     <div className={className} {...data}>
@@ -59,6 +71,7 @@ export function ContextMarkdown({
         stickyActions={false}
         disableCodePathValidation
         refRepo={refRepo}
+        refUserLink={refUserLink}
         resolveLocalLink={resolveLocalLink}
         imageBaseDir={base}
         onImageClick={onImage}
@@ -68,5 +81,5 @@ export function ContextMarkdown({
       />
     </div>
   );
-  return base ? <ImageResolverContext.Provider value={resolveMedia}>{body}</ImageResolverContext.Provider> : body;
+  return base || sender ? <ImageResolverContext.Provider value={resolveMedia}>{body}</ImageResolverContext.Provider> : body;
 }

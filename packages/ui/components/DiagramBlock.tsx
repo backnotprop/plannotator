@@ -13,7 +13,7 @@ import { DiagramPending, DiagramInlineSource } from './diagram/DiagramPending';
 import { DiagramViewer, type DiagramAskAI } from './diagram/DiagramViewer';
 import type { CommentAskAIHandler } from './CommentPopover';
 import { diagramAskAIContext } from '../utils/diagramAskAI';
-import { svgContentSize } from './diagram/svgContentSize';
+import { inlineFitMaxScale, svgContentSize } from './diagram/svgContentSize';
 import type { DiagramComment, DiagramCreateComment } from './diagram/useDiagramComments';
 import type { DiagramRenderState } from './diagram/useDiagramRender';
 import type { DiagramReopenRequest } from './diagram/reopen';
@@ -60,8 +60,9 @@ const MAX_HEIGHT_PX = 36 * 16;
 
 function inlineHeight(state: DiagramRenderState | null): string {
   const size = state?.svgNode ? svgContentSize(state.svgNode) : null;
-  if (size === null) return 'min(65vh, 24rem)';
-  const px = Math.round(size.height * (NOMINAL_WIDTH_PX / size.width)) + 48;
+  if (size === null || !state?.svgNode) return 'min(65vh, 24rem)';
+  // At the scale Fit will use, so a diagram held at its own size is not centred in a box sized for a blown-up one.
+  const px = Math.round(size.height * Math.min(inlineFitMaxScale(state.svgNode), NOMINAL_WIDTH_PX / size.width)) + 48;
   return `min(65vh, ${Math.min(MAX_HEIGHT_PX, Math.max(MIN_HEIGHT_PX, px))}px)`;
 }
 
@@ -135,6 +136,11 @@ export interface DiagramBlockProps {
    * closes (`where`: the inline diagram's or the popout's composer). Reads
    * only. Absent: nothing changes. */
   onComposerAnchor?: (blockId: string, where: 'inline' | 'popout', anchor: DiagramAnchor | null) => void;
+  /** Opt-out: `false` leaves the page where it is when one of this diagram's
+   * comments is selected. Absent or `true`: the block scrolls into view
+   * (`block: 'nearest'`), as before. The diagram still pans its part into
+   * view inside its own frame either way. */
+  scrollOnSelect?: boolean;
 }
 
 const NO_ANNOTATIONS: readonly Annotation[] = [];
@@ -153,6 +159,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
   sourceOnError = false,
   reopenComment,
   onComposerAnchor,
+  scrollOnSelect = true,
 }) => {
   const onComposerAnchorRef = useRef(onComposerAnchor);
   onComposerAnchorRef.current = onComposerAnchor;
@@ -163,6 +170,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
   const [isExpanded, setIsExpanded] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
   const [renderState, setRenderState] = useState<DiagramRenderState | null>(null);
+  // Room under the drawing for the zoom strip, which the canvas asks for when the fitted drawing would reach the strip.
+  const [controlsReservePx, setControlsReservePx] = useState(0);
+  const controlsReserve = useMemo(() => ({ px: controlsReservePx, onChange: setControlsReservePx }), [controlsReservePx]);
 
   // The (palette, mode) the diagram must follow: the same resolution the
   // code fences use (see useFenceTheme). Outside a ThemeProvider the default
@@ -225,6 +235,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
           ann.diagramAnchor != null &&
           ann.blockId !== block.id &&
           !claims.blockIds.includes(ann.blockId) &&
+          ann.diagramAnchor.family !== 'plannotator-diagram' &&
           // A Graphviz anchor names a DOT part; it is never a Mermaid one.
           (ann.diagramAnchor?.family === 'graphviz') === (kind === 'graphviz'),
       ),
@@ -251,8 +262,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
     () => (selectedAnnotationId !== null && comments.some((c) => c.id === selectedAnnotationId) ? selectedAnnotationId : null),
     [comments, selectedAnnotationId],
   );
+  const scrollOnSelectRef = useRef(scrollOnSelect);
+  scrollOnSelectRef.current = scrollOnSelect;
   useEffect(() => {
-    if (selectedCommentId === null) return;
+    if (selectedCommentId === null || !scrollOnSelectRef.current) return;
     rootRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedCommentId]);
 
@@ -324,8 +337,15 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
 
   // The restore verdict the panel's "Unanchored" chip runs on: this block's
   // own comments, the unowned ones it shows, and (from the first diagram
-  // block only, so it is said once) the unowned ones nobody resolved.
+  // block only, so it is said once) the unowned ones nobody resolved. The
+  // host's callback is read through a ref, as the highlighter reads it: a host
+  // passing a new function each render that stores the report as state would
+  // otherwise re-run this effect on every render it causes, without end.
+  const onRestoreReportRef = useRef(onRestoreReport);
+  onRestoreReportRef.current = onRestoreReport;
+  const reportsRestore = onRestoreReport !== undefined;
   useEffect(() => {
+    const onRestoreReport = onRestoreReportRef.current;
     if (onRestoreReport === undefined || (resolution === null && !renderFailed)) return;
     const attempted: string[] = [];
     const unanchored: string[] = [];
@@ -342,7 +362,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
       }
     }
     if (attempted.length > 0) onRestoreReport({ attempted, unanchored });
-  }, [block.id, claims, claimsVersion, onRestoreReport, ownAnnotations, renderFailed, resolution, unownedAnnotations]);
+  }, [block.id, claims, claimsVersion, ownAnnotations, renderFailed, reportsRestore, resolution, unownedAnnotations]);
 
   const renderFallback = useCallback(
     (state: DiagramRenderState) => {
@@ -464,7 +484,11 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
           <div
             data-diagram-inline=""
             className={svgReady ? 'rounded-xl bg-muted/30 border border-border/30 overflow-hidden' : undefined}
-            style={svgReady ? { height: inlineHeight(renderState) } : undefined}
+            style={
+              svgReady
+                ? { height: controlsReservePx > 0 ? `calc(${inlineHeight(renderState)} + ${controlsReservePx}px)` : inlineHeight(renderState) }
+                : undefined
+            }
           >
             <DiagramViewer
               {...viewerProps}
@@ -473,6 +497,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
               // diagram; Ctrl/Cmd+wheel and a pinch zoom it. The popout
               // (below) zooms on a plain wheel.
               wheelZoom="modifier"
+              fitAtMostNaturalSize
+              controlsReserve={controlsReserve}
               onAskAI={handleAskAI}
               onResolutionChange={setResolution}
               onRenderState={setRenderState}

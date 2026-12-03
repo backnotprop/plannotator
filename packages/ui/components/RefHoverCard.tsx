@@ -57,9 +57,10 @@ import { loadRefCard, peekRefCard, refCardKnownMissing, refCardTarget } from '..
 import { refCardActionFor, useRefCardActionVersion, type RefCardActionLink } from '../utils/refCardAction';
 import { REF_CARD_PROSE_ATTR, refCardClickOn, refCardClickPins, refUrlIsWhole } from '../utils/refCardClick';
 import { ProblemNotice } from './ProblemNotice';
-import { providedRefCardLabel, providedRefCardView } from '../utils/refCardProviders';
+import { providedRefCardLabel, providedRefCardOnlyWithData, providedRefCardView } from '../utils/refCardProviders';
 import { RenderedMarkdown } from './RenderedMarkdown';
 import { tooltipContainerOf } from './HostTitle';
+import { isImeCompositionKey } from '../utils/commentSubmitKey';
 
 /** How long a hover or focus rests on a link before the card opens and its data is asked for. */
 export const REF_CARD_DELAY_MS = 400;
@@ -902,7 +903,7 @@ export function useRefHoverCards(
     if (passing && pinnedShown()) return;
     clearTimers();
     seq.current++;
-    if (dataOnly.current) {
+    if (dataOnly.current || providedRefCardOnlyWithData(target)) {
       // Nothing on screen until the forge answered; then only if the hover or focus is still on the link.
       wanted.current = anchor;
       const href = anchor.href;
@@ -1082,7 +1083,7 @@ export function useRefHoverCards(
       if (!refCardClickPins(a)) {
         // Any other link (an "Open on GitHub" button, a comment's permalink, a host with click to pin off): as it
         // always was. A tap on a touch screen shows the sheet, except where cards show only with data.
-        if (dataOnly.current || !touch) return;
+        if (dataOnly.current || !touch || providedRefCardOnlyWithData(target)) return;
         e.preventDefault();
         e.stopPropagation();
         open(a, target, 'tap');
@@ -1137,7 +1138,7 @@ export function useRefHoverCards(
   useEffect(() => {
     if (!card) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || isImeCompositionKey(e)) return;
       // Used: the window's own Escape (closing a thread) skips it.
       e.preventDefault();
       e.stopPropagation();

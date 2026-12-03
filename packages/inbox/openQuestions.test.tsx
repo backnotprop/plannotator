@@ -22,6 +22,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 import { openActionState, openItemsHeading, openItemsLabel, openQuestionsShown, openQuestionState, placeOf, reaskItemLabel, skipAllCandidates, skipSelection, skipToggledAnswer, threadOpenActions, threadOpenQuestions } from './openQuestions';
 import { footFitCandidates, footFitCandidatesWithSteps, footRowOpenQuestionsForm, footRowTokens, onOneLine, onOneRow, openQuestionsFormText, pillHitsButtons } from './footFit';
@@ -469,7 +470,7 @@ test.skipIf(!hasDom)('choosing a row in the middle fold opens that message, scro
   const card = el.querySelector<HTMLElement>(`[data-message-id="${M2}"] [data-question-key]`)!;
   await until(() => card.classList.contains('ib-q-target'), 'the ring on the card');
   // Focus went to the card, not back to the button.
-  expect(document.activeElement).toBe(card);
+  expectFocusOn(card, 'the question card');
 });
 
 test.skipIf(!hasDom)('a folded message (one line) opens too', async () => {
@@ -807,7 +808,7 @@ test.skipIf(!hasDom)("choosing an action item's row opens its folded message, sc
   await until(() => !!rowIn(second), 'the folded message to open');
   await until(() => rowIn(second)!.classList.contains('ib-q-target'), 'the ring on the checklist row');
   // Focus went to that row, not back to the button.
-  expect(document.activeElement).toBe(rowIn(second));
+  expectFocusOn(rowIn(second), 'the checklist row');
 });
 
 test.skipIf(!hasDom)('Escape closing the list never runs the jump a row would: nothing unfolds or rings, focus goes back to the button', async () => {
@@ -829,7 +830,7 @@ test.skipIf(!hasDom)('Escape closing the list never runs the jump a row would: n
   await settle();
   expect(el.querySelector(`[data-message-id="${M2}"] [data-action-card]`)).toBeNull();
   expect(el.querySelector('.ib-q-target')).toBeNull();
-  expect(document.activeElement).toBe(b);
+  expectFocusOn(b, 'the open questions button');
 });
 
 test.skipIf(!hasDom)('select mode chooses questions only: the action rows leave while it is on', async () => {

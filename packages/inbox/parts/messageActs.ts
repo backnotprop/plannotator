@@ -19,13 +19,15 @@ export interface MessageActs {
   openOptionSet: (messageId: string, key: string, image: InboxInlineImage, choice: number) => void;
   pick: (messageId: string, key: string, answer: QuestionAnswer | null) => void;
   markAction: (messageId: string, key: string, mark: ActionMark | null) => Promise<boolean>;
+  deleteMessageComment?: (id: string) => Promise<boolean>;
   saveMessageComment: (messageId: string, annotation: Annotation) => Promise<boolean>;
   noteUnanchored: (report: { attempted: readonly string[]; unanchored: readonly string[] }) => void;
   repaintHits: (messageId: string) => void;
   openListAt: (id: string | null) => void;
   onSide?: (selected: string, source?: string) => void;
   toggleMessage: (id: string) => void;
-  replyToMessage: (message: InboxMessageWire) => void;
+  /** `words`: quote these, as if selected in the message (a diagram's part, diagramPartActions.tsx). */
+  replyToMessage: (message: InboxMessageWire, words?: string) => void;
   quoteAtPress: (messageId: string) => void;
   setHeaderOpen: (id: string, open: boolean) => void;
   closeHeaderOnEscape: (id: string) => (event: KeyboardEvent) => void;

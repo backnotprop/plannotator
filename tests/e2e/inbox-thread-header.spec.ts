@@ -27,7 +27,7 @@
  *  - a file beside the thread: the same, with ‹ Inbox closing the file;
  *  - full screen: the file covers the thread;
  *  - a phone: ‹ Inbox, the subject, Artifacts, Expand, ⋯ More at the right edge, 44 px targets;
- *    Mark read and Snooze lead the ⋯ sheet;
+ *    the read actions (an opened thread whose question waits: Mark read, Mark unread) and Snooze lead the ⋯ sheet;
  *  - a thread that came back from the archive, and an archived thread
  *    (Unarchive in its foot, the header's Archive button reading Unarchive).
  *
@@ -225,10 +225,11 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toBeFocused();
 });
 
-test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a phone sheet has it too', async ({ browser }) => {
+test('Archive is in the ⋯ menu, not the header: it archives (the thread closes, its row leaves) with Undo, and a phone sheet has it too', async ({ browser }) => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.invoices}`);
   const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
+  const listRow = page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`);
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(pane.locator('.ib-phead [data-archive]')).toHaveCount(0);
   await expect(pane.locator('.ib-phead').getByRole('button', { name: 'Archive the thread' })).toHaveCount(0);
@@ -237,8 +238,16 @@ test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a p
   await expect(item).toBeVisible();
   await shot(page, '8-menu-open');
   await item.click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
+  // The owner, 2026-11-29: the thread closes and its row leaves the list right away.
+  await expect(pane).toHaveCount(0);
+  await expect(listRow).toHaveCount(0);
+  await expect.poll(() => page.url()).not.toContain('thread=');
+  // Undo: the row comes back; the thread stays closed.
   await page.locator('[data-toast-undo]').click();
+  await expect(listRow).toBeVisible();
+  expect(page.url()).not.toContain('thread=');
+  await page.goto(`${world.url}#thread=${threads.invoices}`);
+  await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-pfoot')).not.toContainText('Archived. The next message from');
   expect(await headerOrder(pane)).toEqual(['artifacts', 'expand', 'more', 'close']);
 
@@ -253,6 +262,14 @@ test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a p
     await phonePane.locator('[data-thread-more]').click();
     await expect(phone.getByRole('menuitem', { name: 'Archive thread' })).toBeVisible();
     await shot(phone, '9-phone-menu-open');
+    // Archive on the phone: back on the list, with no faded row left for it (the narrow-window Back bug).
+    await phone.getByRole('menuitem', { name: 'Archive thread' }).click();
+    await expect(phonePane).toHaveCount(0);
+    await expect(phone.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`)).toHaveCount(0);
+    await expect(phone.locator(`.ib-lbody [data-row="${threads.invoices}"]`)).toHaveCount(0);
+    // Undo puts it back, for the tests after this one.
+    await phone.locator('[data-toast-undo]').click();
+    await expect(phone.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`).first()).toBeVisible();
   } finally {
     await context.close();
   }
@@ -565,7 +582,7 @@ for (const phone of [
   { name: 'Pixel 7', options: devices['Pixel 7'] },
   { name: '320 px', options: { ...devices['Pixel 7'], viewport: { width: 320, height: 640 } } },
 ]) {
-  test(`a phone (${phone.name}): ‹ Inbox, the subject, Artifacts, Expand and ⋯ More at the right edge, 44 px targets; Mark read and Snooze lead ⋯`, async ({ browser }) => {
+  test(`a phone (${phone.name}): ‹ Inbox, the subject, Artifacts, Expand and ⋯ More at the right edge, 44 px targets; Mark read, Mark unread and Snooze lead ⋯`, async ({ browser }) => {
     const { threads } = world;
     const { defaultBrowserType: _ignored, ...options } = phone.options as typeof phone.options & { defaultBrowserType?: string };
     const context = await browser.newContext({ ...options, colorScheme: 'light' });
@@ -581,11 +598,13 @@ for (const phone of [
       await expect(title.locator('[data-header-name-words]')).toHaveText('invoices');
       await expect(title.locator('[data-header-after]')).toHaveText('Invoice list: cards or a table?');
       expect(await title.evaluate((h) => h.getBoundingClientRect().width)).toBeGreaterThanOrEqual(88);
-      // The read button and Snooze moved into the ⋯ sheet, where they lead.
+      // The read actions and Snooze moved into the ⋯ sheet, where they lead. This thread's question still waits and the
+      // person has opened it, so both read actions are there (markRead.ts `canMarkUnread`, the owner, 2026-11-25).
       await pane.locator('[data-thread-more]').click();
       const sheet = page.locator('[data-thread-menu]');
       await expect(sheet.getByRole('menuitem').first()).toHaveText('Mark read');
-      await expect(sheet.getByRole('menuitem').nth(1)).toHaveText('Snooze');
+      await expect(sheet.getByRole('menuitem').nth(1)).toHaveText('Mark unread');
+      await expect(sheet.getByRole('menuitem').nth(2)).toHaveText('Snooze');
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       // The pin lives in ⋯ More's menu (a phone's way to pin), not the header.

@@ -305,7 +305,7 @@ test('an image in a message takes a comment and a markup, like an attached image
   await expect(pane().locator('[data-image-composer] [data-markup-kept] img')).toBeVisible();
   await pane().getByRole('textbox', { name: 'A note with your drawing on checkout-b-steps.png' }).fill('Make step 1 bold, and say which step you are on.');
   await shot(page, '03-inline-image-comment-and-markup');
-  await pane().getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane().locator('[data-image-comment-save]').click();
   await expect(pane().locator('.ib-apanel')).toContainText('Make step 1 bold');
   await shot(page, '04-inline-image-comment-saved');
 });
@@ -906,7 +906,7 @@ test('the Inbox\'s file viewer zooms like the lightbox: Ctrl + wheel keeps the p
   await page.keyboard.press('Enter');
   await expect(pane().locator('[data-image-composer] [data-markup-kept] img')).toBeVisible();
   await pane().getByRole('textbox', { name: 'A note with your drawing on summary.png' }).fill('Circle the total; it should be bigger.');
-  await pane().getByRole('button', { name: 'Add note', exact: true }).click();
+  await pane().locator('[data-image-comment-save]').click();
   await page.locator('[data-full-view-comments]').click();
   const drawer = pane().locator('[data-comments-drawer="open"]');
   await expect(drawer).toBeVisible();

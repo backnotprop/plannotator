@@ -79,18 +79,45 @@ function isTextField(el: EventTarget | null): boolean {
 }
 
 /**
- * What the viewer calls an image: its `name` when the host gave one, else the
- * file name its src names (the `path` a host route carries,
- * `/api/image?path=…`, else the URL's last segment), else the alt text.
+ * A last segment that is a content hash rather than a file name: `shot@3f9c…`
+ * (a name, "@" and 16+ hex characters) or the hex run alone (with at least one
+ * letter, so a long run of digits such as a timestamp still counts as a name),
+ * either with an optional extension.
  */
-export function lightboxImageName(image: Pick<LightboxImage, 'src' | 'alt' | 'name'>): string {
+const HASHED_SEGMENT = /^(?:[^@]*@[0-9a-f]{16,}|(?=[0-9]*[a-f])[0-9a-f]{16,})(?:\.[a-z0-9]{1,8})?$/i;
+
+/** The plain file name a src as written names (`a.png` for `shots/a.png?v=2`), or '' when it names none. */
+function writtenFileName(writtenSrc: string | undefined): string {
+  const written = writtenSrc?.trim();
+  if (!written || /^(?:data|blob):/i.test(written)) return '';
+  // Only the path counts: `https://host/` names no file (not "host").
+  const path = written.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
+  const name = imageRegionFileName(path).trim();
+  // imageRegionFileName returns its input when it finds no segment ('/', '?x').
+  return name && !/[\\/?#]/.test(name) ? name : '';
+}
+
+/**
+ * What the viewer calls an image: its `name` when the host gave one, else the
+ * file name its src AS WRITTEN names (`writtenSrc`, so a host that serves
+ * pictures at content-hashed addresses still shows `a.png`), else the file
+ * name the loaded src names (the `path` a host route carries,
+ * `/api/image?path=…`, else the URL's last segment; a hashed segment yields to
+ * the alt text when there is one), else the alt text.
+ */
+export function lightboxImageName(image: Pick<LightboxImage, 'src' | 'alt' | 'name' | 'writtenSrc'>): string {
   if (image.name) return image.name;
+  const written = writtenFileName(image.writtenSrc);
+  if (written) return written;
   try {
     const base = typeof window !== 'undefined' && /^https?:/.test(window.location.href) ? window.location.href : 'http://localhost/';
     const url = new URL(image.src, base);
     const named = url.searchParams.get('path') ?? (url.protocol === 'data:' || url.protocol === 'blob:' ? '' : url.pathname);
     const last = named.split(/[\\/]/).filter(Boolean).pop();
-    if (last) return decodeURIComponent(last);
+    if (last) {
+      const decoded = decodeURIComponent(last);
+      if (!(image.alt && HASHED_SEGMENT.test(decoded))) return decoded;
+    }
   } catch {
     // Not a URL: fall back to the alt text.
   }
@@ -132,6 +159,13 @@ export function collectDocumentImages(container: ParentNode | null): LightboxIma
   return out;
 }
 
+/** The one-image overlay: the space between the picture and its caption, and the caption and the stage's foot. */
+const CAPTION_GAP = 12;
+/** The one-image overlay on a phone: the space Fit keeps above the close button at the foot. */
+const CLOSE_ROW_GAP = 12;
+/** The framed viewer's round control (Previous, Next); the one-image overlay's close button on a phone. */
+const CIRCLE = 'flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm hover:bg-muted disabled:opacity-40 aria-disabled:opacity-35';
+
 const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 
 /**
@@ -155,7 +189,12 @@ const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke
  * document's images, stopping at the ends, Actual size, and the same peek
  * from the pill under the image. No pen, no comments: there the person
  * annotates the document itself. Without `images` it is the single image
- * overlay it always was (a click beside the image closes it).
+ * overlay on a dark veil: Escape, a click beside the image, a drag down (with
+ * `swipe`) closes it. On a phone (under 768 px, `useIsMobile`) it also has a
+ * Close button: the framed viewer's round control (same look and name, first in
+ * the tab order) at the foot, where a thumb reaches it (Fit keeps the picture
+ * above it), and the caption sits just under the picture. Wider, it is exactly
+ * the overlay it always was: no button, the caption at the window's foot.
  *
  * Both zoom (#2067, `ImageZoomStage`): Ctrl/⌘ + wheel and a trackpad pinch
  * zoom about the pointer, a plain wheel scrolls an image larger than the
@@ -229,6 +268,52 @@ export const ImageLightbox: React.FC<{
   const [pendingEl, setPendingEl] = useState<HTMLDivElement | null>(null);
   // Taken only while a box waits for its comment, and once per image (not on every zoom or pan).
   const hasPending = pending !== null;
+  // --- The one-image overlay's close button and caption ----------------
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const captionRef = useRef<HTMLDivElement>(null);
+  const captionHeight = useRef(0);
+  const singleDims = useRef<ZoomSize | null>(null);
+  /** On a phone the close button sits at the foot, in thumb reach: Fit keeps the picture above it (the stage's `clear`). */
+  const [closeRow, setCloseRow] = useState(0);
+  useLayoutEffect(() => {
+    if (framed || !phone) {
+      setCloseRow(0);
+      return;
+    }
+    const measureRow = () => {
+      const overlay = overlayRef.current;
+      const button = closeRef.current;
+      if (!overlay || !button) return;
+      const row = Math.max(0, Math.round(overlay.getBoundingClientRect().bottom - button.getBoundingClientRect().top)) + CLOSE_ROW_GAP;
+      setCloseRow(row);
+      // Not placed under a picture yet (still loading, or it never loads): above the button, not behind it.
+      const caption = captionRef.current;
+      if (caption && caption.dataset.lightboxCaption !== 'under') caption.style.bottom = `${row}px`;
+    };
+    measureRow();
+    window.addEventListener('resize', measureRow);
+    return () => window.removeEventListener('resize', measureRow);
+  }, [framed, phone]);
+  /**
+   * The caption sits just under the picture (a small one too, not at the
+   * window's foot), and never lower than the stage's own foot: a picture
+   * taller than the screen keeps it where it always was. Written to the
+   * element, not to state, so a pan or a pinch lays nothing out; it moves
+   * with the picture's own easing (none under reduced motion).
+   */
+  const placeCaption = (v: ZoomViewport, stage: ZoomSize, eased: boolean) => {
+    const el = captionRef.current;
+    const image = singleDims.current;
+    if (!el || !image) return;
+    if (!captionHeight.current) captionHeight.current = el.offsetHeight;
+    const below = v.y + image.height * v.scale + CAPTION_GAP;
+    const top = Math.max(0, Math.min(below, stage.height - captionHeight.current - CAPTION_GAP));
+    el.style.transition = eased ? 'transform 180ms cubic-bezier(0.2, 0, 0, 1)' : 'none';
+    el.style.top = '0px';
+    el.style.bottom = 'auto';
+    el.style.transform = `translateY(${Math.round(top)}px)`;
+    el.dataset.lightboxCaption = 'under';
+  };
   const regionDraftScope = useMemo(
     () => (hasPending && current.writtenSrc ? imageRegionDraftScope(current.writtenSrc) : null),
     [hasPending, current.writtenSrc],
@@ -604,25 +689,57 @@ export const ImageLightbox: React.FC<{
         data-image-lightbox=""
         className="fixed inset-0 z-[200] bg-black/80 text-white backdrop-blur-sm outline-none"
       >
-        {tracked(
-          <ImageZoomStage
-            ref={stageRef}
-            key={src}
-            src={src}
-            alt={alt}
-            label={alt ? `Image: ${alt}` : 'Image'}
-            mode={zoomMode}
-            onModeChange={setZoomMode}
-            inset={{ x: 0.9, y: 0.85 }}
-            onBackgroundTap={onClose}
-            className="absolute inset-0"
-            imageClassName="shadow-2xl"
-            radius={8}
-            stageAttributes={{ 'data-lightbox-stage': zoomMode }}
-            wheelHint={wheelHint}
-          />
+        {/* Phone only: the framed viewer's round control (its look, name and place in the tab order, first) at the foot, where a thumb reaches it. Wider, the overlay is as it always was. */}
+        {phone && (
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            data-lightbox-close=""
+            className={`absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`}
+          >
+            <svg {...ICON}>
+              <path d="M6 18 18 6M6 6l12 12" />
+            </svg>
+          </button>
         )}
-        {alt && (
+        {tracked(
+          <>
+            <ImageZoomStage
+              ref={stageRef}
+              key={src}
+              src={src}
+              alt={alt}
+              label={alt ? `Image: ${alt}` : 'Image'}
+              mode={zoomMode}
+              onModeChange={setZoomMode}
+              inset={{ x: 0.9, y: 0.85 }}
+              clear={phone && closeRow ? { top: 0, bottom: closeRow } : undefined}
+              onBackgroundTap={onClose}
+              onImageLoad={(size) => {
+                singleDims.current = size;
+              }}
+              onViewChange={phone && alt ? placeCaption : undefined}
+              className="absolute inset-0"
+              imageClassName="shadow-2xl"
+              radius={8}
+              stageAttributes={{ 'data-lightbox-stage': zoomMode }}
+              wheelHint={wheelHint}
+            />
+            {/* Phone: at the foot until the picture has loaded (and if it never does), then under it, moving with the picture. */}
+            {phone && alt && (
+              <div
+                ref={captionRef}
+                className="pointer-events-none absolute inset-x-0 bottom-[2.5vh] mx-auto max-w-[90vw] truncate text-center text-sm text-white/70"
+                data-lightbox-caption="foot"
+              >
+                {alt}
+              </div>
+            )}
+          </>,
+        )}
+        {!phone && alt && (
           <div className="pointer-events-none absolute inset-x-0 bottom-[2.5vh] mx-auto max-w-[90vw] truncate text-center text-sm text-white/70">{alt}</div>
         )}
       </div>
@@ -632,7 +749,7 @@ export const ImageLightbox: React.FC<{
   const total = list?.length ?? 1;
   const first = index === 0;
   const last = index === total - 1;
-  const circle = 'flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-sm hover:bg-muted disabled:opacity-40 aria-disabled:opacity-35';
+  const circle = CIRCLE;
   const drawing = canDraw && tool === 'region';
   const pendingNumber = here.length + 1;
   const strip = regionsOn ? (

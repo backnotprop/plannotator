@@ -511,6 +511,37 @@ describe("annotate server: source save", () => {
     else process.env.PLANNOTATOR_REMOTE = savedRemote;
   });
 
+  test("preserves non-UTF-8 source bytes and reports why saving is unavailable", async () => {
+    const docDir = mkdtempSync(join(tmpdir(), "plannotator-source-encoding-"));
+    const sourcePath = join(docDir, "legacy.md");
+    const bytes = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
+    writeFileSync(sourcePath, bytes);
+    const server = await startAnnotateServer({
+      markdown: bytes.toString("utf8"),
+      filePath: sourcePath,
+      htmlContent: MINIMAL_HTML,
+    });
+    try {
+      const plan = await (await fetch(`${server.url}/api/plan`)).json() as {
+        sourceSave: { hash: string };
+      };
+      const response = await fetch(`${server.url}/api/source/save`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Edited\n", baseHash: plan.sourceSave.hash }),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        ok: false,
+        code: "not-writable",
+        message: expect.stringContaining("UTF-8"),
+      });
+      expect(readFileSync(sourcePath)).toEqual(bytes);
+    } finally {
+      server.stop();
+    }
+  });
+
   test("recreates a deleted single-file source on save", async () => {
     const docDir = mkdtempSync(join(tmpdir(), "plannotator-source-save-"));
     const sourcePath = join(docDir, "source.md");
@@ -2421,14 +2452,17 @@ describe("annotate server: live app mode (annotate-app)", () => {
     });
   });
 
-  test("classic file annotate still keys its draft by content", async () => {
-    // The live fix must not move any existing draft: a file session's key is
-    // the hash of its markdown, exactly as before, so drafts written by an
-    // earlier release are still found.
+  test("classic file annotate still finds a draft an earlier release keyed by content", async () => {
+    // The live fix must not strand any existing draft: an earlier release
+    // keyed a file session's draft by the hash of its markdown alone, and a
+    // file session still finds it there.
     const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
     const dataDir = mkdtempSync(join(tmpdir(), "plannotator-file-draft-"));
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     const markdown = "# Doc\n\nbody text\n";
+    const legacyKey = createHash("sha256").update(markdown).digest("hex").slice(0, 16);
+    mkdirSync(join(dataDir, "drafts"), { recursive: true });
+    writeFileSync(join(dataDir, "drafts", `${legacyKey}.json`), JSON.stringify({ feedback: "file note", annotations: [] }));
     const server = await startAnnotateServer({
       markdown,
       filePath: join(dataDir, "doc.md"),
@@ -2436,14 +2470,9 @@ describe("annotate server: live app mode (annotate-app)", () => {
       mode: "annotate",
     });
     try {
-      const res = await fetch(`${server.url}/api/draft`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ feedback: "file note", annotations: [] }),
-      });
+      const res = await fetch(`${server.url}/api/draft`);
       expect(res.status).toBe(200);
-      const expectedKey = createHash("sha256").update(markdown).digest("hex").slice(0, 16);
-      expect(existsSync(join(dataDir, "drafts", `${expectedKey}.json`))).toBe(true);
+      expect((await res.json()).feedback).toBe("file note");
     } finally {
       server.stop();
       if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
