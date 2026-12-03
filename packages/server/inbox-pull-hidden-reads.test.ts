@@ -646,11 +646,20 @@ describe("On this computer: a hidden repository lists nothing", () => {
   test("a read that left it out (hidden then): none of its branches until a read lists its PRs; other projects as the read says", () => {
     const origins = [{ project_id: "prj_busy", host: HOST, repo: BUSY }, { project_id: "prj_ledger", host: HOST, repo: LEDGER }];
     const whileHidden = pullProjectsOf(origins, (repo) => repo === `${HOST}/${BUSY}`);
-    expect(localRepoUnread(whileHidden, "prj_busy")).toBe(true);
-    expect(localRepoUnread(whileHidden, "prj_ledger")).toBe(false);
-    expect(localRepoUnread(whileHidden, "prj_plain")).toBe(false);
-    expect(localRepoUnread(pullProjectsOf(origins, () => false), "prj_busy")).toBe(false);
-    expect(localRepoUnread(null, "prj_busy")).toBe(false);
+    expect(localRepoUnread(whileHidden, `${HOST}/${BUSY}`)).toBe(true);
+    expect(localRepoUnread(whileHidden, `${HOST}/${LEDGER}`)).toBe(false);
+    expect(localRepoUnread(whileHidden, `${HOST}/northwind/notes`)).toBe(false);
+    expect(localRepoUnread(whileHidden, null)).toBe(false);
+    expect(localRepoUnread(pullProjectsOf(origins, () => false), `${HOST}/${BUSY}`)).toBe(false);
+    expect(localRepoUnread(null, `${HOST}/${BUSY}`)).toBe(false);
+  });
+
+  test("a project combined across a hidden repository and a shown one: only the hidden one's clone loses its branches", () => {
+    // Two folders combined into one project: both origins carry the combined project's id, as inbox.ts reads them.
+    const origins = [{ project_id: "prj_work", host: HOST, repo: BUSY }, { project_id: "prj_work", host: HOST, repo: LEDGER }];
+    const whileHidden = pullProjectsOf(origins, (repo) => repo === `${HOST}/${BUSY}`);
+    expect(localRepoUnread(whileHidden, `${HOST}/${LEDGER}`)).toBe(false);
+    expect(localRepoUnread(whileHidden, `${HOST}/${BUSY}`)).toBe(true);
   });
 });
 

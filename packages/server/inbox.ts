@@ -1771,15 +1771,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const project of store.listProjects().reverse()) if (!seen.has(project.id)) seen.set(project.id, project);
     return [...seen.values()];
   };
-  // A project on a hidden repository lists nothing here, and one the last read left out (hidden then) no branch until
-  // a read lists its PRs (inbox-pull-hidden-reads.ts).
-  const localSkip = (projectId: string, branch: string, head: string) =>
-    (!!lastReviewsRead && (localRepoUnread(lastReviewsRead, store.canonicalProjectId(projectId)) || localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head))) ||
-    (branchReviewsOn() && branchService.reported(projectId, branch));
   const localRepoOf = (root: string) => {
     const repo = repos.peek(root);
     return repo?.host ? inboxPullRepoKey(repo.host, repo.display) : null;
   };
+  // A project on a hidden repository lists nothing here, and a folder whose repository the last read left out (hidden
+  // then) no branch until a read lists its PRs (inbox-pull-hidden-reads.ts): by the folder's own origin, not its
+  // combined project's.
+  const localFolderRepo = (projectId: string) => {
+    const root = store.project(projectId)?.root;
+    return root ? localRepoOf(root) : null;
+  };
+  const localSkip = (projectId: string, branch: string, head: string) =>
+    (!!lastReviewsRead && (localRepoUnread(lastReviewsRead, localFolderRepo(projectId)) || localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head))) ||
+    (branchReviewsOn() && branchService.reported(projectId, branch));
   const localWork = createInboxLocalWork({ runtime: gitRuntime, projects: () => localProjectsShown(localProjects(), localRepoOf, (repo) => pullHidden.hasRepo(repo)), skip: localSkip });
   // The person's comments on that work in the review page, kept with no thread (inbox-local-review.ts).
   const localReviews = createInboxLocalReviews(dataDir);

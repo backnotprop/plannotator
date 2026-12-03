@@ -67,11 +67,12 @@ export function localProjectsShown<P extends { root: string }>(projects: readonl
 }
 
 /**
- * Whether the last Reviews read left the project's repository out (it was hidden then): until a read lists its PRs, a
- * branch of it with a PR can't be told from one with none, so "On this computer" lists none of its branches.
+ * Whether the last Reviews read left a project folder's repository out (it was hidden then): until a read lists its
+ * PRs, a branch of it with a PR can't be told from one with none, so "On this computer" lists none of its branches.
+ * `repo`: the folder's own origin (`inboxPullRepoKey`), never its combined project's, so a project combined across a
+ * hidden and a shown repository keeps the shown clone's branches.
  */
-export function localRepoUnread(read: { projectsByRepo: ReadonlyMap<string, readonly string[]>; wanted: readonly InboxPullRepo[] } | null, projectId: string): boolean {
-  if (!read) return false;
-  const asked = new Set(read.wanted.map((repo) => inboxPullRepoKey(repo.host, repo.repo)));
-  return [...read.projectsByRepo].some(([repo, ids]) => ids.includes(projectId) && !asked.has(repo));
+export function localRepoUnread(read: { projectsByRepo: ReadonlyMap<string, readonly string[]>; wanted: readonly InboxPullRepo[] } | null, repo: string | null): boolean {
+  if (!read || !repo || !read.projectsByRepo.has(repo)) return false;
+  return !read.wanted.some((wanted) => inboxPullRepoKey(wanted.host, wanted.repo) === repo);
 }
