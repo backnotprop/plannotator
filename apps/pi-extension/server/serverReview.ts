@@ -3573,13 +3573,11 @@ export async function startReviewServer(options: {
 			}
 			try {
 				const body = await parseBody(req);
-				await markPRFilesViewed(
-					prRef,
-					prNodeId,
-					body.filePaths as string[],
-					body.viewed as boolean,
-				);
-				json(res, { ok: true });
+				// `failed`: the files GitHub did not change (the rest did).
+				const filePaths = body.filePaths as string[];
+				const { failed } = await markPRFilesViewed(prRef, prNodeId, filePaths, body.viewed as boolean);
+				if (failed.length > 0) console.error(`[plannotator] /api/pr-viewed: GitHub did not change ${failed.length} of ${filePaths.length} files`);
+				json(res, { ok: true, failed });
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Failed to update viewed state";
 				console.error("[plannotator] /api/pr-viewed error:", message);
