@@ -107,6 +107,17 @@ describe("diff path parsing", () => {
     });
   });
 
+  test("preserves U+FEFF characters in git-quoted filenames", () => {
+    expect(parseDiffFilePathLines([
+      '--- "a/\\357\\273\\277notes.md"',
+      '+++ "b/draft-\\357\\273\\277notes.md"',
+      "@@ -1 +1 @@",
+    ])).toEqual({
+      oldPath: "\uFEFFnotes.md",
+      newPath: "draft-\uFEFFnotes.md",
+    });
+  });
+
   test("preserves escaped tabs inside quoted file paths", () => {
     expect(parseDiffFilePathLines([
       '--- "a/my\\tfile"',

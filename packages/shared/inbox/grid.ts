@@ -275,6 +275,36 @@ export function gridPullOwners(couplings: Iterable<{ thread: string; key: string
   return new Map([...first].map(([key, v]) => [key, v.thread]));
 }
 
+/** What a thread's quiet stretch is read from (`gridStretch`): its own times, the PRs that are its work, its checklist's last step, its newest nudge. */
+export interface GridStretchIn {
+  created_at: string;
+  last_agent_at: string | null;
+  sent: { at: string; checked_at: string | null } | null;
+  pulls: readonly Pick<GridPullIn, "added_at" | "state" | "checks_at">[];
+  steps_at: string | null;
+  nudge: { at: string; quiet_from: string } | null;
+}
+
+/**
+ * When a thread last moved (`moved`: its start, an agent message, the agent reading the person's reply that is not a
+ * nudge, its first PR put on, a step, a check run seen on a PR in play), and, for a plan no agent has read or answered,
+ * the plan's time (`plan`). A nudge's quiet stretch starts at `plan ?? moved`. One rule for Grid's lines, the Inbox
+ * list's Nudge (the thread's computer sends it as `grid_nudge.quiet_from`) and a nudge's refusal there.
+ */
+export function gridStretch(t: GridStretchIn, now: number): { moved: number; plan: number | null; sentIsNudge: boolean } {
+  const start = ms(t.created_at) ?? now;
+  const lastAt = ms(t.nudge?.at);
+  // The nudge's own delivery is not movement: the agent being handed the person's nudge has done nothing yet.
+  const sentIsNudge = lastAt !== null && t.sent !== null && ms(t.sent.at) === lastAt;
+  const starts = t.pulls.flatMap((p) => ms(p.added_at) ?? []);
+  const prAt = starts.length > 0 ? Math.min(...starts) : start;
+  // A check run seen to start or end on an open PR is movement too (a push starts one).
+  const checksAt = Math.max(start, ...t.pulls.flatMap((p) => (inPlay(p.state) ? (ms(p.checks_at) ?? []) : [])));
+  const moved = Math.max(start, ms(t.last_agent_at) ?? start, (sentIsNudge ? null : ms(t.sent?.checked_at)) ?? start, prAt, ms(t.steps_at) ?? start, checksAt);
+  const plan = !t.last_agent_at && t.sent && (!t.sent.checked_at || sentIsNudge) ? ((sentIsNudge ? ms(t.nudge?.quiet_from) : ms(t.sent.at)) ?? start) : null;
+  return { moved, plan, sentIsNudge };
+}
+
 /** A line's PRs as one: open while any is; else merged (any merged) or closed, ended at the last end. */
 function prsOf(pulls: readonly GridPullIn[]): { label: string | null; at: number | null; state: "open" | "merged" | "closed"; mark: GridPrState; end: number | null; detail: GridLine["detail"] } | null {
   if (pulls.length === 0) return null;
@@ -364,11 +394,8 @@ export function gridPlaceTimed(t: GridThreadIn, now: number): { placed: GridPlac
   // A nudge held for the thread's computer is a nudge sent, in every window and after a reload: it counts as nudged now.
   const heldAt = ms(t.nudge?.held?.at);
   const nudgeAt = heldAt !== null && (lastAt === null || heldAt > lastAt) ? heldAt : lastAt;
-  // The nudge's own delivery is not movement: the agent being handed the person's nudge has done nothing yet.
-  const sentIsNudge = lastAt !== null && t.sent !== null && ms(t.sent.at) === lastAt;
-  // A check run seen to start or end on an open PR is movement too (a push starts one).
-  const checksAt = Math.max(start, ...t.pulls.flatMap((p) => (inPlay(p.state) ? (ms(p.checks_at) ?? []) : [])));
-  const moved = Math.max(start, ms(t.last_agent_at) ?? start, (sentIsNudge ? null : ms(t.sent?.checked_at)) ?? start, prAt ?? start, ms(t.steps?.at) ?? start, checksAt);
+  const stretch = gridStretch({ created_at: t.created_at, last_agent_at: t.last_agent_at, sent: t.sent, pulls: t.pulls, steps_at: t.steps?.at ?? null, nudge: lastNudge }, now);
+  const { moved } = stretch;
   // A nudged stretch the work came back from stays on the bar as Stale: from its start to the agent's first answer.
   const nudgeFrom = ms(lastNudge?.quiet_from);
   const nudgedStretch: GridPiece | null =
@@ -442,10 +469,10 @@ export function gridPlaceTimed(t: GridThreadIn, now: number): { placed: GridPlac
     const line: GridLine = { ...base, group: "drop", detail: null, unseen: unseen(dropped.at), dropped, pieces: piecesOf(start, prAt, dropped.at, nudgedStretch, idleOver(dropped.at)), at: dropped.at };
     return timed(unseen(dropped.at) || now - dropped.at < GRID_KEEP_MS ? { place: "shown", line } : afterSeen(dropped.at, line), next(...endMarks(dropped.at)));
   }
-  if (!t.last_agent_at && t.sent && (!t.sent.checked_at || sentIsNudge) && !working) {
+  if (stretch.plan !== null && !working) {
     // A plan: the person's message no agent has read or answered (a nudge on it does not make it read). Its time is the
     // plan's, not the nudge's.
-    const at = (sentIsNudge ? nudgeFrom : ms(t.sent.at)) ?? start;
+    const at = stretch.plan;
     if (now - at >= GRID_PLAN_STALE_MS) {
       // Not started twelve hours on: Stale, the whole wait drawn as its stretch.
       const line: GridLine = { ...base, group: "stale", planned: at, staleFrom: at, detail: { words: "not started", bad: false }, pieces: [{ kind: "stale", from: at, to: now }], ...staleOf(at), at };

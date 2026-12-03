@@ -25,6 +25,7 @@ export type {
   MentionRefs,
   PastedText,
   RecipientControlProps,
+  RecipientPicks,
   RecipientRename,
   RecipientRenameFieldProps,
   RecipientRow,

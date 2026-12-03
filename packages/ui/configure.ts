@@ -31,6 +31,7 @@ import { setRefCardAction, type RefCardAction } from './utils/refCardAction';
 import { setRefCardClick } from './utils/refCardClick';
 import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft } from './utils/commentDraftStore';
 import { setGlobalCommentLabels, type GlobalCommentLabels } from './utils/globalCommentLabels';
+import { setUsageCount } from './utils/usageCount';
 
 // One-stop type barrel: every seam contract a host implements is importable
 // from this module, next to configurePlannotatorUI itself.
@@ -306,6 +307,15 @@ export interface PlannotatorUIConfig {
    * text never change. Read at each render.
    */
   globalCommentLabels?: GlobalCommentLabels;
+  /**
+   * Count annotation-toolbar actions (comment, delete, label, copy, Ask AI…)
+   * for Plannotator's anonymous usage totals and post them in small batches
+   * to `POST /api/usage-count` on the page's own server (`utils/usageCount`).
+   * Default: false: no request, no timer, no listener. Only Plannotator's own
+   * plan review, annotate and code review pages, whose servers have that
+   * route, pass true.
+   */
+  usageCount?: boolean;
   /** Re-hydrate settings from the installed (SYNCHRONOUS) storageBackend after install. */
   loadSettingsFromBackend?: boolean;
 }
@@ -348,6 +358,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.deferOffscreenCodeHighlight !== undefined) setDeferOffscreenCodeHighlight(config.deferOffscreenCodeHighlight);
   if (config.codeHighlightWorker) setCodeHighlightWorker(config.codeHighlightWorker);
   if (config.globalCommentLabels !== undefined) setGlobalCommentLabels(config.globalCommentLabels);
+  if (config.usageCount !== undefined) setUsageCount(config.usageCount);
   // Re-hydrate AFTER storageBackend is installed (load-bearing order — gated last).
   if (config.loadSettingsFromBackend) configStore.loadFromBackend();
 }

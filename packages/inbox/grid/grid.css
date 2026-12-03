@@ -157,3 +157,17 @@
 .ib-grid[data-tap] .ib-grid-ro-hide { color: var(--muted-foreground); gap: 6px; }
 .ib-grid[data-tap] .ib-grid-ro-open .ib-ic { width: 12px; height: 12px; }
 .ib-grid[data-tap] .ib-grid-ro-hide .ib-ic { width: 14px; height: 14px; }
+
+/* Picking (gridPicks.tsx; the list's picks, picks.css). A line's box hangs in the page's margin at its left, so showing
+   it moves nothing: on pointing or focus, and on every line while picking. A picked line has the list's picked fill,
+   never an outline. A phone draws the list's mark in room the lines leave at their left while picking. */
+.ib-grid:not([data-phone]) .ib-grid-ln::before { content: ''; position: absolute; top: 0; bottom: 0; left: -30px; width: 30px; }
+.ib-grid-ln > .ib-pick-box { position: absolute; left: -26px; top: 6px; z-index: 3; visibility: hidden; }
+.ib-grid-ln:is(:hover, :focus-within) > .ib-pick-box, .ib-grid[data-picking] .ib-grid-ln > .ib-pick-box { visibility: visible; }
+.ib-grid-ln[data-picked], .ib-grid[data-phone] .ib-grid-ln[data-picked] { background: var(--ib-sel); }
+.ib-grid-ln[data-picked]:hover { background: var(--ib-sel-hover); }
+.ib-grid[data-picking] .ib-grid-ln { user-select: none; }
+.ib-grid[data-tap] .ib-grid-ln { -webkit-touch-callout: none; }
+.ib-grid[data-phone][data-picking] .ib-grid-ln { padding-left: 40px; }
+.ib-grid-ln > .ib-pick-mark { position: absolute; left: 12px; top: 10px; }
+.ib-grid .ib-grid-h.ib-pickbar { align-items: center; gap: 8px; min-height: 30px; }

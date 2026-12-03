@@ -326,6 +326,12 @@ export interface PlannotatorConfig {
    */
   autoUpdate?: boolean;
   /**
+   * Anonymous daily usage totals (packages/shared/usage-report.ts): false turns
+   * them off (Settings → About → Privacy). Default: on. DO_NOT_TRACK,
+   * NO_ANON_PING and CI turn them off whatever this says; nothing turns them on.
+   */
+  usageMetrics?: boolean;
+  /**
    * Update notices: whether Plannotator asks GitHub (every few minutes per machine,
    * from the machine, never the browser) whether a newer stable release
    * exists, and tells you in the Inbox, the review windows and the terminal.
@@ -515,7 +521,7 @@ export interface PlannotatorConfig {
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
    * (`inboxDecisionModeOn`), never written.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -826,6 +832,8 @@ export interface PlannotatorConfig {
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
     band_tip?: { shownAt?: string; key?: string; usedAt?: string };
+    /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
+    swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
@@ -2304,21 +2312,18 @@ export function resolveUpdateCheck(
 }
 
 /** What in the environment turns the daily ping off (it can only turn it off). */
-export type TelemetryEnvOff = "DO_NOT_TRACK" | "NO_ANON_PING" | "CI";
+export type TelemetryEnvOff = "NO_ANON_PING" | "CI";
 
 /** The CI variables that turn the daily ping off when set (CI itself: unless "0" or "false"). */
 export const TELEMETRY_CI_VARS = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "CODEBUILD_BUILD_ID"] as const;
 
 /**
  * The environment's hard off for the daily ping, or undefined. In order:
- * DO_NOT_TRACK set to anything but empty, 0, false, no or off (donottrack.sh);
  * NO_ANON_PING set to any non-empty value other than "0" (the NO_COLOR
- * convention); a CI variable. No value turns the ping on.
+ * convention); a CI variable. No value turns the ping on. DO_NOT_TRACK is not
+ * read here: the ping's one off switch is NO_ANON_PING (see doNotTrackSet).
  */
 export function parseTelemetryEnvOff(env: NodeJS.ProcessEnv = process.env): TelemetryEnvOff | undefined {
-  // DO_NOT_TRACK is the shared developer convention (donottrack.sh): honoured quietly, never named to users.
-  const dnt = env.DO_NOT_TRACK?.trim().toLowerCase();
-  if (dnt && !["0", "false", "no", "off"].includes(dnt)) return "DO_NOT_TRACK";
   const noPing = env.NO_ANON_PING;
   if (noPing !== undefined && noPing !== "" && noPing.trim() !== "0") return "NO_ANON_PING";
   for (const name of TELEMETRY_CI_VARS) {
@@ -2326,6 +2331,18 @@ export function parseTelemetryEnvOff(env: NodeJS.ProcessEnv = process.env): Tele
     if (v && v !== "0" && v !== "false") return "CI";
   }
   return undefined;
+}
+
+/**
+ * Whether DO_NOT_TRACK (the donottrack.sh convention) is set: any value but
+ * empty, 0, false, no or off. For usage metrics only. The anonymous daily ping
+ * deliberately ignores it and obeys only NO_ANON_PING (owner decision,
+ * 2026-12-01: "DO_NOT_TRACK stops only the new metrics; the ping obeys only
+ * NO_ANON_PING").
+ */
+export function doNotTrackSet(env: NodeJS.ProcessEnv = process.env): boolean {
+  const dnt = env.DO_NOT_TRACK?.trim().toLowerCase();
+  return !!dnt && !["0", "false", "no", "off"].includes(dnt);
 }
 
 /** The PLANNOTATOR_UPDATE_CHECK override, or undefined when it does not decide. */
@@ -2777,6 +2794,7 @@ export function resolveInboxPhones(
  */
 export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
+  swarm: "swarm",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

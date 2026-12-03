@@ -15,6 +15,7 @@ import { gridNudgeWords } from '../../shared/inbox/grid-nudge';
 import { gridNudgeKey } from '../../shared/inbox/grid-nudge-key';
 import { apiPost, InboxApiError, InboxHeldError } from '../api';
 import { inboxUrl } from '../inboxUrl';
+import type { BulkWrites } from '../bulkWrites';
 
 export type GridNudgeAction = Extract<GridAction, { kind: 'nudge' }>;
 
@@ -47,17 +48,23 @@ export function gridNudgeCurrent(sent: GridNudgeSent, line: GridLine): boolean {
   return line.staleFrom !== null && Math.abs(sent.from - line.staleFrom) < GRID_MIN;
 }
 
-/** The nudge's request: the reply route on the thread's own computer, its words and its mark. `clock`: that computer's clock against this one's (ms ahead). */
-export function sendGridNudge(line: GridLine, action: GridNudgeAction, words: string, clock: number): Promise<unknown> {
+/** The reply route's answer: the nudge written (`replayed`: written before, by the same press). */
+export type GridNudgeAnswer = { reply?: { id: string } | null; replayed?: boolean } | undefined;
+
+/**
+ * The nudge's request: the reply route on the thread's own computer, its words and its mark. `clock`: that computer's
+ * clock against this one's (ms ahead). `from`: "list" for the Inbox list's picks (the thread says "Nudge").
+ */
+export function sendGridNudge(line: Pick<GridLine, 'machine'>, action: GridNudgeAction, words: string, clock: number, from?: 'list'): Promise<GridNudgeAnswer> {
   // On the thread's own clock, so windows on computers whose clocks differ make one key.
-  const from = action.quietFrom + clock;
-  return apiPost(inboxUrl(`/messages/${encodeURIComponent(action.to)}/reply`, undefined, line.machine), {
-    idempotency_key: gridNudgeKey({ thread: action.thread, quietFrom: from, turn: action.turn, taken: action.taken }),
+  const at = action.quietFrom + clock;
+  return apiPost<GridNudgeAnswer>(inboxUrl(`/messages/${encodeURIComponent(action.to)}/reply`, undefined, line.machine), {
+    idempotency_key: gridNudgeKey({ thread: action.thread, quietFrom: at, turn: action.turn, taken: action.taken }),
     words,
     questions: [],
     // What the person saw (the row's newest seq there): an agent message since refuses it, and a linked computer's reply must carry it.
     seen_through_seq: action.seq,
-    nudge: { quiet_from: new Date(from).toISOString() },
+    nudge: { quiet_from: new Date(at).toISOString(), ...(from ? { from } : {}) },
   });
 }
 
@@ -85,5 +92,29 @@ export function useGridNudge(at: (ms: number) => string, clockOf: (machine: stri
     },
     [at, clockOf],
   );
-  return { sent, nudge };
+  /**
+   * Nudge on the picked lines (gridPicks.tsx): each line that offers its own Nudge, through the picks' writes (six at a
+   * time, one toast, one Undo; bulkWrites.ts). Each says "Nudged just now" at once; a refused one says why; Undo lets
+   * the lines it took back go.
+   */
+  const nudgeMany = useCallback(
+    async (lines: readonly GridLine[], bulk: Pick<BulkWrites, 'nudge'>) => {
+      const now = Date.now();
+      const items = lines.flatMap((line) => {
+        const action = gridNudgeOf(line);
+        return action ? [{ line, action }] : [];
+      });
+      if (items.length === 0) return;
+      const marks = new Map(items.map(({ line, action }) => [line.id, { at: now, press: gridNudgePress(action), from: action.quietFrom, held: null, failed: null } as GridNudgeSent]));
+      setSent((was) => new Map([...was, ...marks]));
+      const outcomes = await bulk.nudge(
+        items.map(({ line, action }) => ({ thread_id: line.id, machine: line.machine, action, words: gridNudgeWords(line, now, at), clock: clockOf(line.machine) })),
+        (threads) => setSent((was) => new Map([...was].filter(([id]) => !threads.includes(id)))),
+      );
+      const failed = outcomes.flatMap((o) => (o.ok ? [] : [{ id: o.row.thread_id, why: o.cause instanceof InboxApiError ? o.cause.message : 'The nudge was not sent.' }]));
+      if (failed.length > 0) setSent((was) => new Map([...was, ...failed.map(({ id, why }) => [id, { ...marks.get(id)!, failed: why }] as const)]));
+    },
+    [at, clockOf],
+  );
+  return { sent, nudge, nudgeMany };
 }
