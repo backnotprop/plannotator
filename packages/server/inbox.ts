@@ -405,6 +405,8 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
+import { createInboxCoordinators } from "./inbox-coordinators";
+import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
 import { createPullRisk, type PullRiskOptions } from "./inbox-pull-risk";
@@ -1622,6 +1624,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridNudgeOf = gridNudgeReader(store);
   // The threads the person hid from Grid (inbox-grid-hidden.ts): inbox/grid-hidden.json, written only when a window with Grid on hides one.
   const gridHidden = createInboxGridHidden(dataDir, (thread) => store.message(thread) !== null);
+  // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
+  const coordinators = createInboxCoordinators(dataDir);
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
   const pullHidden = createInboxPullHidden(dataDir);
   // The person's Reviewed marks (inbox-pull-reviewed.ts): kept on this machine, as Hide is; nothing goes to the forge.
@@ -3693,6 +3697,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const swarmOn = () => resolveExperimental(loadConfig(), "swarm");
   // Off, no ghost thread's words wait for any agent (store.ts `isSwarmMember`): no wake hands them.
   store.setSwarmSwitch(swarmOn);
+  /** `coordinator` (docs/agent-guides/inbox-coordinator.md), off by default, this computer's own: never a capability shared with a linked computer. */
+  const coordinatorOn = () => resolveExperimental(loadConfig(), "coordinator");
   /**
    * The Board (approval "inbox-board", 2026-10-26): on only when the person
    * turned it on (config.json `inboxBoard`), and only in a build that has the
@@ -4488,14 +4494,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     grid: { on: gridOn(), env: parseExperimentalEnv("grid") ?? null },
     // Swarm (docs/agent-guides/inbox-swarm.md): its Settings row, and every swarm piece of the window.
     swarm: { on: swarmOn(), env: parseExperimentalEnv("swarm") ?? null },
+    // `coordinator` (inbox-coordinator.md): absent while off; no Settings row reads it.
+    ...(coordinatorOn() ? { coordinator: { on: true, env: parseExperimentalEnv("coordinator") ?? null } } : {}),
   });
 
   /**
-   * Save `experimental: { grid?, swarm? }` (one switch or both). `validateOnly`: check and write nothing. An older window's Decision mode switch
+   * Save `experimental: { grid?, swarm?, coordinator? }` (one switch or more). `validateOnly`: check and write nothing. An older window's Decision mode switch
    * (`experimental: { decision_mode }`) saves the new setting, as `decision_mode: { on }` does. Remove after one release.
    */
   const saveExperimental = (input: unknown, validateOnly = false) => {
-    const switches = { grid: ["grid", "grid", "Grid"], swarm: ["swarm", "swarm", "Swarm"] } as const;
+    const switches = { grid: ["grid", "grid", "Grid"], swarm: ["swarm", "swarm", "Swarm"], coordinator: ["coordinator", "coordinator", "Coordinator"] } as const;
     const all = input && typeof input === "object" && !Array.isArray(input) ? Object.entries(input as Record<string, unknown>) : [];
     const legacy = all.find(([key]) => key === "decision_mode");
     const named = all.filter(([key]) => key !== "decision_mode");
@@ -4503,7 +4511,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       throw new InboxError("validation_error", "experimental: { grid?: boolean, swarm?: boolean }.", { field: "experimental" });
     }
     if (legacy) saveDecisionMode({ on: legacy[1] }, true);
-    const change: { grid?: boolean; swarm?: boolean } = {};
+    const change: { grid?: boolean; swarm?: boolean; coordinator?: boolean } = {};
     for (const [key, on] of named as [keyof typeof switches, boolean][]) {
       const [feature, configKey, words] = switches[key];
       // The env var decides (like PLANNOTATOR_INBOX_TAILSCALE): saving to config.json would change nothing.
@@ -4860,6 +4868,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A ship changed (started, stopped, the watch saw a change, the agent logged a step): the ships are read again. Windows only.
         const onShips = () => send(`event: ships\ndata: {}\n\n`);
         if (windowId) shipListeners.add(onShips);
+        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows only (never through a device door), and only while the switch is on.
+        const stopCoordinators = windowId && !fromDeviceDoor.has(req) ? coordinators.subscribe(() => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`)) : () => {};
         // A run card's state changed here (any window's press, a phone's, a run ending): the cards showing it read
         // again, so a window polls only while a command it shows is running. Windows only (additive).
         const onRunState = (messageIds: readonly string[] | null) => send(`event: runs\ndata: ${JSON.stringify(messageIds ? { message_ids: messageIds } : { all: true })}\n\n`);
@@ -4948,6 +4958,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           snoozeListeners.delete(onSnoozes);
           threadPullLiveListeners.delete(onThreadPullsLive);
           shipListeners.delete(onShips);
+          stopCoordinators();
           runStateListeners.delete(onRunState);
           stopCanvas?.();
           rowsListeners.delete(onRows);
@@ -6096,6 +6107,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   shipWatch.resume();
   shipLaunchMoved = () => shipWatch.starting();
+  const coordinatorRoutes = createInboxCoordinatorRoutes({
+    on: coordinatorOn,
+    coordinators,
+    root: (threadId) => store.message(threadId),
+    fromDeviceDoor: (req) => fromDeviceDoor.has(req),
+    readBody: (req) => readBody(req),
+    json,
+    serverSession,
+  });
   const shipRoutes = createInboxShipRoutes({
     ships,
     watch: shipWatch,
@@ -8126,6 +8146,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if ((path.endsWith("/swarm") || path.endsWith("/swarm/add")) && path.startsWith("/api/inbox/threads/")) {
         const answer = await swarmWindowRoute(req, url, swarmCtx, readBody);
+        if (answer) return answer;
+      }
+      // `coordinator` (inbox-coordinator-routes.ts): this computer's window only; the plain 404 while the switch is off.
+      if (path.startsWith("/api/inbox/coordinators")) {
+        const answer = await coordinatorRoutes(req, path);
         if (answer) return answer;
       }
       if (path === "/api/inbox/settings") {
