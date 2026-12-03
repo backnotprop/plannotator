@@ -31,8 +31,11 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import { findCli } from "@plannotator/shared/cli-lookup";
+import { envPathOf, pathFoldersOf } from "./env-path";
 import { INBOX_VIBE_HOST, INBOX_VIBE_LAUNCH_MIN_VERSION, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, parseVibeModels, parseVibeVersion, vibeModelEnv, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
-import { agentVersionRun, createAgentEnvironmentFor, INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import { agentVersionRun, INBOX_MCP_SERVER_NAME, type AgentEnvironment } from "./inbox-agents";
 import { launchChoiceCache, type LaunchChoiceLists } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
@@ -72,6 +75,33 @@ const INITIALIZE = { protocolVersion: 1, clientCapabilities: { fs: { readTextFil
 export function vibeCause(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   return !line ? "" : /[.!?]$/.test(line) ? line : `${line}.`;
+}
+
+/**
+ * `vibe-acp`'s absolute path on `env`'s PATH, through the shared lookup (packages/shared/cli-lookup.ts): an empty or
+ * relative PATH entry (`.`), the Inbox's own working folder, `folder` (the launch's project folder) and a world-writable
+ * folder or file never count, so no file in a project can be the program the Inbox starts. Only the PATH given is
+ * searched, as before. Windows (no launch support there) keeps the environment's own lookup.
+ */
+export function findVibeAcp(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string, which?: (command: string) => string | null): string | null {
+  if (platform === "win32") return which?.("vibe-acp") ?? null;
+  const project = folder && isAbsolute(folder) ? resolve(folder) : null;
+  const pathValue = pathFoldersOf(envPathOf(env, platform), platform)
+    .filter((entry) => !project || !isAbsolute(entry) || resolve(entry) !== project)
+    .join(":");
+  return findCli("vibe-acp", { platform, pathValue, loginFolders: [], folders: [] })?.file ?? null;
+}
+
+/** `findVibeAcp` over an agent environment (its platform, env and lookup). */
+const vibeAcpIn = (e: AgentEnvironment, folder?: string): string | null => findVibeAcp(e.platform, e.env, folder, (command) => e.which(command));
+
+/**
+ * Whether a start step's error is Vibe's "no API key" (-32000, "Missing API key for … provider."). Both the code and
+ * words about a key or sign-in are needed: -32000 is JSON-RPC's generic server error, so any other error with it (or
+ * a later Vibe that words it differently) fails the start with Vibe's own words, never a wrong "isn't signed in".
+ */
+export function vibeSignedOut(code: number | null, message: string): boolean {
+  return code === VIBE_AUTH_REQUIRED && /api.?key|auth|credential|sign.?in|log.?in/i.test(message);
 }
 
 /** The process env: the login env through the launch filter, and the picked model. */
@@ -406,7 +436,7 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
    */
   const spawnVibe = async (launch: InboxLaunchRecord, session: string, ref: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
     const env = vibeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), launch.model);
-    const path = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which("vibe-acp") ?? (await ctx.environment()).which("vibe-acp");
+    const path = findVibeAcp(ctx.platform, env, launch.folder) ?? vibeAcpIn(await ctx.environment(), launch.folder);
     if (!path) return { ok: false, cancelled: false, missing: true, text: "vibe-acp is not on the login PATH.", output: "vibe-acp not found" };
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     let proc: ReturnType<typeof Bun.spawn>;
@@ -476,6 +506,8 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
         p.proc.kill("SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
+      // A `vibe-acp` that ignores SIGTERM is not left running behind a failed start.
+      if (!p.exited) p.proc.kill("SIGKILL");
       if (ref && procs.get(ref) === p) procs.delete(ref);
       const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
       return { ok: false, cancelled: false, missing: false, text: vibeCause(said && !why ? said : why || said || "It exited before it answered"), output: `vibe-acp\n${p.stderr.trim().slice(-2000)}` };
@@ -498,8 +530,8 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
       ctx.startLog(launch.id, `vibe-acp in ${launch.folder}\nready: session ${id}${ref ? " (loaded)" : ""}${launch.model ? `, model ${launch.model}` : ""}`);
       return { ok: true, ref: id };
     } catch (error) {
-      if (error instanceof RpcError && error.code === VIBE_AUTH_REQUIRED) return await fail(VIBE_SIGNED_OUT);
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof RpcError && vibeSignedOut(error.code, message)) return await fail(VIBE_SIGNED_OUT);
       if (/already open|another vibe process/i.test(message)) return await fail(VIBE_HELD_ELSEWHERE);
       return await fail(p.exited ? "" : message);
     }
@@ -539,7 +571,7 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
   let choiceKey: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
     const e = await ctx.environment();
-    const path = e.which("vibe-acp");
+    const path = vibeAcpIn(e);
     if (!path) return null;
     return listVibeModels(path, vibeSpawnEnv(e.env as LaunchEnv, undefined), ctx.homeDir, CHOICES_RUN_MS);
   });
@@ -557,7 +589,7 @@ export function createVibeLaunchHost(ctx: LaunchHostContext, options: { readyMs?
     /** `vibe-acp` on the plain env's PATH, new enough. Its own MCP entry needs no setup: each session gets the Inbox's. */
     async available(): Promise<LaunchAvailability> {
       const e = await ctx.environment();
-      const path = e.which("vibe-acp");
+      const path = vibeAcpIn(e);
       if (!path) return { ok: false, missing: true, reason: "vibe-acp is not on the Inbox's PATH", code: "missing" };
       const version = parseVibeVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
       if (!version || !versionAtLeast(version, INBOX_VIBE_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `Vibe ${version ?? "?"} is older than ${INBOX_VIBE_LAUNCH_MIN_VERSION}`, code: "too_old" };

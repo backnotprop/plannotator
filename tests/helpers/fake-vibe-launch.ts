@@ -163,7 +163,9 @@ function handle(msg) {
 export function installFakeVibeLaunch(root: string, state: FakeVibeLaunchState = {}): FakeVibeLaunch {
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
-  const file = (name: string) => join(bin, name);
+  // Launch's lookup skips a world-writable folder (packages/shared/cli-lookup.ts), whatever the umask.
+  chmodSync(bin, 0o755);
+  const file =(name: string) => join(bin, name);
   const set = (next: FakeVibeLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
   writeFileSync(file("fake-vibe-launch.cjs"), SCRIPT);
