@@ -115,7 +115,10 @@ export type AnnotateDecision = {
 	selectedMessageId?: string;
 	feedbackScope?: "message" | "messages";
 	nothingToSend?: boolean;
-} & AgentClosedFields;
+} & Omit<AgentClosedFields, "closedBy"> & {
+	/** "agent" as above; "tab": a gated session whose tab closed with no decision (client lease expired, draft kept). */
+	closedBy?: "agent" | "tab";
+};
 
 type CodeReviewOptions = {
 	/** "Ask this session": the bridge to the Pi session that opened this review. */
