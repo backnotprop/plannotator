@@ -76,10 +76,13 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   await act(async () => coordinatorEvents.emit());
   await flush();
   expect(recordReads(paths)).toEqual([]);
+  // Nor any thread's steps (a Threads row's peek reads them only when opened).
+  expect(paths.filter((p) => p.includes('/steps'))).toEqual([]);
 
   await act(async () => setCoordinatorSwitch(true));
   await flush();
   expect(recordReads(paths)).toHaveLength(1);
+  expect(paths.filter((p) => p.includes('/steps'))).toEqual([]);
 
   // Off again: nothing more, whatever frame comes.
   await act(async () => setCoordinatorSwitch(false));
