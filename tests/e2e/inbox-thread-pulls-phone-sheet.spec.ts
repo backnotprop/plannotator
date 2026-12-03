@@ -129,6 +129,8 @@ test("a phone: the thread's PRs open as a sheet that floats as the thread's ⋯ 
     const sheet = page.locator('[data-pr-popover]');
     await expect(sheet).toHaveAttribute('data-sheet', '');
     const pulls = await sheet.evaluate(placeOf);
+    // The row's Add a PR puts the Add field in its place.
+    await page.locator('[data-pr-popover] [data-pr-act-add]').tap();
     const field = (await page.locator('[data-pr-add-input]').boundingBox())!;
     // A tap on the scrim closes it.
     await page.locator('[data-pr-scrim]').tap({ position: { x: 20, y: 20 } });

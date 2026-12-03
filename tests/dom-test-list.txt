@@ -134,6 +134,7 @@ packages/inbox/answeredInReply.test.tsx
 packages/inbox/reask.test.tsx
 packages/inbox/openQuestions.test.tsx
 packages/inbox/threadPulls/ThreadPulls.test.tsx
+packages/inbox/threadPulls/PullActions.test.tsx
 packages/inbox/threadSteps.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx

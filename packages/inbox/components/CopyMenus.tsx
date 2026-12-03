@@ -10,10 +10,9 @@ import { useShortcutAria } from '../shortcuts/hint';
 import { copyAuthor, copyMarkdown, messageMarkdown, threadMarkdown } from '../copyMarkdown';
 import { plural, shortAgentName, whenTime } from '../format';
 import { Icon } from '../icons';
-import { DECISIONS_POST_TO_WORDS, decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
-import { inboxApi, type DecisionsPostTo } from '../api';
-import { RefMarkIcon } from '../board/RefMark';
+import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
+import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
 import { Tip } from './Tip';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
@@ -367,23 +366,9 @@ export function ThreadMore(
   // The thread's PRs for the Post group: read while the menu is open (the PR button keeps them current otherwise).
   const { answer: pullsAnswer } = useThreadPulls(thread.thread_id, open && exportOffered && !!postDecisions);
   // Only the PRs decisions can post on (a Bitbucket PR is refused by the server, so it gets no row).
-  const linked = (pullsAnswer?.pulls ?? []).filter(canPostDecisionsOn);
+  const linked = pullsAnswer ? pullsAnswer.pulls.filter(canPostDecisionsOn) : null;
   // Where to post (config.json `inboxDecisionsPostTo`): read when the menu opens, saved on a pick.
-  const [postTo, setPostTo] = useState<DecisionsPostTo | null>(null);
-  const postOffered = open && exportOffered && !!postDecisions;
-  useEffect(() => {
-    if (!postOffered) return;
-    let live = true;
-    inboxApi
-      .decisionsPostTo()
-      .then((value) => live && setPostTo(value))
-      .catch(() => {
-        // An older Inbox (no setting): no "Where to post" group.
-      });
-    return () => {
-      live = false;
-    };
-  }, [postOffered]);
+  const [postTo, pickPostTo] = useDecisionsPostTo(open && exportOffered && !!postDecisions);
   // Back from the times: focus goes to Snooze again, not to the item now at its old index.
   const backed = useRef(false);
   const tagBack = useRef(false);
@@ -407,47 +392,7 @@ export function ThreadMore(
   const postGroup = postDecisions && (
     <>
       <Menu.Separator className="ib-pm-sep" />
-      <Menu.Group>
-        <Menu.GroupLabel className="ib-pm-glabel">Post on a pull request</Menu.GroupLabel>
-        {linked.map((pull) => (
-          <Menu.Item key={pull.pull} className="ib-pmi" label={pull.ref} onClick={() => postDecisions.post(pull.ref)} data-decision-post={pull.ref}>
-            <RefMarkIcon kind="pr" state={pull.state} size={15} />
-            {pull.ref}
-          </Menu.Item>
-        ))}
-        {pullsAnswer && linked.length === 0 && (
-          <Menu.Item className="ib-pmi" label="Add a pull request" onClick={postDecisions.addPullThenPost} data-decision-post-add="">
-            <Icon name="link" size={15} />
-            Add a pull request…
-          </Menu.Item>
-        )}
-        {/* Where to post belongs to the PR rows (the owner, 2026-11-10: "should be a part of the PR section"): in the same
-            group, no divider, a quiet indented sub-choice under them. */}
-        {postTo && (
-          <Menu.RadioGroup
-            aria-label="Where to post"
-            className="ib-pm-subchoice"
-            data-decision-post-where=""
-            value={postTo}
-            onValueChange={(next: DecisionsPostTo) => {
-              if (next === postTo) return;
-              const was = postTo;
-              setPostTo(next);
-              inboxApi.saveDecisionsPostTo(next).catch(() => setPostTo(was));
-            }}
-          >
-            <div className="ib-pm-sublabel" aria-hidden="true">
-              Where to post
-            </div>
-            {DECISIONS_POST_TO_WORDS.map(({ value, label }) => (
-              <Menu.RadioItem key={value} value={value} closeOnClick={false} className="ib-pmi ib-pmi-sub" label={label} data-decision-post-to={value}>
-                {postTo === value ? <Icon name="check" size={13} /> : <span className="ib-pmi-slot" aria-hidden="true" />}
-                {label}
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        )}
-      </Menu.Group>
+      <PostOnPullGroup pulls={linked} post={postDecisions.post} addPullThenPost={postDecisions.addPullThenPost} postTo={postTo} onPostTo={pickPostTo} />
     </>
   );
   const downloads = (
