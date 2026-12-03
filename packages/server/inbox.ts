@@ -277,6 +277,7 @@ import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect } from "./inbox-t3-wake";
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
 import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-antigravity-wake";
+import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
 import { DIFF_FONT_SOURCES } from "@plannotator/shared/diff-fonts";
@@ -503,7 +504,7 @@ import {
   type InboxNoteAgentId,
   type InboxStepsWire,
 } from "@plannotator/core/inbox-types";
-import { createInboxSessionLabels } from "./inbox-session-labels";
+import { createInboxSessionLabels, inboxListSessionNames } from "./inbox-session-labels";
 
 /**
  * The hosts whose own connection polls the bridge and wakes its session with the reply: the waking hosts but Codex,
@@ -5378,6 +5379,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!session) live.seenOverMcp(antigravity.conversation, { host: INBOX_ANTIGRAVITY_HOST });
           antigravityWake.noteToolCall(antigravity.conversation, meta);
           if (await antigravityWake.wakes(INBOX_ANTIGRAVITY_HOST, antigravity.conversation, meta)) await live.seenWakeOnly(antigravity.conversation, INBOX_ANTIGRAVITY_HOST, args?.project_path);
+          // Named by its conversation's own title (inbox-antigravity-title.ts): it never polls to say it.
+          void antigravityNames.refresh(antigravity.conversation);
         } else if (thread && (!session || session === thread)) {
           if (!session) live.seenOverMcp(thread, { host: INBOX_CODEX_HOST });
           codexWake.noteToolCall(thread, codexTurnStartedAt(meta));
@@ -5525,13 +5528,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
 
   // The Antigravity wake: the person's items for an Antigravity conversation go in through Antigravity's own
-  // `agentapi send-message`, once each (inbox-antigravity-wake.ts).
+  // `agentapi send-message`, once each (inbox-antigravity-wake.ts). Its sessions are named by their conversations'
+  // own titles, read on their calls and when a lookup finds them (inbox-antigravity-title.ts).
+  const antigravityNames = createAntigravityNames({
+    titleOf: (conversation) => antigravityWake.title(conversation),
+    note: (session, label, title) => sessionLabelStore.note(session, label, title),
+    name: (session, label, title) => live.nameWakeOnly(session, label, title),
+  });
   const antigravityWake = createInboxAntigravityWake({
     store: farHosts.store,
     environment: agentEnvironment,
     commandOf: wakeCommandOf,
     skip: (item) => withdrawnTidy(item),
     hold: offHold,
+    onFound: (conversation) => void antigravityNames.refresh(conversation),
     ...options.antigravityWake,
   });
 
@@ -7001,13 +7011,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
         const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead));
         const liveNow = new Set(live.allLive().map((s) => s.session));
-        const remembered = (all: Record<string, string>) => {
-          const out: Record<string, string> = {};
-          for (const [session, text] of Object.entries(all)) if (!liveNow.has(session)) out[session] = text;
-          return out;
-        };
-        const labels = { ...remembered(sessionLabelStore.labels()), ...(merged ? machines.sessionNames().labels : {}), ...live.labels() };
-        const titles = { ...remembered(sessionLabelStore.titles()), ...(merged ? machines.sessionNames().titles : {}), ...live.titles() };
+        const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
         // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here
         // (inbox-linked-marks), and that machine's windows show them. This Inbox's own windows read them apart.
         const door = fromDeviceDoor.get(req);
