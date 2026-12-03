@@ -72,6 +72,8 @@ interface WindowRecord {
   usedAt: number;
   /** The thread this tab was opened to show alone ("Open in its own tab"), or null for an Inbox tab. */
   threadTab: string | null;
+  /** The page has reported (POST) at least once: until then its kind (`threadTab`) is unknown. */
+  reported: boolean;
   drop: ReturnType<typeof setTimeout> | null;
 }
 
@@ -81,22 +83,21 @@ export function parseThreadTab(value: unknown): string | null {
 }
 
 /**
- * Where `plannotator inbox --open <thread>` shows a thread (null: a page, Plans or Reviews): the thread's own tab
- * when one is open, else the Inbox tab used last; never a tab that shows another thread alone. Last used wins a
- * tie by opening later, as `lastUsed` does.
+ * Where `plannotator inbox --open <thread>` shows a thread (null: a page, Plans or Reviews): always the window the
+ * person used last (a tie goes to the one opened later), the one in front, so the open is seen. It shows there when
+ * that window is an Inbox tab or the thread's own tab. When it is another thread's own tab, nothing moves (null)
+ * and the caller opens a tab at the thread: moving a tab behind it would show nothing, and that tab is never
+ * moved. A thread's own tab in the background is left as it is.
  */
 export function pickShowWindow(
   windows: Iterable<readonly [string, { usedAt: number; threadTab: string | null }]>,
   threadId: string | null,
 ): string | null {
-  let own: [string, number] | null = null;
-  let main: [string, number] | null = null;
-  for (const [id, w] of windows) {
-    if (threadId !== null && w.threadTab === threadId) {
-      if (!own || w.usedAt >= own[1]) own = [id, w.usedAt];
-    } else if (w.threadTab === null && (!main || w.usedAt >= main[1])) main = [id, w.usedAt];
-  }
-  return own?.[0] ?? main?.[0] ?? null;
+  let last: readonly [string, { usedAt: number; threadTab: string | null }] | null = null;
+  for (const entry of windows) if (!last || entry[1].usedAt >= last[1].usedAt) last = entry;
+  if (!last) return null;
+  const tab = last[1].threadTab;
+  return tab === null || (threadId !== null && tab === threadId) ? last[0] : null;
 }
 
 export interface InboxWindows {
@@ -108,8 +109,6 @@ export interface InboxWindows {
    * tab with its own stream). A report also takes back an earlier `gone`.
    */
   report(id: string, report: { permission: InboxWindowPermission; origin: string | null; via: "local" | "tailnet"; servedBy?: string | null; used?: boolean; threadTab?: string | null }): void;
-  /** The open window on this computer the person used last, or null. */
-  lastUsed(): string | null;
   /** The open window on this computer that shows `threadId` (`plannotator inbox --open`; null: a page): `pickShowWindow`. */
   showTarget(threadId: string | null): string | null;
   /** The tab closed (its pagehide beacon, or the leader saw its lock released): it stops counting now. */
@@ -174,7 +173,7 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
   const recordOf = (id: string, via: "local" | "tailnet"): WindowRecord => {
     let record = windows.get(id);
     if (!record) {
-      record = { streams: 0, streamEndedAt: null, servedBy: null, gone: false, permission: "unknown", origin: null, via, usedAt: 0, threadTab: null, drop: null };
+      record = { streams: 0, streamEndedAt: null, servedBy: null, gone: false, permission: "unknown", origin: null, via, usedAt: 0, threadTab: null, reported: false, drop: null };
       windows.set(id, record);
     }
     return record;
@@ -225,6 +224,7 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
       if (report.used) record.usedAt = now();
       // Every report says it (absent: an older page, an Inbox tab).
       record.threadTab = report.threadTab ?? null;
+      record.reported = true;
       // A report before the stream (or after it closed) is kept for the grace only
       // (a follower's, for as long as its leader is known: see scheduleDrop).
       if (record.streams === 0) scheduleDrop(id, record);
@@ -241,20 +241,12 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
     reach(enabled) {
       return { enabled, ...summary() };
     },
-    lastUsed() {
-      // Only this computer's windows: a window opened over the tailnet is another device's, never moved from here.
-      // A tie goes to the window that opened later.
-      let best: [string, WindowRecord] | null = null;
-      for (const entry of windows) {
-        if (entry[1].via !== "local" || !isOpen(entry[1])) continue;
-        if (!best || entry[1].usedAt >= best[1].usedAt) best = entry;
-      }
-      return best ? best[0] : null;
-    },
     showTarget(threadId) {
-      // Only this computer's windows, as `lastUsed`.
+      // Only this computer's windows: a window opened over the tailnet is another device's, never moved from here.
+      // A window that has not reported yet (a new tab's stream connects before its first report) may be a thread's
+      // own tab: not a candidate until it says.
       return pickShowWindow(
-        [...windows].filter(([, w]) => w.via === "local" && isOpen(w)),
+        [...windows].filter(([, w]) => w.via === "local" && w.reported && isOpen(w)),
         threadId,
       );
     },

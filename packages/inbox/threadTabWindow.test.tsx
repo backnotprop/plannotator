@@ -18,7 +18,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { BesideContext } from './panes/beside';
 import { useTabCount } from './tabCount';
 import { writeRoute } from './app/writeRoute';
-import { endThreadTab, INBOX_TAB_NAME, openInOwnTab, resetThreadTabForTests, startThreadTabs, threadTabName, threadTabNow } from './threadTab';
+import { endThreadTab, hasOwnTab, INBOX_TAB_NAME, openInOwnTab, resetThreadTabForTests, startThreadTabs, threadTabName, threadTabNow } from './threadTab';
 import type { Route } from './app/route';
 
 const hasDom = typeof document !== 'undefined';
@@ -40,6 +40,16 @@ function stubOpen(found: string | null = null): Opened[] {
     return tab as unknown as Window;
   }) as typeof window.open;
   return calls;
+}
+
+/** A browser that blocks every popup (`window.open` answers null); the count of tries. */
+function blockOpen(): { tries: number } {
+  const counted = { tries: 0 };
+  window.open = (() => {
+    counted.tries += 1;
+    return null;
+  }) as typeof window.open;
+  return counted;
 }
 
 function at(address: string) {
@@ -206,7 +216,7 @@ describe.skipIf(!hasDom)('opens from a thread in its own tab', () => {
 });
 
 describe.skipIf(!hasDom || typeof BroadcastChannel === 'undefined')('a thread with its own tab open elsewhere', () => {
-  test("a notification's open goes to that tab, from an Inbox tab and from another thread's own tab", async () => {
+  test("from an Inbox tab, a notification's open goes to that tab; a thread without one, or once it ends, opens here", async () => {
     at('/#');
     stop = startThreadTabs();
     // Another tab: msg_b's own tab says it is here.
@@ -228,5 +238,62 @@ describe.skipIf(!hasDom || typeof BroadcastChannel === 'undefined')('a thread wi
     expect(openInOwnTab('msg_b')).toBe(false);
     other.close();
     endThreadTab();
+  });
+
+  test("an open arriving in another thread's own tab goes to that thread's tab, and this tab stays on its thread", async () => {
+    at('/?thread-tab=msg_a#thread=msg_a');
+    stop = startThreadTabs();
+    const other = new BroadcastChannel('plannotator-inbox-thread-tabs');
+    other.postMessage({ kind: 'here', tab: 'tab-b', thread: 'msg_b' });
+    const deadline = Date.now() + 2000;
+    while (!hasOwnTab('msg_b') && Date.now() < deadline) await new Promise((done) => setTimeout(done, 20));
+    const calls = stubOpen(`${window.location.origin}/?thread-tab=msg_b#thread=msg_b`);
+    // A notification's open, and a link in a message.
+    expect(openInOwnTab('msg_b')).toBe(true);
+    writeRoute({ page: 'inbox', project: null, thread: 'msg_b' } as Route);
+    expect(calls.map((call) => call.name)).toEqual([threadTabName('msg_b'), threadTabName('msg_b')]);
+    expect(calls.every((call) => call.tab.focused)).toBe(true);
+    expect(window.location.hash).toBe('#thread=msg_a');
+    expect(threadTabNow()).toBe('msg_a');
+    other.close();
+  });
+
+  test('a blocked popup is not lost: the thread shows in this tab, which becomes an Inbox tab', async () => {
+    at('/?thread-tab=msg_a#thread=msg_a');
+    stop = startThreadTabs();
+    const other = new BroadcastChannel('plannotator-inbox-thread-tabs');
+    other.postMessage({ kind: 'here', tab: 'tab-b', thread: 'msg_b' });
+    const deadline = Date.now() + 2000;
+    while (!hasOwnTab('msg_b') && Date.now() < deadline) await new Promise((done) => setTimeout(done, 20));
+    const calls = blockOpen();
+    // The notification's open is not taken: the caller opens it here.
+    expect(openInOwnTab('msg_b')).toBe(false);
+    writeRoute({ page: 'inbox', project: null, thread: 'msg_b' } as Route);
+    expect(calls.tries).toBeGreaterThan(0);
+    expect(window.location.hash).toBe('#thread=msg_b');
+    expect(threadTabNow()).toBeNull();
+    expect(window.location.search).toBe('');
+    other.close();
+  });
+});
+
+describe.skipIf(!hasDom)('a blocked popup', () => {
+  test('an open of another thread from an own tab, with no tab of its own: shows here', () => {
+    at('/?thread-tab=msg_a#thread=msg_a');
+    const calls = blockOpen();
+    writeRoute({ page: 'inbox', project: null, thread: 'msg_b' } as Route);
+    expect(calls.tries).toBe(1);
+    expect(window.location.hash).toBe('#thread=msg_b');
+    expect(threadTabNow()).toBeNull();
+  });
+
+  test('"Open in its own tab" opens the thread in this tab instead', async () => {
+    at('/#thread=msg_a');
+    const calls = blockOpen();
+    drawList(false);
+    await openMenu('msg_b');
+    await act(async () => ownTabItem()!.click());
+    expect(calls.tries).toBe(1);
+    expect(new URLSearchParams(window.location.hash.slice(1)).get('thread')).toBe('msg_b');
   });
 });

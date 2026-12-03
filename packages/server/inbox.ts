@@ -6902,8 +6902,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         return json({ connect: await connectAgents() });
       }
-      // `plannotator inbox --open <thread>`: the thread's own tab, else the Inbox window on this computer the person used last shows the thread,
-      // as a row click would. `shown: false`: no window is open, and the caller opens one at the thread.
+      // `plannotator inbox --open <thread>`: the window on this computer the person used last shows the thread, as a row click would, when it is
+      // an Inbox tab or the thread's own tab. `shown: false`: no window is open, or the one in front shows another thread alone, and the caller opens one at the thread.
       // `{ page: <capability key> }` (`plannotator plans`): that capability's page, only while it is on.
       if (path === "/api/inbox/control/show") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -6919,7 +6919,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A thread id, or any message's id (its thread).
         const threadId = ref ? (store.message(ref)?.thread_id ?? null) : null;
         if (!threadId || !store.thread(threadId)) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
-        // The thread's own tab when one is open, else the Inbox tab used last; never another thread's own tab.
+        // The window used last, if it is an Inbox tab or the thread's own tab; never another thread's own tab (inbox-windows.ts `pickShowWindow`).
         const target = windows.showTarget(threadId);
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });

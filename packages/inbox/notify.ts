@@ -434,7 +434,7 @@ export function useInboxNotifications(options: {
   // stream's hello), so "Notifications reach you" is true across tabs, past
   // a long disconnect and across an Inbox restart (inbox-windows.ts). An
   // older Inbox answers 404: nothing to tell.
-  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `lastUsed`).
+  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `showTarget`).
   const reportWindow = useCallback(() => {
     void inboxApi
       // A tab listening to another tab's stream names it, so the server counts this tab under it (sharedEvents.ts).

@@ -9,7 +9,7 @@
  * - It never shows another thread. A route write that would open one (a notification's click, a link in a
  *   message) goes to that thread's own tab when one is open, else to the Inbox tab (`placeForWrite`).
  * - `plannotator inbox --open <thread>` asks the server, which knows each tab's `thread_tab` from its report:
- *   the thread's own tab, else the Inbox tab used last, never another thread's tab (server inbox-windows.ts).
+ *   the tab used last when it is an Inbox tab or the thread's own tab, never another thread's tab (server inbox-windows.ts).
  *
  * Which threads have their own tab open is told over a BroadcastChannel (one origin, every tab): each own tab
  * says `here` when it starts and when asked, and `gone` when it ends or closes. A tab can bring another to the
@@ -153,11 +153,12 @@ export function endThreadTab(): void {
 
 /**
  * Bring `threadId`'s own tab to the front as it is, or open one at the thread when none is found by name ("Open in
- * its own tab", and an open sent to the thread's tab).
+ * its own tab", and an open sent to the thread's tab). False: the browser blocked it, and the caller shows the
+ * thread in this tab instead, so an open is never lost.
  */
-export function openOwnTab(threadId: string): void {
+export function openOwnTab(threadId: string): boolean {
   const tab = window.open('', threadTabName(threadId));
-  if (!tab) return;
+  if (!tab) return false;
   try {
     // A new tab is blank: send it to the thread. One found by name is already there.
     if (tab.location.href === 'about:blank') tab.location.href = threadTabHref(threadId);
@@ -165,32 +166,32 @@ export function openOwnTab(threadId: string): void {
     // Not ours to read: it is the tab, already at its thread.
   }
   tab.focus();
+  return true;
 }
 
-/** Show `hash` in the Inbox tab (found by name: a new Inbox tab when none is). */
-function openInboxTab(hash: string): void {
+/** Show `hash` in the Inbox tab (found by name: a new Inbox tab when none is). False: the browser blocked it. */
+function openInboxTab(hash: string): boolean {
   const tab = window.open(`${window.location.origin}${window.location.pathname}${hash}`, INBOX_TAB_NAME);
-  tab?.focus();
+  if (!tab) return false;
+  tab.focus();
+  return true;
 }
 
 /** A notification's open of `threadId`: true when it went to the thread's own tab, else the caller opens it here. */
 export function openInOwnTab(threadId: string): boolean {
-  if (placeForOpen(threadId, threadTabNow(), hasOwnTab) !== 'own-tab') return false;
-  openOwnTab(threadId);
-  return true;
+  return placeForOpen(threadId, threadTabNow(), hasOwnTab) === 'own-tab' && openOwnTab(threadId);
 }
 
-/** writeRoute's check: true when the write went to another tab and this one stays as it is. */
+/**
+ * writeRoute's check: true when the write went to another tab and this one stays as it is. A blocked popup shows it
+ * here, as `leave` does: the tab becomes an Inbox tab rather than the open being lost.
+ */
 export function routedAway(route: { page: string; thread?: string | null }, hash: string): boolean {
   const place = placeForWrite(route, threadTabNow(), hasOwnTab);
   if (place === 'here') return false;
-  if (place === 'leave') {
-    endThreadTab();
-    return false;
-  }
-  if (place === 'own-tab') openOwnTab(route.thread!);
-  else openInboxTab(hash);
-  return true;
+  if (place !== 'leave' && (place === 'own-tab' ? openOwnTab(route.thread!) : openInboxTab(hash))) return true;
+  endThreadTab();
+  return false;
 }
 
 /** Tests: forget what was read and heard. */

@@ -3,6 +3,14 @@ import { Icon } from '../icons';
 import { usePhone } from '../phone';
 import { openOwnTab } from '../threadTab';
 import { useBeside } from './beside';
+import { readRoute } from '../app/route';
+import { writeRoute } from '../app/writeRoute';
+
+/** The browser blocked the new tab: the thread opens in this one, as a row's click would, rather than nothing. */
+function openHere(threadId: string): void {
+  const now = readRoute();
+  writeRoute({ page: 'inbox', project: now.page === 'inbox' && !now.machine ? now.project : null, thread: threadId });
+}
 
 /**
  * The rows' menu's first group: "Open to the side", only where it is offered (beside.ts), and "Open in its own
@@ -23,7 +31,7 @@ export function OpenBesideItem({ threadId }: { threadId: string }) {
         </Menu.Item>
       )}
       {!phone && (
-        <Menu.Item className="ib-pmi" label="Open in its own tab" data-row-action="open-own-tab" onClick={() => openOwnTab(threadId)}>
+        <Menu.Item className="ib-pmi" label="Open in its own tab" data-row-action="open-own-tab" onClick={() => openOwnTab(threadId) || openHere(threadId)}>
           <Icon name="external" size={15} />
           Open in its own tab
         </Menu.Item>
