@@ -355,7 +355,7 @@ import {
 import { applyRestoredAnchors } from './restoredAnchors';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
 import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, mergeExternalAnnotations, mergeExternalsIntoMessageEntries, resolveFeedbackSections } from './feedbackDocuments';
-import { buildDecisionSpec, type DecisionActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
+import { buildDecisionSpec, type DecisionActionId, type DecisionExtraActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import { AgentSwitchMenuSection, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
 import { resolvePlanDecisionAction } from './planDecision';
@@ -768,6 +768,8 @@ const App: React.FC = () => {
   const [annotateMode, setAnnotateMode] = useState(false);
   const [gate, setGate] = useState(false);
   const [approvalNotesSupported, setApprovalNotesSupported] = useState(false);
+  // Claude Code's classic hook can leave an approval to Claude Code's own plan dialog (`hostDialogApproval` on /api/plan).
+  const [hostDialogApproval, setHostDialogApproval] = useState(false);
   const [clientLease, setClientLease] = useState<AnnotateClientLeaseConfig | null>(null);
   const [annotateSource, setAnnotateSource] = useState<'file' | 'message' | 'folder' | null>(null);
   // A review of several files (annotate-bundle): a folder-like session over
@@ -4058,7 +4060,7 @@ const App: React.FC = () => {
         if (!res.ok) throw new Error('Not in API mode');
         return res.json();
       })
-      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
+      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; hostDialogApproval?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
         // Save to Notion: offered only when the server has NOTION_TOKEN and the session is local.
@@ -4151,6 +4153,7 @@ const App: React.FC = () => {
         // gate and, since #1057, plan review (both plan servers advertise it).
         // Absent (an older server) reads as false.
         setApprovalNotesSupported(data.approvalNotesSupported === true);
+        setHostDialogApproval(data.hostDialogApproval === true);
         if (data.mode === 'annotate' || data.mode === 'annotate-last' || folderLike || data.mode === 'annotate-app') {
           setAnnotateMode(true);
           setAnnotateSource(data.mode === 'annotate-last' ? 'message' : folderLike ? 'folder' : 'file');
@@ -4638,7 +4641,7 @@ const App: React.FC = () => {
   // armed after a false). `discardFeedback` is the confirmed "Approve, discard
   // …" row: the body is a bare approval, so no notes reach the agent even on
   // a host that would deliver them.
-  const handleApprove = async (options?: { discardFeedback?: boolean }): Promise<boolean> => {
+  const handleApprove = async (options?: { discardFeedback?: boolean; inHostDialog?: boolean }): Promise<boolean> => {
     setIsSubmitting(true);
     sendStarted();
     let sentFeedback: string | undefined;
@@ -4658,13 +4661,16 @@ const App: React.FC = () => {
         : autoSaveResultsRef.current;
 
       // Build request body - include integrations if enabled
-      const body: { draftGeneration: number; planRevision?: number; obsidian?: object; bear?: object; octarine?: object; notion?: object; feedback?: string; agentSwitch?: string; planSave?: { enabled: boolean; customPath?: string }; permissionMode?: string } = {
+      const body: { draftGeneration: number; planRevision?: number; obsidian?: object; bear?: object; octarine?: object; notion?: object; feedback?: string; agentSwitch?: string; planSave?: { enabled: boolean; customPath?: string }; permissionMode?: string; inHostDialog?: boolean } = {
         draftGeneration: getDraftGeneration(),
         ...planRevisionBodyField(),
       };
 
-      // Include permission mode for Claude Code
-      if (origin === 'claude-code') {
+      // "Approve in Claude Code’s dialog": that dialog picks the mode, so none is sent.
+      if (options?.inHostDialog) {
+        body.inHostDialog = true;
+      } else if (origin === 'claude-code') {
+        // Include permission mode for Claude Code
         body.permissionMode = permissionMode;
       }
 
@@ -6473,7 +6479,7 @@ const App: React.FC = () => {
   // recorded. An OpenCode agent set to run after approval that OpenCode does
   // not have never holds the approval up: OpenCode approves without
   // switching and its toast names the agent it could not find (agent-switch.ts).
-  const requestPlanApprove = useCallback((options?: { discardFeedback?: boolean }): Promise<boolean> =>
+  const requestPlanApprove = useCallback((options?: { discardFeedback?: boolean; inHostDialog?: boolean }): Promise<boolean> =>
     new Promise<boolean>((resolve) => {
       const approve = () => {
         void headerHandlersRef.current.handleApprove(options).then(resolve);
@@ -6725,9 +6731,13 @@ const App: React.FC = () => {
   // Plan review (#1057): the same control from the spec's plan arm. The
   // Approve rows follow what this host receives (approvalNotesSupported on
   // /api/plan), never the agent's name.
-  const runPlanDecisionAction = useCallback((id: DecisionActionId, note?: string) => {
+  const runPlanDecisionAction = useCallback((id: DecisionActionId | DecisionExtraActionId, note?: string) => {
     const action = resolvePlanDecisionAction(id);
     switch (action.kind) {
+      case 'approve-in-host-dialog':
+        if (submitted || isSubmitting || isExiting) return;
+        void requestPlanApprove({ inHostDialog: true });
+        return;
       case 'primary':
         submitPrimaryDecision();
         return;
@@ -6760,8 +6770,11 @@ const App: React.FC = () => {
       agentName,
       approveTarget: planApproveTarget,
       ...(hasOnlySavedFileChanges ? { savedFilesOnly: savedFileAwarenessOnlyText } : {}),
+      ...(hostDialogApproval && origin === 'claude-code' ? { hostDialogApproval: true } : {}),
     },
   }), [
+    hostDialogApproval,
+    origin,
     hasOnlySavedFileChanges,
     savedFileAwarenessOnlyText,
     agentName,
@@ -6774,8 +6787,9 @@ const App: React.FC = () => {
     questionAnswerCount,
   ]);
 
-  const planDecisionHandlers = useMemo<Record<DecisionActionId, DecisionHandler>>(() => ({
+  const planDecisionHandlers = useMemo<DecisionControlProps['handlers']>(() => ({
     'primary': () => runPlanDecisionAction('primary'),
+    'approve-in-host-dialog': () => runPlanDecisionAction('approve-in-host-dialog'),
     'note-with-approval': (note) => runPlanDecisionAction('note-with-approval', note),
     'request-changes': (note) => runPlanDecisionAction('request-changes', note),
     'note-with-feedback': (note) => runPlanDecisionAction('note-with-feedback', note),

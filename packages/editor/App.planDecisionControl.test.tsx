@@ -331,6 +331,40 @@ describe.if(hasDom)("plan review decision control", () => {
     expect(decisions[0]!.body.planSave).toBeDefined();
   });
 
+  test("Claude Code hook that can leave it to Claude Code's dialog: one more row, which approves with no mode", async () => {
+    await mount(planPayload({ hostDialogApproval: true }));
+    await openMenu();
+    expect(menuLabels()).toEqual(["Approve in Claude Code’s dialog", "Request changes…"]);
+    // The permission line stays: it is what plain Approve sends.
+    expect(document.querySelector("[data-permission-mode-line]")).not.toBeNull();
+
+    await act(async () => menuItem("Approve in Claude Code")!.click());
+    await waitFor(() => decisions.length > 0, "approve");
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]!.endpoint).toBe("approve");
+    expect(decisions[0]!.body.inHostDialog).toBe(true);
+    expect("permissionMode" in decisions[0]!.body).toBe(false);
+    expect(decisions[0]!.body.feedback).toBeUndefined();
+  });
+
+  test("Claude Code's dialog row: never with something to send, never without the server's advert", async () => {
+    await mountWithComment({ hostDialogApproval: true });
+    await openMenu();
+    expect(menuLabels().some((label) => label.includes("dialog"))).toBe(false);
+  });
+
+  test("an older server (no advert) or another host never offers Claude Code's dialog", async () => {
+    await mount(planPayload());
+    await openMenu();
+    expect(menuItem("Claude Code’s dialog")).toBeUndefined();
+    await act(async () => root?.unmount());
+    root = null;
+    document.body.replaceChildren();
+    await mount(planPayload({ origin: "opencode", hostDialogApproval: true }));
+    await openMenu();
+    expect(menuItem("dialog")).toBeUndefined();
+  });
+
   test("Change on the permission line opens Settings at the permission mode", async () => {
     await mount(planPayload());
     await openMenu();

@@ -3662,6 +3662,14 @@ if (args[0] === "sessions") {
 
   const planProject = (await detectProjectName()) ?? "_unknown";
 
+  const claudeCodeDialogApproval =
+    !isQwen &&
+    !isGemini &&
+    detectedOrigin === "claude-code" &&
+    event.hook_event_name === "PermissionRequest" &&
+    event.tool_name === "ExitPlanMode" &&
+    !isAgentSdkEntrypoint(process.env.CLAUDE_CODE_ENTRYPOINT);
+
   // Start the plan review server
   const server = await startPlannotatorServer({
     plan: planContent,
@@ -3682,6 +3690,11 @@ if (args[0] === "sessions") {
       ? process.env.QWEN_PROJECT_DIR || undefined
       : !isGemini && detectedOrigin === "claude-code" ? process.env.CLAUDE_PROJECT_DIR : undefined,
     permissionMode,
+    // "Approve in Claude Code’s dialog": this hook can give no decision, so
+    // Claude Code shows its own plan dialog. Only for Claude Code's
+    // ExitPlanMode in a session that has that dialog (not `claude -p` or an
+    // Agent SDK app, where no decision means the run's own permissions decide).
+    ...(claudeCodeDialogApproval ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3734,7 +3747,11 @@ if (args[0] === "sessions") {
     }
   } else {
     // Claude Code: PermissionRequest hook decision
-    if (result.approved) {
+    if (result.approved && result.inHostDialog && claudeCodeDialogApproval) {
+      // "Approve in Claude Code’s dialog": no decision, so Claude Code shows
+      // its own plan dialog for the plan reviewed here (as with plan review
+      // off), where the person approves, can clear the context, or keeps planning.
+    } else if (result.approved) {
       const updatedPermissions = [];
       if (result.permissionMode) {
         updatedPermissions.push({

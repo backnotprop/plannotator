@@ -1,4 +1,4 @@
-import type { DecisionActionId } from "@plannotator/ui/utils/decisionSpec";
+import type { DecisionActionId, DecisionExtraActionId } from "@plannotator/ui/utils/decisionSpec";
 
 /**
  * Pure transport routing for the plan-review decision control (#1057).
@@ -20,10 +20,16 @@ export type PlanDecisionRoute =
   /** /api/approve. `discardFeedback` omits `feedback` from the body: the
    *  confirmed "Approve, discard …" row. Otherwise the session's feedback
    *  rides along, exactly as plan Approve always sent it. */
-  | { kind: "approve"; discardFeedback: boolean };
+  | { kind: "approve"; discardFeedback: boolean }
+  /** /api/approve with `inHostDialog`: Claude Code's classic hook gives no
+   *  decision, so Claude Code's own plan dialog approves (offered only with
+   *  nothing to send: that dialog takes no notes). */
+  | { kind: "approve-in-host-dialog" };
 
-export function resolvePlanDecisionAction(id: DecisionActionId): PlanDecisionRoute {
+export function resolvePlanDecisionAction(id: DecisionActionId | DecisionExtraActionId): PlanDecisionRoute {
   switch (id) {
+    case "approve-in-host-dialog":
+      return { kind: "approve-in-host-dialog" };
     case "primary":
       return { kind: "primary" };
     case "note-with-approval":
