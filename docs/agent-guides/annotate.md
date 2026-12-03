@@ -1,5 +1,10 @@
 ## Annotate Flow
 
+Source saves refuse to overwrite files whose bytes do not round-trip through
+UTF-8. The save error explains the encoding problem and the original file is
+left intact. The shared disk-save guard applies to single files, folder files,
+bundles and the Pi extension. Valid UTF-8 containing U+FFFD remains writable.
+
 ```
 User runs /plannotator-annotate <file.md | file.html | https://... | folder/>
         ↓

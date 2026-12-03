@@ -422,6 +422,14 @@ export function saveSourceFileAtomic(
 		}
 	}
 
+	if (hashSourceBytes(Buffer.from(before.text, "utf8")) !== before.hash && !recreateMissingBase) {
+		return {
+			ok: false,
+			code: "not-writable",
+			message: "This file is not valid UTF-8 and cannot be saved without changing its original bytes.",
+		};
+	}
+
 	if (before.hash !== baseHash) {
 		return {
 			ok: false,
