@@ -18,9 +18,8 @@
 /* A pane like the others (inbox.css `.ib-main > .ib-pane`): the same card, and a header the chat's own height
    (`.ib-phead`, 46 px with its hairline), so both headers share one row. */
 .ib-main > .ib-co-side { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); overflow: hidden; }
-/* Against the window's right edge the coordinator's last pane (its list, or its page) keeps the gap and corners the chat
-   has beside it (flat window: both are 0), so the two panes read as a pair rather than one running off the edge. */
-.ib-main > :is(.ib-co-side, .ib-co-page):last-child { margin-right: var(--ib-pane-gap); border-radius: var(--ib-pane-r); }
+/* The Inbox's rightmost pane runs to the window's edge with square right corners (inbox.css): the list does the same. */
+.ib-main > .ib-co-side:last-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
