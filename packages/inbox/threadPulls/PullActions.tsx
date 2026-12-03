@@ -20,6 +20,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { Menu } from '@base-ui/react/menu';
 import type { InboxThreadPullWire } from '@plannotator/core/inbox-types';
 import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { PRPlatformIcon } from '@plannotator/ui/components/PRPlatformIcon';
 import { OPEN_IN_REVIEWS } from '../pulls/refCardReviews';
 import { HostMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -66,13 +67,13 @@ export function ReviewAction({ link, onOpen }: { link: PullReviewLink; onOpen: (
   );
 }
 
-/** The forge's icon: the PR's page there, named as the card's foot named it ("Open on GitHub"). */
+/** The forge's own mark (GitHub's, GitLab's, Bitbucket's): the PR's page there, named as the card's foot named it ("Open on GitLab"). */
 function ForgeAction({ pull }: { pull: InboxThreadPullWire }) {
   const words = `Open on ${FORGE_SPECS[pull.platform].name}`;
   return (
     <Tip content={words}>
       <a className="ib-prpa-ibtn" href={pull.url} target="_blank" rel="noopener noreferrer" aria-label={words} data-pr-forge={pull.platform}>
-        <Icon name={pull.platform === 'github' ? 'github' : 'external'} size={16} />
+        {pull.platform === 'github' ? <Icon name="github" size={16} /> : <PRPlatformIcon platform={pull.platform} className="ib-prpa-forge" />}
       </a>
     </Tip>
   );

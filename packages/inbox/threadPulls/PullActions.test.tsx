@@ -13,7 +13,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullLink, InboxPullsAnswer, InboxThreadPullWire, InboxThreadPullsAnswer, InboxThreadPullState } from '@plannotator/core/inbox-types';
 import { inboxThreadPullGroups, inboxThreadPullWire, parseInboxThreadPullRef } from '@plannotator/core/inbox-types';
@@ -25,6 +25,9 @@ const hasDom = typeof document !== 'undefined';
 const { ThreadPullsButton, PullsCard } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
 const { RefCardView } = (hasDom ? await import('@plannotator/ui/components/RefHoverCard') : {}) as typeof import('@plannotator/ui/components/RefHoverCard');
 const refCard = (hasDom ? await import('@plannotator/ui/utils/refCard') : null) as typeof import('@plannotator/ui/utils/refCard') | null;
+const { Icon } = (hasDom ? await import('../icons') : {}) as typeof import('../icons');
+const { GitLabIcon } = (hasDom ? await import('@plannotator/ui/components/GitLabIcon') : {}) as typeof import('@plannotator/ui/components/GitLabIcon');
+const { BitbucketIcon } = (hasDom ? await import('@plannotator/ui/components/PRPlatformIcon') : {}) as typeof import('@plannotator/ui/components/PRPlatformIcon');
 
 const THREAD = 'msg_01M5PA0000000000000000001';
 const REVIEW = 'msg_01M5PA0000000000000000009';
@@ -211,6 +214,37 @@ describe.skipIf(!hasDom)("one PR: the card's row", () => {
     await openOne({ onPost: () => undefined }, pull('https://bitbucket.org/acme/billing/pull-requests/7'));
     expect(rowControls()).toEqual(['forge', 'more']);
     expect(q('[data-pr-forge]')!.getAttribute('aria-label')).toBe('Open on Bitbucket');
+  });
+
+  test("the forge button draws that forge's own mark and says its name: GitHub, GitLab, Bitbucket (never a plain arrow)", async () => {
+    /** The first path of a drawn mark, to tell the marks apart. */
+    const markOf = (el: Element) => el.querySelector('svg path')?.getAttribute('d') ?? '';
+    const scratch = document.createElement('div');
+    const scratchRoot = createRoot(scratch);
+    const drawn = (node: ReactNode) => {
+      act(() => scratchRoot.render(<>{node}</>));
+      return markOf(scratch);
+    };
+    const expected = { github: drawn(<Icon name="github" size={16} />), gitlab: drawn(<GitLabIcon />), bitbucket: drawn(<BitbucketIcon />) };
+    const arrow = drawn(<Icon name="external" size={16} />);
+    act(() => scratchRoot.unmount());
+    const cases = [
+      ['https://github.com/charlie-dunn/harbor/pull/412', 'github', 'Open on GitHub'],
+      ['https://gitlab.com/charlie-dunn/fern-api/-/merge_requests/58', 'gitlab', 'Open on GitLab'],
+      ['https://bitbucket.org/charlie-dunn/fern-api/pull-requests/7', 'bitbucket', 'Open on Bitbucket'],
+    ] as const;
+    for (const [url, platform, words] of cases) {
+      const pr = pull(url);
+      await openOne({}, pr);
+      const forge = q('[data-pr-forge]')!;
+      expect([forge.getAttribute('data-pr-forge'), forge.getAttribute('aria-label'), forge.getAttribute('href')]).toEqual([platform, words, pr.url]);
+      expect(markOf(forge)).toBe(expected[platform]);
+      expect(markOf(forge)).not.toBe(arrow);
+      act(() => root!.unmount());
+      for (const el of document.querySelectorAll('[data-pr-popover]')) el.remove();
+      root = createRoot(host!);
+    }
+    expect(new Set(Object.values(expected)).size).toBe(3);
   });
 
   test("Open review thread keeps the neutral review icon; the review thread's own agent's mark trails it, named \"with <agent>\"", async () => {

@@ -12990,6 +12990,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpa-agent { display: inline-flex; flex: none; }
 .ib-prpa-ibtn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 6px; color: var(--muted-foreground); }
 .ib-prpa-ibtn:hover, .ib-prpa-ibtn[data-popup-open] { background: var(--muted); color: var(--foreground); }
+.ib-prpa-forge { flex: none; width: 16px; height: 16px; }
 :is(.ib-prpa-btn, .ib-prpa-ibtn):focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
 /* Its menus open over the card (they portal into it). */
 .ib-pm-pos.ib-prpa-pos { z-index: 130; }
