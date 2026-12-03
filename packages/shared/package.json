@@ -107,6 +107,7 @@
     "./review-prompt": "./review-prompt.ts",
     "./guide-instructions-store": "./guide-instructions-store.ts",
     "./guide-store": "./guide-store.ts",
+    "./review-guide-open": "./review-guide-open.ts",
     "./annotate-args": "./annotate-args.ts",
     "./annotate-target": "./annotate-target.ts",
     "./at-reference": "./at-reference.ts",

@@ -82,6 +82,7 @@ import { useResizablePanel } from '@plannotator/ui/hooks/useResizablePanel';
 import { useCodeAnnotationDraft, type CodeDraftMergeItems, type CodeDraftTargetState } from '@plannotator/ui/hooks/useCodeAnnotationDraft';
 import { useGitAdd } from './hooks/useGitAdd';
 import { useHasSavedGuides } from './hooks/guide/useHasSavedGuides';
+import { useOpenGuideFromUrl } from './hooks/guide/useOpenGuideFromUrl';
 import { generateId } from './utils/generateId';
 import { parseDiagramEngineUrls } from './utils/diagramEngine';
 import { parseSemDiffAdvert } from './semDiff/protocol';
@@ -2539,6 +2540,11 @@ const ReviewApp: React.FC = () => {
       setActiveGuideJobId(DEMO_GUIDE_ID);
     }
   }, [guideOpen, origin, activeGuideJobId]);
+
+  // `review --guide <id>`: open on that saved guide once the first diff has
+  // loaded. Declared after the context-switch clear above, which runs in the
+  // same commit and must not undo it.
+  useOpenGuideFromUrl(!!origin, handleOpenGuide, window.location.search);
 
   // Open the combined PR overview (summary + checks + comments) as a center dock panel
   const openPROverviewPanel = useCallback(() => {

@@ -518,6 +518,7 @@ packages/review-editor/components/AllFilesCodeView.changeNavigation.test.tsx
 packages/review-editor/components/MarkdownFilePreview.test.tsx
 packages/review-editor/components/guide/overviewDiagram.test.tsx
 packages/review-editor/hooks/useMarkdownPreview.test.tsx
+packages/review-editor/hooks/guide/useOpenGuideFromUrl.test.tsx
 packages/review-editor/components/MarkdownViewMenu.test.tsx
 packages/review-editor/components/DiffViewer.compactTouchSelection.test.tsx
 packages/guide-viewer/GuideSectionCard.test.tsx
