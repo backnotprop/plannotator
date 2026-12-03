@@ -16,7 +16,7 @@
  *   export PLANNOTATOR_UPDATE_CHECK=0
  *   bun run --cwd apps/review build && bun run build:hook && bun run build:opencode
  *   mkdir -p "$SBX/bin" "$SBX/project"
- *   bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+ *   bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
  *     --define '__CLI_VERSION__="0.0.0-dev"' --outfile "$SBX/bin/plannotator"
  *   export PATH="$SBX/bin:$PATH"
  *   plannotator inbox --background

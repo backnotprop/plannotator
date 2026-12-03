@@ -210,6 +210,7 @@ packages/inbox/fileCloseKeepsDraft.test.tsx
 packages/inbox/htmlPageComment.test.tsx
 packages/inbox/listColumn.test.tsx
 packages/inbox/shell/edgeTip.test.tsx
+packages/inbox/shell/sidebarReopen.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -498,6 +499,7 @@ packages/review-editor/components/AllFilesCodeView.lifecycle.test.tsx
 packages/review-editor/components/AllFilesCodeView.flushTrailing.test.tsx
 packages/review-editor/components/AllFilesCodeView.hostLineNotes.test.tsx
 packages/review-editor/components/AllFilesCodeView.hostSemantic.test.tsx
+packages/review-editor/components/AllFilesCodeView.semanticDrawGuard.test.tsx
 packages/review-editor/components/AllFilesCodeView.generated.test.tsx
 packages/review-editor/components/AllFilesCodeView.autoViewed.test.tsx
 packages/review-editor/components/AllFilesCodeView.imagePreview.test.tsx
@@ -534,6 +536,7 @@ packages/review-editor/utils/diffSelectionForeignNode.test.ts
 packages/review-editor/utils/diffRowsForeignNode.test.ts
 packages/review-editor/utils/longLineDrawnWhole.test.ts
 packages/review-editor/utils/diffPlusAfterRedraw.test.ts
+packages/review-editor/utils/changeNavigation.semanticRows.test.ts
 packages/review-editor/hooks/useAutoViewed.test.tsx
 packages/review-editor/hooks/useHiddenViewedFiles.hook.test.tsx
 packages/review-editor/hooks/useReviewProgress.test.tsx
@@ -1025,6 +1028,7 @@ packages/inbox/mentionMenuShows.test.tsx
 packages/inbox/components/listDrops.test.tsx
 packages/inbox/agents/projectFaceMarks.test.tsx
 packages/ui/components/frame/frame.dom.test.tsx
+packages/ui/components/frame/lib/shellMotionReopen.dom.test.tsx
 packages/ui/components/frame/card/card.dom.test.tsx
 packages/ui/hooks/useResizablePanel.resizeTo.dom.test.tsx
 packages/inbox/pulls/branchReviews.test.tsx
@@ -1051,6 +1055,8 @@ packages/inbox/reaskAllList.test.tsx
 packages/ui/utils/diagramLabelScrub.test.ts
 packages/ui/utils/diagramRemoteLoads.test.ts
 packages/review-editor/components/DiffViewer.selectionClears.test.tsx
+packages/review-editor/components/DiffViewer.semantic.test.tsx
+packages/review-editor/components/DiffViewer.semanticDrawGuard.test.tsx
 packages/ui/components/RefHoverCardClick.dom.test.tsx
 packages/ui/components/RefCardProseMark.dom.test.tsx
 packages/inbox/components/diffControlsWholeFile.test.tsx
@@ -1111,6 +1117,7 @@ packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
+packages/ui/components/diagram/DiagramCanvas.motion.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx

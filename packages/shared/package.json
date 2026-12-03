@@ -5,6 +5,9 @@
   "exports": {
     "./agents": "./agents.ts",
     "./child-env": "./child-env.ts",
+    "./project-env": "./project-env.ts",
+    "./remote-session": "./remote-session.ts",
+    "./cli-lookup": "./cli-lookup.ts",
     "./annotatable": "./annotatable.ts",
     "./annotate-bundle": "./annotate-bundle.ts",
     "./diff-files": "./diff-files.ts",

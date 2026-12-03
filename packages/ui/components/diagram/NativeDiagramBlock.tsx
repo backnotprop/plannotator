@@ -179,6 +179,12 @@ export function NativeDiagramBlock({
       },
     });
   });
+  // The part a click had just handed over was let go (a double click zooms to it): the draft ends, as any viewer's does
+  // (`onHostDraft(null)`). What the host's box does then is the host's.
+  const cancelRequest = onHostDraft && (() => {
+    hostDraftId.current = null;
+    onHostDraft(null);
+  });
   const ask = onAskAI && (async (context: NativeDiagramAskContext) => {
     const accepted = await onAskAI(context.question, { kind: 'selection', ...diagramPartScope(context), sourcePath });
     // A thread send stays on the drawing. A side chat can stay above it when the host supplies its selector.
@@ -200,7 +206,7 @@ export function NativeDiagramBlock({
     if (map.size) onRestoreReport?.({ attempted: [...map.keys()], unanchored: [...map].filter(([, found]) => !found).map(([id]) => id) });
   }, [onRestoreReport]);
   const viewer = {
-    source: block.content, comments, onCreateComment: create, onRequestComment: request,
+    source: block.content, comments, onCreateComment: create, onRequestComment: request, onCancelRequest: cancelRequest,
     onDeleteComment: onDeleteAnnotation,
     onEditComment: onEditAnnotation && ((id: string, text: string) => onEditAnnotation(id, { text })),
     selectedCommentId: selectedAnnotationId, onSelectComment: onSelectAnnotation,

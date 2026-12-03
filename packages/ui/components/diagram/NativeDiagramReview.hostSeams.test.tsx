@@ -7,7 +7,7 @@
  * leaves the host's themed ancestor or has no room for the host's cards. And with none of these options, any
  * change at all.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DiagramSpec } from '@plannotator/diagrams';
@@ -49,7 +49,16 @@ const frames = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 
 describe.if(hasDom)('native diagram review: host seams', () => {
   let root: Root | null = null;
   let host: HTMLElement;
+  // Pans and zoom steps land at once under reduced motion, so "once per frame" counts moves, not an ease's frames.
+  let restoreMotion = () => {};
+  beforeEach(() => {
+    const device = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings.device;
+    const was = device.prefersReducedMotion;
+    device.prefersReducedMotion = 'reduce';
+    restoreMotion = () => { device.prefersReducedMotion = was; };
+  });
   afterEach(async () => {
+    restoreMotion();
     if (root) await act(async () => root!.unmount());
     root = null;
     host?.remove();

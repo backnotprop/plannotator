@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
+import { inboxId } from "@plannotator/core/inbox-types";
 import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
@@ -75,16 +76,64 @@ async function world() {
     return ((await response.json()) as { reply: { id: string } }).reply;
   };
   const thread = async () => ((await (await fetch(`${base}/api/inbox/threads/${asked.thread_id}`)).json()) as { thread: InboxThread }).thread;
+  const postStart = async (session: string, host?: string) =>
+    fetch(`${base}/api/inbox/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: server.serverSession, to: { session, ...(host ? { host } : {}) }, body: "Start the release checks.", idempotency_key: `new-${(key += 1)}` }),
+    });
+  const personStarts = async (session: string) => {
+    const response = await postStart(session);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await response.json()) as { thread_id: string; message: { id: string } };
+  };
+  const saveDraft = async (session: string) => {
+    const response = await fetch(`${base}/api/inbox/drafts/${inboxId("drf")}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: server.serverSession, to: { host: "claude-code", session }, body: "Draft", base: null }),
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()) as { draft: { status: string } };
+  };
   const row = async () => {
     const list = (await (await fetch(`${base}/api/inbox/threads?archived=exclude`)).json()) as { sections: { id: string; threads: InboxListRow[] }[] };
     return list.sections.flatMap((section) => section.threads).find((r) => r.thread_id === asked.thread_id)!;
   };
-  return { asked, bridge, poll, personReplies, thread, row, pass: (ms: number) => void (now += ms) };
+  return { asked, bridge, poll, personReplies, postStart, personStarts, saveDraft, thread, row, pass: (ms: number) => void (now += ms) };
 }
 
 const GONE_MS = INBOX_ASKER_RESTART_GRACE_MS + INBOX_SESSION_LIVE_MS + 1;
 
 describe("a reply after the conversation moved to a new session id", () => {
+  test("a new thread addressed to the continued session reaches its live continuation", async () => {
+    const { bridge, poll, postStart, personStarts, saveDraft, pass } = await world();
+    await poll("ses-old");
+    pass(GONE_MS);
+    await poll("ses-new", ["ses-old"]);
+    // A draft's status is about the session it names: the window offers only
+    // live sessions as To, so a draft to the old id still reads as ended.
+    expect((await saveDraft("ses-old")).draft.status).toBe("ended");
+    expect((await postStart("ses-old", "pi")).status).toBe(409);
+    const sent = await personStarts("ses-old");
+    const commands = await poll("ses-new", ["ses-old"]);
+    expect(commands).toMatchObject([{ type: "message", id: sent.message.id, thread_id: sent.thread_id, new_thread: true }]);
+    expect((await bridge(INBOX_BRIDGE_EVENT_PATH, { session: "ses-new", host: "claude-code", type: "delivered", id: sent.message.id })).status).toBe(200);
+    expect(await poll("ses-new", ["ses-old"])).toEqual([]);
+    pass(GONE_MS);
+    expect((await postStart("ses-old")).status).toBe(409);
+    expect((await saveDraft("ses-old")).draft.status).toBe("ended");
+  });
+
+  test("a live old session keeps its new thread even if another session claims it", async () => {
+    const { poll, personStarts } = await world();
+    await poll("ses-old");
+    await poll("ses-new", ["ses-old"]);
+    const sent = await personStarts("ses-old");
+    expect(await poll("ses-new", ["ses-old"])).toEqual([]);
+    expect((await poll("ses-old")).map((command) => command.id)).toEqual([sent.message.id]);
+  });
+
   test("the continuing session is handed it without writing in the thread first, with the words the old session would get, and once", async () => {
     const { asked, bridge, poll, personReplies, thread, row, pass } = await world();
     expect(await poll("ses-old")).toEqual([]);

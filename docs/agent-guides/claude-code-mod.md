@@ -1517,8 +1517,13 @@ or broken record is nothing. The work is capped: the last 64 MB of each
 transcript (`TRANSCRIPT_CONTINUED_IN_READ_BYTES`), streamed through `grep` a
 line at a time and never held whole, the 200 most recently written transcripts
 of a folder (`TRANSCRIPT_CONTINUED_IN_FILES_MAX`), each file's last 4 records,
-and 20 s a look (`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`; a look that runs out
-finds nothing). Looked for at the session's first poll in a process and, while
+and 20 s a look (`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`; a full look that runs out
+finds nothing). One failed full look changes nothing: the next look is full
+again. After two full looks in a row fail in a folder, looks there read only
+the last 1 MiB of the newest 50 files for an hour
+(`TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS`), then the next look is full again; a
+full look that works starts the count again. Looked for at the session's first
+poll in a process and, while
 nothing is found, 5 more times over about a minute (the record is written just
 after the new session starts), then once every 10 minutes
 (`TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS`); once found, kept for the session in

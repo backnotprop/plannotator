@@ -341,9 +341,12 @@ Running only `build:hook` after review-editor changes will copy stale HTML files
 
 ```bash
 bun scripts/require-bun.ts && bun run --cwd apps/review build && bun run build:hook && \
-  bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+  bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
   --define "__CLI_VERSION__=\"0.0.0-dev\"" --outfile ~/.local/bin/plannotator
 ```
+
+**No autoloaded files in the binary.** Every `bun build --compile` (workflows, scripts, tests, package.json, docs) carries the four `--no-compile-autoload-*` flags right after `--compile` (the list: `scripts/bun-compile-flags.ts`). Without them a compiled binary reads `.env`, `.env.local`, `.env.<mode>`, `.env.<mode>.local` (mode `development` unless `NODE_ENV` is `production` or `test`) and `bunfig.toml` from the folder it starts in, and Plannotator starts in project folders; with them its settings come from the real environment, plus the short list of Plannotator settings it reads from a project `.env` itself (environment.md, "Settings from a project `.env` file"). One exception: the paste service's binaries (`apps/paste-service/targets/bun.ts` in `release.yml`) leave out `--no-compile-autoload-dotenv`, because a self-hoster starts that server in a folder they choose and may keep its `PASTE_*` settings in a `.env` there; they carry the other three flags. `tests/compile-no-autoload-guard.test.ts` fails on a compile site that lacks a flag (a `bun build` command with `--compile` anywhere among its arguments, a `'--compile'` argument element, or `Bun.build({ compile })` without the four `autoload*: false` options), `tests/compile-no-autoload.test.ts` compiles a small probe with and without them on the Bun in use and checks that the CLI's loader picks the same files Bun does for each `NODE_ENV`, and `smoke-binaries` in `release.yml` runs each released binary in a folder holding those files: a setting outside the list is ignored, and `PLANNOTATOR_SHARE=Disabled` from `.env` still turns sharing off.
 
 These are the flags `.github/workflows/release.yml` compiles with; without the `__CLI_VERSION__` define `plannotator --version` falls back to `plannotator dev` and the binary cannot be told apart from any other local build. Build with bun >= 1.4.4 (what CI pins). The binary carries the compiling Bun's runtime, root certificates included: Bun before 1.4.4 still trusts emSign ECC Root CA - G3 and lacks the blocked-key check for the compromised eMudhra keys (Oct 2026). On macOS, 1.3.12 also loses the linker signature, and the compiled binary is SIGKILLed on launch with no error (#541).
 
