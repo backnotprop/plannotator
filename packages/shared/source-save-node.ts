@@ -426,7 +426,7 @@ export function saveSourceFileAtomic(
 		return {
 			ok: false,
 			code: "not-writable",
-			message: "This file is not valid UTF-8 and cannot be saved without changing its original bytes.",
+			message: "This file isn't UTF-8 text, so saving it here would damage some of its characters. Your edits are still in the editor.",
 		};
 	}
 
