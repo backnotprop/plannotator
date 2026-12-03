@@ -234,7 +234,74 @@ test.skipIf(!hasDom)('the own picture wins over an icon; an unknown glyph draws 
   expect(projectPictureUrl(ID, lookMarks(lookFromRows(['marksProjects', 'repoLogo'])))).toContain('logo=1');
 });
 
-test.skipIf(!hasDom)('with project marks off (the default) the menu offers no Set icon… and a kept icon draws nothing', async () => {
+test.skipIf(!hasDom)('after Your own… keeps a picture, Escape on the project\'s ⋯ menu and its right-click menu still gives focus back to ⋯', async () => {
+  mount();
+  await openPicker();
+  const opened: HTMLInputElement[] = [];
+  const realClick = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function (this: HTMLInputElement) {
+    opened.push(this);
+  };
+  try {
+    await click($('[data-project-glyph="own"]'));
+  } finally {
+    HTMLInputElement.prototype.click = realClick;
+  }
+  Object.defineProperty(opened[0]!, 'files', { value: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'logo.png', { type: 'image/png' })] });
+  await act(async () => void opened[0]!.onchange?.(new Event('change')));
+  await settle();
+  expect(dialog()).toBeNull();
+  const more = $(`[data-pmore="${ID}"]`)!;
+  const escape = async () => {
+    const menu = $(`[data-project-menu="${ID}"]`);
+    expect(menu).not.toBeNull();
+    act(() => void menu!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await settle();
+    expect($(`[data-project-menu="${ID}"]`)).toBeNull();
+  };
+  await press(more);
+  await escape();
+  expectFocusOn(more, "the project's ⋯ after its menu");
+  await act(async () => void $(`[data-project="${ID}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 10, clientY: 10 })));
+  await settle();
+  await escape();
+  expectFocusOn(more, "the project's ⋯ after its right-click menu");
+});
+
+test.skipIf(!hasDom)('with Repo logo on, the first tile and the preview draw the project\'s default (its logo) and keep no look; only picking it takes no picture away', async () => {
+  mount(lookFromRows(['marksProjects', 'repoLogo']));
+  await openPicker();
+  const first = () => $('[data-project-glyph="letters"]')!;
+  const logo = first().querySelector('img')!;
+  expect(logo.getAttribute('src')).toContain('logo=1');
+  expect($('[data-project-icon-now] img')?.getAttribute('src')).toBe(logo.getAttribute('src'));
+  // Before it loads (or when the repo has none) the tile draws the letters and says so.
+  expect(first().getAttribute('aria-label')).toBe('Letters');
+  await act(async () => void logo.dispatchEvent(new Event('load')));
+  expect(first().getAttribute('aria-label')).toBe('Repo logo on project badges');
+  expect(first().querySelector('.ib-lm')?.hasAttribute('data-pic')).toBe(true);
+  // On another colour the first tile is the letters on it, a look of its own.
+  await click($(`[data-project-hue="${OTHER}"]`));
+  expect(first().querySelector('img')).toBeNull();
+  expect(first().getAttribute('aria-label')).toBe('Letters');
+  await click($(`[data-project-hue="${hueOf(ID)}"]`));
+  await click($('[data-project-glyph="star"]'));
+  await click(first());
+  await click($('[data-use-icon]'));
+  expect(picks).toEqual([{ look: null }]);
+
+  // A picture set: the first tile asks for the logo without it; picking the tile and leaving keeps the picture.
+  act(() => learnProjects([{ ...PROJECT, picture: 42 }]));
+  await openPicker();
+  expect($('[data-project-glyph="own"]')?.getAttribute('aria-checked')).toBe('true');
+  expect(first().querySelector('img')?.getAttribute('src')).toContain('upload=0');
+  await click(first());
+  act(() => void dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await settle();
+  expect(picks).toEqual([{ look: null }]);
+});
+
+test.skipIf(!hasDom)('with project marks off (the default) the menu offers no Set icon…, and the sidebar draws no mark for a kept icon', async () => {
   learnProjects([{ ...PROJECT, look: { hue: OTHER, glyph: 'bug' } }]);
   mount(lookFromRows([]));
   expect($('.ib-lm-side')).toBeNull();

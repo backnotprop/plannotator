@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { Suspense, cloneElement, lazy, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_PROJECT_NAME_MAX } from '@plannotator/core/inbox-types';
@@ -11,9 +11,11 @@ import type { ProjectAction } from '../projectMenu';
 import { ProjectTipText, Tip } from './Tip';
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { hasSetPicture, projectPictureUrl, useKnownProjects, type ProjectIconPick } from '../projectPictures';
-import { ProjectIconDialog } from './ProjectIconDialog';
 import { useProjectTagSwap } from './ProjectTagMenu';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+
+// Set icon…'s dialog loads when it first opens: the picker is not in the Inbox's first chunk.
+const ProjectIconDialog = lazy(async () => ({ default: (await import('./ProjectIconDialog')).ProjectIconDialog }));
 
 export interface ProjectRowProps {
   project: ProjectFolder;
@@ -231,6 +233,7 @@ export function ProjectRow(props: ProjectRowProps) {
   // Beside the row, never inside it: the row's hover and right-click stay the row's.
   const onPicture = props.onPicture;
   const dialog = iconOpen && onPicture && (
+    <Suspense fallback={null}>
     <ProjectIconDialog
       projectId={project.id}
       name={project.name}
@@ -238,6 +241,8 @@ export function ProjectRow(props: ProjectRowProps) {
       onLook={(look) => onPicture({ look })}
       onOwn={() =>
         pickPicture((file) => {
+          // The dialog closes without onClose: the menus' Escape gives focus back to ⋯ again.
+          toDialog.current = false;
           setIconOpen(false);
           void onPicture(file);
         })
@@ -248,6 +253,7 @@ export function ProjectRow(props: ProjectRowProps) {
       }}
       backTo={() => more.current}
     />
+    </Suspense>
   );
   if (props.phone)
     return (

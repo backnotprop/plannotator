@@ -38,7 +38,7 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
       try {
         await apiPost<{ project: unknown }>(projectUrl(projectId, '/picture'), { look: pick.look });
       } catch (cause) {
-        showToast(errorToast(cause, 'The picture did not change.'));
+        showToast(errorToast(cause, 'That was not saved.'));
         return false;
       }
       await refreshList(false);

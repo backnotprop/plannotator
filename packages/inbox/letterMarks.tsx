@@ -182,8 +182,9 @@ export type MarkSize = 12 | 14 | 16 | 20 | 24 | 30;
  * A thread's or project's letters on a tinted (or solid) tile. Decorative: the name is always in text beside it.
  * `letters` and `hue`: these in place of the name's and the seed's (an agent's project tile, agents/projectFace.tsx,
  * which sizes itself: no `size`). `glyph`: a project's icon (Set icon…) drawn in the letters' place and colour.
+ * `onPicture`: told whether the picture showed (it loaded) or not (it failed: the letters stay).
  */
-export function LetterMark({ name, seed, size, solid = false, className, picture, letters: given, hue, split = false, glyph: Glyph }: { name: string; seed: string; size?: MarkSize; solid?: boolean; className?: string; picture?: string | null; letters?: Letters; hue?: number; split?: boolean; glyph?: GlyphArt | null }) {
+export function LetterMark({ name, seed, size, solid = false, className, picture, letters: given, hue, split = false, glyph: Glyph, onPicture }: { name: string; seed: string; size?: MarkSize; solid?: boolean; className?: string; picture?: string | null; letters?: Letters; hue?: number; split?: boolean; glyph?: GlyphArt | null; onPicture?: (shown: boolean) => void }) {
   const letters = given ?? markLetters(name);
   // The picture covers the letters once it has loaded; until then, and when there is none (a 404), the letters show.
   const [loaded, setLoaded] = useState<string | null>(null);
@@ -200,7 +201,14 @@ export function LetterMark({ name, seed, size, solid = false, className, picture
       aria-hidden="true"
     >
       {Glyph ? <Glyph aria-hidden /> : split && letters.count === 2 ? <SplitLetters text={letters.text} /> : letters.text}
-      {picture && <img src={picture} alt="" decoding="async" onLoad={() => setLoaded(picture)} onError={() => setLoaded(null)} />}
+      {picture && <img src={picture} alt="" decoding="async" onLoad={() => {
+            setLoaded(picture);
+            onPicture?.(true);
+          }}
+          onError={() => {
+            setLoaded(null);
+            onPicture?.(false);
+          }} />}
     </span>
   );
 }

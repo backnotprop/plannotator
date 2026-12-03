@@ -1,9 +1,10 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '../icons';
 import { Modal } from './Updates';
-import { HUES, LetterMark, hueOf } from '../letterMarks';
+import { HUES, LetterMark, hueOf, useRowMarks } from '../letterMarks';
 import { PROJECT_GLYPHS, glyphOf } from '../projectGlyphs';
-import { hasSetPicture, knownLook, type ProjectLook } from '../projectPictures';
+import { defaultPictureUrl, hasSetPicture, knownLook, type ProjectLook } from '../projectPictures';
+import { GITHUB_PICTURES_LABEL, REPO_LOGO_LABEL } from '../rowsControls';
 import { OWN_LABEL } from '../agents/FaceFan';
 import { USE_THIS_ICON } from '../agents/SelectedIcon';
 
@@ -11,8 +12,8 @@ import { USE_THIS_ICON } from '../agents/SelectedIcon';
 type Choice = { kind: 'letters' } | { kind: 'glyph'; name: string } | { kind: 'own' };
 
 /**
- * The look a pick keeps (the server's `look`): none for the letters on the project's own colour, so a project brought
- * back to its letters is exactly as it was before any pick.
+ * The look a pick keeps (the server's `look`): none for the first tile on the project's own colour, so a project brought
+ * back is exactly as it was before any pick (its letters, or the repo's logo or GitHub picture a switch shows).
  */
 export function lookOfPick(projectId: string, hue: number, choice: Choice): ProjectLook | null {
   if (choice.kind === 'glyph') return { hue, glyph: choice.name };
@@ -22,7 +23,8 @@ export function lookOfPick(projectId: string, hue: number, choice: Choice): Proj
 /**
  * Set icon… (the project's ⋯ menu, while Settings → Rows shows project marks; ProjectRow.tsx): the Inbox's own dialog
  * (`Modal`: a native modal, Escape and a click outside close it, focus goes back to ⋯), as the agent icon dialog.
- * The eight letter-mark colours, then the project's letters, the Pierre glyphs (projectGlyphs.tsx) and "Your own…"
+ * The eight letter-mark colours, then the project's default mark (its letters; on its own colour, the picture a
+ * picture switch shows when there is one), the Pierre glyphs (projectGlyphs.tsx) and "Your own…"
  * (the system's file picker, as Set picture… was: the picked picture is kept at once). Picking a colour or a tile
  * changes only the dialog's preview; "Use this icon" keeps it and closes. No shortcut: its keys are the dialog's own,
  * and the grid's arrow keys move between its tiles.
@@ -35,7 +37,13 @@ export function ProjectIconDialog({ projectId, name, picture, onLook, onOwn, onC
   const [saving, setSaving] = useState(false);
   const own = choice.kind === 'own';
   const Glyph = choice.kind === 'glyph' ? (glyphOf(choice.name)?.Art ?? null) : null;
-  const preview = (size: 16 | 24 | 30) => <LetterMark name={name} seed={projectId} size={size} solid hue={own ? undefined : hue} glyph={Glyph} picture={own ? picture : null} />;
+  // The first tile on the project's own colour keeps no look: the project's default mark, the repo's logo or GitHub
+  // picture when a switch is on and there is one (as the sidebar then draws it), else its letters.
+  const { marks, pictures } = useRowMarks();
+  const fallback = hue === hueOf(projectId) && pictures ? defaultPictureUrl(projectId, marks) : null;
+  const [fallbackShown, setFallbackShown] = useState<string | null>(null);
+  const firstLabel = fallback && fallbackShown === fallback ? (marks.logo && marks.github ? 'Default' : marks.logo ? REPO_LOGO_LABEL : GITHUB_PICTURES_LABEL) : 'Letters';
+  const preview = (size: 16 | 24 | 30) => <LetterMark name={name} seed={projectId} size={size} solid hue={own ? undefined : hue} glyph={Glyph} picture={own ? picture : choice.kind === 'letters' ? fallback : null} />;
   const keep = async () => {
     if (own) return onClose();
     setSaving(true);
@@ -102,7 +110,7 @@ export function ProjectIconDialog({ projectId, name, picture, onLook, onOwn, onC
         </span>
         <div className="ib-pgi-scroll">
           <div className="ib-pgi-g" role="radiogroup" aria-labelledby={`${uid}-i`} onKeyDown={onGridKey}>
-            {tile('letters', 'Letters', choice.kind === 'letters', () => setChoice({ kind: 'letters' }), <LetterMark name={name} seed={projectId} size={30} solid hue={hue} />)}
+            {tile('letters', firstLabel, choice.kind === 'letters', () => setChoice({ kind: 'letters' }), <LetterMark name={name} seed={projectId} size={30} solid hue={hue} picture={fallback} onPicture={(shown) => setFallbackShown(shown ? fallback : null)} />)}
             {PROJECT_GLYPHS.map((glyph) =>
               tile(glyph.name, glyph.label, choice.kind === 'glyph' && choice.name === glyph.name, () => setChoice({ kind: 'glyph', name: glyph.name }), <LetterMark name={name} seed={projectId} size={30} solid hue={hue} glyph={glyph.Art} />),
             )}

@@ -253,8 +253,9 @@ export function findRepoLogo(root: string): { type: string; body: Uint8Array<Arr
  * read from disk, so nothing leaves this computer. GitHub pictures come only from the saved switch, never from the
  * request: a page never makes the Inbox ask GitHub by itself.
  */
-export function pictureSources(rows: readonly string[], params: URLSearchParams): { logo: boolean; github: boolean } {
-  return { logo: rows.includes("repoLogo") || params.get("logo") === "1", github: rows.includes("githubPictures") };
+export function pictureSources(rows: readonly string[], params: URLSearchParams): { logo: boolean; github: boolean; upload: boolean } {
+  // `upload=0`: the picture the project would draw without the one set (Set icon…'s first tile, projectPictures.ts `defaultPictureUrl`).
+  return { logo: rows.includes("repoLogo") || params.get("logo") === "1", github: rows.includes("githubPictures"), upload: params.get("upload") !== "0" };
 }
 
 export interface ProjectPictures {
@@ -268,8 +269,8 @@ export interface ProjectPictures {
   look(projectId: string): ProjectLook | undefined;
   /** Keep the project's icon (null: none, its letters as before) and take its uploaded picture away; false when not saved. */
   setLook(projectId: string, look: ProjectLook | null): boolean;
-  /** The project's picture in order (uploaded, the repo's logo when `logo`, the GitHub owner's when `github`), or null. */
-  get(project: { id: string; root: string }, use: { logo: boolean; github: boolean; repo: () => InboxProjectRepo | null | Promise<InboxProjectRepo | null> }): Promise<ProjectPicture | null>;
+  /** The project's picture in order (uploaded unless `upload` is false, the repo's logo when `logo`, the GitHub owner's when `github`), or null. */
+  get(project: { id: string; root: string }, use: { logo: boolean; github: boolean; upload?: boolean; repo: () => InboxProjectRepo | null | Promise<InboxProjectRepo | null> }): Promise<ProjectPicture | null>;
 }
 
 export function createProjectPictures(options: ProjectPictureOptions): ProjectPictures {
@@ -291,6 +292,8 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
   const looksFile = join(options.dir, "looks.json");
   /** Each project's icon (Set icon…), read from disk once: `{ looks: { <project id>: { hue, glyph?, at } } }`. */
   let looks: Map<string, ProjectLook & { at: number }> | null = null;
+  /** Entries this version cannot read (a newer Inbox's shape), written back as they were until that project is picked again. */
+  const unread = new Map<string, unknown>();
   const lookMap = (): Map<string, ProjectLook & { at: number }> => {
     if (looks) return looks;
     looks = new Map();
@@ -302,6 +305,7 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
           const look = PROJECT_ID.test(id) ? parseProjectLook(entry) : undefined;
           const at = (entry as { at?: unknown } | null)?.at;
           if (look) looks.set(id, { ...look, at: typeof at === "number" ? at : 0 });
+          else unread.set(id, entry);
         }
       }
     } catch {
@@ -309,11 +313,12 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
     }
     return looks;
   };
-  const saveLooks = (next: Map<string, ProjectLook & { at: number }>): boolean => {
+  const saveLooks = (next: Map<string, ProjectLook & { at: number }>, picked: string): boolean => {
     try {
       mkdirSync(options.dir, { recursive: true });
       const temp = `${looksFile}.${process.pid}.tmp`;
-      writeFileSync(temp, JSON.stringify({ looks: Object.fromEntries(next) }));
+      const kept = [...unread].filter(([id]) => id !== picked && !next.has(id));
+      writeFileSync(temp, JSON.stringify({ looks: { ...Object.fromEntries(kept), ...Object.fromEntries(next) } }));
       renameSync(temp, looksFile);
       return true;
     } catch {
@@ -463,10 +468,13 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
       if (!writePicture(uploadDir, projectId, type, bytes, at)) return { ok: false, reason: "not_saved" };
       uploadTimes().set(projectId, at);
       // The last pick wins: a picture takes the icon's place.
-      if (lookMap().has(projectId)) {
+      if (lookMap().has(projectId) || unread.has(projectId)) {
         const next = new Map(lookMap());
         next.delete(projectId);
-        if (saveLooks(next)) looks = next;
+        if (saveLooks(next, projectId)) {
+          looks = next;
+          unread.delete(projectId);
+        }
       }
       return { ok: true, at };
     },
@@ -483,14 +491,15 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
       const next = new Map(lookMap());
       if (look) next.set(projectId, { ...look, at: now() });
       else next.delete(projectId);
-      if ((look || lookMap().has(projectId)) && !saveLooks(next)) return false;
+      if ((look || lookMap().has(projectId) || unread.has(projectId)) && !saveLooks(next, projectId)) return false;
       looks = next;
+      unread.delete(projectId);
       // The last pick wins: an icon (or the letters) takes the uploaded picture's place.
       dropUpload(projectId);
       return true;
     },
     async get(project, use) {
-      if (PROJECT_ID.test(project.id) && uploadTimes().has(project.id)) {
+      if (use.upload !== false && PROJECT_ID.test(project.id) && uploadTimes().has(project.id)) {
         const upload = readPicture(join(uploadDir, project.id), UPLOAD_TYPES);
         if (upload) return { type: upload.type, body: upload.body, from: "upload" };
       }

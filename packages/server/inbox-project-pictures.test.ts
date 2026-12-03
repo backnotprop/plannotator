@@ -11,7 +11,7 @@
  * with a tripwire.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createProjectPictures, findRepoLogo, githubOwner, iconHref, parseProjectLook, pictureSources } from "./inbox-project-pictures";
@@ -130,12 +130,12 @@ describe("which pictures a read may use", () => {
   // (a local file), but a request never turns GitHub on, so a page never makes the Inbox ask GitHub by itself.
   test("the saved switches, plus the repo's logo when the window asks for it; GitHub only from the saved switch", () => {
     const q = (query: string) => new URLSearchParams(query);
-    expect(pictureSources([], q("v=0-10"))).toEqual({ logo: false, github: false });
-    expect(pictureSources([], q("v=0-10&logo=1"))).toEqual({ logo: true, github: false });
-    expect(pictureSources(["repoLogo"], q("v=0-10"))).toEqual({ logo: true, github: false });
-    expect(pictureSources([], q("logo=1&github=1&githubPictures=1"))).toEqual({ logo: true, github: false });
-    expect(pictureSources(["githubPictures"], q(""))).toEqual({ logo: false, github: true });
-    expect(pictureSources([], q("logo=true"))).toEqual({ logo: false, github: false });
+    expect(pictureSources([], q("v=0-10"))).toEqual({ logo: false, github: false, upload: true });
+    expect(pictureSources([], q("v=0-10&logo=1"))).toEqual({ logo: true, github: false, upload: true });
+    expect(pictureSources(["repoLogo"], q("v=0-10"))).toEqual({ logo: true, github: false, upload: true });
+    expect(pictureSources([], q("logo=1&github=1&githubPictures=1"))).toEqual({ logo: true, github: false, upload: true });
+    expect(pictureSources(["githubPictures"], q(""))).toEqual({ logo: false, github: true, upload: true });
+    expect(pictureSources([], q("logo=true"))).toEqual({ logo: false, github: false, upload: true });
   });
 });
 
@@ -304,5 +304,29 @@ describe("Set icon…: a glyph on one of the eight colours, kept beside the pict
     expect(broken.look("prj_a")).toBeUndefined();
     expect(broken.setLook("prj_a", { hue: 5 })).toBe(true);
     expect(createProjectPictures({ dir }).look("prj_a")).toEqual({ hue: 5 });
+  });
+
+  test("a pick keeps the entries this version cannot read (a newer Inbox's), until that project is picked again", () => {
+    const dir = join(scratch, "data");
+    mkdirSync(dir, { recursive: true });
+    const newer = { shape: "emoji", value: "🌲", at: 3 };
+    writeFileSync(join(dir, "looks.json"), JSON.stringify({ looks: { prj_b: newer, prj_c: newer } }));
+    const pictures = createProjectPictures({ dir });
+    expect(pictures.setLook("prj_a", { hue: 2, glyph: "bug" })).toBe(true);
+    const saved = () => (JSON.parse(readFileSync(join(dir, "looks.json"), "utf8")) as { looks: Record<string, unknown> }).looks;
+    expect(saved().prj_b).toEqual(newer);
+    expect(saved().prj_c).toEqual(newer);
+    expect(pictures.setLook("prj_b", { hue: 1 })).toBe(true);
+    expect(pictures.setLook("prj_c", null)).toBe(true);
+    expect(Object.keys(saved()).sort()).toEqual(["prj_a", "prj_b"]);
+    expect(createProjectPictures({ dir }).look("prj_b")).toEqual({ hue: 1 });
+  });
+
+  test("upload false (Set icon…'s first tile) passes over the uploaded picture to what the project draws without it", async () => {
+    const pictures = createProjectPictures({ dir: join(scratch, "data") });
+    expect(pictures.setUpload("prj_a", PNG).ok).toBe(true);
+    expect((await pictures.get(project("prj_a"), none))?.from).toBe("upload");
+    expect(await pictures.get(project("prj_a"), { ...none, upload: false })).toBeNull();
+    expect(pictureSources([], new URLSearchParams("v=0-10&logo=1&upload=0"))).toEqual({ logo: true, github: false, upload: false });
   });
 });

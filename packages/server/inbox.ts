@@ -9010,7 +9010,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // Set icon…: `{ look: { hue, glyph? } | null }`, kept beside the pictures; it takes the uploaded picture's place.
           const look = parseProjectLook(body.look);
           if (look === undefined) throw new InboxError("validation_error", "look: a color (0 to 7) and a glyph's name, or null.", { field: "look" });
-          if (!projectPictures.setLook(projectId, look)) throw new InboxError("config_not_saved", "The picture did not change.");
+          if (!projectPictures.setLook(projectId, look)) throw new InboxError("config_not_saved", "That was not saved.");
         } else if (body.picture === null) {
           projectPictures.removeUpload(projectId);
         } else {

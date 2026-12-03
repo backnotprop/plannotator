@@ -149,6 +149,17 @@ export function projectPictureUrl(projectId: string, marks: MarksChoice): string
   return inboxUrl(`/projects/${encodeURIComponent(projectId)}/picture`, `v=${set ?? 0}-${marks.logo ? 1 : 0}${marks.github ? 1 : 0}${marks.logo ? '&logo=1' : ''}`, machineOf(projectId));
 }
 
+/**
+ * What the project draws with no picture set and no icon picked (Set icon…'s first tile, which keeps `look: null`):
+ * the repo's logo or the GitHub picture when a switch is on, else null (its letters). With a picture set, it is asked
+ * for without it (`upload=0`), as keeping the first tile takes that picture away.
+ */
+export function defaultPictureUrl(projectId: string, marks: MarksChoice): string | null {
+  if (!projectId || (!marks.logo && !marks.github)) return null;
+  const query = `v=0-${marks.logo ? 1 : 0}${marks.github ? 1 : 0}${marks.logo ? '&logo=1' : ''}${projects.get(projectId)?.picture === undefined ? '' : '&upload=0'}`;
+  return inboxUrl(`/projects/${encodeURIComponent(projectId)}/picture`, query, machineOf(projectId));
+}
+
 /** Tests only. */
 export function resetKnownProjectsForTests(): void {
   projects.clear();
