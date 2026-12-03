@@ -425,6 +425,12 @@ export function createInboxLiveSessions(options: {
    * none) is outdated (packages/server/inbox-restart.ts). Absent: never.
    */
   outdatedOf?: (host: string, plugin: LoadedPlugin | null, folder: string | null) => InboxSessionOutdated | null;
+  /**
+   * Read now whatever `outdatedOf` needs and has not read yet. A judgment read off the event loop answers with
+   * what it last published; the sessions route, which must name a reload the moment a session is live, waits
+   * here (never on the event loop) for what is on disk.
+   */
+  settleJudgments?: () => Promise<void>;
   /** A working folder as the window shows it (the home folder as `~`). */
   displayFolder?: (path: string) => string;
   /** The command that restarts a session as itself, in its folder (shown); null for a host without one. */
@@ -1497,6 +1503,9 @@ export function createInboxLiveSessions(options: {
     const sessionsMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/sessions$/.exec(path);
     if (sessionsMatch) {
       if (req.method !== "GET") return answer({ error: "Use GET." }, 405);
+      // The lines under the sessions' messages: their restart judgments are read off the event loop, so hold here
+      // for the stale ones (inbox-restart.ts).
+      await options.settleJudgments?.();
       const found = liveFor(sessionsMatch[1]!);
       // Send to another session's rows (issue #2450): the label, absent when the session has none.
       const live = {

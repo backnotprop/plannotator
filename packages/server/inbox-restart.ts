@@ -62,10 +62,11 @@
  */
 
 import { lstatSync, realpathSync, statSync } from "node:fs";
+import * as fsp from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { INBOX_PLUGIN_REPORTS_LOADED_SINCE, type InboxReloadRuntime, type InboxSessionOutdated } from "@plannotator/core/inbox-types";
 import { compareStableVersions, parseStableVersion, CLAUDE_PLUGIN_UPDATE_COMMANDS } from "@plannotator/shared/update-check";
-import { readAgentFile, stripJsonComments } from "./agent-files";
+import { AGENT_FILE_MAX_BYTES, readAgentFile, stripJsonComments } from "./agent-files";
 import { claudeConfigDir, openCodeConfigDir, piAgentDir, type AgentEnvironment } from "./inbox-agents";
 
 /**
@@ -272,51 +273,280 @@ export function pluginFolderChangedAt(installPath: string): number | null {
 /** At most this many real paths are kept (`createClaudePluginInstallReader`): two per live session, and the records'. */
 const REAL_PATHS_MAX = 1024;
 
+/** At most this many verdicts are kept (`createClaudeSessionJudge`): one per session's plugin, live or just gone. */
+const VERDICTS_MAX = 1024;
+
+/** At most this many bytes of a registry are read (as `readAgentFile` refuses above it). */
+const REGISTRY_MAX_BYTES = AGENT_FILE_MAX_BYTES;
+
+/**
+ * Claude Code's plugin registry's text, read off the event loop: a regular file under the size `readAgentFile`
+ * allows, symlinks followed as it follows them; null when there is none (or it cannot be read).
+ */
+async function readRegistryText(path: string): Promise<string | null> {
+  try {
+    const info = await fsp.stat(path);
+    if (!info.isFile() || info.size > REGISTRY_MAX_BYTES) return null;
+    return (await fsp.readFile(path, "utf8")).replace(/^\uFEFF/, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `realish`, read off the event loop: the deepest part of the path that exists, asked for asynchronously. A
+ * session started on another machine names folders this one resolves through the automount (20-60 ms a lookup,
+ * `/home` on macOS), so resolving them synchronously held the whole Inbox's loop (#3623).
+ */
+export async function realishAsync(path: string, realpath: (path: string) => Promise<string> = (value) => fsp.realpath(value)): Promise<string> {
+  let head = resolve(path);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      const real = await realpath(head);
+      return rest.length ? join(real, ...rest.reverse()) : real;
+    } catch {
+      const up = dirname(head);
+      if (up === head) return resolve(path);
+      rest.push(basename(head));
+      head = up;
+    }
+  }
+}
+
+/** `pluginFolderChangedAt`, read off the event loop: the same two stats, one folder a call. */
+export async function pluginFolderChangedAtAsync(installPath: string): Promise<number | null> {
+  for (const path of [join(installPath, ".claude-plugin", "plugin.json"), installPath]) {
+    try {
+      const [file, link] = [await fsp.stat(path), await fsp.lstat(path)];
+      return Math.max(file.mtimeMs, link.mtimeMs);
+    } catch {
+      // Next.
+    }
+  }
+  return null;
+}
+
+/**
+ * Claude Code's plugin install as one read of it: the registry's records, Claude Code's plugin folder, every path
+ * the judgment compares, and when each install folder last changed. Read off the event loop, never while a
+ * request waits (`createClaudePluginInstallReader`); a state is only published once everything in it is read.
+ */
+export interface ClaudePluginInstallState {
+  records: readonly ClaudePluginInstall[];
+  /** Claude Code's plugin folder, its real path. */
+  pluginsDir: string;
+  /** A path's real path, which every rule below compares by. */
+  realPath: (path: string) => string;
+  /** When an install folder last changed (`pluginFolderChangedAt`), or null when it has none. */
+  changedAt: (installPath: string) => number | null;
+}
+
 /**
  * Reads Claude Code's plugin registry for Plannotator's records, at most once per `INSTALL_FRESH_MS`, and resolves
- * the paths the judgment compares (`realPath`), each once until the registry's text changes. Every list read, the
- * 5 s restart watch and every poll answer judge every live session again; a session's plugin folder and start
- * folder are fixed for its life, and an install or update, which moves plugin folders, rewrites the registry.
- * Resolving them each time cost 20-60 ms per lookup for a session started on another machine (`/home/...` on
- * macOS goes through the automount), seconds per list read with a few such sessions (#3623).
+ * the paths the judgment compares, each once until the registry's text changes. Every list read, the 5 s restart
+ * watch and every poll answer judge every live session again; a session's plugin folder and start folder are fixed
+ * for its life, and an install or update, which moves plugin folders, rewrites the registry. Resolving them each
+ * time cost 20-60 ms per lookup for a session started on another machine (`/home/...` on macOS goes through the
+ * automount), seconds per list read with a few such sessions (#3623).
+ *
+ * Every read is asynchronous and the state it leaves behind is what `state()` answers with: a caller that waits
+ * (`refresh`, `settle`) gets everything it asked for, and one that does not gets the last state published, never
+ * a wait on a file. Reads run one at a time — a caller that arrives mid-read shares it, and what it asked for is
+ * in the next pass — so the registry is only read forward and a state is published whole, never half-read and
+ * never older than the state before it.
  */
-export function createClaudePluginInstallReader(environment: AgentEnvironment, now: () => number = Date.now, options: { realpath?: (path: string) => string } = {}) {
-  let cached: { at: number; value: ClaudePluginInstall[] } | null = null;
-  let registryText: string | null = null;
-  const changed = new Map<string, { at: number; value: number | null }>();
+export function createClaudePluginInstallReader(
+  environment: AgentEnvironment,
+  now: () => number = Date.now,
+  options: { realpath?: (path: string) => Promise<string>; readFile?: (path: string) => Promise<string | null> } = {},
+) {
+  const registry = (): string => join(claudeConfigDir(environment), "plugins", "installed_plugins.json");
+  const pluginFolder = (): string => join(claudeConfigDir(environment), "plugins");
+  const readRegistry = options.readFile ?? ((path: string) => readRegistryText(path));
+  let at = 0;
+  /** Whether the registry has been read at all (`text` stays null when Claude Code has none). */
+  let read = false;
+  let text: string | null = null;
+  let records: ClaudePluginInstall[] = [];
   const reals = new Map<string, string>();
-  const records = (): ClaudePluginInstall[] => {
-    if (cached && now() - cached.at < INSTALL_FRESH_MS) return cached.value;
-    const file = readAgentFile(join(claudeConfigDir(environment), "plugins", "installed_plugins.json"));
-    const text = file.kind === "file" ? file.text : null;
-    if (text !== registryText) reals.clear();
-    registryText = text;
-    const value = text !== null ? parseClaudePluginInstalls(text) : [];
-    cached = { at: now(), value };
-    return value;
+  const changed = new Map<string, { at: number; value: number | null }>();
+  /** Paths a judgment compared that this state did not hold yet. */
+  const wanted = new Set<string>();
+  let running: Promise<void> | null = null;
+
+  /** Whether a pass has something to read: the registry past its reuse, an asked-for path, a record's path or folder. */
+  const stale = (): boolean => {
+    if (!read || now() - at >= INSTALL_FRESH_MS) return true;
+    if (wanted.size > 0 || !reals.has(pluginFolder())) return true;
+    return records.some((record) => {
+      if ((record.installPath && !reals.has(record.installPath)) || (record.projectPath && !reals.has(record.projectPath))) return true;
+      if (!record.installPath) return false;
+      const hit = changed.get(record.installPath);
+      return !hit || now() - hit.at >= INSTALL_FRESH_MS;
+    });
   };
-  const realPath = (path: string): string => {
-    const hit = reals.get(path);
-    if (hit !== undefined) return hit;
-    const value = realish(path, options.realpath);
-    reals.set(path, value);
-    if (reals.size > REAL_PATHS_MAX) reals.delete(reals.keys().next().value!);
-    return value;
+
+  /**
+   * One read: the registry first (every path below comes from it), then the paths and folder times it is judged
+   * by. Reads run one at a time, so a pass never sees another's half-applied state, and the registry is only
+   * read forward: what a pass publishes is never older than what was published before it.
+   */
+  const pass = async (): Promise<void> => {
+    if (!read || now() - at >= INSTALL_FRESH_MS) {
+      const next = await readRegistry(registry());
+      if (next !== text) {
+        reals.clear();
+        changed.clear();
+      }
+      text = next;
+      records = next === null ? [] : parseClaudePluginInstalls(next);
+      at = now();
+      read = true;
+    }
+    const paths = new Set(wanted);
+    wanted.clear();
+    paths.add(pluginFolder());
+    for (const record of records) {
+      if (record.installPath) paths.add(record.installPath);
+      if (record.projectPath) paths.add(record.projectPath);
+    }
+    for (const path of paths) {
+      if (reals.has(path)) continue;
+      const value = await realishAsync(path, options.realpath);
+      reals.set(path, value);
+      if (reals.size > REAL_PATHS_MAX) reals.delete(reals.keys().next().value!);
+    }
+    for (const record of records) {
+      if (!record.installPath) continue;
+      const hit = changed.get(record.installPath);
+      if (hit && now() - hit.at < INSTALL_FRESH_MS) continue;
+      const value = await pluginFolderChangedAtAsync(record.installPath);
+      changed.set(record.installPath, { at: now(), value });
+    }
   };
-  const changedAt = (installPath: string): number | null => {
-    const hit = changed.get(installPath);
-    if (hit && now() - hit.at < INSTALL_FRESH_MS) return hit.value;
-    const value = pluginFolderChangedAt(installPath);
-    changed.set(installPath, { at: now(), value });
-    return value;
+
+  const drain = async (): Promise<void> => {
+    while (stale()) await pass();
   };
+
   return {
-    records,
-    /** The user-scope record: what a restart in a folder with no project install of its own loads. */
-    read: () => userRecord(records()),
-    changedAt,
-    realPath,
-    pluginsDir: () => join(claudeConfigDir(environment), "plugins"),
+    /**
+     * Bring the state up to date, reading `paths` (a session's plugin folder and start folder) too. Coalesced: a
+     * read running now is this one's, and what it was asked for meanwhile is in the next pass. Resolves once the
+     * state holds everything it was asked for.
+     */
+    refresh(paths: readonly (string | null)[] = []): Promise<void> {
+      for (const path of paths) if (path) wanted.add(path);
+      if (!running) running = drain().finally(() => { running = null; });
+      return running;
+    },
+    /** Wait for every read running now. */
+    async settle(): Promise<void> {
+      while (running) await running;
+    },
+    /** What the last read published; null until the first read lands. Never reads a file. */
+    state(): ClaudePluginInstallState | null {
+      if (!read) return null;
+      const pluginsDir = reals.get(pluginFolder());
+      if (pluginsDir === undefined) return null;
+      return {
+        records,
+        pluginsDir,
+        realPath: (path) => reals.get(path) ?? realish(path),
+        changedAt: (installPath) => changed.get(installPath)?.value ?? null,
+      };
+    },
+    /** The user-scope record of the state in hand: what a restart in a folder with no project install of its own loads. */
+    read: (): ClaudePluginInstall | null => (read ? userRecord(records) : null),
+    /** Claude Code's plugin folder, its real path; null until the first read lands. */
+    pluginsDir: (): string | null => reals.get(pluginFolder()) ?? null,
+    /** Whether a read is running (a caller that wants what is on disk now waits for it). */
+    reading: () => running !== null,
+  };
+}
+
+/** A session's plugin, as the restart judgment weighs it: what it loaded, where it started, and this Inbox's version. */
+export interface ClaudeSessionInput {
+  loaded: LoadedPlugin | null;
+  folder: string | null;
+  cliVersion: string;
+}
+
+/**
+ * The restart judgment for Claude Code sessions, published rather than computed on the way to a request
+ * (`createClaudePluginInstallReader`): a list read, the restart watch and the sidebar answer at once with what
+ * the last judgment found, and the judgment itself reads Claude Code's registry, resolves the paths it compares
+ * and stats the install folder off the event loop. A verdict, once read, is reused for `INSTALL_FRESH_MS` as the
+ * registry, the paths and the folder times always were; `onChange` runs when a judgment lands with a different
+ * answer, so the sidebar's count follows it at once.
+ */
+export function createClaudeSessionJudge(
+  environment: AgentEnvironment,
+  options: { now?: () => number; onChange?: () => void; reader?: ReturnType<typeof createClaudePluginInstallReader> } = {},
+) {
+  const now = options.now ?? Date.now;
+  const reader = options.reader ?? createClaudePluginInstallReader(environment, now);
+  const verdicts = new Map<string, { at: number; value: InboxSessionOutdated | null }>();
+  const pending = new Map<string, Promise<InboxSessionOutdated | null>>();
+  /** What a verdict is judged from: the plugin it loaded (its version, root and load time), its folder, this Inbox. */
+  const keyOf = (input: ClaudeSessionInput): string =>
+    JSON.stringify([input.cliVersion, input.folder, input.loaded?.version ?? null, input.loaded?.root ?? null, input.loaded?.loadedAt ?? null]);
+  const judgeOf = (input: ClaudeSessionInput, state: ClaudePluginInstallState): InboxSessionOutdated | null =>
+    claudeSessionOutdated({
+      loaded: input.loaded,
+      records: state.records,
+      folder: input.folder,
+      cliVersion: input.cliVersion,
+      pluginsDir: state.pluginsDir,
+      changedAt: state.changedAt,
+      realPath: state.realPath,
+    });
+  const refresh = (input: ClaudeSessionInput): Promise<InboxSessionOutdated | null> => {
+    const key = keyOf(input);
+    const already = pending.get(key);
+    if (already) return already;
+    const job = reader
+      .refresh([input.loaded?.root ?? null, input.folder])
+      .then(() => {
+        const state = reader.state();
+        return state ? judgeOf(input, state) : null;
+      })
+      .then((value) => {
+        const before = verdicts.get(key);
+        verdicts.set(key, { at: now(), value });
+        if (verdicts.size > VERDICTS_MAX) verdicts.delete(verdicts.keys().next().value!);
+        if (!before || JSON.stringify(before.value) !== JSON.stringify(value)) options.onChange?.();
+        return value;
+      })
+      .finally(() => pending.delete(key));
+    pending.set(key, job);
+    return job;
+  };
+
+  return {
+    /** The verdict last published for this session's plugin; null when none has landed yet or it is up to date. */
+    get(input: ClaudeSessionInput): InboxSessionOutdated | null {
+      const key = keyOf(input);
+      const hit = verdicts.get(key);
+      if (!hit || now() - hit.at >= INSTALL_FRESH_MS) void refresh(input).catch(() => undefined);
+      return hit?.value ?? null;
+    },
+    /** Judge it now, reading what the verdict needs: coalesced per session, and published when it lands. */
+    refresh,
+    /**
+     * Wait for every judgment and read running now (a route that must answer with what is on disk holds here). A
+     * read that fails (a file gone between its stat and its read) never breaks the route that waited: the state
+     * last published stands, and the next read tries again.
+     */
+    async settle(): Promise<void> {
+      while (pending.size > 0 || reader.reading()) {
+        await Promise.all([...pending.values()].map((job) => job.catch(() => null)));
+        await reader.settle().catch(() => undefined);
+      }
+    },
+    /** The user-scope installed record of the state in hand (Settings → Agents' `installed`); null until known. */
+    installed: (): ClaudePluginInstall | null => reader.read(),
   };
 }
 
