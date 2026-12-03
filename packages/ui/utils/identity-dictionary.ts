@@ -2,6 +2,10 @@
  * The full `unique-username-generator` dictionary behind Plannotator's tater
  * names. Only `./identity-tater` imports this module, through a dynamic
  * import, so the word lists ride their own chunk instead of every entry.
+ *
+ * Import nothing here (types aside) that lives in the entry chunk: the entry
+ * awaits this chunk at the top level, so the two would wait on each other and
+ * the page would stay blank.
  */
 import { uniqueUsernameGenerator, adjectives, nouns } from 'unique-username-generator';
 import type { IdentityGenerator } from './generateIdentity';

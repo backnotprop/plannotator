@@ -8,6 +8,8 @@
  *   be a visible identity change);
  * - importing `identity-tater` no longer registers the full dictionary, which
  *   would silently move Plannotator's names onto the 16 x 16 pool;
+ * - a dictionary chunk that fails to load rejects through identity-tater's
+ *   top-level await and the app never renders;
  * - `configurePlannotatorUI({ identityGenerator })` is ignored.
  *
  * Bun shares one process across files: the generator is restored after each
@@ -80,6 +82,21 @@ describe('loadTaterDictionary', () => {
     setIdentityGenerator(host);
     await loadTaterDictionary();
     expect(getIdentityGenerator()).toBe(host);
+  });
+
+  // identity-tater awaits this at the top level on a first run, so a
+  // rejection here would stop the entry module evaluating: a blank page.
+  test('a chunk that fails to load leaves names on the built-in pool, and a later call retries', async () => {
+    resetIdentityGenerator();
+    const failed = await loadTaterDictionary(() => Promise.reject(new Error('chunk failed to load')));
+    expect(failed).toBeUndefined();
+    expect(getIdentityGenerator()).toBe(fallbackIdentityGenerator);
+    const [adjective, noun] = generateIdentity().split('-');
+    expect(FALLBACK_IDENTITY_POOL.adjectives).toContain(adjective);
+    expect(FALLBACK_IDENTITY_POOL.nouns).toContain(noun);
+
+    expect(await loadTaterDictionary()).toBe(generateTaterIdentity);
+    expect(getIdentityGenerator()).toBe(generateTaterIdentity);
   });
 });
 
