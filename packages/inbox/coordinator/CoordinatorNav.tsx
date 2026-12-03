@@ -6,7 +6,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { readRoute } from '../app/route';
-import { useCoordinators } from './coordinatorStore';
+import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { CoordinatorBoundary, CoordinatorNavPart } from './coordinatorLazy';
 
 const subscribeHash = (listener: () => void) => {
@@ -27,6 +27,9 @@ function Entries({ wrap }: { wrap: (fn: () => void) => () => void }) {
     </CoordinatorBoundary>
   );
 }
+
+/** Whether this open thread is a coordinator's chat: its screen shows, so its entry is the current one and Inbox is not. Off: never. */
+export const useCoordinatorChatOpen = (threadId: string | null | undefined): boolean => coordinatorOfChat(useCoordinators(), threadId) !== null;
 
 export function CoordinatorNav({ wrap = (fn) => fn }: { wrap?: (fn: () => void) => () => void }) {
   const { on, live } = useCoordinators();
