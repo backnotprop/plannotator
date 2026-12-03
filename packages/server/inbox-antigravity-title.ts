@@ -14,7 +14,7 @@
  *    last read (their size and time): `annotations/<id>.pbtxt`'s `title`, else
  *    `conversation_summaries.db`'s `title` (given), then `preview` (generated).
  *    The database is in WAL mode: opened read-only while its `-wal` is there,
- *    and only when there is none (read-only cannot open it then) as immutable.
+ *    and only when there is none (read-only cannot open it then) from its bytes, in memory.
  *
  * Any failure is no title: nothing throws, nothing waits past the limit, and
  * nothing is logged (no token, no title). What is kept passes the same check
@@ -23,9 +23,8 @@
  */
 
 import { Database } from "bun:sqlite";
-import { openSync, closeSync, existsSync, readSync, statSync } from "node:fs";
+import { openSync, closeSync, existsSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { antigravityLoopbackAddress, isAntigravityConversationId, isAntigravityToken } from "@plannotator/core/inbox-types";
 import { cleanInboxSessionLabel } from "./inbox-sessions";
 
@@ -47,6 +46,8 @@ export const INBOX_ANTIGRAVITY_TITLE_TIMEOUT_MS = 1_500;
 export const INBOX_ANTIGRAVITY_TITLE_MAX_BYTES = 2 * 1024 * 1024;
 /** The most of a pbtxt read. */
 const PBTXT_MAX_BYTES = 64 * 1024;
+/** A summaries database larger than this is not read into memory when the server is away. */
+const SUMMARIES_DB_MAX_BYTES = 64 * 1024 * 1024;
 /** How long a name the live answer gave stands over the files while the live call fails (the files unchanged). */
 export const INBOX_ANTIGRAVITY_LIVE_HOLD_MS = 5 * 60_000;
 /** How long a conversation's names stand before the live answer is asked again. */
@@ -257,14 +258,23 @@ export function antigravitySummaryRow(path: string, conversation: string, wal: b
       db.close();
     }
   };
-  // With no `-wal` (cleanly checkpointed) the file is read immutable, and only then: a read-only open of a WAL
+  // With no `-wal` (cleanly checkpointed) the file is read from its bytes, and only then: a read-only open of a WAL
   // database either fails there (SQLITE_CANTOPEN, macOS) or makes a `-shm` beside it (Linux), and this must never
-  // write in another program's folder. With a `-wal` there, immutable would miss what is not checkpointed yet, so it
+  // write in another program's folder. With a `-wal` there, the bytes would miss what is not checkpointed yet, so it
   // is read read-only (the `-shm` is already there); a busy or locked database is being written and is left alone.
-  // A rollback journal beside it means a write is under way (or was cut short): immutable would read a half-written file.
+  // A rollback journal beside it means a write is under way (or was cut short): the bytes would be a half-written file.
   if (!wal && existsSync(`${path}-journal`)) return null;
   try {
-    return read(new Database(wal ? path : `${pathToFileURL(path).href}?mode=ro&immutable=1`, { readonly: true }));
+    if (wal) return read(new Database(path, { readonly: true }));
+    // The file's bytes, read into memory: the same on every platform (a `file:` address with `immutable=1` is not
+    // understood by every SQLite build), and nothing is opened in the folder. A database in WAL mode is refused in
+    // memory, so the copy's header says rollback mode (bytes 18 and 19); with no `-wal` its pages are complete.
+    if (statSync(path).size > SUMMARIES_DB_MAX_BYTES) return null;
+    const bytes = readFileSync(path);
+    if (bytes.length < 100) return null;
+    bytes[18] = 1;
+    bytes[19] = 1;
+    return read(Database.deserialize(bytes));
   } catch {
     return null;
   }
