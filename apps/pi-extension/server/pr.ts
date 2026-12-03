@@ -186,7 +186,7 @@ export function markPRFilesViewed(
 	prNodeId: string,
 	filePaths: string[],
 	viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
 	return markPRFilesViewedCore(prRuntime, ref, prNodeId, filePaths, viewed);
 }
 

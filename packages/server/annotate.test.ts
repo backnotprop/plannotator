@@ -511,36 +511,8 @@ describe("annotate server: source save", () => {
     else process.env.PLANNOTATOR_REMOTE = savedRemote;
   });
 
-  test("preserves non-UTF-8 source bytes and reports why saving is unavailable", async () => {
-    const docDir = mkdtempSync(join(tmpdir(), "plannotator-source-encoding-"));
-    const sourcePath = join(docDir, "legacy.md");
-    const bytes = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
-    writeFileSync(sourcePath, bytes);
-    const server = await startAnnotateServer({
-      markdown: bytes.toString("utf8"),
-      filePath: sourcePath,
-      htmlContent: MINIMAL_HTML,
-    });
-    try {
-      const plan = await (await fetch(`${server.url}/api/plan`)).json() as {
-        sourceSave: { hash: string };
-      };
-      const response = await fetch(`${server.url}/api/source/save`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "Edited\n", baseHash: plan.sourceSave.hash }),
-      });
-      expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject({
-        ok: false,
-        code: "not-writable",
-        message: expect.stringContaining("UTF-8"),
-      });
-      expect(readFileSync(sourcePath)).toEqual(bytes);
-    } finally {
-      server.stop();
-    }
-  });
+  // A file that is not UTF-8 (open-time capability and the save refusal):
+  // annotate-not-utf8.scenarios.ts, both runtimes.
 
   test("recreates a deleted single-file source on save", async () => {
     const docDir = mkdtempSync(join(tmpdir(), "plannotator-source-save-"));
@@ -1744,7 +1716,7 @@ describe("annotate server: client lease", () => {
 
       await client.disconnect();
 
-      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true });
+      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true, closedBy: "tab" });
     } finally {
       server.stop();
     }
@@ -1778,7 +1750,7 @@ describe("annotate server: client lease", () => {
 
       // A fresh disconnect starts its own full grace window.
       await secondClient.disconnect();
-      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true });
+      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true, closedBy: "tab" });
     } finally {
       server.stop();
     }
@@ -1842,6 +1814,7 @@ describe("annotate server: client lease", () => {
         feedback: "",
         annotations: [],
         exit: true,
+        closedBy: "tab",
       });
 
       // A tab that never saw the dismissal must not be told its decision was
@@ -1873,6 +1846,7 @@ describe("annotate server: client lease", () => {
         feedback: "",
         annotations: [],
         exit: true,
+        closedBy: "tab",
       });
     } finally {
       server.stop();
