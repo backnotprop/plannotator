@@ -943,6 +943,8 @@ export function createInboxTailscale(context: InboxTailscaleContext) {
     enableForRun,
     noteServedRequest,
     state: snapshot,
+    /** The tailnet address while the publication works, else null; no config read (the links agents are handed, inbox-agent-links.ts). */
+    url: (): string | null => state.url,
     /** Published only because this run was started (or asked) with `--tailscale`: a restart must pass it on. */
     runOnly: () => runFlag && resolve().source === "flag",
     /** A retry is waiting to look again (tests). */
