@@ -111,7 +111,9 @@ describe("a reply after the conversation moved to a new session id", () => {
     await poll("ses-old");
     pass(GONE_MS);
     await poll("ses-new", ["ses-old"]);
-    expect((await saveDraft("ses-old")).draft.status).toBe("live");
+    // A draft's status is about the session it names: the window offers only
+    // live sessions as To, so a draft to the old id still reads as ended.
+    expect((await saveDraft("ses-old")).draft.status).toBe("ended");
     expect((await postStart("ses-old", "pi")).status).toBe(409);
     const sent = await personStarts("ses-old");
     const commands = await poll("ses-new", ["ses-old"]);
