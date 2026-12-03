@@ -342,7 +342,7 @@ export interface SessionInfo {
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
-  continues?: () => Promise<readonly string[]>
+  continues?: (options?: { cached?: boolean }) => Promise<readonly string[]>
   /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
   handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */

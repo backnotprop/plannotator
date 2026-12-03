@@ -772,7 +772,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
-      continues: async () => [...new Set([...(await forkedFrom.read()), ...(await continuedIn.read())])],
+      continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
       // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
       // this session their items even while their old id still polls.
       handedOver: () => continuedIn.handedOver(),

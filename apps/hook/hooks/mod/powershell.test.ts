@@ -8,6 +8,7 @@ import {
   inboxReleaseArgv,
   TRANSCRIPT_CONTINUED_IN_SCRIPT,
   TRANSCRIPT_FORKED_FROM_SCRIPT,
+  TRANSCRIPT_HANDED_WATCH_SCRIPT,
   TRANSCRIPT_TITLE_SCRIPT,
   transcriptForkedFromOf,
   transcriptHandoversOf,
@@ -366,6 +367,23 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     expect(result.code).toBe(0)
     expect(transcriptHandoversOf(result.out).sort((a, b) => a.from.localeCompare(b.from))).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5', wentBack: true }])
     expect(run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [join(scratch(), 'missing'), '4096', '50']))).toMatchObject({ code: 0, out: '' })
+  })
+
+  test("transcript handed-watch: one old transcript's last bytes or its appended bytes, read as the POSIX script's", () => {
+    ps()
+    const file = join(scratch(), 's1.jsonl')
+    const record = JSON.stringify({ type: 'continued-in', sessionId: 's1', continuedInSessionId: 's2' })
+    const head = `{"type":"user","sessionId":"s1"}\n${record}\n`
+    writeFileSync(file, `${head}{"type":"custom-title","customTitle":"T"}\n`)
+    const watch = (from: string) => run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [file, from]))
+    // The last bytes: the turn before the record is seen, but none follows it.
+    expect(watch('4096')).toMatchObject({ code: 0, out: `turn-seen\n${record}\n` })
+    // Only what comes after the record (1-based): bookkeeping, then a real turn.
+    expect(watch(`+${head.length + 1}`)).toMatchObject({ code: 0, out: '' })
+    writeFileSync(file, `${head}{"type":"custom-title","customTitle":"T"}\n{"type":"assistant","sessionId":"s1"}\n`)
+    expect(watch(`+${head.length + 1}`)).toMatchObject({ code: 0, out: 'turn-seen\n' })
+    expect(watch('4096')).toMatchObject({ code: 0, out: `turn-seen\nturn-after\n${record}\n` })
+    expect(run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [join(scratch(), 'missing.jsonl'), '4096']))).toMatchObject({ code: 0, out: '' })
   })
 
   test('the project folder: absolute, relative or missing, as a path Windows opens', () => {

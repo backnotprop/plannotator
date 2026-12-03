@@ -34,6 +34,7 @@
  * `replyTarget`, as New message does.
  */
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import { INBOX_AUTO_SEND_AFTER_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
@@ -41,6 +42,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
@@ -799,8 +801,11 @@ export function createInboxLiveSessions(options: {
     const seen = new Set(own.map((item) => item.message.id));
     const out = [...own];
     for (const [as, list] of store.pendingRepliesFor(new Set(inherited), options)) {
+      // Taken over while it still polls: an item its own connection claimed before is going in there; never twice.
+      const claimedThere = (message: InboxMessage) =>
+        sessions.get(as) !== undefined && isLive(sessions.get(as)!) && inboxClaimDirs(store.dir, store.deliveryIdOf(message, as), as).some((dir) => existsSync(dir)) && !stuck(as, message.id);
       for (const message of list) {
-        if (seen.has(message.id)) continue;
+        if (seen.has(message.id) || claimedThere(message)) continue;
         seen.add(message.id);
         out.push({ message, as });
       }
@@ -808,11 +813,15 @@ export function createInboxLiveSessions(options: {
     const seqOf = (id: string) => store.messageCursor(id) ?? 0;
     return out.sort((a, b) => seqOf(a.message.id) - seqOf(b.message.id));
   };
-  /** The session `session`'s connection acts as for item `itemId`: itself, or the session it stands in for that the item goes to. */
-  const actingFor = (session: string, itemId: string): string => {
+  /**
+   * The session `session`'s connection acts as for item `itemId`: itself, or the session it stands in for that the item
+   * goes to. `named`: the ids the connection says its conversation continues (an acknowledgement's `continues`), for an
+   * item it took under a stand-in that changed since (another session stands in now, or the Inbox restarted).
+   */
+  const actingFor = (session: string, itemId: string, named: readonly string[] = []): string => {
     const message = store.message(itemId);
     if (!message || store.isFor(message, session)) return session;
-    return continuations.inheritedBy(session).find((old) => store.isFor(message, old)) ?? session;
+    return [...continuations.inheritedBy(session), ...named].find((old) => store.isFor(message, old)) ?? session;
   };
 
   /**

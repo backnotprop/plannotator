@@ -637,9 +637,12 @@ export class TranscriptForkedFrom {
     private readonly candidates: () => Promise<readonly string[]>,
   ) {}
 
-  /** The session ids this conversation continues (INBOX_CONTINUES_POLL_FIELD): one, or none while unknown and when there is none. */
-  async read(): Promise<string[]> {
-    if (this.settled) return this.settled
+  /**
+   * The session ids this conversation continues (INBOX_CONTINUES_POLL_FIELD): one, or none while unknown and when there
+   * is none. `cached` (the poll just before a delivery): what is known, never a read.
+   */
+  async read(options: { cached?: boolean } = {}): Promise<string[]> {
+    if (this.settled || options.cached) return this.settled ?? []
     const now = await this.host.now()
     if (now < this.retryAt) return []
     this.looks += 1
@@ -691,7 +694,7 @@ export class TranscriptForkedFrom {
  * (TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS). Each file is streamed through `grep`,
  * a line at a time, never held whole; a file that holds a record is streamed
  * again through `awk`, which gives back its last 4 records, each cut to 1,024
- * characters and followed by a TRANSCRIPT_TURN_AFTER line when a real turn
+ * characters and right after a TRANSCRIPT_TURN_AFTER line when a real turn
  * comes after it: no transcript is copied into the module. Bare quotes are
  * structure only, as for the title.
  */
@@ -701,9 +704,23 @@ export const TRANSCRIPT_CONTINUED_IN_READ_BYTES = 64 * 1024 * 1024
 export const TRANSCRIPT_CONTINUED_IN_FILES_MAX = 200
 /** The longest one look over a folder may take. */
 export const TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS = 20_000
-export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0; ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3" | while IFS= read -r f; do tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C grep -a -q -F '"type":"continued-in"' || continue; tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C awk '/"type":"continued-in"/ { n += 1; r[n] = substr($0, 1, 1024); at[n] = NR; next } /"type":"(user|assistant)"/ { last = NR } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) { print r[i]; if (last > at[i]) print "turn-after" } }'; done | head -n 400; exit 0`
-/** The line the read prints after a record a real turn follows in its transcript: the person went back to that session. */
+export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0; ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3" | while IFS= read -r f; do tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C grep -a -q -F '"type":"continued-in"' || continue; tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C awk '/"type":"continued-in"/ { n += 1; r[n] = substr($0, 1, 1024); at[n] = NR; next } /"type":"(user|assistant)"/ { last = NR } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) { if (last > at[i]) print "turn-after"; print r[i] } }'; done | head -n 400; exit 0`
+/**
+ * The line the reads print right BEFORE a record a real turn follows in its transcript (the person went back to that
+ * session). Before, so that a cut (`head -n 400`) can drop a record but never keep a record without its marker.
+ */
 export const TRANSCRIPT_TURN_AFTER = 'turn-after'
+/** TRANSCRIPT_HANDED_WATCH_SCRIPT's line when the bytes it read hold a real turn anywhere. */
+export const TRANSCRIPT_TURN_SEEN = 'turn-seen'
+/**
+ * While a hand-over stands, one old transcript (`$1`) read again: from byte `$2` on when it is `+N` (only what was
+ * appended since the last read), else its last `$2` bytes. Prints TRANSCRIPT_TURN_SEEN when a real turn is anywhere in
+ * those bytes, TRANSCRIPT_TURN_AFTER when one follows the last record there, and that record (cut to 1,024
+ * characters). A line at a time, never held whole.
+ */
+export const TRANSCRIPT_HANDED_WATCH_SCRIPT = `tail -c "$2" -- "$1" 2>/dev/null | LC_ALL=C awk '/"type":"continued-in"/ { r = substr($0, 1, 1024); t = 0; next } /"type":"(user|assistant)"/ { t = 1; a = 1 } END { if (a) print "turn-seen"; if (r != "") { if (t) print "turn-after"; print r } }'; exit 0`
+/** While a hand-over stands, the old transcript's size is looked at (a stat) at most this often: at every poll. */
+export const TRANSCRIPT_HANDED_WATCH_MS = 2_000
 /** The waits between looks, doubling: the record is written just after the new session starts, so the first look may be too early. */
 export const TRANSCRIPT_CONTINUED_IN_RETRY_MS = 2_000
 /** Quick looks before the session is taken to continue nothing for now (about a minute in all). */
@@ -728,19 +745,19 @@ export interface TranscriptHandover {
 
 /**
  * The hand-overs in TRANSCRIPT_CONTINUED_IN_SCRIPT's output: each whole record that names two different session ids,
- * with `wentBack` when the TRANSCRIPT_TURN_AFTER line right after it says a real turn follows it.
+ * with `wentBack` when the TRANSCRIPT_TURN_AFTER line right before it says a real turn follows it.
  */
 export function transcriptHandoversOf(output: string): TranscriptHandover[] {
   const id = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
   const out: TranscriptHandover[] = []
-  let last: TranscriptHandover | null = null
+  let turnAfter = false
   for (const line of output.split('\n')) {
     if (line.trim() === TRANSCRIPT_TURN_AFTER) {
-      if (last) last.wentBack = true
-      last = null
+      turnAfter = true
       continue
     }
-    last = null
+    const wentBack = turnAfter
+    turnAfter = false
     let record: { type?: unknown; sessionId?: unknown; continuedInSessionId?: unknown } | null = null
     try {
       const parsed = JSON.parse(line)
@@ -752,8 +769,7 @@ export function transcriptHandoversOf(output: string): TranscriptHandover[] {
     if (record?.type !== 'continued-in') continue
     const { sessionId: from, continuedInSessionId: to } = record
     if (typeof from !== 'string' || typeof to !== 'string' || !id.test(from) || !id.test(to) || from === to) continue
-    last = { from, to }
-    out.push(last)
+    out.push(wentBack ? { from, to, wentBack } : { from, to })
   }
   return out
 }
@@ -761,13 +777,16 @@ export function transcriptHandoversOf(output: string): TranscriptHandover[] {
 /**
  * Of `line` (`transcriptContinuedLineOf`), the sessions Claude Code itself handed over to `sessionId`: each by a
  * record no real turn follows, naming `sessionId` or a session of the line handed over itself. A session the person
- * went back to after its record (`wentBack`) is not, nor anything behind it.
+ * went back to after its record (`wentBack`) is not, nor anything behind it. Only a session's last record counts:
+ * handed to B and then to C, it is C's, never B's.
  */
 export function transcriptHandedOverOf(handovers: readonly TranscriptHandover[], sessionId: string, line: readonly string[]): string[] {
+  const latest = new Map<string, TranscriptHandover>()
+  for (const handover of handovers) latest.set(handover.from, handover)
   const handed = new Set<string>()
   for (let grew = true; grew; ) {
     grew = false
-    for (const { from, to, wentBack } of handovers) {
+    for (const { from, to, wentBack } of latest.values()) {
       if (wentBack || handed.has(from) || !line.includes(from) || (to !== sessionId && !handed.has(to))) continue
       handed.add(from)
       grew = true
@@ -800,36 +819,62 @@ export function transcriptContinuedLineOf(handovers: readonly { from: string; to
 
 /**
  * Finds the sessions whose transcripts say they were continued in this one. Found: kept for the session in this
- * process. Not found: looked for a few times at once, then every TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS. While some
- * of them are handed over (`handedOver`), looked at again as often, so the person going back to an old session (a
- * real turn after its record) ends its hand-over; once ended, it stays ended in this process.
+ * process, never looked for again. Not found: looked for a few times at once, then every
+ * TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS. One look at a time: a read while one runs answers what is known.
+ *
+ * While some of them are handed over (`handedOver`), each poll looks at those old transcripts' sizes (a stat, no read)
+ * and reads one again only when it changed, and then only the bytes appended since (TRANSCRIPT_HANDED_WATCH_SCRIPT):
+ * a real turn there (the person went back to that session), or a later record handing it to another session, ends its
+ * hand-over within a poll. An old transcript that cannot be found there ends it too (the safe side: the old id keeps
+ * its own). Once ended, it stays ended in this process.
  */
 export class TranscriptContinuedIn {
   private settled: string[] | null = null
-  /** Of `settled`, the sessions handed over to this one (`transcriptHandedOverOf`) as the looks so far found them. */
+  /** Of `settled`, the sessions handed over to this one (`transcriptHandedOverOf`) as the reads so far found them. */
   private handed: string[] = []
-  /** Sessions a look found in the line but not handed over: never handed over again in this process. */
+  /** Sessions found in the line but not handed over, or whose hand-over ended: never handed over again in this process. */
   private readonly notHanded = new Set<string>()
+  /** Per session of the line: its last record as last read (the look, then the watch). */
+  private readonly latest = new Map<string, TranscriptHandover>()
+  /** Per handed-over session: its transcript, and its size when it was last read whole (the next read starts there). */
+  private readonly watched = new Map<string, { path: string; size: number }>()
+  private folders: string[] = []
   private retryAt = Number.NEGATIVE_INFINITY
+  private watchAt = Number.NEGATIVE_INFINITY
   private looks = 0
+  private looking = false
+  private watching = false
   /** Per folder: full looks failed in a row, and when the next full look may run. */
   private readonly fullLookFailed = new Map<string, { inARow: number; retryAt: number }>()
 
   constructor(
-    private readonly host: Pick<Host, 'run' | 'now'>,
+    private readonly host: Pick<Host, 'run' | 'now' | 'fileSize'>,
     private readonly sessionId: string,
     /** Where this session's transcript may be (`claudeTranscriptPaths`): their folders are looked in. */
     private readonly candidates: () => Promise<readonly string[]>,
   ) {}
 
-  /** The session ids this conversation continues (INBOX_CONTINUES_POLL_FIELD), nearest first: none while unknown and when there is none. */
-  async read(): Promise<string[]> {
-    // Found with nothing handed over: kept, never looked for again.
-    if (this.settled && this.handed.length === 0) return this.settled
-    const now = await this.host.now()
-    if (now < this.retryAt) return this.settled ?? []
+  /**
+   * The session ids this conversation continues (INBOX_CONTINUES_POLL_FIELD), nearest first: none while unknown and
+   * when there is none. `cached` (the poll just before a delivery): never a look over the folders, and of the watch only
+   * what is cheap (a stat, and the bytes appended since a read).
+   */
+  async read(options: { cached?: boolean } = {}): Promise<string[]> {
+    if (this.handed.length > 0) await this.watch(options.cached === true)
+    if (this.settled || options.cached || this.looking) return this.settled ?? []
+    this.looking = true
+    try {
+      const now = await this.host.now()
+      if (now >= this.retryAt) await this.look(now)
+    } finally {
+      this.looking = false
+    }
+    return this.settled ?? []
+  }
+
+  private async look(now: number): Promise<void> {
     this.looks += 1
-    this.retryAt = now + (this.settled || this.looks >= TRANSCRIPT_CONTINUED_IN_LOOKS_MAX ? TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS : TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (this.looks - 1))
+    this.retryAt = now + (this.looks >= TRANSCRIPT_CONTINUED_IN_LOOKS_MAX ? TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS : TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (this.looks - 1))
     const folders: string[] = []
     for (const path of await this.candidates().catch(() => [] as readonly string[])) {
       const folder = path.replace(/[\\/][^\\/]*$/, '')
@@ -856,18 +901,70 @@ export class TranscriptContinuedIn {
       }
     }
     const line = transcriptContinuedLineOf(handovers, this.sessionId)
-    if (line.length === 0) return this.settled ?? []
-    // The line stays as first found (a later look over fewer bytes may see less of it); only the hand-overs move.
-    const handed = transcriptHandedOverOf(handovers, this.sessionId, line)
-    for (const session of line) if (!handed.includes(session)) this.notHanded.add(session)
-    const was = this.handed
-    this.settled ??= line
-    this.handed = this.settled.filter((session) => !this.notHanded.has(session) && (handed.includes(session) || was.includes(session)))
-    if (this.handed.length > 0) this.retryAt = now + TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS
-    return this.settled
+    if (line.length === 0) return
+    this.settled = line
+    this.folders = folders
+    for (const handover of handovers) if (line.includes(handover.from)) this.latest.set(handover.from, handover)
+    this.rejudge()
   }
 
-  /** Of `read()`'s sessions, the ones Claude Code itself handed over to this session (INBOX_HANDED_OVER_POLL_FIELD), as the last look found them. */
+  /** The hand-overs as the last records read say, never one that ended before. */
+  private rejudge(): void {
+    const handed = transcriptHandedOverOf([...this.latest.values()], this.sessionId, this.settled ?? [])
+    for (const session of this.settled ?? []) if (!handed.includes(session)) this.notHanded.add(session)
+    this.handed = handed.filter((session) => !this.notHanded.has(session))
+  }
+
+  /** Looks at each handed-over session's transcript again when its size changed (TRANSCRIPT_HANDED_WATCH_SCRIPT). */
+  private async watch(cached: boolean): Promise<void> {
+    if (this.watching) return
+    this.watching = true
+    try {
+      const now = await this.host.now()
+      if (now < this.watchAt) return
+      this.watchAt = now + TRANSCRIPT_HANDED_WATCH_MS
+      for (const from of [...this.handed]) {
+        const seen = this.watched.get(from)
+        const path = seen?.path ?? (await this.transcriptOf(from))
+        const size = path === null ? null : await this.host.fileSize(path).catch(() => null)
+        if (path === null || size === null) {
+          // Not there to watch: the safe side, the old id keeps its own.
+          this.latest.set(from, { ...(this.latest.get(from) ?? { from, to: this.sessionId }), wentBack: true })
+          continue
+        }
+        if (seen && size === seen.size) continue
+        // The first read of a transcript (its last bytes, whole) is the poll's; just before a delivery only appended bytes.
+        const appended = seen !== undefined && size > seen.size
+        if (!appended && cached) continue
+        const result = await this.host
+          .run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [path, appended ? `+${seen.size + 1}` : String(TRANSCRIPT_CONTINUED_IN_READ_BYTES)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+          .catch(() => null)
+        // Failed: read again at the next poll, from the same place.
+        if (result?.exitCode !== 0) continue
+        this.watched.set(from, { path, size })
+        const lines = result.stdout.split('\n').map((line) => line.trim())
+        const record = transcriptHandoversOf(result.stdout).filter((handover) => handover.from === from).at(-1)
+        // Appended bytes all come after the record: any real turn there is the person going back.
+        if (appended && lines.includes(TRANSCRIPT_TURN_SEEN)) this.latest.set(from, { ...(record ?? this.latest.get(from) ?? { from, to: this.sessionId }), wentBack: true })
+        else if (record) this.latest.set(from, record)
+        else if (lines.includes(TRANSCRIPT_TURN_SEEN)) this.latest.set(from, { ...(this.latest.get(from) ?? { from, to: this.sessionId }), wentBack: true })
+      }
+      this.rejudge()
+    } finally {
+      this.watching = false
+    }
+  }
+
+  /** `from`'s transcript (`<from>.jsonl`) in the folders the look found it in, or null. */
+  private async transcriptOf(from: string): Promise<string | null> {
+    for (const folder of this.folders) {
+      const path = `${folder}/${from}.jsonl`
+      if ((await this.host.fileSize(path).catch(() => null)) !== null) return path
+    }
+    return null
+  }
+
+  /** Of `read()`'s sessions, the ones Claude Code itself handed over to this session (INBOX_HANDED_OVER_POLL_FIELD), as the last read found them. */
   handedOver(): string[] {
     return [...this.handed]
   }
@@ -1248,9 +1345,10 @@ export interface InboxLinkOptions {
   /**
    * The session ids this conversation continues (`TranscriptForkedFrom`), read
    * for every poll and sent as INBOX_CONTINUES_POLL_FIELD when there is one.
-   * Set by the host, never by the model. Absent, empty or a rejection: nothing sent.
+   * Set by the host, never by the model. Absent, empty or a rejection: nothing sent. `cached`: the poll just before
+   * a delivery, which answers what is known and never looks over the transcripts.
    */
-  continues?: () => Promise<readonly string[]>
+  continues?: (options?: { cached?: boolean }) => Promise<readonly string[]>
   /**
    * Which of `continues` Claude Code itself handed over to this session (`TranscriptContinuedIn.handedOver`), read
    * right after it for every poll and sent as INBOX_HANDED_OVER_POLL_FIELD when there is one (only ids `continues`
@@ -1345,6 +1443,8 @@ export class InboxLink {
   private settled = new Set<string>()
   /** Delivered here (or by a claimant that quit), not yet acknowledged to the Inbox. */
   private unacked = new Set<string>()
+  /** The last poll's `continues`, named again in an acknowledgement (an item taken for one of them is recorded there). */
+  private lastContinues: readonly string[] = []
   /** Claimed by another process, watched until delivered or reported. */
   private elsewhere = new Map<string, { command: InboxReplyCommand; since: number }>()
   /** The reply whose turn this process is submitting, kept alive in its claim. */
@@ -1896,9 +1996,11 @@ export class InboxLink {
     const folder = await this.folderNow()
     const label = await this.labelNow()
     const title = this.options.title ? await Promise.resolve().then(this.options.title).catch(() => '') : null
-    const continues = this.options.continues ? await this.options.continues().catch(() => [] as readonly string[]) : []
+    // The poll just before a delivery (waitMs 0) answers from what is known: no look over the transcripts there.
+    const continues = this.options.continues ? await this.options.continues({ cached: waitMs === 0 }).catch(() => [] as readonly string[]) : []
+    if (continues.length > 0) this.lastContinues = [...continues]
     const handedOver = this.handedOverOf(continues)
-    const model =this.options.model ? await this.options.model().catch(() => null) : null
+    const model = this.options.model ? await this.options.model().catch(() => null) : null
     const effort = this.options.effort ? this.options.effort() : null
     const context = this.options.contextPercent ? await this.options.contextPercent().catch(() => null) : null
     const place = this.options.place ? await this.options.place().catch(() => null) : null
@@ -2225,7 +2327,10 @@ export class InboxLink {
 
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */
   private async acknowledge(id: string): Promise<void> {
-    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id })
+    // With the ids this conversation continues: an item taken for one of them is recorded for it even when the Inbox no
+    // longer has this session standing in for it (it restarted, or another session stands in now). An older Inbox ignores it.
+    const continues = this.lastContinues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...this.lastContinues] } : {}
+    const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...continues })
     if (!response) return
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id)

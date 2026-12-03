@@ -338,10 +338,10 @@ exit 0`,
   /**
    * For each `.jsonl` file in the folder `argv[0]` (the `argv[2]` most recently
    * written), looks in its last `argv[1]` bytes and prints its last 4
-   * `continued-in` lines (each cut to 1,024 characters), each followed by a
-   * `turn-after` line when a `user` or `assistant` row comes after it; at most
-   * 400 lines, nothing for a folder that is not there. A file is read a line
-   * at a time, never held whole.
+   * `continued-in` lines (each cut to 1,024 characters), each right after a
+   * `turn-after` line when a `user` or `assistant` row comes after it; about
+   * 400 lines at most, nothing for a folder that is not there. A file is read
+   * a line at a time, never held whole.
    */
   'transcript-continued-in': String.raw`$length = [int64]$argv[1]
 $most = [int]$argv[2]
@@ -375,13 +375,53 @@ foreach ($path in $paths) {
     continue
   }
   for ($i = 0; $i -lt $found.Count; $i += 1) {
-    Write-Line $found[$i]
-    $shown += 1
     if ($after[$i]) {
       Write-Line 'turn-after'
       $shown += 1
     }
+    Write-Line $found[$i]
+    $shown += 1
   }
+}
+exit 0`,
+
+  /**
+   * One transcript `argv[0]`, read from byte N on when `argv[1]` is `+N`, else
+   * its last `argv[1]` bytes: prints `turn-seen` when a `user` or `assistant`
+   * row is anywhere there, `turn-after` when one follows the last
+   * `continued-in` line there, then that line (cut to 1,024 characters);
+   * nothing for a file that is not there. Read a line at a time.
+   */
+  'transcript-handed-watch': String.raw`$from = [string]$argv[1]
+try {
+  $file = [IO.File]::Open($argv[0], 'Open', 'Read', 'ReadWrite, Delete')
+} catch { exit 0 }
+$record = $null
+$after = $false
+$seen = $false
+try {
+  if ($from.StartsWith('+')) {
+    $null = $file.Seek([Math]::Min([int64]$from.Substring(1) - 1, $file.Length), 'Begin')
+  } else {
+    $null = $file.Seek(-[Math]::Min([int64]$from, $file.Length), 'End')
+  }
+  $reader = New-Object IO.StreamReader($file, [Text.Encoding]::UTF8)
+  while ($null -ne ($line = $reader.ReadLine())) {
+    if ($line.Contains('"type":"continued-in"')) {
+      $record = $line.Substring(0, [Math]::Min($line.Length, 1024))
+      $after = $false
+    } elseif ($line.Contains('"type":"user"') -or $line.Contains('"type":"assistant"')) {
+      $after = $true
+      $seen = $true
+    }
+  }
+} finally {
+  $file.Close()
+}
+if ($seen) { Write-Line 'turn-seen' }
+if ($null -ne $record) {
+  if ($after) { Write-Line 'turn-after' }
+  Write-Line $record
 }
 exit 0`,
 

@@ -21,7 +21,7 @@
  * poll: never the person's own ~/.claude, no Inbox. Every id is made up.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Host } from './host'
@@ -33,6 +33,8 @@ import {
   TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS,
   TRANSCRIPT_CONTINUED_IN_LOOKS_MAX,
   TRANSCRIPT_CONTINUED_IN_RETRY_MS,
+  TRANSCRIPT_CONTINUED_IN_SCRIPT,
+  TRANSCRIPT_HANDED_WATCH_MS,
   TRANSCRIPT_FORKED_FROM_RETRY_MS,
   TRANSCRIPT_TURN_AFTER,
   TranscriptContinuedIn,
@@ -160,9 +162,16 @@ describe('the sessions whose transcripts say they were continued in this one', (
     })
     const { found, state } = finder(dir, B)
     expect(await found.read()).toEqual([A])
-    expect(await found.read()).toEqual([A])
     expect(state.runs).toBe(1)
     // No turn followed the record: Claude Code handed it over, so the Inbox may take it even while A still polls.
+    expect(found.handedOver()).toEqual([A])
+    // The folder is never looked over again; while A stays handed over, the next poll reads A's transcript once, and
+    // after that each poll only looks at its size.
+    for (let i = 0; i < 10; i += 1) {
+      state.now += TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS
+      expect(await found.read()).toEqual([A])
+    }
+    expect(state.runs).toBe(2)
     expect(found.handedOver()).toEqual([A])
     // The same transcript names no branch source: this case is found only through the old one.
     const { host } = realHost()
@@ -266,24 +275,119 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(state.runs).toBe(1)
   })
 
-  test('the person going back to the old session later ends its hand-over at the next look, for good', async () => {
+  /** A finder whose shell runs are kept, to see what each read of a transcript was asked for. */
+  const watcher = (dir: string, sessionId: string, fail?: (argv: readonly string[]) => boolean) => {
+    const { host, state } = realHost()
+    const runs: string[][] = []
+    const run: Host['run'] = async (argv, init) => {
+      runs.push([...argv])
+      if (fail?.(argv)) return { exitCode: 124, stdout: '', stderr: '' }
+      return host.run(argv, init)
+    }
+    return { state, runs, found: new TranscriptContinuedIn({ ...host, run }, sessionId, async () => [join(dir, `${sessionId}.jsonl`)]) }
+  }
+
+  test('the person going back to the old session ends its hand-over at the next poll, reading only what was appended, for good', async () => {
     const dir = project({ [A]: turn(A, 'One.') + reply(A, 'Two.') + handover(A, B), [B]: compacted(B) })
-    const { found, state } = finder(dir, B)
+    const old = join(dir, `${A}.jsonl`)
+    const { found, state, runs } = watcher(dir, B)
+    expect(await found.read()).toEqual([A])
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    await found.read()
+    const watching = runs.length
+    // Bookkeeping rows after the record: read (the size changed), and it stands.
+    appendFileSync(old, line({ type: 'custom-title', customTitle: 'Runner', sessionId: A }))
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
     expect(await found.read()).toEqual([A])
     expect(found.handedOver()).toEqual([A])
-    writeFileSync(join(dir, `${A}.jsonl`), turn(A, 'One.') + reply(A, 'Two.') + handover(A, B) + turn(A, 'Back here.') + reply(A, 'Welcome back.'))
-    // Not looked at on every poll: until the next look, it stands.
-    state.now += 60_000
-    expect(await found.read()).toEqual([A])
-    expect(found.handedOver()).toEqual([A])
-    expect(state.runs).toBe(1)
+    expect(runs.length).toBe(watching + 1)
+    // Nothing changed: no read at all, however often it polls.
+    for (let i = 0; i < 5; i += 1) {
+      state.now += TRANSCRIPT_HANDED_WATCH_MS
+      await found.read()
+    }
+    expect(runs.length).toBe(watching + 1)
+    // The person types in the old session: the next poll ends it, even the one just before a delivery.
+    const before = statSync(old).size
+    appendFileSync(old, turn(A, 'Back here.') + reply(A, 'Welcome back.'))
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    expect(await found.read({ cached: true })).toEqual([A])
+    expect(found.handedOver()).toEqual([])
+    expect(runs.at(-1)).toContain(`+${before + 1}`)
+    // Ended for good: the record alone again does not bring it back.
+    writeFileSync(old, handover(A, B))
     state.now += TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS
     expect(await found.read()).toEqual([A])
     expect(found.handedOver()).toEqual([])
-    expect(state.runs).toBe(2)
-    // Ended for good: a later look that cannot see the turn (the record alone again) does not bring it back.
-    writeFileSync(join(dir, `${A}.jsonl`), handover(A, B))
-    state.now += TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS
+  })
+
+  test('a turn just after the look that found the hand-over is still seen: the first read of the old transcript is whole', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { found, state } = watcher(dir, B)
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([A])
+    appendFileSync(join(dir, `${A}.jsonl`), turn(A, 'Back here.'))
+    // The poll just before a delivery never makes that first whole read; the next poll does.
+    expect(await found.read({ cached: true })).toEqual([A])
+    expect(found.handedOver()).toEqual([A])
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    await found.read()
+    expect(found.handedOver()).toEqual([])
+  })
+
+  test('found by a look over recent bytes only (deep looks failing), a hand-over still ends when the person goes back', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { found, state } = watcher(dir, B, (argv) => argv.includes(String(64 * 1024 * 1024)) && argv.includes(dir))
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([A])
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    await found.read()
+    expect(found.handedOver()).toEqual([A])
+    appendFileSync(join(dir, `${A}.jsonl`), turn(A, 'Back here.'))
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    await found.read()
+    expect(found.handedOver()).toEqual([])
+  })
+
+  test('handed on again to another session (a later record, no turn between): it is no longer this one\'s', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B), [C]: compacted(C) })
+    const { found, state } = watcher(dir, B)
+    expect(await found.read()).toEqual([A])
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    await found.read()
+    expect(found.handedOver()).toEqual([A])
+    appendFileSync(join(dir, `${A}.jsonl`), handover(A, C))
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
+    await found.read()
+    expect(found.handedOver()).toEqual([])
+    // Found together by a look: the later record wins, for both sessions.
+    const both = project({ [A]: turn(A, 'One.') + handover(A, B) + handover(A, C), [B]: compacted(B), [C]: compacted(C) })
+    const b = finder(both, B).found
+    const c = finder(both, C).found
+    expect([await b.read(), await c.read()]).toEqual([[A], [A]])
+    expect([b.handedOver(), c.handedOver()]).toEqual([[], [A]])
+  })
+
+  test('one look at a time, and never one from the poll just before a delivery', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { found, state } = finder(dir, B)
+    expect(await found.read({ cached: true })).toEqual([])
+    expect(state.runs).toBe(0)
+    const both = await Promise.all([found.read(), found.read()])
+    expect(state.runs).toBe(1)
+    expect(both).toContainEqual([A])
+  })
+
+  test('an old transcript that is not where the look found its record ends the hand-over (the old id keeps its own)', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { found, state } = finder(dir, B)
+    expect(await found.read()).toEqual([A])
+    renameSync(join(dir, `${A}.jsonl`), join(dir, `${A}.moved`))
+    state.now += TRANSCRIPT_HANDED_WATCH_MS
     expect(await found.read()).toEqual([A])
     expect(found.handedOver()).toEqual([])
   })
@@ -390,11 +494,31 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(looks.at(-1)).toBe('deep')
   })
 
-  test('the mark of a later turn belongs only to the record right before it', () => {
-    const output = [handover(A, B).trim(), TRANSCRIPT_TURN_AFTER, `{"type":"continued-in","sessionId":"${C}",,}`, TRANSCRIPT_TURN_AFTER, handover(C, B).trim(), ''].join('\n')
+  test('the mark of a later turn belongs only to the record right after it', () => {
+    const output = [TRANSCRIPT_TURN_AFTER, handover(A, B).trim(), TRANSCRIPT_TURN_AFTER, `{"type":"continued-in","sessionId":"${C}",,}`, handover(C, B).trim(), TRANSCRIPT_TURN_AFTER, ''].join('\n')
     expect(transcriptHandoversOf(output)).toEqual([{ from: A, to: B, wentBack: true }, { from: C, to: B }])
     // A line of two in which the nearer one went on: neither is handed over.
     expect(transcriptHandedOverOf([{ from: A, to: B }, { from: B, to: C, wentBack: true }], C, [B, A])).toEqual([])
+  })
+
+  test('the cap on what a look prints never keeps a record without the mark of the turn after it', () => {
+    // 50 transcripts with 4 records each, every one followed by a turn (8 lines each), and a newer one with a single
+    // record: 401 lines, so the cap of 400 cuts inside the oldest transcript's last pair.
+    const dir = project({})
+    for (let i = 0; i < 50; i += 1) {
+      const from = `f${String(i).padStart(2, '0')}`
+      writeFileSync(join(dir, `${from}.jsonl`), [1, 2, 3, 4].map((n) => handover(from, `t${n}`) + turn(from, 'Back.')).join(''))
+      utimesSync(join(dir, `${from}.jsonl`), 1_000 + i, 1_000 + i)
+    }
+    writeFileSync(join(dir, 'newest.jsonl'), handover('newest', B))
+    utimesSync(join(dir, 'newest.jsonl'), 5_000, 5_000)
+    const out = Bun.spawnSync(['sh', '-c', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'continued-in', dir, '4096', '200'], { stdout: 'pipe' }).stdout.toString()
+    expect(out.trimEnd().split('\n')).toHaveLength(400)
+    const found = transcriptHandoversOf(out)
+    expect(found[0]).toEqual({ from: 'newest', to: B })
+    // Every record kept from a transcript with turns after its records says so; the cut one is dropped whole.
+    expect(found.slice(1).every((record) => record.wentBack === true)).toBe(true)
+    expect(found).toHaveLength(1 + 49 * 4 + 3)
   })
 
   test('only the end of a long transcript is read, and a folder that is not there is nothing', async () => {

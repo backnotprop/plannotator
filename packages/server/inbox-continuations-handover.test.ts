@@ -19,12 +19,13 @@
  * process. The server's real doors are in inbox-continues.test.ts.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_CONTINUES_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
 import { inboxAgentsGroup, inboxStartOfDay } from "./inbox-agents-list";
 import { parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxLiveSessions } from "./inbox-sessions";
@@ -62,7 +63,7 @@ function world() {
     return live.pendingOf(session).map((item) => item.message.id);
   };
   /** What the bridge's `delivered` event does. */
-  const delivered = (session: string, id: string) => store.recordDelivery(id, { host: "claude-code", session: live.actingFor(session, id) });
+  const delivered = (session: string, id: string, named: string[] = []) => store.recordDelivery(id, { host: "claude-code", session: live.actingFor(session, id, named) });
   return { store, live, asked, personReplies, personStarts, poll, delivered, pass: (ms: number) => void (now += ms), now: () => now };
 }
 
@@ -201,6 +202,47 @@ describe("a conversation the host handed over, while its old id still polls", ()
     expect(await poll("ses-fork", { continues: ["ses-old"] })).toEqual([started.id]);
     expect(await poll("ses-new", HANDED)).toEqual([started.id]);
     expect(await poll("ses-fork", { continues: ["ses-old"] })).toEqual([]);
+  });
+
+  test("an item the old id's own connection already claimed when the hand-over began goes in there, never twice", async () => {
+    const { store, personReplies, poll, delivered } = world();
+    await poll("ses-old");
+    const reply = personReplies("Use the ARM runner.");
+    const other = personReplies("And keep the cache.");
+    expect(await poll("ses-old")).toEqual([reply.id, other.id]);
+    // The old connection claims the first and is putting it in (its claim folder, as the mod makes it).
+    const claim = inboxModClaimDir(store.dir, reply.id, "ses-old")!;
+    mkdirSync(claim, { recursive: true });
+    writeFileSync(join(claim, "alive"), String(Date.now()));
+    // The hand-over lands now: the new session is handed only what nobody is putting in.
+    expect(await poll("ses-new", HANDED)).toEqual([other.id]);
+    // The old connection says delivered (its acknowledgement, as itself): nothing of it is left for anyone.
+    expect(delivered("ses-old", reply.id).delivery).toMatchObject({ state: "delivered", session: "ses-old" });
+    expect(await poll("ses-new", HANDED)).toEqual([other.id]);
+    // A claim its connection gave up on (it reported it undeliverable) is the new session's to put in.
+    const third = personReplies("Ship it Friday.");
+    const gaveUp = inboxModClaimDir(store.dir, third.id, "ses-old")!;
+    mkdirSync(gaveUp, { recursive: true });
+    writeFileSync(join(gaveUp, "reported"), "1");
+    expect(await poll("ses-new", HANDED)).toEqual([other.id, third.id]);
+  });
+
+  test("an acknowledgement lands for the old id after the stand-in changed or the Inbox restarted", async () => {
+    const { store, personStarts, poll, delivered } = world();
+    await poll("ses-old");
+    await poll("ses-new", HANDED);
+    const started = personStarts("ses-old");
+    const reply = personStarts("ses-old");
+    expect(await poll("ses-new", HANDED)).toEqual([started.id, reply.id]);
+    // The person went back to the old session before the acknowledgement came: the new one no longer stands in.
+    expect(await poll("ses-new", { continues: ["ses-old"] })).toEqual([]);
+    expect(delivered("ses-new", started.id, ["ses-old"]).delivery).toMatchObject({ state: "delivered", session: "ses-old" });
+    // An Inbox that restarted knows no claim at all: the acknowledgement's own `continues` still finds the old id.
+    const restarted = createInboxLiveSessions({ store, serverSession: "s2", resolveRoot: async (path) => path, now: () => 2_000_000 });
+    expect(restarted.actingFor("ses-new", reply.id, ["ses-old"])).toBe("ses-old");
+    // An id the item is not for is never taken: the session acts as itself (and the store refuses it, as before).
+    expect(restarted.actingFor("ses-new", reply.id, ["ses-other"])).toBe("ses-new");
+    expect(restarted.actingFor("ses-new", reply.id)).toBe("ses-new");
   });
 
   test("records that name each other: neither live session takes the other's", async () => {

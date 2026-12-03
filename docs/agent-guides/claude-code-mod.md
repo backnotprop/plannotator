@@ -1521,10 +1521,19 @@ in B after its record: C says `[B, A]` and hands over neither). The Inbox then
 gives this session that id's items even while the old id still polls (issue
 #4208; "A conversation that goes on under a new session id" in
 `inbox-notifications-and-agents.md`). For that, one `awk` pass reads each
-transcript that holds a record and prints `turn-after` after a record a row
-follows (`TRANSCRIPT_TURN_AFTER`; the PowerShell twin the same). While the
-session has a hand-over it looks again every 10 minutes, so the person going
-back to the old session (a turn after the record) ends it there; once ended it
+transcript that holds a record and prints `turn-after` right BEFORE a record a
+row follows (`TRANSCRIPT_TURN_AFTER`; the PowerShell twin the same), so the
+400-line cap can drop a record but never keep one without its mark. Of one old
+session's records only the last counts (`transcriptHandedOverOf`: handed to B
+and then to C, it is C's). While the session has a hand-over, each poll looks
+at the old transcript's size (`<old id>.jsonl` in the folder the look read; a
+stat, at most every `TRANSCRIPT_HANDED_WATCH_MS`) and reads it again only when
+the size changed (`TRANSCRIPT_HANDED_WATCH_SCRIPT`, PowerShell twin
+`transcript-handed-watch`): the first time its last 64 MB, after that only the
+bytes appended since the last read (`tail -c +N`). A real turn in the appended
+bytes (the person went back to the old session) or a later record to another
+session ends the hand-over at that poll, so within one poll's wait (about 20 s);
+an old transcript no longer there ends it too (the safe side). Once ended it
 stays ended in that process, and a session found with none is not looked at
 again. A cut or broken record is nothing. The work is capped: the last 64 MB of each
 transcript (`TRANSCRIPT_CONTINUED_IN_READ_BYTES`), streamed through `grep` a
@@ -1540,7 +1549,13 @@ poll in a process and, while
 nothing is found, 5 more times over about a minute (the record is written just
 after the new session starts), then once every 10 minutes
 (`TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS`); once found, kept for the session in
-that process; never at delivery. A session that was already running gets the
+that process. One look at a time (a read while one runs answers what is
+known), and never at delivery: the poll just before a delivery
+(`pendingNow(0)`) reads `continues` with `cached`, which answers what is known
+and of the watch only the stat and appended bytes. The acknowledgement
+(`delivered`) names the last poll's `continues` again, so an item taken for an
+old id is recorded for it even after the Inbox restarted or another session
+stands in for it now. A session that was already running gets the
 new read without a restart: after an update the Inbox reloads its module
 ("Plannotator reloads itself after an update"), and the new module looks at
 its first poll. The poll
