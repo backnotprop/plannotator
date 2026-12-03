@@ -376,9 +376,12 @@ export function createInboxAntigravityWake(options: {
     const where = await find(conversation, timeoutMs);
     const mark = serversMark();
     recent.set(conversation, { at: now(), mark, found: !!where.server });
+    // Only the server this lookup found: an old port and token are never asked after a restart.
+    holder.delete(conversation);
     if (where.server) {
       missing.delete(conversation);
       holder.set(conversation, where.server);
+      while (holder.size > 500) holder.delete(holder.keys().next().value as string);
       try {
         options.onFound?.(conversation);
       } catch {}

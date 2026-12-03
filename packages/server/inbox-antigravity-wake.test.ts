@@ -501,6 +501,30 @@ describe("its title (issue #4349)", () => {
     }
   });
 
+  test("a lookup that no longer finds its server forgets that server: its old port and token are never asked", async () => {
+    const w = world();
+    const standIn = createFakeAgyConversationServer(APP_TOKEN);
+    try {
+      w.fake.server(standIn.address, { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
+      w.fake.hub("app", standIn.port, APP_TOKEN);
+      standIn.set(CONVERSATION, { summary: "Write retry docs" });
+      const wake = w.start();
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(true);
+      expect(await wake.title(CONVERSATION)).toEqual({ title: "Write retry docs" });
+      // The App restarts on another port with another token; its old server no longer answers for it.
+      w.fake.server(standIn.address, { up: false, token: APP_TOKEN, product: "app", conversations: [] });
+      w.fake.server("localhost:57931", { up: true, token: "new-token-0123456789abcdef", product: "app", conversations: [] });
+      w.fake.hub("app", 57931, "new-token-0123456789abcdef");
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(false);
+      const asked = standIn.requests().length;
+      // The old server is not asked (the name it gave a moment ago stands, inbox-antigravity-title.ts).
+      expect(await wake.title(CONVERSATION)).toEqual({ title: "Write retry docs" });
+      expect(standIn.requests()).toHaveLength(asked);
+    } finally {
+      standIn.stop();
+    }
+  });
+
   test("no server found and no files: no title, at once", async () => {
     const w = world();
     const wake = w.start();

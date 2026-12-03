@@ -23,6 +23,7 @@ import {
   antigravityTitleLive,
   createAntigravityNames,
   createAntigravityTitles,
+  INBOX_ANTIGRAVITY_LIVE_HOLD_MS,
   type AntigravityNames,
 } from "./inbox-antigravity-title";
 import { createInboxSessionLabels, inboxListSessionNames } from "./inbox-session-labels";
@@ -109,14 +110,32 @@ describe("live: GetConversation on the server that holds it", () => {
 
     const redirect = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null, { status: 307, headers: { location: `http://${server.address}/product.v1.ConversationService/GetConversation` } }) });
     const hang = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+    // Headers and the start of a body, then nothing more.
+    const stall = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"state": {"summary": "Write re'));
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
     try {
       expect(await antigravityTitleLive(ONE, { address: `localhost:${redirect.port}`, token: TOKEN })).toBeNull();
-      const started = Date.now();
+      let started = Date.now();
       expect(await antigravityTitleLive(ONE, { address: `localhost:${hang.port}`, token: TOKEN }, { timeoutMs: 200 })).toBeNull();
+      expect(Date.now() - started).toBeLessThan(2000);
+      started = Date.now();
+      expect(await antigravityTitleLive(ONE, { address: `localhost:${stall.port}`, token: TOKEN }, { timeoutMs: 200 })).toBeNull();
       expect(Date.now() - started).toBeLessThan(2000);
     } finally {
       redirect.stop(true);
       hang.stop(true);
+      stall.stop(true);
     }
     // The redirect was not followed: the stand-in heard only the asks above.
     expect(server.requests()).toHaveLength(3);
@@ -163,8 +182,53 @@ describe("the files, when the server is away", () => {
   test("a sub-agent's row or one not written yet (empty preview), or no files at all: no title", async () => {
     const files = dataDir([{ id: ONE }]);
     const titles = createAntigravityTitles();
-    expect(await titles.titleOf(ONE, { server: null, dataDirs: [files.dir] })).toEqual({});
+    expect(antigravitySummaryRow(files.path, ONE, true)).toEqual({ title: "", preview: "" });
+    expect(await titles.titleOf(ONE, { server: null, dataDirs: [files.dir] })).toBeNull();
     expect(await titles.titleOf(TWO, { server: null, dataDirs: [scratch()] })).toBeNull();
+  });
+
+  test("a live answer with no name is no answer: the files are read, and nothing is cleared when they say nothing", async () => {
+    const server = standIn();
+    server.set(ONE, {});
+    server.set(TWO, {});
+    const files = dataDir([{ id: ONE, preview: "Write retry docs" }]);
+    const titles = createAntigravityTitles();
+    const at = { address: server.address, token: TOKEN };
+    expect(await titles.titleOf(ONE, { server: at, dataDirs: [files.dir] })).toEqual({ title: "Write retry docs" });
+    expect(await titles.titleOf(TWO, { server: at, dataDirs: [files.dir] })).toBeNull();
+  });
+
+  test("a database without the conversation's row is not an answer: the next product's folder is read", async () => {
+    const cli = dataDir([{ id: TWO, preview: "Another conversation" }]);
+    const app = dataDir([{ id: ONE, title: "Add jitter to fern-api retries" }]);
+    expect(antigravitySummaryRow(cli.path, ONE, true)).toBeNull();
+    const titles = createAntigravityTitles();
+    expect(await titles.titleOf(ONE, { server: null, dataDirs: [cli.dir, app.dir] })).toEqual({ label: "Add jitter to fern-api retries" });
+    // A row absent everywhere keeps the name the session had: nothing is noted or cleared.
+    const noted: unknown[] = [];
+    const names = createAntigravityNames({ titleOf: (c) => titles.titleOf(c, { server: null, dataDirs: [cli.dir] }), note: (...a) => noted.push(a), name: () => {} });
+    await names.refresh(ONE);
+    expect(noted).toEqual([]);
+  });
+
+  test("a name from the live answer stands while the live call fails, until the files change or a few minutes pass", async () => {
+    const server = standIn();
+    server.set(ONE, { summary: "Live title" });
+    const files = dataDir([{ id: ONE, preview: "File title" }]);
+    const clock = { t: 1_000_000 };
+    const titles = createAntigravityTitles({ now: () => clock.t });
+    const up = { server: { address: server.address, token: TOKEN }, dataDirs: [files.dir] };
+    const down = { server: { address: closedAddress(), token: TOKEN }, dataDirs: [files.dir] };
+    expect(await titles.titleOf(ONE, up)).toEqual({ title: "Live title" });
+    clock.t += 60_000;
+    expect(await titles.titleOf(ONE, down)).toEqual({ title: "Live title" });
+    clock.t += INBOX_ANTIGRAVITY_LIVE_HOLD_MS;
+    expect(await titles.titleOf(ONE, down)).toEqual({ title: "File title" });
+
+    // Back up, then the files change after that answer: theirs is newer.
+    expect(await titles.titleOf(ONE, up)).toEqual({ title: "Live title" });
+    files.db.run("UPDATE conversation_summaries SET preview = ? WHERE conversation_id = ?", ["Renamed since", ONE]);
+    expect(await titles.titleOf(ONE, down)).toEqual({ title: "Renamed since" });
   });
 
   test("WAL: read-only while the -wal is there (rows not checkpointed included); immutable only when it is not", () => {
@@ -227,7 +291,11 @@ describe("what a title may be", () => {
     expect(antigravityPbtxtTitle("title: 'It\\'s caf\\303\\251 time'")).toBe("It's café time");
     expect(antigravityPbtxtTitle('title: "caf\\xc3\\xa9 \\u00e9 \\U0001F600"')).toBe("café é 😀");
     expect(antigravityPbtxtTitle('title: "Write " "retry docs"\nother: 1')).toBe("Write retry docs");
-    expect(antigravityPbtxtTitle('other: "x"\n  title: "Nested is still read"\n')).toBe("Nested is still read");
+    expect(antigravityPbtxtTitle('other: "x"\n  title: "Indented but top level"\n')).toBe("Indented but top level");
+    // Only the top level: never a field inside a block, a comment or a string.
+    expect(antigravityPbtxtTitle('inner {\n  title: "not this"\n}\ntitle: "this one"\n')).toBe("this one");
+    expect(antigravityPbtxtTitle('inner < title: "not this" >')).toBeNull();
+    expect(antigravityPbtxtTitle('# title: "a comment"\nnote: "title: \\"in a string\\""\n')).toBeNull();
     expect(antigravityPbtxtTitle('subtitle: "not this"')).toBeNull();
     expect(antigravityPbtxtTitle('title: "unterminated')).toBeNull();
     expect(antigravityPbtxtTitle("title: 42")).toBeNull();

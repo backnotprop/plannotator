@@ -47,6 +47,8 @@ export const INBOX_ANTIGRAVITY_TITLE_TIMEOUT_MS = 1_500;
 export const INBOX_ANTIGRAVITY_TITLE_MAX_BYTES = 2 * 1024 * 1024;
 /** The most of a pbtxt read. */
 const PBTXT_MAX_BYTES = 64 * 1024;
+/** How long a name the live answer gave stands over the files while the live call fails (the files unchanged). */
+export const INBOX_ANTIGRAVITY_LIVE_HOLD_MS = 5 * 60_000;
 /** How long a conversation's names stand before the live answer is asked again. */
 export const INBOX_ANTIGRAVITY_TITLE_TTL_MS = 20_000;
 
@@ -123,13 +125,45 @@ export async function antigravityTitleLive(
 }
 
 /**
+ * Where the value of the top-level `title` field starts (its first quote): outside every `{ }` or `< >` block, string
+ * and `#` comment. Null when there is none.
+ */
+function topLevelTitle(text: string): number | null {
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '"' || c === "'") {
+      // Skip the string, escapes included.
+      i++;
+      while (i < text.length && text[i] !== c && text[i] !== "\n") i += text[i] === "\\" ? 2 : 1;
+      i++;
+    } else if (c === "#") {
+      while (i < text.length && text[i] !== "\n") i++;
+    } else if (c === "{" || c === "<") {
+      depth++;
+      i++;
+    } else if (c === "}" || c === ">") {
+      depth = Math.max(0, depth - 1);
+      i++;
+    } else if (/[A-Za-z_]/.test(c)) {
+      const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(i, i + 64))![0];
+      const field = depth === 0 && word === "title" ? /^[ \t]*:?[ \t]*(?=["'])/.exec(text.slice(i + word.length, i + word.length + 64)) : null;
+      if (field) return i + word.length + field[0].length;
+      i += word.length;
+    } else i++;
+  }
+  return null;
+}
+
+/**
  * The top-level `title` of a protobuf text file (`title: "…"`), its escapes read (`\n`, `\"`, octal and hex bytes,
  * `\u`); adjacent strings are one. Null when there is none.
  */
 export function antigravityPbtxtTitle(text: string): string | null {
-  const field = /(?:^|\n)[ \t]*title[ \t]*:?[ \t]*(?=["'])/.exec(text);
-  if (!field) return null;
-  let i = field.index + field[0].length;
+  const start = topLevelTitle(text);
+  if (start === null) return null;
+  let i = start;
   const bytes: number[] = [];
   const encoder = new TextEncoder();
   const push = (s: string) => {
@@ -216,6 +250,8 @@ export function antigravitySummaryRow(path: string, conversation: string, wal: b
   const read = (db: Database) => {
     try {
       const row = db.query("SELECT title, preview FROM conversation_summaries WHERE conversation_id = ?").get(conversation) as { title?: unknown; preview?: unknown } | null;
+      // No row: this database does not know the conversation (another product's folder may).
+      if (!row) return null;
       return { title: typeof row?.title === "string" ? row.title : "", preview: typeof row?.preview === "string" ? row.preview : "" };
     } finally {
       db.close();
@@ -246,21 +282,37 @@ export function createAntigravityTitles(
     stat?: (path: string) => { size: number; mtimeMs: number } | null;
     readText?: (path: string, max: number) => string | null;
     summaryRow?: (path: string, conversation: string, wal: boolean) => { title: string; preview: string } | null;
+    now?: () => number;
   } = {},
 ) {
   const stat = options.stat ?? defaultStat;
   const readText = options.readText ?? defaultReadText;
   const summaryRow = options.summaryRow ?? antigravitySummaryRow;
+  const now = options.now ?? Date.now;
   /** The last file read per conversation and folder, by the files' key. */
   const read = new Map<string, { key: string; names: AntigravityNames | null }>();
+  /** The last live answer with a name per conversation, and the files' keys then. */
+  const lastLive = new Map<string, { at: number; names: AntigravityNames; files: string }>();
+
+  /** The files' sizes and times for one conversation in one data folder: pbtxt | database | its -wal. */
+  const keyOf = (dataDir: string, conversation: string): string => {
+    const db = join(dataDir, SUMMARIES_DB);
+    return `${statKey(join(dataDir, "annotations", `${conversation}.pbtxt`), stat)}|${statKey(db, stat)}|${statKey(`${db}-wal`, stat)}`;
+  };
+  const filesKey = (dirs: readonly string[], conversation: string): string => {
+    try {
+      return dirs.map((dir) => keyOf(dir, conversation)).join("\n");
+    } catch {
+      return "";
+    }
+  };
 
   /** One data folder's answer: null when none of its files says anything about the conversation. */
   const fromFiles = (dataDir: string, conversation: string): AntigravityNames | null => {
     const pbtxt = join(dataDir, "annotations", `${conversation}.pbtxt`);
     const db = join(dataDir, SUMMARIES_DB);
-    const wal = `${db}-wal`;
-    const walKey = statKey(wal, stat);
-    const key = `${statKey(pbtxt, stat)}|${statKey(db, stat)}|${walKey}`;
+    const key = keyOf(dataDir, conversation);
+    const walKey = key.slice(key.lastIndexOf("|") + 1);
     const cacheKey = `${dataDir}\n${conversation}`;
     const last = read.get(cacheKey);
     if (last && last.key === key) return last.names;
@@ -279,17 +331,30 @@ export function createAntigravityTitles(
   };
 
   return {
-    /** The conversation's names: live, else its files; null when nothing could be read. Never throws. */
+    /**
+     * The conversation's names: live, else its files; null when no name could be read (an answer with no name never
+     * clears one). A name the live answer gave stands over the files for INBOX_ANTIGRAVITY_LIVE_HOLD_MS after it,
+     * unless the files changed since: a live call that sometimes runs out of time does not flip the name to theirs.
+     * Never throws.
+     */
     async titleOf(conversation: string, source: AntigravityTitleSource): Promise<AntigravityNames | null> {
       if (!isAntigravityConversationId(conversation)) return null;
+      const named = (n: AntigravityNames | null): n is AntigravityNames => !!n && !!(n.label || n.title);
       if (source.server) {
         const live = await antigravityTitleLive(conversation, source.server, options);
-        if (live) return live;
+        if (named(live)) {
+          lastLive.delete(conversation);
+          lastLive.set(conversation, { at: now(), names: live, files: filesKey(source.dataDirs, conversation) });
+          while (lastLive.size > 500) lastLive.delete(lastLive.keys().next().value as string);
+          return live;
+        }
       }
+      const held = lastLive.get(conversation);
+      if (held && now() - held.at < INBOX_ANTIGRAVITY_LIVE_HOLD_MS && held.files === filesKey(source.dataDirs, conversation)) return held.names;
       for (const dir of source.dataDirs) {
         try {
           const found = fromFiles(dir, conversation);
-          if (found) return found;
+          if (named(found)) return found;
         } catch {
           // Not readable: no title from it.
         }
