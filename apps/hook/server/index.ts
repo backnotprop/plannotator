@@ -83,7 +83,10 @@
  *   PLANNOTATOR_PORT   - Fixed port to use (default: random locally, 19432 for remote)
  */
 
-// First import: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
+// First import: the allowed Plannotator settings from the start folder's `.env`
+// files reach process.env before any module reads it (project-env-load.ts).
+import "./project-env-load";
+// Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";

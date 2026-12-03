@@ -4,7 +4,7 @@
  * only with PLANNOTATOR_E2E_RELEASE_BINARY naming one, built with the root package.json's version (a newer one puts
  * the page's "Inbox updated" line in the pictures), for example:
  *
- *   bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+ *   bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
  *     --define '__CLI_VERSION__="0.28.50"' --outfile .local/plannotator-release
  *
  * A grouped list of six threads, a page a minute old, a thread opened, read and left: the dialog opens over the list
