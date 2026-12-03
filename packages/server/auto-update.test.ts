@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { getPriority, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -715,6 +715,9 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         await Bun.sleep(1000);
         expect(isUpdateLockHeld(dataDir)).toBe(true);
         const deadline = Date.now() + 30_000;
+        // While the installer runs, another writer (the Inbox, another session) can still append.
+        while (!readFileSync(paths.log, "utf8").includes("started") && Date.now() < deadline) await Bun.sleep(50);
+        appendFileSync(paths.log, "another writer\n");
         while (!existsSync(paths.result) && Date.now() < deadline) await Bun.sleep(100);
         if (!existsSync(paths.result)) {
           throw new Error(`installer did not finish; log: ${readFileSync(paths.log, "utf8")}`);
@@ -729,7 +732,8 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         }
         expect(readFileSync(paths.log, "utf8")).toContain("finished");
         expect(readFileSync(paths.log, "utf8")).toContain("stderr");
-        // The console host's own drawing (terminal escape codes) stays out of the log.
+        expect(readFileSync(paths.log, "utf8")).toContain("another writer");
+        // No terminal escape codes reach the log.
         expect(readFileSync(paths.log, "utf8")).not.toContain("\x1b");
         // The installer ran in the system's own PowerShell, without the launcher's handoff.
         const systemPowerShell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");

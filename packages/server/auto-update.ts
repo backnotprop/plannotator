@@ -978,8 +978,10 @@ $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("plannotator-install-" + [gu
 try {
   Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $env:PLANNOTATOR_UPDATE_SCRIPT_URL -OutFile $tmp
   if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
+    # Line by line (each append opens and closes the log), so other writers'
+    # lines still reach update.log while the installer runs.
     & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags *>&1 |
-      Out-File -LiteralPath $env:PLANNOTATOR_UPDATE_LOG -Append -Encoding UTF8
+      ForEach-Object { Write-UpdateLog ([string]$_) }
   } else {
     & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
   }
