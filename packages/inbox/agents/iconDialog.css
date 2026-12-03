@@ -132,7 +132,7 @@ dialog.ib-dlg.ib-agi[open] { display: flex; flex-direction: column; }
    The eight letter-mark colours (each swatch is a solid `.ib-lm`, so it is the mark's own colour in every theme), the
    grid of tiles (the letters, the glyphs, "Your own…"), and one line at the foot: the pick at 24 and 16 px, "Use this
    icon". A picked swatch carries a check; a picked tile its fill, as the agent dialog's set tabs. */
-.pn-inbox dialog.ib-dlg.ib-agi.ib-pgi, dialog.ib-dlg.ib-agi.ib-pgi { height: auto; max-height: min(640px, calc(100vh - 48px)); }
+.pn-inbox dialog.ib-dlg.ib-agi.ib-pgi, dialog.ib-dlg.ib-agi.ib-pgi { height: fit-content; max-height: min(640px, calc(100vh - 48px)); }
 .ib-pgi-body { gap: 8px; }
 .ib-pgi-l { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-pgi-sw { display: flex; flex-wrap: wrap; gap: 10px; padding: 2px 0 8px; }
