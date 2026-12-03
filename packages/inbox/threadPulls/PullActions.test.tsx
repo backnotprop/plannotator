@@ -236,16 +236,23 @@ describe.skipIf(!hasDom)("one PR: the card's row", () => {
     }
   });
 
-  test('no review thread yet, or one with no agent: no mark at all', async () => {
+  test('no review thread yet: "Start a review", named by its words, no mark; one with no agent: "Open review thread", no mark', async () => {
     const pr = pull('charlie-dunn/harbor#412');
-    await openOne({ review: reviewOf([pr], 'no-thread') }, pr);
+    const opened: PullReviewLink[] = [];
+    await openOne({ review: reviewOf([pr], 'no-thread', opened) }, pr);
     expect(q('[data-pr-review]')!.getAttribute('data-pr-review')).toBe('launchpad');
     expect(q('[data-pr-review] [data-pr-review-agent]')).toBeNull();
-    expect(q('[data-pr-review]')!.textContent).toBe('Open review thread');
+    expect(q('[data-pr-review]')!.textContent).toBe('Start a review');
+    // The name is the words shown, never the old "Open review thread".
+    expect(q('[data-pr-review]')!.hasAttribute('aria-label')).toBe(false);
+    // Still the PR's page in Reviews.
+    await click(q('[data-pr-review]'));
+    expect(opened).toEqual([{ kind: 'launchpad', stackId: expect.any(String) }]);
     act(() => root!.unmount());
     root = createRoot(host!);
     await openOne({ review: reviewOf([pr], null) }, pr);
     expect(q('[data-pr-review]')!.getAttribute('data-pr-review')).toBe('thread');
+    expect(q('[data-pr-review]')!.textContent).toBe('Open review thread');
     expect(q('[data-pr-review] [data-pr-review-agent]')).toBeNull();
     act(() => root!.unmount());
     root = createRoot(host!);
@@ -359,7 +366,12 @@ describe.skipIf(!hasDom)("several PRs: the card's row", () => {
     act(() => root!.render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={(ref) => posted.push(ref)} review={reviewOf([a, b], { host: 'codex', session: 'ses_c', name: 'Codex' })} />));
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
-    expect([...popover()!.querySelectorAll('[data-pr-row] [data-pr-review]')]).toHaveLength(2);
+    // The first has a review thread, the second none yet.
+    expect([...popover()!.querySelectorAll('[data-pr-row] [data-pr-review]')].map((el) => [el.getAttribute('data-pr-review'), el.querySelector('.ib-prpop-rv-w')!.textContent])).toEqual([
+      ['thread', 'Open review thread'],
+      ['launchpad', 'Start a review'],
+    ]);
+    expect(popover()!.querySelectorAll('[data-pr-row] [data-pr-review] .ib-prpop-rv-with')).toHaveLength(1);
     expect(rowControls()).toEqual(['post-choice', 'add']);
     await click(q('[data-pr-post-choice]'));
     expect([...popover()!.querySelectorAll('[data-decision-post]')].map((el) => el.getAttribute('data-decision-post'))).toEqual([a.ref, b.ref]);
@@ -388,6 +400,13 @@ describe.skipIf(!hasDom)("a phone's sheet", () => {
       expect([...popover()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual(['Post decisions', 'Add a PR', 'Remove from this thread']);
       await click(q(`[role="menuitem"][data-pr-post="${pr.ref}"]`));
       expect(posted).toEqual([pr.ref]);
+      expect(q('[data-pr-review] .ib-prpa-w')!.textContent).toBe('Open review thread');
+      act(() => root!.unmount());
+      root = createRoot(host!);
+      // No review thread yet: the sheet's button reads the same as the card's.
+      await openOne({ review: reviewOf([pr], 'no-thread') }, pr);
+      expect(popover()!.hasAttribute('data-sheet')).toBe(true);
+      expect(q('[data-pr-review]')!.textContent).toBe('Start a review');
     } finally {
       window.matchMedia = saved;
     }

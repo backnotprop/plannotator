@@ -674,8 +674,9 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     expect(line(withThread.ref)!.getAttribute('data-pr-review')).toBe('thread');
     expect(line(withThread.ref)!.textContent).toBe('Open review thread · with Claude Code');
     expect(line(noThread.ref)!.getAttribute('data-pr-review')).toBe('launchpad');
-    expect(line(noThread.ref)!.textContent).toBe('Open review thread');
+    expect(line(noThread.ref)!.textContent).toBe('Start a review');
     expect(line(draft.ref)!.getAttribute('data-pr-review')).toBe('launchpad');
+    expect(line(draft.ref)!.textContent).toBe('Start a review');
     expect(line(merged.ref)).toBeNull();
     expect(line(elsewhere.ref)).toBeNull();
     // A button (Tab reaches it, Enter opens it), apart from the row's own link, which still goes to the forge.
@@ -714,7 +715,7 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     expect(line(withThread.ref)!.textContent).toBe('Open in Reviews');
-    expect(line(noThread.ref)!.textContent).toBe('Open review thread');
+    expect(line(noThread.ref)!.textContent).toBe('Start a review');
     await click(line(withThread.ref));
     const stack = inboxPullStacks(model.pulls).find((s) => s.layers.some((l) => l.key === withThread.pull))!;
     expect(opened).toEqual([{ kind: 'launchpad', stackId: stack.id, here: true }]);

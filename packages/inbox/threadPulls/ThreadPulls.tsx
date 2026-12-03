@@ -19,11 +19,12 @@
  *   says so with Undo. On a phone (phone.ts) it opens as a bottom sheet, the
  *   width of the screen at its bottom edge; a tablet gets the card, as its
  *   ⋯ menus do.
- * - With Code review on, each open or draft PR that Reviews lists gets "Open
- *   review thread": its review thread, or with none yet its page in Reviews
- *   (`pullReviewLinks`); in its own review thread, "Open in Reviews", its page
- *   there. One PR: the row's first action; several: a line under each PR's
- *   row. The row itself still goes to the forge.
+ * - With Code review on, each open or draft PR that Reviews lists gets a
+ *   review button (`pullReviewLinks`, its words `reviewLinkWords`): "Open
+ *   review thread" to its review thread; with none yet, "Start a review", its
+ *   page in Reviews where a review is started; in its own review thread, "Open
+ *   in Reviews", its page there. One PR: the row's first action; several: a
+ *   line under each PR's row. The row itself still goes to the forge.
  *
  * Nothing here has a keyboard shortcut.
  */
@@ -41,14 +42,13 @@ import { inboxApi, InboxHeldError } from '../api';
 import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
-import { OPEN_IN_REVIEWS } from '../pulls/refCardReviews';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { heardPullCard, useShownWithLive } from './liveState';
-import { OnePullActions, PullsActions } from './PullActions';
+import { OnePullActions, PullsActions, reviewLinkWords } from './PullActions';
 import { Tip } from '../components/Tip';
 
 const WIDTH = 400;
@@ -395,9 +395,10 @@ export interface ThreadPullReview {
 }
 
 /**
- * A PR's line under its row: "Open review thread", then the review thread's agent when there is one; "Open in Reviews"
- * in the PR's own review thread (its page in Reviews, where its diff opens). The row's own
- * link still goes to the forge; this one stays in the Inbox.
+ * A PR's line under its row (`reviewLinkWords`): "Open review thread", then the review thread's agent when there is
+ * one; "Start a review" with no review thread yet (its page in Reviews, no agent); "Open in Reviews" in the PR's own
+ * review thread (its page in Reviews, where its diff opens). The row's own link still goes to the forge; this one
+ * stays in the Inbox.
  */
 function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link: PullReviewLink) => void; of?: string }) {
   // The icon of a review card's "In Reviews" link: this line goes to Reviews, not to a thread.
@@ -407,7 +408,7 @@ function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link:
       <span className="ib-prpop-rv-ic" aria-hidden="true">
         <Icon name={inReviews ? 'reviews' : 'questionBubble'} size={14} />
       </span>
-      <span className="ib-prpop-rv-w">{inReviews ? OPEN_IN_REVIEWS : 'Open review thread'}</span>
+      <span className="ib-prpop-rv-w">{reviewLinkWords(link)}</span>
       {link.kind === 'thread' && link.agent && (
         <span className="ib-prpop-rv-with">
           {' · with'}

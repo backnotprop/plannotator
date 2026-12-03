@@ -101,8 +101,8 @@ export function labelOfKey(key: string): string | null {
 }
 
 /**
- * Where a PR row's "Open review thread" goes: its review thread in the Inbox (`thread`, with the agent the launchpad
- * names), or, with none yet, the PR's page in Reviews (`launchpad`, the stack's id; a stack of several opens its
+ * Where a PR row's review button goes: its review thread in the Inbox (`thread`, "Open review thread", with the agent
+ * the launchpad names), or, with none yet, the PR's page in Reviews (`launchpad`, "Start a review"; the stack's id; a stack of several opens its
  * stack page there). `here`: the review thread is the thread the list is in, so the line is "Open in Reviews" (its
  * page there, where its diff opens) rather than a link back to itself. `agent.session`: whose face its mark draws.
  */

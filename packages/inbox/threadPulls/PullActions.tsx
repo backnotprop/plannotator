@@ -2,7 +2,8 @@
  * The thread's PR card's actions: ONE row under the recap (the owner's pick, option B, 2026-12-03: "the bottom is
  * basically about actions"), on the card's 14 px edges, every control one height with one gap.
  *
- * - One PR: Open review thread (the tinted primary; "Open in Reviews" in the PR's own review thread), Post decisions
+ * - One PR: Open review thread (the tinted primary; "Start a review" while the PR has no review thread, "Open in
+ *   Reviews" in the PR's own review thread: `reviewLinkWords`), Post decisions
  *   (where the thread can post them), then at the right end the forge's icon (Open on GitHub) and ⋯, whose menu holds
  *   the rare ones: Add a PR (the row becomes the Add field, PullsCard) and Remove from this thread. On a phone's sheet
  *   Post decisions moves into ⋯ so the row keeps its thumb-sized targets, and so it does wherever the row is too
@@ -32,11 +33,21 @@ function usePopoverHost(row: RefObject<HTMLElement | null>): HTMLElement | null 
   return host;
 }
 
-/** Open review thread, or Open in Reviews in the PR's own review thread; the review thread's agent's mark after it. */
+/**
+ * The review button's words, by where it goes (the owner's pick, 2026-12-03): "Open review thread" when the PR has a
+ * review thread; "Start a review" with none yet (its page in Reviews, where a review is started); "Open in Reviews" in
+ * the PR's own review thread. The one PR row and the several PRs' lines both read them here.
+ */
+export function reviewLinkWords(link: PullReviewLink): string {
+  if (link.kind === 'thread') return 'Open review thread';
+  return link.here ? OPEN_IN_REVIEWS : 'Start a review';
+}
+
+/** The review button (`reviewLinkWords`); the review thread's agent's mark after it. */
 export function ReviewAction({ link, onOpen }: { link: PullReviewLink; onOpen: (link: PullReviewLink) => void }) {
   const inReviews = link.kind === 'launchpad' && link.here === true;
   const agent = link.kind === 'thread' ? link.agent : null;
-  const words = inReviews ? OPEN_IN_REVIEWS : 'Open review thread';
+  const words = reviewLinkWords(link);
   return (
     // Named as two phrases ("Open review thread, with Codex"), not one run-on name.
     <button type="button" className="ib-prpa-btn ib-prpa-primary" onClick={() => onOpen(link)} aria-label={agent ? `${words}, with ${agent.name}` : undefined} data-pr-review={link.kind}>
