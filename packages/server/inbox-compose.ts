@@ -180,7 +180,7 @@ export function createInboxCompose(options: {
     return ordered.map((group) => ({ project: group.project, sessions: group.sessions.map(({ activity: _activity, ...session }) => session) }));
   };
 
-  const draftStatus = (draft: InboxDraft): InboxDraftStatus => (draft.to === null ? "none" : live.isSessionLive(draft.to.session) ? "live" : "ended");
+  const draftStatus = (draft: InboxDraft): InboxDraftStatus => (draft.to === null ? "none" : live.composeTarget(draft.to) ? "live" : "ended");
   const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
 
   /** A new thread the person writes, addressed to one live session (compose's Send). */
