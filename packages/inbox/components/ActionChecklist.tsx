@@ -21,11 +21,12 @@
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxQuestion } from '@plannotator/core/inbox-types';
+import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxAuthor, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { CROSS_REPO_REF_PATTERN } from '@plannotator/core/forge-refs';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { ContextMarkdown } from './ContextMarkdown';
+import { useMentionLink, type MentionLink } from '../mentionLinks';
 import { actionCardState, type ActionCardState } from '../actions';
 import { clockTime } from '../format';
 import { Icon } from '../icons';
@@ -50,6 +51,8 @@ export interface ActionChecklistProps {
   agent: string;
   /** The thread's repo: refs in an item's why link into it. Never in the task (a click on it opens the row): its refs stay plain. */
   refRepo?: { display: string; host?: string } | null;
+  /** Who wrote the message: a bare `@name` in a why links by its rule (`useMentionLink`). None: the repo's user page. */
+  author?: InboxAuthor | null;
   /** No Done (the thread is archived, a test). */
   readOnly?: boolean;
   /** Done or Can't do it into the reply draft (`mark`), or taking it back (`null`). Resolves false when it was refused. */
@@ -111,7 +114,11 @@ function nextOpen(actions: readonly InboxQuestion[], key: string): string | null
   return order.find((a) => a.key !== key && actionCardState(a) === 'open')?.key ?? null;
 }
 
-export function ActionChecklist({ actions, agent, refRepo = null, readOnly = false, onMark }: ActionChecklistProps) {
+const PERSON: InboxAuthor = { kind: 'person' };
+
+export function ActionChecklist({ actions, agent, refRepo = null, author = null, readOnly = false, onMark }: ActionChecklistProps) {
+  const mentionLink = useMentionLink(author ?? PERSON, refRepo);
+  const refUserLink = author ? mentionLink : null;
   const states = actions.map((a) => actionCardState(a));
   // Replaced items keep their rows (with a "Replaced" chip) but are counted apart, so the header never
   // contradicts the rows: "3 things only you can do · 1 of 3 done · 1 replaced", or, all replaced,
@@ -192,6 +199,7 @@ export function ActionChecklist({ actions, agent, refRepo = null, readOnly = fal
             key={action.key}
             action={action}
             refRepo={refRepo}
+            refUserLink={refUserLink}
             state={states[i]!}
             agent={agent}
             readOnly={readOnly}
@@ -230,6 +238,7 @@ interface ActionRowProps {
   state: ActionCardState;
   agent: string;
   refRepo: { display: string; host?: string } | null;
+  refUserLink: MentionLink | null;
   readOnly: boolean;
   open: boolean;
   onToggle: () => void;
@@ -237,7 +246,7 @@ interface ActionRowProps {
   onMark: (mark: ActionMark | null, from: 'tick' | 'panel') => Promise<boolean>;
 }
 
-function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, toggleRef, onMark }: ActionRowProps) {
+function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open, onToggle, toggleRef, onMark }: ActionRowProps) {
   const facts = action.action ?? { where: null, where_url: null, run: null, watching: null };
   const result = action.action_result ?? null;
   const live = state === 'open';
@@ -448,7 +457,7 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
         />
       )}
       <div className="ib-chk-panel" id={panelId} hidden={!open} data-action-panel="">
-        {action.context && <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} />}
+        {action.context && <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} refUserLink={refUserLink} />}
         {live && action.stopped !== null && (
           <p className="ib-chk-holds" data-action-stopped="">
             <b>Stopped</b>

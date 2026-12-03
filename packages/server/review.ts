@@ -129,7 +129,7 @@ import { createCommitAvatarResolver } from "@plannotator/shared/commit-avatars";
 import { detectGeneratedFiles, detectGeneratedFilesByName } from "@plannotator/shared/generated-files";
 import { getRepoInfo } from "./repo";
 import { createRefCardsWithLinear, refCardRouteResponse, refCardsTailnetAllowed, type RefRunner } from "./ref-cards";
-import { handleImage, handleStarAsk, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, type OpencodeClient } from "./shared-handlers";
+import { handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, type OpencodeClient } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { contentHash } from "./draft";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "@plannotator/shared/review-draft";
@@ -4121,6 +4121,9 @@ export async function startReviewServer(
           if (url.pathname.startsWith("/api/star-ask/")) {
             return (await handleStarAsk(req, url, "review", { remote: isRemote })) ?? handleApiNotFound(url.pathname);
           }
+          // The toolbar's counts for the anonymous usage totals (packages/shared/usage-report.ts).
+          const usageCounted = await handleUsageCount(req, url, "review");
+          if (usageCounted) return usageCounted;
 
           // The launch switch's one-time dialog (packages/shared/launch-switch.ts).
           if (url.pathname.startsWith("/api/launch-switch/")) {

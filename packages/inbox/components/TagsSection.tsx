@@ -1,5 +1,5 @@
 /**
- * The sidebar's Tags section (approval "inbox-thread-tags", step 1): under Starred, above Agents, and absent until a
+ * The sidebar's Tags section (approval "inbox-thread-tags", step 1): under Agents, above Projects, and absent until a
  * tag holds a thread or the person made one (Sidebar.tsx decides). Its heading folds it like Starred and Projects, and
  * carries `+` (always shown, not only on hover, as Agents' Add agent) for a new tag, typed in a field in the
  * section. Each tag is a plain name; the number is the threads in it waiting on the person, and a tag with none waiting

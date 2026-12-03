@@ -170,6 +170,7 @@ import {
 	handleFavicon,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
 	handleLaunchSwitchRequest,
 	piLaunchSwitch,
 	readDraftGenerationFromBody,
@@ -3929,6 +3930,8 @@ export async function startReviewServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "review", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "review")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
 		} else if (url.pathname.startsWith("/api/launch-switch/")) {
 			// The launch switch's one-time dialog (generated/launch-switch.ts).
 			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);

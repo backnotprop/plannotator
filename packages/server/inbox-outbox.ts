@@ -38,13 +38,16 @@
  * a torn last line is skipped). Only small JSON is held here, never a file's
  * bytes. A file the window sends (`uploads`, `markups`) never enters the
  * outbox: it streams through while the machine is online. An agent's answer
- * in another computer's thread waits with its files: its entry names this
- * Inbox's own pending uploads (`files`), whose bytes stay in the store's blob
- * folder, kept while the entry waits or its notice stands. They go up in
- * their own lane (inbox-outbox-file-lane.ts), each id there saved on the
- * entry as it comes (`sent_files`); the write queue passes the entry by until
- * they are all there (`outboxWaitsForFiles`), then sends the write once under
- * its key (inbox-outbox-files.ts).
+ * in another computer's thread waits with its files, and so does a new
+ * message or a reply of the person's that names this Inbox's own uploads
+ * (New message uploads here whatever its To says): its entry names those
+ * pending uploads (`files`), whose bytes stay in the store's blob folder,
+ * kept while the entry waits or its notice stands. They go up in their own
+ * lane (inbox-outbox-file-lane.ts), each id there saved on the entry as it
+ * comes (`sent_files`); the write queue passes the entry by until they are
+ * all there (`outboxWaitsForFiles`), then sends the write once under its key
+ * (inbox-outbox-files.ts). The person's later writes in that thread wait
+ * behind it.
  */
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -145,8 +148,9 @@ export interface OutboxEntry {
    */
   notify?: true;
   /**
-   * That answer's files (inbox-outbox-files.ts): this Inbox's own pending uploads, sent to the machine's `uploads` route
-   * just before the write, their ids there put in `body.args.attachments`. Never on the wire as they are.
+   * That answer's files, or the person's files a new message or a reply names (inbox-outbox-files.ts): this Inbox's own
+   * pending uploads, sent to the machine's `uploads` route just before the write, their ids there put in
+   * `body.args.attachments` (an answer) or in place of these in `body.uploads` (the person's). Never on the wire as they are.
    */
   files?: OutboxFile[];
   /** Their ids on that machine so far, saved as each one lands, so a retry sends no file twice. */
@@ -205,6 +209,12 @@ export function reliedOn(waiting: readonly OutboxEntry[], route: string, body: R
 /** An agent's answers in one thread of that machine keep their order among themselves: their session and thread. */
 function answerLane(entry: OutboxEntry): string | null {
   return entry.route === "agent-reply" && typeof entry.body.session === "string" ? `${entry.body.session}\u0000${entry.thread ?? ""}` : null;
+}
+
+/** The person's writes in one thread keep their order, a reply still sending its files included: the thread. */
+function personLane(entry: OutboxEntry): string | null {
+  const thread = entry.auto ? null : (entry.thread ?? routeThread(entry.route));
+  return thread ? `\u0001${thread}` : null;
 }
 
 export type AnswerClass = "delivered" | "refused" | "revoked" | "retry";
@@ -415,6 +425,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
+  // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
+  "POST swarm": "now",
+  // The ghost pane's press on another computer's thread: the person's words to the agents, Turn off, or "looked at".
+  "POST threads/:id/swarm": "now",
+  // Swarm's Add an agent: the person's message to the agent, written once under its key, so it waits for a computer
+  // that is away and goes when it is back, as a reply does.
+  "POST threads/:id/swarm/add": "append",
   // A routine on a linked computer (mark `routines`), from a press in a window here. A create carries its
   // `idempotency_key`, which that computer keeps on the routine (one key, one routine); an edit, a turn, a delete
   // and a restore put a state; a Stop names the run it was pressed for (`run`), so a late one never ends a later run.
@@ -614,13 +632,18 @@ export class InboxOutbox {
   /**
    * A held answer's file that stalled or met a server error there: counted as a 5xx is. Nothing of the answer reached
    * that machine, so after OUTBOX_MAX_SERVER_ERRORS it ends refused (its notice says why), never "may have been delivered".
+   * True when this try ended it so.
    */
-  filesFailed(key: string, answer: { status: number; body: unknown }): void {
+  filesFailed(key: string, answer: { status: number; body: unknown }): boolean {
     const entry = this.entries.get(key);
-    if (!entry || !pending(entry)) return;
+    if (!entry || !pending(entry)) return false;
     const errors = entry.errors + 1;
-    if (errors >= OUTBOX_MAX_SERVER_ERRORS) this.settle({ ...entry, errors }, answer, "refused");
-    else this.save({ ...entry, errors });
+    if (errors < OUTBOX_MAX_SERVER_ERRORS) {
+      this.save({ ...entry, errors });
+      return false;
+    }
+    this.settle({ ...entry, errors }, answer, "refused");
+    return true;
   }
 
   /** A held answer's file that machine refused (or that is no longer here): the answer is refused, a notice. */
@@ -712,7 +735,7 @@ export class InboxOutbox {
       ...(auto && own.follows ? { follows: own.follows } : {}),
       ...(auto && own.send_by ? { send_by: own.send_by } : {}),
       ...(auto && own.notify ? { notify: true as const } : {}),
-      ...(auto && own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
+      ...(own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
       ...(after.length > 0 ? { after } : {}),
     });
     return { entry, fresh: true };
@@ -867,13 +890,14 @@ export class InboxOutbox {
     // try, and the person's writes behind them go now.
     let ownFailed = false;
     for (;;) {
-      // A held answer whose files are still going up (their own lane, inbox-outbox-file-lane.ts) is not this queue's
-      // yet, and nor is a later answer of the same agent in the same thread: it stays behind the one before it.
+      // A write whose files are still going up (their own lane, inbox-outbox-file-lane.ts) is not this queue's yet, and
+      // nor is a later answer of the same agent in the same thread, or a later write of the person's in that thread: it
+      // stays behind the one before it.
       const waiting = new Set<string>();
       const head = this.list(machine, "pending").find((e) => {
-        const lane = answerLane(e);
-        if (outboxWaitsForFiles(e) || (lane !== null && waiting.has(lane))) {
-          if (lane !== null) waiting.add(lane);
+        const lanes = [answerLane(e), personLane(e)].filter((lane): lane is string => lane !== null);
+        if (outboxWaitsForFiles(e) || lanes.some((lane) => waiting.has(lane))) {
+          for (const lane of lanes) waiting.add(lane);
           return false;
         }
         return !(ownFailed && e.auto);

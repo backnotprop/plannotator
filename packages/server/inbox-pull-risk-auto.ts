@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { handoffStack, openLayers } from "@plannotator/core/inbox-pull-handoff";
 import {
   INBOX_PULL_RISK_AUTO_TRIES,
+  inboxPullRepoOfKey,
   inboxPullRiskReaches,
   type InboxPull,
   type InboxPullStack,
@@ -38,6 +39,8 @@ export interface PullRiskAutoOptions {
   hasThread: (pull: InboxPull) => Promise<boolean>;
   settled: (run: InboxPullRiskAutoRun & { thread_id: string }) => boolean;
   start: (job: PullRiskAutoJob) => Promise<{ thread_id: string }>;
+  /** A repository the person hid (`inboxPullRepoKey`): asked again at the moment an agent would start, and none does. */
+  repoHidden?: (repo: string) => boolean;
   now?: () => number;
 }
 
@@ -50,6 +53,13 @@ export interface PullRiskAuto {
   makeNow(keys?: readonly string[]): Promise<void>;
   notNow(keys: readonly string[]): Promise<void>;
   dismissed(): ReadonlySet<string>;
+  /**
+   * Repositories whose hidden state changed (hidden, or shown again; `inboxPullRepoKey`): their PRs marked new and their
+   * queued starts go. A hidden repository is not read, so a PR opened or pushed meanwhile is first seen after Show
+   * again: until a read covers the repository whole nothing of it is new, and then it is judged and waits for the
+   * person, as an old one does. Its watermark is kept and only ever raised (to the highest PR that read lists).
+   */
+  forgetRepos(repos: readonly string[]): void;
   idle(): Promise<void>;
   stop(): void;
 }
@@ -69,9 +79,13 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
   const fresh = new Set<string>();
   const seen = new Map<string, number>();
   const dismissed = new Set<string>();
+  // Repositories hidden, or shown again and not yet covered by a read (`forgetRepos`), and the head each of their PRs
+  // had when first seen since: a judgment of that head is never a new one (it was pushed while the repository was not read).
+  const back = new Set<string>();
+  const sighted = new Map<string, string>();
   if (existsSync(file)) {
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; runs?: Record<string, InboxPullRiskAutoRun>; fresh?: unknown; seen?: unknown; dismissed?: unknown };
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; runs?: Record<string, InboxPullRiskAutoRun>; fresh?: unknown; seen?: unknown; dismissed?: unknown; back?: unknown; sighted?: unknown };
       if (parsed.v !== 1 || !parsed.runs || typeof parsed.runs !== "object") throw new Error("not a pull risk auto file");
       const knowsFresh = Array.isArray(parsed.fresh);
       for (const [key, run] of Object.entries(parsed.runs)) {
@@ -80,6 +94,8 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
       if (Array.isArray(parsed.fresh)) for (const key of parsed.fresh) if (typeof key === "string") fresh.add(key);
       if (Array.isArray(parsed.dismissed)) for (const key of parsed.dismissed) if (typeof key === "string") dismissed.add(key);
       if (parsed.seen && typeof parsed.seen === "object") for (const [repo, number] of Object.entries(parsed.seen)) if (typeof number === "number") seen.set(repo, number);
+      if (Array.isArray(parsed.back)) for (const repo of parsed.back) if (typeof repo === "string") back.add(repo);
+      if (parsed.sighted && typeof parsed.sighted === "object") for (const [key, head] of Object.entries(parsed.sighted)) if (typeof head === "string") sighted.set(key, head);
     } catch {
       try {
         renameSync(file, `${file}.unreadable-${Date.now()}`);
@@ -90,7 +106,7 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
     try {
       mkdirSync(dir, { recursive: true });
       const temp = `${file}.${process.pid}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ v: 1, runs: Object.fromEntries(runs), fresh: [...fresh], seen: Object.fromEntries(seen), dismissed: [...dismissed] })}\n`, { mode: 0o600 });
+      writeFileSync(temp, `${JSON.stringify({ v: 1, runs: Object.fromEntries(runs), fresh: [...fresh], seen: Object.fromEntries(seen), dismissed: [...dismissed], ...(back.size > 0 ? { back: [...back] } : {}), ...(sighted.size > 0 ? { sighted: Object.fromEntries(sighted) } : {}) })}\n`, { mode: 0o600 });
       renameSync(temp, file);
     } catch {}
   };
@@ -122,18 +138,47 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
     dropQueued(() => false);
     const failed = [...runs].filter(([, run]) => run.state === "failed");
     for (const [key] of failed) runs.delete(key);
-    if (failed.length === 0 && fresh.size === 0 && seen.size === 0 && dismissed.size === 0) return;
+    if (failed.length === 0 && fresh.size === 0 && seen.size === 0 && dismissed.size === 0 && back.size === 0 && sighted.size === 0) return;
     fresh.clear();
     seen.clear();
     dismissed.clear();
+    back.clear();
+    sighted.clear();
     save();
   };
   const repoOf = (pull: Pick<InboxPull, "host" | "repo">) => `${pull.host}/${pull.repo}`.toLowerCase();
+  /** Any of these layers is in a repository the person hid: asked last, after every wait, so a Hide meanwhile counts. */
+  const inHidden = (layers: readonly InboxPull[]) => layers.some((layer) => !!options.repoHidden?.(repoOf(layer)));
+  /** A PR of a repository shown again, first seen now: the head it has is one pushed while it was not read. */
+  const sight = (pull: InboxPull): boolean => {
+    if (!back.has(repoOf(pull)) || sighted.has(pull.key) || !pull.head_sha) return false;
+    sighted.set(pull.key, pull.head_sha);
+    return true;
+  };
   const watch = (pulls: readonly InboxPull[]) => {
     let changed = false;
-    for (const repo of options.covered()) {
+    const covered = options.covered();
+    for (const pull of pulls) changed = sight(pull) || changed;
+    // A covered repository's every open PR is in this list: a head seen of one it no longer lists goes.
+    if (sighted.size > 0) {
+      const open = new Set(pulls.map((pull) => pull.key));
+      for (const key of [...sighted.keys()]) {
+        if (!covered.has(inboxPullRepoOfKey(key)) || open.has(key)) continue;
+        sighted.delete(key);
+        changed = true;
+      }
+    }
+    for (const repo of covered) {
+      const highest = () => Math.max(0, ...pulls.filter((pull) => repoOf(pull) === repo).map((pull) => pull.number));
+      // Covered again after Show again: each of its open PRs was seen above, so its PRs seen from now on are new. Its
+      // watermark is never lowered: an older PR never judged, reopened later, is no new one.
+      if (back.delete(repo)) {
+        seen.set(repo, Math.max(seen.get(repo) ?? 0, highest()));
+        changed = true;
+        continue;
+      }
       if (seen.has(repo)) continue;
-      seen.set(repo, Math.max(0, ...pulls.filter((pull) => repoOf(pull) === repo).map((pull) => pull.number)));
+      seen.set(repo, highest());
       changed = true;
     }
     if (changed) save();
@@ -166,7 +211,7 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
     const open = found?.open ?? [];
     const level = levelOfLayers(open);
     const keys = [...new Set([key, ...open.map((layer) => layer.key), ...[...runs].filter(([, one]) => one.state === "queued" && one.ranked === key).map(([one]) => one)])].filter((one) => one === key || runs.get(one)?.state === "queued");
-    if (!auto || !found || !open.some((layer) => layer.key === key) || !level || !inboxPullRiskReaches(level, auto) || !pullRiskAutoMayStart(open) || (await anyThread(open))) {
+    if (!auto || !found || !open.some((layer) => layer.key === key) || !level || !inboxPullRiskReaches(level, auto) || !pullRiskAutoMayStart(open) || (await anyThread(open)) || inHidden(open)) {
       if (!stopped) {
         for (const one of keys) {
           runs.delete(one);
@@ -223,7 +268,7 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
     const check = (async () => {
       try {
         if (stopped) return;
-        if (await anyThread(layers)) {
+        if ((await anyThread(layers)) || inHidden(layers)) {
           if (fresh.delete(pull.key)) save();
           return;
         }
@@ -267,12 +312,18 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
   };
 
   const api: PullRiskAuto = {
-    judged(pull, level, earlier = "none") {
-      if (stopped) return;
+    judged(pull, level, given = "none") {
+      if (stopped || inHidden([pull])) return;
       const auto = options.settings();
       const reaches = !!auto && inboxPullRiskReaches(level, auto);
+      if (sight(pull)) save();
+      // The head it had when first seen after Show again was pushed while its repository was not read: not a new one.
+      const first = sighted.get(pull.key);
+      const earlier = given === "new_head" && first === pull.head_sha ? "same_head" : given;
+      if (first !== undefined && first !== pull.head_sha && sighted.delete(pull.key)) save();
       if (reaches) watch([...options.listed(), pull]);
-      const isNew = earlier === "new_head" || (earlier === "none" && pull.number > (seen.get(repoOf(pull)) ?? Infinity));
+      // Shown again and not yet read whole: nothing of it is new.
+      const isNew = !back.has(repoOf(pull)) && (earlier === "new_head" || (earlier === "none" && pull.number > (seen.get(repoOf(pull)) ?? Infinity)));
       const marked = reaches && isNew && !runs.has(pull.key);
       if (marked && !fresh.has(pull.key)) {
         fresh.add(pull.key);
@@ -338,6 +389,17 @@ export function createPullRiskAuto(options: PullRiskAutoOptions): PullRiskAuto {
     },
     dismissed() {
       return dismissed;
+    },
+    forgetRepos(repos) {
+      const gone = new Set(repos.map((repo) => repo.toLowerCase()));
+      if (gone.size === 0) return;
+      const inGone = (key: string) => gone.has(inboxPullRepoOfKey(key));
+      // The watermark stays: after Show again it is only raised (`watch`).
+      for (const repo of gone) back.add(repo);
+      for (const key of [...sighted.keys()]) if (inGone(key)) sighted.delete(key);
+      for (const key of [...fresh]) if (inGone(key)) fresh.delete(key);
+      for (const [key, run] of [...runs]) if (run.state === "queued" && (inGone(key) || inGone(run.ranked ?? key))) runs.delete(key);
+      save();
     },
     async idle() {
       while (running || checks.size > 0) await Promise.all([running, ...checks]);

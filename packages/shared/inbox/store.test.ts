@@ -117,8 +117,9 @@ type Op =
   | { op: "seen"; target: number; through?: number }
   // Mark read, or its Undo (POST /api/inbox/threads/:id/read and /unread).
   | { op: "read"; target: number; read: boolean }
-  // Mark unread (POST /api/inbox/threads/:id/mark-unread): the latest agent message is new again.
-  | { op: "unread"; target: number }
+  // Mark unread (POST /api/inbox/threads/:id/mark-unread): the latest agent message is new again, and a Mark read
+  // that holds no longer does. `lookOnly` (the model's side of Mark all as read's Undo, `takeLookBack`): the look alone.
+  | { op: "unread"; target: number; lookOnly?: boolean }
   // An agent read the thread (read_thread).
   | { op: "agentRead"; target: number }
   // The Undo window passed: the server tells the asking agent what a Mark read set aside.
@@ -1089,6 +1090,8 @@ interface ModelThread {
   checked: number;
   /** Questions a set-aside note named and no reopened note took back. */
   told: Set<string>;
+  /** Mark unread reopened told questions: their reopened note waits for the next tell (its Undo window passed). */
+  heldReopen?: boolean;
   /** Words in the reply box, saved as a reply draft. */
   draft?: boolean;
 }
@@ -1209,7 +1212,8 @@ class ThreadStateModel {
   /** The section, strongest reason first (the doc's table "Sections"). */
   section(t: ModelThread): InboxSectionId {
     if (this.archived(t)) return "quiet";
-    // Mark unread took the look back from a Mark read that stands: its news is new again.
+    // The look was taken back from a Mark read that stands (an older Inbox's Mark unread; Mark all as read's Undo):
+    // its news is new again.
     if (this.readHolds(t) && this.unseen(t) > 0) return "new";
     // A thread holding unsent work never sits in Quiet (unless archived): it is in New, unless a Re-ask waits.
     if (this.readHolds(t)) return this.unsent(t) && !this.reaskPending(t) ? "new" : "quiet";
@@ -1308,6 +1312,45 @@ class ThreadStateModel {
     const message: ModelMessage = { id, author: "person", note, tick, replyKeys: new Set(), questions: [] };
     thread.messages.push(message);
     this.byMessage.set(id, { thread, message });
+  }
+
+  /**
+   * Move back (Mark read's Undo), and Mark unread's on a thread marked read. The ruling: it reopens only what its own
+   * Mark read closed; a question an earlier Mark read set aside stays closed. With no Mark read on the thread there is
+   * nothing to undo. `keepAck` (Mark unread): a 👍 standing on that Mark read stays.
+   */
+  private moveBack(thread: ModelThread, live: readonly ModelMessage[], tick: number, keepAck: boolean): void {
+    const ownRead = thread.read;
+    const own = (q: ModelQuestion) => q.setAside !== null && q.setAside.by === ownRead;
+    const closed = live.flatMap((m) => m.questions).filter(own);
+    if (ownRead === null && closed.length === 0) return;
+    // Move back withdraws a 👍 standing on this Mark read.
+    if (ownRead !== null && !keepAck) for (const m of thread.messages) if (m.ack && m.ack.readTick === ownRead) m.ack = null;
+    if (ownRead !== null) {
+      if (this.readHolds(thread) && thread.seenBeforeRead !== undefined) thread.seen = thread.seenBeforeRead;
+      thread.read = null;
+      thread.seenBeforeRead = undefined;
+    }
+    const reopened = new Map<ModelMessage, ModelQuestion[]>();
+    for (const m of live) {
+      for (const q of m.questions) {
+        if (!own(q)) continue;
+        if (thread.told.has(q.id) && !q.superseded) reopened.set(m, [...(reopened.get(m) ?? []), q]);
+        q.answer = q.setAside!.answer;
+        q.sent = q.setAside!.sent;
+        q.setAside = null;
+      }
+    }
+    // Mark unread holds its reopened notes until its Undo window has passed (the next tell writes them).
+    // A move back while such notes are held keeps holding them.
+    const hold = keepAck || thread.heldReopen === true;
+    if (keepAck && reopened.size > 0) thread.heldReopen = true;
+    for (const m of hold ? [] : thread.messages) {
+      const qs = reopened.get(m);
+      if (!qs) continue;
+      this.addPerson(thread, tick, "reopened");
+      for (const q of qs) thread.told.delete(q.id);
+    }
   }
 
   /**
@@ -1475,39 +1518,16 @@ class ThreadStateModel {
         // The ruling: Undo reopens only what its own Mark read closed; a
         // question an earlier Mark read set aside stays closed. With no Mark
         // read on the thread there is nothing to undo.
-        const ownRead = thread.read;
-        const own = (q: ModelQuestion) => q.setAside !== null && q.setAside.by === ownRead;
-        const closed = live.flatMap((m) => m.questions).filter(own);
-        if (ownRead === null && closed.length === 0) return "ok";
-        // Move back withdraws a 👍 standing on this Mark read.
-        if (ownRead !== null) for (const m of thread.messages) if (m.ack && m.ack.readTick === ownRead) m.ack = null;
-        if (ownRead !== null) {
-          if (this.readHolds(thread) && thread.seenBeforeRead !== undefined) thread.seen = thread.seenBeforeRead;
-          thread.read = null;
-          thread.seenBeforeRead = undefined;
-        }
-        const reopened = new Map<ModelMessage, ModelQuestion[]>();
-        for (const m of live) {
-          for (const q of m.questions) {
-            if (!own(q)) continue;
-            if (thread.told.has(q.id) && !q.superseded) reopened.set(m, [...(reopened.get(m) ?? []), q]);
-            q.answer = q.setAside.answer;
-            q.sent = q.setAside.sent;
-            q.setAside = null;
-          }
-        }
-        for (const m of thread.messages) {
-          const qs = reopened.get(m);
-          if (!qs) continue;
-          this.addPerson(thread, tick, "reopened");
-          for (const q of qs) thread.told.delete(q.id);
-        }
+        this.moveBack(thread, live, tick, false);
         return "ok";
       }
       case "unread": {
-        // Mark unread moves only the look, so a Mark read stands. In the model's own terms: the last real
-        // word is an agent's, and none of its news is unseen yet.
         if (thread.resolved) return "refused:thread_resolved";
+        // A Mark read that holds no longer does (the owner, 2026-12-01): Move back's work, a 👍 on it kept.
+        if (!op.lookOnly && this.readHolds(thread)) {
+          this.moveBack(thread, thread.messages.filter((m) => m.author === "agent" && !this.closedByArchive(thread, m)), tick, true);
+        }
+        // Then the look. In the model's own terms: the last real word is an agent's, and none of its news is unseen yet.
         const last = [...thread.messages].reverse().find((m) => m.note === null)!;
         if (last.author === "agent" && this.unseen(thread) === 0) thread.seen = last.tick - 1;
         return "ok";
@@ -1525,6 +1545,17 @@ class ThreadStateModel {
           if (qs.length === 0) continue;
           this.addPerson(thread, tick, "set_aside");
           for (const q of qs) thread.told.add(q.id);
+        }
+        // Held reopened notes name only what still waits on the person (not answered since); an archive keeps them held.
+        if (thread.heldReopen && !thread.resolved) {
+          for (const m of thread.messages) {
+            if (m.author !== "agent") continue;
+            const qs = m.questions.filter((q) => thread.told.has(q.id) && (this.recordState(q) === "open" || this.recordState(q) === "picked"));
+            if (qs.length === 0) continue;
+            this.addPerson(thread, tick, "reopened");
+            for (const q of qs) thread.told.delete(q.id);
+          }
+          thread.heldReopen = false;
         }
         return "ok";
       case "deliver": {
@@ -1869,10 +1900,11 @@ function stateStep(world: StateWorld, op: Op, sameTick = false): StepResult {
     // An open thread an agent wrote last in: its latest message is new.
     const last = [...thread.messages].reverse().find((m) => m.note === null)!;
     if (last.author === "agent") expect(row.unseen).toBeGreaterThan(0);
-    // Only the look moves: a Mark read stands as it was, so Move back still reopens what it closed.
-    expect(readRecord(thread.id)).toEqual(readRecordBefore!);
-    // Nothing reaches an agent: Mark unread writes no message.
-    expect(created).toEqual([]);
+    // A Mark read that held no longer does (the owner, 2026-12-01); otherwise the read fields stay as they were.
+    if (readBefore?.read_at != null) expect(row.read_at ?? null).toBeNull();
+    else expect(readRecord(thread.id)).toEqual(readRecordBefore!);
+    // Nothing reaches an agent but a note that questions it was told were set aside are open again.
+    for (const id of created) expect(world.store.message(id)!.reopened?.length ?? 0).toBeGreaterThan(0);
   }
   if (op.op === "ack" && op.on && readBefore && readBefore.read_at === null) {
     // 👍 then its Undo, back to back, gives the thread back exactly as it was (as Mark read's does).
@@ -2111,7 +2143,7 @@ function batchStep(world: StateWorld, item: Exclude<BatchItem, { kind: "op" }>, 
     // The model, thread by thread, in the order the store wrote (resolved before read).
     for (const id of last!.resolved) modelSingle(world, { op: "resolve", target: 0, resolved: false }, id, created, tick);
     for (const id of last!.read) if (!skipRead.has(id)) modelSingle(world, { op: "read", target: 0, read: false }, id, created, tick);
-    for (const id of lookedBack) modelSingle(world, { op: "unread", target: 0 }, id, created, tick);
+    for (const id of lookedBack) modelSingle(world, { op: "unread", target: 0, lookOnly: true }, id, created, tick);
   } else {
     // The model decides which threads the batch takes, by its own rules.
     const threads = modelThreadsOf(world, done!.projectId).filter((t) => !world.model.archived(t));

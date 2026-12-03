@@ -9,6 +9,7 @@ packages/ui/markdownEditorFidelity.test.tsx
 packages/ui/annotationDraftPersistence.test.tsx
 packages/ui/codeAnnotationDraftPersistence.test.tsx
 packages/ui/utils/richClipboard.test.ts
+packages/ui/utils/usageCount.test.ts
 packages/ui/components/Viewer.richCopy.test.tsx
 packages/ui/components/Viewer.questionTextComments.test.tsx
 packages/ui/components/html-viewer/htmlRichCopy.test.tsx
@@ -33,6 +34,7 @@ packages/ui/components/inbox-thread/reply/openSkillsFromBox.dom.test.tsx
 packages/ui/components/Viewer.vimMode.integration.test.tsx
 packages/ui/components/CodeFilePopout.lineScroll.test.tsx
 packages/ui/components/CodeFilePopout.windowsPath.test.tsx
+packages/ui/components/CodeFilePopout.cutPrerender.test.tsx
 packages/ui/components/CodeFilePopout.commentCard.test.tsx
 packages/ui/components/CodeFilePopout.commentFolds.test.tsx
 packages/ui/hooks/useVimSelection.test.tsx
@@ -180,6 +182,7 @@ packages/inbox/cardPanelLinks.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
 packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx
+packages/inbox/boardList.test.tsx
 packages/inbox/hashtagPicker.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
@@ -207,6 +210,7 @@ packages/inbox/fileCloseKeepsDraft.test.tsx
 packages/inbox/htmlPageComment.test.tsx
 packages/inbox/listColumn.test.tsx
 packages/inbox/shell/edgeTip.test.tsx
+packages/inbox/shell/sidebarReopen.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -229,6 +233,9 @@ packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
 packages/inbox/composeHeldStart.test.tsx
 packages/inbox/composeEscape.test.tsx
+packages/inbox/composeStartsIn.test.tsx
+packages/inbox/composeStartsInLinked.test.tsx
+packages/inbox/composeStartsInPlaces.test.tsx
 packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
@@ -243,6 +250,7 @@ packages/inbox/threadPanel.test.tsx
 packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx
 packages/inbox/listRecentView.test.tsx
+packages/inbox/listSentView.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
@@ -491,6 +499,7 @@ packages/review-editor/components/AllFilesCodeView.lifecycle.test.tsx
 packages/review-editor/components/AllFilesCodeView.flushTrailing.test.tsx
 packages/review-editor/components/AllFilesCodeView.hostLineNotes.test.tsx
 packages/review-editor/components/AllFilesCodeView.hostSemantic.test.tsx
+packages/review-editor/components/AllFilesCodeView.semanticDrawGuard.test.tsx
 packages/review-editor/components/AllFilesCodeView.generated.test.tsx
 packages/review-editor/components/AllFilesCodeView.autoViewed.test.tsx
 packages/review-editor/components/AllFilesCodeView.imagePreview.test.tsx
@@ -525,6 +534,9 @@ packages/review-editor/utils/stitchTokenIdentifier.test.ts
 packages/review-editor/utils/diffSelection.test.ts
 packages/review-editor/utils/diffSelectionForeignNode.test.ts
 packages/review-editor/utils/diffRowsForeignNode.test.ts
+packages/review-editor/utils/longLineDrawnWhole.test.ts
+packages/review-editor/utils/diffPlusAfterRedraw.test.ts
+packages/review-editor/utils/changeNavigation.semanticRows.test.ts
 packages/review-editor/hooks/useAutoViewed.test.tsx
 packages/review-editor/hooks/useHiddenViewedFiles.hook.test.tsx
 packages/review-editor/hooks/useReviewProgress.test.tsx
@@ -539,6 +551,7 @@ packages/review-editor/components/CallFlowTreeView.interaction.test.tsx
 packages/review-editor/components/CallFlowTreeView.sourcePreview.test.tsx
 packages/review-editor/dock/panels/semanticDiffShared.sourcePreview.test.tsx
 packages/review-editor/dock/panels/SemanticDiffPath.dom.test.tsx
+packages/review-editor/dock/panels/ReviewSemanticDiffPanel.window.test.tsx
 packages/review-editor/components/PanelChrome.test.tsx
 packages/review-editor/components/FileTree.search-placement.test.tsx
 packages/review-editor/components/ChangesTreeView.test.tsx
@@ -805,6 +818,8 @@ packages/inbox/pulls/pullDetails.test.tsx
 packages/inbox/prs/checksTurn.test.tsx
 packages/inbox/guideGlobalComment.test.tsx
 packages/inbox/guideRefCards.test.tsx
+packages/inbox/profileCards.test.tsx
+packages/inbox/mentionLinks.test.tsx
 packages/inbox/guideChapterDiagram.test.tsx
 packages/inbox/guideOverviewMermaid.test.tsx
 packages/inbox/guideExpandContext.test.tsx
@@ -818,7 +833,12 @@ packages/inbox/pulls/pullAllFiles.test.tsx
 packages/inbox/pulls/face.test.tsx
 packages/inbox/pulls/lineThreads.test.tsx
 packages/inbox/pulls/usePulls.test.tsx
+packages/inbox/pulls/reviewsHold.test.tsx
+packages/inbox/pulls/paneReplyEscape.test.tsx
 packages/inbox/pulls/hidePulls.test.tsx
+packages/inbox/pulls/reviewedMark.test.tsx
+packages/inbox/pulls/docketMark.test.tsx
+packages/inbox/pulls/reviewPicks.test.tsx
 packages/inbox/pulls/onThisComputer.test.tsx
 packages/inbox/pulls/openLocalPicker.test.tsx
 packages/inbox/compose/reviewBoxAsksFirst.test.tsx
@@ -934,6 +954,7 @@ packages/review-editor/components/AnnotatableDescription.forgejo.test.tsx
 packages/inbox/pulls/forgeMedia.test.tsx
 packages/ui/components/InlineMarkdown.imgTags.test.tsx
 packages/inbox/composeMachineSwitch.test.tsx
+packages/inbox/composeLinkedFiles.test.tsx
 packages/inbox/attachmentTileKeys.test.tsx
 packages/inbox/threadTags.test.tsx
 packages/review-editor/components/PRDescriptionVideo.test.tsx
@@ -1007,6 +1028,7 @@ packages/inbox/mentionMenuShows.test.tsx
 packages/inbox/components/listDrops.test.tsx
 packages/inbox/agents/projectFaceMarks.test.tsx
 packages/ui/components/frame/frame.dom.test.tsx
+packages/ui/components/frame/lib/shellMotionReopen.dom.test.tsx
 packages/ui/components/frame/card/card.dom.test.tsx
 packages/ui/hooks/useResizablePanel.resizeTo.dom.test.tsx
 packages/inbox/pulls/branchReviews.test.tsx
@@ -1033,6 +1055,8 @@ packages/inbox/reaskAllList.test.tsx
 packages/ui/utils/diagramLabelScrub.test.ts
 packages/ui/utils/diagramRemoteLoads.test.ts
 packages/review-editor/components/DiffViewer.selectionClears.test.tsx
+packages/review-editor/components/DiffViewer.semantic.test.tsx
+packages/review-editor/components/DiffViewer.semanticDrawGuard.test.tsx
 packages/ui/components/RefHoverCardClick.dom.test.tsx
 packages/ui/components/RefCardProseMark.dom.test.tsx
 packages/inbox/components/diffControlsWholeFile.test.tsx
@@ -1040,7 +1064,18 @@ packages/inbox/commentBoxFiles.test.tsx
 packages/inbox/commentRowFiles.test.tsx
 packages/inbox/sidebarStickyHeadings.test.tsx
 packages/inbox/grid/gridPage.test.tsx
+packages/inbox/grid/gridPicks.test.tsx
+packages/inbox/listNudge.test.tsx
 packages/inbox/titleFilter.test.tsx
+packages/inbox/swarm/swarmCompose.test.tsx
+packages/inbox/swarm/swarmPhoneList.test.tsx
+packages/inbox/swarm/swarmThread.test.tsx
+packages/inbox/swarm/swarmPlanCard.test.tsx
+packages/inbox/swarm/swarmSettings.test.tsx
+packages/inbox/swarm/swarmAddRemove.test.tsx
+packages/inbox/swarm/swarmReply.test.tsx
+packages/inbox/swarm/swarmHiddenWindow.test.tsx
+packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx
 packages/ui/components/LaunchDialog.test.tsx
@@ -1076,12 +1111,16 @@ packages/ui/components/comments/commentsView.dom.test.tsx
 packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
 packages/inbox/components/InlineDiagrams.test.tsx
+packages/inbox/ask/diagramPartActions.test.tsx
 packages/ui/components/commentDrafts.reset.test.tsx
 packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
+packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
+packages/ui/components/diagram/DiagramCanvas.motion.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
+packages/inbox/compose/draftsPageRows.test.tsx

@@ -155,7 +155,7 @@ import { openPackedApp, packedAppResponse, PACKED_ASSET_ROUTE_PREFIX, PACKED_ASS
 import { encodeInboxResponse } from "./inbox-encoding";
 import type { InboxSearchIndex, InboxSearchIndexOptions } from "@plannotator/shared/inbox/search";
 import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecisionLines } from "@plannotator/shared/inbox/decision-data";
-import { createInboxSearchRoutes, recentSearchesQuotedReader } from "./inbox-search";
+import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
@@ -234,6 +234,11 @@ import { canvasAgentRoute } from "./inbox-canvas-agent";
 import { canvasSwitch, INBOX_CANVAS_OFF_ANSWER } from "./inbox-canvas-switch";
 import { capabilityNoteOf, postCapabilityNotes } from "./inbox-capability-note";
 import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
+import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
+import { inboxSwarmContext } from "./inbox-swarm-context";
+import { swarmWakeOf } from "./inbox-swarm-wake";
+import { startSwarm, swarmWire } from "@plannotator/shared/inbox/swarm";
+import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
@@ -242,7 +247,7 @@ import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, ty
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
-import { mergePull } from "@plannotator/shared/inbox-pull-merge";
+import { approveHeadNow, mergePull } from "@plannotator/shared/inbox-pull-merge";
 import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, type InboxGitRunner } from "./inbox-project-root";
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
@@ -299,6 +304,7 @@ import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
 import { withRexMark, withRexStatus } from "./inbox-rex-status";
 import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
+import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
@@ -358,12 +364,14 @@ import { launchTipClaim, launchTipDue, launchTipLaunched, type LaunchTipState } 
 import { seenTipWritten, type SeenTipStep } from "@plannotator/shared/inbox/seen-tip";
 import { sidebarTipClaim, sidebarTipDue, sidebarTipSeen, type SidebarTipState } from "@plannotator/shared/inbox/sidebar-tip";
 import { bandTipClaim, bandTipDue, bandTipUsed, type BandTipState } from "@plannotator/shared/inbox/band-tip";
+import { swarmTipClaim } from "@plannotator/shared/inbox/swarm-tip";
 import { searchTipClaim, searchTipDue, type SearchTipState } from "@plannotator/shared/inbox/search-tip";
 import { ticksTipClaim, ticksTipDue, ticksTipOnHide, ticksTipSeen, type TicksTipState } from "@plannotator/shared/inbox/ticks-tip";
 import { revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/inbox/grill-me-tip";
 import { routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits } from "@plannotator/shared/inbox/routines-intro";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { configStarAskStore, createStarAsk, readStarAskRecord, runGh, starAskEnabled, starAskOpen, type StarAskClaim } from "@plannotator/shared/star-ask";
+import { setLoginPathFolders } from "@plannotator/shared/cli-lookup";
 import { claimInboxStar, inboxStarAction } from "./inbox-star-ask";
 import { configLaunchShownStore, createLaunchSwitch, launchSwitchEndpointNow } from "@plannotator/shared/launch-switch";
 import { createInboxLaunchQueue } from "./inbox-launch-queue";
@@ -387,7 +395,11 @@ import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
+import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
+import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
+import { createInboxPullReviewed, createInboxPullReviewedRoute } from "./inbox-pull-reviewed";
+import { createInboxPullDocket, createInboxPullDocketRoute } from "./inbox-pull-docket";
 import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
@@ -912,7 +924,7 @@ const ERROR_STATUS: Record<string, number> = {
   // an id that names no question of the thread.
   question_superseded: 422,
   invalid_supersedes: 422,
-  // A pick on a question a Mark read closed: Move back first.
+  // A pick on a question a Mark read closed: end that Mark read first (Mark unread, `E`, the toast's Undo).
   question_set_aside: 409,
   // Re-ask: every question of that session is answered, picked or closed already.
   nothing_to_reask: 409,
@@ -921,6 +933,8 @@ const ERROR_STATUS: Record<string, number> = {
   thread_resolved: 409,
   // A reply held for this machine whose thread an agent wrote to after the person read it (linked machines, rule 11).
   thread_moved_on: 409,
+  // A nudge on a thread that had one in this quiet stretch already, under any key (inbox-grid-nudge.ts).
+  nudge_sent: 409,
   // Linking machines (inbox-machines.ts).
   machine_not_linked: 404,
   machine_unreachable: 502,
@@ -994,6 +1008,10 @@ const ERROR_STATUS: Record<string, number> = {
   // A new scratch folder could not be made (the root can't be written, or every name is taken).
   scratch_unavailable: 422,
   agent_unavailable: 409,
+  // New message's "Starts in": the place picked in that runtime isn't listed there now (inbox-launch-places.ts).
+  place_unavailable: 409,
+  // … or that runtime couldn't list its places in time: nothing was sent, and the pick stays for the next Send.
+  place_unread: 409,
   launch_not_found: 404,
   // Stop of a session that runs in Rex: Rex owns it.
   launch_in_rex: 409,
@@ -1467,6 +1485,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // welcome to the code review Inbox while that is due and can still show (`reviewOnly.welcomeAhead`).
   const launchQueue = createInboxLaunchQueue(launchSwitch, () => dataDir, () => reviewOnly.welcomeAhead());
   let lastDailyPingCheck = 0;
+  // The anonymous usage totals (inbox-usage.ts). Its hourly part is a no-op until the Inbox has finished starting.
+  let usageTick: () => void = () => {};
+  const usage = createInboxUsage({
+    dataDir,
+    version,
+    serverSession,
+    loadConfig: () => loadConfig({ quiet: true }),
+    saveConfig: (change) => saveConfig(change),
+    facts: {
+      store,
+      config: () => loadConfig({ quiet: true }),
+      links: () => (machines ? machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked") : []),
+      devices: () => phones?.devices.list() ?? [],
+    },
+  });
   const updates = createInboxUpdates({
     dataDir,
     version,
@@ -1479,6 +1512,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (at - lastDailyPingCheck < DAILY_PING_CHECK_MS) return;
       lastDailyPingCheck = at;
       scheduleDailyPing({ version, dataDir, tool: "inbox" });
+      usageTick();
     },
     // Update now's installer also gets the last login shell's PATH (claude, nvm's node), once launch has read it.
     installerPath: () => (launchReady ? launch.loginPath() : []),
@@ -1547,7 +1581,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullRepoRead = new Set<string>();
   const pullRepoReading = new Map<string, Promise<InboxProjectRepo | null>>();
   // A PR that left the list stays readable for an open page, unless the person hid it (inbox-pull-departed.ts).
-  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), dir: inboxDir(dataDir) });
+  // A list read that fails writes one line to the Inbox's own log (inbox.log), never a PR's title.
+  // `keepOn`: asked when a read ends, long after setup (`codeReviewOn` is defined further down).
+  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), repoHidden: (repo) => pullHidden.hasRepo(repo), dir: inboxDir(dataDir), log: (line) => process.stderr.write(`${line}\n`), keepOn: () => codeReviewOn() });
+  // Code review turned off: the pull request lists kept past a restart leave the disk (also when it is off at start).
+  capabilityListeners.add((changed) => {
+    if (changed === "code_review" && !codeReviewOn()) pulls.forgetSaved();
+  });
   // The attach line's lookups (inbox-pull-lookups.ts): a number an agent named, after its send, through the hover
   // cards' read; only while Code review is on and this computer's gh is signed in to the host.
   const pullLookups = createInboxPullLookups({
@@ -1570,10 +1610,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullLooked = createInboxPullLooked(dataDir);
   // Grid's looks at this Inbox's threads (inbox-grid-seen.ts): inbox/grid-seen.json, written only when a window with Grid on sends one.
   const gridSeen = createInboxGridSeen(dataDir, (thread) => store.message(thread) !== null);
+  // Grid's Nudge on a row (inbox-grid-nudge.ts): kept for the server's life, each thread read again only when it changed.
+  const gridNudgeOf = gridNudgeReader(store);
   // The threads the person hid from Grid (inbox-grid-hidden.ts): inbox/grid-hidden.json, written only when a window with Grid on hides one.
   const gridHidden = createInboxGridHidden(dataDir, (thread) => store.message(thread) !== null);
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
   const pullHidden = createInboxPullHidden(dataDir);
+  // The person's Reviewed marks (inbox-pull-reviewed.ts): kept on this machine, as Hide is; nothing goes to the forge.
+  const pullReviewed = createInboxPullReviewed(dataDir);
+  // The person's docket (inbox-pull-docket.ts): kept on this machine, as Hide is; nothing goes to the forge.
+  const pullDocket = createInboxPullDocket(dataDir);
   const pullHiddenChanged = () => {
     for (const listener of pullHiddenListeners) listener();
   };
@@ -1612,12 +1658,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   /**
    * Each thread's PRs still in play, for the Inbox list's Hide: its own PR list's (not merged or closed), its review's
-   * and hand-off's open PRs, and the hidden PRs that belong to it. A thread PR seen merged or closed forgets its hide.
+   * and hand-off's open PRs, and the hidden PRs that belong to it. A thread PR seen merged or closed forgets its hide and leaves the docket.
    * Until a pulls or reviews read has filled the links since start, its own PR list alone: a thread is never left out
    * on what is not known yet.
    */
   const threadPullsInPlay = (records: readonly InboxThreadPull[]) => {
-    if (pullHidden.settle(records.map((record) => ({ key: record.pull, state: record.state === "unknown" ? "open" : record.state })))) pullHiddenChanged();
+    const seen = records.map((record) => ({ key: record.pull, state: record.state === "unknown" ? ("open" as const) : record.state }));
+    if (pullHidden.settle(seen)) pullHiddenChanged();
+    // The docket forgets a thread PR seen merged or closed after it went in (a record can be older than a reopen).
+    pullDocket.settle(records.map((record, i) => ({ ...seen[i]!, seen_at: record.read_at })));
     const out = new Map<string, Map<string, PullToHide>>();
     const add = (threadId: string, pull: PullToHide) => {
       let pulls = out.get(threadId);
@@ -1695,7 +1744,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // PR risk ranking (inbox-pull-risk.ts): judged in the background from the list reads below, while Code review is on and rules exist.
   let pullRiskAuto: PullRiskAuto | null = null;
-  const pullRisk = createPullRisk({ dataDir, pulls, roots: (key) => pullRoots(key), isOn: () => codeReviewOn(), branchesOn: () => branchReviewsOn(), onJudged: (pull, level, earlier) => pullRiskAuto?.judged(pull, level, earlier), autoRuns: () => pullRiskAuto?.runs() ?? {}, ...options.pullRisk });
+  const pullRisk = createPullRisk({ dataDir, pulls, roots: (key) => pullRoots(key), isOn: () => codeReviewOn(), branchesOn: () => branchReviewsOn(), onJudged: (pull, level, earlier) => pullRiskAuto?.judged(pull, level, earlier), autoRuns: () => pullRiskAuto?.runs() ?? {}, repoHidden: (repo) => pullHidden.hasRepo(repo), ...options.pullRisk });
   // Branch reviews (inbox-branch-service.ts): agents report a branch ready for review; nothing in it runs by itself.
   const branchService = createInboxBranchService({
     store,
@@ -1723,10 +1772,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const project of store.listProjects().reverse()) if (!seen.has(project.id)) seen.set(project.id, project);
     return [...seen.values()];
   };
+  const localRepoOf = (root: string) => {
+    const repo = repos.peek(root);
+    return repo?.host ? inboxPullRepoKey(repo.host, repo.display) : null;
+  };
+  // A project on a hidden repository lists nothing here, and a folder whose repository the last read left out (hidden
+  // then) no branch until a read lists its PRs (inbox-pull-hidden-reads.ts): by the folder's own origin, not its
+  // combined project's.
+  const localFolderRepo = (projectId: string) => {
+    const root = store.project(projectId)?.root;
+    return root ? localRepoOf(root) : null;
+  };
   const localSkip = (projectId: string, branch: string, head: string) =>
-    (!!lastReviewsRead && localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head)) ||
+    (!!lastReviewsRead && (localRepoUnread(lastReviewsRead, localFolderRepo(projectId)) || localBranchInPull(lastReviewsRead.listed.pulls, lastReviewsRead.projectsByRepo, store.canonicalProjectId(projectId), branch, head))) ||
     (branchReviewsOn() && branchService.reported(projectId, branch));
-  const localWork = createInboxLocalWork({ runtime: gitRuntime, projects: localProjects, skip: localSkip });
+  const localWork = createInboxLocalWork({ runtime: gitRuntime, projects: () => localProjectsShown(localProjects(), localRepoOf, (repo) => pullHidden.hasRepo(repo)), skip: localSkip });
   // The person's comments on that work in the review page, kept with no thread (inbox-local-review.ts).
   const localReviews = createInboxLocalReviews(dataDir);
   // Its + (inbox-local-refs.ts): any branch or worktree folder of a project, or a folder New message's folder opener
@@ -1742,7 +1802,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return launch.home;
     },
   });
-  let lastReviewsRead: { projectsByRepo: Awaited<ReturnType<typeof pullProjects>>["projectsByRepo"]; wanted: Awaited<ReturnType<typeof pullProjects>>["wanted"]; listed: Awaited<ReturnType<typeof pulls.list>> } | null = null;
+  let lastReviewsRead: (Awaited<ReturnType<typeof pullProjects>> & { listed: Awaited<ReturnType<typeof pulls.list>> }) | null = null;
   // A review thread's PR that left the list: one read of its state, so a closed PR, or one merged long ago, is recorded.
   // A PR's owner as the lists use it. A thread archived before any review came is no one's to curate: its PR is
   // listed again and a new review can start. Unarchived, it owns the PR again, unless the PR was handed on since.
@@ -1802,12 +1862,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!safe) throw new InboxError("validation_error", "path: a file path in the repository.", { field: "path" });
     return candidate;
   };
-  // Every project on a repository (two clones are two projects), and the repositories to ask the forge about.
-  // A project's origin is read once before its first list (the cache is read-behind), so the first open after a
-  // start is not empty; after that the cache's own refresh keeps it.
-  const pullProjects = async (): Promise<{ projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[] }> => {
-    const projectsByRepo = new Map<string, string[]>();
-    const wanted: InboxPullRepo[] = [];
+  // Every project on a repository (two clones are two projects), and the repositories to ask the forge about: not a
+  // hidden one (inbox-pull-hidden-reads.ts). A project's origin is read once before its first list (the cache is
+  // read-behind), so the first open after a start is not empty; after that the cache's own refresh keeps it.
+  const pullProjects = async (): Promise<{ projectsByRepo: Map<string, string[]>; wanted: InboxPullRepo[]; hosts: string[] }> => {
     const projectsNow = store.allProjects();
     const reposNow = await Promise.all(
       projectsNow.map(async (project) => {
@@ -1820,20 +1878,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return reading;
       }),
     );
-    for (const [i, project] of projectsNow.entries()) {
+    const origins = projectsNow.flatMap((project, i) => {
       const repo = reposNow[i];
-      if (!repo?.host) continue;
-      const key = `${repo.host}/${repo.display}`.toLowerCase();
-      const id = store.canonicalProjectId(project.id);
-      const ids = projectsByRepo.get(key);
-      if (ids) {
-        if (!ids.includes(id)) ids.push(id);
-        continue;
-      }
-      projectsByRepo.set(key, [id]);
-      wanted.push({ host: repo.host.toLowerCase(), repo: repo.display, project_id: id });
-    }
-    return { projectsByRepo, wanted };
+      return repo?.host ? [{ project_id: store.canonicalProjectId(project.id), host: repo.host, repo: repo.display }] : [];
+    });
+    return pullProjectsOf(origins, (repo) => pullHidden.hasRepo(repo));
   };
   /**
    * Keys this Inbox has not read yet (it restarted since the window's list): read the list once, then look again. An
@@ -2022,13 +2071,32 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     snoozeMade: () => markSnoozeUsed(),
     ...(options.mcpNow ? { now: options.mcpNow } : {}),
   };
+  // Swarm (inbox-swarm-route.ts), behind the experimental switch: `plannotator inbox swarm`, the window's ghost pane,
+  // and a linked computer's agent's command through its door.
+  const swarmCtx = inboxSwarmContext({
+    store,
+    on: () => swarmOn(),
+    connectionOf: (session) => live.deliveryConnectionOf(session) ?? farTags.connectionOf(session),
+    machines: () => machines,
+    farWakes,
+    ownSession: (session) => live.allLive().some((entry) => entry.session === session),
+    wakes: (session) => live.wakesTagged(session),
+    // Add an agent: the agent picked, resolved as a reply's tag is (this computer's, or a linked one's).
+    tagOf: async (value) => {
+      await farTags.prepare(value);
+      return farTags.targets(value, live.tagTargets);
+    },
+    serverSession,
+  });
   // `plannotator inbox capability` (inbox-capability-agent.ts): this computer's switches, turned through the settings
   // route as Settings turns them, so every linked computer takes the flip (inbox-capability-set.ts).
   const capabilityAgent: InboxCapabilityContext = {
     resolveProject,
     here: () => inboxCapabilitySwitchesOf(settingsModel("local", false, null, false)),
     set: async (key, on) => {
-      const answer = await globalThis.fetch(`${baseUrl.replace(/\/+$/, "")}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: { on } }) });
+      // Swarm is an experimental switch: saved as `experimental: { swarm }`, as its Settings row saves it.
+      const change = key === "swarm" ? { experimental: { swarm: on } } : { [key]: { on } };
+      const answer = await globalThis.fetch(`${baseUrl.replace(/\/+$/, "")}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
       const body = (await answer.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
       if (!answer.ok) throw new InboxError(typeof body.code === "string" ? body.code : "validation_error", typeof body.error === "string" ? body.error : "The switch did not turn.");
       return inboxCapabilitySwitchesOf(settingsModel("local", false, null, false));
@@ -2089,13 +2157,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * When the person last did something in each thread (approval "inbox-recent-activity-filter", shared's acted.ts):
    * what the log holds (`store.personActedAt`) and what acted.json holds (an open, a film, a draft, an Ask AI question). `withActed` puts
    * it on the rows the window and the phone read as `acted_at`, never on `store.listRow`, which agents read through.
+   * With it, the same way, `last_sent` (core inbox-last-sent.ts, `store.personLastSent`): the list's "Show last sent"
+   * view. A linked machine's row keeps the `last_sent` its own Inbox gave it (this store holds none of its messages).
    */
   // A thread this store held and deleted leaves the file at its next write (acted.ts `sweep`); a linked machine's stays.
   const acted = createInboxActed(store.dir, { held: (id) => store.message(id)?.thread_id === id });
   store.onDeletion(() => acted.sweep());
   const withActed = (row: InboxListRow): InboxListRow => {
     const at = laterActed(laterActed(row.acted_at, store.personActedAt(row.thread_id)), acted.at(row.thread_id));
-    return at ? { ...row, acted_at: at } : row;
+    const lastSent = store.personLastSent(row.thread_id);
+    return at || lastSent ? { ...row, ...(at ? { acted_at: at } : {}), ...(lastSent ? { last_sent: lastSent } : {}) } : row;
   };
   const snoozesById = () => new Map(store.snoozes().map((snooze) => [snooze.thread_id, snooze]));
   /**
@@ -2204,7 +2275,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * snoozed one (`listHiding`). Each row carries `hide_pulls`, its open PRs not hidden. Nothing is written to the thread.
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false) => {
+  // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
+  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2249,7 +2321,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return summary ? { ...row, pulls: summary } : row;
     };
     // Grid (approval "inbox-agent-grid", inbox-grid-row.ts): the thread's last look on Grid and its checklist's progress.
-    const withGrid = grid ? gridRowDecorator(gridSeen, stepsOn() ? store.allSteps() : null, gridHidden) : (row: InboxListRow) => row;
+    // Nudge (`grid_nudge`) on every read, Grid on or off: the Inbox list's picks nudge too.
+    // Its stretch's start (`quiet_from`, Grid's own rule) is read at each read: PRs, check runs and steps move it without a new message.
+    const stretchOf = gridStretchReader(threadPulls, threadPullStates.live, stepsOn() ? store.allSteps() : null);
+    const nudgeNow = (row: InboxListRow) => {
+      const nudge = gridNudgeOf(row);
+      return nudge && { ...nudge, quiet_from: new Date(stretchOf(row, nudge.last, now.getTime())).toISOString() };
+    };
+    const withGrid = grid ? gridRowDecorator(gridSeen, stepsOn() ? store.allSteps() : null, gridHidden, nudgeNow) : gridRowDecorator({ get: () => undefined }, null, undefined, nudgeNow);
     // `tags` (additive, approval "inbox-thread-tags"): the live tags a thread is in, on the window's and the phone's rows only.
     const tagsOf = store.allThreadTags();
     const withTags = (row: InboxListRow): InboxListRow => {
@@ -2305,8 +2384,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       serverSession,
       version,
       cursor: store.cursor(),
-      /** This Inbox's clock as it answered (additive, a Grid read only): a linked machine reads how far apart the two run (`clock_ms`). */
-      ...(grid ? { now: now.toISOString() } : {}),
+      /**
+       * This Inbox's clock as it answered (additive; a Grid read, and a linked machine's read Grid on or off, as the Inbox
+       * list's Nudge says how long a linked thread has been quiet with Grid off too): a linked machine reads how far apart
+       * the two run (`clock_ms`). Never on this computer's window's or a phone's plain read: their answer stays byte-equal
+       * from one read to the next while nothing changed.
+       */
+      ...(grid || clock ? { now: now.toISOString() } : {}),
       update: updates.current(),
       /** This Inbox started on a newer version than the last one: the sidebar's "What's new in X" link. */
       updated: updates.updated(),
@@ -2559,7 +2643,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * The person's moves on a card (`POST /api/inbox/cards/:id`): `op` move
    * (`column`, any; a move to dropped may carry `reason`), icebox (a window
    * from before v2: Backlog, where the Icebox folded in), drop (`reason`
-   * optional), restore (back to the column the card left for Dropped).
+   * optional), restore (back to the column the card left for Dropped),
+ * priority (`priority`: urgent, high, medium, low, or null for none).
    */
   const personCardMove = (id: string, body: Record<string, unknown>) => {
     if (!isInboxId("crd", id)) throw new InboxError("validation_error", "A card id (crd_).", { field: "card" });
@@ -2593,8 +2678,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.initiative === undefined && body.name !== undefined) return store.setCardInitiativeNamed(id, body.name, by);
         if (body.initiative === undefined) throw new InboxError("validation_error", "initiative: an ini_ id, or null for none.", { field: "initiative" });
         return store.setCardInitiative(id, body.initiative, by);
+      case "priority":
+        if (body.priority === undefined) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
+        return store.setCardPriority(id, body.priority, by);
       default:
-        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send or initiative.", { field: "op" });
+        throw new InboxError("validation_error", "op: move, icebox, drop, restore, edit, link, unlink, send, initiative or priority.", { field: "op" });
     }
   };
 
@@ -3593,6 +3681,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   /** Grid (approval "inbox-agent-grid"), off by default: its sidebar row is never saved while it is off. */
   const gridOn = () => resolveExperimental(loadConfig(), "grid");
+  /** Swarm (docs/agent-guides/inbox-swarm.md), off by default: Settings → Capabilities → Experimental, config `experimental.swarm`, or PLANNOTATOR_EXPERIMENTAL=swarm. */
+  const swarmOn = () => resolveExperimental(loadConfig(), "swarm");
+  // Off, no ghost thread's words wait for any agent (store.ts `isSwarmMember`): no wake hands them.
+  store.setSwarmSwitch(swarmOn);
   /**
    * The Board (approval "inbox-board", 2026-10-26): on only when the person
    * turned it on (config.json `inboxBoard`), and only in a build that has the
@@ -3797,6 +3889,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Code review only (inbox-review-only.ts) holds it on, whatever its own key says: the mode never hangs on a second switch.
   const codeReviewOn = () => options.codeReview ?? (loadConfig().inboxCodeReview === true || reviewOnlyHere());
   const branchReviewsOn = () => codeReviewOn() && (options.branchReviews ?? loadConfig().inboxBranchReviews === true);
+  if (!codeReviewOn()) pulls.forgetSaved();
   /**
    * System (approval "system-inbox"): a drawing of each project, shown only while Code review is on. The one
    * reading every System route and the settings answer use. `systemSwitchOn` is the person's switch alone
@@ -4266,6 +4359,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Not written (a read-only data dir): showing it anyway would show it on every load.
     return loadConfig().inboxReveals?.band_tip?.shownAt === at;
   };
+  /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): once, the first time New message's Swarm badge appears; no tenure, no gap. */
+  const claimSwarmTip = (key: string | null): boolean => {
+    const at = new Date().toISOString();
+    const claim = swarmTipClaim(loadConfig().inboxReveals?.swarm_tip, key, at);
+    if (!claim.save) return claim.show;
+    saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, swarm_tip: claim.save } });
+    // Not written (a read-only data dir): showing it anyway would show it on every load.
+    return loadConfig().inboxReveals?.swarm_tip?.shownAt === at;
+  };
   /**
    * The Search tip (packages/shared/inbox/search-tip.ts): at the search palette's box, a day or more after first use,
    * until it was shown once, and never for someone whose recent searches already hold a quote. Outside the line's
@@ -4376,22 +4478,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     decision_mode: { on: decisionModeOn(), env: inboxDecisionModeEnvOff() ? false : null },
     // Grid (approval "inbox-agent-grid"): the window's page of work in flight, drawn from what the window already reads.
     grid: { on: gridOn(), env: parseExperimentalEnv("grid") ?? null },
+    // Swarm (docs/agent-guides/inbox-swarm.md): its Settings row, and every swarm piece of the window.
+    swarm: { on: swarmOn(), env: parseExperimentalEnv("swarm") ?? null },
   });
 
   /**
-   * Save `experimental: { grid }`. `validateOnly`: check and write nothing. An older window's Decision mode switch
+   * Save `experimental: { grid?, swarm? }` (one switch or both). `validateOnly`: check and write nothing. An older window's Decision mode switch
    * (`experimental: { decision_mode }`) saves the new setting, as `decision_mode: { on }` does. Remove after one release.
    */
   const saveExperimental = (input: unknown, validateOnly = false) => {
-    const switches = { grid: ["grid", "grid", "Grid"] } as const;
+    const switches = { grid: ["grid", "grid", "Grid"], swarm: ["swarm", "swarm", "Swarm"] } as const;
     const all = input && typeof input === "object" && !Array.isArray(input) ? Object.entries(input as Record<string, unknown>) : [];
     const legacy = all.find(([key]) => key === "decision_mode");
     const named = all.filter(([key]) => key !== "decision_mode");
     if (all.length === 0 || (legacy && typeof legacy[1] !== "boolean") || named.some(([key, value]) => !Object.hasOwn(switches, key) || typeof value !== "boolean")) {
-      throw new InboxError("validation_error", "experimental: { grid: boolean }.", { field: "experimental" });
+      throw new InboxError("validation_error", "experimental: { grid?: boolean, swarm?: boolean }.", { field: "experimental" });
     }
     if (legacy) saveDecisionMode({ on: legacy[1] }, true);
-    const change: { grid?: boolean } = {};
+    const change: { grid?: boolean; swarm?: boolean } = {};
     for (const [key, on] of named as [keyof typeof switches, boolean][]) {
       const [feature, configKey, words] = switches[key];
       // The env var decides (like PLANNOTATOR_INBOX_TAILSCALE): saving to config.json would change nothing.
@@ -4603,9 +4707,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       case "project":
         // The display name (the folder's real name), as every other read gives it.
         return { seq: line.seq, kind: line.kind, id: line.id, project: { ...line.record, name: store.project(line.id)?.name ?? line.record.name } };
-      case "message":
+      case "message": {
+        // Swarm: a ghost thread's words are never a message a window lists or notifies about; its parent's swarm changed.
+        const ghostOf = store.ghostParentOf(line.record.thread_id);
+        if (ghostOf) return { seq: line.seq, kind: "swarm" as const, id: line.id, thread_id: ghostOf };
         // `first` (additive): this line is the message's first, not a later rewrite (a look, a resolve, an Unarchive).
         return { seq: line.seq, kind: line.kind, id: line.id, first: store.messageCursor(line.id) === line.seq, message: shownSubject(line.record) };
+      }
       case "question":
         // The store's one question state: a question an agent asked after the archive line is live (notifications, the sound).
         // `thread_id` (additive): its message's thread, so a window re-reads its open thread only for that thread's records.
@@ -4629,6 +4737,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       case "scheduled":
         // A routine changed: its id only, never its prompt or folder. A reader that does not know the kind skips it.
         return { seq: line.seq, kind: line.kind, id: line.id };
+      case "swarm":
+        // A thread's swarm changed (docs/agent-guides/inbox-swarm.md), or its ghost thread's words (above): silent, never
+        // a notification or unread. `thread_id` so a window reads that thread again. A reader that does not know it skips it.
+        return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id };
     }
   };
 
@@ -4952,7 +5064,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * that tags others is told who else it went to.
    */
   const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
-    const command = replyCommandOf(reply, sendNow, session);
+    // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
+    const command = swarmWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn());
     // A Tidy body is written when the run starts: with steps turned off since, it goes without its steps lines.
     if (command.tidy && !stepsOn()) return { ...command, body: inboxTidyBodyStepsOff(command.body) };
     // Never on a Tidy, a 👍, a hand-off notice or the note that questions moved: those are not about the thread's work.
@@ -5014,7 +5127,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         subject,
         body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
         url: threadPageUrl(baseUrl, reply.thread_id),
-        tagged: { owner: hostAgentName(store.recipientOf(reply)?.host) },
+        // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
+        tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
         // Added to the thread ("Add instead"): it works alongside the owner.
         ...(tag.joined ? { added: true } : {}),
         ...(tag.deliver_now_at && sendNow ? { now: true } : {}),
@@ -5139,7 +5253,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
       const timer = setTimeout(finish, waitMs);
       const unsubscribe = store.subscribe((line) => {
-        if (line.kind === "message" && line.record.author.kind === "person" && live.pendingOf(session, { tags }).length > 0) finish();
+        if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) finish();
       });
       const stopAskWaits = ask.onWaits((waiting) => {
         if (waiting === session) finish();
@@ -5487,6 +5601,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   store.setCloudPolling(cloudPollsItself);
   const cloudGate = createInboxCloudGate({ dataDir, relayUrl: () => readRelayFile(dataDir)?.url ?? defaultRelayUrl() });
   const agentSignalsFor = (line: InboxLine): string[] => {
+    // Words in a ghost thread (Swarm, an agent's or the person's): only the members they wait for, never their author.
+    if (line.kind === "message" && store.ghostParentOf(line.record.thread_id)) {
+      const waits = line.at === line.record.created_at ? store.ghostWaitsFor(line.record) : [];
+      return cloudAgents.list().flatMap((agent) => (agent.device_id && waits.includes(agent.session) ? [agent.device_id] : []));
+    }
     if (line.kind !== "message" || line.record.author.kind !== "person" || line.at !== line.record.created_at) return [];
     const threadId = line.record.thread_id;
     return cloudAgents
@@ -5495,7 +5614,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // `route`: the window routes a paired agent's `inbox rows`, `projects`, `icon` and `export-decisions` use, answered by
   // this listener's own handler as the same commands on this computer are (inbox-agent-routes.ts).
-  const agentDoor = createInboxAgentDoor({ store, agents: cloudAgents, devices: () => phones?.agentDevices ?? null, mcp: mcpContext, route: (req) => handle(req, "local") });
+  const agentDoor = createInboxAgentDoor({ store, agents: cloudAgents, devices: () => phones?.agentDevices ?? null, mcp: mcpContext, route: (req) => handle(req, "local"), swarm: swarmOn });
   const cloudWake = createInboxCloudWake({
     store: farHosts.store,
     agents: cloudAgents,
@@ -5528,7 +5647,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;
   const unsubscribeWaits = store.subscribe((line) => {
-    if (line.kind !== "message" || line.record.author.kind !== "person" || waitsQueued) return;
+    if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record)) || waitsQueued) return;
     waitsQueued = true;
     queueMicrotask(() => {
       waitsQueued = false;
@@ -5593,7 +5712,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // every few seconds; its news moves `rexVersion` below.
     rexWatch();
     const launched = launch.signature();
-    const signature = live.deliverySignature() + launched;
+    // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
+    const signature = live.deliverySignature() + launched + (swarmOn() ? `#${farTags.liveSignature()}` : "");
     const presence = live.presenceSignature();
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
@@ -5624,9 +5744,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
   const unsubscribeFarTags = store.subscribe((line) => {
-    if (line.kind !== "message" || line.record.author.kind !== "person") return;
+    if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record))) return;
     const record = line.record;
     queueMicrotask(() => farTags.onPersonMessage(record));
+    // Swarm: a person's message whose skills block names `/swarm` starts the swarm of its thread (swarm-start.ts),
+    // once, when it is written (a later rewrite of it never turns a swarm the person turned off back on).
+    if (line.at === record.created_at && swarmOn() && inboxMessageStartsSwarm(record) && !store.swarmOf(record.thread_id)) {
+      queueMicrotask(() => {
+        try {
+          startSwarm(store, record.thread_id);
+        } catch (error) {
+          process.stderr.write(`Inbox: the swarm of ${record.thread_id} did not start (${error instanceof Error ? error.message : String(error)})\n`);
+        }
+      });
+    }
   });
   const tagsRoute = createInboxTagsRoute({
     store,
@@ -5788,6 +5919,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   orcaCallOfLaunch = () => launch.orcaCall();
   launchReady = true;
+  // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
+  setLoginPathFolders(() => launch.loginPath());
   // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
   // is the one New message would start (launch's env). A test's or sandbox's own agent environment is asked as it is,
   // so no test reaches a real `claude` in the install folders.
@@ -5830,12 +5963,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   scheduled.sync();
-  if (scheduledCap.on()) void scheduledCap.syncLogin();
+  void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
   // or a test decides here is not shared. Taking a flip turns it as its Settings row does. `chosen`: its own key is
   // set (a choice from before flips were kept counts as a flip at time 0; an untouched default as none). Decision mode:
   // its own key or its old place under `experimental`; shared unless PLANNOTATOR_EXPERIMENTAL turns it off here.
-  const experimentalFree = (feature: "grid") => parseExperimentalEnv(feature) === undefined;
+  const experimentalFree = (feature: "grid" | "swarm") => parseExperimentalEnv(feature) === undefined;
   const chosen = (read: (config: PlannotatorConfig) => unknown) => () => typeof read(loadConfig()) === "boolean";
   const capabilitySet = createCapabilitySet({
     switches: {
@@ -5850,6 +5983,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       decision_mode: { on: decisionModeOn, chosen: chosen((c) => (typeof c.inboxDecisionMode === "boolean" ? c.inboxDecisionMode : (c.experimental as Record<string, unknown> | undefined)?.decisionMode)), shared: () => !inboxDecisionModeEnvOff(), apply: (on) => saveDecisionMode({ on }) },
       grid: { on: gridOn, chosen: chosen((c) => savedExperimental(c, "grid")), shared: () => experimentalFree("grid"), apply: (on) => saveExperimental({ grid: on }) },
       canvas: { on: canvasCap.on, chosen: chosen((c) => c.inboxCanvas), shared: () => options.canvas === undefined, apply: (on) => canvasCap.answer({ canvas: { on } }) },
+      swarm: { on: swarmOn, chosen: chosen((c) => savedExperimental(c, "swarm")), shared: () => experimentalFree("swarm"), apply: (on) => saveExperimental({ swarm: on }) },
     },
     times: () => loadConfig().inboxCapabilityFlips,
     // Key by key under the config lock (saveConfig merges it), so a stamp saved meanwhile is never lost.
@@ -6018,12 +6152,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     levelOf: (pull) => pullRisk.levelOf(pull),
     hasThread: async (pull) => machines?.pullLinkedThere(pull.key) === true || !!linkInboxPulls([pull], pullLinkStore, new Map([[`${pull.host}/${pull.repo}`.toLowerCase(), await pullRepoProjects(pull)]]), pullOwnersNow())[pull.key],
     settled: (run) => pullRiskAutoSettled(pullLinkStore, run),
+    repoHidden: (repo) => pullHidden.hasRepo(repo),
     start: pullRiskAutoStart({
       ...pullRiskAutoPick,
       store,
       resolveProject,
       projectOf: async ({ stack }) => (await pullRepoProjects(stack))[0] ?? null,
-      skillsBlock: (names) => inboxSkillsBlockFor(names, { codeReview: codeReviewOn(), routines: scheduledCap.on(), diagrams: chapterDiagramsOn() }),
+      skillsBlock: (names) => inboxSkillsBlockFor(names, { codeReview: codeReviewOn(), routines: scheduledCap.on(), diagrams: chapterDiagramsOn(), swarm: swarmOn() }),
       own: (layers, threadId, made) => {
         const keys = layers.map((layer) => layer.key);
         const theirs = layers.every((layer) => !layer.mine);
@@ -6061,6 +6196,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     serverSession,
     live,
+    // Swarm: New message's other agents, resolved as a reply's tags (this computer's and a linked one's).
+    severalAgents: () => (swarmOn() ? (value: unknown) => farTags.targets(value, live.tagTargets) : null),
     resolveProject,
     readBody: (req) => readBody(req),
     json,
@@ -6115,6 +6252,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const commentDrafts = createInboxCommentDrafts({ store, serverSession, readBody: (req) => readBody(req), json, onSaved: (threadId) => acted.note(threadId), linked: (machine) => machines.nameOf(machine) !== null });
   // A film played: "Recent activity"'s one write of its own (inbox-acted.ts).
   const actedRoute = createInboxActedRoute({ acted, serverSession, readBody: (req) => readBody(req), json });
+  // Reviews' Add to docket (inbox-pull-docket.ts): kept on this machine, as Hide is.
+  const pullDocketRoute = createInboxPullDocketRoute({ docket: pullDocket, serverSession, codeReviewOn: () => codeReviewOn(), readBody: (req) => readBody(req), json });
+  // Reviews' Mark reviewed (inbox-pull-reviewed.ts): stamped with the commit the window showed; this machine's head only when it sent none.
+  const pullReviewedRoute = createInboxPullReviewedRoute({ reviewed: pullReviewed, serverSession, codeReviewOn: () => codeReviewOn(), headOf: (key) => pulls.find(key)?.head_sha ?? pulls.readHead(key), readBody: (req) => readBody(req), json });
   const takeBack = createInboxTakeBack({ store, serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
@@ -6603,6 +6744,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(pullOwners.theirs(thread.thread_id) ? { pull_theirs: true as const } : {}),
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
       ...(codeReviewOn() && pullOwners.started().has(thread.thread_id) ? { review_started: true as const } : {}),
+      // Swarm (additive, only while its switch is on): the summary row, the Ghost button and the status view read it.
+      ...(swarmOn() && store.swarmOf(thread.thread_id) ? { swarm: swarmWire(store, thread.thread_id, swarmCtx.live, swarmCtx.far?.nameOf) } : {}),
     };
     // `run` (additive, launch only): the launched thread's run line; null while the agent rests.
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
@@ -6855,7 +6998,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's read lists every thread: its own window hides by its own records (inbox-pull-hidden.ts).
         // Grid's fields only for a read that asks (`grid=1`): a window while Grid is on, a linked machine while it is on there.
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn());
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM, gridRead));
+        const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const remembered = (all: Record<string, string>) => {
           const out: Record<string, string> = {};
@@ -7057,7 +7201,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // its own write, never behind "N new".
         const before = threadsHiddenNow();
         const at = new Date();
+        const reposBefore = pullHidden.repos().map((repo) => repo.key);
         pullHidden.change({ hide, show: input.show, hide_repos: input.hide_repos, show_repos: input.show_repos }, at);
+        // A repository really hidden or shown again is read without, or with, on the next list (inbox-pull-hidden-reads.ts):
+        // its waiting risk judgments go, and the automatic agents take none of its PRs for new ones until it is read whole.
+        const reposChanged = reposChangedOf(reposBefore, pullHidden.repos().map((repo) => repo.key));
+        if (reposChanged.length > 0) {
+          pullRisk.forgetRepos(reposChanged);
+          pullRiskAuto?.forgetRepos(reposChanged);
+        }
         if (rehid.length > 0 || input.show_threads.length > 0) pullHidden.rehide({ hide: rehid, show: input.show_threads }, at);
         const after = threadsHiddenNow();
         const left = [...after].filter((id) => !before.has(id));
@@ -7065,6 +7217,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         pullHiddenChanged();
         return json({ serverSession, hidden: hiddenList(), hidden_repos: pullHidden.repos(), hid: hide.map((pull) => pull.key), rehid, threads_left: left, threads_back: back });
       }
+      // Mark a PR reviewed, or take the mark off (inbox-pull-reviewed.ts): kept on this machine, never sent to the forge.
+      const markedReviewed = await pullReviewedRoute.route(req, url);
+      if (markedReviewed) return markedReviewed;
+      // Put a PR in the docket, or take it out (inbox-pull-docket.ts): kept on this machine, never sent to the forge.
+      const docketed = await pullDocketRoute.route(req, url);
+      if (docketed) return docketed;
       if (path === "/api/inbox/pulls" || path === "/api/inbox/pulls/pull" || path === "/api/inbox/pulls/diff" || path === "/api/inbox/pulls/details" || path === "/api/inbox/pulls/file" || path === "/api/inbox/pulls/avatar" || path === "/api/inbox/pulls/repo-files" || path === "/api/inbox/pulls/repo-file" || path === "/api/inbox/pulls/media" || path === "/api/inbox/pulls/media/sizes" || path === "/api/inbox/pulls/review-image" || path === "/api/inbox/pulls/review-markdown-image" || path === "/api/inbox/pulls/package-changes") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
@@ -7192,7 +7350,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             throw cause;
           }
         }
-        const { projectsByRepo, wanted } = await pullProjects();
+        const { projectsByRepo, wanted, hosts } = await pullProjects();
         // `others=1`: the person has the Others view open, so Others is read as often as the list. `everywhere=1`: the
         // Pull requests page, the person's own PRs in any repository (approval "inbox-pr-dashboard"). `machines=1` with
         // it: the linked machines' boards too, read beside this one and never waited for (a machine's door never passes
@@ -7200,7 +7358,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const everywhere = url.searchParams.get("everywhere") === "1";
         const refresh = url.searchParams.get("refresh") === "1";
         const far = everywhere && url.searchParams.get("machines") === "1" ? machines.pullLists(refresh) : null;
-        const listed = await pulls.list(wanted, { refresh, others: url.searchParams.get("others") === "1", everywhere });
+        const listed = await pulls.list(wanted, { refresh, others: url.searchParams.get("others") === "1", everywhere, hosts });
         // Risk is judged for the projects' PRs only, as before: the page never starts an agent on a repository it doesn't work in.
         pullRisk.assess(everywhere ? listed.pulls.filter((pull) => projectsByRepo.has(`${pull.host}/${pull.repo}`.toLowerCase())) : listed.pulls, { covered: pulls.othersCovered(listed), board: everywhere });
         pullRiskAuto?.resume();
@@ -7221,7 +7379,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const board = farBoards.length > 0 ? mergePullBoards(own, farBoards) : own;
         if (farBoards.length > 0) settled = pullHidden.settle(board.pulls) || settled;
         if (settled) pullHiddenChanged();
-        return json({ serverSession, ...board, ...(byWindow ? { pulls: pullHidden.shown(board.pulls), hidden: hiddenList(), hidden_repos: pullHidden.repos() } : {}) });
+        pullReviewed.settle(board.pulls);
+        pullDocket.settle(board.pulls);
+        return json({ serverSession, ...board, ...(byWindow ? { pulls: pullHidden.shown(board.pulls), hidden: hiddenList(), hidden_repos: pullHidden.repos(), marked_reviewed: pullReviewed.all(), docket: pullDocket.all() } : {}) });
       }
       // Reviews (approval "inbox-reviews-page"; inbox-reviews.ts and core's inbox-reviews.ts): one row per thread with
       // a review card (the same thread the Inbox lists, never a copy), with the PRs it owns, plus the listed PRs no
@@ -7243,9 +7403,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cached = url.searchParams.get("cached") === "1";
         if (cached && !lastReviewsRead) return json({ serverSession, cold: true });
         const last = cached ? lastReviewsRead : null;
-        const { projectsByRepo, wanted } = last ?? (await pullProjects());
-        const listed = last?.listed ?? (await pulls.list(wanted, { refresh: url.searchParams.get("refresh") === "1", others: url.searchParams.get("others") === "1" }));
-        lastReviewsRead = { projectsByRepo, wanted, listed };
+        const { projectsByRepo, wanted, hosts } = last ?? (await pullProjects());
+        const listed = last?.listed ?? (await pulls.list(wanted, { refresh: url.searchParams.get("refresh") === "1", others: url.searchParams.get("others") === "1", hosts }));
+        lastReviewsRead = { projectsByRepo, wanted, hosts, listed };
         if (!cached) shipWatch.saw(listed.pulls);
         pullRisk.assess(listed.pulls, { covered: pulls.othersCovered(listed) });
         pullRiskAuto?.resume();
@@ -7256,6 +7416,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Hidden PRs (inbox-pull-hidden.ts) are left out of the rows, never out of the records below; a linked machine's read gets them all.
         const byWindow = fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM;
         if (!cached && pullHidden.settle(listed.pulls)) pullHiddenChanged();
+        if (!cached) pullReviewed.settle(listed.pulls);
+        if (!cached) pullDocket.settle(listed.pulls);
         if (!cached) notePullThreads(listed.pulls, links);
         if (!cached) adoptStartedThreads(listed.pulls, links, owners);
         const shownPulls = byWindow ? pullHidden.shown(listed.pulls) : listed.pulls;
@@ -7265,7 +7427,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const threads = reviewIndex.threads();
         const changes = inboxReviewLandingChanges({ threads, pulls: listed.pulls, links, landed: pullOwners.landings() });
         pullOwners.land(changes.record, changes.forget);
-        if (!cached) pullStates.look({ threads, pulls: listed.pulls, hosts: listed.hosts, owners: pullOwners.all(), landed: pullOwners.landings() });
+        if (!cached) pullStates.look({ threads, pulls: listed.pulls, hosts: listed.hosts, owners: pullOwners.all(), landed: pullOwners.landings(), repoHidden: (repo) => pullHidden.hasRepo(repo) });
         // A New review's row shows until its thread is archived or gone.
         // A reported branch's thread is a review thread from its first report (Branch reviews, while on).
         // Only the person's own read (not a linked machine's) tries a failed branch judgment once more.
@@ -7293,7 +7455,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const branchesOn = branchReviewsOn();
         const farBranches = branchesOn && fromDeviceDoor.get(req)?.platform !== MACHINE_PLATFORM ? machines.branchLists()() : null;
         if (farBranches) rows.push(...farBranches.rows.map(inboxFarBranchReviewRow));
-        return json({ serverSession, fetched_at: listed.fetched_at, hosts: listed.hosts, rows, projects: Object.fromEntries(projectsByRepo), ...(branchesOn ? { branch_reviews: true } : {}), ...(farBranches?.pending ? { branches_pending: true } : {}), ...(byWindow ? { hidden: hiddenList(), hidden_repos: pullHidden.repos() } : {}) });
+        return json({ serverSession, fetched_at: listed.fetched_at, hosts: listed.hosts, rows, projects: Object.fromEntries(projectsByRepo), ...(branchesOn ? { branch_reviews: true } : {}), ...(farBranches?.pending ? { branches_pending: true } : {}), ...(byWindow ? { hidden: hiddenList(), hidden_repos: pullHidden.repos(), marked_reviewed: pullReviewed.all(), docket: pullDocket.all() } : {}) });
       }
       // New review's Pull request link: what a pasted link is. One read of that one PR, unless the list already has it.
       if (path === "/api/inbox/reviews/link") {
@@ -7536,9 +7698,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!pull) return json(...pullMissingAnswer(pulls, key));
         if (!inboxPullIsOpen(pull)) return json({ error: "That pull request is no longer open.", code: "pull_closed" }, 409);
         // Pinned to the commit the person read: the list's head, or the head of the patch they read (the list can be a
-        // minute behind the forge). On GitHub also an older commit of this PR, as GitHub takes a review there and marks
-        // what moved outdated; one no longer on the PR (a force-push) is refused for the page to put its words in the
-        // review's body. GitLab likewise, at the MR version whose head is that commit.
+        // minute behind the forge). A comment or a change request: on GitHub also an older commit of this PR, as GitHub
+        // takes a review there and marks what moved outdated; one no longer on the PR (a force-push) is refused for the
+        // page to put its words in the review's body. GitLab likewise, at the MR version whose head is that commit. An
+        // approval: only at the head the forge names now (asked below, as Merge asks it).
         const heads = [pull.head_sha, pulls.readHead(key)].filter((sha): sha is string => !!sha);
         const named = typeof body.head_sha === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(body.head_sha) ? body.head_sha : null;
         const known = !!named && heads.includes(named);
@@ -7562,11 +7725,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Inbox runs, for a review that fully went.
         const fingerprint = JSON.stringify([pull.key, headSha, action, text, fileComments, fileLevelComments]);
         if (postedReviews.has(fingerprint)) return json({ error: "This review is already on the pull request.", code: "already_posted" }, 409);
+        // An approval acts on the commit the person saw, checked with the forge now as Merge checks it (never the list's
+        // copy): a push since, an older commit still on the PR, or a forge that can't say, and nothing is approved.
+        if (action === "approve") {
+          const verdict = await approveHeadNow(options.refRunner ?? refCliRunner, pull, headSha);
+          if (!verdict.ok) return json({ error: verdict.message, code: verdict.code }, 409);
+        }
         try {
           const submission = await submitForgeReview(options.prRuntime ?? prCommandRuntime, ref, headSha, action, text, fileComments, fileLevelComments);
           if (submission.status === "complete") {
             postedReviews.add(fingerprint);
             pullOwners.markPosted(pull.key, headSha);
+            // An approval marks it reviewed (inbox-pull-reviewed.ts), at the commit the person approved.
+            if (action === "approve") pullReviewed.change({ keys: [pull.key], on: true, headOf: () => headSha }, new Date());
             while (postedReviews.size > PULL_REVIEW_POSTED_MAX) postedReviews.delete(postedReviews.values().next().value!);
           }
           // The list reads the forge again on its next look: the review moved the PR's state there.
@@ -7924,6 +8095,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await canvasAgentRoute(req, url, { canvas, on: () => canvasCap.on(), readBody, fromDeviceDoor: fromDeviceDoor.has(req) });
         if (answer) return answer;
       }
+      // Swarm (inbox-swarm-route.ts): an agent's `plannotator inbox swarm` (never a device door's), and the ghost pane's.
+      if (path === "/api/inbox/swarm") {
+        const answer = await swarmRoute(req, url, swarmCtx, readBody, fromDeviceDoor.has(req));
+        if (answer) return answer;
+      }
+      if ((path.endsWith("/swarm") || path.endsWith("/swarm/add")) && path.startsWith("/api/inbox/threads/")) {
+        const answer = await swarmWindowRoute(req, url, swarmCtx, readBody);
+        if (answer) return answer;
+      }
       if (path === "/api/inbox/settings") {
         if (req.method === "GET") {
           // The page's load id (api.ts): kept with a claim's stamp as a record (`inboxReveals.shownLoad`).
@@ -8201,8 +8381,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Not now keeps the usual day, approval "inbox-one-time-dialogs").
         if (body.answer === "not_now") {
           if (!revealNotNowAllowed(id)) throw new InboxError("validation_error", `id: ${INBOX_REVEALS.filter((entry) => entry.kind === "offer").map((entry) => entry.id).join(", ")}.`, { field: "id" });
-        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "ticks_tip" || id === "old_claude_code" || (typeof id === "string" && id in lineOffers))) {
-          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, ticks_tip, old_claude_code or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
+        } else if (!(id === "snooze" || id === "agent_note" || id === "launch_tip" || id === "sidebar_tip" || id === "band_tip" || id === "search_tip" || id === "ticks_tip" || id === "old_claude_code" || (id === "swarm_tip" && swarmOn()) || (typeof id === "string" && id in lineOffers))) {
+          throw new InboxError("validation_error", `id: snooze, agent_note, launch_tip, sidebar_tip, band_tip, search_tip, ticks_tip, old_claude_code${swarmOn() ? ", swarm_tip" : ""} or ${Object.keys(lineOffers).join(", ")}.`, { field: "id" });
         }
         // The agent note's agents (the ones it would ask about): it shows once for each. Optional (an older page).
         const agents = id === "agent_note" ? revealAgentNoteAgents(body.agents) : null;
@@ -8233,6 +8413,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The Group tip: outside the line, its own stamp only (packages/shared/inbox/band-tip.ts).
         if (id === "band_tip") {
           return json({ show: claimBandTip(key ?? null, body.used === true), reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
+        }
+        // The Swarm tip (while Swarm is on): outside the line, its own stamp only (packages/shared/inbox/swarm-tip.ts).
+        if (id === "swarm_tip") {
+          return json({ show: claimSwarmTip(key ?? null), reveal: { next: revealNow(load) }, board: { on: boardOn() }, steps: { on: stepsOn() } });
         }
         // The Search tip: outside the line, its own stamp only (packages/shared/inbox/search-tip.ts).
         if (id === "search_tip") {
@@ -8309,7 +8493,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Capabilities on the seam (Plans, inbox-capability.ts): off, or not the owner's window on this computer, its paths are 404 as if absent.
       const capable = await routeInboxCapabilities(capabilities, req, url, { local: via === "local" && !fromDeviceDoor.has(req), crossSite: () => crossSiteCardRead(req), serverSession });
       if (capable) return capable;
-      // Search: a read route (and the recent searches the window writes on opening a result).
+      // Usage totals: the Settings switch, "See what's sent", the window's counters (inbox-usage.ts).
+      const usageAnswer = await usage.handle(req, url);
+      if (usageAnswer) return usageAnswer;
+      // Search: a read route (and the recent searches the window writes on opening a result, counted as a search used).
+      if (url.pathname === INBOX_SEARCH_RECENT_PATH && req.method === "POST") usage.count("inbox.search.uses");
       const searched = await search.handle(req, url, {
         linked: () => machines.machinesView().filter((machine) => !machine.self && machine.state !== "revoked").map((machine) => ({ id: machine.id, name: machine.name, online: machine.state === "online", marks: machine.marks })),
         projectOwner: (projectId) => machines.projectOwner(projectId),
@@ -8317,7 +8505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       });
       if (searched) return searched;
       // The composers' skill picker and the SKILL.md a Send pastes in (inbox-skills.ts): read routes.
-      const skills = inboxSkillsRoute(req, url, { codeReview: codeReviewOn(), routines: scheduledCap.on(), diagrams: chapterDiagramsOn() });
+      const skills = inboxSkillsRoute(req, url, { codeReview: codeReviewOn(), routines: scheduledCap.on(), swarm: swarmOn(), diagrams: chapterDiagramsOn() });
       if (skills) return skills;
 
       // Launch: Stop, Open in Terminal, Delete, Try again, Trust folder and its settings (404 while `inboxLaunch.enabled` is off, but for the settings route).
@@ -8657,7 +8845,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
 
       // Mark read and its Undo: the thread leaves the top for Quiet, its waiting questions closed (store.markRead).
-      // `/unread` is Move back, which reopens them; Mark unread is `/mark-unread`, below.
+      // `/unread` is Move back (`E` again, Undo), which reopens them; Mark unread is `/mark-unread`, below.
       const readMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/(read|unread)$/.exec(path);
       if (readMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -8665,7 +8853,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const read = readMatch[2] === "read";
         const row = store.markRead(readMatch[1]!, read);
-        if (read) scheduleSetAside(readMatch[1]!);
+        // A move back while Mark unread's reopened notes are held keeps them held: they go with the set-aside notes.
+        scheduleSetAside(readMatch[1]!);
         return json({ thread: row });
       }
 
@@ -8686,13 +8875,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json(reaskThreadAll(store, threadId, typeof body.batch_id === "string" ? body.batch_id : "", (message) => reaskAllReachable(message, threadId, wakes), sentFromOf(req, via, body)));
       }
 
-      // Mark unread: the latest agent message is new again (New, bold); nothing is sent, and a Mark read stands (store.markUnread).
+      // Mark unread: the latest agent message is new again (New, bold); nothing is sent, and a Mark read ends (store.markUnread).
       const unreadMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/mark-unread$/.exec(path);
       if (unreadMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json(store.markUnread(unreadMatch[1]!));
+        const threadId = unreadMatch[1]!;
+        // `undo`: Mark unread's own Undo, exact on a thread it took out of Mark read (store.undoMarkUnread).
+        // `look_only`: the look alone, a standing Mark read left as it is (store.takeLookBack: Mark read's Undo on a
+        // row whose look was taken back). An older Inbox ignores both and does its look-only Mark unread.
+        for (const field of ["undo", "look_only"] as const) {
+          if (body[field] !== undefined && typeof body[field] !== "boolean") throw new InboxError("validation_error", `${field}: must be a boolean.`, { field });
+        }
+        if (body.undo === true) return json(store.undoMarkUnread(threadId));
+        if (body.look_only === true) return json(store.takeLookBack(threadId));
+        const result = store.markUnread(threadId);
+        // Reopened notes it held go once its Undo window has passed (store.tellSetAside).
+        scheduleSetAside(threadId);
+        return json(result);
       }
 
       // Remove an agent from a thread, and the toast's Undo (approval "inbox-remove-agent-from-thread"): `{ session }`.
@@ -9049,6 +9250,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 throw new InboxError("thread_moved_on", "The agent wrote again after you read this thread; your reply was not sent. Read it again, then reply.");
               }
             }
+            // Grid's Nudge (inbox-grid-nudge.ts), held while this computer was away: refused when the work moved since
+            // its quiet stretch began (a step, a PR put on, a check run seen to start or end). A replay answers what it wrote.
+            // The row as the list draws it (the launch decorator), steps counted only while the Checklist is on.
+            if (body.nudge !== undefined) gridNudgeCheck(store, { live: threadPullStates.live, decorate: launch.rowDecorator(), stepsOn, now: Date.now() }, messageId, body);
             // The session that asked has ended and the person picked another
             // live session to take the reply: checked here as New message
             // checks its session (null: not live, 409 and nothing written).
@@ -9116,6 +9321,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 ...(body.author_only === true ? { author_only: true } : {}),
                 // A skill emoji pressed in the reaction tray: kept on the reply; the words are the window's `/<skill>` reply.
                 ...(body.skill_reaction !== undefined ? { skill_reaction: body.skill_reaction } : {}),
+                // Nudge pressed on Grid's stale line: kept on the reply; the words are the window's.
+                ...(body.nudge !== undefined ? { nudge: body.nudge } : {}),
               });
             } catch (error) {
               removeInboxAttachmentFiles(store.dir, attachments);
@@ -9139,7 +9346,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               const threadId = store.message(messageId)?.thread_id;
               const words = typeof body.words === "string" ? body.words : undefined;
               const sentUploads = uploads.filter((id): id is string => typeof id === "string");
-              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, sentUploads)) for (const listener of draftListeners) listener(threadId);
+              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, sentUploads)) {
+                usage.count("inbox.drafts.sent");
+                for (const listener of draftListeners) listener(threadId);
+              }
             }
             // Sent from the thread's canvas, and stored: the things the reply lists are now shown, as they were when it was
             // written, to the session the reply went to (its addressee, else the session that wrote the message
@@ -9482,6 +9692,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(baseUrl, threadId)),
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
+        swarm: (machine, body) => farSwarmAnswer(swarmCtx, machine, body),
       },
       machineUpdate: {
         read: () => updates.machineRead(),
@@ -9493,6 +9704,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       onDoorRepublished: () => machines?.machinesChanged(),
     });
     phones = devices;
+    usageTick = () => usage.tick();
     machines = createInboxMachines({
       dataDir,
       serverSession,
@@ -9506,6 +9718,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
+      // As a compose draft saved here: the windows read their Drafts again.
+      onDraftsKept: () => {
+        for (const listener of draftListeners) listener(null);
+      },
       showArchivedSaid: (value) => {
         try {
           showArchived.adopt(value);

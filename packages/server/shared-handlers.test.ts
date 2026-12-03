@@ -6,7 +6,9 @@ import {
   handleFavicon,
   handleSaveNotes,
   handleServerReady,
+  handleUsageCount,
   SESSION_READY_LINE_PREFIX,
+  USAGE_COUNT_MAX_BODY_BYTES,
   writeServerReadyMetadata,
 } from "./shared-handlers";
 import { saveConfig } from "./config";
@@ -477,5 +479,50 @@ describe("handleFavicon", () => {
     expect(handleFavicon().headers.get("cache-control")).toBe("no-cache");
     saveConfig({ favicon: "totman" });
     expect(handleFavicon().headers.get("cache-control")).toBe("no-cache");
+  });
+});
+
+describe("handleUsageCount (the toolbar's usage counts)", () => {
+  const URL_ = "http://127.0.0.1:4321/api/usage-count";
+  /** A POST whose body records whether the handler read it. */
+  function countRequest(headers: Record<string, string>, text = JSON.stringify({ counts: { comment: 1 } })) {
+    const seen = { read: false };
+    const body = new ReadableStream({
+      pull(controller) {
+        seen.read = true;
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    const req = new Request(URL_, { method: "POST", headers: { "content-type": "application/json", ...headers }, body, duplex: "half" } as RequestInit);
+    return { req, seen };
+  }
+
+  test("another site's POST is refused (403) before its body is read", async () => {
+    const { req, seen } = countRequest({ origin: "https://evil.example", "sec-fetch-site": "cross-site" });
+    const res = await handleUsageCount(req, new URL(URL_), "plan");
+    expect(res!.status).toBe(403);
+    expect(seen.read).toBe(false);
+  });
+
+  test("the page's own POST is read and answered 204; a body over the cap is not read; junk never throws", async () => {
+    const own = countRequest({ origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" });
+    expect((await handleUsageCount(own.req, new URL(URL_), "plan"))!.status).toBe(204);
+    expect(own.seen.read).toBe(true);
+    const big = countRequest({ "content-length": String(USAGE_COUNT_MAX_BODY_BYTES + 1) }, "x".repeat(USAGE_COUNT_MAX_BODY_BYTES + 1));
+    expect((await handleUsageCount(big.req, new URL(URL_), "review"))!.status).toBe(204);
+    expect(big.seen.read).toBe(false);
+    const junk = countRequest({}, "{not json");
+    expect((await handleUsageCount(junk.req, new URL(URL_), "annotate"))!.status).toBe(204);
+    expect(await handleUsageCount(new Request("http://127.0.0.1:4321/api/other", { method: "POST" }), new URL("http://127.0.0.1:4321/api/other"), "plan")).toBeNull();
+  });
+
+  test("a body with no Content-Length (chunked) is read only up to the cap, then refused: an endless one is never held whole", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull: (c) => void (pulled++, c.enqueue(new Uint8Array(1024).fill(32))) }, { highWaterMark: 0 });
+    const req = new Request(URL_, { method: "POST", headers: { "content-type": "application/json", origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" }, body: endless, duplex: "half" } as RequestInit);
+    req.headers.delete("content-length");
+    expect((await handleUsageCount(req, new URL(URL_), "plan"))!.status).toBe(204);
+    expect(pulled).toBeLessThanOrEqual(Math.ceil(USAGE_COUNT_MAX_BODY_BYTES / 1024) + 2);
   });
 });

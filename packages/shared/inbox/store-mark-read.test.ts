@@ -93,6 +93,32 @@ describe("Mark read", () => {
     expect(() => store.savePicks(asked.id, [{ key: questions[0].key, revision: 1, answer: pickFor(questions[0], "Cards") }])).toThrow(InboxError);
   });
 
+  test("a pick or Send on a closed question names it as its card does (Q1, Q2), never by its key; the payload keeps the key", () => {
+    const { store, asked, questions } = setup();
+    store.markRead(asked.id, true);
+    const refusal = (write: () => unknown) => {
+      try {
+        write();
+      } catch (err) {
+        return err as InboxError;
+      }
+      throw new Error("expected a refusal");
+    };
+    const [first, second] = store.questionsOf(asked.id) as [InboxQuestion, InboxQuestion, InboxQuestion];
+    const sentence = (n: string) => `Question ${n} was closed when the thread was marked read; mark it unread to answer it.`;
+
+    const onFirst = refusal(() => store.savePicks(asked.id, [{ key: first.key, revision: first.revision, answer: pickFor(questions[0], "Cards") }]));
+    expect(onFirst).toMatchObject({ code: "question_set_aside", message: sentence("Q1"), details: { key: first.key } });
+
+    const onSecond = refusal(() => store.savePicks(asked.id, [{ key: second.key, revision: second.revision, answer: pickFor(questions[1], "Yes") }]));
+    expect(onSecond).toMatchObject({ code: "question_set_aside", message: sentence("Q2"), details: { key: second.key } });
+    expect(second.key).toMatch(/^q-[0-9a-f]+$/);
+    expect(onSecond.message).not.toContain(second.key);
+
+    const onSend = refusal(() => store.sendReply(asked.id, { idempotency_key: "k-1", questions: [{ key: second.key, revision: second.revision, answer: pickFor(questions[1], "Yes") }] }));
+    expect(onSend).toMatchObject({ code: "question_set_aside", message: sentence("Q2"), details: { key: second.key } });
+  });
+
   test("Undo reopens the questions exactly as they were, the saved pick included", () => {
     const { store, asked, questions } = setup();
     store.savePicks(asked.id, [{ key: questions[1].key, revision: 0, answer: pickFor(questions[1], "Yes") }]);

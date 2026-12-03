@@ -172,6 +172,24 @@ export interface ReplyBoxRecipients {
   folderOf?: (session: string) => string;
   /** A phone: the pane its sheet is drawn in. */
   section?: HTMLElement | null;
+  /** The list picks several by tapping rows (`RecipientPicks`), with more than one to pick (`maxRecipients` over 1). Absent: the list as it was. */
+  many?: RecipientPicks;
+}
+
+/**
+ * A list where a tap on a row ticks it in or out and the list stays open, the host's rules deciding what a tap does
+ * (the Inbox: a swarm thread). Only a row that `ticks` is a checkbox, its circle only showing the row's tick; any other
+ * row keeps its own tap (that agent alone). `head` is the host's own row over the others (the Inbox: "Select all").
+ */
+export interface RecipientPicks {
+  /** Whether the row is a checkbox. False: the row as it was. */
+  ticks: (row: RecipientRow) => boolean;
+  /** Whether a tap on a row that `ticks` does anything (false: the row is disabled). */
+  can: (row: RecipientRow) => boolean;
+  /** A tap on a row that `ticks`: tick or untick it. */
+  onRow: (row: RecipientRow) => void;
+  /** Drawn at the list's top, before its rows; `phone`: in a phone's sheet. Absent: nothing over the rows. */
+  head?: (phone: boolean) => ReactNode;
 }
 
 /**
@@ -215,6 +233,8 @@ export interface RecipientControlProps {
   /** What is sent: a reply, or a new thread's first message. */
   noun?: 'reply' | 'message';
   max?: number;
+  /** Rows ticked in and out with the list open (`RecipientPicks`). Absent: the list as it was. */
+  many?: RecipientPicks;
 }
 
 // ── Skills, voice, mentions ───────────────────────────────────────────────────────────────────────────────────────

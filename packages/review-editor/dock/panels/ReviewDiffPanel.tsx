@@ -246,6 +246,8 @@ export const ReviewDiffBody: React.FC<{
         onMarkdownViewChange={state.markdownPreview
           ? (view, how) => (how === 'chosen' ? state.markdownPreview!.choose : state.markdownPreview!.show)(file.path, view)
           : undefined}
+        semDiffClient={state.semDiffClient}
+        semanticChoices={state.semanticChoices}
       />
       </RegionBoundary>
       </div>
