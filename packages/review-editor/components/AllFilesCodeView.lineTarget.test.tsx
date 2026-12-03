@@ -18,7 +18,7 @@ let scrollTop = 0;
 let notRendered = new Set<string>();
 let collapsedIds = new Set<string>();
 let rangeScrolls: string[] = [];
-/** Where each scroll the stand-in could resolve left the view: `top:<id>` or `lines:<id>`. */
+/** Where each scroll left the view: `top:<id>`, `lines:<id>`, or `unmoved` for a range it could not draw. */
 let landings: string[] = [];
 
 mock.module('../workerPool', () => ({
@@ -58,11 +58,12 @@ mock.module('@pierre/diffs/react', () => ({
         if (target.type === 'item') landings.push(`top:${target.id}`);
         if (target.type !== 'range' || !target.range) return;
         rangeScrolls.push(target.id);
-        // As Pierre does, a range it cannot draw (past the end, a deleted file's new side) leaves the view where it was.
+        // As Pierre does, a range it cannot draw (past the end, a deleted file's new side) does not move the view, and
+        // drops a scroll asked for just before it.
         const hunks = items.find((candidate) => candidate.id === target.id)?.fileDiff?.hunks ?? [];
         const drawn = (line: number) =>
           target.range!.side === 'additions' && hunks.some((hunk) => line >= hunk.additionStart && line < hunk.additionStart + hunk.additionCount);
-        if (drawn(target.range.start) && drawn(target.range.end)) landings.push(`lines:${target.id}`);
+        landings.push(drawn(target.range.start) && drawn(target.range.end) ? `lines:${target.id}` : 'unmoved');
       },
       setSelectedLines: () => {},
       getSelectedLines: () => null,
@@ -187,8 +188,8 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
     />
   );
 
-  const waitForRangeScroll = async () => {
-    for (let turn = 0; turn < 20 && rangeScrolls.length === 0; turn += 1) {
+  const waitForRangeScroll = async (scrolls: () => unknown[] = () => rangeScrolls) => {
+    for (let turn = 0; turn < 20 && scrolls().length === 0; turn += 1) {
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       });
@@ -212,8 +213,7 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
     root = createRoot(host);
     await act(async () => root!.render(view(FILES, null)));
     act(() => root!.render(view(FILES, null, { filePath: 'users.ts', token: 1, lines: { start: 90, end: 95 } })));
-    await waitForRangeScroll();
-    expect(rangeScrolls).toEqual(['users.ts']);
+    await waitForRangeScroll(() => landings);
     expect(landings.at(-1)).toBe('top:users.ts');
   });
 
@@ -224,8 +224,7 @@ describe.if(hasDom)('a line target from another panel lands in All files', () =>
     const files = [...FILES, DELETED];
     await act(async () => root!.render(view(files, null)));
     act(() => root!.render(view(files, null, { filePath: 'gone.ts', token: 1, lines: { start: 1, end: 1 } })));
-    await waitForRangeScroll();
-    expect(rangeScrolls).toEqual(['gone.ts']);
+    await waitForRangeScroll(() => landings);
     expect(landings.at(-1)).toBe('top:gone.ts');
   });
 

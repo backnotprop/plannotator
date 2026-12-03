@@ -3732,17 +3732,34 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const pendingSelectionRef = useRef(pendingSelection);
   pendingSelectionRef.current = pendingSelection;
 
+  // Whether CodeView can draw both ends of a new-side `range` in `itemId`: lines in the patch, or in the file's whole
+  // text once it is open. Pierre's range scroll leaves the view where it was (and drops a scroll asked for just before
+  // it) when it cannot, so a caller with somewhere else to land asks first.
+  const canDrawLines = (itemId: string, range: SelectedLineRange): boolean => {
+    if (range.side === 'deletions') return false;
+    const file = itemIdToFileRef.current.get(itemId);
+    if (!file) return false;
+    const ends = [range.start, range.end];
+    if (ends.every((line) => isLineRangeInPatch(file.patch, line, line, 'new'))) return true;
+    const rendered = viewerRef.current?.getInstance()?.getRenderedItems().find((candidate) => candidate.id === itemId);
+    const fileDiff = rendered?.type === 'diff' ? rendered.item.fileDiff : null;
+    return !!fileDiff && !fileDiff.isPartial && ends.every((line) => line >= 1 && line <= fileDiff.additionLines.length);
+  };
+
   // Scroll to `range` in `itemId` (opening a closed gap that holds it first) and
   // flash it, unless an active compose owns the selection. Returns the cleanup.
-  // `fallback` moves the view first, in the same frame: Pierre leaves the view
-  // where it was when it cannot draw the range, so the fallback is where it lands then.
+  // `fallback` is where to land instead when the lines cannot be drawn, and while a gap opens.
   const jumpToLines = useStableCallback((itemId: string, range: SelectedLineRange, onArrive?: () => void, fallback?: () => void): (() => void) => {
     let raf = 0;
     let clear: ReturnType<typeof setTimeout> | undefined;
     const jump = () => {
       raf = requestAnimationFrame(() => {
         onArrive?.();
-        fallback?.();
+        if (fallback && !canDrawLines(itemId, range)) {
+          fallback();
+          revealOnArrival(itemId);
+          return;
+        }
         viewerRef.current?.scrollTo({ type: 'range', id: itemId, range });
         revealOnArrival(itemId);
         if (pendingSelectionRef.current != null) return;
