@@ -89,7 +89,7 @@
   --ib-gutter: var(--ib-gutter-s, 0px);
   /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side).
      The window's right edge has no gutter: the pane against it runs to the edge with square right corners (below). */
-  --ib-pane-gap-s: var(--ib-soft-panes) 8px;
+  --ib-pane-gap-s: var(--ib-soft-panes) 6px;
   --ib-pane-gap: var(--ib-pane-gap-s, 0px);
   --ib-pane-r-s: var(--ib-soft-panes) var(--ib-lr-pane);
   --ib-pane-r: var(--ib-pane-r-s, 0px);
