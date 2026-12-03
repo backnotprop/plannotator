@@ -22,7 +22,8 @@ import {
   resetIdentityGenerator,
   setIdentityGenerator,
 } from './generateIdentity';
-import { generateTaterIdentity } from './identity-tater';
+import { loadTaterDictionary } from './identity-tater';
+import { generateTaterIdentity } from './identity-dictionary';
 import { configurePlannotatorUI } from '../configure';
 
 const TATER = /^[a-z]+(?:-[a-z]+)*-[a-z]+(?:-[a-z]+)*-tater$/;
@@ -64,6 +65,21 @@ describe('identity-tater eager entry', () => {
       return !pool.has(adjective);
     });
     expect(outside).toBe(true);
+  });
+});
+
+describe('loadTaterDictionary', () => {
+  test('registers the dictionary generator over the fallback', async () => {
+    resetIdentityGenerator();
+    expect(await loadTaterDictionary()).toBe(generateTaterIdentity);
+    expect(getIdentityGenerator()).toBe(generateTaterIdentity);
+  });
+
+  test('keeps a generator a host installed', async () => {
+    const host = () => 'host-picked-tater';
+    setIdentityGenerator(host);
+    await loadTaterDictionary();
+    expect(getIdentityGenerator()).toBe(host);
   });
 });
 
