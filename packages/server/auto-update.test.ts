@@ -725,6 +725,8 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         }
         expect(readFileSync(paths.log, "utf8")).toContain("finished");
         expect(readFileSync(paths.log, "utf8")).toContain("stderr");
+        // The console host's own drawing (terminal escape codes) stays out of the log.
+        expect(readFileSync(paths.log, "utf8")).not.toContain("\x1b");
         // The installer ran in the system's own PowerShell, without the launcher's handoff.
         const systemPowerShell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
         expect(readFileSync(paths.log, "utf8").toLowerCase()).toContain(`shell=${systemPowerShell}`.toLowerCase());
@@ -857,17 +859,6 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
       Bun.spawnSync([win32.join(system.root, "System32", "taskkill.exe"), "/pid", String(controlPid), "/t", "/f"], { stdout: "ignore", stderr: "ignore" });
       await waitFor(() => !alive(controlPid), 10_000);
 
-      // For the record: PowerShell started through a hidden, detached cmd.exe.
-      const bareStart = Date.now();
-      const bare = spawn(win32.join(system.root, "System32", "cmd.exe"), ["/d", "/c", system.powershell, "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 3"], {
-        detached: true,
-        stdio: "ignore",
-        cwd: dataDir,
-        windowsHide: true,
-      });
-      await waitFor(() => !alive(bare.pid!), 20_000);
-      await Bun.sleep(300);
-
       // The real detached launch, exactly as Update now and auto-update start it.
       const paths = autoUpdatePaths(dataDir);
       const entry = join(dataDir, "launch.ts");
@@ -895,14 +886,12 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
       await watcher.exited;
 
       const log = read();
-      const controlWindows = watchedConsoles(log, controlStart, bareStart);
-      const bareWindows = watchedConsoles(log, bareStart, launchStart);
+      const controlWindows = watchedConsoles(log, controlStart, launchStart);
       const launchWindows = watchedConsoles(log, launchStart).filter((w) => w.pid !== launcher.pid);
       console.log(
         [
           `window watch: ${log.split("\n").find((line) => line.startsWith("info\t")) ?? "(no info)"}`,
           `  console started to be seen (pid ${controlPid}): ${JSON.stringify(controlWindows)}`,
-          `  powershell.exe through a hidden detached cmd.exe: ${JSON.stringify(bareWindows)}`,
           `  detached update (holder pid ${holder?.pid}): ${JSON.stringify(launchWindows)}`,
           `  every window shown from the control on: ${JSON.stringify(watchedWindows(log, controlStart))}`,
           `  update.log: ${existsSync(paths.log) ? readFileSync(paths.log, "utf8").replace(/\s+/g, " ").slice(0, 400) : "(none)"}`,

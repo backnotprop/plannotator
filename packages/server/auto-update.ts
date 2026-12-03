@@ -1138,7 +1138,8 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
  * as the default terminal, a Terminal window), whatever windowsHide says. A
  * headless console host gives PowerShell a console that has no window, and
  * Windows never hands a headless console to Windows Terminal. It lives as
- * long as the programs in its console, so its PID is the lock's holder.
+ * long as the programs in its console, so its PID is the lock's holder. Its
+ * own output goes to the null device (consoleHostOutput).
  */
 export function detachedInstallerSpawn(
   launch: InstallerLaunch,
@@ -1156,16 +1157,31 @@ export function detachedInstallerSpawn(
   };
 }
 
+/**
+ * Where the Windows console host writes its own output: terminal escape codes
+ * that draw the console, which no one reads. It needs somewhere to write, or
+ * the program in its console never runs; the null device, else update.log.
+ */
+function consoleHostOutput(logFd: number): number {
+  if (process.platform !== "win32") return logFd;
+  try {
+    return openSync("\\\\.\\NUL", "w");
+  } catch {
+    return logFd;
+  }
+}
+
 export function launchInstaller(launch: InstallerLaunch): void {
   const logFd = openSync(launch.logPath, "a");
+  const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
+  const outFd = handoff ? consoleHostOutput(logFd) : logFd;
   try {
-    const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
     const { command, args, env, cwd } = detachedInstallerSpawn(launch, handoff);
     const child = spawn(command, args, {
       detached: true,
       ...(cwd && { cwd }),
       // Its own process group: the wrapper writes it into update.lock (POSIX_WRAPPER).
-      stdio: handoff ? "ignore" : ["ignore", logFd, logFd],
+      stdio: ["ignore", outFd, outFd],
       env,
       windowsHide: true,
     });
@@ -1184,6 +1200,7 @@ export function launchInstaller(launch: InstallerLaunch): void {
     }
     child.unref();
   } finally {
+    if (outFd !== logFd) closeSync(outFd);
     closeSync(logFd);
   }
 }
