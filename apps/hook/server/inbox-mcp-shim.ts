@@ -453,6 +453,7 @@ export interface InboxMcpShimOptions {
    * starts or reaches the Inbox.
    */
   t3EntryIdle?: boolean;
+  startOff?: boolean;
   /**
    * Whether an agy print run (`agy -p`) is above this process (`agyPrintRunAbove`), asked once, at the first call
    * from an Antigravity CLI conversation (`markAgyPrintRun`). Absent: never.
@@ -561,6 +562,7 @@ export function markAgyPrintRun(message: JsonRpc, printRun: (() => boolean) | un
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";
+const METHOD_NOT_FOUND = "Method not found";
 
 /**
  * An entry added with `--t3` that runs outside a T3 Code thread: no
@@ -638,6 +640,11 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       message = JSON.parse(raw) as JsonRpc;
     } catch {
       write(rpcError(null, "Parse error", -32700));
+      return;
+    }
+    if (options.startOff) {
+      const reply = toolessReply(message, METHOD_NOT_FOUND);
+      if (reply) write(reply);
       return;
     }
     // Until the person turns the Inbox on here (turned-on.ts): no tools, and a call gets the one line.

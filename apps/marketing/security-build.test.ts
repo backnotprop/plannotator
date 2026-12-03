@@ -4,7 +4,6 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ossMenu, readOssStars } from './src/lib/oss-stars';
-import { PLAN_CARDS, YEARLY_PERCENT_OFF } from './src/lib/spaces-pricing';
 
 const marketingRoot = fileURLToPath(new URL('.', import.meta.url));
 const hostileWaitlistUrl =
@@ -152,7 +151,7 @@ describe('the Spaces header on the built pages', () => {
 
   async function header(page: string) {
     const html = await readFile(join(outputRoot, page), 'utf8');
-    const found = /<header class="nav">[\s\S]*?<\/header>/.exec(html);
+    const found = /<header class="nav"(?: id="nav")?>[\s\S]*?<\/header>/.exec(html);
     expect(found, page).not.toBeNull();
     const markup = found![0];
     const links = [...markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attrs, inner]) => ({
@@ -163,58 +162,136 @@ describe('the Spaces header on the built pages', () => {
     return { html, markup, links };
   }
 
-  for (const page of ['workspaces/index.html', 'workspaces/pricing/index.html']) {
-    test(`${page}: home, Pricing, Book a call and the repositories, at their addresses`, async () => {
-      const { links } = await header(page);
-      const to = (text: string) => links.filter((link) => link.text === text).map((link) => link.href);
-      expect(links.find((link) => link.attrs.includes('class="act home"'))?.href).toBe('/workspaces/');
-      expect(to('Pricing')).toEqual(['/workspaces/pricing/', '/workspaces/pricing/']);
-      expect(to('Book a call')).toEqual([BOOK_CALL, BOOK_CALL]);
-      // Each repository is in the drop-down and again in the phone menu, opening in a new tab.
-      const repos = links.filter((link) => link.href.startsWith('https://github.com/'));
-      expect(repos.map((link) => link.href)).toEqual([...REPOS, ...REPOS]);
-      for (const link of repos) {
-        expect(link.attrs).toContain('target="_blank"');
-        expect(link.attrs).toContain('rel="noreferrer"');
-      }
-    });
-
-    test(`${page}: no Sign in`, async () => {
-      const { markup } = await header(page);
-      expect(markup).not.toMatch(/sign in/i);
-      expect(markup).not.toContain('/auth/login');
-    });
-
-    test(`${page}: the star count is the committed snapshot's`, async () => {
-      const { markup } = await header(page);
-      const menu = ossMenu(readOssStars(await readFile(join(marketingRoot, 'src/data/oss-stars.json'), 'utf8')));
-      expect(menu.count).not.toBeNull();
-      expect(markup).toContain(`<span class="lk-c">${menu.count}</span>`);
-      expect(markup).toContain(`aria-label="${menu.label}"`);
-    });
+  // The header's "Open source" drop-down: its button and the panel it opens.
+  async function ossDropDown(page: string) {
+    const { markup } = await header(page);
+    const trigger = /<button\b([^>]*\bclass="lk-t"[^>]*)>([\s\S]*?)<\/button>/.exec(markup);
+    expect(trigger, `${page}: Open source button`).not.toBeNull();
+    const panel = /<div class="lk-p"([^>]*)>([\s\S]*?)<\/div>/.exec(markup);
+    expect(panel, `${page}: Open source panel`).not.toBeNull();
+    const rows = [...panel![2].matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attrs, inner]) => ({ attrs, inner }));
+    return { trigger: trigger![1], triggerText: trigger![2], panel: panel![1], rows };
   }
 
-  test('only the pricing page marks Pricing as the current page', async () => {
-    const pricing = await header('workspaces/pricing/index.html');
-    const front = await header('workspaces/index.html');
-    const current = (links: { attrs: string; text: string }[]) =>
-      links.filter((link) => link.attrs.includes('aria-current="page"')).map((link) => link.text);
-    expect(current(pricing.links)).toEqual(['Pricing', 'Pricing']);
-    expect(current(front.links)).toEqual([]);
+  // The front page carries its own header (src/components/spaces/r8/front.html): the name,
+  // Open source (a drop-down; the button's star count and label are filled from the snapshot),
+  // and Book a call. No Pricing: the pricing page is gone.
+  test('workspaces/index.html: home, Open source and Book a call, at their addresses, and no Pricing', async () => {
+    const { links } = await header('workspaces/index.html');
+    const to = (text: string) => links.filter((link) => link.text === text).map((link) => link.href);
+    expect(links.find((link) => link.attrs.includes('class="home"'))?.href).toBe('/workspaces/');
+    expect(to('Pricing')).toEqual([]);
+    expect(links.some((link) => link.href.includes('pricing'))).toBe(false);
+    expect(to('Book a call')).toEqual([BOOK_CALL]);
+    // The repositories are the drop-down's, once each, opening in a new tab.
+    const repos = links.filter((link) => link.href.startsWith('https://github.com/'));
+    expect(repos.map((link) => link.href)).toEqual(REPOS);
+    for (const link of repos) {
+      expect(link.attrs).toContain('target="_blank"');
+      expect(link.attrs).toContain('rel="noreferrer"');
+    }
+    // Every other link in the header stays on this site or goes to the booking page.
+    for (const link of links) expect([BOOK_CALL, ...REPOS].includes(link.href) || link.href.startsWith('/'), link.href).toBe(true);
   });
 
-  test('the pricing page, now linked from the header, is indexable and in the sitemap', async () => {
+  // The owner noticed the redesign had lost the drop-down: "Open source" is again a button that
+  // opens the menu of repositories, one row per repository.
+  test('workspaces/index.html: Open source opens the drop-down of repositories', async () => {
+    const front = await ossDropDown('workspaces/index.html');
+    expect(front.trigger).toContain('type="button"');
+    expect(front.trigger).toContain('aria-expanded="false"');
+    expect(front.trigger).toContain('aria-controls="spaces-oss"');
+    expect(front.trigger).toMatch(/aria-label="Open source[^"]*"/);
+    expect(front.triggerText.replace(/<[^>]+>/g, '').trim()).toStartWith('Open source');
+    expect(front.panel).toContain('id="spaces-oss"');
+    expect(front.panel).toContain('data-state="closed"');
+    expect(front.rows.length).toBe(REPOS.length);
+    for (const row of front.rows) expect(row.attrs).toContain('data-menu-item');
+  });
+
+  // The owner saw the button say 22.2k (typed into front.html) while the drop-down said 20,436.
+  test("workspaces/index.html: the button's star count and label are the committed snapshot's", async () => {
+    const { html } = await header('workspaces/index.html');
+    const front = await ossDropDown('workspaces/index.html');
+    const menu = ossMenu(readOssStars(await readFile(join(marketingRoot, 'src/data/oss-stars.json'), 'utf8')));
+    expect(menu.count).not.toBeNull();
+    expect(front.triggerText).toContain(`<b>${menu.count}</b>`);
+    expect(front.trigger).toContain(`aria-label="${menu.label}"`);
+    expect(html).toContain(menu.summary!);
+    expect(html).not.toContain('<!--spaces-oss-');
+  });
+
+  // Without scripts/spaces/header.js on the page the button would open nothing.
+  test('workspaces/index.html: the script that opens the Open source drop-down is on the page', async () => {
+    const { html } = await header('workspaces/index.html');
+    // The page's scripts and the chunks they import (Vite moves code both pages share into one).
+    const pending = [...html.matchAll(/<script\b[^>]*\bsrc="(\/_astro\/[^"]+)"/g)].map(([, src]) => src);
+    const code = [html];
+    for (const seen = new Set<string>(); pending.length; ) {
+      const src = pending.pop()!;
+      if (seen.has(src)) continue;
+      seen.add(src);
+      const text = await readFile(join(outputRoot, src), 'utf8');
+      code.push(text);
+      for (const [, chunk] of text.matchAll(/\bimport\s*(?:[^"'`]*from\s*)?["'`]\.\/([^"'`]+)["'`]/g)) pending.push(`/_astro/${chunk}`);
+    }
+    expect(code.some((text) => text.includes('[data-menu-item]') && text.includes('.lk-dd'))).toBe(true);
+  });
+
+  test('workspaces/index.html: no Sign in anywhere on the page', async () => {
+    const { html } = await header('workspaces/index.html');
+    expect(html).not.toMatch(/sign in/i);
+    expect(html).not.toContain('/auth/login');
+  });
+
+  // front-r11.css shows the header links again under 900px; r8-front.css hides them and the
+  // header's Book a call on phones, so the Open source drop-down stays off phones.
+  test('workspaces/index.html: on phones the header hides its links', async () => {
+    const { html } = await header('workspaces/index.html');
+    // r8-front.css is inlined while it is small and linked from /_astro/ once it is not.
+    const sheets = [...html.matchAll(/<link rel="stylesheet" href="(\/_astro\/[^"]+\.css)"/g)].map(([, href]) => href);
+    const css = [html, ...(await Promise.all(sheets.map((href) => readFile(join(outputRoot, href), 'utf8'))))].join('\n');
+    expect(css).toContain('@media (width<=899px){div.sfd-r8 .nav .links,div.sfd-r8 .nav .acts{display:none}}');
+  });
+
+  test('workspaces/index.html: both Join the waitlist controls are buttons that open the waitlist dialog', async () => {
+    const { html } = await header('workspaces/index.html');
+    expect(html).toContain('<dialog class="sg" id="signup-dialog"');
+    const joins = [...html.matchAll(/<([a-z]+)\b([^>]*\sdata-signup(?=[\s>])[^>]*)>([\s\S]*?)<\/\1>/g)];
+    expect(joins.length).toBe(2);
+    for (const [, tag, attrs, inner] of joins) {
+      expect(tag).toBe('button');
+      expect(attrs).toContain('type="button"');
+      expect(attrs).toContain('aria-haspopup="dialog"');
+      expect(inner.replace(/<[^>]+>/g, '').trim()).toBe('Join the waitlist');
+    }
+  });
+
+});
+
+// The owner took pricing off the Workspaces pages: no pricing page, no link to one, no price words.
+describe('no pricing on the Workspaces pages as built', () => {
+  test('the build emits no pricing page and the sitemap does not list one', async () => {
+    const files = await listFiles(outputRoot);
+    expect(files.filter((file) => /pricing/i.test(file))).toEqual([]);
     const sitemap = await readFile(join(outputRoot, 'sitemap-0.xml'), 'utf8');
-    const { html } = await header('workspaces/pricing/index.html');
-    expect(sitemap).toContain('<loc>https://plannotator.ai/workspaces/pricing/</loc>');
-    expect(html).toContain('<meta name="robots" content="index, follow">');
+    expect(sitemap).not.toContain('/workspaces/pricing');
+  });
+
+  test('no built Workspaces page links to pricing or talks about price', async () => {
+    const pages = (await listFiles(outputRoot)).filter((file) => file.startsWith('workspaces/') && file.endsWith('.html'));
+    expect(pages.length).toBeGreaterThan(0);
+    for (const page of pages) {
+      const html = await readFile(join(outputRoot, page), 'utf8');
+      expect(html, page).not.toMatch(/\/workspaces\/pricing|pricing|priced per|per seat|\/month/i);
+    }
   });
 });
 
 describe('the Decide together row as built', () => {
   async function decideFigure() {
     const html = await readFile(join(outputRoot, 'workspaces/index.html'), 'utf8');
-    const section = /<section class="sec blk dev row" data-job="decide">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+    const section = /<section class="sec blk dev row" data-job="decide"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
     const figure = /<figure\b([^>]*)>([\s\S]*?)<\/figure>/.exec(section);
     expect(figure, 'the decide row has a figure').not.toBeNull();
     return { attrs: figure![1], inner: figure![2] };
@@ -232,7 +309,7 @@ describe('the Decide together row as built', () => {
 
   function decisions(markup: string) {
     return [...markup.matchAll(
-      /<div class="dsn-dec( dsn-end)?"><span class="dsn-face" style="--tone: ([^;]+);">[^<]*<\/span><span class="dsn-dq">([^<]*)<\/span><span class="dsn-da">([^<]*)<\/span><span class="dsn-dw">([^<]*)<time>([^<]*)<\/time>/g,
+      /<div class="dsn-dec">(?:<div class="dsn-(?:skip|join|day)"[^>]*>[^<]*<\/div>)*<div class="dsn-row"( data-end="")?><span class="dsn-face" style="--tone:\s*([^;]+);[^"]*">[^<]*<\/span><span class="dsn-ask-q">([^<]*)<\/span><span class="dsn-ans">([^<]*)<\/span><span class="dsn-by-who">([^<]*)<time>([^<]*)<\/time>/g,
     )].map(([, end, tone, question, answer, who, time]) => ({ end: Boolean(end), tone, question, answer, who, time }));
   }
 
@@ -241,17 +318,21 @@ describe('the Decide together row as built', () => {
     const [wide] = inner.split('<div class="dsn dsn-phone"');
     const rows = decisions(wide);
     expect(rows.length).toBeGreaterThan(4);
-    const asked = /<div class="dsn-q">([^<]*)<\/div><div class="dsn-opt"><span class="dsn-radio"><\/span>([^<]*)<\/div>/.exec(wide);
-    expect(asked).not.toBeNull();
-    // The scene picks the card's first option, so the top row must be that question with that answer.
-    expect([rows[0].question, rows[0].answer]).toEqual([asked![1], asked![2]]);
+    // Every row of the rail is read, so a changed row shape cannot hide rows from this test.
+    expect(rows.length).toBe(wide.split('<div class="dsn-dec">').length - 1);
+    const question = /<div class="dsn-q">([^<]*)<\/div>/.exec(wide);
+    const picked = /<div class="dsn-opt dsn-pick"><span class="dsn-radio"><\/span>([^<]*)<\/div>/.exec(wide);
+    expect(question).not.toBeNull();
+    expect(picked).not.toBeNull();
+    // The scene picks the card's marked option, so the top row must be that question with that answer.
+    expect([rows[0].question, rows[0].answer]).toEqual([question![1], picked![1]]);
     expect(rows.map((row) => row.end)).toEqual(rows.map((_, index) => index === rows.length - 1));
   });
 
   test("each rail dot is a decider's face from the page bar", async () => {
     const { inner } = await decideFigure();
     const pile = /<span class="dsn-pile">([\s\S]*?)<\/span><\/span>/.exec(inner)?.[1] ?? '';
-    const faces = new Set([...pile.matchAll(/--tone: ([^;]+);/g)].map(([, tone]) => tone));
+    const faces = new Set([...pile.matchAll(/--tone:\s*([^;]+);/g)].map(([, tone]) => tone));
     expect(faces.size).toBeGreaterThan(0);
     for (const row of decisions(inner)) expect(faces, row.question).toContain(row.tone);
   });
@@ -268,69 +349,25 @@ describe('the Decide together row as built', () => {
 
   test('the pencil note under the frame is decoration, hidden from a screen reader', async () => {
     const html = await readFile(join(outputRoot, 'workspaces/index.html'), 'utf8');
-    const section = /<section class="sec blk dev row" data-job="decide">([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
-    const note = /<div class="ask dsn-ask"([^>]*)>/.exec(section);
+    const section = /<section class="sec blk dev row" data-job="decide"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+    const note = /<div class="dsn-note"([^>]*)>/.exec(section);
     expect(note).not.toBeNull();
     expect(note![1]).toContain('aria-hidden="true"');
   });
 });
 
-describe("the first screen's third card as built", () => {
-  test('the cycling agent name starts on the name a visit without scripts or motion shows', async () => {
+describe("the plan's cycling name as built", () => {
+  // Each "The plan" slot cycles through the names a team gives a plan (scripts in front.js).
+  // A visit without scripts or motion shows the first name, which is also what a screen reader reads.
+  test('every slot starts on its first name, the one its label reads', async () => {
     const html = await readFile(join(outputRoot, 'workspaces/index.html'), 'utf8');
-    const name = /<b class="hn" data-names="([^"]+)"><span>([^<]*)<\/span><\/b>/.exec(html);
-    expect(name).not.toBeNull();
-    const names = name![1].split('|');
-    expect(names.length).toBeGreaterThan(1);
-    expect(names[0]).toBe(name![2]);
-  });
-
-  test('where its last line may wrap, the line always holds two lines, so the card keeps one height while the name cycles', async () => {
-    const html = await readFile(join(outputRoot, 'workspaces/index.html'), 'utf8');
-    const sheets = [...html.matchAll(/<link rel="stylesheet" href="\/([^"]+\.css)"/g)].map((m) => m[1]);
-    const css = (await Promise.all(sheets.map((file) => readFile(join(outputRoot, file), 'utf8')))).join('\n');
-    const lineHeight = /\.sheet\{[^}]*\bline-height:(\d+)px/.exec(css);
-    expect(lineHeight).not.toBeNull();
-    const wrapping = [...css.matchAll(/\.sheet\.mock \.q\{([^}]*)\}/g)]
-      .map((m) => m[1])
-      .filter((body) => /white-space:normal/.test(body));
-    expect(wrapping.length).toBeGreaterThan(0);
-    for (const body of wrapping) {
-      expect(body).toContain(`min-height:${2 * Number(lineHeight![1])}px`);
+    const slots = [...html.matchAll(/<span class="pw(?: fit)?" aria-label="([^"]+)">((?:<span\b[^>]*>[^<]*<\/span>)+)<\/span>/g)];
+    expect(slots.length).toBeGreaterThan(0);
+    for (const [, label, inner] of slots) {
+      const names = [...inner.matchAll(/<span( class="on")? aria-hidden="true">([^<]*)<\/span>/g)];
+      expect(names.length).toBeGreaterThan(1);
+      expect(names.map(([, on]) => Boolean(on))).toEqual(names.map((_, index) => index === 0));
+      expect(names[0][2]).toBe(label);
     }
-  });
-});
-
-describe('the Spaces pricing page as built', () => {
-  test('every card carries both prices for the switch and shows the monthly one first', async () => {
-    const html = await readFile(join(outputRoot, 'workspaces/pricing/index.html'), 'utf8');
-    const cards = [...html.matchAll(/<article class="pp-card"([^>]*)>([\s\S]*?)<\/article>/g)];
-    expect(cards.map(([, attrs]) => /data-plan="([^"]*)"/.exec(attrs)?.[1])).toEqual(PLAN_CARDS.map((card) => card.id));
-    for (const [index, [, attrs, inner]] of cards.entries()) {
-      const plan = PLAN_CARDS[index]!;
-      const month = plan.price('month');
-      const year = plan.price('year');
-      expect(attrs).toContain(`data-month-amount="${month.amount}"`);
-      expect(attrs).toContain(`data-year-amount="${year.amount}"`);
-      if (year.per !== null) expect(attrs).toContain(`data-year-per="${year.per}"`);
-      expect(inner).toContain(`<b aria-hidden="true">${month.amount}</b>`);
-    }
-  });
-
-  test('Monthly is the checked choice, Yearly carries its saving, and without scripts the switch is not shown', async () => {
-    const html = await readFile(join(outputRoot, 'workspaces/pricing/index.html'), 'utf8');
-    const group = /<div class="pp-sw" role="radiogroup"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
-    const radios = [...group.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map(([, attrs, inner]) => ({
-      text: inner.replace(/<[^>]*>/g, ''),
-      name: /aria-label="([^"]*)"/.exec(attrs)?.[1] ?? null,
-      checked: /aria-checked="true"/.test(attrs),
-    }));
-    expect(radios).toEqual([
-      { text: 'Monthly', name: null, checked: true },
-      { text: `Yearly ${YEARLY_PERCENT_OFF}`, name: `Yearly, ${YEARLY_PERCENT_OFF}`, checked: false },
-    ]);
-    expect(html).not.toContain('class="pp-saving"');
-    const noscript = [...html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/g)].map(([, inner]) => inner).join('');
-    expect(noscript).toMatch(/\.pp-pick\{display:none\}/);
   });
 });

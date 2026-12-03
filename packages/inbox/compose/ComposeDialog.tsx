@@ -41,6 +41,7 @@ import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { useLaunchChoice } from './useLaunchChoice';
+import { useStartsIn } from './useStartsIn';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -52,7 +53,7 @@ import { isLongPaste } from './pastedText';
 import { useComposeSessions, type ComposeSessionsLoader } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
-import { HeldStartNote, NoAgentNote } from './ComposeNotes';
+import { EndedNote, EndedTo, HeldStartNote, NoAgentNote } from './ComposeNotes';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -63,13 +64,15 @@ import { VoiceFoot } from '../components/VoiceMic';
 import { useVoiceSession } from '../voice';
 import { Tip } from '../components/Tip';
 import { AgentPill } from '../components/AgentPill';
-import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
+import { usePhoneSkills } from './usePhoneSkills';
 import { useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { THREAD_NAME_TAKEN, threadNameHolder, type ThreadNameHolder } from './threadNameHolder';
 import { BoardChip } from './BoardChip';
 import { ThreadPill } from './ThreadPill';
+import { useSwarmPicks } from '../swarm/useSwarmPicks';
+import { useSwarmSwitch } from '../swarm/swarmOn';
 import { registerReloadFlush } from '../stalePage';
 import {
   DRAFT_TOO_LONG,
@@ -91,7 +94,7 @@ import {
   folderProject,
   untildePath,
   SCRATCH_PICK,
-  sendThreadName,
+  sendThreadName, joinThreadKey,
   suggestThreadName,
   threadNameStateOf,
   type ThreadNameState,
@@ -458,6 +461,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const [folderMenu, setFolderMenu] = useState(!!request.clone);
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
   const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
+  // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -696,9 +701,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
   const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
   const saved = draftSnapshot(draft);
-  const dirty = !untouched && (isDirty({ body, session: chosen, files: uploadIds, threadName, board: boardRequest }, saved, draft !== null) || files.uploading);
+  const dirty = !untouched && (isDirty({ body, session: chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept }, saved, draft !== null) || files.uploading);
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), chosen ?? '', boardRequest].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), chosen ?? '', boardRequest, startsIn.kept ?? ''].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -730,8 +735,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (document.activeElement !== textRef.current) trustCircleRef.current?.focus();
       return;
     }
-    if (picker || folderMenu || reviewMenu || launchChoice.open) {
+    if (picker || folderMenu || reviewMenu || launchChoice.open || startsIn.open) {
       launchChoice.close();
+      startsIn.close();
       setPicker(false);
       setFolderMenu(false);
       setReviewMenu(false);
@@ -807,11 +813,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError('Wait for the files to finish uploading.');
       return;
     }
-    // Files wait on this computer: a new session on another machine can't take them yet.
-    if (start?.machine && files.files.some((file) => file.state !== 'refused')) {
-      setError(`Files can't go with a new session on ${startMachineName ?? 'another machine'} yet. Remove them to start it there.`);
-      return;
-    }
     // The chip's suggestion as it would be once typing settles: never one a moment old.
     const named = sendThreadName(nameState, nameState.edited ? '' : (reviewName ?? suggestThreadName(body, fileNames ? fileNames.split('\n') : [])));
     if ('error' in named) {
@@ -854,6 +855,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 // The press is the consent, to what it was offered: the server refuses a folder that changed since.
                 ...(trust ? { trust: { folder: trust.folder, facts: trustFacts } } : {}),
                 ...launchChoice.send,
+                ...startsIn.send,
               },
             }
           : { host: target!.host, session: target!.session },
@@ -868,6 +870,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(box && 'thread_name_auto' in named ? { thread_name_numbered: true as const } : {}),
         ...(draft ? { draft_id: draft.id } : {}),
         ...(boardChip && boardRequest ? { board_request: true as const } : {}),
+        // Swarm: the other agents picked ride `tags` (never through the tour's or another machine's forward).
+        ...(transport ? {} : swarm.send),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
@@ -903,6 +907,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           // E9: what that machine does first when it's back.
           ...(start?.clone ? { first: `clones ${start.clone.slug}` } : start?.create ? { first: `makes ${start.project.name}` } : {}),
           draftId: draft?.id ?? null,
+          files: uploadIds,
           words: { body, ...(threadName ? { thread_name: threadName } : {}), ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}) },
         }));
       } else if (cause instanceof InboxApiError && cause.code === 'session_not_live') {
@@ -926,7 +931,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       } else if (cause instanceof InboxApiError && cause.code === 'project_unresolved') {
         // git did not answer in time (#1919): the server's words are for an agent; the person presses Send again.
         setError('Could not tell which project that session works in: git did not answer in time. Nothing was sent; press Send again.');
-      } else setError(cause instanceof InboxApiError ? cause.message : 'The message was not sent. Send again to retry.');
+      } else setError(cause instanceof InboxApiError ? (startsIn.refused(cause.code), cause.message) : 'The message was not sent. Send again to retry.');
     } finally {
       setBusy(null);
     }
@@ -955,7 +960,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       const words = body.trim();
       const feedback = withSkillsBlock('', await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE));
       await inboxApi.reply(holder.messageId, {
-        idempotency_key: sendKey.current,
+        idempotency_key: joinThreadKey(sendKey.current),
         words,
         questions: [],
         ...(feedback ? { feedback } : {}),
@@ -999,7 +1004,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
           }
         : null;
-    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...(keptStart ? { start: keptStart } : {}) };
+    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...(keptStart ? { start: keptStart } : {}), ...startsIn.draft };
   };
   const save = async (base?: string | null): Promise<DraftView | null> => {
     if (empty) return null;
@@ -1211,7 +1216,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const toName = composeToName({ target, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
-  const toRow = phone || first.asking ? null : (
+  const toRowOf = () => phone || first.asking ? null : (
     <div ref={toRowRef} className="ib-cp-to" data-start={start ? '' : undefined}>
       <span className="ib-cp-tol">To</span>
       {noAgent ? (
@@ -1247,15 +1252,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 <SessionDetail name={target.project.name} root={target.project.root} label={target.label} suffix={targetMachineName ?? undefined} />
               </>
             ) : endedNote ? (
-              <>
-                <HostMark host={endedNote.host} agent={endedNote.session} />
-                <s>{hostLabel(endedNote.host)}</s>
-                {endedNote.project_name ? (
-                  <SessionDetail name={endedNote.project_name} root={endedNote.project_root} suffix="ended" />
-                ) : (
-                  <span className="ib-cp-tod">· ended</span>
-                )}
-              </>
+              <EndedTo ended={endedNote} />
             ) : (
               <span className="ib-cp-tod">{model ? 'Choose an agent' : 'Looking for live agents…'}</span>
             )}
@@ -1264,6 +1261,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         </StartNameField>
       )}
       {tipCard}
+      {swarm.row}
       {start && (
         <span className="ib-cp-startin">
           <span className="ib-cp-in">in</span>
@@ -1311,27 +1309,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
       <StartNameField start={start} value={startName} onChange={setStartName} onDone={() => textRef.current?.focus()} phone />
       {folderButton('ib-cp-startlineb', 13)}
       {launchChoice.button('ib-cp-startlineb')}
+      {startsIn.button('ib-cp-startlineb')}
     </div>
   );
   // A phone's Skills button, as the reply box has it: it types the `/` the skill list opens on.
-  const [noSkills, setNoSkills] = useState(false);
-  const openSkills = () => {
-    const field = textRef.current;
-    if (!field) return;
-    const slash = () => {
-      if (textRef.current !== field) return;
-      field.focus();
-      const at = field.selectionStart ?? field.value.length;
-      document.execCommand('insertText', false, at === 0 || /\s$/.test(field.value.slice(0, at)) ? '/' : ' /');
-    };
-    const none = () => {
-      setNoSkills(true);
-      say('No skills are installed to pick from.');
-      setTimeout(() => setNoSkills(false), 2600);
-    };
-    if (getCachedSkillCatalog().length > 0) return slash();
-    void fetchSkillCatalog().then((catalog) => (catalog.length > 0 ? slash() : none()));
-  };
+  const { noSkills, openSkills } = usePhoneSkills(textRef, say);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;
   const pickStart = (picked: ComposeStart) => {
@@ -1353,7 +1335,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     setStartPick(null);
     setPicker(false);
     setError(null);
-    afterPicker();
+    if (picker) afterPicker(); // Swarm's phone list (swarm/useSwarmPicks.tsx) can stay open and keep the focus.
   };
   const closePicker = () => {
     setPicker(false);
@@ -1370,6 +1352,22 @@ export function ComposeDialog(props: ComposeDialogProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent]);
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
+  const swarmOn = useSwarmSwitch();
+  const swarm = useSwarmPicks({
+    on: swarmOn && !transport && !box,
+    first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
+    starting: start ? { machineKey: start.machine ?? HERE, name: start.name } : null,
+    machines: toMachines,
+    threadMachine: start ? start.machine : targetOn,
+    selfId: selfView?.id ?? null,
+    home,
+    phone,
+    host: dialogRef.current,
+    after: afterPicker,
+    words: body,
+    setWords: setBody,
+    to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart },
+  });
 
   const reviewRows = box && (
     <ReviewRows
@@ -1535,7 +1533,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             <Icon name="cube" size={20} />
           </button>
         )}
-        {phoneTo}
+        {swarm.phoneTo(phoneTo)}
         {phone && noSkills && (
           <span className="ib-cp-hint" data-compose-hint="">
             No skills are installed
@@ -1575,6 +1573,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             </button>
           )}
         </VoiceFoot>
+        {!phone && (start ? startsIn.button('ib-cp-sinfoot') : startsIn.runsIn(target?.place?.line))}
         {trustFacts.length > 0 && (
           <button
             type="button"
@@ -1668,7 +1667,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             )}
           </div>
           {reviewRows}
-          {toRow}
+          {toRowOf()}
         </div>
       ) : (
         <>
@@ -1676,7 +1675,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             {title}
           </h2>
           {reviewRows}
-          {toRow}
+          {toRowOf()}
         </>
       )}
       {card && (
@@ -1693,6 +1692,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
         picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
       )}
       {launchChoice.menu()}
+      {startsIn.menu()}
+      {swarm.picker}
       {folderMenu && start && launch && (
         <FolderMenu
           projects={launch.projects}
@@ -1824,23 +1825,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}
       {model && !anyLive && !canStart && !endedNote && <NoAgentNote projectName={projectName} box={!!box} />}
-      {endedNote && !target && (
-        <div className="ib-cp-note ib-warn" data-compose-note="ended">
-          <Icon name="warn" size={16} />
-          <div>
-            <b>The {hostLabel(endedNote.host)} session this {draft ? 'draft' : 'message'} was for has ended.</b>
-            <p>
-              {endedNote.project_name ? `It was in ${endedNote.project_name}` : 'It'}
-              {endedNote.started_at ? `, started ${whenTime(endedNote.started_at)}` : ''}. Pick a live session to send it, or keep it as a draft.
-            </p>
-            {anyLive && (
-              <button type="button" className="ib-btn ib-sm" onClick={() => setPicker(true)} data-compose-pick="">
-                Pick a session
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      {endedNote && !target && <EndedNote ended={endedNote} draft={!!draft} onPick={anyLive ? () => setPicker(true) : null} />}
       </>)}
       {phone ? (
         // A phone: the words and the row are one card that floats over the keyboard (phoneComposer.css).

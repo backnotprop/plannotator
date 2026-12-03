@@ -4,7 +4,7 @@
  * and shared by every window, the phone's included.
  *
  * The registry below is the one list of items. A new sidebar row (a future Artifacts row, say) is one more entry:
- * its place in the default layout, whether it hides, and its words. Starred, Tags, Agents and Projects sit between
+ * its place in the default layout, whether it hides, and its words. Starred, Agents, Tags and Projects sit between
  * the two stacks and scroll: they hide, they do not move (the owner, 2026-11-09 and 2026-11-12: "A customized sidebar
  * should allow me to hide anything, including stars"). A saved layout that does not name one shows it. The notices
  * (Update, What's new, Can't check, Reload agents) are not items.
@@ -17,7 +17,7 @@
  * - `brand`: the logo row, always first at the top. It hides; it does not move.
  * - `stack`: a row in the top or bottom stack. It moves, and hides unless it is locked.
  * - `settings-row`: an icon button on the Settings row. It hides; it rides with Settings.
- * - `middle`: a section that scrolls between the two stacks (Starred, Tags, Agents, Projects). It hides; it does not move.
+ * - `middle`: a section that scrolls between the two stacks (Starred, Agents, Tags, Projects). It hides; it does not move.
  */
 export type InboxSidebarPlace = 'brand' | 'stack' | 'settings-row' | 'middle';
 export type InboxSidebarStack = 'top' | 'bottom';
@@ -48,16 +48,19 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'search', label: 'Search', place: 'stack', stack: 'top', hideable: true },
   { id: 'new-message', label: 'New message', place: 'stack', stack: 'top', hideable: true },
   { id: 'inbox', label: 'Inbox', place: 'stack', stack: 'top', hideable: false },
+  // Drafts sits under Inbox by default (the owner, 2026-12-01: "I think the default should be drafts appear under
+  // inbox"); it was last in the top stack before. A saved layout keeps its own order (`MOVED_IN_DEFAULT`).
+  { id: 'drafts', label: 'Drafts', place: 'stack', stack: 'top', hideable: true },
   { id: 'grid', label: 'Grid', place: 'stack', stack: 'top', hideable: true },
   { id: 'plans', label: 'Spaces', place: 'stack', stack: 'top', hideable: true },
   { id: 'board', label: 'Board', place: 'stack', stack: 'top', hideable: true },
   { id: 'scheduled', label: 'Routines', place: 'stack', stack: 'top', hideable: true },
   { id: 'artifacts', label: 'Artifacts', place: 'stack', stack: 'top', hideable: true },
   { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
-  { id: 'drafts', label: 'Drafts', place: 'stack', stack: 'top', hideable: true },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },
-  { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
+  // Agents above Tags (the owner, 2026-12-01). A layout never holds the middle's order, so this moves them for everyone.
   { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
+  { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
   { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },
@@ -95,12 +98,19 @@ export const inboxSidebarCapability = (id: InboxSidebarItem): 'code_review' | nu
 /** Whether a layout may keep the item hidden: a hideable item that is not a capability's row. */
 const keptHidden = (id: InboxSidebarItem): boolean => inboxSidebarHideable(id) && inboxSidebarCapability(id) === null;
 
-/** Today's sidebar, unchanged. */
+/** The sidebar before anyone customizes it, and what Customize's Reset and the Default preset give. */
 export const INBOX_SIDEBAR_DEFAULT: InboxSidebarLayout = Object.freeze({
   top: INBOX_SIDEBAR_ITEMS.filter((spec) => spec.place === 'stack' && spec.stack === 'top').map((spec) => spec.id),
   bottom: INBOX_SIDEBAR_ITEMS.filter((spec) => spec.place === 'stack' && spec.stack === 'bottom').map((spec) => spec.id),
   hidden: [],
 }) as InboxSidebarLayout;
+
+/**
+ * Items whose place in the default layout changed after layouts were first saved (Drafts: last in the top stack until
+ * 2026-12-01, now under Inbox). A saved layout naming one keeps it where it is; `inboxSidebarRead` places another
+ * item next to it only where it sits in its new default place, since elsewhere it may be at its old one.
+ */
+const MOVED_IN_DEFAULT: ReadonlySet<InboxSidebarItem> = new Set<InboxSidebarItem>(['drafts']);
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 
@@ -114,18 +124,52 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 export const FOLDED_INTO_HELP = ['feedback', 'shortcuts'] as const;
 const foldedIntoHelp = (name: string) => (FOLDED_INTO_HELP as readonly string[]).includes(name);
 
-/** The layout as config.json keeps it: with Help hidden, Feedback and Keyboard shortcuts named hidden as well (see `FOLDED_INTO_HELP`). */
-export function inboxSidebarForStore(layout: InboxSidebarLayout): { top: string[]; bottom: string[]; hidden: string[] } {
+/**
+ * The mark a layout this build stores carries (`v: 2`): the person's order as they left it, read as saved. A layout
+ * without it was stored by a build from before Drafts moved under Inbox (2026-12-01), and may be that build's default
+ * written by the server itself (the Connect agent switch-off) rather than an order anyone chose
+ * (`inboxSidebarReadStored`). An older build ignores the key it does not know (it reads `top`, `bottom` and `hidden`
+ * only) and stores its own layouts without it.
+ */
+export const INBOX_SIDEBAR_STORE_VERSION = 2;
+
+/** The layout as config.json keeps it: marked (`INBOX_SIDEBAR_STORE_VERSION`), and with Help hidden, Feedback and Keyboard shortcuts named hidden as well (see `FOLDED_INTO_HELP`). */
+export function inboxSidebarForStore(layout: InboxSidebarLayout): { top: string[]; bottom: string[]; hidden: string[]; v: typeof INBOX_SIDEBAR_STORE_VERSION } {
   const hidden: string[] = [...layout.hidden];
   if (hidden.includes('help')) hidden.push(...FOLDED_INTO_HELP);
-  return { top: [...layout.top], bottom: [...layout.bottom], hidden };
+  return { top: [...layout.top], bottom: [...layout.bottom], hidden, v: INBOX_SIDEBAR_STORE_VERSION };
+}
+
+/** The default top stack until 2026-12-01, Drafts last: what a build from before then stored for a person who never arranged it. */
+const OLD_DEFAULT_TOP: readonly string[] = ['search', 'new-message', 'inbox', 'grid', 'plans', 'board', 'scheduled', 'artifacts', 'reviews', 'drafts'];
+
+/**
+ * config.json's layout, read (`inboxSidebarRead`) with one rule more, for the server only (the windows read what it
+ * sends, already read this way): a layout stored without the mark whose top stack is exactly the old default's order,
+ * counting only the items it names (a row that was off or did not exist yet is not written), was never arranged, so
+ * Drafts takes its new default place under Inbox (the owner, 2026-12-01: the default changes for people who never
+ * arranged their sidebar). Any other order is read as saved. The next save stores it marked, so this happens once:
+ * a person who then puts Drafts last again keeps it there.
+ */
+export function inboxSidebarReadStored(value: unknown): InboxSidebarLayout | null {
+  const layout = inboxSidebarRead(value);
+  if (!layout || (value as Record<string, unknown>).v === INBOX_SIDEBAR_STORE_VERSION) return layout;
+  const seen = new Set<string>();
+  const named = strings((value as Record<string, unknown>).top).filter((id) => isStackItem(id) && !seen.has(id) && Boolean(seen.add(id)));
+  const old = OLD_DEFAULT_TOP.filter((id) => seen.has(id));
+  if (!seen.has('inbox') || !seen.has('drafts') || named.length !== old.length || named.some((id, i) => id !== old[i])) return layout;
+  const top: InboxSidebarItem[] = layout.top.filter((id) => id !== 'drafts');
+  top.splice(top.indexOf('inbox') + 1, 0, 'drafts');
+  return { ...layout, top };
 }
 
 /**
  * A saved layout, read leniently: a name this build does not know (a newer build's item, a hand edit) is dropped, a
  * repeated one counts once, a locked item is never hidden, and an item the layout does not name (one this build
- * added) takes its default place: after the item before it by default, if that is in the same stack. Null when
- * nothing was saved (not an object).
+ * added) takes its default place: after the item before it by default, if that is in the same stack. An item whose
+ * default place moved (`MOVED_IN_DEFAULT`) counts as that item before or after only where it sits in its new default
+ * place: a layout saved earlier holds Drafts last, so Grid or Spaces missing from it still lands under Inbox, as before,
+ * and one saved with Drafts under Inbox gets them under Drafts. Null when nothing was saved (not an object).
  */
 export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -139,9 +183,16 @@ export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
     const stack = SPECS.get(id)!.stack!;
     const defaults = stack === 'top' ? INBOX_SIDEBAR_DEFAULT.top : INBOX_SIDEBAR_DEFAULT.bottom;
     const into = stack === 'top' ? top : bottom;
+    // A moved item is a neighbour only where it sits in its default place: right after the item before it by default.
+    const inDefaultPlace = (other: InboxSidebarItem) => {
+      const prev = defaults.slice(0, defaults.indexOf(other)).reverse().find((item) => into.includes(item));
+      const at = into.indexOf(other);
+      return prev ? into[at - 1] === prev : at === 0;
+    };
+    const anchor = (other: InboxSidebarItem) => into.includes(other) && (!MOVED_IN_DEFAULT.has(other) || inDefaultPlace(other));
     const at = defaults.indexOf(id);
-    const before = defaults.slice(0, at).reverse().find((other) => into.includes(other));
-    const after = defaults.slice(at + 1).find((other) => into.includes(other));
+    const before = defaults.slice(0, at).reverse().find(anchor);
+    const after = defaults.slice(at + 1).find(anchor);
     if (before) into.splice(into.indexOf(before) + 1, 0, id);
     else if (after) into.splice(into.indexOf(after), 0, id);
     else into.push(id);

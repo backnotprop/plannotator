@@ -33,6 +33,7 @@ import {
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
+import { samePlanText } from "./generated/storage.ts";
 import { setupAutoReload } from "./auto-reload.ts";
 import { detectPiHost, setPiHost } from "./pi-host.ts";
 import { warnRuntimeTlsOnce } from "./runtime-tls.ts";
@@ -1711,8 +1712,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		description: "Open the Plannotator Inbox in the browser, show its address, and brief the agent on it",
 		handler: async (args, ctx) => {
 			try {
-				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { clearInboxSessionsOff, setInboxSessionOff }] = await importFresh(() =>
-					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts"), import("./generated/inbox/session-off.ts")]),
+				const [{ inboxOpenedText, openInboxInBrowser }, { getPlannotatorDataDir }, { inboxCommandBriefing, inboxOffArgument, INBOX_OFF_NOTICE, INBOX_ON_NOTICE }, { clearInboxSessionsOff, setInboxSessionOff }, { anyInboxStartedOff, inboxStartedOff }] = await importFresh(() =>
+					Promise.all([import("./generated/inbox/agent-link.ts"), import("./generated/data-dir.ts"), import("./generated/inbox/connection.ts"), import("./generated/inbox/session-off.ts"), import("./generated/inbox/session-start-off.ts")]),
 				);
 				const word = inboxOffArgument(args);
 				if (word) {
@@ -1724,7 +1725,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				const opened = await openInboxInBrowser({ dataDir: getPlannotatorDataDir() });
 				if ("url" in opened) {
 					ctx.ui.notify(inboxOpenedText(opened.url), "info");
-					if (inboxBriefingQueued) return;
+					if (inboxBriefingQueued || (anyInboxStartedOff() && inboxStartedOff(ctx.sessionManager.getSessionId()))) return;
 					inboxBriefingQueued = true;
 					pi.sendMessage(
 						{ customType: PI_INBOX_BRIEFING_CUSTOM_TYPE, content: inboxCommandBriefing(), display: false },
@@ -2261,9 +2262,11 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			checklistItems = parseChecklist(planContent);
 			// Edits made to the file after the reviewer's version was submitted
 			// were never reviewed; the message says so and execution ignores them.
+			// Line endings alone are no edit: a push that only changed them keeps
+			// the reviewer's text on the server (#3800).
 			let fileDiffers = true;
 			try {
-				fileDiffers = readFileSync(resolve(ctx.cwd, inputPath), "utf-8") !== planContent;
+				fileDiffers = !samePlanText(readFileSync(resolve(ctx.cwd, inputPath), "utf-8"), planContent);
 			} catch {
 				fileDiffers = true;
 			}

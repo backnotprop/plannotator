@@ -14,7 +14,7 @@ const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
 
 const SEND = '[data-compose-send]';
-const HELD = { version: '2.1.320', needs: '2.1.326', plannotator: '0.29.9' };
+const HELD = { version: '2.1.280', needs: '2.1.314', plannotator: '0.29.9' };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -123,8 +123,8 @@ const aheadReads = () => fetched.filter((url) => url.includes('/launch/settings'
 test.skipIf(!hasDom)('Claude Code too old for the plugin: offered, and picking it says why and holds Start; a press sends nothing', async () => {
   await open();
   await pick('claude-code');
-  expect(text('[data-compose-note="held"] b')).toBe('Claude Code 2.1.320 is too old for Plannotator 0.29.9.');
-  expect(text('[data-compose-note="held"] p')).toBe('A session started now would never answer. Update Claude Code to 2.1.326 or newer.');
+  expect(text('[data-compose-note="held"] b')).toBe('Claude Code 2.1.280 is too old for Plannotator 0.29.9.');
+  expect(text('[data-compose-note="held"] p')).toBe('A session started now would never answer. Update Claude Code to 2.1.314 or newer.');
   expect(text('[data-compose-status]')).toBe('Update Claude Code to start it.');
   expect(inDialog(SEND)!.getAttribute('aria-disabled')).toBe('true');
   type('Add the backoff cap to the retry worker.');

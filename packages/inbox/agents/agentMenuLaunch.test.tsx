@@ -16,6 +16,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxRunState } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -253,7 +254,7 @@ test.skipIf(!hasDom)("Delete's dialog: the thread's words, its threads stay unle
   const { said, el, words } = dialog({ threads: 3 });
   await settle();
   expect(words()).toBe('Delete the Claude Code session? | It stops, and its session files are removed. Its threads stay.');
-  expect(document.activeElement?.hasAttribute('data-agent-delete-cancel')).toBe(true);
+  expectFocusOn(el().querySelector('[data-agent-delete-cancel]'), 'Cancel');
   const box = el().querySelector<HTMLInputElement>('[data-agent-delete-archive] input')!;
   expect(el().querySelector('[data-agent-delete-archive]')!.textContent).toBe('Also archive its 3 threads');
   expect(box.checked).toBe(false);

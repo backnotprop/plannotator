@@ -92,7 +92,7 @@ If `ExitPlanMode` doesn't trigger Plannotator:
 
 ## Claude Code still waits for my review
 
-On Claude Code 2.1.326 or newer, the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod) lets Claude keep going while you review. If Claude still waits:
+On Claude Code 2.1.287 or newer, the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod) lets Claude keep going while you review. If Claude still waits:
 
 1. Update the plugin: `claude plugin marketplace update plannotator`, then `claude plugin update plannotator@plannotator`, then restart Claude Code. Refreshing the marketplace alone does not update the plugin.
 2. Update the `plannotator` binary by running the install script again. With an older binary, plan review falls back to the classic flow.

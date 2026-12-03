@@ -6,10 +6,8 @@ import { SidebarMenu, useSidebarMenu } from './SidebarMenu';
 import type { InboxAgent, InboxHealth, InboxListRow, InboxRestartAgents } from '@plannotator/core/inbox-types';
 import { inboxRowSnoozed } from '@plannotator/core/inbox-snooze';
 import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '../restartAgents';
-import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
-import { ClaudeIcon, CodexIcon, OpenCodeIcon, PiIcon } from '@plannotator/ui/components/icons/AgentIcons';
 import type { ProjectFolder } from '../api';
-import { connectPrompt } from '../connectPrompt';
+import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
@@ -37,6 +35,7 @@ import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
+import { useWhatsNewSeen } from '../whatsNewSeen';
 import { UsageRow } from './Usage';
 import type { UpdateCheckFailing } from '../api';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
@@ -77,7 +76,7 @@ export interface SidebarProps {
   /** The agent the list shows (an agent's filter, its row in Agents, `#agent=<id>`) and its row's name, or null. */
   agentFilter?: { id: string; name: string } | null;
   /**
-   * Linked machines (machines.ts): in the Agents section above Projects, each machine's agents under its name, this
+   * Linked machines (machines.ts): in the Agents section above Tags and Projects, each machine's agents under its name, this
    * machine first; a machine's name is a filter of the list as a project is.
    */
   machines?: MachinesModel;
@@ -96,7 +95,7 @@ export interface SidebarProps {
    */
   agentRows?: readonly InboxListRow[];
   /**
-   * The Tags section (approval "inbox-thread-tags", TagsSection.tsx), under Starred: drawn while `shown` (a tag holds
+   * The Tags section (approval "inbox-thread-tags", TagsSection.tsx), under Agents: drawn while `shown` (a tag holds
    * a thread, or the person made one). Absent (an Inbox that keeps no tags, the tour): no section.
    */
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
@@ -152,7 +151,7 @@ export interface SidebarProps {
   /** The update control's model (packages/server/inbox-updates.ts): the Update button above Settings. */
   update: InboxHealth['update'];
   restarting: boolean;
-  /** This run started on a newer version: "What's new in X" above Settings. */
+  /** This run started on a newer version: "What's new in X" above Settings until its notes were looked at, and the Help menu's dots. */
   updated: string | null;
   /**
    * Checking for updates has failed for hours (and no Update button shows):
@@ -274,6 +273,9 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
+  // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
+  // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
+  const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
   // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
   // A project with nothing in the list leaves the sidebar (automatic hiding); the one the list shows stays until the person leaves it.
@@ -384,7 +386,7 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const target = event.target instanceof Element && asideRef.current?.contains(event.target) ? event.target : null;
-      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('.ib-projs') ? 'projects' : null;
+      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
     };
     document.addEventListener('focusin', track);
     return () => document.removeEventListener('focusin', track);
@@ -613,7 +615,7 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'copy-prompt':
-        return <CopyConnectPrompt mcpCommand={props.mcpCommand ?? null} />;
+        return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
         return <UsageRow installed={props.usageInstalled ?? false} open={props.usageOpen ?? false} onOpen={(row) => pick(() => props.onUsage?.(row))()} />;
       case 'settings':
@@ -636,12 +638,15 @@ export function Sidebar(props: SidebarProps) {
                 phone={phone}
                 version={props.version ?? 'dev'}
                 whatsNew={whatsNewRelease(props.updated, props.version)}
-                // The "What's new in X" notice's rule (Updates.tsx UpdateButton): this run updated, and no newer update is known.
-                unread={Boolean(props.updated) && !props.update}
+                // The "What's new in X" notice's rule (Updates.tsx UpdateButton): this run updated, its notes were not looked
+                // at yet, and no newer update is known.
+                unread={Boolean(unseenUpdate) && !props.update}
                 onWhatsNew={(version) => pick(() => props.onWhatsNew(version))()}
                 onShortcuts={props.onShortcuts}
                 onTour={props.onTour ? pick(props.onTour) : undefined}
                 onFeedback={(tab) => pick(() => props.onFeedback?.(tab))()}
+                // The foot's pill turns itself off a day after the first agent wrote; the Help menu keeps it, phone too.
+                connect={props.connectPrompt !== false && !props.reviewOnly ? { mcpCommand: props.mcpCommand ?? null } : undefined}
               />
             )}
             {themeShown && <ThemeToggle />}
@@ -751,39 +756,7 @@ export function Sidebar(props: SidebarProps) {
             </section>
           </>,
         )}
-        {tagsShown && props.tags && sheetSection('tags',
-          <TagsSection
-            tags={props.tags.tags}
-            waiting={props.tags.waiting}
-            tagId={props.page === 'inbox' ? props.tags.tagId : null}
-            closed={tagsClosed}
-            onToggle={() => fold('tags')}
-            labelId={tagsLabelId}
-            bodyId={tagsBodyId}
-            header={
-              <SectionHeader
-                section="tags"
-                id={tagsLabelId}
-                controls={tagsBodyId}
-                label="Tags"
-                iconNode={<TagIcon className="ib-ic" />}
-                open={!tagsClosed}
-                count={0}
-                total={phone ? props.tags.tags.length : undefined}
-                onToggle={() => fold('tags')}
-              />
-            }
-            phone={phone}
-            pick={pick}
-            onOpen={props.tags.onOpen}
-            onCreate={props.tags.onCreate}
-            onRename={props.tags.onRename}
-            onDelete={props.tags.onDelete}
-            colours={props.tags.colours}
-            activity={props.tags.activity}
-            announce={props.announce}
-          />,
-        )}
+        {/* Agents above Tags (the owner, 2026-12-01): Starred, Agents, Tags, Projects, on a computer and a phone alike. */}
         {agentsShown && (
           <AgentsSection
             machines={props.machines ?? NO_MACHINES}
@@ -823,6 +796,39 @@ export function Sidebar(props: SidebarProps) {
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
           />
+        )}
+        {tagsShown && props.tags && sheetSection('tags',
+          <TagsSection
+            tags={props.tags.tags}
+            waiting={props.tags.waiting}
+            tagId={props.page === 'inbox' ? props.tags.tagId : null}
+            closed={tagsClosed}
+            onToggle={() => fold('tags')}
+            labelId={tagsLabelId}
+            bodyId={tagsBodyId}
+            header={
+              <SectionHeader
+                section="tags"
+                id={tagsLabelId}
+                controls={tagsBodyId}
+                label="Tags"
+                iconNode={<TagIcon className="ib-ic" />}
+                open={!tagsClosed}
+                count={0}
+                total={phone ? props.tags.tags.length : undefined}
+                onToggle={() => fold('tags')}
+              />
+            }
+            phone={phone}
+            pick={pick}
+            onOpen={props.tags.onOpen}
+            onCreate={props.tags.onCreate}
+            onRename={props.tags.onRename}
+            onDelete={props.tags.onDelete}
+            colours={props.tags.colours}
+            activity={props.tags.activity}
+            announce={props.announce}
+          />,
         )}
         {projectsShown && sheetSection('projects',
         <>
@@ -945,7 +951,7 @@ export function Sidebar(props: SidebarProps) {
         <UpdateButton
           update={props.update}
           restarting={props.restarting}
-          updated={props.updated}
+          updated={unseenUpdate}
           onPress={pick(props.onUpdate)}
           onWhatsNew={(version) => pick(() => props.onWhatsNew(version))()}
         />
@@ -1050,79 +1056,8 @@ function RestartSessionsRow({ agents, onOpen }: { agents: InboxRestartAgents; on
   );
 }
 
-/** How long the row reads "Copied" before it goes back to its name. */
-export const CONNECT_COPIED_MS = 2000;
-/** A failed copy stays on screen a little longer, so it is read. */
-export const CONNECT_COPY_FAILED_MS = 4000;
-export const CONNECT_COPIED_ANNOUNCEMENT = 'Connect prompt copied.';
-export const CONNECT_COPY_FAILED_ANNOUNCEMENT = "Couldn't copy the connect prompt.";
-
-/**
- * "Connect agent" (owner approval 2026-10-13, design record
- * `inbox-sidebar-connect-prompt`; its look amended 2026-10-15 by
- * `inbox-connect-row`, option 1b; its words "Connect agent" since the owner,
- * 2026-11-23, it read "Copy prompt"): an outlined pill above the Update button
- * (or "What's new in X") and Settings, with the four agent marks and "Connect
- * agent", which copies the prompt an agent on this computer needs to
- * connect itself (connectPrompt.ts). Only a copy
- * button: no preview, no tooltip, no shortcut. The label says "Copied" for
- * 2 s (or "Couldn't copy"), the marks stay, focus stays on it, and a polite
- * live region says the same. Its name reads "Connect agent by copying a
- * prompt": the visible words first, then what a click does (the hidden words
- * start with a word: Chromium puts a space before them). Not navigation,
- * so the phone sheet stays open to show it. Not drawn on a phone (owner:
- * it does not need to show there); the tailnet page on a desktop shows it.
- */
-function CopyConnectPrompt({ mcpCommand }: { mcpCommand: readonly string[] | null }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [announcement, setAnnouncement] = useState('');
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const attempt = useRef(0);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
-  const copy = async () => {
-    const mine = ++attempt.current;
-    const ok = await copyTextToClipboard(connectPrompt(mcpCommand));
-    if (mine !== attempt.current) return;
-    if (timer.current) clearTimeout(timer.current);
-    setState(ok ? 'copied' : 'failed');
-    // The same words twice in a row are not read again: a trailing no-break space makes each one new.
-    const words = ok ? CONNECT_COPIED_ANNOUNCEMENT : CONNECT_COPY_FAILED_ANNOUNCEMENT;
-    setAnnouncement((last) => (last === words ? `${words}\u00a0` : words));
-    timer.current = setTimeout(() => setState('idle'), ok ? CONNECT_COPIED_MS : CONNECT_COPY_FAILED_MS);
-  };
-  return (
-    <>
-      <button
-        type="button"
-        className="ib-cpill"
-        data-connect-prompt={state}
-        onClick={() => void copy()}
-      >
-        <span className="ib-cpill-ags" aria-hidden="true">
-          <ClaudeIcon className="ib-cpill-ag" />
-          <CodexIcon className="ib-cpill-ag" />
-          <PiIcon className="ib-cpill-ag" />
-          <OpenCodeIcon className="ib-cpill-ag" />
-        </span>
-        {state === 'idle' ? (
-          <span className="ib-cpill-l">
-            Connect agent<span className="ib-sr"> by copying a prompt</span>
-          </span>
-        ) : (
-          <>
-            <Icon name={state === 'copied' ? 'check' : 'warn'} />
-            <span className="ib-cpill-l">{state === 'copied' ? 'Copied' : "Couldn't copy"}</span>
-          </>
-        )}
-      </button>
-      <div className="ib-sr" role="status" aria-live="polite" data-connect-prompt-live="">
-        {announcement}
-      </div>
-    </>
-  );
-}
+// The pill itself lives in parts/ConnectAgentPill.tsx (Settings -> Agents draws it too); its timings stay importable here.
+export { CONNECT_COPIED_MS, CONNECT_COPY_FAILED_MS, CONNECT_COPIED_ANNOUNCEMENT, CONNECT_COPY_FAILED_ANNOUNCEMENT } from '../parts/ConnectAgentPill';
 
 /**
  * Light or dark in one click, at the far right of the Settings row. It writes

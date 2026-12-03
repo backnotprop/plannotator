@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { PriorityIntro, PRIORITY_INTRO_COPY } = (hasDom ? await import('./components/PriorityIntro') : {}) as typeof import('./components/PriorityIntro');
@@ -107,7 +108,7 @@ describe.skipIf(!hasDom)('the dialog', () => {
       const groups = [...art.querySelectorAll<HTMLElement>('.ib-group')];
       expect(groups[0]!.dataset.sectionId).toBe('priority');
       expect(groups[0]!.textContent).toContain('Subject msg_b');
-      expect(document.activeElement).toBe(d.querySelector('[data-priority-intro-try]'));
+      expectFocusOn(d.querySelector('[data-priority-intro-try]'), 'Try it');
       expect([...d.querySelectorAll('.ib-lo-acts button')].map((b) => b.textContent)).toEqual([PRIORITY_INTRO_COPY.gotIt, PRIORITY_INTRO_COPY.tryIt]);
     });
   }
@@ -185,7 +186,7 @@ describe.skipIf(!hasDom)('Try it opens the real menu on Add to Priority and adds
       expect(ok).toBe(true);
       const item = document.querySelector<HTMLElement>('[data-thread-menu] [data-thread-priority-item]')!;
       expect(item.textContent).toContain('Add to Priority');
-      expect(document.activeElement).toBe(item);
+      expectFocusOn(item, 'Add to Priority');
       await wait(100);
       expect(toggled).toEqual([]);
     });
@@ -209,7 +210,7 @@ describe.skipIf(!hasDom)('Try it opens the real menu on Add to Priority and adds
     });
     expect(ok).toBe(true);
     const item = document.querySelector<HTMLElement>('[data-row-menu="msg_a"] [data-row-action="priority-add"]')!;
-    expect(document.activeElement).toBe(item);
+    expectFocusOn(item, 'Add to Priority');
     await wait(100);
     expect(acted).toEqual([]);
   });
@@ -234,7 +235,7 @@ describe.skipIf(!hasDom)('Try it opens the real menu on Add to Priority and adds
     await wait(50);
     expect(opened).toEqual(['msg_a']);
     expect(ok).toBe(true);
-    expect(document.activeElement).toBe(document.querySelector('[data-thread-menu] [data-thread-priority-item]'));
+    expectFocusOn(document.querySelector('[data-thread-menu] [data-thread-priority-item]'), 'Add to Priority');
   });
 
   test('no thread to aim at: nothing opens', async () => {

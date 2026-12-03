@@ -1,6 +1,7 @@
 import { LineFeedbackToolsContext } from './LineFeedbackTools';
 import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMentionAutocomplete } from '@plannotator/ui/hooks/useMentionAutocomplete';
+import { countToolbarAction } from '@plannotator/ui/utils/usageCount';
 import { MentionAutocompleteMenu, mentionActiveOptionId } from '@plannotator/ui/components/MentionAutocomplete';
 import { holdCommentTags, tagsFromIds, useLiveCommentSource } from '../live/commentTags';
 import { createPortal } from 'react-dom';
@@ -190,6 +191,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   const handleAskAIClick = () => {
     // If user already typed text in the comment box, send it directly as an AI question
     if (commentText.trim()) {
+      if (onAskAI) countToolbarAction('ask_ai');
       onAskAI?.(commentText.trim());
       setCommentText('');
       setAskAIMode(true); // Switch to AI mode to show history/preview
@@ -199,6 +201,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   };
 
   const handleAskAISubmit = (question: string) => {
+    if (onAskAI) countToolbarAction('ask_ai');
     onAskAI?.(question);
     // An ask-only host answers somewhere else (a page beside): the toolbar is done.
     if (askOnly) onCancel();

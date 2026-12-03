@@ -9,6 +9,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { expectFocusNotOn } from '../../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { insertSkillSlash } = (hasDom ? await import('./openSkillsFromBox') : {}) as typeof import('./openSkillsFromBox');
@@ -70,7 +71,7 @@ test.skipIf(!hasDom)('types nothing once the box holds another field; with no re
   insertSkillSlash(el, { current: other });
   insertSkillSlash(el, { current: null });
   expect(typed).toEqual([]);
-  expect(document.activeElement === el).toBe(false);
+  expectFocusNotOn(el, 'the field that is no longer the box');
   insertSkillSlash(el);
   expect(typed).toEqual(['insertText:field: /']);
 });

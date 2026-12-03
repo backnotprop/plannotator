@@ -18,6 +18,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxComposeLaunch, InboxListRow } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import type { SidebarProps } from '../components/Sidebar';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -204,6 +205,23 @@ const three = () => machinesModel([view(SELF, 'Studio'), view(MAC, 'MacBook', { 
 const surface = () => document.querySelector<HTMLElement>('[data-agents-surface]');
 const names = (scope: ParentNode) => [...scope.querySelectorAll('.ib-name')].map((el) => el.textContent);
 const mark = (id: string) => document.querySelector<HTMLElement>(`[data-agent-mark="${id}"]`)!;
+
+test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the keyboard meets them in that order', () => {
+  setInboxAgents([group([agent('ses_s1', { label: 'Dock scheduler retries' })], SELF)]);
+  const pin = { ...threadRow('thr_pin', 'ses_s1', 'Month-end close totals'), project: { id: 'prj_ledger', name: 'ledger' } } as InboxListRow;
+  const release = { id: 'ini_release', name: 'Release', created_at: '2026-11-09T09:00:00.000Z', created_by: 'person', updated_at: '2026-11-09T09:00:00.000Z', deleted_at: null } as never;
+  const tags = { tags: [release], waiting: new Map(), shown: true, tagId: null, onOpen: noop, onCreate: async () => null, onRename: async () => true, onDelete: noop };
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), pins: [pin], tags })} />);
+  const headers = [...document.querySelectorAll<HTMLElement>('[data-sidebar-section]')];
+  expect(headers.map((h) => h.getAttribute('data-sidebar-section'))).toEqual(['pinned', 'agents', 'tags', 'projects']);
+  // Tab follows the page's order: every control of Agents comes before Tags' heading, and every one of Tags' before Projects'.
+  const tagsHeader = headers[2]!;
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const agentControls = [...document.querySelectorAll<HTMLElement>('[data-agents-section] button, [data-agents-head] button')];
+  expect(agentControls.length).toBeGreaterThan(0);
+  for (const control of agentControls) expect(before(control, tagsHeader)).toBe(true);
+  for (const control of document.querySelectorAll<HTMLElement>('[data-tags-section] button')) expect(before(control, headers[3]!)).toBe(true);
+});
 
 test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine a quiet caption with its agents under it, no counts, no ended agent", () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Fix login redirect' }), agent('ses_s2', { host: 'codex', state: 'working' })], SELF), group([agent('ses_m1', { host: 'pi' }), agent('ses_m2', { state: 'ended', live: false })], MAC)]);
@@ -597,7 +615,7 @@ test.skipIf(!hasDom)('Add agent opens New message with "New … session" chosen:
   open('pi', { id: 'prj_bill', root: '/Users/me/code/billing-svc', name: 'billing-svc' });
   await until(() => inDialog('[data-compose-folder="prj_bill"]') !== null, 'the project looked at in To');
   expect(inDialog('[data-compose-start-name]')!.getAttribute('placeholder')).toBe('New Pi session');
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expectFocusOn(inDialog('textarea'), 'the message box');
   unmountAll();
   // Nothing started yet, no project looked at: the first agent in the most recently active project.
   open(null, null);
@@ -694,4 +712,78 @@ test.skipIf(!hasDom)('perf: off screen a mark pauses everything and starts no fi
   unmountAll();
   expect(made.filter((an) => an.playState === 'running' || an.playState === 'paused')).toEqual([]);
   expect([...watcher.seen].filter((seen) => (seen as HTMLElement).hasAttribute?.('data-agent-mark'))).toEqual([]);
+});
+
+// The owner, 2026-11-30: "Shouldn't cloud agents appear in their own section under agents".
+test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption: with one computer too, where its own agents keep no caption', () => {
+  const grok = (id: string) => agent(id, { host: 'cloud-grok', project: null });
+  const groupOf = (el: Element) => el.closest<HTMLElement>('.ib-agents-group')!;
+  const rowsOf = (g: Element) => [...g.querySelectorAll('[data-sidebar-agent]')].map((r) => r.getAttribute('data-sidebar-agent'));
+  const cloudCap = () => surface()!.querySelector('[data-agents-cloud] .ib-agents-cap');
+  // One computer: its agents flat as before, no machine caption; the cloud agent after them under its caption.
+  setInboxAgents([group([agent('ses_a'), grok('cloud.0123456789ab'), agent('ses_b')])]);
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null) })} />);
+  const groups = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
+  expect(groups.map(rowsOf)).toEqual([['ses_a', 'ses_b'], ['cloud.0123456789ab']]);
+  expect(surface()!.querySelector('[data-machine]')).toBeNull();
+  expect(cloudCap()!.textContent).toBe('Cloud agents');
+  expect(groupOf(cloudCap()!)).toBe(groups[1]!);
+  // Plain words, as quiet as a machine's caption, and nothing to press (there is no machine to filter by).
+  expect(cloudCap()!.querySelector('button')).toBeNull();
+  expect(cloudCap()!.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
+  // Only cloud agents: the caption still says what they are.
+  act(() => setInboxAgents([group([grok('cloud.0123456789ab')])]));
+  expect([...surface()!.querySelectorAll('.ib-agents-group')].map(rowsOf)).toEqual([['cloud.0123456789ab']]);
+  expect(cloudCap()!.textContent).toBe('Cloud agents');
+  // Two computers: each its caption and its own agents, then every cloud agent in one group, last.
+  act(() => setInboxAgents([group([agent('ses_s'), grok('cloud.aaaaaaaaaaaa')], SELF), group([grok('cloud.bbbbbbbbbbbb'), agent('ses_l')], MAC)]));
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel([view(SELF, 'Studio'), view(MAC, 'Laptop')]) })} />);
+  const linked = [...surface()!.querySelectorAll<HTMLElement>('.ib-agents-group')];
+  expect(linked.map((g) => g.querySelector('.ib-agents-cap .ib-name')?.textContent)).toEqual(['Studio', 'Laptop', 'Cloud agents']);
+  expect(linked.map(rowsOf)).toEqual([['ses_s'], ['ses_l'], ['cloud.aaaaaaaaaaaa', 'cloud.bbbbbbbbbbbb']]);
+  // No cloud agent left (one local agent): no "Cloud agents" caption.
+  act(() => setInboxAgents([group([agent('ses_s')], SELF)]));
+  expect(cloudCap()).toBeNull();
+});
+
+// A cloud agent paired on a linked machine that is away is still that machine's agent in everything but its group:
+// drawn as away, offered nothing that machine would not take now, and stopped through that machine.
+test.skipIf(!hasDom)('a cloud agent paired on an away linked machine: under "Cloud agents", drawn away, no face picker, Rename… or New message…, and Stop goes to that machine', async () => {
+  const id = 'cloud.bbbbbbbbbbbb';
+  const grok = agent(id, { host: 'cloud-grok', launch: { id, thread_id: 'msg_grok', started: true, run: 'working' } });
+  setInboxAgents([group([agent('ses_s')], SELF), group([grok], MAC)]);
+  const stopped: [string, string | null][] = [];
+  const machines = machinesModel([view(SELF, 'Studio'), view(MAC, 'Laptop', { state: 'offline' })]);
+  mount(
+    <Sidebar
+      {...sidebarProps({
+        machines,
+        onMessageAgent: noop,
+        agentNewMessage: { linked: true },
+        onAgentRename: async () => true,
+        onAgentStop: (a, machine) => stopped.push([a.id, machine]),
+      })}
+    />,
+  );
+  const row = surface()!.querySelector<HTMLElement>(`[data-sidebar-agent="${id}"]`)!;
+  expect(row.closest('[data-agents-cloud]')).not.toBeNull();
+  // Away: the quiet row of an away machine's agent; its face is not set from here (the machine takes no faces).
+  expect(row.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
+  expect(row.querySelector('[data-picks="none"]')).not.toBeNull();
+  // Its menu: Stop only (no Rename…, which that machine does not take, and no New message… to an away machine).
+  const press = async (el: Element) => {
+    await act(async () => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      (el as HTMLElement).click();
+    });
+    await wait(20);
+  };
+  await press(row.querySelector('[data-agent-more]')!);
+  const actions = [...document.querySelectorAll('[data-agent-action]')].map((el) => el.getAttribute('data-agent-action'));
+  expect(actions).toEqual(['stop']);
+  await press(document.querySelector('[data-agent-action="stop"]')!);
+  expect(stopped).toEqual([[id, MAC]]);
 });

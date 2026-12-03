@@ -4,7 +4,7 @@ Approval "inbox-ship-mode" (`.product/approved/inbox-ship-mode/`, look "Glint").
 
 ### Where the person ships
 
-- **The row menu.** A Reviews row about exactly one open pull request has **Ship** first in its right-click menu (`pulls/ShipMenu.tsx`, inside `ReviewsMenu`). A stack's unfolded layer row has it too. A row about several PRs has none, because one ship is one pull request. On a desktop, Ship is a submenu trigger:
+- **The row menu.** A Reviews row about exactly one open pull request has **Ship** in its right-click menu, after Mark reviewed (`pulls/ShipMenu.tsx`, inside `ReviewsMenu`). A stack's unfolded layer row has it too. A row about several PRs has none, because one ship is one pull request. On a desktop, Ship is a submenu trigger:
   - One click ships with the agent already on the review: the live agent of the row's link (`shipTarget`, `pulls/shipStart.ts`). With none, it ships with New review's choice (`pullThreadDefault`).
   - The item's end shows that agent's mark and a chevron.
   - The submenu lists the agents that can take it, in Start a thread's rows (`threadTo.ts`), with the default ticked (`shipOptions`; sections in `shipSections`, `ShipMenu.tsx`):

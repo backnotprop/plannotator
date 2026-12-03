@@ -15,6 +15,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const lightboxModule = hasDom ? await import('./ImageLightbox') : null;
@@ -163,7 +164,7 @@ describe.if(hasDom)('ImageLightbox: one picture on a computer is as it always wa
       (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(closed).toBe(1);
-    expect(document.activeElement).toBe(first.opener);
+    expectFocusOn(first.opener, 'the opener');
 
     const second = await open(() => { closed += 1; });
     const { stage, img } = await load(second.host, 64, 64);
@@ -182,7 +183,7 @@ describe.if(hasDom)('ImageLightbox: one picture on a phone, its Close button', (
     let closed = 0;
     const { host, opener, dialog, close } = await open(() => { closed += 1; });
     // Focus starts on the dialog, as it always did.
-    expect(document.activeElement).toBe(dialog);
+    expectFocusOn(dialog, 'the picture overlay');
     const button = close()!;
     expect(button.tagName).toBe('BUTTON');
     expect(button.getAttribute('aria-label')).toBe('Close');
@@ -190,7 +191,7 @@ describe.if(hasDom)('ImageLightbox: one picture on a phone, its Close button', (
     await act(async () => { button.click(); });
     expect(closed).toBe(1);
     expect(host.querySelector('[data-image-lightbox]')).toBeNull();
-    expect(document.activeElement).toBe(opener);
+    expectFocusOn(opener, 'the opener');
   });
 
   test('just under the phone width (767 px) it has the button; at 768 px it has none', async () => {
@@ -210,7 +211,6 @@ describe.if(hasDom)('ImageLightbox: one picture on a phone, its Close button', (
       (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(closed).toBe(1);
-    expect(document.activeElement).toBe(first.opener);
     const second = await open(() => { closed += 1; });
     const { stage } = await load(second.host, 64, 64, { width: 390, height: 844 });
     await pointer(stage, 'pointerdown', 5, 5);

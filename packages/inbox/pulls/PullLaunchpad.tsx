@@ -14,6 +14,9 @@ import { LaunchpadLiveAsks, type LaunchAsks } from './LaunchpadLiveAsks';
 import { latestPictureItPage } from './usePictureItAsk';
 import { useLaunchpadThread } from './useLaunchpadThread';
 import { shutWord } from './stateWord';
+import { ReviewedToggle } from './ReviewedMark';
+import { DocketToggle } from './DocketMark';
+import type { Toast } from './hiddenPulls';
 
 export interface LaunchpadStart {
   onStart: (opener: HTMLElement) => void;
@@ -57,12 +60,13 @@ export function PullPaneBack({ phone, stacked, onClose }: { phone: boolean; stac
 }
 
 /**
- * The PR's bar: the way back (a phone, a covering pane), the PR's mark, number and repository, Open on GitHub, Close.
+ * The PR's bar: the way back (a phone, a covering pane), the PR's mark, number and repository, Open on GitHub, the
+ * Docket and Reviewed toggles (an open PR's, DocketMark.tsx and ReviewedMark.tsx), Hide, Close.
  * The launchpad's, and an empty thread's for the PR (Start a thread, `PullThreadStart`). A phone's bar gives way as a
  * thread's header does (headFit.ts): `‹ Reviews` shows its chevron alone before the PR's number and repository (its
  * subject) lose their room.
  */
-export function PullBar({ stack, pr, phone, stacked, onClose, onHide }: { stack: InboxPullStack; pr: InboxPull; phone: boolean; stacked: boolean; onClose: () => void; onHide?: () => void }) {
+export function PullBar({ stack, pr, phone, stacked, onClose, onHide, onToast }: { stack: InboxPullStack; pr: InboxPull; phone: boolean; stacked: boolean; onClose: () => void; onHide?: () => void; onToast?: Toast }) {
   const forge = forgeName(stack);
   const repo = stack.host === 'github.com' ? stack.repo : `${stack.host}/${stack.repo}`;
   const bar = useRef<HTMLDivElement>(null);
@@ -85,6 +89,8 @@ export function PullBar({ stack, pr, phone, stacked, onClose, onHide }: { stack:
         <Icon name="external" size={15} />
         {phone ? <span className="ib-sr">Open on {forge}</span> : `Open on ${forge}`}
       </a>
+      <DocketToggle pr={pr} phone={phone} onToast={onToast} />
+      <ReviewedToggle pr={pr} phone={phone} onToast={onToast} />
       {onHide && (
         <Tip content={`Hide from your lists. It stays open on ${forge}.`}>
           <button type="button" className="ib-pr-ext" onClick={onHide} data-pulls-hide="">
@@ -125,6 +131,7 @@ export function PullLaunchpad({
   onPicture,
   onAsked,
   onHide,
+  onToast,
   foot,
 }: {
   stack: InboxPullStack;
@@ -148,6 +155,8 @@ export function PullLaunchpad({
   onPicture: (threadId: string, page: LaunchPicturePage) => void;
   onAsked: () => void;
   onHide?: () => void;
+  /** The Reviewed toggle's refusal (ReviewedMark.tsx). */
+  onToast?: Toast;
   foot: ReactNode;
 }) {
   const forge = forgeName(stack);
@@ -210,7 +219,7 @@ export function PullLaunchpad({
   );
   return (
     <section className="ib-pane ib-prpane ib-lp" aria-labelledby={titleId} data-pulls-stack={stack.id} data-launchpad="">
-      <PullBar stack={stack} pr={pr} phone={phone} stacked={stacked} onClose={onClose} onHide={onHide} />
+      <PullBar stack={stack} pr={pr} phone={phone} stacked={stacked} onClose={onClose} onHide={onHide} onToast={onToast} />
       <div className="ib-pr-body ib-lp-body">
         <div className="ib-lp-wrap">
           <h2 id={titleId} ref={heading} tabIndex={-1} className="ib-pr-h" dir="auto">

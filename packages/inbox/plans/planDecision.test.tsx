@@ -13,6 +13,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const realFrame = hasDom ? window.requestAnimationFrame : undefined;
@@ -103,7 +104,7 @@ test.skipIf(!hasDom)('the decision’s mark by keyboard: focus opens its card, T
   // Dismiss goes with its notice: focus is on the mark, not lost, and the card keeps the decision.
   await act(async () => dismiss.click());
   await settle();
-  expect(document.activeElement).toBe(mark);
+  expectFocusOn(mark, 'the decision mark');
   expect(card()?.querySelector('[data-plan-approval="moved"]') ?? null).toBeNull();
   expect(card()).not.toBeNull();
   // Escape from inside the card: it closes, and focus handed back to the mark does not open it again.
