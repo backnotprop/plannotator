@@ -273,6 +273,7 @@ import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
+import { createInboxBgTasks } from "./inbox-bg-tasks";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake, type T3Connect } from "./inbox-t3-wake";
 import { createInboxOrcaWake, orcaWakeHold } from "./inbox-orca-chat-wake";
@@ -1302,6 +1303,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
   const serverSession = createServerSessionNonce();
+  const bgTasks = createInboxBgTasks(store);
   // The requests the device door hands in, in-process, after it checked the device's token (inbox-devices.ts
   // `toWindow`), with the device that asked: a paired phone answers a permission prompt as a window does; a linked
   // machine does for a press in a window there (`window`), and may start, stop or trust for one (remote launch).
@@ -5280,6 +5282,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       live.stateChanged(session, host, body);
       return json({ ok: true });
     }
+    const tasks = bgTasks.bridgeEvent(session, body);
+    if (tasks) return tasks;
     // An item this session took for a session its conversation continues is recorded for that one, the session
     // the thread knows (`continues`, inbox-continuations.ts).
     const acting = typeof body.id === "string" ? live.actingFor(session, body.id) : session;
@@ -9449,6 +9453,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // person's signed-in dev app; another site's page is refused, reads included.
       const liveAnswer = await liveSites.route(req, path, via);
       if (liveAnswer) return liveAnswer;
+      // What each agent session still runs in the background, for a thread's strip (inbox-bg-tasks.ts).
+      const tasksRoute = bgTasks.route(req, path, serverSession);
+      if (tasksRoute) return tasksRoute;
 
       // Step 8: the live sessions of a thread's project, and New message.
       // Session labels (issue #2450) ride these two.
