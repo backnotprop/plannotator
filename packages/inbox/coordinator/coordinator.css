@@ -18,7 +18,9 @@
 /* A pane like the others (inbox.css `.ib-main > .ib-pane`): the same card, and a header the chat's own height
    (`.ib-phead`, 46 px with its hairline), so both headers share one row. */
 .ib-main > .ib-co-side { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); overflow: hidden; }
-.ib-main > .ib-co-side:last-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+/* Against the window's right edge the coordinator's last pane (its list, or its page) keeps the gap and corners the chat
+   has beside it (flat window: both are 0), so the two panes read as a pair rather than one running off the edge. */
+.ib-main > :is(.ib-co-side, .ib-co-page):last-child { margin-right: var(--ib-pane-gap); border-radius: var(--ib-pane-r); }
 .ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -103,16 +105,21 @@
 .ib-co-tsteps { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-co-card { padding-left: 28px; max-width: 560px; }
 
-/* A flagged question: its words, and the person's two answers in one row. */
-.ib-co-flag { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 4px 4px 2px; font-size: var(--ib-fs-13, 13px); }
+/* A flagged question: the question and the person's two answers on the first line, the reason muted beneath the
+   question on its left edge (at most two lines). Both are cut after a whole word when short of room. */
+.ib-co-flag {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ic q acts" ". why ."; align-items: center;
+  column-gap: 10px; row-gap: 2px; padding: 5px 4px 5px 2px; font-size: var(--ib-fs-13, 13px);
+}
 .ib-co-loose { margin: -6px 0 12px; }
-.ib-co-flagic { flex: none; color: var(--muted-foreground); }
-.ib-co-flagq { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
-.ib-co-flagq > :first-child, .ib-co-flagq { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Why, after the question: cut after a whole word when the row is short of room (as the list's status line). */
-.ib-co-flagwhy { min-width: 0; color: var(--muted-foreground); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; white-space: normal; overflow-wrap: normal; }
-.ib-co-flagacts { flex: none; display: inline-flex; gap: 4px; }
-.ib-co-flagdone { flex: none; color: var(--muted-foreground); }
+.ib-co-flagic { grid-area: ic; color: var(--muted-foreground); }
+.ib-co-flagq { display: contents; }
+.ib-co-flagt, .ib-co-flagwhy { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: normal; }
+.ib-co-flagt { grid-area: q; -webkit-line-clamp: 1; line-clamp: 1; }
+.ib-co-flagwhy { grid-area: why; color: var(--muted-foreground); -webkit-line-clamp: 2; line-clamp: 2; }
+.ib-co-flagwhy:empty { display: none; }
+.ib-co-flagacts { grid-area: acts; display: inline-flex; gap: 4px; }
+.ib-co-flagdone { grid-area: acts; color: var(--muted-foreground); }
 
 /* Buttons: the Inbox's quiet ones. */
 .pn-inbox .ib-co-btn {

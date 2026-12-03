@@ -107,7 +107,7 @@ function FlagLine({ coordinator, line, flag }: { coordinator: InboxCoordinator; 
     <div className="ib-co-flag" data-co-flag={flag.question_id} data-co-decided={flag.decision ?? undefined} {...(line ? linkHandlers(line.id) : {})}>
       <Icon name="minus" size={14} className="ib-co-flagic" />
       <span className="ib-co-flagq" dir="auto">
-        {flag.question ? `“${flag.question}”` : line ? titleOf(line.row) : null}
+        <span className="ib-co-flagt">{flag.question ? `“${flag.question}”` : line ? titleOf(line.row) : null}</span>
         <span className="ib-co-flagwhy">{flag.why}</span>
       </span>
       {flag.decision ? (
