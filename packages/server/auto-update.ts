@@ -1174,12 +1174,37 @@ export function runUpdateHost(env: NodeJS.ProcessEnv = process.env): Promise<num
     try {
       // windowsHide with no inherited handle: CREATE_NO_WINDOW.
       const child = spawn(file, args, { stdio: "ignore", env, windowsHide: true });
-      child.on("error", () => resolve(1));
+      child.on("error", (err) => {
+        if (child.pid === undefined) abortHostLaunch(env, err);
+        resolve(1);
+      });
       child.on("exit", (code) => resolve(code ?? 1));
-    } catch {
+    } catch (err) {
+      abortHostLaunch(env, err);
       resolve(1);
     }
   });
+}
+
+/**
+ * The host could not start PowerShell: Failed with Try again at once, as a
+ * spawn that fails reads on every platform (launchInstaller), instead of
+ * after the reaper's grace. Only while the lock is still this launch's (its
+ * handoff token): a lock the launcher has not named yet, or another run's, is
+ * left to the reaper.
+ */
+function abortHostLaunch(env: NodeJS.ProcessEnv, err: unknown): void {
+  const lockPath = env.PLANNOTATOR_UPDATE_LOCK;
+  const resultPath = env.PLANNOTATOR_UPDATE_RESULT;
+  if (!lockPath || !resultPath || !env.PLANNOTATOR_UPDATE_HANDOFF) return;
+  const lock = readLock(lockPath);
+  if (!lock || !lock.content.trimEnd().endsWith(` run=${env.PLANNOTATOR_UPDATE_HANDOFF}`)) return;
+  const dataDir = join(lockPath, "..");
+  log(`could not start the installer: ${err instanceof Error ? err.message : String(err)}`, dataDir);
+  try {
+    writeFileSync(resultPath, JSON.stringify({ version: (env.PLANNOTATOR_UPDATE_VERSION ?? "").replace(/^v/, ""), exitCode: -1 }) + "\n");
+  } catch {}
+  removeJudgedLock(lockPath, lock);
 }
 
 export function launchInstaller(launch: InstallerLaunch): void {

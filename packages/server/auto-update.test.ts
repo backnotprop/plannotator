@@ -812,6 +812,28 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
     expect(installerBaseEnv(inherited, "linux")).toBe(inherited);
   }, 60_000);
 
+  test("an update host that cannot start PowerShell reads as Failed at once, and leaves another run's lock alone", async () => {
+    const paths = autoUpdatePaths(dataDir);
+    const env = {
+      PLANNOTATOR_UPDATE_HANDOFF: "0123abcd",
+      PLANNOTATOR_UPDATE_LOCK: paths.lock,
+      PLANNOTATOR_UPDATE_RESULT: paths.result,
+      PLANNOTATOR_UPDATE_LOG: paths.log,
+      PLANNOTATOR_UPDATE_VERSION: "v0.28.0",
+      // A Windows folder with no PowerShell in it: the host's spawn fails.
+      SystemRoot: join(dataDir, "no-windows"),
+    };
+    writeFileSync(paths.lock, "pid=1 group=1 host=h boot= pidns= run=ffff0000\n");
+    expect(await runUpdateHost(env)).toBe(1);
+    expect(existsSync(paths.lock)).toBe(true);
+    expect(existsSync(paths.result)).toBe(false);
+
+    writeFileSync(paths.lock, `pid=${process.pid} group=${process.pid} host=h boot= pidns= run=0123abcd\n`);
+    expect(await runUpdateHost(env)).toBe(1);
+    expect(existsSync(paths.lock)).toBe(false);
+    expect(JSON.parse(readFileSync(paths.result, "utf8"))).toEqual({ version: "0.28.0", exitCode: -1 });
+  });
+
   // A person must never see a console window open for a detached update. The
   // watcher lists every visible top-level window on this desktop every 50 ms.
   // First a console started to be seen must be seen (else a pass proves
