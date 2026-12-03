@@ -152,7 +152,7 @@ describe("on", () => {
   });
 });
 
-describe("the person's parts and the trial's dev route", () => {
+describe("the person's parts", () => {
   const made = (coordinators: ReturnType<typeof setup>["coordinators"]) => coordinators.make({ thread_id: "msg_chat", name: null }).id;
   const at = (id: string, action: string) => `/api/inbox/coordinators/${id}/${action}`;
 
@@ -163,7 +163,6 @@ describe("the person's parts and the trial's dev route", () => {
       ["instructions", { instructions: "Mine" }],
       ["settings", { settings: { max_open: 2 } }],
       ["flags", { thread_id: "msg_x", question_id: "q1", decision: "kept" }],
-      ["dev-set", { summary: "From an agent" }],
     ];
     for (const [action, body] of bodies) {
       expect((await call(at(id, action), { body, window: false }))?.json.code).toBe("window_only");
@@ -218,60 +217,25 @@ describe("the person's parts and the trial's dev route", () => {
     expect(coordinators.get(id)?.settings?.looks_after).toEqual(["prj_a", "prj_b"]);
   });
 
-  test("the dev route adds only threads on this computer: one unknown thread refuses the whole add", async () => {
+  test("flags: the person dismisses or keeps what the coordinator flagged, by the question's id; an ended coordinator takes no writes", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
-    const res = await call(at(id, "dev-set"), { body: { add: [{ thread_id: "msg_a" }, { thread_id: "msg_elsewhere" }] } });
-    expect(res).toMatchObject({ status: 422, json: { code: "validation_error", field: "thread_id" } });
-    expect(coordinators.get(id)?.managed).toEqual([]);
-  });
-
-  test("flags: the person dismisses or keeps what the coordinator flagged; an ended coordinator takes no writes", async () => {
-    const { call, coordinators } = setup();
-    const id = made(coordinators);
-    const set = await call(at(id, "dev-set"), {
-      body: { add: [{ thread_id: "msg_dry", from_message_id: "msg_say" }], flags: [{ thread_id: "msg_dry", question_id: "msg_q1", why: "The run moved to Studio.", question: "Which Node version?" }] },
-    });
-    expect(set?.json.coordinator.managed[0].flagged[0]).toMatchObject({ question_id: "msg_q1", why: "The run moved to Studio.", question: "Which Node version?", decision: null });
-    const kept = await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1", decision: "kept" } });
-    expect(kept?.json.coordinator.managed[0].flagged[0]).toMatchObject({ decision: "kept", decided_at: expect.any(String) });
-    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q2", decision: "kept" } }))).toMatchObject({ status: 404, json: { code: "flag_not_found" } });
-    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1", decision: "later" } }))?.status).toBe(422);
+    coordinators.add(id, { thread_id: "msg_dry", how: "started", from_message_id: "msg_say" });
+    // A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
+    coordinators.flag(id, "msg_dry", { question_id: "msg_q1/q-9a1c", why: "The run moved to Studio.", question: "Which Node version?" });
+    const kept = await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "kept" } });
+    expect(kept?.json.coordinator.managed[0].flagged[0]).toMatchObject({ question_id: "msg_q1/q-9a1c", decision: "kept", decided_at: expect.any(String) });
+    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-2", decision: "kept" } }))).toMatchObject({ status: 404, json: { code: "flag_not_found" } });
+    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "later" } }))?.status).toBe(422);
+    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "a/b/c", decision: "kept" } }))?.status).toBe(422);
     coordinators.end(id);
     expect((await call(at(id, "instructions"), { body: { instructions: "x" } }))).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
-    expect((await call(at(id, "dev-set"), { body: { summary: "x" } }))?.json.code).toBe("coordinator_ended");
+    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "dismissed" } }))?.json.code).toBe("coordinator_ended");
   });
 
-  test("the dev route: the coordinator's parts, cleaned and capped; a thread it does not hold is refused", async () => {
+  test("the window's temporary dev route is gone: the coordinator writes through its own commands", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
-    const res = await call(at(id, "dev-set"), {
-      body: {
-        add: [{ thread_id: "msg_a" }, { thread_id: "msg_b", how: "adopted" }],
-        status_lines: [{ thread_id: "msg_a", text: `tests red\nsince 08:50\u0000 ${"x".repeat(200)}` }],
-        summary: Array.from({ length: 12 }, (_, i) => `Line ${i}`).join("\n"),
-        activity: Array.from({ length: 50 }, (_, i) => ({ kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` })),
-        point: "msg_b",
-      },
-    });
-    for (let i = 50; i < 105; i++) coordinators.log(id, { kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` });
-    expect((await call(at(id, "dev-set"), { body: { activity: Array.from({ length: 51 }, () => ({ kind: "note", text: "x" })) } }))?.status).toBe(422);
-    expect(res?.status).toBe(200);
-    const c = { ...res?.json.coordinator, activity: coordinators.get(id)!.activity };
-    expect(c.managed.map((m: { thread_id: string; how: string }) => [m.thread_id, m.how])).toEqual([["msg_a", "started"], ["msg_b", "adopted"]]);
-    expect(c.managed[0].status_line.text.startsWith("tests red since 08:50 x")).toBe(true);
-    expect(Array.from(c.managed[0].status_line.text as string).length).toBe(120);
-    expect(c.summary.text.split("\n")).toHaveLength(8);
-    expect(c.activity).toHaveLength(100);
-    expect(c.activity[0].text).toBe("Rewrote 5");
-    expect(c.pointed).toEqual({ thread_id: "msg_b", at: expect.any(String) });
-    expect((await call(at(id, "dev-set"), { body: { status_lines: [{ thread_id: "msg_z", text: "x" }] } }))?.json.code).toBe("thread_not_held");
-    expect((await call(at(id, "dev-set"), { body: { point: "msg_z" } }))?.status).toBe(409);
-    expect((await call(at(id, "dev-set"), { body: { activity: [{ kind: "hack", text: "x" }] } }))?.status).toBe(422);
-    expect((await call(at(id, "dev-set"), { body: { add: "msg_a" } }))?.status).toBe(422);
-    // Its pass: begun with how many threads, then ended; a pass that is not one is refused.
-    expect((await call(at(id, "dev-set"), { body: { pass: { threads: 13 } } }))?.json.coordinator.pass).toEqual({ started_at: expect.any(String), threads: 13, ended_at: null });
-    expect((await call(at(id, "dev-set"), { body: { pass: "done" } }))?.json.coordinator.pass.ended_at).toEqual(expect.any(String));
-    expect((await call(at(id, "dev-set"), { body: { pass: { threads: "all" } } }))?.status).toBe(422);
+    expect(await call(at(id, "dev-set"), { body: { summary: "x" } })).toBeNull();
   });
 });

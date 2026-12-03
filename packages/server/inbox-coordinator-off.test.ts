@@ -86,11 +86,16 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
   expect((await fetch(`${base}/api/inbox/coordinators`, { headers: window })).status).toBe(404);
   expect((await make(window, { thread_id: chat.thread_id, serverSession: server.serverSession })).status).toBe(404);
   expect((await fetch(end, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession }) })).status).toBe(404);
-  // The window's other writes, and the trial's temporary dev route, are not there either.
-  for (const action of ["instructions", "settings", "flags", "dev-set"]) {
+  // The window's other writes are not there either.
+  for (const action of ["instructions", "settings", "flags"]) {
     const res = await fetch(end.replace(/end$/, action), { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, instructions: "x", summary: "x" }) });
     expect(res.status).toBe(404);
   }
+  // Nor the coordinator's commands (`plannotator inbox coordinator`): the plain 404, the chat's own session too.
+  const agentCall = (session: string, body: Record<string, unknown>) =>
+    fetch(`${base}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session }, ...body }) });
+  const offAnswer = await agentCall("launch:lch_test", { verb: "summary", text: "x" });
+  expect([offAnswer.status, await offAnswer.json()]).toEqual([404, { error: "Not found", code: "not_found" }]);
   expect(existsSync(file)).toBe(false);
   // Nor is the switch named in the settings answer (the window's, a cloud agent's) or a save's answer.
   const settings = async () => ((await (await fetch(`${base}/api/inbox/settings`)).json()) as { experimental: Record<string, unknown> }).experimental;
@@ -121,6 +126,14 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     expect((await fetch(instructions, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ instructions: "Mine" }) })).status).toBe(403);
     const saved = await fetch(instructions, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, instructions: "Propose first." }) });
     expect(((await saved.json()) as { coordinator: { instructions: { text: string } } }).coordinator.instructions.text).toBe("Propose first.");
+    // On, the coordinator's commands answer the session that owns the chat (here the session it is addressed to), and
+    // no other; its summary lands in the record.
+    expect((await agentCall("ses_someone_else", { verb: "list" })).status).toBe(403);
+    const listed2 = await agentCall("launch:lch_test", { verb: "list" });
+    expect([listed2.status, ((await listed2.json()) as { json: { open: number } }).json.open]).toEqual([200, 0]);
+    expect((await agentCall("launch:lch_test", { verb: "summary", text: "Nothing open yet." })).status).toBe(200);
+    const after = (await (await fetch(`${base}/api/inbox/coordinators`, { headers: window })).json()) as { coordinators: { summary?: { text: string } }[] };
+    expect(after.coordinators[0]!.summary?.text).toBe("Nothing open yet.");
   } finally {
     await stream.stop();
   }
