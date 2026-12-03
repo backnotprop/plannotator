@@ -23,7 +23,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { openSync, closeSync, readSync, statSync } from "node:fs";
+import { openSync, closeSync, existsSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { antigravityLoopbackAddress, isAntigravityConversationId, isAntigravityToken } from "@plannotator/core/inbox-types";
@@ -257,19 +257,16 @@ export function antigravitySummaryRow(path: string, conversation: string, wal: b
       db.close();
     }
   };
+  // With no `-wal` (cleanly checkpointed) the file is read immutable, and only then: a read-only open of a WAL
+  // database either fails there (SQLITE_CANTOPEN, macOS) or makes a `-shm` beside it (Linux), and this must never
+  // write in another program's folder. With a `-wal` there, immutable would miss what is not checkpointed yet, so it
+  // is read read-only (the `-shm` is already there); a busy or locked database is being written and is left alone.
+  // A rollback journal beside it means a write is under way (or was cut short): immutable would read a half-written file.
+  if (!wal && existsSync(`${path}-journal`)) return null;
   try {
-    return read(new Database(path, { readonly: true }));
-  } catch (error) {
-    // Read-only cannot open a WAL database whose `-wal` and `-shm` are gone (cleanly checkpointed): SQLITE_CANTOPEN.
-    // Immutable reads it then, and only then: with a `-wal` there it would miss what is not checkpointed yet, and a
-    // busy or locked database is being written.
-    const code = (error as { code?: unknown; errno?: unknown } | null)?.code;
-    if (wal || !(code === "SQLITE_CANTOPEN" || (error as { errno?: unknown } | null)?.errno === 14)) return null;
-    try {
-      return read(new Database(`${pathToFileURL(path).href}?mode=ro&immutable=1`, { readonly: true }));
-    } catch {
-      return null;
-    }
+    return read(new Database(wal ? path : `${pathToFileURL(path).href}?mode=ro&immutable=1`, { readonly: true }));
+  } catch {
+    return null;
   }
 }
 

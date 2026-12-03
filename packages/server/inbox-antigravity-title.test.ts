@@ -238,10 +238,8 @@ describe("the files, when the server is away", () => {
 
     const clean = checkpointedCopy([{ id: ONE, preview: "Checkpointed" }]);
     expect(existsSync(`${clean.path}-wal`)).toBe(false);
-    // Read-only cannot open it, so it is read immutable…
+    // With no -wal it is read immutable, on every platform (a read-only open fails on macOS and writes a -shm on Linux).
     expect(antigravitySummaryRow(clean.path, ONE, false)).toEqual({ title: "", preview: "Checkpointed" });
-    // …and only then: a call that says a -wal is there never falls back to immutable.
-    expect(antigravitySummaryRow(clean.path, ONE, true)).toBeNull();
     // Reading left no -wal or -shm behind.
     expect(existsSync(`${clean.path}-wal`) || existsSync(`${clean.path}-shm`)).toBe(false);
   });
