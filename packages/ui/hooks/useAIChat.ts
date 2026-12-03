@@ -387,12 +387,7 @@ export function useAIChat({
       await pendingAbort;
       if (pendingAbortRef.current === pendingAbort) pendingAbortRef.current = null;
     }
-    if (epoch !== sessionEpochRef.current || stopGeneration !== stopGenerationRef.current) return;
-    previous?.abort();
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setError(null);
+    if (epoch !== sessionEpochRef.current) return;
 
     const questionId = generateId('ai-question');
     paramsByQuestionRef.current.set(questionId, params);
@@ -407,6 +402,22 @@ export function useAIChat({
       selectedCode: params.selectedCode,
       createdAt: Date.now(),
     };
+
+    // Stop was pressed while this question waited for the previous answer to
+    // close. Its asker has already let go of the words, so keep the question in
+    // the thread as a stopped answer that retry() can send, and send nothing.
+    if (stopGeneration !== stopGenerationRef.current) {
+      updateMessages(prev => [...prev, {
+        question,
+        response: { questionId, text: '', isStreaming: false, createdAt: Date.now() },
+      }]);
+      return;
+    }
+    previous?.abort();
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
 
     const response: AIResponse = {
       questionId,
