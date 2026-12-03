@@ -13,6 +13,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { isCommentSubmitKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxComposerField } = (hasDom ? await import('./components/ComposerField') : {}) as typeof import('./components/ComposerField');
@@ -50,10 +51,18 @@ let realFetch: typeof fetch;
 let words = '';
 let client: QueryClient;
 let archivedReads = 0;
+/** The keys the list left to the field's own key handler (the host's: a newline, a send), and the sends they made. */
+let hostKeys: string[] = [];
+let sends = 0;
+/** The host's send key: Cmd/Ctrl+Enter, and with this on a plain Enter too (a comment box with "Enter saves"). */
+let enterSends = false;
 
 beforeEach(() => {
   realFetch = globalThis.fetch;
   archivedReads = 0;
+  hostKeys = [];
+  sends = 0;
+  enterSends = false;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/threads/archived')) {
@@ -99,6 +108,10 @@ function Box({ reply = true, floating = false }: { reply?: boolean; floating?: b
             mentionThread={reply ? HERE : undefined}
             mentionReach={floating ? 'typed' : 'all'}
             textareaRef={{ current: null }}
+            onKeyDown={(event) => {
+              hostKeys.push(`${event.metaKey || event.ctrlKey ? 'Mod+' : ''}${event.key}`);
+              if (isCommentSubmitKey(event, enterSends)) sends++;
+            }}
           />
         </div>
       </div>
@@ -130,8 +143,8 @@ async function type(text: string, caret = text.length) {
   });
 }
 
-function key(name: string): boolean {
-  const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
+function key(name: string, init: KeyboardEventInit & { keyCode?: number } = {}): boolean {
+  const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
   act(() => void field().dispatchEvent(event));
   return event.defaultPrevented;
 }
@@ -162,6 +175,45 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     // Mentioned once: the next `[[` offers it no more.
     await type(`${words}and [[rate`);
     expect(titles()).toEqual(['Rate card for the API']);
+  });
+
+  test("with no row active Enter goes on to the field's own key handler; with one active Enter picks it, and Cmd or Ctrl+Enter still goes on to send", async () => {
+    draw();
+    await type('Same as [[rate');
+    expect(key('Enter')).toBe(false);
+    expect(hostKeys).toEqual(['Enter']);
+    expect(words).toBe('Same as [[rate');
+    // The arrow is the list's.
+    expect(key('ArrowDown')).toBe(true);
+    expect(hostKeys).toEqual(['Enter']);
+    expect(key('Enter', { metaKey: true })).toBe(false);
+    expect(key('Enter', { ctrlKey: true })).toBe(false);
+    expect(hostKeys).toEqual(['Enter', 'Mod+Enter', 'Mod+Enter']);
+    expect(sends).toBe(2);
+    expect(tokens()).toEqual([]);
+    // A plain Enter picks the active row, and the field's handler never sees it.
+    expect(key('Enter')).toBe(true);
+    expect(hostKeys).toHaveLength(3);
+    expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
+  });
+
+  test("the Enter that accepts an input method's word neither picks the active row nor sends (isComposing, and Safari's keyCode 229)", async () => {
+    // The strictest host: one where a plain Enter sends.
+    enterSends = true;
+    draw();
+    await type('Same as [[rate');
+    key('ArrowDown');
+    const imeEnters: (KeyboardEventInit & { keyCode?: number })[] = [{ isComposing: true }, { keyCode: 229 }];
+    for (const init of imeEnters) {
+      expect(key('Enter', init)).toBe(false);
+      expect(words).toBe('Same as [[rate');
+      expect(tokens()).toEqual([]);
+    }
+    expect(sends).toBe(0);
+    // The row stays active: the plain Enter after the word is accepted picks it.
+    expect(key('Enter')).toBe(true);
+    expect(tokens()).toEqual([[`ib-mention:${RATE}`, 'Rate limit for the public API']]);
+    expect(sends).toBe(0);
   });
 
   test('a pick inside punctuation, with words after it, stays where it was typed: no space after the opener, none before the closer', async () => {
@@ -312,6 +364,22 @@ describe.skipIf(!hasDom)('the [[ thread picker', () => {
     expect(list()).not.toBeNull();
     // The layer itself holds the list's anchor (not the `.pn-inbox` the box draws inside the layer).
     expect(list()!.closest('.ib-skanchor')?.parentElement).toBe(layer);
+  });
+
+  test("on a computer a floating draft's list is drawn at the Inbox's root, as every other field's is, not in the draft's layer", async () => {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    // No `ib-rf-over`: only a phone with a draft open raises the layer.
+    const layer = document.createElement('div');
+    layer.className = 'ib-rf-layer';
+    host.appendChild(layer);
+    root = createRoot(layer);
+    act(() => root!.render(<Box floating />));
+    await type('Same as [[rate');
+    const anchor = list()!.closest('.ib-skanchor')!;
+    expect(anchor.parentElement).not.toBe(layer);
+    expect(anchor.parentElement).toBe(field().closest<HTMLElement>('.pn-inbox'));
   });
 
   test('a pick made for a query that has grown since (dictation, not yet through React) writes nothing', async () => {
