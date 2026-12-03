@@ -7,11 +7,32 @@ import { useSyncExternalStore } from 'react';
 import type { MarksChoice } from './listLook';
 import { inboxUrl, machineOf } from './inboxUrl';
 
+/** A project's icon picked with Set icon…: one of the eight colours and a glyph's name (none: its letters). */
+export interface ProjectLook {
+  hue: number;
+  glyph?: string;
+}
+
+/** What the project menu's Set icon… hands on: a picture file, null to take it away, or an icon (null: the letters). */
+export type ProjectIconPick = File | null | { look: ProjectLook | null };
+
 interface KnownProject {
   name: string;
   /** When its picture was set (Set picture…), from the Inbox's projects; absent when none. */
   picture?: number;
+  /** Its icon (Set icon…); absent when none, and from an older Inbox (a linked one draws its letters). */
+  look?: ProjectLook;
 }
+
+/** A look as a list read brings it, or undefined: anything else (a newer shape, a bad colour) is passed over. */
+function lookOf(value: unknown): ProjectLook | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { hue, glyph } = value as { hue?: unknown; glyph?: unknown };
+  if (typeof hue !== 'number' || !Number.isInteger(hue) || hue < 0 || hue > 7) return undefined;
+  return typeof glyph === 'string' && glyph ? { hue, glyph } : { hue };
+}
+
+const sameLook = (a: ProjectLook | undefined, b: ProjectLook | undefined) => a?.hue === b?.hue && a?.glyph === b?.glyph;
 const projects = new Map<string, KnownProject>();
 let projectsVersion = 0;
 const projectListeners = new Set<() => void>();
@@ -55,7 +76,7 @@ function notifySessions(): void {
 }
 
 /** The Inbox's projects as a list read brought them: their names and when each one's picture was set; `rows`: its sessions' projects. */
-export function learnProjects(list: readonly { id: string; name: string; picture?: number }[], rows: readonly SessionsRow[] = []): void {
+export function learnProjects(list: readonly { id: string; name: string; picture?: number; look?: unknown }[], rows: readonly SessionsRow[] = []): void {
   let sessionsChanged = false;
   for (const row of rows) {
     const sessions: [string | null | undefined, 0 | 1][] = [
@@ -79,8 +100,9 @@ export function learnProjects(list: readonly { id: string; name: string; picture
   for (const project of list) {
     const before = projects.get(project.id);
     const picture = typeof project.picture === 'number' ? project.picture : undefined;
-    if (before && before.name === project.name && before.picture === picture) continue;
-    projects.set(project.id, picture === undefined ? { name: project.name } : { name: project.name, picture });
+    const look = lookOf(project.look);
+    if (before && before.name === project.name && before.picture === picture && sameLook(before.look, look)) continue;
+    projects.set(project.id, { name: project.name, ...(picture === undefined ? {} : { picture }), ...(look ? { look } : {}) });
     changed = true;
   }
   if (changed) notifyProjects();
@@ -96,6 +118,11 @@ export function hasSetPicture(projectId: string): boolean {
   return projects.get(projectId)?.picture !== undefined;
 }
 
+/** The project's icon picked with Set icon…, or null (none, or a linked Inbox from before icons). */
+export function knownLook(projectId: string): ProjectLook | null {
+  return projects.get(projectId)?.look ?? null;
+}
+
 export function useKnownProjects(): number {
   return useSyncExternalStore(
     (listener) => {
@@ -109,7 +136,7 @@ export function useKnownProjects(): number {
 
 /**
  * The project picture's address, or null when there is nothing to ask for: no picture set and both picture switches
- * off. A linked machine's project asks that machine, through this Inbox's forward (`inboxUrl`). `v` is the browser's
+ * off, or no picture set and an icon picked (Set icon…). A linked machine's project asks that machine, through this Inbox's forward (`inboxUrl`). `v` is the browser's
  * cache key: it changes when a picture is set or taken away, or a switch moves. `logo=1` asks for the repo's logo
  * whatever the saved look says, so a look drawn before it is saved (the list dialog's Detailed card) shows its logos,
  * and its picture is the one the list then keeps in the cache. GitHub pictures the Inbox takes from the saved look only.
@@ -117,7 +144,8 @@ export function useKnownProjects(): number {
 export function projectPictureUrl(projectId: string, marks: MarksChoice): string | null {
   if (!projectId) return null;
   const set = projects.get(projectId)?.picture;
-  if (set === undefined && !marks.logo && !marks.github) return null;
+  // An icon picked with Set icon… is drawn before the repo's logo and the GitHub picture: neither is asked for.
+  if (set === undefined && ((!marks.logo && !marks.github) || projects.get(projectId)?.look)) return null;
   return inboxUrl(`/projects/${encodeURIComponent(projectId)}/picture`, `v=${set ?? 0}-${marks.logo ? 1 : 0}${marks.github ? 1 : 0}${marks.logo ? '&logo=1' : ''}`, machineOf(projectId));
 }
 

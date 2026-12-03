@@ -11,13 +11,20 @@
  *    after a week (the kept one is served if that fails). A failed fetch is remembered for an hour.
  * 4. None: the window draws the letters.
  *
+ * Beside them, a project's icon picked in its ⋯ menu's Set icon… (a Pierre glyph on one of the letter marks' eight
+ * colours, or its letters on one of them): kept in `looks.json` in the same folder and sent with the project
+ * (`look`), drawn by the window with no picture asked. An older Inbox reads only `upload/` and `github/`, so it
+ * passes over the file and draws what it drew before. The person's last pick wins: keeping a look takes the uploaded
+ * picture away, and keeping a picture takes the look away. Should both be there (an older Inbox on the same data dir
+ * set a picture after a look), the picture wins: the window draws it before a look.
+ *
  * The window's CSP stays `img-src 'self' data: blob:`: every picture is served from the Inbox's own origin.
  *
  * Under the test sandbox (`PLANNOTATOR_TEST_SANDBOX`) with no fetcher given, nothing is fetched: only a kept picture
  * is served, so tests and scratch runs never ask GitHub.
  */
 
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sniffImageContentType } from "@plannotator/shared/review-image";
 import type { InboxProjectRepo } from "@plannotator/core/inbox-types";
@@ -45,6 +52,29 @@ export interface ProjectPictureOptions {
   repoMs?: number;
   /** Where `PLANNOTATOR_TEST_SANDBOX` is read (default `process.env`). */
   env?: Readonly<Record<string, string | undefined>>;
+}
+
+/**
+ * A project's icon (Set icon…): one of the letter marks' eight colours (0 to 7, `hue`) and, with it, a Pierre glyph's
+ * name (`glyph`), or no glyph for the project's letters on that colour. The window keeps the glyphs it offers
+ * (packages/inbox/projectGlyphs.tsx); a name it does not know (one a newer Inbox offers, or one since dropped) draws
+ * the letters on that colour, so the name is checked here for its shape only.
+ */
+export interface ProjectLook {
+  hue: number;
+  glyph?: string;
+}
+const GLYPH_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** A look as the window sends it, or kept on disk: `{ hue, glyph? }`, null for none, undefined when it is neither. */
+export function parseProjectLook(value: unknown): ProjectLook | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { hue, glyph } = value as { hue?: unknown; glyph?: unknown };
+  if (typeof hue !== "number" || !Number.isInteger(hue) || hue < 0 || hue > 7) return undefined;
+  if (glyph === undefined || glyph === null) return { hue };
+  if (typeof glyph !== "string" || glyph.length > 40 || !GLYPH_NAME.test(glyph)) return undefined;
+  return { hue, glyph };
 }
 
 export const PROJECT_PICTURE_MAX_BYTES = 512 * 1024;
@@ -234,6 +264,10 @@ export interface ProjectPictures {
   setUpload(projectId: string, bytes: Uint8Array): { ok: true; at: number } | { ok: false; reason: "not_image" | "too_big" | "not_saved" };
   /** Drop the uploaded picture; true when there was one. */
   removeUpload(projectId: string): boolean;
+  /** The project's icon picked with Set icon… (`looks.json`), or undefined. */
+  look(projectId: string): ProjectLook | undefined;
+  /** Keep the project's icon (null: none, its letters as before) and take its uploaded picture away; false when not saved. */
+  setLook(projectId: string, look: ProjectLook | null): boolean;
   /** The project's picture in order (uploaded, the repo's logo when `logo`, the GitHub owner's when `github`), or null. */
   get(project: { id: string; root: string }, use: { logo: boolean; github: boolean; repo: () => InboxProjectRepo | null | Promise<InboxProjectRepo | null> }): Promise<ProjectPicture | null>;
 }
@@ -254,6 +288,49 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
   const repoLogos = new Map<string, { at: number; found: { type: string; body: Uint8Array<ArrayBuffer> } | null }>();
   /** Each uploaded picture's time, read from disk once. */
   let uploads: Map<string, number> | null = null;
+  const looksFile = join(options.dir, "looks.json");
+  /** Each project's icon (Set icon…), read from disk once: `{ looks: { <project id>: { hue, glyph?, at } } }`. */
+  let looks: Map<string, ProjectLook & { at: number }> | null = null;
+  const lookMap = (): Map<string, ProjectLook & { at: number }> => {
+    if (looks) return looks;
+    looks = new Map();
+    try {
+      const kept = (JSON.parse(readFileSync(looksFile, "utf8")) as { looks?: unknown }).looks;
+      if (kept && typeof kept === "object") {
+        for (const [id, entry] of Object.entries(kept as Record<string, unknown>)) {
+          // An entry this version cannot read is passed over: that project draws its letters.
+          const look = PROJECT_ID.test(id) ? parseProjectLook(entry) : undefined;
+          const at = (entry as { at?: unknown } | null)?.at;
+          if (look) looks.set(id, { ...look, at: typeof at === "number" ? at : 0 });
+        }
+      }
+    } catch {
+      // No file yet, or not JSON: no looks.
+    }
+    return looks;
+  };
+  const saveLooks = (next: Map<string, ProjectLook & { at: number }>): boolean => {
+    try {
+      mkdirSync(options.dir, { recursive: true });
+      const temp = `${looksFile}.${process.pid}.tmp`;
+      writeFileSync(temp, JSON.stringify({ looks: Object.fromEntries(next) }));
+      renameSync(temp, looksFile);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const dropUpload = (projectId: string): boolean => {
+    const had = uploadTimes().delete(projectId);
+    for (const ext of [".img", ".json"]) {
+      try {
+        rmSync(join(uploadDir, `${projectId}${ext}`), { force: true });
+      } catch {
+        // Gone already.
+      }
+    }
+    return had;
+  };
 
   const readMeta = (file: string): { type: string; at: number } | null => {
     try {
@@ -385,19 +462,32 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
       const at = Math.max(now(), (uploadTimes().get(projectId) ?? 0) + 1);
       if (!writePicture(uploadDir, projectId, type, bytes, at)) return { ok: false, reason: "not_saved" };
       uploadTimes().set(projectId, at);
+      // The last pick wins: a picture takes the icon's place.
+      if (lookMap().has(projectId)) {
+        const next = new Map(lookMap());
+        next.delete(projectId);
+        if (saveLooks(next)) looks = next;
+      }
       return { ok: true, at };
     },
     removeUpload(projectId) {
       if (!PROJECT_ID.test(projectId)) return false;
-      const had = uploadTimes().delete(projectId);
-      for (const ext of [".img", ".json"]) {
-        try {
-          rmSync(join(uploadDir, `${projectId}${ext}`), { force: true });
-        } catch {
-          // Gone already.
-        }
-      }
-      return had;
+      return dropUpload(projectId);
+    },
+    look(projectId) {
+      const kept = lookMap().get(projectId);
+      return kept ? (kept.glyph ? { hue: kept.hue, glyph: kept.glyph } : { hue: kept.hue }) : undefined;
+    },
+    setLook(projectId, look) {
+      if (!PROJECT_ID.test(projectId)) return false;
+      const next = new Map(lookMap());
+      if (look) next.set(projectId, { ...look, at: now() });
+      else next.delete(projectId);
+      if ((look || lookMap().has(projectId)) && !saveLooks(next)) return false;
+      looks = next;
+      // The last pick wins: an icon (or the letters) takes the uploaded picture's place.
+      dropUpload(projectId);
+      return true;
     },
     async get(project, use) {
       if (PROJECT_ID.test(project.id) && uploadTimes().has(project.id)) {

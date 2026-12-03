@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createProjectPictures, findRepoLogo, githubOwner, iconHref, pictureSources } from "./inbox-project-pictures";
+import { createProjectPictures, findRepoLogo, githubOwner, iconHref, parseProjectLook, pictureSources } from "./inbox-project-pictures";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const PNG_B = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9, 9, 9]);
@@ -236,5 +236,73 @@ describe("Set picture…", () => {
     expect(pictures.removeUpload("prj_a")).toBe(true);
     expect(pictures.uploadedAt("prj_a")).toBeUndefined();
     expect(createProjectPictures({ dir: join(scratch, "data") }).uploadedAt("prj_a")).toBeUndefined();
+  });
+});
+
+describe("Set icon…: a glyph on one of the eight colours, kept beside the pictures", () => {
+  const project = (id: string) => ({ id, root: scratch });
+  const none = { logo: false, github: false, repo: () => null };
+
+  test("an icon is kept per project across restarts, and the letters (null) take it away", () => {
+    const dir = join(scratch, "data");
+    const pictures = createProjectPictures({ dir, now: () => 7 });
+    expect(pictures.look("prj_a")).toBeUndefined();
+    expect(pictures.setLook("prj_a", { hue: 3, glyph: "bug" })).toBe(true);
+    expect(pictures.setLook("prj_b", { hue: 6 })).toBe(true);
+    expect(pictures.look("prj_a")).toEqual({ hue: 3, glyph: "bug" });
+    // A new Inbox on the same data dir knows both.
+    const again = createProjectPictures({ dir });
+    expect(again.look("prj_a")).toEqual({ hue: 3, glyph: "bug" });
+    expect(again.look("prj_b")).toEqual({ hue: 6 });
+    expect(again.setLook("prj_a", null)).toBe(true);
+    expect(createProjectPictures({ dir }).look("prj_a")).toBeUndefined();
+    expect(createProjectPictures({ dir }).look("prj_b")).toEqual({ hue: 6 });
+  });
+
+  test("the last pick wins: an icon takes the uploaded picture away, and a picture takes the icon away", async () => {
+    const pictures = createProjectPictures({ dir: join(scratch, "data") });
+    pictures.setUpload("prj_a", PNG);
+    expect(pictures.setLook("prj_a", { hue: 1, glyph: "map" })).toBe(true);
+    expect(pictures.uploadedAt("prj_a")).toBeUndefined();
+    expect(await pictures.get(project("prj_a"), none)).toBeNull();
+    expect(pictures.setUpload("prj_a", PNG).ok).toBe(true);
+    expect(pictures.look("prj_a")).toBeUndefined();
+    expect(createProjectPictures({ dir: join(scratch, "data") }).look("prj_a")).toBeUndefined();
+    expect((await pictures.get(project("prj_a"), none))?.from).toBe("upload");
+    // Back to the letters (null) takes the picture away too: the project is exactly as before any pick.
+    expect(pictures.setLook("prj_a", null)).toBe(true);
+    expect(pictures.uploadedAt("prj_a")).toBeUndefined();
+    expect(pictures.look("prj_a")).toBeUndefined();
+  });
+
+  test("an Inbox from before icons reads only the pictures: an icon leaves it drawing the letters, as before", async () => {
+    const dir = join(scratch, "data");
+    createProjectPictures({ dir }).setLook("prj_a", { hue: 2, glyph: "globe" });
+    // An older Inbox's whole reading of a project: the picture order. The icon is in looks.json, which it never opens.
+    const older = createProjectPictures({ dir });
+    expect(older.uploadedAt("prj_a")).toBeUndefined();
+    expect(await older.get(project("prj_a"), none)).toBeNull();
+  });
+
+  test("only a colour 0 to 7 and a glyph's name are kept; an entry this version cannot read is passed over", () => {
+    expect(parseProjectLook(null)).toBeNull();
+    expect(parseProjectLook({ hue: 0 })).toEqual({ hue: 0 });
+    expect(parseProjectLook({ hue: 7, glyph: "life-raft" })).toEqual({ hue: 7, glyph: "life-raft" });
+    for (const bad of [{ hue: 8 }, { hue: -1 }, { hue: 1.5 }, { hue: "1" }, { glyph: "bug" }, { hue: 1, glyph: "../x" }, { hue: 1, glyph: "Bug" }, { hue: 1, glyph: "x".repeat(41) }, "bug", [1]]) {
+      expect(parseProjectLook(bad)).toBeUndefined();
+    }
+    const dir = join(scratch, "data");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "looks.json"), JSON.stringify({ looks: { prj_a: { hue: 4, glyph: "star", at: 1 }, prj_b: { hue: 99 }, "../x": { hue: 1 }, prj_c: "star" }, later: true }));
+    const pictures = createProjectPictures({ dir });
+    expect(pictures.look("prj_a")).toEqual({ hue: 4, glyph: "star" });
+    expect(pictures.look("prj_b")).toBeUndefined();
+    expect(pictures.look("prj_c")).toBeUndefined();
+    // Not JSON at all: no icons, and the next pick writes a good file.
+    writeFileSync(join(dir, "looks.json"), "{");
+    const broken = createProjectPictures({ dir });
+    expect(broken.look("prj_a")).toBeUndefined();
+    expect(broken.setLook("prj_a", { hue: 5 })).toBe(true);
+    expect(createProjectPictures({ dir }).look("prj_a")).toEqual({ hue: 5 });
   });
 });

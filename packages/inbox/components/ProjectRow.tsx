@@ -10,7 +10,8 @@ import type { LabeledProject } from '../projectLabels';
 import type { ProjectAction } from '../projectMenu';
 import { ProjectTipText, Tip } from './Tip';
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
-import { hasSetPicture, useKnownProjects } from '../projectPictures';
+import { hasSetPicture, projectPictureUrl, useKnownProjects, type ProjectIconPick } from '../projectPictures';
+import { ProjectIconDialog } from './ProjectIconDialog';
 import { useProjectTagSwap } from './ProjectTagMenu';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -44,10 +45,11 @@ export interface ProjectRowProps {
   /** The warning's Combine: this project goes into `into`. Resolves true once the list shows it. Absent: no warning. */
   onCombine?: (into: LabeledProject) => Promise<boolean>;
   /**
-   * Set picture… (this machine's projects, only while Settings → Rows shows project marks): an image as a data: URL,
-   * or null to take the picture away. Resolves true once the list has it. Absent: not offered.
+   * Set icon… (this machine's projects, only while Settings → Rows shows project marks): a picked picture file, null to
+   * take the picture away, or `{ look }`, an icon picked in the dialog (null: the letters as before). Resolves true
+   * once the list has it. Absent: not offered.
    */
-  onPicture?: (file: File | null) => Promise<boolean>;
+  onPicture?: (pick: ProjectIconPick) => Promise<boolean>;
   /**
    * "+" beside ⋯ (approval "launch-create-clone", F1-F7): opens New message with a new session in this project. `tip`
    * is its tip and name ("New session in billing-svc", with the machine, and "starts when it's back" while asleep).
@@ -81,6 +83,10 @@ export function ProjectRow(props: ProjectRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  // Set icon…'s dialog (ProjectIconDialog.tsx), open over the window.
+  const [iconOpen, setIconOpen] = useState(false);
+  // Set icon… was picked: the closing menu leaves focus where it is (the dialog takes it, then gives it back to ⋯).
+  const toDialog = useRef(false);
   const more = useRef<HTMLButtonElement>(null);
   // Rename… was picked: the closing menu leaves focus alone (the field takes it) instead of giving it to ⋯.
   const toField = useRef(false);
@@ -127,8 +133,10 @@ export function ProjectRow(props: ProjectRowProps) {
         setMenuOpen(false);
         setContextOpen(false);
         if (action === 'picture') {
-          const onPicture = props.onPicture;
-          if (onPicture) pickPicture((file) => void onPicture(file));
+          // ⋯ takes focus first, so the dialog gives it back when it closes.
+          more.current?.focus({ preventScroll: true });
+          toDialog.current = true;
+          if (props.onPicture) setIconOpen(true);
           return;
         }
         if (action === 'unpicture') {
@@ -212,7 +220,7 @@ export function ProjectRow(props: ProjectRowProps) {
         <Menu.Portal container={portal ?? undefined}>
           {props.phone && <Menu.Backdrop className="ib-pm-scrim" />}
           <Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={4} data-phone={props.phone ? '' : undefined}>
-            <Menu.Popup className="ib-pm" aria-label={project.name} data-project-menu={project.id} finalFocus={() => !toField.current}>
+            <Menu.Popup className="ib-pm" aria-label={project.name} data-project-menu={project.id} finalFocus={() => !toField.current && !toDialog.current}>
               {items}
             </Menu.Popup>
           </Menu.Positioner>
@@ -220,19 +228,49 @@ export function ProjectRow(props: ProjectRowProps) {
       </Menu.Root>
     </>
   );
-  if (props.phone) return row(content);
+  // Beside the row, never inside it: the row's hover and right-click stay the row's.
+  const onPicture = props.onPicture;
+  const dialog = iconOpen && onPicture && (
+    <ProjectIconDialog
+      projectId={project.id}
+      name={project.name}
+      picture={hasSetPicture(project.id) ? projectPictureUrl(project.id, marks) : null}
+      onLook={(look) => onPicture({ look })}
+      onOwn={() =>
+        pickPicture((file) => {
+          setIconOpen(false);
+          void onPicture(file);
+        })
+      }
+      onClose={() => {
+        toDialog.current = false;
+        setIconOpen(false);
+      }}
+      backTo={() => more.current}
+    />
+  );
+  if (props.phone)
+    return (
+      <>
+        {row(content)}
+        {dialog}
+      </>
+    );
   return (
+    <>
     <ContextMenu.Root onOpenChange={setContextOpen}>
       <ContextMenu.Trigger render={row(content)} />
       <ContextMenu.Portal container={portal ?? undefined}>
         <ContextMenu.Positioner className="ib-pm-pos">
           {/* Focus goes back to the row's ⋯, never the page (the field takes it after Rename…). */}
-          <ContextMenu.Popup className="ib-pm" aria-label={project.name} data-project-menu={project.id} finalFocus={() => (toField.current ? false : more.current)}>
+          <ContextMenu.Popup className="ib-pm" aria-label={project.name} data-project-menu={project.id} finalFocus={() => (toField.current || toDialog.current ? false : more.current)}>
             {items}
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
+    {dialog}
+    </>
   );
 }
 
@@ -250,7 +288,7 @@ function ProjectMenuItems(props: {
   readable: boolean;
   rename: boolean;
   named: boolean;
-  /** Set picture… is offered (null: not; "set": a picture is set, so it can also be taken away). */
+  /** Set icon… is offered (null: not; "set": a picture is set, so it can also be taken away). */
   picture: 'none' | 'set' | null;
   onAction: (action: ProjectMenuAction) => void;
 }) {
@@ -286,9 +324,9 @@ function ProjectMenuItems(props: {
       {props.picture && (
         <>
           <Menu.Separator className="ib-pm-sep" />
-          <Menu.Item className="ib-pmi" label="Set picture…" onClick={() => onAction('picture')} data-project-action="picture">
+          <Menu.Item className="ib-pmi" label="Set icon…" onClick={() => onAction('picture')} data-project-action="picture">
             <Icon name="photo" size={15} />
-            Set picture…
+            Set icon…
           </Menu.Item>
           {props.picture === 'set' && (
             <Menu.Item className="ib-pmi" label="Remove picture" onClick={() => onAction('unpicture')} data-project-action="unpicture">
@@ -521,7 +559,7 @@ export function ProjectTip({ name, root, refresh = false, children }: { name: st
   );
 }
 
-/** Set picture…: the system's file picker, for one image (read by `pictureFromFile`). Nothing picked: nothing happens. */
+/** Set icon…'s "Your own…": the system's file picker, for one image (read by `pictureFromFile`). Nothing picked: nothing happens. */
 function pickPicture(onPicked: (file: File) => void): void {
   const input = document.createElement('input');
   input.type = 'file';
