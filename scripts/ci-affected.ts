@@ -312,7 +312,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
   'relay.yml': { relay: 'paths' },
   'mobile-ios.yml': { ios: 'paths', 'ios-nightly': 'no-pr' },
-  'mobile-contract.yml': { contract: 'paths', ledger: 'paths' },
+  'mobile-contract.yml': { contract: 'paths' },
   'e2e-slice.yml': { plan: 'slice', slice: 'slice' },
   'inbox-e2e.yml': { head: 'label', build: 'label', plan: 'label', 'inbox-window-e2e': 'label', blame: 'label', 'full-ci': 'label' },
   'dast.yml': { 'passive-baseline': 'no-pr' },
