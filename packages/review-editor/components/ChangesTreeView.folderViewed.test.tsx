@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { FileTree } from './FileTree';
 import { markFirstCodePainted } from '../utils/firstCodePaint';
 import type { DiffFile } from '../types';
-import { key } from './treeKeys.testing';
+import { key, searchInput, typeInSearch } from './treeKeys.testing';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 markFirstCodePainted();
 
@@ -133,6 +134,65 @@ describe.skipIf(!hasDom)('Changes tree: a folder marks its files viewed from its
     await settle();
     const dimmed = muted(el).map((p) => p!.split('/').pop());
     expect(dimmed.sort()).toEqual(['session.ts', 'users.ts']);
+  });
+
+  test('the tree search box narrows it too: only the files the search leaves under the folder are counted and changed', async () => {
+    const el = await mount(<Review />);
+    const host = el.querySelector<HTMLElement>('[data-changes-tree]')!;
+    await typeInSearch(host, 'users');
+    await settle();
+    const routes = rowPaths(el).find((p) => p.endsWith('routes/'))!;
+    expect(rowPaths(el).filter((p) => p.startsWith(routes) && !p.endsWith('/'))).toHaveLength(1);
+    await rightClick(el, routes);
+    expect(menuText()[0]).toBe('Mark 1 file viewed');
+    await choose('Mark 1 file viewed');
+    await act(async () => {
+      searchInput(host).value = '';
+      searchInput(host).dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+    });
+    await settle();
+    expect(muted(el).map((p) => p!.split('/').pop())).toEqual(['users.ts']);
+  });
+
+  test('the reverse counts exactly what it changes: every file under the folder, including ones viewed before', async () => {
+    const el = await mount(<Review initial={['src/routes/users.ts', 'src/routes/orders.ts']} />);
+    const routes = rowPaths(el).find((p) => p.endsWith('routes/'))!;
+    await rightClick(el, routes);
+    await choose('Mark 1 file viewed');
+    await rightClick(el, routes);
+    expect(menuText()[0]).toBe('Mark 3 files not viewed');
+    await choose('Mark 3 files not viewed');
+    expect(muted(el)).toEqual([]);
+  });
+
+  test('with Hide viewed on, marking a focused folder by keyboard moves focus to the next row, or the one before when it was last', async () => {
+    // Rows: src/, src/db/, pool.ts, src/routes/, …: db/ and its one file go, focus lands on routes/.
+    const el = await mount(<Review hideViewedFiles />);
+    const db = rowPaths(el).find((p) => p.endsWith('db/'))!;
+    await act(async () => row(el, db).focus());
+    await act(async () => {
+      key(row(el, db), 'F10', { shiftKey: true });
+    });
+    await settle();
+    await choose('Mark 1 file viewed');
+    await settle();
+    expect(rowPaths(el)).not.toContain(db);
+    expectFocusOn(row(el, 'src/routes/'), 'the routes row');
+
+    await act(async () => root?.unmount());
+    host?.remove();
+    // Rows: src/, src/routes/, users.ts, src/zz/, pool.ts: zz/ is last, so focus goes back to users.ts.
+    const last = await mount(<Review hideViewedFiles files={[file('src/routes/users.ts'), file('src/zz/pool.ts')]} activeFileIndex={0} />);
+    expect(rowPaths(last)).toEqual(['src/', 'src/routes/', 'src/routes/users.ts', 'src/zz/', 'src/zz/pool.ts']);
+    await act(async () => row(last, 'src/zz/').focus());
+    await act(async () => {
+      key(row(last, 'src/zz/'), 'F10', { shiftKey: true });
+    });
+    await settle();
+    await choose('Mark 1 file viewed');
+    await settle();
+    expect(rowPaths(last)).not.toContain('src/zz/');
+    expectFocusOn(row(last, 'src/routes/users.ts'), 'the users.ts row');
   });
 
   test('a collapsed group heading marks its files and its count follows', async () => {

@@ -57,6 +57,10 @@ class StubEventSource {
 
 let progress: Array<{ path: string; viewed: boolean }> = [];
 let prViewed: Array<{ filePaths: string[]; viewed: boolean }> = [];
+// Without server-side review progress the viewed state (and auto-view suppression) rides in the draft.
+let progressAvailable = true;
+let initialViewed: string[] = [];
+let drafts: Array<{ viewedFiles?: string[]; autoViewSuppressed?: string[] }> = [];
 
 function makeFetch(): typeof fetch {
   // SAFETY: the app only ever calls fetch(input, init).
@@ -67,7 +71,7 @@ function makeFetch(): typeof fetch {
     const method = init?.method ?? "GET";
     const body = () => JSON.parse(String(init?.body));
     if (url.pathname === "/api/diff") {
-      return Response.json({ rawPatch: PATCH, gitRef: "HEAD", snapshotId: "snap-1", origin: "claude-code", diffType: "uncommitted", hideWhitespace: false, prMetadata: PR_METADATA, viewedFiles: [], serverConfig: {} });
+      return Response.json({ rawPatch: PATCH, gitRef: "HEAD", snapshotId: "snap-1", origin: "claude-code", diffType: "uncommitted", hideWhitespace: false, prMetadata: PR_METADATA, viewedFiles: initialViewed, serverConfig: {} });
     }
     if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
     if (url.pathname === "/api/review-progress") {
@@ -75,6 +79,7 @@ function makeFetch(): typeof fetch {
         for (const change of body().changes) progress.push({ path: change.path, viewed: change.viewed });
         return Response.json({ ok: true });
       }
+      if (!progressAvailable) return Response.json({ available: false });
       return Response.json({ available: true, key: "scope-1", fingerprints: { "src/routes/users.ts": "fu", "src/routes/orders.ts": "fo", "README.md": "fr" }, viewedFiles: [], suppressedFiles: [] });
     }
     if (url.pathname === "/api/pr-viewed" && method === "POST") {
@@ -83,6 +88,10 @@ function makeFetch(): typeof fetch {
     }
     if (url.pathname === "/api/agents/capabilities" || url.pathname === "/api/ai/capabilities") return Response.json({ available: false, providers: [] });
     if (url.pathname === "/api/guides") return Response.json([]);
+    if (url.pathname === "/api/draft" && method === "POST") {
+      drafts.push(body());
+      return Response.json({ ok: true });
+    }
     if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
     return Response.json({});
   };
@@ -136,8 +145,26 @@ afterEach(async () => {
   memory.clear();
   progress = [];
   prViewed = [];
+  drafts = [];
+  progressAvailable = true;
+  initialViewed = [];
   resetStorageBackend();
 });
+
+async function mountApp(): Promise<void> {
+  for (const key of ["plannotator-plan-look-choice-resolved", "plannotator-announce-inbox-seen", "plannotator-announce-ask-session-seen", "plannotator-announce-agent-tool-seen", "plannotator-review-dest-spotlight-seen", "plannotator-token-hover-announcement-seen"]) memory.set(key, "1");
+  setStorageBackend(memoryBackend);
+  configStore.loadFromBackend();
+  globalThis.fetch = makeFetch();
+  // SAFETY: the App only uses EventSource's constructor, handlers, and close.
+  globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root?.render(<App />));
+  await waitFor(() => !!folderRow(), "the Code heading row");
+  await settle(10);
+}
 
 afterAll(() => {
   resetStorageBackend();
@@ -145,19 +172,7 @@ afterAll(() => {
 
 describe.if(hasDom)("Code review: a folder's right-click marks its files viewed", () => {
   test("marking and unmarking a folder saves each file's Viewed state and syncs GitHub's", async () => {
-    for (const key of ["plannotator-plan-look-choice-resolved", "plannotator-announce-inbox-seen", "plannotator-announce-ask-session-seen", "plannotator-announce-agent-tool-seen", "plannotator-review-dest-spotlight-seen", "plannotator-token-hover-announcement-seen"]) memory.set(key, "1");
-    setStorageBackend(memoryBackend);
-    configStore.loadFromBackend();
-    globalThis.fetch = makeFetch();
-    // SAFETY: the App only uses EventSource's constructor, handlers, and close.
-    globalThis.EventSource = StubEventSource as unknown as typeof EventSource;
-    host = document.createElement("div");
-    document.body.appendChild(host);
-    root = createRoot(host);
-    await act(async () => root?.render(<App />));
-    await waitFor(() => !!folderRow(), "the routes folder row");
-    await settle(10);
-
+    await mountApp();
     await chooseOnFolder("Mark 2 files viewed");
     const muted = () => rowEls().filter((r) => r.dataset.itemMuted === "true").map((r) => r.dataset.itemPath?.split("/").pop()).sort();
     await waitFor(() => muted().length === 2, "the folder's files dimmed");
@@ -176,5 +191,25 @@ describe.if(hasDom)("Code review: a folder's right-click marks its files viewed"
     expect(progress.every((write) => !write.viewed)).toBe(true);
     expect(progress).toHaveLength(2);
     expect(prViewed.at(-1)?.viewed).toBe(false);
+  });
+
+  test("auto-view suppression follows the per-file Viewed button's rule: unmarking suppresses each file, marking lifts it", async () => {
+    progressAvailable = false;
+    initialViewed = ["README.md"];
+    await mountApp();
+    const lastDraft = () => drafts.at(-1);
+    const sorted = (list?: string[]) => [...(list ?? [])].sort();
+
+    await chooseOnFolder("Mark 2 files viewed");
+    await waitFor(() => lastDraft()?.viewedFiles?.length === 3, "a draft with the folder's files viewed");
+    expect(lastDraft()?.autoViewSuppressed).toBeUndefined();
+
+    await chooseOnFolder("Mark 2 files not viewed");
+    await waitFor(() => lastDraft()?.viewedFiles?.length === 1, "a draft with the folder's files unmarked");
+    expect(sorted(lastDraft()?.autoViewSuppressed)).toEqual(["src/routes/orders.ts", "src/routes/users.ts"]);
+
+    await chooseOnFolder("Mark 2 files viewed");
+    await waitFor(() => lastDraft()?.viewedFiles?.length === 3, "a draft with the folder's files marked again");
+    expect(lastDraft()?.autoViewSuppressed).toBeUndefined();
   });
 });
