@@ -42,7 +42,9 @@ export async function tryVscodeIpc(url: string, options: { timeoutMs?: number } 
     let bestMatch = "";
     let bestPort = 0;
     for (const [workspace, port] of Object.entries(registry)) {
-      if (cwd.startsWith(workspace) && workspace.length > bestMatch.length) {
+      const relative = path.relative(workspace, cwd);
+      const isInside = relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+      if (isInside && workspace.length > bestMatch.length) {
         bestMatch = workspace;
         bestPort = port;
       }
@@ -306,6 +308,9 @@ export async function openBrowserDetached(
   if (shouldTryRemoteBrowserFallback(options.isRemote ?? false)) {
     return (await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) ? "opened" : "remote";
   }
+  if (intent.kind === "default" && process.env.CLAUDE_CODE_ENTRYPOINT === "claude-vscode") {
+    if (await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) return "opened";
+  }
   const browser = intent.kind === "explicit" ? intent.browser : undefined;
   const plannotatorBrowser = intent.kind === "explicit" && intent.source === "PLANNOTATOR_BROWSER"
     ? intent.browser
@@ -355,6 +360,9 @@ export async function openBrowser(
       if (openedViaIpc) {
         return true;
       }
+    }
+    if (!isRemote && intent.kind === "default" && process.env.CLAUDE_CODE_ENTRYPOINT === "claude-vscode") {
+      if (await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) return true;
     }
 
     if (options?.useGlimpse && !browser && !isRemote && resolveUseGlimpse(loadConfig())) {

@@ -289,4 +289,16 @@ describe("tryVscodeIpc, module imported before PLANNOTATOR_DATA_DIR is set (#150
       });
     });
   });
+
+  test("does not route a sibling directory to a similarly named workspace", async () => {
+    await withIpcServer(async (ipc) => {
+      const dir = dataDirEnv.makeTempDir();
+      process.env.PLANNOTATOR_DATA_DIR = dir;
+      const sibling = process.cwd().slice(0, -1);
+      writeFileSync(join(dir, "vscode-ipc.json"), JSON.stringify({ [sibling]: ipc.port }));
+
+      expect(await tryVscodeIpc(URL)).toBe(false);
+      expect(ipc.openedUrls).toEqual([]);
+    });
+  });
 });

@@ -1,5 +1,10 @@
 ## Environment Variables
 
+When Claude Code runs in its VS Code panel and the browser choice is automatic,
+the Bun launcher first asks the Plannotator extension registered for the current
+workspace to open the page. If that extension is unavailable, the usual local
+browser fallback runs. An explicitly configured browser takes precedence.
+
 ### Settings from a project `.env` file
 
 The compiled CLI never reads `bunfig.toml` from the folder it starts in, and Bun's own `.env` loading is off (the build flags in project-and-development.md, "No autoloaded files in the binary"). At startup the CLI itself reads these `.env` files of the folder it starts in, highest precedence first: `.env.<mode>.local`, `.env.local` (not when the mode is `test`), `.env.<mode>`, then `.env`. The mode is `NODE_ENV` from the real environment when it is exactly `production` or `test`, and `development` otherwise (unset, empty or any other value), which is what Bun 1.4 does. From them it takes only the settings in the first list below, only when the real environment does not already set them, and stores each in the form its consumer reads (an off word lowercased, a number as its digits). Unlike Bun's loader: `$NAME` in a value is not expanded, a quoted value does not span lines (a line whose quote is not closed is skipped), a line over 4096 characters is skipped, and a file over 64 KiB is ignored whole. The list and the reason for each entry: `PROJECT_ENV_SETTINGS` in `packages/shared/project-env.ts`, applied by `apps/hook/server/project-env-load.ts`, the first import of the CLI entry. The Pi extension runs under Node, which never read `.env` files, and does not read them. The self-hosted paste service's binary is the exception: it still reads a `.env` in the folder it starts in (its operator's file).
