@@ -1,0 +1,107 @@
+/**
+ * `plannotator inbox coordinator …` (inbox-coordinator-command.ts): its arguments, what it sends, and its exit codes,
+ * against a stand-in for the Inbox's route (no Inbox is started). What regresses if one fails: a verb or flag read
+ * wrong, bad usage that does not exit 2, a refusal that does not exit 1 with `<code>: <message>`, `--json` that prints
+ * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
+ */
+import { describe, expect, test } from "bun:test";
+import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
+
+describe("parse", () => {
+  test("each verb's words and flags", () => {
+    const call = (argv: string[]) => {
+      const parsed = parseCoordinatorCommand(argv);
+      return parsed.ok ? { ...parsed.call, ...(parsed.json ? { json: true } : {}), ...(parsed.stdin ? { stdin: true } : {}) } : parsed.error;
+    };
+    expect(call(["list", "--state", "stuck", "--json"])).toEqual({ verb: "list", state: "stuck", json: true });
+    expect(call(["show", "msg_01FERN", "--any"])).toEqual({ verb: "show", thread: "msg_01FERN", any: true });
+    expect(call(["person"])).toEqual({ verb: "person" });
+    expect(call(["person", "msg_01LEDGER"])).toEqual({ verb: "person", thread: "msg_01LEDGER" });
+    expect(call(["status", "msg_01QUILL", "tests", "red", "since", "08:50"])).toEqual({ verb: "status", thread: "msg_01QUILL", line: "tests red since 08:50" });
+    expect(call(["summary", "-"])).toEqual({ verb: "summary", stdin: true });
+    expect(call(["summary", "Stuck: Ledger", "Merged: links"])).toEqual({ verb: "summary", text: "Stuck: Ledger\nMerged: links" });
+    expect(call(["summary", "--clear"])).toEqual({ verb: "summary", clear: true });
+    expect(call(["flag", "msg_01Q2/q-9a1c", "--why", "The run moved."])).toEqual({ verb: "flag", question: "msg_01Q2/q-9a1c", why: "The run moved." });
+    expect(call(["unflag", "msg_01Q2/q-9a1c"])).toEqual({ verb: "unflag", question: "msg_01Q2/q-9a1c" });
+    expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
+  });
+
+  test("bad usage is refused with words", () => {
+    for (const argv of [["start", "--agent", "codex"], ["tell", "msg_1", "hi"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+});
+
+describe("run", () => {
+  const ENV = { CLAUDECODE: "1" };
+  function harness(answer: { status: number; json: unknown } = { status: 200, json: { text: "msg_1 · working", json: { open: 1 } } }, on = true) {
+    const sent: { path: string; body: Record<string, unknown> }[] = [];
+    const out: string[] = [];
+    const err: string[] = [];
+    const deps = {
+      env: ENV as Record<string, string | undefined>,
+      ensureRunning: async () => {
+        throw new Error("no Inbox in this test");
+      },
+      out: (text: string) => void out.push(text),
+      err: (text: string) => void err.push(text),
+      readStdin: async () => "Stuck: Ledger\nMerged: links\n",
+      fetchRoute: async (path: string, init?: { body?: string }) => {
+        sent.push({ path, body: JSON.parse(init?.body ?? "{}") });
+        return Response.json(answer.json, { status: answer.status });
+      },
+      coordinatorOn: () => on,
+    };
+    return { deps, sent, out, err };
+  }
+
+  test("a call sends the verb and who is calling; plain text, or one JSON value with --json; exit 0", async () => {
+    const h = harness();
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);
+    expect(h.sent).toEqual([{ path: "/api/inbox/coordinator", body: { verb: "list", by: { host: "claude-code", session: "ses_coord", name: expect.any(String) } } }]);
+    expect(h.out).toEqual(["msg_1 · working\n"]);
+    expect(await runInboxCoordinatorCommand(["list", "--json", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);
+    expect(JSON.parse(h.out[1]!)).toEqual({ open: 1 });
+    expect(await runInboxCoordinatorCommand(["summary", "-", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);
+    expect(h.sent[2]!.body).toMatchObject({ verb: "summary", text: "Stuck: Ledger\nMerged: links" });
+  });
+
+  test("a refusal: exit 1, `<code>: <message>` on stderr, nothing on stdout; the off 404 reads as off", async () => {
+    const refused = harness({ status: 409, json: { code: "thread_not_managed", error: "msg_9 is not on your list of threads." } });
+    expect(await runInboxCoordinatorCommand(["status", "msg_9", "x", "--session", "claude-code:ses_coord"], refused.deps)).toBe(1);
+    expect([refused.out, refused.err]).toEqual([[], ["thread_not_managed: msg_9 is not on your list of threads.\n"]]);
+    const off = harness({ status: 404, json: { error: "Not found", code: "not_found" } });
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], off.deps)).toBe(1);
+    expect(off.err[0]).toStartWith("coordinator_off: ");
+  });
+
+  test("bad usage: exit 2, nothing sent", async () => {
+    const h = harness();
+    expect(await runInboxCoordinatorCommand(["start", "--agent", "codex"], h.deps)).toBe(2);
+    expect(await runInboxCoordinatorCommand(["status", "msg_1"], h.deps)).toBe(2);
+    expect(h.sent).toEqual([]);
+    expect(h.err[0]).toStartWith("usage: ");
+  });
+
+  test("--help prints the guide while on; while off it says only that it is off", async () => {
+    const on = harness();
+    expect(await runInboxCoordinatorCommand(["--help"], on.deps)).toBe(0);
+    expect(on.out.join("")).toContain("plannotator inbox coordinator point <thread>");
+    const off = harness(undefined, false);
+    expect(await runInboxCoordinatorCommand(["--help"], off.deps)).toBe(1);
+    expect(await runInboxCoordinatorCommand(["bogus"], off.deps)).toBe(1);
+    expect(off.out).toEqual([]);
+    expect(off.err.every((line) => line.startsWith("coordinator_off: "))).toBe(true);
+  });
+
+  test("a paired cloud agent, and a shell that names no session, are refused before anything is sent", async () => {
+    const paired = harness();
+    expect(await runInboxCoordinatorCommand(["list"], { ...paired.deps, env: { PLANNOTATOR_PAIRING: "x" } })).toBe(1);
+    expect(paired.err[0]).toStartWith("not_on_this_computer: ");
+    const bare = harness();
+    expect(await runInboxCoordinatorCommand(["list"], { ...bare.deps, env: {} })).toBe(1);
+    expect(bare.err[0]).toStartWith("session_unknown: ");
+    expect([...paired.sent, ...bare.sent]).toEqual([]);
+  });
+});

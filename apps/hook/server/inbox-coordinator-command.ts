@@ -1,0 +1,188 @@
+/**
+ * `plannotator inbox coordinator <verb> …` (docs/agent-guides/inbox-coordinator.md), behind the experimental switch
+ * `coordinator`: what a coordinator chat's agent sees and keeps true for the person. A thin client over the Inbox's
+ * `POST /api/inbox/coordinator` on this computer's listener (packages/server/inbox-coordinator-agent.ts), as
+ * `inbox swarm` is over its route. Who is calling is what `inbox call` takes it to be (`inboxCallerOf`): no token.
+ * This computer's agents only: a paired cloud agent is refused here, and the agent door does not carry the route.
+ *
+ * stdout: the result's lines (`--json`: one JSON value); nothing on failure. Exit 0 done, 1 refused or no Inbox
+ * (`<code>: <message>` on stderr), 2 bad usage. Hidden while off: `--help` and bad usage say only that it is off.
+ */
+
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
+import { hasHelpFlag } from "./cli";
+import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
+import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
+import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
+import { writeWholeToStdout } from "./write-whole-stdout";
+
+const REQUEST_TIMEOUT_MS = 30_000;
+const ROUTE = "/api/inbox/coordinator";
+
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point"] as const;
+type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
+export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
+
+export interface CoordinatorCall {
+  verb: Verb;
+  thread?: string;
+  line?: string;
+  text?: string;
+  clear?: boolean;
+  question?: string;
+  why?: string;
+  state?: string;
+  any?: boolean;
+}
+
+export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: boolean } | { ok: false; error: string };
+
+const VALUE_FLAGS = ["--state", "--why", "--session"];
+const BOOL_FLAGS = ["--json", "--any", "--clear"];
+/** Which flags each verb takes (besides --json and --session). */
+const TAKES: Record<Verb, string[]> = { list: ["--state"], show: ["--any"], person: [], agent: [], status: [], summary: ["--clear"], flag: ["--why"], unflag: [], point: [] };
+
+export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
+  const positional: string[] = [];
+  const flags = new Map<string, string | true>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (BOOL_FLAGS.includes(arg)) flags.set(arg, true);
+    else if (VALUE_FLAGS.includes(arg)) {
+      const value = argv[++i];
+      if (value === undefined || value.startsWith("--")) return { ok: false, error: `${arg} takes a value.` };
+      flags.set(arg, value);
+    } else if (arg.startsWith("--")) return { ok: false, error: `Unknown inbox coordinator option: ${arg}.` };
+    else positional.push(arg);
+  }
+  const [name, ...rest] = positional;
+  if (!name || !(COORDINATOR_COMMAND_VERBS as readonly string[]).includes(name)) return { ok: false, error: `inbox coordinator takes one of ${COORDINATOR_COMMAND_VERBS.join(", ")}.` };
+  const verb = name as Verb;
+  const wrong = [...flags.keys()].find((flag) => flag !== "--json" && flag !== "--session" && !TAKES[verb].includes(flag));
+  if (wrong) return { ok: false, error: `${wrong} is not taken by coordinator ${verb}.` };
+  const session = typeof flags.get("--session") === "string" ? (flags.get("--session") as string) : null;
+  const done = (call: Omit<CoordinatorCall, "verb">, stdin = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...call }, session, json: flags.has("--json"), stdin });
+  const one = (what: string) => (rest.length === 1 && rest[0]!.trim() ? null : `coordinator ${verb} takes ${what}.`);
+  switch (verb) {
+    case "list": {
+      if (rest.length) return { ok: false, error: "coordinator list takes no words; --state to pick a group." };
+      const state = flags.get("--state");
+      return done(typeof state === "string" ? { state } : {});
+    }
+    case "person":
+      if (rest.length > 1) return { ok: false, error: "coordinator person takes at most a thread's id." };
+      return done(rest[0] ? { thread: rest[0] } : {});
+    case "show":
+    case "agent":
+    case "point": {
+      const error = one("a thread's id");
+      if (error) return { ok: false, error };
+      return done({ thread: rest[0], ...(flags.has("--any") ? { any: true } : {}) });
+    }
+    case "status": {
+      const [thread, ...words] = rest;
+      const line = words.join(" ").trim();
+      if (!thread || !line) return { ok: false, error: "coordinator status takes a thread's id and its line, in quotes." };
+      return done({ thread, line });
+    }
+    case "summary": {
+      if (flags.has("--clear")) return rest.length ? { ok: false, error: "coordinator summary --clear takes no words." } : done({ clear: true });
+      if (rest.length === 1 && rest[0] === "-") return done({}, true);
+      const text = rest.join("\n").trim();
+      if (!text) return { ok: false, error: "coordinator summary takes its lines, - to read them from stdin, or --clear." };
+      return done({ text });
+    }
+    case "flag": {
+      const error = one("a question's id");
+      const why = flags.get("--why");
+      if (error || typeof why !== "string" || !why.trim()) return { ok: false, error: error ?? "coordinator flag takes --why <one sentence>." };
+      return done({ question: rest[0], why });
+    }
+    case "unflag": {
+      const error = one("a question's id");
+      return error ? { ok: false, error } : done({ question: rest[0] });
+    }
+  }
+}
+
+export interface CoordinatorCommandDeps {
+  env: Record<string, string | undefined>;
+  ensureRunning: () => Promise<InboxRegistryEntry>;
+  /** Inside an agent Plannotator's Ask AI started: the Inbox is off there, as for `inbox call`. */
+  askAiChild?: boolean;
+  out?: (text: string) => void | Promise<void>;
+  err?: (text: string) => void;
+  readStdin?: () => Promise<string>;
+  timeoutMs?: number;
+  /** Tests: the way to the Inbox's routes, in place of this computer's listener. */
+  fetchRoute?: InboxRouteFetch;
+  /** The switch for what is answered without the Inbox (tests). Default: this computer's config and env. */
+  coordinatorOn?: () => boolean;
+}
+
+const coordinatorOnHere = () => resolveExperimental(loadConfig({ quiet: true }), "coordinator");
+
+/** Run `plannotator inbox coordinator …`; resolves to the exit code. */
+export async function runInboxCoordinatorCommand(argv: readonly string[], deps: CoordinatorCommandDeps): Promise<number> {
+  const out = deps.out ?? writeWholeToStdout;
+  const err = deps.err ?? ((text: string) => void process.stderr.write(text));
+  const refused = (code: string, message: string, exit = 1) => {
+    err(`${code}: ${message}\n`);
+    return exit;
+  };
+  const help = hasHelpFlag([...argv]) || argv.length === 0;
+  const parsed = help ? null : parseCoordinatorCommand(argv);
+  // Hidden while off: the help and bad usage, answered without the Inbox, say only that it is off.
+  if ((help || !parsed?.ok) && !(deps.coordinatorOn ?? coordinatorOnHere)()) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
+  if (!parsed) {
+    await out(INBOX_COORDINATOR_HELP);
+    return argv.length === 0 ? 2 : 0;
+  }
+  if (!parsed.ok) {
+    err(`usage: ${parsed.error}\nRun plannotator inbox coordinator --help for every command.\n`);
+    return 2;
+  }
+  if (deps.askAiChild) return refused("inbox_off", "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.");
+  if (deps.env.PLANNOTATOR_PAIRING) return refused("not_on_this_computer", "The coordinator's commands work only for an agent on the person's own computer, not through a pairing.");
+  const caller = inboxCallerOf(parsed.session, deps.env);
+  if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
+  if (!caller.caller) {
+    const shell = inboxShellAgentOf(deps.env);
+    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).`);
+  }
+  const body: Record<string, unknown> = { ...parsed.call, by: { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } };
+  if (parsed.stdin) {
+    const text = (await (deps.readStdin ?? (() => Bun.stdin.text()))()).trim();
+    if (!text) {
+      err("usage: coordinator summary - read nothing from stdin.\n");
+      return 2;
+    }
+    body.text = text;
+  }
+  let route: InboxRouteFetch;
+  if (deps.fetchRoute) route = deps.fetchRoute;
+  else {
+    let entry: InboxRegistryEntry;
+    try {
+      entry = await deps.ensureRunning();
+    } catch (error) {
+      return refused("inbox_not_running", inboxEnsureFailedWords(error));
+    }
+    route = localRouteFetch(entry.port, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  }
+  let answer: { status: number; json: Record<string, unknown> | null };
+  try {
+    const response = await route(ROUTE, { method: "POST", body: JSON.stringify(body) });
+    answer = { status: response.status, json: (await response.json().catch(() => null)) as Record<string, unknown> | null };
+  } catch (error) {
+    return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  // The route answers the plain 404 while the switch is off (and an Inbox from before it has no such route).
+  if (answer.status === 404 && (answer.json?.code === undefined || answer.json.code === "not_found")) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
+  if (answer.status !== 200 || !answer.json || typeof answer.json.text !== "string") {
+    return refused(typeof answer.json?.code === "string" ? answer.json.code : "inbox_error", typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}. Nothing changed.`);
+  }
+  await out(parsed.json ? `${JSON.stringify(answer.json.json ?? null)}\n` : `${answer.json.text}\n`);
+  return 0;
+}

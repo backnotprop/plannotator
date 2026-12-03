@@ -406,6 +406,7 @@ import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@pl
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
+import { createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
 import { createPullRisk, type PullRiskOptions } from "./inbox-pull-risk";
@@ -6092,6 +6093,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     serverSession,
   });
+  // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
+  const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    on: coordinatorOn,
+    coordinators,
+    threadOwner: (threadId) => store.threadOwner(threadId),
+    thread: (threadId) => store.windowThread(threadId),
+    threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
+    list: () => {
+      const model = listModel(null, "include", false, "include", false, true);
+      return { rows: model.sections.flatMap((section) => section.threads), agents: model.agents.flatMap((group) => group.agents) };
+    },
+    steps: (threadId) => store.threadSteps(threadId)[0] ?? null,
+    readBody: (req) => readBody(req),
+  });
   const shipRoutes = createInboxShipRoutes({
     ships,
     watch: shipWatch,
@@ -8130,6 +8145,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // `coordinator` (inbox-coordinator-routes.ts): this computer's window only; the plain 404 while the switch is off.
       if (path.startsWith("/api/inbox/coordinators")) {
         const answer = await coordinatorRoutes(req, path);
+        if (answer) return answer;
+      }
+      // An agent's `plannotator inbox coordinator` (inbox-coordinator-agent.ts): never a device door's; the plain 404 while off.
+      if (path === "/api/inbox/coordinator") {
+        const answer = await coordinatorAgentRoute(req, url, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
       if (path === "/api/inbox/settings") {

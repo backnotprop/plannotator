@@ -51,13 +51,15 @@ export interface InboxCoordinatorStore {
   /** The person's answer to a flag. Null: no such flag on a thread it holds. */
   decideFlag(id: string, threadId: string, questionId: string, decision: "dismissed" | "kept", now?: Date): InboxCoordinatorFlag | null;
 
-  // The coordinator's parts. No route an agent reaches calls these yet (the window's temporary `dev-set` does).
+  // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** Flags a question in a held thread (again: its words change and the person's answer is cleared). The oldest flags fall off past the cap. */
   flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
+  /** Takes a flag back. False: no such flag on a thread it holds. */
+  unflag(id: string, threadId: string, questionId: string): boolean;
   /** Appends one activity line; the oldest fall off past the cap. */
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
   /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
@@ -322,6 +324,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       entry.flagged = [...(entry.flagged ?? []).filter((f) => f.question_id !== input.question_id), flag].slice(-COORDINATOR_CAPS.flagged);
       save();
       return { ...flag };
+    },
+    unflag(id, threadId, questionId) {
+      const entry = heldEntry(live(id), threadId);
+      if (!entry?.flagged?.some((f) => f.question_id === questionId)) return false;
+      const rest = entry.flagged.filter((f) => f.question_id !== questionId);
+      if (rest.length) entry.flagged = rest;
+      else delete entry.flagged;
+      save();
+      return true;
     },
     log(id, input, now = new Date()) {
       const c = live(id);

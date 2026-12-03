@@ -161,3 +161,40 @@ describe("make, add, release, done, end", () => {
     expect(heard).toBe(2);
   });
 });
+
+// The coordinator's own parts, as its commands' route writes them (inbox-coordinator-agent.ts); once the window's temporary dev route's.
+describe("the coordinator's parts", () => {
+  test("cleaned and cut at their caps; a thread it does not hold is refused; an ended coordinator takes no writes", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    store.add(id, { thread_id: "msg_b", how: "adopted", from_message_id: null });
+    expect(store.setStatusLine(id, "msg_a", `tests red\nsince 08:50\u0000 ${"x".repeat(200)}`)?.status_line?.text.startsWith("tests red since 08:50 x")).toBe(true);
+    expect(Array.from(store.get(id)!.managed[0]!.status_line!.text).length).toBe(120);
+    expect(store.setSummary(id, Array.from({ length: 12 }, (_, i) => `Line ${i}`).join("\n")).summary!.text.split("\n")).toHaveLength(8);
+    for (let i = 0; i < 105; i++) store.log(id, { kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` });
+    expect(store.get(id)!.activity).toHaveLength(100);
+    expect(store.get(id)!.activity![0]!.text).toBe("Rewrote 5");
+    expect(store.point(id, "msg_b")?.pointed).toEqual({ thread_id: "msg_b", at: expect.any(String) });
+    expect(store.setStatusLine(id, "msg_z", "x")).toBeNull();
+    expect(store.point(id, "msg_z")).toBeNull();
+    expect(store.flag(id, "msg_z", { question_id: "msg_q/q-1", why: "x" })).toBeNull();
+    expect(codeOf(() => store.log(id, { kind: "hack" as "note", thread_id: null, text: "x" }))).toBe("validation_error");
+    store.end(id);
+    expect(codeOf(() => store.setSummary(id, "x"))).toBe("coordinator_ended");
+    expect(codeOf(() => store.unflag(id, "msg_a", "msg_q/q-1"))).toBe("coordinator_ended");
+  });
+
+  test("unflag takes a flag back, the person's answer with it; a flag it never made is false", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    store.flag(id, "msg_a", { question_id: "msg_q/q-1", why: "Moved on." });
+    store.flag(id, "msg_a", { question_id: "msg_q/q-2", why: "Moved on too." });
+    expect(store.unflag(id, "msg_a", "msg_q/q-9")).toBe(false);
+    expect(store.unflag(id, "msg_a", "msg_q/q-1")).toBe(true);
+    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(["msg_q/q-2"]);
+    expect(store.unflag(id, "msg_a", "msg_q/q-2")).toBe(true);
+    expect(store.get(id)!.managed[0]!.flagged).toBeUndefined();
+  });
+});
