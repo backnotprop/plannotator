@@ -12924,7 +12924,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-rows.ib-prpop-stack, .ib-prpop-rows.ib-prpop-stack:hover { display: block; width: auto; margin: 0; padding: 0 0 6px; border-radius: 0; background: none; font-size: inherit; cursor: auto; }
 .ib-prpop-sheet .ib-prpop-err { margin: 0; font-size: var(--ib-fs-12, 12px); color: var(--ib-ref-closed); }
 /* Its edit: the field takes the row's width beside Add; Close is the sheet's last row, the width of the sheet. */
-.ib-prpop-sheet .ib-prpop-edit { gap: 8px; padding: 10px 12px 8px; }
+.ib-prpop-sheet .ib-prpop-edit { gap: 8px; padding: 10px 14px 8px; }
 .ib-prpop-sheet .ib-prpop-close { align-self: stretch; text-align: center; }
 .ib-prpop-grab { margin: 8px auto 0; width: 36px; height: 4px; flex: none; border-radius: 999px; background: color-mix(in oklch, var(--muted-foreground) 30%, transparent); }
 .ib-prpop-head { display: flex; align-items: baseline; gap: 8px; padding: 12px 14px 6px; font-size: var(--ib-fs-11-5, 11.5px); color: var(--muted-foreground); }
@@ -12957,8 +12957,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-rm:hover { background: var(--muted); color: var(--foreground); }
 @media (pointer: coarse) { .ib-prpop-rm { opacity: 1; width: 44px; height: 44px; margin: 0 4px 0 0; } }
 .ib-prpop-empty { padding: 14px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
-/* The person's edit: add a PR by its ref or link; Undo after a removal. */
-.ib-prpop-edit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--border); }
+/* The person's edit: add a PR by its ref or link; Undo after a removal. On the card's 14 px edges, as its header, foot
+   and rows: the field's box and each quiet action's icon or words start there, Add ends where Open on GitHub does. */
+.ib-prpop-edit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 14px 10px; border-top: 1px solid var(--border); }
 .ib-prpop-add { display: flex; gap: 6px; }
 .ib-prpop-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--background); color: var(--foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-prpop-input:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -1px; }
@@ -12967,7 +12968,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-tbtn:hover:not(:disabled) { background: color-mix(in oklch, var(--muted) 70%, var(--foreground) 8%); }
 .ib-prpop-tbtn:disabled { opacity: 0.5; }
 /* Remove <PR>: wraps inside the card or the phone's sheet, however long the project's path. */
-.ib-prpop-rm1 { align-self: flex-start; background: none; color: var(--muted-foreground); padding: 4px; height: auto; min-height: 28px; max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.ib-prpop-rm1 { align-self: flex-start; margin-inline-start: -4px; background: none; color: var(--muted-foreground); padding: 4px; height: auto; min-height: 28px; max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 /* Post decisions (export-decisions step 2): a quiet link-style action (Open review thread's type and icon size, the
    muted action colour) on each PR row's last line, after Open review thread or alone there, so the title has line 1
    up to the ×; for one PR, the same action above the edit. The × stays at line 1's end but comes last for Tab. */
@@ -12978,7 +12979,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-postact { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 6px; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; text-align: start; color: var(--muted-foreground); }
 .ib-prpop-postact:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, transparent); }
 .ib-prpop-postact:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: -2px; }
-.ib-prpop-post1 { align-self: flex-start; }
+.ib-prpop-post1 { align-self: flex-start; margin-inline-start: -6px; }
 @media (pointer: coarse) {
   .ib-prpop-lastline { margin: -6px 4px 4px 34px; }
   .ib-prpop-postact { min-height: 44px; font-size: var(--ib-fs-13-5, 13.5px); }
@@ -12994,6 +12995,11 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-rv-w { flex: none; }
 .ib-prpop-rv-with { min-width: 0; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; font-weight: 400; color: var(--muted-foreground); }
 .ib-prpop-rv-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* One PR (ThreadPulls.tsx `OnePull`): the line sits under the hover card's foot as one more of its rows, its icon on
+   the foot's left edge (14 px: 8 px margin and the 6 px padding of its hover fill), in the foot's type and icon gap. */
+.ib-prpop-row[data-rv-foot] .ib-prpop-rv { flex: 0 1 auto; margin: 0 8px; gap: 4px; font-size: var(--ib-fs-11-5, 11.5px); }
+/* Its description fades at its foot while there is more to scroll (ThreadPulls.tsx `useDescriptionFade`). */
+.ib-prpop-one [data-ref-card-body][data-more] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 /* In a stack the hairline runs on past the line (26 px tall less its -5 px top margin, plus its 7 px bottom one). */
 .ib-prpop-stack .ib-prpop-row:is([data-rv], [data-acts]):not(:last-child) .ib-prpop-ic::after { bottom: -47px; }
 @media (pointer: coarse) {

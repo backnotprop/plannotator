@@ -28,8 +28,8 @@ const ID = 'prj_fern';
 const NAME = 'fern-api';
 const PROJECT = { id: ID, name: NAME, key: NAME, root: `/code/${NAME}`, created_at: '2026-11-01T00:00:00.000Z', threads: 2, unread: 0, listed: 2, archived: 0 } as ProjectFolder;
 const MARKS_ON = lookFromRows(['marksProjects']);
-// Another colour than the project's own, whatever its id hashes to.
-const OTHER = (hueOf(ID) + 3) % 8;
+// Another colour than the project's own, whatever its id hashes to (letterMarks loads only with a DOM).
+const OTHER = hasDom ? (hueOf(ID) + 3) % 8 : 0;
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;

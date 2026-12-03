@@ -6,7 +6,7 @@
  * another tab's sidebar until a reload; a frame changing a switch it does not name; a malformed Board value applied.
  */
 import { describe, expect, test } from 'bun:test';
-import { dispatchInboxFrame, type InboxEventHandlers, type SettingsModel } from './api';
+import { dispatchInboxFrame, INBOX_EVENT_FRAMES, type InboxEventHandlers, type SettingsModel } from './api';
 import { namesCapability, withCapabilities } from './capabilities';
 
 type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'bro' | 'float_drafts' | 'code_review' | 'system'>;
@@ -120,5 +120,13 @@ describe('event: capabilities', () => {
     expect((on.settings as { experimental?: { swarm?: unknown } }).experimental?.swarm).toEqual({ on: true, env: null });
     const grid = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } } }), on.settings);
     expect((grid.settings as { experimental?: unknown }).experimental).toEqual({ ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } });
+  });
+
+  test('the coordinator switch turned on: the window takes nothing new, and its frame is not one the window hears', () => {
+    const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
+    const before = { ...OFF, experimental: off } as Held;
+    const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, coordinator: { on: true, env: null } } }), before);
+    expect((on.settings as { experimental?: unknown }).experimental).toEqual(off);
+    expect(INBOX_EVENT_FRAMES as readonly string[]).not.toContain('coordinators');
   });
 });
