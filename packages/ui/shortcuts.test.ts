@@ -114,6 +114,7 @@ describe('shortcuts', () => {
       'File Actions',
       'File Navigation',
       'History',
+      'Guided Review',
       'Go to',
       'Call tree',
       'All-Files View',
@@ -152,6 +153,20 @@ describe('shortcuts', () => {
     expect(claimants('N')).toEqual(['review-editor.nextChange']);
     expect(claimants('Shift+N')).toEqual(['review-editor.prevChange']);
     expect(claimants('P')).toEqual(['review-markdown-preview.cycleMarkdownView']);
+  });
+
+  // Guided review chapters step on J / K, shared only with the file tree's next / previous file: App draws the file
+  // tree only while the guide is closed and the guide only while it is open, so the two never listen at once. A third
+  // claimant would double-fire (no cross-scope arbitration).
+  it('binds next / previous chapter to J and K, shared only with the file tree', () => {
+    expect(getShortcut(reviewSettingsShortcutRegistry, 'review-guide', 'nextChapter')?.bindings).toEqual(['J']);
+    expect(getShortcut(reviewSettingsShortcutRegistry, 'review-guide', 'prevChapter')?.bindings).toEqual(['K']);
+    const claimants = (binding: string) => listRegistryShortcuts(reviewSettingsShortcutRegistry)
+      .filter(entry => entry.bindings.includes(binding))
+      .map(entry => `${entry.scopeId}.${entry.actionId}`)
+      .sort();
+    expect(claimants('J')).toEqual(['review-file-tree.nextFile', 'review-guide.nextChapter']);
+    expect(claimants('K')).toEqual(['review-file-tree.prevFile', 'review-guide.prevChapter']);
   });
 
   // The two HTML-surface chords are the only way back into annotate mode after

@@ -418,9 +418,11 @@ export interface AllFilesCodeViewProps {
    */
   onFileScrolledPast?: (filePath: string) => void;
   /** Tokenized request to reveal a file through CodeView's own item navigation.
-   *  Guided Review uses this for outline chips and sidebar/AI jumps. The token
-   *  lets repeated requests for the same path fire again. */
-  fileScrollTarget?: { filePath: string; token: number } | null;
+   *  Guided Review uses this for outline chips, sidebar/AI jumps and `code:`
+   *  links. The token lets repeated requests for the same path fire again;
+   *  `lines` (new side, 1-based) scroll to and flash those lines instead of
+   *  the file's top. */
+  fileScrollTarget?: { filePath: string; token: number; lines?: { start: number; end: number } } | null;
   // Which left panel drives the item order: 'tree' (folders-first visual
   // order), 'kind' (the tree split into Code / Tests / Generated blocks) or
   // 'list' (files array verbatim — the sections view's order).
@@ -3724,6 +3726,59 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     revealOnArrival(itemId);
   }, [revealOnArrival]);
 
+  // Read-only mirror of pendingSelection so the selection effect can yield to an
+  // active compose WITHOUT taking pendingSelection as a dep (which would re-run
+  // it on every drag delta).
+  const pendingSelectionRef = useRef(pendingSelection);
+  pendingSelectionRef.current = pendingSelection;
+
+  // Whether CodeView can draw both ends of a new-side `range` in `itemId`: lines in the patch, or in the file's whole
+  // text once it is open. Pierre's range scroll leaves the view where it was (and drops a scroll asked for just before
+  // it) when it cannot, so a caller with somewhere else to land asks first.
+  const canDrawLines = (itemId: string, range: SelectedLineRange): boolean => {
+    if (range.side === 'deletions') return false;
+    const file = itemIdToFileRef.current.get(itemId);
+    if (!file) return false;
+    const ends = [range.start, range.end];
+    if (ends.every((line) => isLineRangeInPatch(file.patch, line, line, 'new'))) return true;
+    const rendered = viewerRef.current?.getInstance()?.getRenderedItems().find((candidate) => candidate.id === itemId);
+    const fileDiff = rendered?.type === 'diff' ? rendered.item.fileDiff : null;
+    return !!fileDiff && !fileDiff.isPartial && ends.every((line) => line >= 1 && line <= fileDiff.additionLines.length);
+  };
+
+  // Scroll to `range` in `itemId` (opening a closed gap that holds it first) and
+  // flash it, unless an active compose owns the selection. Returns the cleanup.
+  // `fallback` is where to land instead when the lines cannot be drawn, and while a gap opens.
+  const jumpToLines = useStableCallback((itemId: string, range: SelectedLineRange, onArrive?: () => void, fallback?: () => void): (() => void) => {
+    let raf = 0;
+    let clear: ReturnType<typeof setTimeout> | undefined;
+    const jump = () => {
+      raf = requestAnimationFrame(() => {
+        onArrive?.();
+        if (fallback && !canDrawLines(itemId, range)) {
+          fallback();
+          revealOnArrival(itemId);
+          return;
+        }
+        viewerRef.current?.scrollTo({ type: 'range', id: itemId, range });
+        revealOnArrival(itemId);
+        if (pendingSelectionRef.current != null) return;
+        const flash: CodeViewLineSelection = { id: itemId, range };
+        setSelectedLines(flash);
+        clear = setTimeout(() => setSelectedLines((current) => (current === flash ? null : current)), LINE_TARGET_FLASH_MS);
+      });
+    };
+    const stopOpening = revealClosedLines(itemId, null, range, jump);
+    // Opening the gap takes frames: land on the fallback while it does.
+    if (stopOpening) fallback?.();
+    else jump();
+    return () => {
+      stopOpening?.();
+      cancelAnimationFrame(raf);
+      clearTimeout(clear);
+    };
+  });
+
   // File-level navigation for surfaces whose lightweight navigation UI lives
   // outside CodeView (Guided Review's outline). Expand before scrolling so a
   // viewed/collapsed target reveals code rather than only its file header.
@@ -3734,6 +3789,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     engage();
     const itemId = filePathToItemId.get(fileScrollTarget.filePath);
     if (itemId == null) return;
+    const { lines } = fileScrollTarget;
+    let stopJump: (() => void) | undefined;
     const raf = requestAnimationFrame(() => {
       const handle = viewerRef.current;
       const item = handle?.getItem(itemId);
@@ -3746,10 +3803,22 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         reportFileCollapsed(itemId, false);
       }
       // With the page as the scroller the host moves it to the file; this would fight that move.
-      if (!scrollsWithPageRef.current) handle.scrollTo({ type: 'item', id: itemId, align: 'start' });
+      const toFileTop = () => {
+        if (!scrollsWithPageRef.current) viewerRef.current?.scrollTo({ type: 'item', id: itemId, align: 'start' });
+      };
+      // A guide `code:` link with a line lands on that line, as a line target does. Lines that cannot be drawn
+      // (past the end, a deleted file, a closed gap with nothing to open it) land on the file's top, as before.
+      if (lines) {
+        stopJump = jumpToLines(itemId, { start: lines.start, end: lines.end, side: 'additions' }, undefined, toFileTop);
+        return;
+      }
+      toFileTop();
       revealOnArrival(itemId);
     });
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      stopJump?.();
+    };
   }, [fileScrollTarget?.filePath, fileScrollTarget?.token, fileSetKey, filePathToItemId, syncAllCollapsedMirror, reportFileCollapsed, engage]);
 
   // --- Selected-annotation highlight + navigation ----------------------------
@@ -3758,11 +3827,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // card ring — but NEVER scrolls. Clicking a comment in the diff must not move
   // the viewport. `annotations` is read through the ref so this fires only on
   // selection change, not on any add/edit/delete while one is selected.
-  // Read-only mirror of pendingSelection so the selection effect can yield to an
-  // active compose WITHOUT taking pendingSelection as a dep (which would re-run
-  // it on every drag delta).
-  const pendingSelectionRef = useRef(pendingSelection);
-  pendingSelectionRef.current = pendingSelection;
   const prevSelectedFileRef = useRef<string | null>(null);
   useEffect(() => {
     const ann = selectedAnnotationId
@@ -3810,27 +3874,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       syncAllCollapsedMirror();
       reportFileCollapsed(itemId, false);
     }
-    const { range } = lineTarget;
-    let raf = 0;
-    let clear: ReturnType<typeof setTimeout> | undefined;
-    const jump = () => {
-      raf = requestAnimationFrame(() => {
-        handledLineTargetRef.current = lineTarget;
-        viewerRef.current?.scrollTo({ type: 'range', id: itemId, range });
-        revealOnArrival(itemId);
-        if (pendingSelectionRef.current != null) return;
-        const flash: CodeViewLineSelection = { id: itemId, range };
-        setSelectedLines(flash);
-        clear = setTimeout(() => setSelectedLines((current) => (current === flash ? null : current)), LINE_TARGET_FLASH_MS);
-      });
-    };
-    const stopOpening = revealClosedLines(itemId, null, range, jump);
-    if (!stopOpening) jump();
-    return () => {
-      stopOpening?.();
-      cancelAnimationFrame(raf);
-      if (clear) clearTimeout(clear);
-    };
+    return jumpToLines(itemId, lineTarget.range, () => {
+      handledLineTargetRef.current = lineTarget;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineTarget, filePathToItemId]);
 
