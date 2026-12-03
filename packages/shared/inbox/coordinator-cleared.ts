@@ -1,12 +1,14 @@
 /**
  * The summary lines the person cleared (docs/agent-guides/inbox-coordinator.md): a coordinator's "since you were last
  * here" lines are its own, but the person may clear one, or all, from the window. A cleared line is not drawn, and it
- * stays cleared: a summary written later with a line of the same words still does not draw it; a line with other words
- * is new and shows. Pure, so the file store, its routes, the commands and the window share it.
+ * stays cleared while the summary keeps it: a rewrite with a line of the same words still does not draw it; a line with
+ * other words is new and shows. A clear goes with its line: a summary without the line drops it (no summary, every
+ * clear), so the same words written again later (something new happened) show. Pure, so the file store, its routes,
+ * the commands and the window share it.
  *
  * Same words: the line's text after the record's cleaning (`cleanLine`: control characters out, line breaks and runs of
- * space folded to one space, trimmed), every run of white space as one space, and letter case folded. Nothing else: a
- * changed number or word is a new line.
+ * space folded to one space, trimmed), Unicode NFC, every run of white space as one space, and letter case folded.
+ * Nothing else: a changed number or word is a new line.
  *
  * Bounded at `COORDINATOR_CLEARED_MAX`: past it, the oldest clears whose line is no longer in the summary go first. A
  * clear that hides a line in the summary now is never dropped (the summary has at most 8 lines).
@@ -23,7 +25,7 @@ export const clearedText = (value: unknown): string | null => cleanLine(value, C
 /** What two lines are compared by: cleaned, white space folded, case folded. */
 export function clearedKey(value: unknown): string | null {
   const text = clearedText(value);
-  return text ? text.replace(/\s+/g, " ").toLowerCase() : null;
+  return text ? text.normalize("NFC").replace(/\s+/g, " ").toLowerCase() : null;
 }
 
 /** The summary's lines, blank ones skipped. */
@@ -60,6 +62,12 @@ export function boundedCleared(cleared: readonly InboxCoordinatorCleared[], summ
   }
   const kept = all.filter((c) => !drop.has(c));
   return over > 0 ? kept.slice(over) : kept;
+}
+
+/** The clears whose line is in `summary`: a new summary keeps only those (a line it dropped, written again later, shows). */
+export function clearedStillIn(cleared: readonly InboxCoordinatorCleared[], summary: { text: string } | null | undefined): InboxCoordinatorCleared[] {
+  const lines = new Set(summaryLinesOf(summary).map(clearedKey));
+  return cleared.filter((c) => lines.has(clearedKey(c.text)));
 }
 
 /** Clears read from the file, leniently: an entry that is not one is skipped; then bounded. */

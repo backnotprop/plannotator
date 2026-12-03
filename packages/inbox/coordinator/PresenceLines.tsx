@@ -6,6 +6,7 @@
  * confirmation. What is cleared stays cleared (coordinator-cleared.ts): the coordinator is told, in its `person` view.
  */
 import { useLayoutEffect, useRef } from 'react';
+import { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { InboxToastModel } from '../components/Toast';
 import { Icon } from '../icons';
@@ -43,7 +44,7 @@ export function PresenceLines({ coordinator, shown, lines, onOpen, phone, onToas
   });
   const clear = (texts: readonly string[], focusAt: number | null) => {
     refocus.current = focusAt;
-    coordinatorWrites.clear(coordinator.id, texts).catch((cause) => onToast?.(errorToast(cause, 'That did not work; try again.')));
+    coordinatorWrites.clear(coordinator.id, texts, { withCleared, clearedKey }).catch((cause) => onToast?.(errorToast(cause, 'That did not work; try again.')));
   };
   // Focus follows only when the press had it (a key, or a click that focused the button).
   const focused = (event: { detail: number; currentTarget: Element }) => event.detail === 0 || document.activeElement === event.currentTarget;

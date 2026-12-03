@@ -141,6 +141,37 @@ test.skipIf(!hasDom)('refused: the line comes back, with the Inbox toast saying 
   expect(`${toasts[0]!.lead} ${toasts[0]!.detail ?? ''}`).toContain('That coordinator has ended.');
 });
 
+test.skipIf(!hasDom)('two quick clears, the first refused: only its line comes back; the second stays gone, and stays once it is written', async () => {
+  store.setCoordinatorsForTest(true, [coordinator()]);
+  const sent = holdWrites();
+  const host = await render();
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[1]!.click());
+  // The fourth line is third now.
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[2]!.click());
+  expect(sent.map((s) => s.lines)).toEqual([[SUMMARY[1]], [SUMMARY[3]]]);
+  expect(shownLines(host)).toEqual([SUMMARY[0], SUMMARY[2], SUMMARY[4]]);
+  await act(async () => sent[0]!.answer(false));
+  await settle();
+  expect(shownLines(host)).toEqual([SUMMARY[0], SUMMARY[1], SUMMARY[2], SUMMARY[4]]);
+  await act(async () => sent[1]!.answer(true));
+  await settle();
+  expect(shownLines(host)).toEqual([SUMMARY[0], SUMMARY[1], SUMMARY[2], SUMMARY[4]]);
+});
+
+test.skipIf(!hasDom)('a read that came while a clear was out keeps what it brought when that clear is refused', async () => {
+  store.setCoordinatorsForTest(true, [coordinator()]);
+  const sent = holdWrites();
+  const host = await render();
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[1]!.click());
+  // Meanwhile a read: another window cleared the last line.
+  const at = new Date().toISOString();
+  await act(async () => store.setCoordinatorsForTest(true, [coordinator({ cleared: [{ text: SUMMARY[4]!, at }] })]));
+  expect(shownLines(host)).toEqual([SUMMARY[0], SUMMARY[1], SUMMARY[2], SUMMARY[3]]);
+  await act(async () => sent[0]!.answer(false));
+  await settle();
+  expect(shownLines(host)).toEqual([SUMMARY[0], SUMMARY[1], SUMMARY[2], SUMMARY[3]]);
+});
+
 test.skipIf(!hasDom)('"Clear": every line goes; the block is the face, the name and the greeting, without "Since you were last here"', async () => {
   store.setCoordinatorsForTest(true, [coordinator()]);
   const sent = holdWrites();

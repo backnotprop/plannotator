@@ -127,17 +127,23 @@
 .ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
 .ib-co-since-t { flex: 1; min-width: 0; }
 /* The person's ×: always in the line's box at its end (so the text never moves or wraps when it shows), shown while the
-   line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px wide and the line's whole
-   height (a taller one would cover the next line's ×), so the row does not grow. */
+   line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px by the line's whole height:
+   there a line's padding makes one line of text 44 px tall (every line the same space above and below, so one line's
+   target never covers the next's; the block's top margin gives way to it), and the × sits 10 px further in, a gutter
+   the text wraps before (8 gap + 10 + 20 + the line's 6 px end padding = 44), so a tap on the words never clears. */
 .pn-inbox .ib-co-x {
   flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 1.45em; margin-inline-start: 4px; padding: 0; border: 0; border-radius: 4px; background: none;
   color: var(--muted-foreground); cursor: pointer; opacity: 0;
 }
-.ib-co-pres-lines[data-co-touch] .ib-co-since-l { position: relative; }
+.ib-co-pres-lines[data-co-touch] { margin-top: 0; }
+.ib-co-pres-lines[data-co-touch] .ib-co-since-l { position: relative; padding-block: calc((44px - 1.45em) / 2); }
+.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x { margin-inline-start: 10px; }
 .pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
 @media (pointer: coarse) {
-  .ib-co-since-l { position: relative; }
+  .ib-co-pres-lines { margin-top: 0; }
+  .ib-co-since-l { position: relative; padding-block: calc((44px - 1.45em) / 2); }
+  .pn-inbox .ib-co-x { margin-inline-start: 10px; }
   .pn-inbox .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
 }
 .pn-inbox .ib-co-x:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }

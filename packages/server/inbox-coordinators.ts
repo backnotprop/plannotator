@@ -23,7 +23,7 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { boundedCleared, clearedOf, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
+import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
@@ -341,8 +341,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const clean = cleanLines(text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
       if (clean) c.summary = { text: clean, at: now.toISOString() };
       else delete c.summary;
-      // The person's clears stay (a line written again with the same words stays cleared); bounded against the new summary.
-      if (c.cleared) c.cleared = boundedCleared(c.cleared, c.summary);
+      // The person's clears of lines the new summary keeps stay (same words); the rest go with their lines.
+      const cleared = boundedCleared(clearedStillIn(c.cleared ?? [], c.summary), c.summary);
+      if (cleared.length) c.cleared = cleared;
+      else delete c.cleared;
       save();
       return copy(c);
     },

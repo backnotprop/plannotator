@@ -315,17 +315,35 @@ describe("the summary lines the person cleared", () => {
     expect(store.get(id)!.cleared).toHaveLength(3);
   });
 
-  test("stays cleared when the coordinator writes the same words again (case and spacing aside); different words show", () => {
+  test("stays cleared across rewrites that keep the line (case, spacing and Unicode form aside); different words show", () => {
     const store = createInboxCoordinators(dataDir());
     const id = store.make({ thread_id: "msg_chat", name: null }).id;
-    store.setSummary(id, SUMMARY);
-    store.clearLines(id, ["Stuck: ledger rounding, tests red"]);
-    store.setSummary(id, "stuck:   Ledger rounding,\ttests RED\nStuck: ledger rounding, tests red since 08:50\nMerged: harbor docs links, #212");
+    store.setSummary(id, `${SUMMARY}\nCafé menu: draft ready`);
+    store.clearLines(id, ["Stuck: ledger rounding, tests red", "Café menu: draft ready"]);
+    store.setSummary(id, "stuck:   Ledger rounding,\ttests RED\nStuck: ledger rounding, tests red since 08:50\nMerged: harbor docs links, #212\nCafé menu: draft ready");
     expect(shown(store, id)).toEqual(["Stuck: ledger rounding, tests red since 08:50", "Merged: harbor docs links, #212"]);
-    // A summary without the line, then with it again: still cleared (only something new brings a line).
+    store.setSummary(id, "Stuck: ledger rounding, tests red\nMerged: harbor docs links, #212");
+    expect(shown(store, id)).toEqual(["Merged: harbor docs links, #212"]);
+    expect(store.get(id)!.cleared!.map((c) => c.text)).toEqual(["Stuck: ledger rounding, tests red"]);
+  });
+
+  test("a clear goes with its line: dropped from the summary, the same words written later show; no summary, no clears", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.setSummary(id, SUMMARY);
+    store.clearLines(id, ["Stuck: ledger rounding, tests red", "Merged: harbor docs links, #212"]);
+    // The coordinator drops the stuck line, then writes it again (something new happened): it shows.
     store.setSummary(id, "Merged: harbor docs links, #212");
-    store.setSummary(id, "Stuck: ledger rounding, tests red");
-    expect(shown(store, id)).toEqual([]);
+    expect(store.get(id)!.cleared!.map((c) => c.text)).toEqual(["Merged: harbor docs links, #212"]);
+    store.setSummary(id, "Merged: harbor docs links, #212\nStuck: ledger rounding, tests red");
+    expect(shown(store, id)).toEqual(["Stuck: ledger rounding, tests red"]);
+    // The summary removed: every clear goes, in the file too.
+    store.setSummary(id, null);
+    expect(store.get(id)!.cleared).toBeUndefined();
+    expect(JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0].cleared).toBeUndefined();
+    store.setSummary(id, "Merged: harbor docs links, #212");
+    expect(shown(store, id)).toEqual(["Merged: harbor docs links, #212"]);
   });
 
   test("an ended coordinator takes no clears; the same line cleared twice is kept once, with the later time", () => {

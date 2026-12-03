@@ -1,13 +1,15 @@
 /**
  * The `coordinator` switch off is off, and the page's way back (packages/inbox/coordinator/). What this catches: a window
  * with the switch off asking the server for the coordinators' record (a 404 in every window's console), a read that
- * does not come once the switch turns on, an ordinary thread pane drawn again by the coordinator's store or clock, the
+ * does not come once the switch turns on, a static import that loads the clear rules with every window, an ordinary thread pane drawn again by the coordinator's store or clock, the
  * page hiding every pane of a split view or closing when another pane opens a thread, and focus dropped on <body> when
  * the page closes.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -102,6 +104,50 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   await flush();
   expect(recordReads(paths)).toHaveLength(1);
   expect(paths.filter((p) => p.includes('/api/inbox/coordinators/'))).toEqual([]);
+});
+
+/**
+ * The window's static graph, read as a bundler would (value imports, relative and `@plannotator/*`; `import()` is late
+ * and not followed): what loads with every window whatever the switch says.
+ */
+function windowGraph(entry: string): Map<string, string[]> {
+  const packages = resolve(import.meta.dir, '../..');
+  const file = (base: string) => [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find((c) => /\.tsx?$/.test(c) && existsSync(c)) ?? null;
+  const target = (from: string, spec: string) => {
+    if (spec.startsWith('.')) return file(resolve(dirname(from), spec));
+    const own = /^@plannotator\/(core|ui|shared)(?:\/(.*))?$/.exec(spec);
+    return own ? file(join(packages, own[1]!, own[2] ?? 'index')) : null;
+  };
+  const statement = /(?:^|\n)\s*(?:import|export)\s+([^;]*?)\s+from\s+['"]([^'"]+)['"]|(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g;
+  const seen = new Map<string, string[]>([[entry, [entry]]]);
+  const queue = [entry];
+  while (queue.length > 0) {
+    const at = queue.shift()!;
+    for (const m of readFileSync(at, 'utf8').matchAll(statement)) {
+      const clause = (m[1] ?? '').trim();
+      const named = /^\{([\s\S]*)\}$/.exec(clause);
+      if (/^type\b/.test(clause) || (named && named[1]!.split(',').every((p) => !p.trim() || /^type\s/.test(p.trim())))) continue;
+      const next = target(at, m[2] ?? m[3]!);
+      if (!next || seen.has(next)) continue;
+      seen.set(next, [...seen.get(at)!, next]);
+      queue.push(next);
+    }
+  }
+  return seen;
+}
+
+test('the window loads no clear rules: the store takes them from the presence, which loads only when a coordinator draws', () => {
+  const root = resolve(import.meta.dir, '../../..');
+  const graph = windowGraph(resolve(import.meta.dir, '../App.tsx'));
+  const reached = ['packages/shared/inbox/coordinator-cleared.ts', 'packages/shared/inbox/coordinator-fields.ts']
+    .map((f) => graph.get(join(root, f)))
+    .filter((chain) => chain)
+    .map((chain) => chain!.map((f) => relative(root, f)).join(' -> '));
+  expect(reached).toEqual([]);
+  // The walk is real: the store and the sidebar's entry load with the window; the presence that clears does not.
+  expect(graph.has(join(import.meta.dir, 'coordinatorStore.ts'))).toBe(true);
+  expect(graph.has(join(import.meta.dir, 'CoordinatorNav.tsx'))).toBe(true);
+  expect(graph.has(join(import.meta.dir, 'PresenceLines.tsx'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('an ordinary thread pane is drawn once: no coordinator clock, and a record change elsewhere does not draw it again', async () => {

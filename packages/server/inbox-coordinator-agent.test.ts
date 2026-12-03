@@ -157,9 +157,11 @@ describe("see", () => {
     // The plain output carries them too, with when.
     expect(seen?.json.text).toContain("2026-12-03T09:00:00.000Z");
     expect(seen?.json.text).toContain("Stuck: ledger rounding, tests red");
-    // A rewrite with the same words is still the person's cleared line; the record keeps the clear.
+    // A rewrite that keeps a line keeps its clear; a line it dropped takes its clear with it (written again, it shows).
     await call({ verb: "summary", text: "Stuck: ledger rounding, tests red" });
-    expect((await call({ verb: "person" }))?.json.json.cleared).toHaveLength(2);
+    const after = await call({ verb: "person" });
+    expect(after?.json.json.cleared).toEqual([{ text: "Stuck: ledger rounding, tests red", at: "2026-12-03T09:00:00.000Z" }]);
+    expect(after?.json.text).not.toContain("Merged: harbor docs links, #212");
   });
 });
 
