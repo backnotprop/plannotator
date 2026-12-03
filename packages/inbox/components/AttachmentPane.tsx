@@ -391,7 +391,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     [imageBaseDir, source],
   );
   // Text kinds read through the view route; an image draws from its own route, a PDF or a file downloads.
-  const readsText = isInboxTextKind(kind);
+  const readsText = isInboxTextKind(attachment.kind);
 
   useEffect(() => {
     let cancelled = false;

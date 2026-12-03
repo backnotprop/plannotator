@@ -9,6 +9,7 @@ import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/que
 import { inboxUrl, machineOf } from './inboxUrl';
 import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
+import { parseExcalidrawFile } from '@plannotator/core/excalidraw-file';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
@@ -30,7 +31,9 @@ import type { PrototypeNames } from './prototypes';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
-  const kind = inboxViewKind(kindValue, name);
+  // A caller may hand in the view kind it already read (AttachmentPane does).
+  const kind = kindValue === 'excalidraw' ? kindValue : inboxViewKind(kindValue, name);
+  if (kind === 'excalidraw') return excalidrawDocumentBlocks(text, name);
   if (kind === 'html' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'file') return [];
   if (isDiagramRenderKind(kind)) return diagramDocumentBlocks(text, kind);
   if (kind === 'code') return codeDocumentBlocks(text, name);
@@ -46,9 +49,17 @@ export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: 
  */
 const CODE_VIEW_TEXT_EXTENSIONS = new Set(['log', 'yaml', 'yml', 'json', 'jsonc', 'json5', 'toml', 'ini', 'cfg', 'conf', 'properties', 'csv', 'tsv', 'xml']);
 
-/** The kind the window draws a file as: its stored kind, except data and log files, drawn as code. */
-export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxAttachmentKind {
+/**
+ * How the window draws a file. `excalidraw` is the window's alone, never stored or sent: a `.excalidraw` file (an
+ * agent's, or the one a thread's canvas attaches to a reply) is drawn as its drawing, view-only, in the diagram
+ * viewer. Decided on screen, so files already sent show this way too.
+ */
+export type InboxViewKind = InboxAttachmentKind | 'excalidraw';
+
+/** The kind the window draws a file as: its stored kind, except data and log files, drawn as code, and drawings. */
+export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxViewKind {
   const kind = readInboxAttachmentKind(kindValue);
+  if ((kind === 'text' || kind === 'code') && /\.excalidraw$/i.test(name.trim())) return 'excalidraw';
   if ((kind === 'text' || kind === 'code') && diagramRenderKindForPath(name) === 'plannotator-diagram') return 'plannotator-diagram';
   if (kind !== 'text') return kind;
   const lower = name.toLowerCase();
@@ -114,6 +125,28 @@ export function codeDocumentBlocks(text: string, name: string): Block[] {
       language: text.length <= CODE_HIGHLIGHT_MAX_CHARS ? codeLanguageOf(name) : undefined,
       order: 1,
       startLine: 1,
+    },
+  ];
+}
+
+/**
+ * A `.excalidraw` file as ONE drawing block (the diagram viewer draws it through the drawing the window registers,
+ * `excalidrawDrawing.ts`), or, when its text is not a drawing within the caps (`parseExcalidrawFile`), its text as
+ * one code block, with no error shown. Its first line is document line 1, as a whole-file diagram's is.
+ */
+export function excalidrawDocumentBlocks(text: string, name: string): Block[] {
+  // Its text is JSON: highlighted as JSON, never taken for a drawing block (no diagramSourceLineOffset).
+  if (!parseExcalidrawFile(text)?.elements.length) return codeDocumentBlocks(text, `${name}.json`);
+  return [
+    {
+      id: 'block-0',
+      type: 'code',
+      content: text,
+      language: 'excalidraw',
+      order: 1,
+      startLine: 1,
+      sourceLineCount: text === '' ? 0 : text.replace(/\n$/, '').split('\n').length,
+      diagramSourceLineOffset: 0,
     },
   ];
 }
