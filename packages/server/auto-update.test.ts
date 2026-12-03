@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { getPriority, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
@@ -803,6 +803,53 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
     expect(hashCommand(installerBaseEnv(inherited, "win32"))).toBe("Get-FileHash");
     expect(installerBaseEnv(inherited, "linux")).toBe(inherited);
   }, 60_000);
+
+  // TEMPORARY diagnostic: which console host launches run their script.
+  test("diagnostic: conhost --headless variants", async () => {
+    const system = windowsSystemPrograms();
+    let nul: number | string;
+    try {
+      nul = openSync("\\\\.\\NUL", "w");
+    } catch (err) {
+      nul = String(err);
+    }
+    const lines: string[] = [`nul=${nul}`];
+    const variants: [string, "ignore" | "nul" | "file", number, string[]][] = [
+      ["ignore-short", "ignore", 0, ["--headless"]],
+      ["nul-short", "nul", 0, ["--headless"]],
+      ["file-short", "file", 0, ["--headless"]],
+      ["file-long", "file", 9000, ["--headless"]],
+      ["nul-long", "nul", 9000, ["--headless"]],
+      ["file-short-bare", "file", 0, ["--headless"]],
+    ];
+    for (const [name, out, pad, pre] of variants) {
+      const marker = join(dataDir, `ran-${name}.txt`);
+      const outPath = join(dataDir, `out-${name}.txt`);
+      const script = `[IO.File]::WriteAllText($env:PROBE_MARKER, 'ran ' + $PID)\r\n# ${"x".repeat(pad)}`;
+      const encoded = Buffer.from(script, "utf16le").toString("base64");
+      const fd = out === "file" ? openSync(outPath, "w") : out === "nul" && typeof nul === "number" ? nul : undefined;
+      const exe = name.endsWith("bare") ? "powershell.exe" : system.powershell;
+      const child = spawn(system.conhost, [...pre, exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+        detached: true,
+        stdio: fd === undefined ? "ignore" : ["ignore", fd, fd],
+        env: { ...process.env, PROBE_MARKER: marker },
+        cwd: dataDir,
+        windowsHide: true,
+      });
+      let exit: string = "running";
+      child.on("exit", (code) => (exit = `exit ${code}`));
+      const end = Date.now() + 12_000;
+      while (!existsSync(marker) && Date.now() < end) await Bun.sleep(100);
+      await Bun.sleep(500);
+      const outText = existsSync(outPath) ? readFileSync(outPath, "utf8") : "";
+      lines.push(`${name}: pid=${child.pid} ran=${existsSync(marker)} ${exit} cmdlen=${encoded.length} out=${JSON.stringify(outText.slice(0, 160))}`);
+      if (out === "file" && fd !== undefined) closeSync(fd);
+      try {
+        process.kill(child.pid!);
+      } catch {}
+    }
+    console.log(`conhost diagnostic:\n  ${lines.join("\n  ")}`);
+  }, 120_000);
 
   // A person must never see a console window open for a detached update. The
   // watcher lists every visible top-level window on this desktop every 50 ms.
