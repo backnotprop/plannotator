@@ -727,6 +727,16 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
         const systemPowerShell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
         expect(readFileSync(paths.log, "utf8").toLowerCase()).toContain(`shell=${systemPowerShell}`.toLowerCase());
         expect(readFileSync(paths.log, "utf8")).toContain("handoff=FalseFalse");
+        // The launch runs from the data folder: wait for it to end so the
+        // folder can be removed after the test.
+        while (Date.now() < deadline) {
+          try {
+            process.kill(holder!.pid, 0);
+          } catch {
+            break;
+          }
+          await Bun.sleep(100);
+        }
       } finally {
         server.stop(true);
       }
