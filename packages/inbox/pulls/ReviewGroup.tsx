@@ -12,12 +12,16 @@ export interface ReviewGroupFold {
   onToggle: () => void;
 }
 
-/** `tool`: a control at the right end of a folded group's heading ("On this computer"'s +), beside its fold button. */
-export function ReviewGroup({ label, name, count, fold, empty = false, tool, children }: { label: string; name: string; count: number; fold?: ReviewGroupFold; empty?: boolean; tool?: React.ReactNode; children: React.ReactNode }) {
+/**
+ * `tool`: a control at the right end of a folded group's heading ("On this computer"'s +), beside its fold button.
+ * `box`: while picking (reviewPicks.tsx), the box that picks the open group's rows, over its heading's left.
+ */
+export function ReviewGroup({ label, name, count, fold, empty = false, tool, box, children }: { label: string; name: string; count: number; fold?: ReviewGroupFold; empty?: boolean; tool?: React.ReactNode; box?: React.ReactNode; children: React.ReactNode }) {
   if (count === 0 && !empty) return null;
   const n = count > 0 && <span className="ib-n">{formatCount(count)}</span>;
   return (
     <div className={`ib-group ib-rvr-grp${fold ? ' ib-pr-fold' : ''}`} role="group" aria-label={label} data-pulls-group={name}>
+      {(!fold || fold.open) && box}
       {fold && tool ? (
         <div className="ib-pr-foldhead">
           <button type="button" className="ib-pr-foldbtn" onClick={fold.onToggle} aria-expanded={fold.open} data-reviews-fold={name}>

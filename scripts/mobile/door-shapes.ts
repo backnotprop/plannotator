@@ -74,7 +74,7 @@ export interface DoorRecordFrame {
   /** `message`: true on the message's first line. */
   first?: boolean;
   message?: InboxMessageWire;
-  /** `question`, `steps`, `thread_pull`. */
+  /** `question`, `steps`, `thread_pull`, `swarm` (a swarm line or a ghost thread's message: the swarm thread's id). */
   thread_id?: string;
   question?: InboxQuestion;
 }
@@ -139,12 +139,19 @@ export interface DoorResolveBody {
   resolved: boolean;
 }
 
-/** `POST threads/:id/read` (Mark read), `unread` (Move back) and `mark-unread`: the key alone. */
+/** `POST threads/:id/read` (Mark read), `unread` (Mark read's Undo, `E` again) and `mark-unread`: the key alone. */
 export interface DoorKeyBody {
   idempotency_key: string;
 }
 
-/** `POST threads/:id/mark-unread`. `wrote: false`: nothing to make new. `through_seq`: what a `seen` puts back. */
+/**
+ * `POST threads/:id/mark-unread`. On a thread marked read it ends the Mark read too (its set-aside questions reopen;
+ * a 👍 stays), then takes the look back. `wrote: false`: nothing to make new. `through_seq`: what a `seen` puts back.
+ * Its exact Undo is the same route with `undo: true` (answer `{ thread, wrote }`; `wrote: false`: put back with a
+ * `seen` capped at `through_seq`, then `read` when it was marked read). `look_only: true` takes the look alone, a
+ * standing Mark read left as it is (Mark read's Undo on a row whose look was taken back). An Inbox without the linked
+ * mark `unread-ends-read` ignores both flags and only takes the look back. See docs/agent-guides/mobile.md.
+ */
 export interface DoorMarkUnreadAnswer {
   thread: InboxListRow;
   wrote: boolean;

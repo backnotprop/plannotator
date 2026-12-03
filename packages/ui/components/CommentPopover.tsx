@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import type { ImageAttachment } from '../types';
+import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
 import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
@@ -906,6 +907,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       textareaRef.current?.focus();
       return;
     }
+    countToolbarAction('ask_ai');
     if (draftKey) draftStore.delete(draftKey);
     hostDraft.clear();
     onDraftChange?.('', allowImages ? [] : undefined);

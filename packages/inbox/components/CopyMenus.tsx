@@ -304,8 +304,8 @@ export interface ThreadMoreLaunch {
  * A launched thread (`launch`) leads with its own group above all of these, on desktop and phone alike.
  *
  * It leads, on desktop and phone alike (the owner, 2026-11-11: the read and Snooze icons left the bar to give the title
- * its room), with every read action (`markRead`, `moveBack` on a thread marked read, `markUnread`; markRead.ts
- * `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
+ * its room), with every read action (`markRead`, and `markUnread`, which on a thread marked read is the way back to
+ * the top; markRead.ts `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
  * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
@@ -320,8 +320,6 @@ export function ThreadMore(
     priority?: { on: boolean; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
-    /** Move back to the top, on a thread marked read. */
-    moveBack?: () => void;
     markUnread?: () => void;
     archive?: { archived: boolean; onToggle: () => void };
     snooze?: ThreadSnoozeProps;
@@ -340,7 +338,7 @@ export function ThreadMore(
     launch?: ThreadMoreLaunch | null;
   },
 ) {
-  const { thread, phone, pin, priority, markRead, moveBack, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
+  const { thread, phone, pin, priority, markRead, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
   const markReadKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'markRead' });
   const snoozeKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'snooze' });
   const copies = useCopies(() => props);
@@ -499,12 +497,6 @@ export function ThreadMore(
           Mark read
         </Menu.Item>
       )}
-      {moveBack && (
-        <Menu.Item className="ib-pmi" label="Move back to the top" onClick={moveBack} data-thread-move-back-item="">
-          <Icon name="inbox" size={15} />
-          Move back to the top
-        </Menu.Item>
-      )}
       {markUnread && (
         <Menu.Item className="ib-pmi" label="Mark unread" onClick={markUnread} data-thread-unread-item="">
           <Icon name="mail" size={15} />
@@ -531,7 +523,7 @@ export function ThreadMore(
       {priority.on ? 'Remove from Priority' : 'Add to Priority'}
     </Menu.Item>
   );
-  const leadItems = !!(markRead || moveBack || markUnread || snooze);
+  const leadItems = !!(markRead || markUnread || snooze);
   const lead = (
     <>
       {readItems}

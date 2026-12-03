@@ -6,6 +6,8 @@ interface Props {
   canonicalUrl?: string;
   /** A help page reached from a link (not a page to find in search): `noindex`. */
   noindex?: boolean;
+  /** The viewport meta's content; only the Spaces front page sets it (it adds viewport-fit=cover). */
+  viewport?: string;
 }
 
 const {
@@ -14,6 +16,7 @@ const {
   ogImage = 'https://plannotator.ai/assets/plannotator-generic-og-v1.jpg',
   canonicalUrl,
   noindex = false,
+  viewport = 'width=device-width, initial-scale=1.0',
 } = Astro.props;
 
 const canonical = canonicalUrl || Astro.url.href;
@@ -24,7 +27,7 @@ import '../styles/global.css';
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content={viewport} />
     <title>{title}</title>
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">

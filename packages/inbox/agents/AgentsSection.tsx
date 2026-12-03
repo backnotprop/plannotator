@@ -466,7 +466,7 @@ export function AgentsSection(props: AgentsSectionProps) {
   );
   return (
     // A section like Projects, straight on the sidebar's ground (the owner, 2026-11-09: "I like it without
-    // background"). Its heading carries Add machine, then Add agent (under Tags' New tag); closed, nothing under it.
+    // background"). Its heading carries Add machine, then Add agent (above Tags' New tag); closed, nothing under it.
     <div className="ib-agentsec" data-agents-surface="" data-closed={props.closed ? '' : undefined} {...holdHandlers}>
       <div className="ib-secrow" data-agents-head="" data-one-add={props.onAddMachine ? undefined : ""}>
         {props.header(<GogglesMark />, waitingCount)}

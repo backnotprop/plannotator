@@ -12,7 +12,8 @@
  *   orca status --json                          { ok, result: { runtime: { reachable } } }: Orca is open
  *   orca repo list --json                       { ok, result: { repos: [{ id, path }] } }
  *   orca repo add --path <folder> [--kind folder] --json      only for a folder Orca has no project for
- *   orca agent launch --agent claude --worktree path:<folder> --prompt <ORCA_FIRST_PROMPT> [--model <m> [--effort <e>]]
+ *   orca worktree list --repo id:<repo> --json  the project's workspaces, only when the person opens "Starts in"'s list
+ *   orca agent launch --agent claude --worktree path:<folder>|id:<picked workspace> --prompt <ORCA_FIRST_PROMPT> [--model <m> [--effort <e>]]
  *     --surface chat --retry-launch <id> --json { ok, result: { outcome: { kind: "structured", sessionId }, prompt:
  *                                                 { outcome }, warning? } }
  *   orca agent show orca_session_id:<chat> --json   { ok, result: { places: [{ state }] } }: whether its turn runs
@@ -200,13 +201,44 @@ const real = (folder: string) => {
  * `/tmp/shop` and `/private/tmp/shop` are one folder but only Orca's own form selects it); null when none. The same
  * form, exactly, before one that is the same folder by another name.
  */
-export function orcaRepoPathOf(result: unknown, folder: string): string | null {
+export function orcaRepoPathOf(result: unknown, folder: string, resolvable: (path: string) => boolean = () => true): string | null {
   const repos = (result as { repos?: unknown } | null)?.repos;
   if (!Array.isArray(repos)) return null;
   const paths = repos.map((repo: { path?: unknown } | null) => repo?.path).filter((path): path is string => typeof path === "string");
   if (paths.includes(folder)) return folder;
   const want = real(folder);
-  return paths.find((path) => real(path) === want) ?? null;
+  // `resolvable`: a path that may not be resolved here (outside home, on a drive that may not answer) is compared as written.
+  return paths.find((path) => path === want || (resolvable(path) && real(path) === want)) ?? null;
+}
+
+/** `repo list`'s project id for the project at `folder` (Orca's own form of it, as `orcaRepoPathOf` finds it); null when none. */
+export function orcaRepoIdOf(result: unknown, folder: string, resolvable?: (path: string) => boolean): string | null {
+  const path = orcaRepoPathOf(result, folder, resolvable);
+  const repos = (result as { repos?: { id?: unknown; path?: unknown }[] } | null)?.repos ?? [];
+  const id = path === null ? null : repos.find((repo) => repo?.path === path)?.id;
+  return inboxLaunchTokenOk(id) ? id : null;
+}
+
+/** An Orca workspace "Starts in" lists (approval "starts-in-places"): its id (the launch's `--worktree id:` selector), its name, its folder, its branch. */
+export type OrcaWorkspace = { id: string; name: string; path: string | null; branch: string | null };
+
+/**
+ * `orca worktree list --repo id:<repo> --json`'s workspaces (Orca's CLI reference documents the call; the fields of
+ * its answer are not in this repo, so each is read only when it is there, as Orca's other lists name them): those
+ * with an id the launch can select by. Null for an answer with no list in it.
+ */
+export function orcaWorkspacesOf(result: unknown): OrcaWorkspace[] | null {
+  const list = (result as { worktrees?: unknown } | null)?.worktrees;
+  if (!Array.isArray(list)) return null;
+  const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+  return list.flatMap((one: Record<string, unknown> | null) => {
+    const id = one?.id;
+    if (!inboxLaunchTokenOk(id)) return [];
+    const path = str(one!.path);
+    const branch = str(one!.branch)?.replace(/^refs\/heads\//, "") ?? null;
+    const name = str(one!.displayName) ?? str(one!.name) ?? branch ?? (path ? path.split("/").filter(Boolean).pop()! : id);
+    return [{ id, name: name.slice(0, 120), path, branch }];
+  });
 }
 
 /** Whether `repo list`'s answer has a project at exactly `folder`. */
@@ -219,11 +251,13 @@ export function orcaHasRepo(result: unknown, folder: string): boolean {
  * effort only with a model, as Orca requires) and the launch's operation id. The same on every call of one launch, as
  * Orca's replay requires (it refuses a changed request under one id).
  */
-export function orcaLaunchArgs(launch: Pick<InboxLaunchRecord, "folder" | "model" | "effort">, agent: string, retry: string, orcaPath: string = launch.folder): string[] {
+export function orcaLaunchArgs(launch: Pick<InboxLaunchRecord, "folder" | "model" | "effort" | "orca">, agent: string, retry: string, orcaPath: string = launch.folder): string[] {
   const model = inboxLaunchTokenOk(launch.model) ? launch.model : null;
   const effort = model && inboxLaunchTokenOk(launch.effort) ? launch.effort : null;
-  // `orcaPath`: the folder as Orca keeps its project (orcaRepoPathOf), so the selector names what Orca has.
-  return ["agent", "launch", "--agent", agent, "--worktree", `path:${orcaPath}`, "--prompt", ORCA_FIRST_PROMPT, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), "--surface", "chat", "--retry-launch", retry, "--json"];
+  // `orcaPath`: the folder as Orca keeps its project (orcaRepoPathOf), so the selector names what Orca has. A workspace
+  // the person picked for this message ("Starts in"): that one, by its id.
+  const workspace = inboxLaunchTokenOk(launch.orca?.workspace) ? launch.orca.workspace : null;
+  return ["agent", "launch", "--agent", agent, "--worktree", workspace ? `id:${workspace}` : `path:${orcaPath}`, "--prompt", ORCA_FIRST_PROMPT, ...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), "--surface", "chat", "--retry-launch", retry, "--json"];
 }
 
 /** A command as start.log shows it: quoted where a shell would need it. */
@@ -324,6 +358,25 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
       const value = await Promise.race([asked, late]).finally(() => clearTimeout(timer));
       // `old`: this Orca is too old for the commands a reply to its chat needs (the row says to update it).
       return { installed: true, open: value ?? lastOpen, ...(orcaKnownOld(found.orca) ? { old: true as const } : {}) };
+    },
+
+    /**
+     * "Starts in"'s list of Orca workspaces for the project at `folder` (approval "starts-in-places"), asked only when
+     * the person opens that list: `repo list`, then `worktree list` of that project, each within `timeoutMs`. Neither
+     * brings Orca forward. Null when Orca's command isn't here, Orca isn't open or didn't answer; empty when Orca has
+     * no project at the folder yet. `resolvable`: which of Orca's other project paths may be resolved here.
+     */
+    async workspaces(folder: string, timeoutMs: number = ORCA_READ_TIMEOUT_MS, resolvable?: (path: string) => boolean): Promise<OrcaWorkspace[] | null> {
+      const found = await command();
+      if (!found) return null;
+      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: folder, timeoutMs }).catch(() => null);
+      const repos = !listed || listed.timedOut ? null : orcaAnswerOf(listed.stdout);
+      if (repos?.ok !== true) return null;
+      const repo = orcaRepoIdOf(repos.result, folder, resolvable);
+      if (!repo) return [];
+      const read = await runOrca(found, ["worktree", "list", "--repo", `id:${repo}`, "--json"], { cwd: folder, timeoutMs }).catch(() => null);
+      const answer = !read || read.timedOut ? null : orcaAnswerOf(read.stdout);
+      return answer?.ok === true ? orcaWorkspacesOf(answer.result) : null;
     },
 
     /** `orca agent show`: whether the chat's turn is over (every place `done`); null when Orca can't say. */
@@ -439,5 +492,5 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     terminal: (launch: InboxLaunchRecord): string => `cd ${shellQuote(launch.folder)}`,
     // Its prompts wait in Orca's own window.
     permissions: () => ({ sweep() {}, withdrawAll() {} }),
-  } satisfies LaunchHost & { here(waitMs?: number): Promise<{ installed: boolean; open: boolean | null; old?: true }>; replayable(launchId: string): boolean; call(): Promise<{ command: string; env: Record<string, string> } | null> };
+  } satisfies LaunchHost & { here(waitMs?: number): Promise<{ installed: boolean; open: boolean | null; old?: true }>; workspaces(folder: string, timeoutMs?: number, resolvable?: (path: string) => boolean): Promise<OrcaWorkspace[] | null>; replayable(launchId: string): boolean; call(): Promise<{ command: string; env: Record<string, string> } | null> };
 }

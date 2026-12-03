@@ -285,7 +285,8 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  *  - `own-gate`: a path gate step of its own (guides-show);
  *  - `paths`: the workflow's own `pull_request.paths` (a heavy suite);
  *  - `slice`: the browser slice (e2e-slice.yml, its own picker);
- *  - `label`: the full browser suite, on a PR only with `ci:e2e` / `ci:e2e-all`;
+ *  - `label`: the full browser suite, on a PR only once it is marked ready to
+ *    merge with `ci:e2e` / `ci:e2e-all`;
  *  - `tag`: release tags only; `no-pr`: the job never runs on a PR (the
  *    workflow has no pull_request trigger, or the job's `if` names only other events).
  */
@@ -308,6 +309,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   },
   'inbox-pi.yml': { 'inbox-pi': 'paths' },
   'inbox-claude-code.yml': { 'inbox-claude-code': 'paths' },
+  'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
   'relay.yml': { relay: 'paths' },
   'mobile-ios.yml': { ios: 'paths', 'ios-nightly': 'no-pr' },
   'mobile-contract.yml': { contract: 'paths', ledger: 'paths' },

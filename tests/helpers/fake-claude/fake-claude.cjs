@@ -420,7 +420,10 @@ async function session(sessionId) {
   let mode = agent.permissionMode || "default";
   const startedAt = new Date(agent.startedAt).toISOString();
   let busy = false;
-  let idleSince = new Date().toISOString();
+  // As the mod: when it last went idle (ms), said with every busy word on polls and state events. A turn's busy word
+  // carries the idle it began from, so the Inbox drops an idle poll built before it that lands after it.
+  let idleSince = Date.now();
+  const wentIdle = () => (idleSince = Math.max(Date.now(), idleSince + 1));
   let stopped = false;
   /** The permission hook running now: it ends with the session, as Claude Code's own hooks do. */
   let hookChild = null;
@@ -530,7 +533,7 @@ async function session(sessionId) {
     await sleep(config().busyDelayMs || 0);
     busy = true;
     updateAgent(sessionId, { status: "busy" });
-    await post("/api/inbox/bridge/event", { type: "state", busy: true }).catch(() => {});
+    await post("/api/inbox/bridge/event", { type: "state", busy: true, idle_since: idleSince }).catch(() => {});
     const outcomes = [];
     for (const spec of config().prompts || []) {
       if (stopped) return;
@@ -548,9 +551,9 @@ async function session(sessionId) {
     if (apiError) {
       entry({ type: "assistant", isApiErrorMessage: true, error: apiError.error, message: { model: "<synthetic>", role: "assistant", stop_reason: "stop_sequence", content: [{ type: "text", text: apiError.text }] } });
       busy = false;
-      idleSince = new Date().toISOString();
+      wentIdle();
       updateAgent(sessionId, { status: "idle" });
-      await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+      await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
       return;
     }
     const first = command.body.split("\n")[0].slice(0, 60);
@@ -573,14 +576,14 @@ async function session(sessionId) {
       .then((answer) => answer.text())
       .catch(() => {});
     busy = false;
-    idleSince = new Date().toISOString();
+    wentIdle();
     updateAgent(sessionId, { status: "idle" });
-    await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+    await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
   };
 
   let queue = Promise.resolve();
   while (!stopped) {
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: busy ? null : idleSince }).catch(() => null);
+    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
     if (!response) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.
       if (!fs.existsSync(STATE)) process.exit(0);

@@ -53,7 +53,7 @@ import {
 } from '../attachments';
 import { whenTime, formatBytes } from '../format';
 export { relocateCodeRange };
-import { useRefRepo } from '../links';
+import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
 import { useCommentPictures } from '../commentPictures';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
@@ -1439,7 +1439,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // Once per ask (its seq), and again when the text it waits for is drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionFocus?.seq, questionFocusKey, view, scrollViewport]);
-  const { sideFrom, sideButton, diagramQuestion, diagramThreadId } = useFileQuestions(attachment, props.version, view, isHtml ? [] : blocks, annotations, props.onSide);
+  const { sideFrom, sideButton, diagramActions, diagramThreadId } = useFileQuestions(attachment, props.version, view, isHtml ? [] : blocks, annotations, props.onSide);
   // A Markdown file with 2 or more headings has Contents (contents.ts). On a desktop, Side by side and Full screen
   // alike: ui's contents rail in the page's right 30 px band. Where it yields (its own rule: a gutter under 30 px,
   // a pane under 480 px), when it is hidden, and on a phone: a Contents button over the file (ContentsPanel.tsx).
@@ -1499,7 +1499,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     contentsFocusRef.current = null;
     target.focus({ preventScroll: true });
   }, [contentsShown, railFits, contentsButton]);
-  const refRepo = useRefRepo(props.repo);
+  const fileRefLinks = useFileRefLinks(props.repo); // refRepo, and the forge rule for a bare `@name` (mentionLinks.ts)
   const wrapCode = useMemo(() => view !== null && isCode && hasLineLongerThan(view.text, CODE_WRAP_LINE_CHARS), [view, isCode]);
   // Code comments drawn under their lines; one whose lines no longer read as they did is unanchored, and so is a text
   // comment left on a data or log file before it was drawn as code (inboxViewKind).
@@ -2776,7 +2776,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 expandedDiagramEdition={props.latestDiagram && <ExpandedDiagramEdition attachment={props.latestDiagram}
                   records={props.records} onSaved={props.onSaved} onRemoved={props.onRemoved} readOnly={!!props.readOnly}
                   onOpenFile={props.onOpenDiagramFile} onSide={props.onSide} />}
-                onAskDiagramAI={diagramQuestion}
+                diagramPartActions={diagramActions}
                 onEditAnnotation={edit} onDeleteAnnotation={props.readOnly ? undefined : remove}
                 questionDecisionLines={false}
                 {...fileQuestionProps}
@@ -2798,7 +2798,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 quickLabels={false}
                 onSide={sideFrom}
                 sideButton={sideButton}
-                refRepo={refRepo}
+                {...fileRefLinks}
                 readOnly={props.readOnly}
                 onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}

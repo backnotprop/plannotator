@@ -34,7 +34,8 @@ import { applyStreamRecord } from './data/apply/stream';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
-import { leaveRecentViewOnEscape, useListShown } from './app/useListView';
+import { useListShown } from './app/useListView';
+import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
@@ -151,6 +152,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
+import { useSwarmOn } from './swarm/swarmOn';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -182,7 +184,7 @@ import { sidebarTipDue, useSidebarTip } from './sidebarTip';
 import { bandTipDue, useBandTipHost } from './bandTip';
 import { SidebarTipCard } from './components/SidebarTipCard';
 import { SidebarCustomizer } from './components/SidebarCustomizer';
-import { drawnSidebarItems } from './sidebarItems';
+import { customizerDrawnItems } from './sidebarItems';
 import { ReviewPane } from './components/ReviewPane';
 import { AboutBlock, FailedDialog, GeneralUpdateRow, RestartDialog, UpdateDialog, WhatsNewPage, type WhatsNewError } from './components/Updates';
 import { unsentReply } from './unsent';
@@ -203,6 +205,7 @@ import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad } 
 import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
+import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
 import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
@@ -235,7 +238,7 @@ import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
 import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
-import { DraftsPage } from './compose/DraftsPage';
+import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
 import { BoardPage } from './board/BoardPage';
 import { useBoardWrites } from './board/boardWrites';
 import { PullsPage, pullsPageAddress, ReviewsOff } from './pulls/PullsPage';
@@ -284,7 +287,7 @@ import { reactionSpeech } from './components/ReactionTray';
 import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
-import { backFocusTargets, focusKept, focusLost } from './backFocus';
+import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listOrder as drawnOrder, threadStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
@@ -298,10 +301,11 @@ import { setReviewSkillsDiagrams } from './skills';
 import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
 import { layerClosed, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
+import { useCombinedHead } from './app/useCombinedHead';
 import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
-import { closeByPerson, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
+import { closeByPerson, closeInPlace, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
 import './configureUI';
@@ -782,38 +786,11 @@ function Inbox() {
       const oldExperimental = settleOldExperimental();
       setRoute(oldExperimental ? { ...readRoute(), experimental: true } : readRoute());
     };
-    // Back and Forward (finding F1): once the page they landed on has drawn, focus goes where its key would put
-    // it, if the traversal took focus away. Not after a pointer (a mouse's Back button, a swipe): a row given
-    // focus the person never chose is a row `E` would mark read.
+    // Back and Forward (finding F1): focus where the page's key would put it (app/traverseFocus.ts).
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      if (lastInput() === 'pointer') return;
-      // A traversal that lands on the screen already shown (the same address) replaced nothing, so it took no focus
-      // away: focus that is on the page stays there, as the person left it (opening a thread puts none in it). Moving
-      // it here put keyboard focus on the thread's row, whose card then opened over a list the thread was covering.
-      if (hashOf(from) === hashOf(readRoute())) return;
-      const mark = inputMark();
-      // Focus left in what the traversal replaced moves too (focusKept says what stays). Checked again a beat later: a thread drawn again may drop it then.
-      // On a slow machine the page may not have drawn its targets by the first check: until one has taken focus,
-      // each later check places it as the first would have.
-      let placed = false;
-      const place = (always: boolean) => {
-        // A click or a key since this traversal (a timer left from an earlier Back can fire after one): focus stays
-        // where that put it (a key's own move, an Escape's close, may not have landed yet).
-        if (lastInput() === 'pointer' || actedSince(mark)) return;
-        const active = document.activeElement;
-        const to = readRoute();
-        if (modalOpen()) return;
-        if (!focusLost(active) && (!(always || !placed) || focusKept(active, to, from))) {
-          placed = true;
-          return;
-        }
-        if (focusFirst(backFocusTargets(to, from))) placed = true;
-      };
-      requestAnimationFrame(() => requestAnimationFrame(() => place(true)));
-      setTimeout(() => place(false), 300);
-      setTimeout(() => place(false), 1000);
+      placeFocusAfterTraverse(from);
     };
     stripClickSignal();
     settleReviewsAlias();
@@ -2026,8 +2003,7 @@ function Inbox() {
       }
       // System's drawing in Reviews (approval "system-inbox", 4b: "Reviews, top left, or Esc goes back"): one layer per
       // press, the full window, then the drawing. The drawing's own Escape (a card, a sheet inside) runs first and marks
-      // the key used. A PR's pane open over it owns the screen.
-      // While System does not show, a leftover `&system=` is not on the ladder: Escape is today's.
+      // the key used. A PR's pane open over it owns the screen. While System does not show, `&system=` is not on it.
       const systemBack = event.key === 'Escape' ? systemEscapeTo(routeRef.current, systemShown(settingsRef.current)) : null;
       if (systemBack) {
         const from = keyTarget(event);
@@ -2035,8 +2011,8 @@ function Inbox() {
         closeTo(systemBack);
         return;
       }
-      // An open file owns Escape (the HTML viewer's ladder, the composers). With no thread open, the list's last rung: Recent activity's view goes.
-      if (event.key !== 'Escape' || !routeRef.current.thread || routeRef.current.file) return leaveRecentViewOnEscape(event, routeRef.current);
+      // An open file owns Escape (the HTML viewer's ladder, the composers). No thread open: Reviews' diff or PR pane closes (reviewsEscape.ts), else Recent activity's view goes.
+      if (event.key !== 'Escape' || !routeRef.current.thread || routeRef.current.file) return escapeOnPage(event, routeRef.current);
       // Something inside the thread already used this Escape (the reply's choice at Send goes back to the reply).
       if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
@@ -2324,7 +2300,7 @@ function Inbox() {
         return;
       }
     }
-    setDrafts((current) => current.filter((d) => d.id !== draft.id));
+    setDrafts(draftThrownAway(draft.id));
     // The row held focus (its delete button): the next row takes it.
     if (hadFocus) pendingFocus.current = { opener: null, next };
     void refreshDrafts();
@@ -2741,7 +2717,7 @@ function Inbox() {
     }
     if (!before) return;
     const { warn, ...copy } = markReadToast(before, place);
-    // A Mark read that stood (Mark unread took its look back) only got its look back: Undo takes it again, never a Move back.
+    // A Mark read that stood (its look taken back) only got its look back: Undo takes the look alone (takeLookBack), said as Mark unread's toast.
     const stood = (before.read_at ?? null) !== null;
     showToast({
       ...copy,
@@ -2751,7 +2727,7 @@ function Inbox() {
         const restoring = restoreSnooze(threadId, before.snoozed);
         if (!stood) return void restoring.then(() => markRead(threadId, false, listAtPress));
         dismissToast();
-        void restoring.then(() => markUnread(threadId));
+        void restoring.then(() => takeLookBack(threadId)).then(() => afterWrite([threadId]).then(() => say(toastSpeech(markUnreadToast(before, false), isTouchPhone()))), showError);
       },
       ...(warn
         ? {
@@ -2806,26 +2782,24 @@ function Inbox() {
   };
 
   /**
-   * Mark unread (the owner's ask, 2026-10-31; markRead.ts `canMarkUnread`):
-   * the latest agent message is new again: the row is bold in New (or, with questions waiting, in their group, its
-   * questions as they were), as if never opened. Nothing is sent to the agent, and a Mark read stands, so Move back
-   * still reopens what it closed. From the open thread the thread closes, as a mail app's Mark unread does: left
-   * open, its next look would read it again, and the list shows the row where it now goes. Undo is a look capped at the message Mark unread took back, so it
-   * puts back exactly what was there and leaves anything that arrived since
-   * new. When the server wrote nothing (a stale row: the thread was new
-   * already, an agent having written there behind "N new") the row on screen
-   * takes the server's row in place, bold with Mark read: no toast, nothing to
-   * undo, and no dead click left behind.
+   * Mark unread (the owner's ask, 2026-10-31; markRead.ts `canMarkUnread`): the latest agent message is new again: the
+   * row is bold in New (or, with questions waiting, in their group), as if never opened; on a thread marked read the
+   * Mark read ends too (store.markUnread). From the open thread the thread closes, as a mail app's Mark unread does:
+   * left open, its next look would read it again. Writes and Undo: undoMarkUnread.ts. When the server wrote nothing (a
+   * stale row: an agent wrote there behind "N new") the row on screen takes the server's row in place, bold with Mark
+   * read: no toast, nothing to undo, and no dead click left behind.
    */
   const markUnread = async (threadId: string) => {
     // The row and the header read as looked at from the moment the look goes out (`looking`), so Mark unread can come
     // first: the server would find the message new still and write nothing, and the look landing after would read
     // the thread again.
     await awaitLooks(threadId);
+    await rowWrites.pendingRead(threadId); // A Mark read on its way goes first, or it would land after and stand.
     const before = rowOf(threadId);
+    const wasRead = (before?.read_at ?? null) !== null;
     let written: Awaited<ReturnType<typeof inboxApi.markUnread>>;
     try {
-      written = await inboxApi.markUnread(threadId);
+      written = await markUnreadWrite(threadId, wasRead);
       // The look was slower than the wait (a slow network, a linked machine), so the server had nothing to make
       // unread yet: once the look lands, try once more, or the click is lost and the look reads the thread anyway.
       const slowLooks = written.wrote ? undefined : looksInFlight.current.get(threadId);
@@ -2834,7 +2808,7 @@ function Inbox() {
         await Promise.race([Promise.all(slowLooks), new Promise<void>((done) => (timer = setTimeout(done, MARK_UNREAD_RETRY_WAIT_MS)))]);
         clearTimeout(timer);
         const stalled = looksInFlight.current.has(threadId);
-        written = await inboxApi.markUnread(threadId);
+        written = await markUnreadWrite(threadId, wasRead);
         if (!written.wrote && stalled) {
           await afterWrite();
           showToast({ lead: 'Not marked unread', detail: 'This thread’s read has not reached the Inbox yet. Try again in a moment.', icon: 'warn' });
@@ -2870,7 +2844,7 @@ function Inbox() {
         dismissToast();
         void (async () => {
           try {
-            await inboxApi.seen(threadId, written.through_seq);
+            await undoMarkUnread(threadId, written.through_seq, wasRead);
           } catch (cause) {
             showError(cause);
             return;
@@ -2975,7 +2949,7 @@ function Inbox() {
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
   const { archive } = archiveWrites({ rowOf, threadRow: () => threadRow, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissToast, say, restoreSnooze, restorePriority });
-  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say, warnSetAside, restoreSnooze, restorePriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }) }, machines);
+  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say, warnSetAside, restoreSnooze, restorePriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
 
   /**
    * Pin a thread to the sidebar, or unpin it (approval "inbox-pinned-threads"),
@@ -3099,13 +3073,13 @@ function Inbox() {
   };
   /**
    * A thread row's right-click menu and its swipe. Copy link and Copy thread ID say so in the window's one toast; Mark
-   * read, Move back and Archive are the row's hover action and the header's, with their toasts. Mark read, Mark unread
+   * read, Mark unread and Archive are the row's hover action and the header's, with their toasts. Mark read, Mark unread
    * and Archive hand back their write (a row's swipe brings an archived row back once it lands).
    */
   const rowAction = (row: InboxListRow, action: RowMenuAction): Promise<boolean | void> | void => {
     if (action === 'pin' || action === 'unpin') return void setPin(row, action === 'pin');
     if (action === 'priority-add' || action === 'priority-remove') return void setPriority(row, action === 'priority-add');
-    if (action === 'read' || action === 'unread') return markRead(row.thread_id, action === 'read');
+    if (action === 'read') return markRead(row.thread_id, true);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
     if (action === 'archive') return archive(row.thread_id, row.thread_id, true);
@@ -3550,6 +3524,7 @@ function Inbox() {
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
   const plansOn = usePlansOn(settings, showToast);
   const gridOn = useGridOn(settings, refreshList);
+  useSwarmOn(settings);
 
   const projects = latest?.projects ?? [];
   /**
@@ -3557,11 +3532,7 @@ function Inbox() {
    * are made in it (no forward route makes one in another machine's project).
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
-  // A project that was combined (here, in another window, by an agent) has no page of its own: its link opens the project it went into.
-  const combinedHead = route.project ? projects.find((project) => project.combined?.some((member) => member.id === route.project))?.id : undefined;
-  useEffect(() => {
-    if (combinedHead) writeRoute({ ...route, project: combinedHead }, { replace: true });
-  }, [combinedHead]);
+  useCombinedHead(route, projects);
   const { recentEmpty, listSortShown, latestSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
@@ -3741,7 +3712,7 @@ function Inbox() {
   // Only `reveal.next` is armed (`lineLatch`); an older Inbox reports no queue: its Snooze rule alone (reveal.ts `revealArmed`).
   const snoozeIntroRows = useMemo(() => latestSections.flatMap((section) => section.threads), [latestSections]);
   oneTimeRows.current = snoozeIntroRows;
-  const revealBlocked = snoozeIntroBlockedBy({
+  const blockedButGap = snoozeIntroBlockedBy({
     tour: tourThisLoad.current,
     updating: updatingThisLoad.current,
     // With a line, each as it is now: a dialog that closed ('shown') no longer holds the rest of the load (the gap is
@@ -3752,10 +3723,10 @@ function Inbox() {
     listIntro: lineKept && listIntro === 'shown' ? 'none' : listIntro,
     voiceWanted: voiceIntro.wanted && !(lineKept && voiceIntro.stage === 'shown'),
     voiceStage: lineKept && voiceIntro.stage === 'shown' ? 'none' : voiceIntro.stage,
-    // Another dialog of the line is claimed or open now, or one outside its hooks (the Board's welcome, the star
-    // ask's card, the Sidebar tip) showed within the gap.
-    board: oneTimeDialogShownThisLoad() || lineStagesBusy || lineTipBusy,
+    // Another dialog of the line claimed or open now. `revealBlocked` adds one outside its hooks shown within the gap.
+    board: lineStagesBusy || lineTipBusy,
   });
+  const revealBlocked = blockedButGap || oneTimeDialogShownThisLoad();
   const revealAt = {
     blocked: revealBlocked,
     rows: snoozeIntroRows,
@@ -4016,9 +3987,9 @@ function Inbox() {
   // The board in Reviews' pane: Open or Merged, Grid or Table, kept while the Inbox is open (Reviews' address has no room for them).
   const [paneView, setPaneView] = useState<SheetView>('open');
   const [paneLayout, setPaneLayout] = useState<SheetLayout>('grid');
-  const { project: boardProject, board: boardModel, head: sheetHead, name: boardProjectLabel } = useBoardInProject(sheetPulls.model, route, projectNames, projects);
+  const { project: boardProject, docket: boardDocket, board: boardModel, head: sheetHead, name: boardProjectLabel } = useBoardInProject(sheetPulls.model, route, projectNames, projects);
   // What the board shares in Reviews' pane and on its own page; a review thread opens beside Reviews.
-  const sheetShared = { model: boardModel, project: boardProject, projectName: boardProjectLabel, error: sheetPulls.error, loading: sheetPulls.loading, phone, onMerged: sheetPulls.refresh, onToast: showToast, machineName: (id: string) => machineViews?.find((m) => m.id === id)?.name ?? null, onOpenThread: (id: string) => go({ page: 'inbox', reviews: reviewsScope(), project: null, thread: id }) };
+  const sheetShared = { model: boardModel, project: boardProject, projectName: boardProjectLabel, docket: boardDocket, error: sheetPulls.error, loading: sheetPulls.loading, phone, onMerged: sheetPulls.refresh, onToast: showToast, machineName: (id: string) => machineViews?.find((m) => m.id === id)?.name ?? null, onOpenThread: (id: string) => go({ page: 'inbox', reviews: reviewsScope(), project: null, thread: id }) };
   // The list a thread from the box opens beside: the one the box opened over.
   const reviewsScope = () => (route.page === 'reviews' ? { project: route.project, view: route.view ?? pullFilterOf(null) } : (route.reviews ?? { project: null, view: pullFilterOf(null) }));
   const reviewPulls = useMemo(() => reviewBoxPulls(pulls.reviews, new Map((projects ?? []).map((p) => [p.id, p.name]))), [pulls.reviews, projects]);
@@ -4564,8 +4535,8 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
-  // The thread's message rail: hidden or shown (every window), and its one-time tip (thread/tickRailPref.ts, tickRailTip.ts).
-  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !revealBlocked && !lineBusy && !sidebarTipBusy, showToast, say);
+  // The thread's message rail: shown or not (every window), and its one-time tip (thread/tickRailPref.ts): not on a stale page.
+  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !blockedButGap && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {
@@ -4877,7 +4848,7 @@ function Inbox() {
       // A window too narrow for the list and the PR's pane: the pane covers the list, as a thread does (stack.ts).
       stacked={stack.thread}
       onNew={() => openCompose({ review: {} })}
-      onOpenStack={(id) => (id ? writeRoute({ page: 'reviews', project, view, thread: null, stack: id, layer: null, ...drawingKept }, { replace: !!route.stack && !phone }) : close({ page: 'reviews', project, view, thread: null, stack: null, layer: null, ...drawingKept }))}
+      onOpenStack={(id) => (id ? writeRoute({ page: 'reviews', project, view, thread: null, stack: id, layer: null, ...drawingKept }, { replace: !!route.stack && !phone }) : closeInPlace({ page: 'reviews', project, view, thread: null, stack: null, layer: null, ...drawingKept }))}
       onScope={({ filter, project: next }) => go(threadId ? { ...route, reviews: { project: next, view: filter } } : { page: 'reviews', project: next, view: filter, thread: null, stack: null, ...drawingKept })}
       onReview={(stack, layer, scope) => go({ page: 'reviews', project, view, thread: null, stack, layer, scope, ...drawingKept })}
       system={
@@ -4905,15 +4876,15 @@ function Inbox() {
       onOpenGuide={(id, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, guide: messageId })} onOpenPicture={(id, attachmentId, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, ...(attachmentId ? { file: { id: attachmentId, version: 'current', focus: null, view: 'side' } } : { msg: messageId }) })}
       prsSummary={sheetHead}
       onToast={showToast}
-      onPullRequests={() => go({ page: 'prs', project, thread: null })}
+      onPullRequests={() => go({ page: 'prs', project, view, thread: null })}
       prBoard={
         <SheetPage
           mode="pane"
           {...sheetShared}
           view={paneView}
           onView={setPaneView}
-          onOpenPull={(pull, stack) => go(boardPull(pull, stack, { page: 'prs', project, thread: null, stack: stack.id, layer: pull.key, scope: 'layer', prsFrom: 'reviews' }))}
-          onOpenStack={(stack) => go({ page: 'prs', project, thread: null, stack: stack.id, layer: null })}
+          onOpenPull={(pull, stack) => go(boardPull(pull, stack, { page: 'prs', project, view, thread: null, stack: stack.id, layer: pull.key, scope: 'layer', prsFrom: 'reviews' }))}
+          onOpenStack={(stack) => go({ page: 'prs', project, view, thread: null, stack: stack.id, layer: null })}
           layout={paneLayout}
           onLayout={setPaneLayout}
         />
@@ -4929,13 +4900,13 @@ function Inbox() {
   /** A board tile's click: a single open PR Reviews lists opens its launchpad; anything else `view`, the PR view. */
   const boardPull = (pull: InboxPull, stack: InboxPullStack, view: Route): Route => {
     const opens = tileOpens(pull, stack, pulls.model);
-    return opens === 'pull' ? view : { page: 'reviews', project: view.project ?? null, thread: null, stack: opens.launchpad, layer: null };
+    return opens === 'pull' ? view : { page: 'reviews', project: view.project ?? null, view: view.view === 'docket' ? 'docket' : undefined, thread: null, stack: opens.launchpad, layer: null };
   };
   /** Where the board is: its own page on a phone, Reviews' right pane on a desktop. */
-  const prsHome = (from: Route): Route => (phone ? { page: 'prs', project: from.project ?? null, thread: null, prsView: from.prsView } : { page: 'reviews', project: from.project ?? null, thread: null });
+  const prsHome = (from: Route): Route => (phone ? { page: 'prs', project: from.project ?? null, view: from.view, thread: null, prsView: from.prsView } : { page: 'reviews', project: from.project ?? null, view: from.view, thread: null });
   /** A PR's Back, opened from the board in Reviews, from the board, or from a stack's page. */
   const prsBack = (from: Route): Route =>
-    from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
+    from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
   let main: ReactNode;
   if (tourOn && !tourFixture) {
     main = <TourLoading />;
@@ -5213,7 +5184,7 @@ function Inbox() {
         onView={(prsView) => writeRoute({ ...route, prsView }, { replace: true })}
         layout={route.prsLayout}
         onLayout={(prsLayout) => writeRoute({ ...route, prsLayout }, { replace: true })}
-        onBack={() => close({ page: 'reviews', project: route.project ?? null, thread: null })}
+        onBack={() => close({ page: 'reviews', project: route.project ?? null, view: route.view, thread: null })}
         onOpenPull={(pull, stack) => go(boardPull(pull, stack, { ...route, stack: stack.id, layer: pull.key, scope: 'layer', prsFrom: 'sheet' }))}
         onOpenStack={(stack) => go({ ...route, stack: stack.id, layer: null })}
       />
@@ -5229,10 +5200,10 @@ function Inbox() {
         layerKey={route.layer}
         scope={route.scope ?? 'layer'}
         onLayer={(layer, scope) => writeRoute({ ...route, layer, scope }, { replace: true })}
-        onBack={() => close(layerClosed(route))}
+        onBack={() => closeInPlace(layerClosed(route))}
         onPosted={pullsReloadRows}
         onSent={() => {
-          close(layerClosed(route));
+          closeInPlace(layerClosed(route));
           showToast({ icon: 'check', lead: 'Verdict sent', detail: 'in the agent’s thread', speech: 'Your verdict was sent into the agent’s thread.' }, 5000);
         }}
       />
@@ -5244,7 +5215,7 @@ function Inbox() {
   } else if (route.page === 'reviews') {
     main = <div className="ib-listcol" aria-busy="true" />;
   } else if (route.page === 'grid') {
-    main = <GridRoute on={gridOn} settingsKnown={settings !== null} phone={phone} onOpen={(thread) => go({ page: 'inbox', project: null, thread })} />;
+    main = <GridRoute on={gridOn} settingsKnown={settings !== null} phone={phone} outbox={outbox} bulk={bulk} onOpen={(thread) => go({ page: 'inbox', project: null, thread })} />;
   } else if (route.page === 'plans') {
     main = <PlansRoute route={route} on={plansOn} settingsKnown={settings !== null} phone={phone} projects={projects} />;
   } else if (route.page === 'scheduled') {
@@ -5497,7 +5468,7 @@ function Inbox() {
       {/* The sidebar's Customize panel (approval "inbox-sidebar-customize"): one for the window, beside the sidebar or, on a phone, a bottom sheet. */}
       {!tourOn && (
         <SidebarCustomizer
-          drawn={drawnSidebarItems({ board: Boolean(boardEnabled), plans: plansOn, grid: gridOn, reviews: Boolean(pullsShown), usage: settings?.cswap === true, phone, reviewOnly })}
+          drawn={customizerDrawnItems({ board: Boolean(boardEnabled), plans: plansOn, grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), usage: settings?.cswap === true, phone, reviewOnly })}
           machines={machines.all.length > 0} reviewOnly={reviewOnly}
           // Opened from Settings on a desktop, where the sidebar is closed: it opens, so the person sees each change.
           onOpen={() => {

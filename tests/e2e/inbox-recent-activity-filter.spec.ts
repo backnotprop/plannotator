@@ -12,7 +12,7 @@
  *    a third a 👍 Looks good (Ada Novak's, which goes to Quiet), stars a fourth (tidying, which never counts) and
  *    leaves a fifth alone (only an agent wrote there);
  *  - the funnel's menu offers Recent activity right under Not seen, with a mark of its own (not Updated's clock), with
- *    no count and no tick; picking it closes the menu and the bar shows above the list ("Recent activity", Done);
+ *    no count and, while off, no tick; picking it closes the menu and the bar shows above the list ("Recent activity", Done);
  *  - on, the list holds those three only, as one list with no group bands, newest act first: Ada Novak's (the 👍, in
  *    Quiet), Bob Tully's, Charlie Dunn's (though Charlie Dunn's has the newest message); the funnel has no badge (it is
  *    not a filter); the Agents view keeps it; a reload ends it (it is kept nowhere), and so does leaving the list;
@@ -24,7 +24,7 @@
  *
  * What this catches: an open by the person that the server never records (the opening look without `opened`), a 👍
  * that does not count, a star that does, the view sorting by the newest message instead of the person's own act, a
- * view counted as a filter (a badge, a count or a tick), one that survives a reload or leaving the list, one that a
+ * view counted as a filter (a badge or a count), one that survives a reload or leaving the list, one that a
  * thread's open or close ends, an Escape that leaves it before the open thread closes or does not leave it after, the
  * row drawn with Updated's clock, a list that still draws groups (a fresh act in Quiet under an old one waiting), a view
  * that does not come back, the opened row jumping to the top under the pointer, a thread pushed in at the top while the
@@ -364,7 +364,7 @@ test('the person opens two threads, gives a third a 👍 and stars a fourth; onl
   expect(world.errors).toEqual([]);
 });
 
-test("the funnel's menu offers Recent activity right under Not seen, with its own mark, no count and no tick", async () => {
+test("the funnel's menu offers Recent activity right under Not seen, with its own mark, no count and, while off, no tick", async () => {
   const { page, threads } = world;
   // Back to the list with no thread open.
   await page.goto(world.url);
@@ -372,16 +372,16 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   await listFilter(page).click();
   await expect(recentPick(page)).toBeVisible();
   await expect(recentPick(page)).toHaveText(/Recent activity/);
-  // A view, not a pick: no count and no tick.
+  // A view, not a pick: no count; off, so no tick and unchecked.
   await expect(recentPick(page).locator('.ib-pmi-n')).toHaveCount(0);
   await expect(recentPick(page).locator('.ib-pc-tick svg')).toHaveCount(0);
-  expect(await recentPick(page).getAttribute('aria-checked')).toBeNull();
-  // It sits right under Not seen, before Updated (Filter by typing's row is alone above them).
+  expect(await recentPick(page).getAttribute('aria-checked')).toBe('false');
+  // It sits right under Not seen, then its sibling Show last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 4)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Today']);
+  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Show last sent', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
-  const marks = await items.evaluateAll((all) => all.slice(2, 4).map((item) => item.querySelector('svg')?.innerHTML ?? ''));
+  const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
   expect(marks[0]).not.toBe(marks[1]);
   await shot(page, '01-menu-open.png');

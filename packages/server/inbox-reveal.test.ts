@@ -1489,6 +1489,27 @@ describe("the Sidebar tip: outside the line, stamped once when shown, never for 
     expect(saved.launch_tip).toBeUndefined();
   });
 
+  test("shown means seen: a held claim leaves it due; another window waits; seen stamps it and starts the gap", async () => {
+    const w = await world();
+    const step = async (key: string, s: "hold" | "keep" | "seen") => ((await (await w.post("/api/inbox/reveal", { id: "sidebar_tip", key, step: s })).json()) as { show: boolean }).show;
+    expect(await step(KEY, "hold")).toBe(true);
+    expect(w.saved().inboxReveals.sidebar_tip).toEqual({ holds: 1, heldKey: KEY, heldAt: expect.stringMatching(/^\d{4}-/) });
+    expect((await w.settings()).reveal.sidebar_tip).toBe(true);
+    expect(await step("another-key-22", "hold")).toBe(false);
+    expect(await step("another-key-22", "seen")).toBe(false);
+    expect(await step(KEY, "keep")).toBe(true);
+    expect(await step(KEY, "seen")).toBe(true);
+    expect(w.saved().inboxReveals.sidebar_tip).toEqual({ holds: 1, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ sidebar_tip: false, ticks_tip: false, search_tip: false });
+    expect(await step(KEY, "hold")).toBe(false);
+  });
+
+  test("another window holds the message rail tip's card unseen: the Sidebar tip is not drawn meanwhile (the gap holds across windows)", async () => {
+    const w = await world({ config: { inboxReveals: { ticks_tip: { holds: 1, heldKey: "rail-window-1", heldAt: new Date().toISOString() } } } });
+    expect((await (await w.post("/api/inbox/reveal", { id: "sidebar_tip", key: KEY, step: "hold" })).json()).show).toBe(false);
+    expect(w.saved().inboxReveals.sidebar_tip).toBeUndefined();
+  });
+
   test("never once a sidebar layout was saved, also one set back to the default; a save between the read and the claim refuses it unstamped", async () => {
     const customized = await world({ config: { inboxSidebar: { ...INBOX_SIDEBAR_DEFAULT, hidden: ["feedback"] }, inboxSidebarRev: 1 } });
     expect((await customized.settings()).reveal.sidebar_tip).toBe(false);
@@ -1587,6 +1608,31 @@ describe("the Group tip: a band's one-time tooltip, outside the line, stamped on
   });
 });
 
+describe("the Swarm tip: New message's Swarm badge's first-time card, outside the line, stamped once, only while Swarm is on", () => {
+  const KEY = "swarm-tip-key-1";
+
+  test("shown on a first-run day too; the claim stamps only inboxReveals.swarm_tip; another window gets no, the same key again yes", async () => {
+    const w = await world({ days: 0, config: { experimental: { swarm: true } } });
+    const lineBefore = (await w.settings()).reveal.next;
+    expect((await w.claim("swarm_tip", KEY)).show).toBe(true);
+    const saved = w.saved().inboxReveals;
+    expect(saved.swarm_tip).toEqual({ shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect(saved.lastShownAt).toBeUndefined();
+    expect(saved.dayShownAt).toBeUndefined();
+    expect((await w.settings()).reveal.next).toBe(lineBefore);
+    expect((await w.claim("swarm_tip", "another-key-22")).show).toBe(false);
+    expect((await w.claim("swarm_tip")).show).toBe(false);
+    expect((await w.claim("swarm_tip", KEY)).show).toBe(true);
+    expect(w.saved().inboxReveals.swarm_tip.shownAt).toBe(saved.swarm_tip.shownAt);
+  });
+
+  test("with Swarm off it is refused and nothing is stamped", async () => {
+    const w = await world({ days: 0 });
+    expect((await w.post("/api/inbox/reveal", { id: "swarm_tip", key: KEY })).status).toBe(422);
+    expect(w.saved().inboxReveals?.swarm_tip).toBeUndefined();
+  });
+});
+
 describe("the Search tip: outside the line, stamped once when shown, never for someone who already searched with quotes", () => {
   const KEY = "search-tip-key-1";
 
@@ -1644,6 +1690,43 @@ describe("the message rail tip: outside the line, stamped once when shown, never
     expect((await w.claim("ticks_tip", "another-key-22")).show).toBe(false);
     expect((await w.claim("ticks_tip", KEY)).show).toBe(true);
     expect(w.saved().inboxReveals.ticks_tip.shownAt).toBe(saved.ticks_tip.shownAt);
+  });
+
+  test("shown means seen: a held claim leaves it due (a reload before the card was seen); seen stamps it and starts the gap; another window waits", async () => {
+    const w = await world();
+    const step = async (key: string, s: "hold" | "keep" | "seen") => ((await (await w.post("/api/inbox/reveal", { id: "ticks_tip", key, step: s })).json()) as { show: boolean }).show;
+    expect(await step(KEY, "hold")).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip).toEqual({ holds: 1, heldKey: KEY, heldAt: expect.stringMatching(/^\d{4}-/) });
+    // The window reloads before the card was seen: still due, the same tab's key is shown it again, another window not.
+    expect((await w.settings()).reveal.ticks_tip).toBe(true);
+    expect(await step(KEY, "hold")).toBe(true);
+    expect(await step("another-key-22", "hold")).toBe(false);
+    expect(await step("another-key-22", "keep")).toBe(false);
+    expect(await step("another-key-22", "seen")).toBe(false);
+    // The card still up, its hold renewed: not another drawing.
+    expect(await step(KEY, "keep")).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip.holds).toBe(2);
+    // Seen: shown for good, and the other tips wait out the gap.
+    expect(await step(KEY, "seen")).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip).toEqual({ holds: 2, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ ticks_tip: false, sidebar_tip: false, search_tip: false });
+    expect(await step(KEY, "hold")).toBe(false);
+    // `step` belongs to the rail and Sidebar tips, with a key.
+    expect((await w.post("/api/inbox/reveal", { id: "ticks_tip", step: "hold" })).status).toBe(422);
+    expect((await w.post("/api/inbox/reveal", { id: "ticks_tip", key: KEY, step: "again" })).status).toBe(422);
+    expect((await w.post("/api/inbox/reveal", { id: "search_tip", key: KEY, step: "seen" })).status).toBe(422);
+  });
+
+  test("left unseen again and again: the third drawing is stamped as shown at its claim and starts the gap", async () => {
+    const w = await world();
+    const hold = async () => ((await (await w.post("/api/inbox/reveal", { id: "ticks_tip", key: KEY, step: "hold" })).json()) as { show: boolean }).show;
+    expect(await hold()).toBe(true);
+    expect(await hold()).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip.shownAt).toBeUndefined();
+    expect(await hold()).toBe(true);
+    expect(w.saved().inboxReveals.ticks_tip).toEqual({ holds: 3, shownAt: expect.stringMatching(/^\d{4}-/), key: KEY });
+    expect((await w.settings()).reveal).toMatchObject({ ticks_tip: false, sidebar_tip: false });
+    expect(await hold()).toBe(false);
   });
 
   test("not on a first-run day, nor within a dialog's gap (unspent), nor once the person hid the rail", async () => {

@@ -92,6 +92,16 @@ describe('the star counts in the Spaces header', () => {
     expect(Object.keys(stars!.repos)).toHaveLength(stars!.repoCount);
   });
 
+  test('the front page markup holds the count placeholders, never a typed count', () => {
+    const markup = readFileSync(join(here, 'src/components/spaces/r8/front.html'), 'utf8');
+    for (const placeholder of ['<!--spaces-oss-label-->', '<!--spaces-oss-count-->', '<!--spaces-oss-rows-->']) {
+      expect(markup.split(placeholder), placeholder).toHaveLength(2);
+    }
+    expect(markup).not.toMatch(/\d[\d,.]*\s*stars?\b/i);
+    expect(markup).not.toMatch(/\d+\s+repositories/i);
+    expect(markup).not.toMatch(/<b>\s*[\d.,]+\s*[kM]?\s*<\/b>/);
+  });
+
   test("the page never asks GitHub from the visitor's browser", () => {
     const files = [
       'src/pages/workspaces/index.astro',
@@ -100,11 +110,11 @@ describe('the star counts in the Spaces header', () => {
       'public/assets/spaces/r8/front-r10.js',
       'public/assets/spaces/r8/front-r10-1.js',
       'public/assets/spaces/r8/front-r10-2.js',
-      'src/pages/workspaces/pricing.astro',
+      'public/assets/spaces/r8/front-r11.js',
+      'public/assets/spaces/r8/front-art.js',
       'src/components/spaces/SpacesTopStrip.astro',
       'src/components/spaces/SpacesOssList.astro',
       'src/scripts/spaces/header.js',
-      'src/scripts/spaces/pricing.js',
       'src/scripts/spaces/theme-switch.js',
       'src/scripts/spaces/signup-dialog.js',
     ];
