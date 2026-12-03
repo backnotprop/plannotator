@@ -198,6 +198,7 @@ import { useReviewFileFilter } from './hooks/useReviewFileFilter';
 import { useAutoViewed } from './hooks/useAutoViewed';
 import { useGroupByKind } from './hooks/useGroupByKind';
 import type { AllFilesLineTarget, AllFilesOrder } from './components/AllFilesCodeView';
+import type { GuideRevealLines, GuideRevealTarget } from '@plannotator/guide-viewer/host';
 import { useReviewProgress } from './hooks/useReviewProgress';
 import { resolveDiffSwitchUnviews } from './utils/autoViewed';
 import { toggleAutoViewed } from './utils/autoViewedNotice';
@@ -685,7 +686,7 @@ const ReviewApp: React.FC = () => {
   // Guide-mode reveal channel (see ReviewStateContext.guideRevealFile): sidebar
   // jumps while the guide is open route here instead of mutating the hidden
   // dock. Cleared on guide close below so reopening doesn't replay the reveal.
-  const [guideRevealFile, setGuideRevealFile] = useState<{ path: string; token: number } | null>(null);
+  const [guideRevealFile, setGuideRevealFile] = useState<GuideRevealTarget | null>(null);
   // The top bar's place for an open guide's diff controls (GuideDiffControls):
   // the guide hides the dock and with it the dock strip's controls.
   const [guideBarSlot, setGuideBarSlot] = useState<HTMLElement | null>(null);
@@ -698,10 +699,11 @@ const ReviewApp: React.FC = () => {
     setGuideRevealFile(null);
   }, [guideOpen, activeGuideJobId]);
   // Reveal entry point for jumps originating inside the guide itself (section
-  // file chips) — same fresh-token contract as the sidebar reveal sites below
-  // so repeat jumps to the same file re-fire the expand/focus/scroll effects.
-  const handleGuideRevealFile = useCallback((filePath: string) => {
-    setGuideRevealFile(prev => ({ path: filePath, token: (prev?.token ?? 0) + 1 }));
+  // file chips, `code:` links with their lines) — same fresh-token contract as
+  // the sidebar reveal sites below so repeat jumps to the same file re-fire the
+  // expand/focus/scroll effects.
+  const handleGuideRevealFile = useCallback((filePath: string, lines?: GuideRevealLines) => {
+    setGuideRevealFile(prev => ({ path: filePath, token: (prev?.token ?? 0) + 1, ...(lines ? { lines } : {}) }));
   }, []);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [copyRawDiffStatus, setCopyRawDiffStatus] = useState<'idle' | 'success' | 'error'>('idle');
@@ -3570,6 +3572,25 @@ const ReviewApp: React.FC = () => {
       syncPlatformViewed([filePath], willBeViewed);
       return next;
     });
+  }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
+
+  // A folder's right-click "Mark N files viewed" (or "not viewed"): the per-file
+  // Viewed checkbox's gesture for each file it changes (persist, auto-view
+  // suppression, the platform's Viewed state in PR mode).
+  const handleSetFilesViewed = useCallback((paths: string[], viewed: boolean) => {
+    const changed = paths.filter(path => viewedFilesRef.current.has(path) !== viewed);
+    if (changed.length === 0) return;
+    setViewedFiles(prev => {
+      const next = new Set(prev);
+      for (const path of changed) {
+        if (viewed) next.add(path);
+        else next.delete(path);
+      }
+      return next;
+    });
+    for (const path of changed) applyAutoViewSuppression(path, viewed);
+    persistViewed(changed, viewed);
+    syncPlatformViewed(changed, viewed);
   }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
 
   // Auto-mark-viewed. The marker never decides anything the reviewer can't
@@ -6489,6 +6510,7 @@ const ReviewApp: React.FC = () => {
                 onDoubleClickFile={(index) => completeNavigatorSelection(() => handleFilePinned(index))}
                 annotations={allAnnotations}
                 viewedFiles={viewedFiles}
+                onSetFilesViewed={handleSetFilesViewed}
                 hideViewedFiles={hideViewedFiles}
                 onToggleHideViewed={() => setHideViewedFiles(prev => !prev)}
                 showViewedControls={reviewShowViewedControls}
