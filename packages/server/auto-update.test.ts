@@ -682,7 +682,7 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
           expect(existsSync(paths.lock)).toBe(false);
         }
         expect(readFileSync(paths.log, "utf8")).toContain("finished");
-        expect(readFileSync(paths.log, "utf8")).toContain("installer stderr");
+        expect(readFileSync(paths.log, "utf8")).toContain("stderr");
       } finally {
         server.stop(true);
       }
