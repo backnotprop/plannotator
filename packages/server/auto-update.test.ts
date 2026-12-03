@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { spawn } from "node:child_process";
 import { getPriority, tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   AUTO_UPDATE_INTERVAL_MS,
   AUTO_UPDATE_LOCK_STALE_MS,
@@ -14,6 +15,8 @@ import {
   installerBaseEnv,
   installerFlagArgs,
   installerPathWith,
+  parseUpdateLockHolder,
+  isUpdateLockHeld,
   parseInstallFlags,
   readInstallFlags,
   isCheckDue,
@@ -632,6 +635,59 @@ describe.skipIf(process.platform === "win32")("the detached update runs at low p
 // from a local server. The stand-in declares the real installer's switches, so
 // this proves the flags bind as switches rather than arriving as text.
 describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("Windows wrapper end to end", () => {
+  test.each([[0, false], [23, false], [0, true]])(
+    "the detached installer records exit %i and preserves a replacement lock: %s",
+    async (exitCode, replaceLock) => {
+      const fake = [
+        "param([string]$Version, [switch]$NonInteractive)",
+        "Write-Output ('started ' + $Version)",
+        "Write-Error 'installer stderr'",
+        "Start-Sleep -Seconds 3",
+        ...(replaceLock ? ["[IO.File]::WriteAllText($env:PLANNOTATOR_UPDATE_LOCK, 'replacement')"] : []),
+        "Write-Output 'finished'",
+        `exit ${exitCode}`,
+      ].join("\r\n");
+      const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(fake) });
+      const paths = autoUpdatePaths(dataDir);
+      const entry = join(dataDir, "launch.ts");
+      const moduleUrl = pathToFileURL(join(import.meta.dir, "auto-update.ts")).href;
+      writeFileSync(entry, `
+        import { acquireUpdateLock, launchInstaller } from ${JSON.stringify(moduleUrl)};
+        if (!acquireUpdateLock(${JSON.stringify(paths.lock)})) throw new Error("lock not acquired");
+        launchInstaller(${JSON.stringify({ version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] })});
+      `);
+      try {
+        const child = Bun.spawn([process.execPath, entry], {
+          env: { ...process.env, PLANNOTATOR_INSTALL_SCRIPT_URL: `http://127.0.0.1:${server.port}/install.ps1` },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(await child.exited).toBe(0);
+        const holder = parseUpdateLockHolder(readFileSync(paths.lock, "utf8"));
+        expect(holder).not.toBeNull();
+        expect(() => process.kill(holder!.pid, 0)).not.toThrow();
+        await Bun.sleep(1000);
+        expect(isUpdateLockHeld(dataDir)).toBe(true);
+        const deadline = Date.now() + 30_000;
+        while (!existsSync(paths.result) && Date.now() < deadline) await Bun.sleep(100);
+        if (!existsSync(paths.result)) {
+          throw new Error(`installer did not finish; log: ${readFileSync(paths.log, "utf8")}`);
+        }
+        const result = JSON.parse(readFileSync(paths.result, "utf8"));
+        expect(result).toEqual({ version: "v0.28.0", exitCode });
+        if (replaceLock) {
+          expect(readFileSync(paths.lock, "utf8")).toBe("replacement");
+        } else {
+          while (existsSync(paths.lock) && Date.now() < deadline) await Bun.sleep(100);
+          expect(existsSync(paths.lock)).toBe(false);
+        }
+        expect(readFileSync(paths.log, "utf8")).toContain("finished");
+        expect(readFileSync(paths.log, "utf8")).toContain("installer stderr");
+      } finally {
+        server.stop(true);
+      }
+    }, 60_000);
+
   test("the downloaded installer is bound with the version and the remembered switches", async () => {
     const fake = [
       "param([string]$Version, [switch]$NonInteractive, [switch]$Minimal, [switch]$SkipCodex, [switch]$SkipSkills)",

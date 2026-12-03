@@ -32,6 +32,7 @@
 import { UPDATE_EXIT_CHECKSUM_MISMATCH, UPDATE_EXIT_DOWNLOAD_FAILED } from "@plannotator/core/update-exit-codes";
 import { lastRunLog, stagingFailureIn } from "./update-log";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -353,7 +354,7 @@ export interface UpdateLockHolder {
 }
 
 export function parseUpdateLockHolder(content: string): UpdateLockHolder | null {
-  const m = /^pid=(\d+) group=(\d+) host=(\S*) boot=(\S*) pidns=(\S*)\s*$/.exec(content);
+  const m = /^pid=(\d+) group=(\d+) host=(\S*) boot=(\S*) pidns=(\S*)(?: run=[a-f0-9]+)?\s*$/.exec(content);
   if (!m) return null;
   const pid = Number(m[1]);
   const group = Number(m[2]);
@@ -939,6 +940,13 @@ if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
 # 130 until the installer finished: a Ctrl-C stops the pipeline, and the
 # finally block below still records it and releases the lock.
 $code = 130
+function Write-UpdateLog([string]$line) {
+  if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
+    try { Add-Content -LiteralPath $env:PLANNOTATOR_UPDATE_LOG -Value $line -Encoding UTF8 -ErrorAction Stop } catch {}
+  } else {
+    Write-Output $line
+  }
+}
 $allowedFlags = @(${POWERSHELL_ALLOWED_FLAGS})
 $installFlags = @()
 if ($env:PLANNOTATOR_UPDATE_FLAGS) {
@@ -950,18 +958,35 @@ if ($env:PLANNOTATOR_UPDATE_FLAGS) {
 # naming this process (launchInstaller writes it), or what it held when this
 # run started. Never a lock another install took.
 $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
+if ($env:PLANNOTATOR_UPDATE_HANDOFF) {
+  # The launcher writes the cmd.exe PID after spawning it. Wait for that
+  # exact run's lock before starting, so a fast wrapper cannot finish first.
+  for ($attempt = 0; $attempt -lt 100 -and -not $ownLock.Contains(" run=$($env:PLANNOTATOR_UPDATE_HANDOFF)"); $attempt++) {
+    Start-Sleep -Milliseconds 50
+    $ownLock = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
+  }
+  if (-not $ownLock.Contains(" run=$($env:PLANNOTATOR_UPDATE_HANDOFF)")) {
+    Write-UpdateLog "update: could not acquire installer lock handoff"
+    exit 1
+  }
+}
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("plannotator-install-" + [guid]::NewGuid().ToString('N') + ".ps1")
 try {
   Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $env:PLANNOTATOR_UPDATE_SCRIPT_URL -OutFile $tmp
-  & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
+  if ($env:PLANNOTATOR_UPDATE_DETACHED -eq '1') {
+    & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags *>&1 |
+      Out-File -LiteralPath $env:PLANNOTATOR_UPDATE_LOG -Append -Encoding UTF8
+  } else {
+    & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tmp -Version $env:PLANNOTATOR_UPDATE_VERSION -NonInteractive @installFlags
+  }
   $code = $LASTEXITCODE
 } catch {
-  Write-Output "update: $_"
+  Write-UpdateLog "update: $_"
   $code = 1
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $tmp
   [System.IO.File]::WriteAllText($env:PLANNOTATOR_UPDATE_RESULT, ('{"version":"' + $env:PLANNOTATOR_UPDATE_VERSION + '","exitCode":' + [int]$code + '}'))
-  Write-Output ("[" + (Get-Date).ToUniversalTime().ToString('o') + "] update: install.ps1 exited " + $code)
+  Write-UpdateLog ("[" + (Get-Date).ToUniversalTime().ToString('o') + "] update: install.ps1 exited " + $code)
   $lockNow = [string](Get-Content -Raw -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK)
   if ($lockNow.StartsWith("pid=$PID ") -or ($ownLock -ne '' -and $lockNow -ceq $ownLock)) {
     Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $env:PLANNOTATOR_UPDATE_LOCK
@@ -1061,6 +1086,9 @@ function installerEnv(launch: InstallerLaunch): { file: string; args: string[]; 
       PLANNOTATOR_UPDATE_VERSION: launch.version,
       PLANNOTATOR_UPDATE_RESULT: launch.resultPath,
       PLANNOTATOR_UPDATE_LOCK: launch.lockPath,
+      PLANNOTATOR_UPDATE_LOG: launch.logPath,
+      // A foreground run must never inherit another launch's handoff token.
+      PLANNOTATOR_UPDATE_HANDOFF: "",
       // Windows only: its wrapper still downloads install.ps1 itself (Windows
       // blocks the leaked eMudhra keys in its own certificate store).
       PLANNOTATOR_UPDATE_SCRIPT_URL: installScriptUrl(launch.platform),
@@ -1080,11 +1108,20 @@ export function launchInstaller(launch: InstallerLaunch): void {
   const logFd = openSync(launch.logPath, "a");
   try {
     const { file, args, env } = installerEnv(launch);
-    const child = spawn(file, args, {
+    const handoff = launch.platform === "win32" ? randomBytes(16).toString("hex") : "";
+    const command = handoff ? "cmd.exe" : file;
+    // cmd.exe limits its command line to 8191 characters. Keep the full
+    // encoded wrapper in the environment and pass only a short bootstrap.
+    const bootstrap = Buffer.from(
+      "[ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($env:PLANNOTATOR_UPDATE_WRAPPER))).Invoke()",
+      "utf16le",
+    ).toString("base64");
+    const commandArgs = handoff ? ["/d", "/c", file, ...args.slice(0, -1), bootstrap] : args;
+    const child = spawn(command, commandArgs, {
       detached: true,
       // Its own process group: the wrapper writes it into update.lock (POSIX_WRAPPER).
-      stdio: ["ignore", logFd, logFd],
-      env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1" },
+      stdio: handoff ? "ignore" : ["ignore", logFd, logFd],
+      env: { ...env, PLANNOTATOR_UPDATE_DETACHED: "1", ...(handoff && { PLANNOTATOR_UPDATE_HANDOFF: handoff, PLANNOTATOR_UPDATE_WRAPPER: args[args.length - 1] }) },
       windowsHide: true,
     });
     // A spawn that fails after returning (no pid): Failed with Try again at once.
@@ -1097,7 +1134,7 @@ export function launchInstaller(launch: InstallerLaunch): void {
       // judged gone at once (reapDeadUpdateLock) instead of after the hour.
       const m = thisLockMachine();
       try {
-        writeFileSync(launch.lockPath, `pid=${child.pid} group=${child.pid} host=${m.host} boot=${m.boot} pidns=${m.pidns}\n`);
+        writeFileSync(launch.lockPath, `pid=${child.pid} group=${child.pid} host=${m.host} boot=${m.boot} pidns=${m.pidns}${handoff ? ` run=${handoff}` : ""}\n`);
       } catch {}
     }
     child.unref();
