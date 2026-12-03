@@ -214,6 +214,8 @@ export interface MarkerBuildOptions {
    *  OMITTED entirely (never `--sandbox disabled`), deferring to the user's
    *  own Cursor Agent sandbox configuration. */
   cursorSandbox?: boolean;
+  /** The platform the job runs on (default `process.platform`); tests set it. */
+  platform?: NodeJS.Platform;
 }
 
 /** Stable ids of the marker engines — the single union every cast/lookup
@@ -236,14 +238,14 @@ export interface MarkerEngine {
   binarySignature?: ProgramSignature;
   /** Author string stamped on every annotation this engine produces. */
   author: string;
-  /** Build the full argv (binary + flags, plus trailing prompt unless `promptViaStdin`) for a review run. */
+  /** Build the full argv (binary + flags + trailing prompt) for a review run. */
   buildArgv: (prompt: string, model?: string, cwd?: string, opts?: MarkerBuildOptions) => string[];
   /**
-   * When true, `buildMarkerCommand` delivers the prompt via `stdinPrompt` rather
-   * than argv (and `buildArgv` omits it). Matches Claude Code's stdin path:
-   * avoids Windows `.cmd` shim refusal and OS command-line length limits (#3798).
+   * The same run with its prompt on stdin when the argv is too long for this
+   * platform to start at all, or null to keep the argv as built. Used by
+   * `buildMarkerCommand` (Copilot, #3798).
    */
-  promptViaStdin?: boolean;
+  promptViaStdin?: (argv: string[], platform: NodeJS.Platform) => { command: string[]; stdin: string } | null;
   /** Pull readable text out of one parsed stream event, or null if none. */
   extractText: (event: MarkerStreamEvent) => string | null;
   /** Update the stream's provider failure: undefined = unrelated event,
@@ -907,17 +909,11 @@ function copilotFormatLogEvent(event: MarkerStreamEvent): string | null {
  * github-mcp-server handshake at startup (PR reads go through the allowlisted
  * `gh` CLI instead); `--no-auto-update` keeps a background job from pausing to
  * download a CLI update. The `=` form is used for the variadic permission
- * flags so they can never greedily consume a following argument. `--model` is
- * omitted when empty or `auto` so Copilot picks its own default.
- *
- * The prompt is piped on stdin (no `-p` flag) via `COPILOT_ENGINE.promptViaStdin`
- * (#3798): Copilot CLI reads piped stdin as the non-interactive prompt when
- * `-p` is omitted (a bare `-p` without `<text>` is a parse error), which keeps
- * multiline prompts out of `cmd.exe` on Windows `.cmd` shims and avoids the
- * ~32k CreateProcess / `ARG_MAX` command-line limit on large reviews.
+ * flags so they can never greedily consume a following argument. The prompt is
+ * the value of `-p`, passed last. `--model` is omitted when empty or `auto`
+ * so Copilot picks its own default.
  */
 function copilotBuildArgv(prompt: string, model?: string, cwd?: string): string[] {
-  void prompt; // delivered on stdin via COPILOT_ENGINE.promptViaStdin (#3798)
   const useModel = !!model && model.trim().length > 0 && model.toLowerCase() !== "auto";
   return [
     "copilot",
@@ -962,7 +958,47 @@ function copilotBuildArgv(prompt: string, model?: string, cwd?: string): string[
     "--allow-tool=shell(jj:*)",
     "--allow-tool=shell(wc)",
     ...(useModel ? ["--model", model] : []),
+    // Prompt is the value of -p; copilotPromptOnStdin moves it to stdin only
+    // where -p cannot work.
+    "-p",
+    prompt,
   ];
+}
+
+/**
+ * Sizes at which a Copilot command line cannot be started at all, so
+ * `-p <prompt>` fails before Copilot runs. Each counts the terminating nulls.
+ */
+const COPILOT_ARGV_LIMITS = {
+  /** Windows CreateProcess: the whole command line, in characters. */
+  win32: 32_767,
+  /** Linux MAX_ARG_STRLEN: one argument (the prompt), in bytes. */
+  linux: 131_072,
+  /** macOS (and others) ARG_MAX: all arguments plus the environment, in bytes. */
+  other: 1_048_576,
+} as const;
+
+/**
+ * Where Copilot's prompt goes (#3798). It stays `-p <prompt>`, as it always
+ * was, except where that cannot work: a Windows `.cmd`/`.bat` shim (cmd.exe
+ * refuses an argument with a line break, and every prompt has one) or a
+ * command line over the platform's limit above. Only then is the prompt piped
+ * on stdin with `-p <prompt>` dropped. The sizes are lower bounds of the real
+ * ones, so a run that fits is never moved. Null keeps the argv as built.
+ */
+export function copilotPromptOnStdin(
+  argv: string[],
+  platform: NodeJS.Platform,
+  commandScript: boolean,
+): { command: string[]; stdin: string } | null {
+  if (argv.length < 2 || argv[argv.length - 2] !== "-p") return null;
+  const prompt = argv[argv.length - 1]!;
+  const tooLong =
+    platform === "win32" ? argv.reduce((n, arg) => n + arg.length + 1, 0) > COPILOT_ARGV_LIMITS.win32
+    : platform === "linux" ? Buffer.byteLength(prompt) + 1 > COPILOT_ARGV_LIMITS.linux
+    : argv.reduce((n, arg) => n + Buffer.byteLength(arg) + 1, 0) > COPILOT_ARGV_LIMITS.other;
+  if (!commandScript && !tooLong) return null;
+  return { command: argv.slice(0, -2), stdin: prompt };
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,11 +1051,13 @@ const COPILOT_ENGINE: MarkerEngine = {
   binary: "copilot",
   author: "Copilot",
   buildArgv: copilotBuildArgv,
-  promptViaStdin: true,
   extractText: copilotExtractText,
   modelsArgv: ["help", "config"],
   parseModels: copilotParseModels,
   formatLogEvent: copilotFormatLogEvent,
+  // planAgentJobSpawn calls this only for a Windows .cmd/.bat shim.
+  promptOnStdin: (argv) => copilotPromptOnStdin(argv, "win32", true),
+  promptViaStdin: (argv, platform) => copilotPromptOnStdin(argv, platform, false),
 };
 
 export const MARKER_ENGINES: Record<MarkerEngineId, MarkerEngine> = {
@@ -1322,7 +1360,7 @@ export function composeMarkerReviewPrompt(
 
 export interface MarkerCommandResult {
   command: string[];
-  /** Prompt text to pipe on stdin, when the engine has `promptViaStdin: true`. */
+  /** Prompt text to pipe on stdin, when the engine's `promptViaStdin` moved it there. */
   stdinPrompt?: string;
 }
 
@@ -1363,7 +1401,8 @@ export function buildMarkerCommand(
   opts?: MarkerBuildOptions,
 ): MarkerCommandResult {
   const command = engine.buildArgv(prompt, model, cwd, opts);
-  return engine.promptViaStdin ? { command, stdinPrompt: prompt } : { command };
+  const moved = engine.promptViaStdin?.(command, opts?.platform ?? process.platform);
+  return moved ? { command: moved.command, stdinPrompt: moved.stdin } : { command };
 }
 
 // ---------------------------------------------------------------------------

@@ -181,14 +181,15 @@ is resolved as Ask AI resolves it (`resolveWindowsCommandShim`). It is then
 started as `cmd.exe /d /s /c ""<script>" "<arg>" …"` with
 `windowsVerbatimArguments`. Node cannot spawn it by its bare name: that failed
 with `spawn pi ENOENT`. A prompt cannot cross cmd.exe (line breaks, quotes,
-`%`), so the engine's `promptOnStdin` (Pi: `pi … -p` reads the prompt from
-piped stdin) moves it to stdin; Copilot CLI (`COPILOT_ENGINE.promptViaStdin`,
-#3798) always pipes its prompt on stdin without `-p` (matching Claude Code),
-avoiding both Windows `.cmd` refusal and OS command-line length limits. When an
-argument still holds a character that
-cmd.exe reads (`"`, `%`, `!`, `^`, control characters), both servers fail the
-job and name the script; nothing is started. Stop (and the model listing's 5 s
-limit) ends such a job's whole tree with `taskkill /t /f`
+`%`), so the engine's `promptOnStdin` moves it to stdin (Pi: `pi … -p` reads
+the prompt from piped stdin; Copilot: `-p <prompt>` is dropped and the prompt
+is piped). Copilot (#3798) otherwise keeps `-p <prompt>`; it also pipes the
+prompt when the command line is too long to start (`copilotPromptOnStdin` in
+`marker-review.ts`: 32,767 characters on Windows, a 128 KiB prompt on Linux,
+1 MiB elsewhere). When an argument still holds a character that cmd.exe reads
+(`"`, `%`, `!`, `^`, control characters), both servers fail the job and name
+the script; nothing is started. Stop (and the model listing's 5 s limit) ends
+such a job's whole tree with `taskkill /t /f`
 (`killWindowsProcessTree`), not cmd.exe alone. A job's stdin pipe has an error
 listener, so a child that exits before reading its prompt cannot crash the
 host. An `.exe`, a program not on PATH, and other platforms keep the command
