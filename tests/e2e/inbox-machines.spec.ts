@@ -293,6 +293,28 @@ test('2b. the merged list labels another machine\'s rows like the project label;
   await shot('01-merged-list');
   await phoneShot('01-merged-list', '');
 
+  // Settings → Rows "Computer names on projects", on by default: off, a name only one project has reads bare and a
+  // name two share keeps its machine, after a reload too (the person's saved look); on again is the look above.
+  const computerNames = page.locator('[data-rows-control="computerNames"] [role="switch"]');
+  const flipComputerNames = async (to: 'true' | 'false') => {
+    await page.goto(`${studio.url}#settings/rows`);
+    await page.locator('[data-rows-more]').click();
+    await expect(computerNames).toHaveAttribute('aria-checked', to === 'true' ? 'false' : 'true');
+    const saved = page.waitForResponse((res) => res.url().includes('/api/inbox/settings') && res.request().method() === 'POST');
+    await computerNames.click();
+    await saved;
+    await expect(computerNames).toHaveAttribute('aria-checked', to);
+  };
+  await flipComputerNames('false');
+  await page.goto(studio.url);
+  await page.reload();
+  await expect(label(macThread)).toHaveText('billing-svc · MacBook');
+  await expect(label(miniThread)).toHaveText('infra');
+  await expect(label(ownThread)).toHaveText('billing-svc');
+  await flipComputerNames('true');
+  await page.goto(studio.url);
+  await expect(label(miniThread)).toHaveText('infra · Mini');
+
   await row(macThread).click();
   const pane = page.locator('section.ib-pane');
   await expect(pane.locator('.ib-subject')).toHaveText('Ledger export: keep the CSV columns stable?');

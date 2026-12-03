@@ -511,6 +511,9 @@ describe("annotate server: source save", () => {
     else process.env.PLANNOTATOR_REMOTE = savedRemote;
   });
 
+  // A file that is not UTF-8 (open-time capability and the save refusal):
+  // annotate-not-utf8.scenarios.ts, both runtimes.
+
   test("recreates a deleted single-file source on save", async () => {
     const docDir = mkdtempSync(join(tmpdir(), "plannotator-source-save-"));
     const sourcePath = join(docDir, "source.md");

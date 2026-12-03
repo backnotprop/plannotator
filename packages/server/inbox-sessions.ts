@@ -724,9 +724,15 @@ export function createInboxLiveSessions(options: {
     entry.lastSeen = at;
     entry.holding += 1;
     entry.polls = (entry.polls ?? 0) + 1;
-    applyState(entry, body, at);
-    sessions.set(session, entry);
-    trackWaitsOf(session, entry, at);
+    try {
+      applyState(entry, body, at);
+      sessions.set(session, entry);
+      trackWaitsOf(session, entry, at);
+    } catch (error) {
+      // The poll never gets the call below, so its hold goes now (#4208): kept, the session read as live until a restart.
+      entry.holding = Math.max(0, entry.holding - 1);
+      throw error;
+    }
     return () => {
       entry.holding = Math.max(0, entry.holding - 1);
       entry.lastSeen = now();
