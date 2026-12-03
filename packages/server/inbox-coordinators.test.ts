@@ -1,0 +1,143 @@
+/**
+ * The `coordinator` switch's file (inbox-coordinators.ts): `inbox/coordinators.json` under a temp data dir. What
+ * regresses if one fails: the record readable by other users (mode), lost on a restart, an Inbox that will not start
+ * or a record written over because a file could not be read, a file written while nothing was made, a second
+ * coordinator on one thread, or a window not told of a change.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function dataDir(): string {
+  const root = mkdtempSync(join(tmpdir(), "plannotator-coordinators-"));
+  roots.push(root);
+  return root;
+}
+const fileOf = (dir: string) => join(dir, "inbox", INBOX_COORDINATORS_FILE);
+const codeOf = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (error) {
+    return error instanceof InboxError ? error.code : String(error);
+  }
+  return null;
+};
+
+describe("the file", () => {
+  test("nothing is written until a coordinator is made; then 0600, and a new store reads it back", () => {
+    const dir = dataDir();
+    const first = createInboxCoordinators(dir);
+    expect(first.list()).toEqual([]);
+    expect(first.get("coo_00000000000000000000000000")).toBeNull();
+    expect(existsSync(fileOf(dir))).toBe(false);
+
+    const made = first.make({ thread_id: "msg_chat", name: "Release" }, new Date("2026-12-03T10:00:00.000Z"));
+    expect(made).toMatchObject({ thread_id: "msg_chat", name: "Release", managed: [], created_at: "2026-12-03T10:00:00.000Z" });
+    expect(made.id).toMatch(/^coo_[0-9A-HJKMNP-TV-Z]{26}$/);
+    first.add(made.id, { thread_id: "msg_work", how: "started", from_message_id: "msg_say" });
+    expect(statSync(fileOf(dir)).mode & 0o777).toBe(0o600);
+    // No temp file is left behind.
+    expect(readdirSync(join(dir, "inbox")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+
+    const again = createInboxCoordinators(dir);
+    expect(again.list()).toEqual(first.list());
+    expect(again.get(made.id)?.managed).toEqual([expect.objectContaining({ thread_id: "msg_work", how: "started", from_message_id: "msg_say" })]);
+    // The rules hold across the restart too.
+    expect(codeOf(() => again.make({ thread_id: "msg_chat", name: null }))).toBe("already_coordinator");
+  });
+
+  test("a file that cannot be read is empty, without a throw, and is moved aside, never written over", () => {
+    for (const text of ["{ not json", JSON.stringify({ v: 2, coordinators: [] }), JSON.stringify({ v: 1, coordinators: "x" }), "null"]) {
+      const dir = dataDir();
+      mkdirSync(join(dir, "inbox"), { recursive: true });
+      writeFileSync(fileOf(dir), text);
+      const store = createInboxCoordinators(dir);
+      expect(store.list()).toEqual([]);
+      const aside = readdirSync(join(dir, "inbox")).filter((name) => name.startsWith(`${INBOX_COORDINATORS_FILE}.unreadable-`));
+      expect(aside.length).toBe(1);
+      expect(readFileSync(join(dir, "inbox", aside[0]!), "utf8")).toBe(text);
+      // It still works.
+      store.make({ thread_id: "msg_chat", name: null });
+      expect(createInboxCoordinators(dir).list().length).toBe(1);
+    }
+  });
+
+  test("an entry that is not well formed is dropped; the rest are kept", () => {
+    const dir = dataDir();
+    mkdirSync(join(dir, "inbox"), { recursive: true });
+    const good = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [{ thread_id: "msg_w", how: "adopted", from_message_id: null, added_at: "2026-12-03T10:00:00.000Z" }, { thread_id: "msg_bad", how: "stolen", added_at: "x" }], created_at: "2026-12-03T10:00:00.000Z" };
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [good, { id: 5 }, null] }));
+    const list = createInboxCoordinators(dir).list();
+    expect(list.map((c) => c.id)).toEqual(["coo_1"]);
+    expect(list[0]!.managed.map((m) => m.thread_id)).toEqual(["msg_w"]);
+  });
+});
+
+describe("make, add, release, done, end", () => {
+  test("one coordinator per thread; ending one lets go of what it held", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const a = store.make({ thread_id: "msg_a", name: null });
+    const b = store.make({ thread_id: "msg_b", name: null });
+    expect(codeOf(() => store.make({ thread_id: "msg_a", name: null }))).toBe("already_coordinator");
+    store.add(a.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    // Again: nothing changes.
+    store.add(a.id, { thread_id: "msg_w", how: "adopted", from_message_id: "msg_x" });
+    expect(store.get(a.id)!.managed.length).toBe(1);
+    expect(codeOf(() => store.add(b.id, { thread_id: "msg_w", how: "adopted", from_message_id: null }))).toBe("thread_held");
+    expect(codeOf(() => store.add(b.id, { thread_id: "msg_a", how: "adopted", from_message_id: null }))).toBe("already_coordinator");
+    expect(codeOf(() => store.make({ thread_id: "msg_w", name: null }))).toBe("thread_held");
+
+    const ended = store.end(a.id, new Date("2026-12-03T11:00:00.000Z"))!;
+    expect(ended.ended_at).toBe("2026-12-03T11:00:00.000Z");
+    expect(ended.managed[0]!.released_at).toBe("2026-12-03T11:00:00.000Z");
+    // Ending it again changes nothing; an unknown one is null.
+    expect(store.end(a.id, new Date("2026-12-03T12:00:00.000Z"))!.ended_at).toBe("2026-12-03T11:00:00.000Z");
+    expect(store.end("coo_nope")).toBeNull();
+    // Freed: another coordinator may hold it, and the chat may have a new coordinator.
+    store.add(b.id, { thread_id: "msg_w", how: "adopted", from_message_id: null });
+    expect(store.make({ thread_id: "msg_a", name: null }).id).not.toBe(a.id);
+    expect(codeOf(() => store.add(a.id, { thread_id: "msg_z", how: "adopted", from_message_id: null }))).toBe("coordinator_ended");
+  });
+
+  test("release and done let go once; a thread released can be held again", () => {
+    const store = createInboxCoordinators(dataDir());
+    const c = store.make({ thread_id: "msg_a", name: null });
+    store.add(c.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    expect(store.release(c.id, "msg_w")?.released_at).toEqual(expect.any(String));
+    expect(store.release(c.id, "msg_w")).toBeNull();
+    store.add(c.id, { thread_id: "msg_w", how: "adopted", from_message_id: null });
+    expect(store.done(c.id, "msg_w")?.done_at).toEqual(expect.any(String));
+    expect(store.done(c.id, "msg_other")).toBeNull();
+    expect(store.get(c.id)!.managed.map((m) => [m.how, !!m.released_at, !!m.done_at])).toEqual([
+      ["started", true, false],
+      ["adopted", false, true],
+    ]);
+  });
+
+  test("listeners hear each change and nothing else; a copy handed out changes nothing kept", () => {
+    const store = createInboxCoordinators(dataDir());
+    let heard = 0;
+    const stop = store.subscribe(() => heard++);
+    const c = store.make({ thread_id: "msg_a", name: null });
+    store.add(c.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    store.add(c.id, { thread_id: "msg_w", how: "started", from_message_id: null });
+    store.release(c.id, "msg_nope");
+    expect(heard).toBe(2);
+    c.managed.push({ thread_id: "msg_fake", how: "adopted", from_message_id: null, added_at: "x" });
+    store.list()[0]!.name = "changed";
+    expect(store.get(c.id)!.managed.length).toBe(1);
+    expect(store.get(c.id)!.name).toBeNull();
+    stop();
+    store.end(c.id);
+    expect(heard).toBe(2);
+  });
+});

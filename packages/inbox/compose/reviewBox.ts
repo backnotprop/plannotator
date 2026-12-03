@@ -128,6 +128,15 @@ export function reviewBoxPull(stack: InboxPullStack, row: Pick<InboxReviewRow, '
   };
 }
 
+/**
+ * The box's pick is in review already: the list (`reviewBoxPulls`) has it with a live review thread, on any of its
+ * layers. Its Send would re-tie that thread's layers to a new one, so the box lets go of it (the picker then offers
+ * that thread). A thread that only named a PR, or whose agent ended, is none.
+ */
+export function reviewPickInReview(pick: Pick<ReviewBoxPull, 'id'>, listed: readonly ReviewBoxPull[] | undefined): boolean {
+  return !!listed?.find((pull) => pull.id === pick.id)?.thread;
+}
+
 /** A link's PR when the picker lists it too: it then goes the picker's way. A stack's merged layer isn't what the stack hands off, so it's reviewed on its own. */
 export function reviewLinkListed(link: Extract<InboxReviewLinkAnswer, { ok: true }>, pulls: readonly ReviewBoxPull[]): ReviewBoxPull | null {
   const key = link.pull.key.toLowerCase();

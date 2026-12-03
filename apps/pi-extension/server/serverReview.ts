@@ -221,6 +221,7 @@ import {
 import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "../generated/guide-review.ts";
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "../generated/guide-share.ts";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "../generated/guide-store.ts";
+import { assertReviewGuide, reviewReaderUrl } from "../generated/review-guide-open.ts";
 import {
 	buildGuideSnapshot,
 	createGuideHtml,
@@ -317,6 +318,8 @@ export interface ReviewServerResult {
 	port: number;
 	portSource: "env" | "remote-default" | "random";
 	url: string;
+	/** The URL the reader opens: `url`, with `?guide=<id>` when `guide` was given. */
+	readerUrl: string;
 	isRemote: boolean;
 	waitForDecision: () => Promise<{
 		approved: boolean;
@@ -398,6 +401,13 @@ export async function startReviewServer(options: {
 	 * diff on mount, and must not self-heal the persisted panel-view pair.
 	 */
 	openStatePinned?: boolean;
+	/**
+	 * `review --guide <id>`: a guide saved for this review. Checked at start
+	 * (`ReviewGuideError` when it is not on this review's shelf); `onReady`
+	 * and `readerUrl` carry `?guide=<id>`, `url` stays bare. Mirrors
+	 * packages/server/review.ts.
+	 */
+	guide?: string;
 	/** Freshness token captured atomically with the initial provider patch. */
 	initialFingerprint?: string;
 	initialFileIdentities?: Record<string, string>;
@@ -1214,6 +1224,16 @@ export async function startReviewServer(options: {
 		getFallbackDir: () => workspace?.root ?? options.agentCwd ?? process.cwd(),
 		writesEnabled: () => resolveGuideHistory(loadConfig()),
 	});
+	// `--guide <id>`: a wrong id stops the start before anything listens, and
+	// gives back what the caller prepared. Mirrors packages/server/review.ts.
+	if (options.guide !== undefined) {
+		try {
+			await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+		} catch (error) {
+			try { await options.onCleanup?.(); } catch { /* best effort */ }
+			throw error;
+		}
+	}
 
 	/** Job fields the store persists for export provenance. Mirrors packages/server/review.ts. */
 	const guideSaveJob = (job: AgentJobInfo) => ({
@@ -1634,8 +1654,8 @@ export async function startReviewServer(options: {
 				// at parse time so echoed/quoted bare tags can't be mistaken for the payload.
 				const nonce = makeMarkerNonce();
 				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
-				const { command } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-				return { command, prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
+				const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+				return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
 			}
 
 			return null;
@@ -3573,13 +3593,11 @@ export async function startReviewServer(options: {
 			}
 			try {
 				const body = await parseBody(req);
-				await markPRFilesViewed(
-					prRef,
-					prNodeId,
-					body.filePaths as string[],
-					body.viewed as boolean,
-				);
-				json(res, { ok: true });
+				// `failed`: the files GitHub did not change (the rest did).
+				const filePaths = body.filePaths as string[];
+				const { failed } = await markPRFilesViewed(prRef, prNodeId, filePaths, body.viewed as boolean);
+				if (failed.length > 0) console.error(`[plannotator] /api/pr-viewed: GitHub did not change ${failed.length} of ${filePaths.length} files`);
+				json(res, { ok: true, failed });
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Failed to update viewed state";
 				console.error("[plannotator] /api/pr-viewed error:", message);
@@ -4319,14 +4337,17 @@ export async function startReviewServer(options: {
 	const exitHandler = () => agentJobs.killAll();
 	process.once("exit", exitHandler);
 
+	// The reader's URL (with `?guide=` when asked); `url` stays bare.
+	const readerUrl = reviewReaderUrl(serverUrl, options.guide);
 	if (options.onReady) {
-		options.onReady(serverUrl, isRemote, port);
+		options.onReady(readerUrl, isRemote, port);
 	}
 
 	return {
 		port,
 		portSource,
 		url: serverUrl,
+		readerUrl,
 		isRemote,
 		waitForDecision: () => decisionPromise,
 		hostControl,

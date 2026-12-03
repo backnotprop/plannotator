@@ -4,6 +4,7 @@
 # A test file that skips itself without happy-dom must be listed here
 # (scripts/dom-test-allowlist.test.ts fails otherwise). One path per line;
 # blank lines and lines starting with # are ignored.
+packages/ui/components/sidebar/MessagesBrowser.test.tsx
 packages/ui/test-setup/nodePrint.test.tsx
 packages/ui/markdownEditorFidelity.test.tsx
 packages/ui/annotationDraftPersistence.test.tsx
@@ -184,6 +185,7 @@ packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx
 packages/inbox/boardList.test.tsx
 packages/inbox/hashtagPicker.test.tsx
+packages/inbox/threadPickerField.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
 packages/inbox/soundSettings.test.tsx
@@ -451,6 +453,7 @@ apps/inbox/queuedDiagramPin.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.test.tsx
 packages/ui/utils/diagramAnchor.test.ts
 packages/ui/utils/diagramAnchorGraphviz.test.ts
+packages/ui/utils/excalidrawDrawing.test.ts
 packages/ui/utils/diagramMathLabels.test.ts
 packages/ui/hooks/useAnnotationHighlighter.diagramSkip.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.blankSelection.test.tsx
@@ -481,6 +484,7 @@ packages/review-editor/App.panelView.test.tsx
 packages/review-editor/App.agentTool.test.tsx
 packages/review-editor/App.agentGone.test.tsx
 packages/review-editor/App.guideViewed.test.tsx
+packages/review-editor/App.folderViewed.test.tsx
 packages/review-editor/App.semanticSwitch.test.tsx
 packages/review-editor/App.fileContentOnce.test.tsx
 packages/review-editor/components/ReviewPanelToggle.test.tsx
@@ -518,6 +522,7 @@ packages/review-editor/components/AllFilesCodeView.changeNavigation.test.tsx
 packages/review-editor/components/MarkdownFilePreview.test.tsx
 packages/review-editor/components/guide/overviewDiagram.test.tsx
 packages/review-editor/hooks/useMarkdownPreview.test.tsx
+packages/review-editor/hooks/guide/useOpenGuideFromUrl.test.tsx
 packages/review-editor/components/MarkdownViewMenu.test.tsx
 packages/review-editor/components/DiffViewer.compactTouchSelection.test.tsx
 packages/guide-viewer/GuideSectionCard.test.tsx
@@ -526,6 +531,7 @@ packages/guide-viewer/GuideView.test.tsx
 packages/guide-viewer/GuideViewportManager.test.tsx
 packages/guide-viewer/GuideOverview.test.tsx
 packages/review-editor/components/guide/GuideExportButton.test.tsx
+packages/review-editor/components/guide/guideChapterKeys.test.tsx
 packages/review-editor/hooks/useReviewSearch.test.tsx
 packages/review-editor/hooks/useTokenHover.test.tsx
 packages/review-editor/components/TokenHoverCard.test.tsx
@@ -555,6 +561,7 @@ packages/review-editor/dock/panels/ReviewSemanticDiffPanel.window.test.tsx
 packages/review-editor/components/PanelChrome.test.tsx
 packages/review-editor/components/FileTree.search-placement.test.tsx
 packages/review-editor/components/ChangesTreeView.test.tsx
+packages/review-editor/components/ChangesTreeView.folderViewed.test.tsx
 packages/review-editor/components/FileHeader.fileKind.test.tsx
 packages/review-editor/components/FileHeader.narrow.test.tsx
 packages/review-editor/components/FileHeader.mount.test.tsx
@@ -649,6 +656,7 @@ packages/editor/App.editModeShortcut.test.tsx
 packages/editor/App.editModeCrossBlockHighlights.test.tsx
 packages/editor/App.markdownUnanchored.test.tsx
 packages/editor/App.restoreAcrossEdit.test.tsx
+packages/editor/App.notUtf8Edit.test.tsx
 packages/editor/App.documentDrafts.test.tsx
 packages/editor/App.planLinkedDrafts.test.tsx
 packages/editor/App.bundle.test.tsx
@@ -921,6 +929,7 @@ packages/inbox/prs/sheetClose.test.tsx
 packages/inbox/prs/barFit.test.tsx
 packages/inbox/prs/sheetReview.test.tsx
 packages/inbox/prs/stackPage.test.tsx
+packages/inbox/prs/stackActions.test.tsx
 packages/inbox/pulls/pullReviewRange.test.tsx
 packages/inbox/fileQuestionCards.test.tsx
 packages/inbox/agents/agentsSection.test.tsx
@@ -1117,6 +1126,7 @@ packages/inbox/ask/diagramPartActions.test.tsx
 packages/ui/components/commentDrafts.reset.test.tsx
 packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
+packages/inbox/projectComputerNames.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
 packages/ui/components/diagram/DiagramCanvas.motion.test.tsx
