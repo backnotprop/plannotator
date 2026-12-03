@@ -621,6 +621,81 @@ describe("later runs", () => {
   });
 });
 
+describe("an entry Plannotator added, once its command changed", () => {
+  const OLD = ["/old/place/plannotator"];
+  const connectAs = (selfCommand: readonly string[], extra: Partial<Parameters<typeof connectInboxAgents>[0]> = {}) =>
+    connectInboxAgents({ dataDir, selfCommand, environment: environment(), ...extra });
+  const cursorFile = () => join(fake.home, ".cursor", "mcp.json");
+
+  test("is rewritten to this command, through the agent's own CLI or the one key; the rest of the file is kept", async () => {
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    writeFileSync(cursorFile(), '{\n  "mcpServers": {\n    "other": { "command": "x" }\n  }\n}\n');
+    await connectAs(OLD);
+    const report = await connectAs(SELF);
+    expect(report.updated).toEqual(["codex", "cursor"]);
+    expect(report.added).toEqual([]);
+    expect(formatConnectReport(report)).toEqual(["The plannotator-inbox entry Plannotator added for Codex and Cursor now runs this Plannotator."]);
+    expect(fake.calls().slice(-2)).toEqual([
+      { name: "codex", args: ["mcp", "remove", "plannotator-inbox"] },
+      { name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...OURS] },
+    ]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: OURS });
+    expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers).toEqual({ other: { command: "x" }, "plannotator-inbox": { command: SELF[0], args: ["inbox", "mcp"] } });
+    expect(readInboxAgents(dataDir).agents.codex).toMatchObject({ state: "added", command: OURS });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: OURS });
+    // And back: the record names what it wrote last, so a return to the earlier command rewrites it again.
+    expect((await connectAs(OLD)).updated).toEqual(["codex", "cursor"]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: [...OLD, "inbox", "mcp"] });
+    // Uninstall still removes it, the file back to the person's own entries.
+    for (const item of planInboxAgentRemoval(dataDir, environment(), [...OLD, "inbox", "mcp"]).items) expect(await item.apply()).toBeNull();
+    expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers).toEqual({ other: { command: "x" } });
+  });
+
+  test("an entry the person made or changed (even to run another plannotator) is never rewritten", async () => {
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    // Kiro's entry was there first: found, so the person's.
+    const kiro = join(fake.home, ".kiro", "settings", "mcp.json");
+    mkdirSync(dirname(kiro), { recursive: true });
+    const found = JSON.stringify({ mcpServers: { "plannotator-inbox": { command: "/usr/local/bin/plannotator", args: ["inbox", "mcp"] } } });
+    writeFileSync(kiro, found);
+    await connectAs(OLD);
+    expect(readInboxAgents(dataDir).agents.cursor?.state).toBe("added");
+    // Cursor's, added by Plannotator, then changed by hand.
+    const changed = JSON.stringify({ mcpServers: { "plannotator-inbox": { command: "/home/me/bin/plannotator", args: ["inbox", "mcp"] } } });
+    writeFileSync(cursorFile(), changed);
+    const report = await connectAs(SELF);
+    expect(report.updated).toBeUndefined();
+    expect(readFileSync(cursorFile(), "utf8")).toBe(changed);
+    expect(readFileSync(kiro, "utf8")).toBe(found);
+    expect(readInboxAgents(dataDir).agents.kiro?.state).toBe("found");
+  });
+
+  test("a rewrite whose new entry does not land forgets the record, so the next run adds it", async () => {
+    fake.install("codex");
+    await connectAs(OLD);
+    const e = environment();
+    const failingAdd: AgentEnvironment = { ...e, run: (argv, options) => (argv.includes("add") ? Promise.resolve({ exitCode: 3, timedOut: false, stdout: "", stderr: "no" }) : e.run(argv, options)) };
+    const report = await connectInboxAgents({ dataDir, selfCommand: SELF, environment: failingAdd });
+    expect(report.failed.map((failure) => failure.agent)).toEqual(["codex"]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "absent" });
+    expect(readInboxAgents(dataDir).agents.codex).toBeUndefined();
+    expect((await connectAs(SELF)).added).toEqual(["codex"]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: OURS });
+  });
+
+  test("`except`: those agents are left alone, neither connected nor rewritten", async () => {
+    fake.install("codex", "amp");
+    expect((await connectAs(OLD, { except: ["codex"] })).added).toEqual(["amp"]);
+    expect(readInboxAgents(dataDir).agents.codex).toBeUndefined();
+    expect(fake.calls().filter((call) => call.name === "codex" && call.args[0] === "mcp")).toEqual([]);
+    const report = await connectAs(SELF, { except: ["amp"] });
+    expect(report.added).toEqual(["codex"]);
+    expect(report.updated).toBeUndefined();
+    expect(readInboxAgents(dataDir).agents.amp).toMatchObject({ state: "added", command: [...OLD, "inbox", "mcp"] });
+  });
+});
+
 describe("uninstall", () => {
   test("removes what was added (its own command or one key), leaves the person's other entries", async () => {
     fake.install("codex");
