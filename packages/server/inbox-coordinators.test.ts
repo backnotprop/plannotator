@@ -161,3 +161,82 @@ describe("make, add, release, done, end", () => {
     expect(heard).toBe(2);
   });
 });
+
+// The coordinator's own parts, as its commands' route writes them (inbox-coordinator-agent.ts); once the window's temporary dev route's.
+describe("the coordinator's parts", () => {
+  test("cleaned and cut at their caps; a thread it does not hold is refused; an ended coordinator takes no writes", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    store.add(id, { thread_id: "msg_b", how: "adopted", from_message_id: null });
+    expect(store.setStatusLine(id, "msg_a", `tests red\nsince 08:50\u0000 ${"x".repeat(200)}`)?.status_line?.text.startsWith("tests red since 08:50 x")).toBe(true);
+    expect(Array.from(store.get(id)!.managed[0]!.status_line!.text).length).toBe(120);
+    expect(store.setSummary(id, Array.from({ length: 12 }, (_, i) => `Line ${i}`).join("\n")).summary!.text.split("\n")).toHaveLength(8);
+    for (let i = 0; i < 105; i++) store.log(id, { kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` });
+    expect(store.get(id)!.activity).toHaveLength(100);
+    expect(store.get(id)!.activity![0]!.text).toBe("Rewrote 5");
+    expect(store.point(id, "msg_b")?.pointed).toEqual({ thread_id: "msg_b", at: expect.any(String) });
+    expect(store.setStatusLine(id, "msg_z", "x")).toBeNull();
+    expect(store.point(id, "msg_z")).toBeNull();
+    expect(store.flag(id, "msg_z", { question_id: "msg_q/q-1", why: "x" })).toBeNull();
+    expect(codeOf(() => store.log(id, { kind: "hack" as "note", thread_id: null, text: "x" }))).toBe("validation_error");
+    store.end(id);
+    expect(codeOf(() => store.setSummary(id, "x"))).toBe("coordinator_ended");
+    expect(codeOf(() => store.unflag(id, "msg_a", "msg_q/q-1"))).toBe("coordinator_ended");
+  });
+
+  test("unflag takes a flag back, the person's answer with it; a flag it never made is false", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    store.flag(id, "msg_a", { question_id: "msg_q/q-1", why: "Moved on." });
+    store.flag(id, "msg_a", { question_id: "msg_q/q-2", why: "Moved on too." });
+    expect(store.unflag(id, "msg_a", "msg_q/q-9")).toBe(false);
+    expect(store.unflag(id, "msg_a", "msg_q/q-1")).toBe(true);
+    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(["msg_q/q-2"]);
+    expect(store.unflag(id, "msg_a", "msg_q/q-2")).toBe(true);
+    expect(store.get(id)!.managed[0]!.flagged).toBeUndefined();
+  });
+
+  test("an 11th flag waiting on the person is refused, and none of them falls off; answered flags do not count", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    for (let i = 0; i < 10; i++) store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." });
+    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." }))).toBe("flags_full");
+    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(Array.from({ length: 10 }, (_, i) => `msg_q/q-${i}`));
+    // Flagging one already there again still works; taking one back makes room (every counted flag can be taken back).
+    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-5", why: "Moved further." })?.why).toBe("Moved further.");
+    expect(store.unflag(id, "msg_a", "msg_q/q-9")).toBe(true);
+    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." })?.question_id).toBe("msg_q/q-10");
+    // Once the person answers some, they no longer fill the thread: ten decided flags leave room for new ones.
+    for (let i = 0; i < 10; i++) store.decideFlag(id, "msg_a", store.get(id)!.managed[0]!.flagged![i]!.question_id, i % 2 ? "kept" : "dismissed");
+    for (let i = 11; i < 21; i++) expect(store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." })?.question_id).toBe(`msg_q/q-${i}`);
+    const kept = store.get(id)!.managed[0]!.flagged!;
+    expect([kept.length, kept.filter((f) => f.decision).length]).toEqual([20, 10]);
+    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-21", why: "One more." }))).toBe("flags_full");
+  });
+
+  test("past 40 flags in a thread the oldest answered ones fall off, never one still waiting, and the file stays bounded", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    const t0 = Date.parse("2026-12-01T00:00:00Z");
+    // 35 answered, each a minute apart (decided in order), then 5 waiting.
+    for (let i = 0; i < 35; i++) {
+      store.flag(id, "msg_a", { question_id: `msg_q/d-${i}`, why: "Moved on." }, new Date(t0 + i * 60_000));
+      store.decideFlag(id, "msg_a", `msg_q/d-${i}`, "dismissed", new Date(t0 + i * 60_000 + 1));
+    }
+    for (let i = 0; i < 5; i++) store.flag(id, "msg_a", { question_id: `msg_q/w-${i}`, why: "Moved on." });
+    expect(store.get(id)!.managed[0]!.flagged!).toHaveLength(40);
+    // Five more waiting: the five answered longest ago go; every waiting one stays.
+    for (let i = 5; i < 10; i++) store.flag(id, "msg_a", { question_id: `msg_q/w-${i}`, why: "Moved on." });
+    const ids = store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id);
+    expect(ids).toHaveLength(40);
+    expect(ids.filter((q) => q.startsWith("msg_q/w-"))).toEqual(Array.from({ length: 10 }, (_, i) => `msg_q/w-${i}`));
+    expect(ids.filter((q) => q.startsWith("msg_q/d-"))).toEqual(Array.from({ length: 30 }, (_, i) => `msg_q/d-${i + 5}`));
+    // Read back from the file: the same 40.
+    expect(createInboxCoordinators(dir).get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(ids);
+  });
+});

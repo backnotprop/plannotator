@@ -17,10 +17,14 @@ export const COORDINATOR_CAPS = {
   summary_lines: 8,
   /** Characters in the person's instructions. */
   instructions: 4000,
-  /** A flag: its reason, its quoted question; flags kept per thread. */
+  /**
+   * A flag: its reason, its quoted question; flags per thread waiting on the person (an 11th is refused), and flags
+   * kept per thread in all (past it the oldest the person already answered fall off; a waiting one never does).
+   */
   why: 280,
   question: 400,
   flagged: 10,
+  flagged_total: 40,
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
   activity_text: 200,
