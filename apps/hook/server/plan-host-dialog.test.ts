@@ -108,7 +108,7 @@ async function view(base: string): Promise<{ hostDialogApproval?: boolean }> {
 describe("Approve in Claude Code's dialog (classic hook)", () => {
   test("offered in an interactive session; picking it gives no decision, so Claude Code shows its own dialog", async () => {
     const s = scratch();
-    const proc = startHook(s);
+    const proc = startHook(s, { CLAUDE_CODE_ENTRYPOINT: "cli" });
     const base = await waitForBase(s.ready);
     expect((await view(base)).hostDialogApproval).toBe(true);
     await post(base, "/api/approve", { inHostDialog: true });
@@ -130,7 +130,7 @@ describe("Approve in Claude Code's dialog (classic hook)", () => {
 
   test("an approval carrying notes is never left to the dialog", async () => {
     const s = scratch();
-    const proc = startHook(s);
+    const proc = startHook(s, { CLAUDE_CODE_ENTRYPOINT: "cli" });
     const base = await waitForBase(s.ready);
     await post(base, "/api/approve", { inHostDialog: true, feedback: "Log each retry." });
     expect(await proc.exited).toBe(0);
@@ -138,15 +138,28 @@ describe("Approve in Claude Code's dialog (classic hook)", () => {
     expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
   }, 30_000);
 
-  test("offered only where a person sees Claude Code's dialog", () => {
-    expect(claudeCodeDialogHere({})).toBe(true);
+  test("offered only where a person sees Claude Code's dialog: the terminal CLI, nothing it cannot tell", () => {
     expect(claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: "cli" })).toBe(true);
-    // No dialog, or one nobody checked shows there, or nobody watching.
-    for (const entrypoint of ["sdk-cli", "sdk-ts", "t3-code", "claude-desktop", "claude-desktop-3p", "claude-vscode", "orca"]) {
+    // No dialog, one nobody checked shows there, nobody watching, or an entrypoint it does not know (fails closed).
+    expect(claudeCodeDialogHere({})).toBe(false);
+    for (const entrypoint of ["", "sdk-cli", "sdk-ts", "t3-code", "claude-desktop", "claude-desktop-3p", "claude-vscode", "orca", "local-agent", "some-future-host"]) {
       expect([entrypoint, claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: entrypoint })]).toEqual([entrypoint, false]);
     }
     expect(claudeCodeDialogHere({ CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" })).toBe(false);
   });
+
+  test("not offered where the entrypoint is missing (unknown host) or the Inbox launched the session", async () => {
+    for (const env of [{}, { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" }]) {
+      const s = scratch();
+      const proc = startHook(s, env);
+      const base = await waitForBase(s.ready);
+      expect((await view(base)).hostDialogApproval).toBeUndefined();
+      await post(base, "/api/approve", { inHostDialog: true });
+      expect(await proc.exited).toBe(0);
+      const out = JSON.parse((await new Response(proc.stdout).text()).trim());
+      expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
+    }
+  }, 60_000);
 
   test("not offered under the Agent SDK or claude -p (no dialog there); the field is ignored", async () => {
     const s = scratch();

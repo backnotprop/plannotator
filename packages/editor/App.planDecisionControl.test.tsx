@@ -29,6 +29,7 @@ import {
   type StorageBackend,
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
+import { approvedInHostDialogLine } from "./planDecision";
 
 const hasDom = typeof document !== "undefined";
 
@@ -345,6 +346,8 @@ describe.if(hasDom)("plan review decision control", () => {
     expect(decisions[0]!.body.inHostDialog).toBe(true);
     expect("permissionMode" in decisions[0]!.body).toBe(false);
     expect(decisions[0]!.body.feedback).toBeUndefined();
+    // The Approved screen's line is this row's own (one constant, on the classic hook and the mod alike).
+    await waitFor(() => document.body.textContent?.includes(approvedInHostDialogLine("Claude Code")) === true, "approved screen");
   });
 
   test("Claude Code's dialog row: never with something to send, never without the server's advert", async () => {

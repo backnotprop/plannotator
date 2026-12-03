@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseModPlanInput, readModPlanRevision } from "./claude-mod-plan";
+import { PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE } from "./host-result";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 
 const entry = resolve(import.meta.dir, "index.ts");
@@ -33,7 +34,10 @@ async function waitFor<T>(read: () => T | null | undefined, ms = 20_000): Promis
   }
 }
 
-function start(plan: string, input: Record<string, unknown> = {}) {
+/** A terminal Claude Code session the Inbox did not launch, as the review CLI inherits it from the session. */
+const TERMINAL_ENV = { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "" };
+
+function start(plan: string, input: Record<string, unknown> = {}, env: Record<string, string> = TERMINAL_ENV) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-claude-mod-plan-")));
   roots.push(root);
   // The launch layout the mod uses: result.json must sit under the data dir's
@@ -57,6 +61,7 @@ function start(plan: string, input: Record<string, unknown> = {}) {
       PLANNOTATOR_HOST_RESULT_FILE: files.result,
       PLANNOTATOR_AI: "disabled",
       PLANNOTATOR_SHARE: "disabled",
+      ...env,
     },
     stdin: new TextEncoder().encode(JSON.stringify({ plan, revisionFile: files.revision, ...input })),
     stdout: "pipe",
@@ -126,7 +131,23 @@ describe("claude-mod-plan", () => {
     expect(record).toMatchObject({ surface: "plan", decision: "approved", approvedPlan: "# Plan\n\n1. Ship.\n", hostDialog: true });
     // Claude Code's dialog picks the mode.
     expect(record.permissionMode).toBeUndefined();
+    // The whole message comes from the one constant (the mod adds only the heading).
+    const [head, tail] = PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE.replace("{{planFilePath}}", "the approved plan").split(" {{doneMsg}}");
+    expect([record.message.startsWith(head!), record.message.endsWith(tail!)]).toEqual([true, true]);
   }, 30_000);
+
+  // The mod's own check (`$.env.get`) may not see a background launch's settings env: the CLI checks the
+  // environment it inherited, and where it says no dialog is seen (or cannot tell), the row is not offered.
+  test("the mod opts in, but the session is Inbox-launched or not the terminal CLI: no row", async () => {
+    for (const env of [{ CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" }, { CLAUDE_CODE_ENTRYPOINT: "", PLANNOTATOR_LAUNCH: "" }]) {
+      const { proc, port } = start("# Plan\n\n1. Ship.\n", { hostDialog: true }, env);
+      const base = `http://localhost:${await port()}`;
+      const shown = (await (await fetch(`${base}/api/plan`)).json()) as { hostDialogApproval?: boolean };
+      expect([env, shown.hostDialogApproval]).toEqual([env, undefined]);
+      await fetch(`${base}/api/approve`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(await proc.exited).toBe(0);
+    }
+  }, 60_000);
 
   test("an approval carrying notes is never left to Claude Code's dialog: the notes are delivered", async () => {
     const { proc, files, port } = start("# Plan\n\n1. Ship.\n", { hostDialog: true });

@@ -3362,8 +3362,11 @@ if (args[0] === "sessions") {
     // cannot: its allow decision carries no message.
     approvalNotesSupported: true,
     // "Approve in Claude Code’s dialog": only when the mod opts in (a session
-    // where a person sees that dialog, and a mod that passes the call on).
-    ...(input.hostDialog ? { hostDialogApproval: true } : {}),
+    // where a person sees that dialog, and a mod that passes the call on) AND
+    // the environment this CLI inherited from the session agrees (the one the
+    // classic hook reads: the terminal CLI, not launched by the Inbox). Where
+    // either cannot tell, no row.
+    ...(input.hostDialog && claudeCodeDialogHere(process.env) ? { hostDialogApproval: true } : {}),
     sharingEnabled,
     shareBaseUrl,
     pasteApiUrl,
@@ -3614,12 +3617,15 @@ if (args[0] === "sessions") {
   // classic.PermissionRequest hook was skipped (an organization's plugin guard
   // seated above it, #2007). Answer the approval; never open a second review.
   // A record from "Approve in Claude Code's dialog": no decision, so Claude
-  // Code shows its own plan dialog (the mod passed the call on to it).
+  // Code shows its own plan dialog (the mod passed the call on to it); where
+  // nobody sees that dialog (`claudeCodeDialogHere` false, e.g. resumed in an
+  // Inbox-launched background session), the plain approval instead.
   const modApproval = takeModPlanApproval(event, { dataDir: getPlannotatorDataDir(), now: Date.now() });
-  if (modApproval && "hostDialog" in modApproval) process.exit(0);
+  if (modApproval && "hostDialog" in modApproval && claudeCodeDialogHere(process.env)) process.exit(0);
   if (modApproval) {
+    const decision = "hostDialog" in modApproval ? modApproval.allow : modApproval;
     console.log(
-      JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: modApproval } })
+      JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } })
     );
     process.exit(0);
   }

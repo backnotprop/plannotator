@@ -1557,23 +1557,35 @@ export class PlannotatorMod {
    * `classic.PermissionRequest` for ExitPlanMode: the decision, or null to
    * defer. An approval made with "Approve in Claude Code's dialog" defers
    * too: the call goes on to the plugin's classic command hook, which finds
-   * its record and gives no decision, so Claude Code shows its own dialog.
+   * its record and gives no decision, so Claude Code shows its own dialog;
+   * the Inbox is told the session waits on a prompt in its terminal
+   * (`onToolAsked`, until the call runs or settles). Only in a session where
+   * that dialog can be seen (`planHostDialog`): anywhere else (an approval
+   * resumed in an Inbox-launched background session) the plain allow, so the
+   * agent never waits on a dialog nobody sees.
    */
   onPlanPermission(toolUseId: string | undefined, toolInput: unknown): ReturnType<typeof approvedPermissionDecision> | null {
-    let approval = toolUseId ? this.passing.get(toolUseId) : undefined
+    let id = toolUseId
+    let approval = id ? this.passing.get(id) : undefined
     if (!approval) {
       // The PermissionRequest input may not carry tool_use_id: take the one
       // approved call in flight, if exactly one.
       if (this.passing.size !== 1) return null
-      approval = this.passing.values().next().value
+      ;[id, approval] = this.passing.entries().next().value ?? []
     }
-    if (!approval || approval.hostDialog) return null
+    if (!approval) return null
+    if (approval.hostDialog && this.session.planHostDialog) {
+      if (id) void this.onToolAsked(id).catch(() => undefined)
+      return null
+    }
     return approvedPermissionDecision(toolInput, approval)
   }
 
   /** The approved ExitPlanMode call finished (allowed or not). */
   async onPlanCallSettled(toolUseId: string): Promise<void> {
     this.passing.delete(toolUseId)
+    // Claude Code's own plan dialog, if one was up for it, is over.
+    this.onToolSettled(toolUseId)
     // Its record for the classic hook goes with it: answered or not, the call is over.
     const { path } = planApprovalPathOf(this.session.dataDir, this.session.sessionId, toolUseId)
     await this.host.run(removeFileArgv(path), { timeoutMs: 5_000 }).catch(() => undefined)

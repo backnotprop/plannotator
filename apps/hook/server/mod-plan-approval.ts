@@ -59,9 +59,17 @@ export interface ModPlanApprovalRecord {
   hostDialog?: true;
 }
 
-/** What `takeModPlanApproval` answers for a record that leaves the call to Claude Code's own dialog. */
-export const MOD_PLAN_HOST_DIALOG = { hostDialog: true } as const;
-export type ModPlanHostDialog = typeof MOD_PLAN_HOST_DIALOG;
+/**
+ * What `takeModPlanApproval` answers for a record that leaves the call to
+ * Claude Code's own dialog: `allow` is the plain approval, which the hook
+ * answers instead where no one sees that dialog (`claudeCodeDialogHere`
+ * false, e.g. an approval resumed in an Inbox-launched background session),
+ * so the agent never waits on a dialog nobody sees.
+ */
+export interface ModPlanHostDialog {
+  hostDialog: true;
+  allow: ModPlanApprovalDecision;
+}
 
 /** The mod's path segment rule (`launchDirOf` in `hooks/mod/launch.ts`). */
 function safeSegment(value: string): string {
@@ -108,9 +116,9 @@ export interface ModPlanApprovalDecision {
 
 /**
  * The allow for an ExitPlanMode PermissionRequest whose plan the mod already
- * approved in this session, taking (deleting) the record; `MOD_PLAN_HOST_DIALOG`
+ * approved in this session, taking (deleting) the record; a `ModPlanHostDialog`
  * when that approval is to be confirmed in Claude Code's own dialog (the hook
- * then prints nothing); null otherwise, and the classic review runs as before.
+ * then prints nothing where that dialog can be seen); null otherwise, and the classic review runs as before.
  */
 export function takeModPlanApproval(
   event: Record<string, any>,
@@ -157,8 +165,7 @@ export function takeModPlanApproval(
       if (!wanted.has(record.hash)) continue;
       // Taken once: whoever deletes it answers.
       unlinkSync(path);
-      if (record.hostDialog === true) return MOD_PLAN_HOST_DIALOG;
-      return {
+      const allow: ModPlanApprovalDecision = {
         behavior: "allow",
         // Claude Code drops an ExitPlanMode allow without updatedInput
         // (>= 2.1.199); carry the text the reviewer approved.
@@ -167,6 +174,7 @@ export function takeModPlanApproval(
           ? { updatedPermissions: [{ type: "setMode" as const, mode: record.permissionMode, destination: "session" as const }] }
           : {}),
       };
+      return record.hostDialog === true ? { hostDialog: true, allow } : allow;
     } catch {
       continue;
     }

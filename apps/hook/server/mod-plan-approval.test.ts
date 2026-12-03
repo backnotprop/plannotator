@@ -11,7 +11,6 @@ import {
   MOD_PLAN_APPROVAL_MAX_AGE_MS,
   MOD_PLAN_APPROVAL_VERSION,
   MOD_PLAN_APPROVALS_DIR,
-  MOD_PLAN_HOST_DIALOG,
   modPlanApprovalsDir,
   modPlanHash,
   takeModPlanApproval,
@@ -107,11 +106,14 @@ describe("takeModPlanApproval", () => {
     expect(takeModPlanApproval(event, { dataDir, now: Date.now() })).toBeNull();
   });
 
-  test("an approval left to Claude Code's dialog is taken once and answers with no decision", async () => {
+  test("an approval left to Claude Code's dialog is taken once, flagged, with the plain allow for where no dialog is seen", async () => {
     const dataDir = scratch();
     const path = await writeModRecord(dataDir, { hostDialog: true });
 
-    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toEqual(MOD_PLAN_HOST_DIALOG);
+    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toEqual({
+      hostDialog: true,
+      allow: { behavior: "allow", updatedInput: { plan: PLAN } },
+    });
     expect(existsSync(path)).toBe(false);
     // Used: a later ExitPlanMode (after "keep planning" in the dialog) gets nothing from it.
     expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
@@ -211,7 +213,7 @@ describe("the classic hook as a process", () => {
   });
   afterAll(() => removeStubbedHtml(stubs));
 
-  async function runHook(dataDir: string, event: Record<string, unknown>, timeoutMs: number) {
+  async function runHook(dataDir: string, event: Record<string, unknown>, timeoutMs: number, extra: Record<string, string> = {}) {
     const root = scratch();
     const proc = Bun.spawn([process.execPath, "run", entry], {
       cwd: root,
@@ -230,6 +232,7 @@ describe("the classic hook as a process", () => {
         PLANNOTATOR_AI: "disabled",
         PLANNOTATOR_SHARE: "disabled",
         PLANNOTATOR_ORIGIN: "claude-code",
+        ...extra,
       },
     });
     const timer = setTimeout(() => proc.kill(), timeoutMs);
@@ -268,7 +271,7 @@ describe("the classic hook as a process", () => {
     const dataDir = scratch();
     const path = await writeModRecord(dataDir, { hostDialog: true });
 
-    const { stdout, stderr, code } = await runHook(dataDir, permissionRequest(), 20_000);
+    const { stdout, stderr, code } = await runHook(dataDir, permissionRequest(), 20_000, { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "" });
 
     expect(code).toBe(0);
     expect(stdout).toBe("");
@@ -276,6 +279,25 @@ describe("the classic hook as a process", () => {
     expect(existsSync(path)).toBe(false);
     expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
   }, 30_000);
+
+  // Fails closed: an Inbox-launched background session (nobody may watch its terminal), Cowork, or an entrypoint
+  // the hook does not know never waits on a dialog nobody sees; the person did approve in Plannotator.
+  test("an approval left to Claude Code's dialog, where no one sees that dialog: the plain allow", async () => {
+    for (const env of [
+      { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" },
+      { CLAUDE_CODE_ENTRYPOINT: "local-agent", PLANNOTATOR_LAUNCH: "" },
+      { CLAUDE_CODE_ENTRYPOINT: "", PLANNOTATOR_LAUNCH: "" },
+    ]) {
+      const dataDir = scratch();
+      await writeModRecord(dataDir, { hostDialog: true });
+      const { stdout, code } = await runHook(dataDir, permissionRequest(), 20_000, env);
+      expect(code).toBe(0);
+      expect([env, JSON.parse(stdout)]).toEqual([
+        env,
+        { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow", updatedInput: { plan: PLAN } } } },
+      ]);
+    }
+  }, 60_000);
 
   test("without a record the classic review opens as before", async () => {
     const dataDir = scratch();

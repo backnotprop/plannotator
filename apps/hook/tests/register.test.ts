@@ -531,6 +531,16 @@ describe('register', () => {
     expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox', 'plannotator'])
   })
 
+  // Whether the panel shows Claude Code's plan prompt was never checked: an agent there must not wait on one.
+  test("the VS Code chat panel's review never offers Approve in Claude Code's dialog", async ($: any, on: any) => {
+    const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } })
+    await $.session.start({ ...SESSION, surface: null, isInteractive: false })
+    await $.tool.call({ tool: 'ExitPlanMode', plan: '# Plan\n' })
+    const dir = w.runs.find((argv) => argv[3] === 'plannotator-launch')?.[4]
+    expect(typeof dir).toBe('string')
+    expect(JSON.parse(w.files.get(`${dir}/stdin`) ?? '{}').hostDialog).toBeUndefined()
+  })
+
   test('a claude -p started inside a VS Code panel session (it inherits claude-vscode) keeps the classic flow', async ($: any, on: any) => {
     const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode', CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1' } })
     on('tool.call', () => ({ result: 'the classic flow ran' }))

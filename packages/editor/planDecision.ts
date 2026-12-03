@@ -1,6 +1,13 @@
 import type { DecisionActionId, DecisionExtraActionId } from "@plannotator/ui/utils/decisionSpec";
 
 /**
+ * The Approved screen's line under "Plan Approved" after "Approve in Claude
+ * Code’s dialog" (the classic hook and the Claude Code mod alike). Person-
+ * visible words, awaiting the owner's: for now the same as plain Approve's.
+ */
+export const approvedInHostDialogLine = (agentName: string): string => `${agentName} will proceed with the implementation.`;
+
+/**
  * Pure transport routing for the plan-review decision control (#1057).
  *
  * `buildDecisionSpec({ app: 'plan' })` decides what the header offers; this

@@ -358,7 +358,7 @@ import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, merg
 import { buildDecisionSpec, type DecisionActionId, type DecisionExtraActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import { AgentSwitchMenuSection, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
-import { resolvePlanDecisionAction } from './planDecision';
+import { approvedInHostDialogLine, resolvePlanDecisionAction } from './planDecision';
 import {
   compactPrimaryIdForDecision,
   compactRowIdForDecisionItem,
@@ -770,6 +770,8 @@ const App: React.FC = () => {
   const [approvalNotesSupported, setApprovalNotesSupported] = useState(false);
   // Claude Code's classic hook can leave an approval to Claude Code's own plan dialog (`hostDialogApproval` on /api/plan).
   const [hostDialogApproval, setHostDialogApproval] = useState(false);
+  // The approval was "Approve in Claude Code’s dialog": the Approved screen's line is that row's own.
+  const [approvedInHostDialog, setApprovedInHostDialog] = useState(false);
   const [clientLease, setClientLease] = useState<AnnotateClientLeaseConfig | null>(null);
   const [annotateSource, setAnnotateSource] = useState<'file' | 'message' | 'folder' | null>(null);
   // A review of several files (annotate-bundle): a folder-like session over
@@ -4754,6 +4756,7 @@ const App: React.FC = () => {
       }
       // A 500 used to fall through to the Approved screen (#1392).
       await assertSendOk(res);
+      setApprovedInHostDialog(options?.inHostDialog === true);
       setSubmitted('approved');
       return true;
     } catch (error) {
@@ -8599,7 +8602,9 @@ const App: React.FC = () => {
                 : submitted === 'approved'
                   ? (annotateMode
                       ? `${agentName} will proceed.`
-                      : `${agentName} will proceed with the implementation.`)
+                      : approvedInHostDialog
+                        ? approvedInHostDialogLine(agentName)
+                        : `${agentName} will proceed with the implementation.`)
                   : submitted === 'done'
                     ? `Nothing was sent to ${agentName}.`
                   : annotateMode

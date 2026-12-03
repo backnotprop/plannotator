@@ -383,6 +383,11 @@ interface Allowed {
    * panel (VS Code: unverified; Orca draws its own card), T3, the desktop app
    * or headless: the mod reviews no plan in the last three, and the classic
    * hook decides there (`apps/hook/server/claude-dialog-approval.ts`).
+   * Whether `$.env.get` sees the settings file's env is unproven, so the
+   * review CLI checks again from the environment it inherits (the one the
+   * classic hook reads, `claudeCodeDialogHere`: only `cli`, no launch), and
+   * where either says no the row is not offered; an approval that still
+   * reaches such a session is allowed (`onPlanPermission`, `takeModPlanApproval`).
    */
   planHostDialog: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
