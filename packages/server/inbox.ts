@@ -5203,66 +5203,84 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const requested = typeof body.waitMs === "number" && Number.isFinite(body.waitMs) ? body.waitMs : 0;
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
     // Step 8: a polling session is live (New message can reach it) while its poll is held.
-    const answered = await live.pollStarted(session, bridgeHost(body), body);
-    const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
-    // Tags: what this session was only tagged in goes to a connection that words it truthfully.
-    const tags = body[INBOX_TAGS_POLL_FIELD] === true;
-    // A busy session that can take an item mid-turn: what has waited long enough goes in now.
-    const steer = live.deliveryConnectionOf(session);
-    if (sendNow && steer?.busy === true && steer.send_now) autoSendFor(session, tags);
-    // What waits for this session, and for the sessions its conversation continues that no longer poll
-    // (`continues`, inbox-continuations.ts): each worded for the session it waits for.
-    // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
-    const t3Thread = bridgeHost(body) === INBOX_T3_HOST;
-    const handedOut = () => {
-      const t3Handed = t3Thread ? new Set(store.handover.handedTo(session)) : null;
-      // Nor anything the T3 wake works on now or holds a `t3 thread send` claim for (on disk: across restarts too).
-      return live.pendingOf(session, { tags }).filter((item) => !withdrawnTidy(item.message) && !t3Handed?.has(item.message.id) && !(t3Thread && t3Wake.holds(item.as, item.message)));
+    const started = await live.pollStarted(session, bridgeHost(body), body);
+    // Released once, whatever happens (#4208): a poll that threw before it answered left its session live until a restart,
+    // so the person's new threads went to a session that never read them. Released twice, it would end another poll's hold.
+    let released = false;
+    const answered = () => {
+      if (released) return;
+      released = true;
+      started();
     };
-    const commands = (items = handedOut()) => {
-      // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag.
-      const list = [...items.map((item) => replyCommand(item.message, sendNow, item.as)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
-      // Handed an item for the running turn: an older connection does not poll again until it goes in.
-      if (body[INBOX_STEER_POLLS_POLL_FIELD] !== true && list.some((command) => command.now === true)) live.steerHanded(session);
-      return list;
-    };
-    // Ask AI: said on every answer until the client connects, so an answer that no one read loses nothing.
-    const askWaits = () => (ask.waits(session) ? { [INBOX_ASK_WAITS_FIELD]: true } : {});
-    // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
-    // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
-    const reloadOffer = () => live.reloadAnswerFor(session, body);
-    const items = handedOut();
-    const now = commands(items);
-    if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-    if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
-      answered();
-      return json({ commands: now, ...askWaits(), ...reloadOffer() });
-    }
-    return new Promise<Response>((resolve) => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        unsubscribe();
-        stopFarWakes();
-        stopAskWaits();
-        req.signal.removeEventListener("abort", finish);
-        answered();
-        resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
+    // Set once a held poll's listeners are all in place: from then on its `finish` releases it.
+    let held = false;
+    try {
+      const sendNow = body[INBOX_SEND_NOW_POLL_FIELD] === true;
+      // Tags: what this session was only tagged in goes to a connection that words it truthfully.
+      const tags = body[INBOX_TAGS_POLL_FIELD] === true;
+      // A busy session that can take an item mid-turn: what has waited long enough goes in now.
+      const steer = live.deliveryConnectionOf(session);
+      if (sendNow && steer?.busy === true && steer.send_now) autoSendFor(session, tags);
+      // What waits for this session, and for the sessions its conversation continues that no longer poll
+      // (`continues`, inbox-continuations.ts): each worded for the session it waits for.
+      // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
+      const t3Thread = bridgeHost(body) === INBOX_T3_HOST;
+      const handedOut = () => {
+        const t3Handed = t3Thread ? new Set(store.handover.handedTo(session)) : null;
+        // Nor anything the T3 wake works on now or holds a `t3 thread send` claim for (on disk: across restarts too).
+        return live.pendingOf(session, { tags }).filter((item) => !withdrawnTidy(item.message) && !t3Handed?.has(item.message.id) && !(t3Thread && t3Wake.holds(item.as, item.message)));
       };
-      const timer = setTimeout(finish, waitMs);
-      const unsubscribe = store.subscribe((line) => {
-        if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) finish();
+      const commands = (items = handedOut()) => {
+        // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag.
+        const list = [...items.map((item) => replyCommand(item.message, sendNow, item.as)), ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : [])];
+        // Handed an item for the running turn: an older connection does not poll again until it goes in.
+        if (body[INBOX_STEER_POLLS_POLL_FIELD] !== true && list.some((command) => command.now === true)) live.steerHanded(session);
+        return list;
+      };
+      // Ask AI: said on every answer until the client connects, so an answer that no one read loses nothing.
+      const askWaits = () => (ask.waits(session) ? { [INBOX_ASK_WAITS_FIELD]: true } : {});
+      // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
+      // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
+      const reloadOffer = () => live.reloadAnswerFor(session, body);
+      const items = handedOut();
+      const now = commands(items);
+      if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
+      if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
+        answered();
+        return json({ commands: now, ...askWaits(), ...reloadOffer() });
+      }
+      return new Promise<Response>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          try {
+            clearTimeout(timer);
+            unsubscribe();
+            stopFarWakes();
+            stopAskWaits();
+            req.signal.removeEventListener("abort", finish);
+          } finally {
+            answered();
+          }
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
+        };
+        const timer = setTimeout(finish, waitMs);
+        const unsubscribe = store.subscribe((line) => {
+          if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) finish();
+        });
+        const stopAskWaits = ask.onWaits((waiting) => {
+          if (waiting === session) finish();
+        });
+        const stopFarWakes = farWakes.onWake((waiting) => {
+          if (waiting === session && tags) finish();
+        });
+        req.signal.addEventListener("abort", finish);
+        held = true;
       });
-      const stopAskWaits = ask.onWaits((waiting) => {
-        if (waiting === session) finish();
-      });
-      const stopFarWakes = farWakes.onWake((waiting) => {
-        if (waiting === session && tags) finish();
-      });
-      req.signal.addEventListener("abort", finish);
-    });
+    } finally {
+      if (!held) answered();
+    }
   };
 
   const bridgeHost = (body: Record<string, unknown>): string => (typeof body.host === "string" && body.host.trim() ? body.host.trim() : "agent");
