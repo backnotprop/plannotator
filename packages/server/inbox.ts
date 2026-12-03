@@ -371,6 +371,7 @@ import { revealGrillMeGap, type GrillMeTipQuestion } from "@plannotator/shared/i
 import { routinesIntroGoodDaysOnce, routinesIntroOpen, routinesIntroSend, routinesIntroWaits } from "@plannotator/shared/inbox/routines-intro";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { configStarAskStore, createStarAsk, readStarAskRecord, runGh, starAskEnabled, starAskOpen, type StarAskClaim } from "@plannotator/shared/star-ask";
+import { setLoginPathFolders } from "@plannotator/shared/cli-lookup";
 import { claimInboxStar, inboxStarAction } from "./inbox-star-ask";
 import { configLaunchShownStore, createLaunchSwitch, launchSwitchEndpointNow } from "@plannotator/shared/launch-switch";
 import { createInboxLaunchQueue } from "./inbox-launch-queue";
@@ -5918,6 +5919,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   orcaCallOfLaunch = () => launch.orcaCall();
   launchReady = true;
+  // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
+  setLoginPathFolders(() => launch.loginPath());
   // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
   // is the one New message would start (launch's env). A test's or sandbox's own agent environment is asked as it is,
   // so no test reaches a real `claude` in the install folders.
