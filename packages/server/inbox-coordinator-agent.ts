@@ -64,6 +64,7 @@ const STATUS: Record<string, number> = {
   question_not_open: 409,
   flag_decided: 409,
   flag_not_found: 404,
+  flags_full: 409,
   coordinator_ended: 409,
   rate_limited: 429,
 };
@@ -153,7 +154,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const t = now();
     const live = c.managed.filter(isLiveEntry);
     const ids = live.map((m) => m.thread_id);
-    const chat = { thread: deps.thread(c.thread_id), session: deps.threadOwner(c.thread_id)?.session ?? ask.session };
+    const chat = { thread: deps.thread(c.thread_id), session: deps.threadOwner(c.thread_id)?.session ?? ask.session, summary: c.summary ?? null, activity: c.activity ?? [] };
     const managedEntry = (threadId: string) => {
       const entry = liveEntry(c, threadId);
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);

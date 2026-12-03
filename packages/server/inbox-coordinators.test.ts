@@ -197,4 +197,21 @@ describe("the coordinator's parts", () => {
     expect(store.unflag(id, "msg_a", "msg_q/q-2")).toBe(true);
     expect(store.get(id)!.managed[0]!.flagged).toBeUndefined();
   });
+
+  test("an 11th flag in a thread is refused: no flag the person answered, or still has to, falls off", () => {
+    const store = createInboxCoordinators(dataDir());
+    const id = store.make({ thread_id: "msg_chat", name: null }).id;
+    store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
+    for (let i = 0; i < 10; i++) store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." });
+    store.decideFlag(id, "msg_a", "msg_q/q-0", "kept");
+    store.decideFlag(id, "msg_a", "msg_q/q-1", "dismissed");
+    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." }))).toBe("flags_full");
+    const kept = store.get(id)!.managed[0]!.flagged!;
+    expect(kept.map((f) => f.question_id)).toEqual(Array.from({ length: 10 }, (_, i) => `msg_q/q-${i}`));
+    expect(kept.slice(0, 2).map((f) => f.decision)).toEqual(["kept", "dismissed"]);
+    // Flagging one already there again still works; taking one back makes room.
+    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-5", why: "Moved further." })?.why).toBe("Moved further.");
+    store.unflag(id, "msg_a", "msg_q/q-9");
+    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." })?.question_id).toBe("msg_q/q-10");
+  });
 });

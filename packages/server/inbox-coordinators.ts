@@ -56,7 +56,7 @@ export interface InboxCoordinatorStore {
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
-  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). The oldest flags fall off past the cap. */
+  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). Past the cap a new one is refused (`flags_full`); none falls off. */
   flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
   /** Takes a flag back. False: no such flag on a thread it holds. */
   unflag(id: string, threadId: string, questionId: string): boolean;
@@ -321,7 +321,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         decision: null,
         decided_at: null,
       };
-      entry.flagged = [...(entry.flagged ?? []).filter((f) => f.question_id !== input.question_id), flag].slice(-COORDINATOR_CAPS.flagged);
+      const others = (entry.flagged ?? []).filter((f) => f.question_id !== input.question_id);
+      // Full: refused, so no flag the person answered or still has to answer falls off.
+      if (others.length >= COORDINATOR_CAPS.flagged) {
+        throw new InboxError("flags_full", `This thread already has ${COORDINATOR_CAPS.flagged} flags, the most it keeps. Take back one the person has not answered (unflag), or leave this question unflagged.`, { limit: COORDINATOR_CAPS.flagged });
+      }
+      entry.flagged = [...others, flag];
       save();
       return { ...flag };
     },

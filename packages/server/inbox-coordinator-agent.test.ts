@@ -124,7 +124,9 @@ describe("see", () => {
     ]);
     expect(list?.json.text).toContain("msg_led · needs_person · Ledger rounding bug");
     expect((await call({ verb: "list", state: "needs_person" }))?.json.json.threads.map((t: { id: string }) => t.id)).toEqual(["msg_led"]);
-    expect((await call({ verb: "list", state: "shipped" }))?.json).toMatchObject({ json: { threads: [] }, text: "No thread you coordinate is shipped." });
+    expect((await call({ verb: "list", state: "merged" }))?.json).toMatchObject({ json: { threads: [] }, text: "No thread you coordinate is merged." });
+    // No release fact is kept, so no thread can be shipped: the state is refused, not answered with an empty list.
+    expect(await call({ verb: "list", state: "shipped" })).toMatchObject({ status: 422, json: { code: "validation_error", field: "state" } });
   });
 
   test("show, agent, person: its own threads; another thread only with show --any, read only", async () => {

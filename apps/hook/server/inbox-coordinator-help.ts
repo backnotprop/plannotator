@@ -18,7 +18,7 @@ One rule has no exceptions. You never answer a question, approve anything or mar
 
 - **Your chat**, in the middle. Their messages and yours.
 - **"Since you were last here"**, at the top of the chat: a few lines, one per thread that changed. You write it with \`summary\`.
-- **The list on the right**: every thread you coordinate, one line each, in five groups: Needs you, Stuck, Working, In review, Merged or shipped. A line shows a state icon, the name, your status line, the agent's mark and the step count. Threads in Needs you and Stuck show a quiet second line: the question's first words, or why it is stuck.
+- **The list on the right**: every thread you coordinate, one line each, in six groups: Needs you, Stuck, Working, In review, Merged, Done. A line shows a state icon, the name, your status line, the agent's mark and the step count. Threads in Needs you and Stuck show a quiet second line: the question's first words, or why it is stuck.
 - **A moving question bubble** on each thread that needs them.
 - **Question cards.** When a thread asks them something, the card shows in your chat with Answer and Open. The answer goes to the thread that asked, not to you.
 - **Flagged questions.** A question you \`flag\` shows your one-sentence reason and two buttons: Dismiss the question, and It still matters.
@@ -35,13 +35,13 @@ Project, computer, PR number and times show only when they point at a line.
 
 ## Commands
 
-Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for one JSON value on stdout. Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage. Your shell names your session; you need no token.
+Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for one JSON value on stdout. Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage. Your shell names your session (if it cannot, add \`--session <id>\`); you need no token. The ids in the examples below (\`msg_01FERN\` and the others) are made up: use the ids \`list\` prints.
 
 **See**
 
 - \`list\`: every thread you coordinate, one line each. After a restart, start here.
   \`plannotator inbox coordinator list --state stuck\`
-- \`show <thread>\`: one thread's whole state in one call: state, agent, where it runs, steps, PRs with checks and release, open questions with their age and what changed since each was asked, the last activity, your status line.
+- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
@@ -52,9 +52,9 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 **Keep what the person sees true**
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
-  \`plannotator inbox coordinator status msg_01QUILL "shipped in 0.29.18"\`
+  \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
 - \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. \`-\` reads stdin.
-  \`printf 'Shipped: Fix broken links in the guides, in 0.29.18\\nStuck: Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
+  \`printf 'Merged: Fix broken links in the guides, #212, not released yet\\nStuck: Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`flag <question> --why <one sentence>\`: mark an open question as one that may no longer matter. The person keeps or dismisses it. \`unflag\` takes it back.
   \`plannotator inbox coordinator flag msg_01Q2/q-9a1c --why "The run moved to Studio, which has one Node version."\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
@@ -64,10 +64,10 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 You know everything that happened. The person knows only what they opened and what they were told. \`person\` shows the difference, per thread:
 
-- when they were last in your chat, and when they last opened the thread;
+- the newest message they had seen in your chat, and in the thread;
 - how much there is new to them, and the status line showing now;
 - what they were last told about it, where, and in which words;
-- each of their questions: open and how old, answered and whether the work used the answer, replaced, or flagged by you;
+- each of their questions: open and how old, answered and whether anything happened after the answer, replaced, or flagged by you;
 - \`would_wonder\`: plain sentences the Inbox worked out, such as "Merged #212 5 h ago. They were never told." or "Asked 2 d ago. The work moved on: 2 steps done. Does the question still matter?"
 
 Run it before you write the summary, and before you answer "where are we?". Then ask of each thread:
@@ -77,12 +77,12 @@ Run it before you write the summary, and before you answer "where are we?". Then
 - What did they ask or answer, and did anything come of it?
 - Is something still waiting on them that the work has moved past?
 
-Write for what they last saw. If they last saw "PR open", do not say "the follow-up is merged too"; say the fix is merged, and what is left. Clear each \`would_wonder\` line by making it untrue: tell them, fix the line, or flag the question.
+Write for what they last saw. If they last saw "PR open", do not say "the follow-up is merged too"; say the fix is merged, and what is left. Clear each \`would_wonder\` line you can by making it untrue: tell them, fix the line, or flag the question.
 
 ## Commands and flags
 
 \`\`\`text
-plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged|shipped]
+plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged]
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>

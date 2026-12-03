@@ -6,10 +6,12 @@
  * This computer's agents only: a paired cloud agent is refused here, and the agent door does not carry the route.
  *
  * stdout: the result's lines (`--json`: one JSON value); nothing on failure. Exit 0 done, 1 refused or no Inbox
- * (`<code>: <message>` on stderr), 2 bad usage. Hidden while off: `--help` and bad usage say only that it is off.
+ * (`<code>: <message>` on stderr), 2 bad usage. Hidden while off (this computer's config and env, read here): `--help`,
+ * bad usage and every verb say only that it is off, and no Inbox is started.
  */
 
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { COORDINATOR_STATES } from "@plannotator/shared/inbox/coordinator-view";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { hasHelpFlag } from "./cli";
 import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
@@ -68,6 +70,7 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
     case "list": {
       if (rest.length) return { ok: false, error: "coordinator list takes no words; --state to pick a group." };
       const state = flags.get("--state");
+      if (typeof state === "string" && !(COORDINATOR_STATES as readonly string[]).includes(state)) return { ok: false, error: `--state takes one of ${COORDINATOR_STATES.join(", ")}.` };
       return done(typeof state === "string" ? { state } : {});
     }
     case "person":
@@ -133,8 +136,9 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   };
   const help = hasHelpFlag([...argv]) || argv.length === 0;
   const parsed = help ? null : parseCoordinatorCommand(argv);
-  // Hidden while off: the help and bad usage, answered without the Inbox, say only that it is off.
-  if ((help || !parsed?.ok) && !(deps.coordinatorOn ?? coordinatorOnHere)()) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
+  // Hidden while off: the help, bad usage and every verb say only that it is off, answered without the Inbox, so a
+  // switch that is off never starts one.
+  if (!(deps.coordinatorOn ?? coordinatorOnHere)()) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
   if (!parsed) {
     await out(INBOX_COORDINATOR_HELP);
     return argv.length === 0 ? 2 : 0;

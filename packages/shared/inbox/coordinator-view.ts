@@ -11,12 +11,13 @@
 import type { InboxAgent, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
 import { isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
-import type { InboxCoordinatorThread } from "./coordinator-types";
+import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
+import { COORDINATOR_CAPS } from "./coordinator-fields";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
 import type { GridThreadIn } from "./grid";
 
-/** A held thread's state as the commands name it (`list --state`). `shipped` needs a release fact: none is kept yet. */
-export const COORDINATOR_STATES = ["needs_person", "stuck", "working", "in_review", "merged", "shipped"] as const;
+/** A held thread's state as the commands name it (`list --state`). No `shipped`: it needs a release fact, and none is kept yet. */
+export const COORDINATOR_STATES = ["needs_person", "stuck", "working", "in_review", "merged"] as const;
 export type CoordinatorStateName = (typeof COORDINATOR_STATES)[number] | "done" | "unknown";
 
 const STATE_OF: Record<CoordinatorGroup, CoordinatorStateName> = { needs_you: "needs_person", stuck: "stuck", working: "working", in_review: "in_review", merged: "merged", done: "done" };
@@ -231,10 +232,12 @@ function seenUpTo(thread: InboxThread | null): { seq: number; at: string | null 
   return { seq: boundary, at: seen?.created_at ?? null };
 }
 
-/** The chat: the coordinator's session, and its messages. */
+/** The chat: the coordinator's session and its messages; its summary and its activity (what else it told the person). */
 export interface CoordinatorChatIn {
   thread: InboxThread | null;
   session: string;
+  summary: { text: string; at: string } | null;
+  activity: readonly InboxCoordinatorActivity[];
 }
 
 /** The person in the chat: the newest chat message they had seen, and their own last message there. */
@@ -245,37 +248,55 @@ export function chatPersonOf(chat: CoordinatorChatIn) {
   return { last_here: times.at(-1) ?? null, last_wrote: wrote };
 }
 
+type Told = { at: string; where: "chat" | "thread" | "summary" | "status_line"; words: string };
+
 /**
- * What the person was last told about the thread: the coordinator's newest chat message that names it (its id, its
- * name, or the message it hangs under), or the newest agent message in the thread they had seen, whichever is later.
+ * What the person was last told about the thread, the latest of: the coordinator's newest chat message that names it
+ * (its id, its name, or the message it hangs under); the newest agent message in the thread they had seen; its summary,
+ * when a line of it names the thread; the thread's status line (now, or the last one its activity kept). A summary's
+ * and a status line's `at` is when the coordinator wrote it: the Inbox does not keep when the person read it.
+ * `gap`: the record cannot say whether more was told (an earlier summary's words are not kept; the activity is full).
  */
-function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { at: string; where: "chat" | "thread"; words: string } | null {
+function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told | null; gap: boolean } {
   const name = threadName(t).toLowerCase();
-  const names = (m: InboxMessageWire) => m.id === t.entry.from_message_id || (m.body ?? "").includes(t.entry.thread_id) || (name.length >= 4 && (m.body ?? "").toLowerCase().includes(name));
+  const mentions = (text: string) => text.includes(t.entry.thread_id) || (name.length >= 4 && text.toLowerCase().includes(name));
+  const names = (m: InboxMessageWire) => m.id === t.entry.from_message_id || mentions(m.body ?? "");
   const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === chat.session && words(m) && names(m));
   const boundary = seenUpTo(t.thread).seq;
   const read = [...agentMessages(t)].reverse().find((m) => typeof m.seq === "number" && m.seq <= boundary);
-  const pick = [said ? { m: said, where: "chat" as const } : null, read ? { m: read, where: "thread" as const } : null].filter((x) => x !== null).sort((a, b) => a.m.created_at.localeCompare(b.m.created_at)).at(-1);
-  return pick ? { at: pick.m.created_at, where: pick.where, words: firstLine(pick.m.body ?? "") } : null;
+  const summaryLine = chat.summary?.text.split("\n").find(mentions);
+  const line = t.entry.status_line ?? chat.activity.filter((a) => a.kind === "status" && a.thread_id === t.entry.thread_id).at(-1) ?? null;
+  const all: Told[] = [
+    said ? { at: said.created_at, where: "chat", words: firstLine(said.body ?? "") } : null,
+    read ? { at: read.created_at, where: "thread", words: firstLine(read.body ?? "") } : null,
+    chat.summary && summaryLine ? { at: chat.summary.at, where: "summary", words: firstLine(summaryLine) } : null,
+    line ? { at: line.at, where: "status_line", words: line.text } : null,
+  ].filter((x): x is Told => x !== null);
+  const summaryAt = chat.summary ? Date.parse(chat.summary.at) : Number.POSITIVE_INFINITY;
+  const gap = chat.activity.length >= COORDINATOR_CAPS.activity || chat.activity.some((a) => a.kind === "summary" && Date.parse(a.at) < summaryAt);
+  return { told: all.sort((a, b) => a.at.localeCompare(b.at)).at(-1) ?? null, gap };
 }
 
 /**
  * The thread as the person knows it (`person`), with `would_wonder`: fixed rules, computed, no tokens.
- * - Merged after what they were last told about it: "Merged #N <age> ago. They were never told."
- * - A question waiting on them more than a day with work done since: "Asked <age> ago. The work moved on: …".
+ * - Merged, and nothing of the thread ever told to them (`lastTold` finds nothing and has no gap): "Merged #N <age> ago.
+ *   They were never told." The Inbox keeps when it saw the merge, not when it happened, so anything told before that
+ *   may have come after the merge: when anything was told, or the record has a gap, the line is not made.
+ * - A question waiting on them more than a day with work done since, and no flag of the coordinator's on it waiting for
+ *   their answer: "Asked <age> ago. The work moved on: …".
  * - An answer with no agent message, step or PR change after it for 2 hours: "They answered "…" <age> ago. Nothing since."
  * - A question replaced while their pick on it was not sent: "Their pick on "…" was never sent."
  * - A thread the coordinator started that needs them and that they never opened: "They have never opened this thread."
  */
 export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: number) {
   const seen = seenUpTo(t.thread);
-  const told = lastTold(t, chat);
+  const { told, gap } = lastTold(t, chat);
   const flags = t.entry.flagged ?? [];
   const wonder: string[] = [];
   const state = stateOf(t, now);
   for (const p of activePulls(t)) {
     const at = mergedAt(p);
-    if (at && (!told || Date.parse(told.at) < Date.parse(at))) wonder.push(`Merged ${p.label} ${since(at, now)} ago. They were never told.`);
+    if (at && !told && !gap) wonder.push(`Merged ${p.label} ${since(at, now)} ago. They were never told.`);
   }
   const questions = questionsOf(t).flatMap((q) => {
     const asked = messageOf(t, q.message_id)?.created_at ?? null;
@@ -285,7 +306,8 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
     if (waiting(q)) {
       const moved = sinceAsked(t, askedAt);
       const parts = [moved.steps_done ? `${moved.steps_done} step${moved.steps_done === 1 ? "" : "s"} done` : null, ...moved.prs, moved.messages ? `${moved.messages} message${moved.messages === 1 ? "" : "s"} from its agent` : null].filter((x): x is string => !!x);
-      if (now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
+      const flagWaits = !!flag && !flag.decision;
+      if (!flagWaits && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
       return [base];
     }
     if (q.state === "sent" || q.state === "answered_in_reply") {

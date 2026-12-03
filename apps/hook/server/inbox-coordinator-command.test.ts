@@ -5,6 +5,9 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
 
 describe("parse", () => {
@@ -27,7 +30,7 @@ describe("parse", () => {
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["tell", "msg_1", "hi"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["tell", "msg_1", "hi"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -93,6 +96,41 @@ describe("run", () => {
     expect(await runInboxCoordinatorCommand(["bogus"], off.deps)).toBe(1);
     expect(off.out).toEqual([]);
     expect(off.err.every((line) => line.startsWith("coordinator_off: "))).toBe(true);
+  });
+
+  test("off: a valid verb says it is off and starts no Inbox, with the switch read from this computer's config", async () => {
+    const starts: string[] = [];
+    const run = async (deps: Partial<Parameters<typeof runInboxCoordinatorCommand>[1]>) => {
+      const err: string[] = [];
+      const code = await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], {
+        env: ENV,
+        ensureRunning: async () => {
+          starts.push("started");
+          throw new Error("no Inbox in this test");
+        },
+        out: () => undefined,
+        err: (text) => void err.push(text),
+        ...deps,
+      });
+      return { code, err };
+    };
+    expect(await run({ coordinatorOn: () => false })).toEqual({ code: 1, err: ["coordinator_off: The experimental switch coordinator is off in this Plannotator Inbox.\n"] });
+    // The default reader: a sandboxed data dir with no config, and no PLANNOTATOR_EXPERIMENTAL, is off.
+    const saved = { dir: process.env.PLANNOTATOR_DATA_DIR, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
+    process.env.PLANNOTATOR_DATA_DIR = mkdtempSync(join(tmpdir(), "plannotator-coordinator-cli-"));
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    try {
+      expect((await run({})).err[0]).toStartWith("coordinator_off: ");
+    } finally {
+      for (const [key, value] of [["PLANNOTATOR_DATA_DIR", saved.dir], ["PLANNOTATOR_EXPERIMENTAL", saved.experimental]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    expect(starts).toEqual([]);
+    // On, the same call goes to the Inbox.
+    expect((await run({ coordinatorOn: () => true })).err[0]).toStartWith("inbox_not_running: ");
+    expect(starts).toEqual(["started"]);
   });
 
   test("a paired cloud agent, and a shell that names no session, are refused before anything is sent", async () => {

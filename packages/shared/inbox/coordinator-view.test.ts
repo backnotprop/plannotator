@@ -56,7 +56,7 @@ const liveAgent = { id: "agt_1", session: "ses_worker", host: "codex", state: "i
 function held(messages: Msg[], extra: Partial<CoordinatorThreadIn> = {}, row: Partial<InboxListRow> = {}): CoordinatorThreadIn {
   return { entry: entry(), thread: threadOf("msg_led", messages), row: rowOf("msg_led", row), owner: { host: "codex", session: "ses_worker" }, agent: liveAgent, agentHere: true, steps: null, ...extra };
 }
-const chat = (messages: Msg[] = []): CoordinatorChatIn => ({ thread: threadOf("msg_chat", messages), session: "ses_coord" });
+const chat = (messages: Msg[] = [], more: Partial<CoordinatorChatIn> = {}): CoordinatorChatIn => ({ thread: threadOf("msg_chat", messages), session: "ses_coord", summary: null, activity: [], ...more });
 const merged = (hoursAgo: number) => ({ count: 1, headline: { key: "github.com/acme/ledger#212", state: "merged" as const }, items: [{ key: "github.com/acme/ledger#212", state: "merged" as const, added_at: at(20), read_at: at(hoursAgo), checks: "passing" as const, review: null }] });
 
 describe("merged, never shipped: no release fact is kept", () => {
@@ -70,20 +70,40 @@ describe("merged, never shipped: no release fact is kept", () => {
 });
 
 describe("would_wonder", () => {
-  test("merged after they were last told: fires; told after the merge, in the chat or seen in the thread: quiet", () => {
+  test("merged and nothing of it ever told: fires; told in the chat or seen in the thread: quiet", () => {
     const thread = [message("msg_led", 1, AGENT, "Working on it.", 30)];
-    const before = chat([message("msg_c1", 1, COORD, "Codex has the Ledger rounding bug.", 10)]);
     const t = held(thread, {}, { pulls: merged(3) });
-    expect(personOf(t, before, NOW).would_wonder).toEqual(["Merged #212 3 h ago. They were never told."]);
-    expect(personOf(t, before, NOW).last_told).toEqual({ at: at(10), where: "chat", words: "Codex has the Ledger rounding bug." });
+    expect(personOf(t, chat(), NOW)).toMatchObject({ would_wonder: ["Merged #212 3 h ago. They were never told."], last_told: null });
     // Told in the chat since (by its id), or the person saw the agent's word in the thread after the merge.
     const told = chat([message("msg_c2", 2, COORD, "msg_led is merged; tests were green.", 1)]);
     expect(personOf(t, told, NOW).would_wonder).toEqual([]);
     const seen = held([message("msg_led", 1, AGENT, "Working on it.", 30, { person_seen_seq: 2 }), message("msg_m", 2, AGENT, "Merged.", 2)], {}, { pulls: merged(3) });
-    expect(personOf(seen, before, NOW)).toMatchObject({ would_wonder: [], last_told: { where: "thread", words: "Merged." }, never_opened: false, seen_up_to: at(2) });
+    expect(personOf(seen, chat(), NOW)).toMatchObject({ would_wonder: [], last_told: { where: "thread", words: "Merged." }, never_opened: false, seen_up_to: at(2) });
     // Another session's words in the chat are not the coordinator telling them.
     const other = chat([message("msg_c3", 3, { ...COORD, session: "ses_other" }, "msg_led merged", 1)]);
     expect(personOf(t, other, NOW).would_wonder).toHaveLength(1);
+  });
+
+  test("the merge line never says what the record cannot tell", () => {
+    const t = (more: Partial<CoordinatorThreadIn> = {}, thread = [message("msg_led", 1, AGENT, "Working on it.", 30)]) => held(thread, more, { pulls: merged(3) });
+    // The agent said "merged" (seen) minutes before the Inbox noticed the merge: they were told.
+    const early = t({}, [message("msg_led", 1, AGENT, "Working on it.", 30, { person_seen_seq: 2 }), message("msg_m", 2, AGENT, "Merged #212.", 3.1)]);
+    expect(personOf(early, chat(), NOW).would_wonder).toEqual([]);
+    // Told before the Inbox saw it merged: the merge may have come first, so it cannot say "never told".
+    expect(personOf(t(), chat([message("msg_c1", 1, COORD, "Codex has the Ledger rounding bug.", 10)]), NOW).would_wonder).toEqual([]);
+    // The coordinator's status line, and its summary naming the thread, are telling them.
+    const lined = personOf(t({ entry: entry("started", { status_line: { text: "merged #212, not released yet", at: at(2) } }) }), chat(), NOW);
+    expect(lined).toMatchObject({ would_wonder: [], last_told: { where: "status_line", at: at(2), words: "merged #212, not released yet" } });
+    const summed = personOf(t(), chat([], { summary: { text: "Stuck: Retry policy\nMerged: Ledger rounding bug, #212", at: at(1) }, activity: [{ kind: "summary", thread_id: null, text: "Summary: 2 lines", at: at(1) }] }), NOW);
+    expect(summed).toMatchObject({ would_wonder: [], last_told: { where: "summary", at: at(1), words: "Merged: Ledger rounding bug, #212" } });
+    // A status line since cleared still told them (its activity line keeps it).
+    expect(personOf(t(), chat([], { activity: [{ kind: "status", thread_id: "msg_led", text: "merged", at: at(2) }] }), NOW).would_wonder).toEqual([]);
+    // A summary that does not name it tells nothing; but an earlier summary's words are not kept, nor a full activity.
+    const other = { text: "Stuck: Retry policy", at: at(1) };
+    expect(personOf(t(), chat([], { summary: other, activity: [{ kind: "summary", thread_id: null, text: "Summary: 1 lines", at: at(1) }] }), NOW).would_wonder).toHaveLength(1);
+    expect(personOf(t(), chat([], { summary: other, activity: [{ kind: "summary", thread_id: null, text: "Summary: 3 lines", at: at(6) }] }), NOW).would_wonder).toEqual([]);
+    const full = Array.from({ length: 100 }, () => ({ kind: "note" as const, thread_id: null, text: "x", at: at(5) }));
+    expect(personOf(t(), chat([], { activity: full }), NOW).would_wonder).toEqual([]);
   });
 
   test("a question waiting over a day with work done since: fires and names what moved; fresh or with nothing since: quiet", () => {
@@ -94,6 +114,11 @@ describe("would_wonder", () => {
     expect(personOf(old, chat(), NOW).questions).toEqual([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d", flagged: false }]);
     expect(personOf(held(asked(5), { steps: steps(2) } as Partial<CoordinatorThreadIn>), chat(), NOW).would_wonder).toEqual([]);
     expect(personOf(held(asked(30)), chat(), NOW).would_wonder).toEqual([]);
+    // The coordinator flagged it and the person has not answered the flag: the question is already put to them.
+    const flag = (decision: "kept" | "dismissed" | null) => ({ question_id: "msg_q/q-1", why: "The fix landed.", at: at(4), decision, decided_at: decision ? at(3) : null });
+    const flagged = (decision: "kept" | "dismissed" | null) => held(asked(30), { steps: steps(5), entry: entry("started", { flagged: [flag(decision)] }) } as Partial<CoordinatorThreadIn>);
+    expect(personOf(flagged(null), chat(), NOW)).toMatchObject({ would_wonder: [], questions: [{ id: "msg_q/q-1", flagged: true }] });
+    expect(personOf(flagged("kept"), chat(), NOW).would_wonder).toHaveLength(1);
   });
 
   test("an answer with nothing after it for 2 hours: fires; acted on, or answered an hour ago: quiet", () => {
