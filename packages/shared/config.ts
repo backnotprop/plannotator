@@ -390,9 +390,8 @@ export interface PlannotatorConfig {
    * entry, in place of `<this CLI> inbox mcp`: a wrapper that starts
    * `plannotator inbox mcp` itself (a sandbox, a devcontainer, Nix, or an app
    * that hosts the agents). Argv of 1 to 4 strings, the first an absolute
-   * path (parseInboxMcpCommand). Set here or with
-   * `POST /api/inbox/control/mcp-command`. PLANNOTATOR_INBOX_MCP_COMMAND wins
-   * over this key. Unset or invalid: `<this CLI> inbox mcp`.
+   * path (parseInboxMcpCommand). PLANNOTATOR_INBOX_MCP_COMMAND wins over this
+   * key. Unset or invalid: `<this CLI> inbox mcp`.
    */
   inboxMcpCommand?: string[];
   /**

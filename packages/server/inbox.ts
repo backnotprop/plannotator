@@ -133,7 +133,6 @@ import {
   parseExperimentalEnv,
   resolveExperimental,
   savedExperimental,
-  parseInboxMcpCommand,
   parseInboxToolEnv,
   resolveInboxMcpCommand,
   resolveInboxPhones,
@@ -6933,20 +6932,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const target = windows.lastUsed();
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });
-      }
-      // A wrapper or app that starts `plannotator inbox mcp` itself (config.json `inboxMcpCommand`): every connect
-      // path writes `command` from then on, and `null` clears it. Entries already written stay Plannotator's.
-      if (path === "/api/inbox/control/mcp-command") {
-        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-        const body = (await req.json().catch(() => null)) as { command?: unknown } | null;
-        const command = body?.command === null ? null : parseInboxMcpCommand(body?.command);
-        if (command === null && body?.command !== null) {
-          return json({ error: "command: 1 to 4 strings, the first an absolute path, or null to clear it.", code: "validation_error" }, 400);
-        }
-        if (!saveConfig({ inboxMcpCommand: command ?? undefined })) {
-          return json({ error: "Plannotator's config.json can't be written.", code: "config_unwritable" }, 500);
-        }
-        return json(mcpCommandState());
       }
       if (path === "/api/inbox/control/session-off") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
