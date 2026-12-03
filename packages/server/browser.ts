@@ -279,14 +279,18 @@ async function browserLaunchArgv(
   return ["xdg-open", url];
 }
 
-/** cmd.exe's special characters, each escaped with `^` (as cross-spawn does). */
-const CMD_SPECIAL = /([()\][%!^"`<>&|;, *?])/g;
+/** cmd.exe's special characters, each escaped with `^` (cross-spawn's set, plus `:`). */
+const CMD_SPECIAL = /([()\][%!^"`<>&|;:, *?])/g;
 
 /**
  * One argument for cmd.exe's own parser: quoted for `start`, with every
- * character cmd.exe acts on escaped, so `&` and `|` never end the command,
- * `%NAME%` is never expanded and `^` and spaces arrive as they are. A `"` (a
- * path cannot hold one) is sent as `%22`, which means the same in a URL.
+ * character cmd.exe acts on escaped, so `&` and `|` never end the command and
+ * `^` and spaces arrive as they are. cmd.exe expands `%…%` before it removes
+ * carets, and a variable's name ends at the next `%` or `:`; both always carry
+ * a `^` here, so every name it reads ends in `^`, names no variable and is
+ * left as written (`%NAME%`, `%NAME:x=y%`, `%NAME:~0,3%`, `%%`). `!NAME!` is
+ * left alone by `/v:off` (windowsStartLaunch). A `"` (a path cannot hold one)
+ * is sent as `%22`, which means the same in a URL.
  */
 function cmdArgument(value: string): string {
   return `"${value.replaceAll('"', "%22")}"`.replace(CMD_SPECIAL, "^$1");
@@ -295,7 +299,8 @@ function cmdArgument(value: string): string {
 /**
  * On Windows, browserLaunchArgv's `cmd.exe /c start [""] <targets>` as the
  * system's own cmd.exe by absolute path (windowsSystemPrograms) and one
- * command line passed verbatim: `/d` skips AutoRun commands, `start` always
+ * command line passed verbatim: `/d` skips AutoRun commands, `/v:off` keeps
+ * delayed expansion off even when the registry turns it on, `start` always
  * gets an empty title, and each target goes through cmdArgument. Null
  * anywhere else, WSL included (its cmd.exe runs through WSL interop as before).
  */
@@ -304,7 +309,7 @@ function windowsStartLaunch(argv: string[]): { file: string; args: string[] } | 
   const targets = argv[3] === "" ? argv.slice(4) : argv.slice(3);
   return {
     file: windowsSystemPrograms().cmd,
-    args: ["/d", "/s", "/c", `"start "" ${targets.map(cmdArgument).join(" ")}"`],
+    args: ["/d", "/v:off", "/s", "/c", `"start "" ${targets.map(cmdArgument).join(" ")}"`],
   };
 }
 

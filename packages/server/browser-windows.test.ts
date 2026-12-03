@@ -19,7 +19,9 @@
  * old launch joins the console but leaves its modes as they were, so the
  * exact mode change behind #1893 is not reproduced here.
  *
- * Windows only (skipped elsewhere); it runs in the Windows workflow's
+ * It opens Notepad for a moment, writes a URL scheme under HKCU (removed
+ * again) and can leave its temp folder behind, so it runs only where
+ * PLANNOTATOR_WINDOWS_BROWSER_PROBE=1 is set on Windows: the Windows workflow's
  * `pi-extension-ai-runtime-windows` job.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -30,12 +32,15 @@ import { LINGER_MS } from "../../tests/helpers/windows-browser-stub";
 import type { ProbeConfig, ProbeResult, ProbeScenario } from "../../tests/helpers/windows-console-probe";
 import { windowsSystemPrograms } from "./windows-system-programs";
 
-const onWindows = process.platform === "win32";
+const enabled = process.platform === "win32" && process.env.PLANNOTATOR_WINDOWS_BROWSER_PROBE === "1";
 const repoRoot = resolve(import.meta.dir, "../..");
 const SCHEME = `plannotator-probe-${process.pid}`;
 const SCHEME_KEY = `HKCU\\Software\\Classes\\${SCHEME}`;
-/** Characters cmd.exe acts on, in every URL: `&` ends a command, `%PATH%` expands, `^` escapes. */
-const HOSTILE = "a=1&b=%PATH%&c=^d";
+/**
+ * Text cmd.exe acts on, in every URL: `&` ends a command, `%PATH%` (and its
+ * substitution and substring forms) and `!PATH!` expand, `^` escapes.
+ */
+const HOSTILE = "a=1&b=%PATH%&c=^d&s=%PATH:a=b%&t=%PATH:~0,3%&p=%%&v=!PATH!";
 
 const SCENARIOS: ProbeScenario[] = [
   { name: "default", kind: "open", url: `${SCHEME}://plan/default?${HOSTILE}` },
@@ -54,7 +59,7 @@ function reg(...args: string[]): void {
   if (run.exitCode !== 0) throw new Error(`reg ${args.join(" ")}: ${run.stderr.toString()}`);
 }
 
-describe.skipIf(!onWindows)("opening the browser on Windows leaves the host's console alone (#1893)", () => {
+describe.skipIf(!enabled)("opening the browser on Windows leaves the host's console alone (#1893)", () => {
   let root = "";
   let registered = false;
   let stubExe = "";
