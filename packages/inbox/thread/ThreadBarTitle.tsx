@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { isTextCut } from '@plannotator/ui/utils/textCut';
 import { Tip } from '../components/Tip';
 import { HeadMark } from '../parts/HeadMark';
+import { ThreadNameField } from './ThreadNameField';
+import { useThreadRenaming } from './threadRename';
 
 type TitleThread = Parameters<typeof HeadMark>[0]['thread'];
 
@@ -15,8 +17,12 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'];
  * `name`: the name the bar leads with (the list's rule, `threadChipName`; in Reviews, the review's), or null.
  * `heading`: what the body's heading said before it moved here (the review's title, a PR thread's name, the subject).
  * The caller keys it by thread: another thread's title opens closed.
+ *
+ * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
+ * when it has none (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
 export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread; name: string | null; heading: string }) {
+  const renaming = useThreadRenaming(thread.thread_id);
   const subject = thread.subject ?? '(no subject)';
   // After a name, the heading, unless it says the same words (a PR thread's heading is its name).
   const after = name !== null && heading !== name ? heading : null;
@@ -40,6 +46,21 @@ export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread;
       window.removeEventListener('resize', check);
     };
   }, [text, open, toggles]);
+  // A press into a pane beside the active one only makes that pane active (paneKeeper.tsx); a click after opens the title.
+  const quiet = useRef(false);
+  if (renaming) {
+    return (
+      <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-renaming="">
+        <ThreadNameField
+          threadId={thread.thread_id}
+          name={thread.thread_name?.trim() ? thread.thread_name : heading}
+          onClosed={(refocus) => {
+            if (refocus) box.current?.closest('.ib-phead')?.querySelector<HTMLElement>('[data-thread-more]')?.focus();
+          }}
+        />
+      </h2>
+    );
+  }
   const inner = (
     <>
       <HeadMark thread={thread} />
@@ -61,8 +82,6 @@ export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread;
   const tip = open ? null : name === null ? heading : (after ?? subject);
   // Said once: the h2's name, or the button's when cut (the heading then takes its name from the button).
   const label = name !== null ? `${name}: ${after ?? subject}` : undefined;
-  // A press into a pane beside the active one only makes that pane active (paneKeeper.tsx); a click after opens the title.
-  const quiet = useRef(false);
   return (
     <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-header-name={name !== null ? '' : undefined} data-open={open ? '' : undefined} aria-label={toggles ? undefined : label}>
       {/* Keyed: the tooltip's hover listens on the element it first mounted on, so the button gets a tooltip of its own. */}

@@ -38,7 +38,7 @@ import { homedir } from "node:os";
 import { basename } from "node:path";
 import { inboxHasUnsent, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
-import type { InboxReplyDraftRow } from "@plannotator/core/inbox-types";
+import type { InboxReplyDraftRow, InboxTag } from "@plannotator/core/inbox-types";
 import type { InboxComposeProject, InboxComposeSession, InboxDraft, InboxDraftStatus, InboxLaunchFrom, InboxMessage, InboxProject, InboxSentFrom } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { deleteInboxDraft, inboxDraftUploadIds, listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
@@ -57,9 +57,9 @@ import {
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxLaunch } from "./inbox-launch";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
-
-/** How many characters of a reply draft the Drafts page shows. */
-const INBOX_REPLY_PREVIEW_MAX = 160;
+import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
+/** The Drafts page's "Replies not sent": the most recently drafted first. */
+const newestDraftFirst = (a: InboxReplyDraftRow, b: InboxReplyDraftRow) => (b.unsent!.reply_at ?? b.last_at).localeCompare(a.unsent!.reply_at ?? a.last_at) || a.thread_id.localeCompare(b.thread_id);
 
 /** How often pending uploads are swept (each sweep drops those older than a day that no draft names). */
 export const INBOX_UPLOAD_SWEEP_MS = 60 * 60 * 1000;
@@ -84,6 +84,11 @@ export function createInboxCompose(options: {
   store: InboxStore;
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
+  /**
+   * Swarm (experimental, inbox-swarm-route.ts): New message's other agents (`tags`, each `{ host, session, machine? }`),
+   * resolved as a reply's tags are (this computer's and a linked one's). Absent, or answering null: `tags` is refused.
+   */
+  severalAgents?: () => ((value: unknown) => InboxTag[]) | null;
   /** A folder to its project (realpath, git toplevel), created on first use: send_message's resolver. */
   resolveProject: (path: string) => Promise<InboxProject>;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -101,6 +106,8 @@ export function createInboxCompose(options: {
   keepUploads?: () => Iterable<string>;
   /** A compose draft was saved, deleted or sent: every window's stream says `event: drafts`, so its Drafts count follows (#2593). */
   onDraftsChange?: () => void;
+  /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
+  farReplies?: () => Promise<InboxReplyDraftRow[]>;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
@@ -160,6 +167,8 @@ export function createInboxCompose(options: {
         last_thread: last ? { id: last.id, subject: last.subject, at: last.at } : null,
         ...(root !== group.project.root ? { root } : {}),
         ...(entry.label ? { label: entry.label } : {}),
+        ...(entry.runtime ? { runtime: entry.runtime } : {}),
+        ...(entry.inboxOff ? { inbox_off: true as const } : {}),
         activity: Math.max(entry.startedAt, last ? Date.parse(last.at) : 0),
       });
     }
@@ -205,6 +214,10 @@ export function createInboxCompose(options: {
     if (!target) {
       throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
     }
+    // New message's other agents (Swarm): checked before anything is written; refused while the switch is off.
+    const resolveTags = body.tags === undefined || body.tags === null ? null : (options.severalAgents?.() ?? null);
+    if ((body.tags ?? null) !== null && !resolveTags) throw new InboxError("validation_error", "tags: not taken in a New message.", { field: "tags" });
+    const picks = resolveTags ? resolveTags(body.tags).filter((tag) => tag.session !== target.session) : [];
     const root = placeOf(target.root, target.session, store.lastThreadsBySession());
     if (root === null) throw new InboxError("session_not_live", "That session has not said where it works yet; try again in a moment.");
     const project = prepared ? prepared.project : target.root !== null ? await options.resolveProject(root) : store.projectByRoot(root);
@@ -248,6 +261,8 @@ export function createInboxCompose(options: {
         decision_ask: body.decision_ask === true,
         // Settings -> Rows' ask box: the agent also receives how to change the rows (INBOX_ROWS_ASK_BLOCK).
         rows_ask: body.rows_ask === true,
+        // New message's other agents (Swarm): one thread, each agent handed it with its own delivery.
+        ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
         sent_from: sentFrom,
       });
@@ -296,7 +311,7 @@ export function createInboxCompose(options: {
     const there = thereInThread(live, options.launch, message.thread_id);
     // Its session's connection claimed it and will never deliver it (its wake was killed mid-delivery): that session
     // does not get it, running or not, so it moves as off an ended one. Nothing delivers it again by itself.
-    const stuck = !!waitsOn && live.stuck(waitsOn, messageId);
+    const stuck = !!waitsOn && (live.stuck(waitsOn, messageId) || live.inboxOff(waitsOn));
     const next = store.readdressMessage(messageId, target, {
       targetLive: !!waitsOn && !stuck && there.askerLive(waitsOn),
       askerEnded: stuck || replacesEndedAsker(asked, there),
@@ -362,7 +377,10 @@ export function createInboxCompose(options: {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       // `replies` (additive, approval "inbox-reply-drafts"): every open thread holding unsent work
       // (reply words, picks, comments), for the Drafts page's "Replies not sent" and the sidebar's count.
-      return json({ serverSession, drafts: listInboxDrafts(store.dir).map(withStatus), replies: replyDraftRows() });
+      // A linked machine's threads too (its rows say `machine`), newest draft first across both.
+      const far = (await options.farReplies?.().catch(() => [])) ?? [];
+      const replies = far.length === 0 ? replyDraftRows() : [...replyDraftRows(), ...far].sort(newestDraftFirst);
+      return json({ serverSession, drafts: listInboxDrafts(store.dir).map(withStatus), replies });
     }
     const draftMatch = /^\/api\/inbox\/drafts\/([A-Za-z0-9_]+)(\/delete)?$/.exec(path);
     if (draftMatch) {
@@ -425,14 +443,9 @@ export function createInboxCompose(options: {
     store
       .unsentRows()
       .filter((row) => inboxHasUnsent(row.unsent) && !inboxRowArchived(row))
-      .map((row) => {
-        const draft = store.replyDraft(row.thread_id);
-        // A draft holding only files reads as its first: a long paste's first words, another file's name.
-        const first = draft?.files?.[0];
-        const words = (draft?.body.trim() || first?.pasted?.preview || first?.name || "").replace(/\s+/g, " ").trim();
-        return { ...row, reply_preview: words ? words.slice(0, INBOX_REPLY_PREVIEW_MAX) : null };
-      })
-      .sort((a, b) => (b.unsent!.reply_at ?? b.last_at).localeCompare(a.unsent!.reply_at ?? a.last_at) || a.thread_id.localeCompare(b.thread_id));
+      // A draft holding only files reads as its first: a long paste's first words, another file's name.
+      .map((row) => ({ ...row, reply_preview: replyDraftPreview(store.replyDraft(row.thread_id)) }))
+      .sort(newestDraftFirst);
 
   /** Forget uploads older than a day that no draft names, and the blobs only they held. */
   const sweep = () => {

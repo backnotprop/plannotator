@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
@@ -8,8 +9,10 @@ import {
   inboxCardLinkLabel,
   inboxCardRefIsLinkOnly,
   inboxCardRefsOf,
+  inboxSectionWaitsOnPerson,
   type InboxCardColumn,
   type InboxCardHistoryEntry,
+  type InboxCardPriority,
   type InboxCardRef,
   type InboxCardWire,
   type InboxInitiative,
@@ -17,7 +20,8 @@ import {
 } from '@plannotator/core/inbox-types';
 import type { InboxProjectRepo } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { useMentionLink } from '../mentionLinks';
 import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { fullTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
@@ -28,7 +32,9 @@ import { clearCardTop, fitCardTop } from './cardTopFit';
 import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
+import { CardPriorityMenu } from './PriorityMark';
 import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface CardPanelProps {
   card: InboxCardWire;
@@ -75,6 +81,7 @@ export interface CardPanelProps {
    */
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (initiative: string | null) => void;
+  onPriority?: (priority: InboxCardPriority | null) => void;
 }
 
 /**
@@ -173,7 +180,7 @@ export function CardPanel(props: CardPanelProps) {
       aria-labelledby={headingId}
       data-card-panel={card.id}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented && !dropping) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !dropping && !isImeCompositionKey(event)) {
           event.preventDefault();
           props.onClose();
         }
@@ -250,6 +257,12 @@ export function CardPanel(props: CardPanelProps) {
             <>
               <span className="ib-tdot" aria-hidden="true" />
               <CardInitiativeMenu initiatives={liveInitiatives} value={card.initiative ?? null} onPick={props.onInitiative} />
+            </>
+          )}
+          {props.onPriority && (
+            <>
+              <span className="ib-tdot" aria-hidden="true" />
+              <CardPriorityMenu card={card} onPick={props.onPriority} />
             </>
           )}
         </div>
@@ -369,6 +382,7 @@ export function CardPanel(props: CardPanelProps) {
             // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             onKeyDown={(event) => {
+              if (holdsImeEscape(event)) return;
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -450,7 +464,7 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
       <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${INBOX_CARD_COLUMN_LABELS[card.column]}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
-        <span className="ib-lane-dot" data-col={card.column} aria-hidden="true" />
+        <StatusMark column={card.column} />
         <b className="ib-crdp-col-l">{INBOX_CARD_COLUMN_LABELS[card.column]}</b>
         {sent && <span className="ib-crdp-colsent">· sent</span>}
         <Icon name="chevD" size={14} />
@@ -471,7 +485,7 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
             <Menu.RadioGroup value={card.column} onValueChange={(value: InboxCardColumn) => value !== card.column && onColumn(value)} aria-label="Column">
               {choices.slice(0, lanes).map((choice) => (
                 <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <span className="ib-lane-dot" data-col={choice.column} aria-hidden="true" />
+                  <StatusMark column={choice.column} size={15} />
                   {choice.label}
                   {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
                 </Menu.RadioItem>
@@ -479,7 +493,7 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
               <Menu.Separator className="ib-pm-sep" />
               {choices.slice(lanes).map((choice) => (
                 <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <Icon name="checkCircle" size={15} />
+                  <StatusMark column={choice.column} size={15} />
                   {choice.label}
                   {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
                 </Menu.RadioItem>
@@ -595,6 +609,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
           rows={5}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
+            if (holdsImeEscape(event)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
@@ -640,7 +655,7 @@ function Notes({ card, onSave, text: render }: { card: InboxCardWire; onSave: (n
 function ThreadRow({ threadId, row, sent, now, onOpen }: { threadId: string; row: InboxListRow | null; sent: boolean; now: number; onOpen: () => void }) {
   const subject = row?.subject ?? 'A thread';
   const section = row ? (INBOX_SECTIONS.find((s) => s.id === row.section)?.label ?? null) : null;
-  const waiting = row ? row.section === 'stopped' || row.section === 'holding' || row.section === 'waiting' : false;
+  const waiting = row ? inboxSectionWaitsOnPerson(row.section) : false;
   return (
     <li>
       <button type="button" className="ib-crdp-thread" onClick={onOpen} data-card-thread={threadId} aria-label={`Open the thread “${subject}”${section ? `, ${section}` : ''}`}>
@@ -854,8 +869,16 @@ function siteOf(url: string): string {
  * and full URLs link as written. The lane cards keep plain text.
  */
 function CardText({ text, repo }: { text: string; repo: InboxProjectRepo | null }) {
-  return <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />;
+  // A bare `@name`: the forge rule (mentionLinks.ts), so a name that forge cannot have stays plain.
+  const refUserLink = useMentionLink(CARD_AUTHOR, repo ? { display: repo.display, ...(repo.host ? { host: repo.host } : {}) } : null);
+  return (
+    <RefUserLinksContext.Provider value={refUserLink}>
+      <InlineMarkdown text={text} githubRepo={repo?.display} repoHost={repo?.host ?? undefined} />
+    </RefUserLinksContext.Provider>
+  );
 }
+
+const CARD_AUTHOR = { kind: 'person' } as const;
 
 /** Link an issue or PR from the opened card. */
 function LinkField({ ref, onLink, phone }: { ref?: Ref<HTMLInputElement>; onLink: (ref: string) => Promise<string | null>; phone: boolean }) {

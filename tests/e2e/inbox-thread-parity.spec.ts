@@ -95,21 +95,26 @@ test.beforeAll(async ({}, info) => {
   const root = inboxScratch(`plannotator-thread-parity-${role}-${info.project.name}-`);
   const dataDir = join(root, 'data');
   const home = join(root, 'home');
-  // Claude Code's plugins in the scratch HOME (the restart line, inbox-restart.spec.ts): 0.28.25 installed,
-  // and 0.28.23's folder, which a working session loaded before the update.
-  const pluginFolder = (version: string) => join(home, '.claude', 'plugins', 'cache', 'plannotator', 'plannotator', version);
+  mkdirSync(home, { recursive: true });
+  // The seeded data, never the seeding Inbox's registry or log.
+  cpSync(seed.dataDir, dataDir, { recursive: true, filter: (src) => !/[/\\]inbox[/\\]inbox\.(json|log)$/.test(src) });
+  // Claude Code's plugins in the agents' scratch home, where a sandboxed Inbox reads them (the restart line,
+  // inbox-restart.spec.ts): 0.28.25 installed, and 0.28.23's folder, which a working session loaded before the update.
+  const agentsHome = join(dataDir, 'agents-home');
+  const pluginFolder = (version: string) => join(agentsHome, '.claude', 'plugins', 'cache', 'plannotator', 'plannotator', version);
   const plugins = { installed: pluginFolder('0.28.25'), loaded: pluginFolder('0.28.23') };
   for (const folder of Object.values(plugins)) mkdirSync(folder, { recursive: true });
   writeFileSync(
-    join(home, '.claude', 'plugins', 'installed_plugins.json'),
+    join(agentsHome, '.claude', 'plugins', 'installed_plugins.json'),
     JSON.stringify({
       version: 2,
       plugins: { 'plannotator@plannotator': [{ scope: 'user', installPath: plugins.installed, version: '0.28.25', installedAt: '2026-10-04T22:07:24.658Z', lastUpdated: '2026-10-17T05:27:07.299Z' }] },
     }),
   );
-  // The seeded data, never the seeding Inbox's registry or log.
-  cpSync(seed.dataDir, dataDir, { recursive: true, filter: (src) => !/[/\\]inbox[/\\]inbox\.(json|log)$/.test(src) });
-  const started = spawnSync(binary, ['inbox', '--background'], { env: parityEnv(home, dataDir), cwd: root, encoding: 'utf8', timeout: 60_000 });
+  // A PATH of its own and the sandbox: with the plugin enabled, the agents read asks `claude --version` (Claude
+  // Code's floor for the mod), and the runner's PATH would hand it the agent CLI stubs (agent-cli-stubs.ts).
+  const env = { ...parityEnv(home, dataDir), PATH: '/usr/bin:/bin', PLANNOTATOR_TEST_SANDBOX: root };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(dataDir);
   const url = started.stdout.trim().replace(/\/?$/, '/');
@@ -410,7 +415,7 @@ test('every seeded thread', async ({ page }, info) => {
     await page.mouse.move(0, 0);
     await expect(page.locator('section.ib-pane [data-ack-pill="pending"]')).toBeVisible();
     // The 👍 and the Mark read it brings are stamped by the Inbox's clock as the capture runs.
-    await capture(page, info, 'files', 'ack-pending', 'section.ib-pane', ['section.ib-pane .ib-ackwhen', 'section.ib-pane [data-read-line] > div > span:first-child']);
+    await capture(page, info, 'files', 'ack-pending', 'section.ib-pane', ['section.ib-pane .ib-ackwhen']);
   });
 
   // Live delivery, last (the Inbox remembers a connection for a while after it stops, so a later capture would

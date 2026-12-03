@@ -22,6 +22,7 @@ import type { CodeFileAnnotationInput } from '@plannotator/ui/components/CodeFil
 import type { ChangedFileView } from '../components/FileViewSwitch';
 import type { DiagramEngineUrls } from '../utils/diagramEngineContract';
 import type { SemDiffClient } from '../semDiff/semDiffClient';
+import type { SemanticChoices } from '../semDiff/semanticChoices';
 import type { PowerUpConfig, PowerUpStatus } from '../semDiff/powerUp';
 import type { AllFilesLineTarget } from '../components/AllFilesCodeView';
 
@@ -109,6 +110,8 @@ export interface ReviewState {
    *  such fence; absent, they show as code. */
   diagramEngine?: DiagramEngineUrls | null;
   semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared by All changes and the file's own tab. */
+  semanticChoices?: SemanticChoices;
   powerUp?: PowerUpConfig;
   onPowerUpStatus?: (status: PowerUpStatus) => void;
   rejectPowerUpLink?: (candidateId: string) => void;

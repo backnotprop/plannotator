@@ -90,7 +90,7 @@ function thread(): InboxThread {
   };
 }
 
-const held = (key: string, state: OutboxView['state'] = 'queued'): OutboxView => ({
+const held = (key: string, state: OutboxView['state'] = 'queued', refusal: unknown = { error: 'The question changed.' }): OutboxView => ({
   key,
   machine: MAC,
   route: `messages/${M1}/picks`,
@@ -98,7 +98,7 @@ const held = (key: string, state: OutboxView['state'] = 'queued'): OutboxView =>
   queued_at: '2026-10-30T10:50:00.000Z',
   settled_at: state === 'queued' ? null : '2026-10-30T11:00:00.000Z',
   status: state === 'refused' ? 409 : null,
-  answer: state === 'refused' ? { error: 'The question changed.' } : null,
+  answer: state === 'refused' ? refusal : null,
   notice: state === 'refused' ? { kind: 'refused', at: '2026-10-30T11:00:00.000Z' } : null,
   dismissed: false,
 });
@@ -234,6 +234,20 @@ test.skipIf(!hasDom)('a held pick stays picked and says it waits; a refusal ther
   expect(toasts).toHaveLength(2);
   expect(toasts[1]!.icon).toBe('warn');
   expect(toasts[1]!.lead.startsWith('Pick not saved.')).toBe(true);
+});
+
+test.skipIf(!hasDom)("a held pick refused there because its question changed: the owner's line, never the refusal's key or revision", async () => {
+  const el = await render();
+  await choose(el, 'Pin it');
+  await until(() => picks.length === 1 && toasts.length === 1, 'the held pick');
+  const key = picks[0]!.body.questions[0]!.key;
+  // MacBook's refusal, by its code (packages/shared/inbox/store.ts).
+  const refusal = { error: `Question ${key} changed since you read it (revision 4).`, code: 'question_revision_conflict', key, current_revision: 4 };
+  act(() => draw([held('k1', 'refused', refusal)]));
+  await until(() => toasts.length === 2, 'the refusal told');
+  // The owner's approved words (2026-11-28) for this refusal.
+  expect(toasts[1]!.lead).toBe('Not sent. This question changed after you opened it.');
+  expect(toasts[1]!.lead).not.toContain(key);
 });
 
 test.skipIf(!hasDom)('a second pick on the same question while the first waits goes with the next revision', async () => {

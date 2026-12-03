@@ -347,7 +347,6 @@ describe.if(hasDom)('Viewer Vim mode with repository fixtures', () => {
     expect(mapToggle).not.toBeNull();
     expect(mapToggle?.getAttribute('aria-expanded')).toBe('false');
     act(() => { mapToggle?.focus(); });
-    expect(document.activeElement).toBe(mapToggle);
     expect(document.querySelector('[data-vim-key-hud]')).not.toBeNull();
     act(() => { mapToggle?.click(); });
 

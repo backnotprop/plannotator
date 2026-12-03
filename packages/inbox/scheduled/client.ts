@@ -123,7 +123,13 @@ export const scheduledApi = {
   /** A change held for a computer that is away is shown as made: that computer takes it when it is back. */
   update: (id: string, fields: Partial<ScheduledFields>, keepalive = false) =>
     heldAs(apiPost<Saved>(one(id), fields, { keepalive }), () => asItStands(id, { ...fields, updated_at: new Date().toISOString() })()),
-  turn: (id: string, on: boolean) => heldAs(apiPost<Saved>(one(id, on ? '/on' : '/off'), {}), asItStands(id)),
+  /** `changedAt`: the cloud agent's change shown as it is turned on; a newer one is refused (`routine_changed`). */
+  turn: (id: string, on: boolean, changedAt?: string) => heldAs(apiPost<Saved>(one(id, on ? '/on' : '/off'), changedAt ? { changed_at: changedAt } : {}), asItStands(id)),
+  /**
+   * The person looked at a cloud agent's change (`at`): its notice goes, here and on every linked computer. Held for a
+   * computer that is away, it lands when that computer is back, with no waiting toast: a look is not a press.
+   */
+  seen: (id: string, at: string) => apiPost<Saved>(one(id, '/seen'), { at }),
   /**
    * `202`: the run's divider; `failed`: why it didn't start (its thread says it too). On a linked computer it runs at
    * the press or not at all: away, it is never held to run later (`machine_offline`, "Studio is away. It didn't run.").

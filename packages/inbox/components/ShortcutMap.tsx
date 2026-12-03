@@ -1,6 +1,6 @@
 /**
  * The shortcut map (approval "inbox-keyboard-shortcuts"): every Inbox key in
- * one dialog, opened with `?` or the keyboard button beside light and dark.
+ * one dialog, opened with `?` or Keyboard shortcuts in the sidebar's Help menu.
  * Its rows are read from the registry (shortcuts/), so a key that changes
  * there changes here; MAP_COLUMNS (shortcuts/map.ts) only says which actions
  * share a row and in what order. A test (shortcutMap.test.ts) fails when a

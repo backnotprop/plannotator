@@ -26,6 +26,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../../../tests/helpers/no-browser';
+import { expectFocusWithin } from '../../../tests/helpers/focus';
 import { writeInboxAsk } from '../../shared/inbox/ask';
 import { PHONE_QUERY, TOUCH_QUERY } from '../phone';
 import { emitAskChange } from './askEvents';
@@ -315,7 +316,7 @@ async function writeReplyDraft(words: string): Promise<HTMLTextAreaElement> {
 
 /** Focus is in the window, and Mod+Enter from it leaves the reply draft a draft. */
 async function replyStaysDraft(box: HTMLTextAreaElement, words: string) {
-  expect(askWindow()!.contains(document.activeElement)).toBe(true);
+  expectFocusWithin(askWindow(), 'the ask window');
   pressEnter(document.activeElement as HTMLElement, true);
   await wait(150);
   expect(replySends()).toBe(0);

@@ -4,10 +4,10 @@
  * and the feedback text a Send carries after the picks.
  */
 
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
-import { shouldStripFrontmatter } from '@plannotator/core/annotatable';
+import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
@@ -30,9 +30,9 @@ import type { PrototypeNames } from './prototypes';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
-  const kind = readInboxAttachmentKind(kindValue);
+  const kind = inboxViewKind(kindValue, name);
   if (kind === 'html' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'file') return [];
-  if (kind === 'mermaid' || kind === 'graphviz') return diagramDocumentBlocks(text, kind);
+  if (isDiagramRenderKind(kind)) return diagramDocumentBlocks(text, kind);
   if (kind === 'code') return codeDocumentBlocks(text, name);
   return parseMarkdownToBlocks(text, shouldStripFrontmatter(name) ? undefined : { frontmatter: false });
 }
@@ -49,6 +49,7 @@ const CODE_VIEW_TEXT_EXTENSIONS = new Set(['log', 'yaml', 'yml', 'json', 'jsonc'
 /** The kind the window draws a file as: its stored kind, except data and log files, drawn as code. */
 export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxAttachmentKind {
   const kind = readInboxAttachmentKind(kindValue);
+  if ((kind === 'text' || kind === 'code') && diagramRenderKindForPath(name) === 'plannotator-diagram') return 'plannotator-diagram';
   if (kind !== 'text') return kind;
   const lower = name.toLowerCase();
   if (lower.endsWith('.env.example')) return 'code';
@@ -115,6 +116,12 @@ export function codeDocumentBlocks(text: string, name: string): Block[] {
       startLine: 1,
     },
   ];
+}
+
+export function fileCommentCounts(records: readonly InboxAnnotationRecord[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(record.path, (counts.get(record.path) ?? 0) + 1);
+  return counts;
 }
 
 export function annotationOf(record: InboxAnnotationRecord): Annotation {
@@ -551,7 +558,7 @@ export function guideFeedback(records: readonly InboxAnnotationRecord[]): string
     .join('\n\n');
 }
 
-const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
+export const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
 
 /**
  * The line under the heading. Without global comments it is as it always was;
@@ -576,7 +583,7 @@ function guideFeedbackIntro(title: string, comments: readonly CodeAnnotation[]):
  * two pictures never share one heading.
  */
 export function exportFileLabel(
-  attachment: Pick<InboxAttachmentState, 'path' | 'name' | 'ref' | 'sent_at'> & { message_id?: string },
+  attachment: Pick<InboxAttachmentState, 'path' | 'name' | 'ref' | 'sent_at'> & { message_id?: string; kind?: InboxAttachmentState['kind'] },
   projectRoot: string,
   others: readonly Pick<InboxAttachmentState, 'ref' | 'sent_at' | 'message_id'>[] = [],
   /** The image is in the person's own message: "(image in my … message)", never "your". */
@@ -585,22 +592,30 @@ export function exportFileLabel(
   const label = attachmentLabel(attachment, projectRoot);
   if (attachment.ref === undefined) return label;
   const whose = mine ? 'my' : 'your';
+  // A sound or video the text plays: "(video in your … message)", "(sound in …)"; a picture keeps "image".
+  const noun = inlineNoun(attachment.kind);
   const minute = whenTime(attachment.sent_at);
   const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && whenTime(o.sent_at) === minute);
-  if (sameRef.length === 0) return `${label} (image in ${whose} ${minute ? `${minute} ` : ''}message)`;
+  if (sameRef.length === 0) return `${label} (${noun} in ${whose} ${minute ? `${minute} ` : ''}message)`;
   const secondsOf = (iso: string) => {
     const date = new Date(iso);
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   };
   const second = secondsOf(attachment.sent_at);
   const tied = sameRef.filter((o) => secondsOf(o.sent_at) === second);
-  if (tied.length === 0) return `${label} (image in ${whose} ${second} message)`;
+  if (tied.length === 0) return `${label} (${noun} in ${whose} ${second} message)`;
   const order = [...tied, { sent_at: attachment.sent_at, message_id: attachment.message_id ?? '' }]
     .map((o) => `${o.sent_at}\0${o.message_id ?? ''}`)
     .filter((key, index, all) => all.indexOf(key) === index)
     .sort();
   const place = order.indexOf(`${attachment.sent_at}\0${attachment.message_id ?? ''}`) + 1;
-  return `${label} (image in ${whose} ${second} message ${place})`;
+  return `${label} (${noun} in ${whose} ${second} message ${place})`;
+}
+
+/** What a file a message's text shows is called in the export: a picture "image", a film "video", a recording "sound". */
+function inlineNoun(kind: InboxAttachmentState['kind'] | undefined): 'image' | 'video' | 'sound' {
+  const read = kind === undefined ? 'image' : readInboxAttachmentKind(kind);
+  return read === 'video' ? 'video' : read === 'audio' ? 'sound' : 'image';
 }
 
 /** A comment on the text of an agent's message (approval "inbox-message-comments"), or false for any other annotation. */
@@ -615,7 +630,7 @@ export function isFileComment(record: InboxAnnotationRecord): boolean {
 
 /** The heading of comments on running apps (a question's prototypes), and what each section is ("this site"). */
 export const LIVE_SITE_FEEDBACK_HEADING = {
-  title: 'Feedback on your running app',
+  title: INBOX_LIVE_SITE_FEEDBACK_TITLE,
   intro:
     "The following feedback is on the running app your question's options named as prototypes, made on the live pages through Plannotator's local proxy, one section per prototype. Each comment names the page it was made on and the element it is on.",
   subject: 'site',
@@ -879,6 +894,19 @@ export const ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING = {
 };
 
 /**
+ * The heading's intro for the files a message's text shows, by what they are: pictures only keep
+ * ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING as it was; with a video or a sound, only the kinds there are ("the images and
+ * videos your messages showed", "the videos and sounds your messages showed or played").
+ */
+function inlineFeedbackHeading(nouns: ReadonlySet<'image' | 'video' | 'sound'>): typeof ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING {
+  if (!nouns.has('video') && !nouns.has('sound')) return ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING;
+  const names = (['image', 'video', 'sound'] as const).filter((noun) => nouns.has(noun)).map((noun) => `${noun}s`);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const verb = nouns.has('image') || nouns.has('video') ? (nouns.has('sound') ? 'showed or played' : 'showed') : 'played';
+  return { title: ATTACHMENT_FEEDBACK_HEADING.title, intro: `The following feedback is on the files you attached and the ${list} your messages ${verb}, one section per file and version.` };
+}
+
+/**
  * The feedback text a Send carries after the picks: the comments on the text
  * of agents' messages (`messageFeedback`), then Plannotator's export of the
  * files' annotations (the same entry renderer `exportAnnotations` uses), one
@@ -910,7 +938,7 @@ export function attachmentFeedback(
 ): string {
   if (records.length === 0) return '';
   const messages = messageFeedback(records, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
-  let inlineImages = false;
+  const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
   for (const record of records) {
     // Comments on a guided review's diff go in their own section, after the files'; a message's text has its own, before them.
@@ -927,7 +955,7 @@ export function attachmentFeedback(
       group.annotations.push(withPictureFiles(annotation as Annotation));
       continue;
     }
-    if (attachment.ref !== undefined) inlineImages = true;
+    if (attachment.ref !== undefined) inlineNouns.add(inlineNoun(attachment.kind));
     const mine = attachment.ref !== undefined && options.personMessageIds?.has(attachment.message_id) === true;
     const sentLabel = attachment.captured === 'on_open' ? SENT_VERSION_SUFFIX.firstSaw : mine ? SENT_VERSION_SUFFIX.mine : SENT_VERSION_SUFFIX.yours;
     const fileLabel = `${exportFileLabel(attachment, projectRoot, attachments, mine)}${sent ? sentLabel : ''}`;
@@ -977,6 +1005,6 @@ export function attachmentFeedback(
     }
   }
   const entries = new Map([...groups].map(([label, group]) => [label, { annotations: group.annotations, globalAttachments: [], blocks: group.blocks }]));
-  const files = records.some(isFileComment) ? exportLinkedDocAnnotations(entries, inlineImages ? ATTACHMENT_AND_IMAGE_FEEDBACK_HEADING : ATTACHMENT_FEEDBACK_HEADING).trim() : '';
+  const files = records.some(isFileComment) ? exportLinkedDocAnnotations(entries, inlineNouns.size > 0 ? inlineFeedbackHeading(inlineNouns) : ATTACHMENT_FEEDBACK_HEADING).trim() : '';
   return [messages, files, liveSiteFeedback(records, options.prototypeNames), guideFeedback(records)].filter(Boolean).join('\n\n');
 }

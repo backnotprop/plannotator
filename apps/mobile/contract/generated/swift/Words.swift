@@ -9,6 +9,8 @@ public enum Words {
   public static let sectionHolding = "Holding up work"
   /// section.waiting: packages/core/inbox-types.ts INBOX_SECTIONS waiting
   public static let sectionWaiting = "Waiting on you"
+  /// section.tagged: packages/core/inbox-types.ts INBOX_SECTIONS tagged
+  public static let sectionTagged = "Tagged you"
   /// section.new: packages/core/inbox-types.ts INBOX_SECTIONS new
   public static let sectionNew = "New since you looked"
   /// section.sent: packages/core/inbox-types.ts INBOX_SECTIONS sent
@@ -39,6 +41,8 @@ public enum Words {
   public static let agentKiro = "Kiro"
   /// agent.pi: packages/core/inbox-types.ts INBOX_AGENT_LABELS pi
   public static let agentPi = "Pi"
+  /// agent.oh-my-pi: packages/core/inbox-types.ts INBOX_AGENT_LABELS oh-my-pi
+  public static let agentOhMyPi = "Oh My Pi"
   /// agent.opencode: packages/core/inbox-types.ts INBOX_AGENT_LABELS opencode
   public static let agentOpencode = "OpenCode"
   /// agent.dsh: packages/core/inbox-types.ts INBOX_AGENT_LABELS dsh
@@ -59,6 +63,10 @@ public enum Words {
   public static let labelActionItem = "Action item"
   /// delivery.stopped_reply: packages/core/inbox-delivery-line.ts INBOX_STOPPED_REPLY_TEXT
   public static let deliveryStoppedReply = "Stopped: goes in when you type in that session"
+  /// delivery.inbox_off_reply: packages/core/inbox-delivery-line.ts INBOX_OFF_REPLY_TEXT
+  public static let deliveryInboxOffReply = "Inbox off in that session: goes in when it's turned back on"
+  /// label.inbox_off: packages/core/inbox-delivery-line.ts INBOX_OFF_LABEL
+  public static let labelInboxOff = "Inbox off"
   /// delivery.turn_ended: packages/core/inbox-delivery-line.ts TURN_ENDED_TEXT
   public static let deliveryTurnEnded = "went in when its turn ended"
   /// delivery.auto_after: packages/core/inbox-delivery-line.ts autoAfterText(minutes)
@@ -93,6 +101,8 @@ public enum Words {
   public static let hostClaude = "Claude Code"
   /// host.pi: packages/core/inbox-types.ts INBOX_HOST_NAMES pi
   public static let hostPi = "Pi"
+  /// host.oh-my-pi: packages/core/inbox-types.ts INBOX_HOST_NAMES oh-my-pi
+  public static let hostOhMyPi = "Oh My Pi"
   /// host.opencode: packages/core/inbox-types.ts INBOX_HOST_NAMES opencode
   public static let hostOpencode = "OpenCode"
   /// host.codex: packages/core/inbox-types.ts INBOX_HOST_NAMES codex
@@ -137,6 +147,7 @@ public enum Words {
     "stopped": sectionStopped,
     "holding": sectionHolding,
     "waiting": sectionWaiting,
+    "tagged": sectionTagged,
     "new": sectionNew,
     "sent": sectionSent,
     "quiet": sectionQuiet,
@@ -154,6 +165,7 @@ public enum Words {
     "cline": agentCline,
     "kiro": agentKiro,
     "pi": agentPi,
+    "oh-my-pi": agentOhMyPi,
     "opencode": agentOpencode,
     "dsh": agentDsh,
     "muse": agentMuse,
@@ -168,6 +180,7 @@ public enum Words {
     "claude-code": hostClaudeCode,
     "claude": hostClaude,
     "pi": hostPi,
+    "oh-my-pi": hostOhMyPi,
     "opencode": hostOpencode,
     "codex": hostCodex,
     "cursor": hostCursor,

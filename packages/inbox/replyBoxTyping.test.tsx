@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxReplyDraft, InboxThread } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
@@ -283,5 +284,5 @@ test.skipIf(!hasDom)('removing the last comment from the open list closes it, th
   await settle();
   expect(el.querySelector('[data-annotation-row]')).toBeNull();
   expect(el.querySelector('[data-annotations-chip]')).toBeNull();
-  expect(document.activeElement === el.querySelector('textarea')).toBe(true);
+  expectFocusOn(el.querySelector('textarea'), 'the reply box');
 });

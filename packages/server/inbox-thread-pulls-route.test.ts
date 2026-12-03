@@ -534,3 +534,80 @@ describe("what the owner's next wake says", () => {
     expect(threadPullsChangedForWake(w.store, w.thread, "ses_a")).toBeNull();
   });
 });
+
+describe("when checks were seen to change (Grid's movement, round 4)", () => {
+  test("a change found by a read close after the last one has that read's time; one found after a long gap has none, never a made-up one", async () => {
+    let checks: "running" | "failing" | "passing" = "running";
+    const w = world({ fixture: () => ({ "o/r#1": { state: "open", checks } }) });
+    w.agentAdd(w.thread, "o/r#1");
+    const read = async () => {
+      await w.states.refresh(w.store.threadPulls(w.thread), { refresh: true });
+      return w.states.live("github.com/o/r#1");
+    };
+    // The first read: no change seen, no time.
+    expect((await read())?.checks_at).toBeUndefined();
+    // Four minutes on, the run failed: seen now, to within the minutes between reads.
+    w.advance(4 * 60_000);
+    checks = "failing";
+    const failedAt = new Date(Date.parse("2026-11-08T10:00:00.000Z") + 4 * 60_000).toISOString();
+    expect((await read())?.checks_at).toBe(failedAt);
+    // Unchanged reads keep that time.
+    w.advance(4 * 60_000);
+    expect((await read())?.checks_at).toBe(failedAt);
+    // Nobody looked for an hour (no read), then a push started a run: when is not known, so no time is given.
+    w.advance(60 * 60_000);
+    checks = "running";
+    expect((await read())?.checks_at).toBeUndefined();
+  });
+
+  test("a failed, silent or 'not a PR' read keeps when the checks were seen to change, never the checks state as current", async () => {
+    // The plain signed-out case (the preload's fake GH_TOKEN would name the variable instead).
+    const token = process.env.GH_TOKEN;
+    delete process.env.GH_TOKEN;
+    try {
+      let mode: "answers" | "throws" | "not_a_pr" | "signed_out" = "answers";
+      let rollup = "PENDING";
+      const calls: string[][] = [];
+      const run = async (cli: string, args: string[]) => {
+        calls.push(args);
+        if (args[0] === "auth") return { stdout: "", stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login", exitCode: 1 };
+        if (mode === "throws") throw new Error("gh vanished");
+        if (mode === "signed_out") return { stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login", exitCode: 4 };
+        if (mode === "not_a_pr") return { stdout: JSON.stringify({ data: { repository: { n1: null } } }), stderr: "", exitCode: 0 };
+        return fakeGh({ 1: { state: "OPEN", checks: rollup } }).run(cli, args);
+      };
+      const w = world({ gh: { run, calls } });
+      w.agentAdd(w.thread, "o/r#1");
+      const key = "github.com/o/r#1";
+      // Try again each time, so a read after a failure is not held back by the failure's hold.
+      const read = async () => {
+        await w.states.refresh(w.store.threadPulls(w.thread), { refresh: true, retry: true });
+        await settle();
+        return w.states.live(key);
+      };
+      expect((await read())?.checks_at).toBeUndefined();
+      w.advance(4 * 60_000);
+      rollup = "FAILURE";
+      const failedAt = new Date(Date.parse("2026-11-08T10:00:00.000Z") + 4 * 60_000).toISOString();
+      expect(await read()).toEqual({ checks: "failing", review: null, checks_at: failedAt });
+      for (const next of ["throws", "not_a_pr"] as const) {
+        w.advance(60_000);
+        mode = next;
+        expect([next, await read()]).toEqual([next, { checks: null, review: null, checks_at: failedAt }]);
+      }
+      w.advance(60_000);
+      mode = "signed_out";
+      const failed = await read();
+      expect([failed?.checks, failed?.checks_at, failed?.problem?.code]).toEqual([null, failedAt, "tool.signed_out"]);
+      // The window's card shows the kept checks beside the problem; that is the only reader that takes them.
+      expect(w.states.live(key, { kept: true })?.checks).toBe("failing");
+      // Answering again with the same checks: still that time (no change seen across the failures).
+      w.advance(60_000);
+      mode = "answers";
+      expect((await read())?.checks_at).toBe(failedAt);
+    } finally {
+      if (token === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = token;
+    }
+  });
+});

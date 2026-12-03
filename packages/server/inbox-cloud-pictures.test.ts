@@ -1,8 +1,8 @@
 /**
- * A cloud agent's message shows pictures as a local agent's does (inbox-cloud-pictures.ts): read from the person's disk
- * by the path it writes, and a picture it sent as bytes from the Inbox's own copy. On a store, with no Inbox running.
- * The failures these guard: the background capture or the window's image route treating a cloud agent's message by a
- * rule of its own; a picture captured from bytes sent with the message read from a file of that name on disk instead;
+ * A cloud agent's message shows the pictures it sent as bytes, from the Inbox's own copy (inbox-cloud-pictures.ts); a
+ * path it writes is read for a local agent's message only. On a store, with no Inbox running. The failures these
+ * guard: the background capture or the window's image route reading a path a cloud agent's message names;
+ * a picture captured from bytes sent with the message read from a file of that name on disk instead;
  * a file that is not a picture taken as one.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -45,22 +45,30 @@ function world() {
   return { root, store, project, desk, scan, send, image };
 }
 
-describe("a picture by its path, whoever wrote the message", () => {
-  test("the background capture copies it and the window's image route shows it, for a cloud agent as for an agent here", async () => {
+describe("a picture by its path", () => {
+  test("the background capture copies it and the window's image route shows it for an agent here; for a cloud agent neither reads it", async () => {
     const w = world();
     const body = `Look: ![s](${w.scan})`;
     const cloud = w.send(CLOUD, body);
     const local = w.send(LOCAL, body);
-    for (const id of [cloud.id, local.id]) {
-      const shown = await w.image(id, w.scan);
-      expect([id, shown.status, Buffer.from(await shown.arrayBuffer())]).toEqual([id, 200, PNG]);
-    }
+    const shown = await w.image(local.id, w.scan);
+    expect([shown.status, Buffer.from(await shown.arrayBuffer())]).toEqual([200, PNG]);
+    expect((await w.image(cloud.id, w.scan)).status).toBe(404);
     const capture = createInboxImageCapture(w.store, { pauseMs: 0 });
     capture.schedule(cloud.thread_id);
     capture.schedule(local.thread_id);
     await capture.idle();
     capture.stop();
-    for (const id of [cloud.id, local.id]) expect(w.store.message(id)!.inline_images!.map((image) => [image.ref, image.path])).toEqual([[w.scan, w.scan]]);
+    expect(w.store.message(local.id)!.inline_images!.map((image) => [image.ref, image.path])).toEqual([[w.scan, w.scan]]);
+    expect(w.store.message(cloud.id)!.inline_images ?? []).toEqual([]);
+  });
+
+  test("a cloud agent's thread is named by the picture's alt text, never its path; an agent here keeps its subject", () => {
+    const w = world();
+    const body = "![The scan](/tmp/desk/scan.png)\n\nScanned this morning.";
+    expect(w.send(CLOUD, body, { subject: undefined }).subject).toBe("The scan");
+    expect(w.send(CLOUD, "![](/tmp/desk/scan.png)\n\nScanned this morning.", { subject: undefined }).subject).toBe("Scanned this morning.");
+    expect(w.send(LOCAL, body, { subject: undefined }).subject).toBe("![The scan](/tmp/desk/scan.png)");
   });
 });
 

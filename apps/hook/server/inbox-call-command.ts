@@ -47,7 +47,8 @@ import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures"
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
 import { INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_PEEK_META_KEY, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
@@ -216,6 +217,7 @@ export interface CallCommandDeps {
   ensureRunning: () => Promise<InboxRegistryEntry>;
   /** Inside an agent Plannotator's Ask AI started (`isAskAiChild`): the Inbox is off there, as in the shim. */
   askAiChild?: boolean;
+  dataDir?: string;
   /** Default: this process's stdin. */
   stdin?: () => Promise<string>;
   /** Default: stdout, waited for, so a long result reaches a pipe whole before the process exits. */
@@ -252,6 +254,7 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
   if (deps.env.PLANNOTATOR_PAIRING) return runPairedCall(parsed, deps, out, err, refused);
   const caller = inboxCallerOf(parsed.session, deps.env);
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
+  if (caller.caller && deps.dataDir && inboxOffRefuses({ action: parsed.action }) && isInboxSessionOffOnFile(deps.dataDir, caller.caller.session)) return refused("inbox_off", INBOX_OFF_TOOL_TEXT);
   const text = parsed.stdin ? await (deps.stdin ?? (() => Bun.stdin.text()))() : (parsed.json ?? "{}");
   const input = argumentsOf(text, deps.cwd);
   if ("error" in input) return refused(input.code, input.error, 2);
@@ -530,12 +533,15 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
   // Pictures sent only as attachments: the result text's advice, on stderr too.
   const attachedOnly = result?.structuredContent?.attached_images_not_in_body;
   if (Array.isArray(attachedOnly) && attachedOnly.length > 0) err(`${attachedImagesNotInBodyText(attachedOnly.length).trim()}\n`);
-  // A pick-one block with no choices: the result text's advice, on stderr too.
-  const toCheck = result?.structuredContent?.questions_to_check;
+  // A pick-one block with no choices, or a `Recommended:` line naming none of the choices: the result text's advice, on stderr too.
+  const noChoices = result?.structuredContent?.questions_to_check;
+  const unmatched = result?.structuredContent?.recommended_unmatched;
+  const toCheck = [...(Array.isArray(noChoices) ? noChoices : []), ...(Array.isArray(unmatched) ? unmatched : [])] as InboxQuestionToCheck[];
   const messageId = result?.structuredContent?.message_id;
-  if (Array.isArray(toCheck) && toCheck.length > 0 && typeof messageId === "string") {
+  if (toCheck.length > 0 && typeof messageId === "string") {
     try {
-      err(`${questionsToCheckText(messageId, toCheck as InboxQuestionToCheck[]).trim()}\n`);
+      const advice = questionsToCheckText(messageId, [...toCheck].sort((a, b) => a.position - b.position)).trim();
+      if (advice) err(`${advice}\n`);
     } catch {
       // A malformed list (never from this Inbox) prints no advice; the result below still does.
     }

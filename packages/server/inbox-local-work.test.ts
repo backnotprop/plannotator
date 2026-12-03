@@ -99,6 +99,9 @@ const READ_SHAPES: RegExp[] = [
   /^rev-parse --is-inside-work-tree( --path-format=absolute --show-toplevel --git-common-dir)?$/,
   /^rev-parse --verify --quiet( --short HEAD| --end-of-options \S+\^\{commit\}| HEAD)$/,
   /^rev-parse --verify HEAD$/,
+  // The last commit (the review page's `changes=last`): its parent, then its own diff.
+  /^rev-parse --verify HEAD~1$/,
+  /^diff( --no-textconv --raw -z --no-abbrev)? --no-ext-diff --src-prefix=a\/ --dst-prefix=b\/ HEAD~1\.\.HEAD$/,
   /^rev-parse --show-toplevel$/,
   /^symbolic-ref (refs\/remotes\/origin\/HEAD|-q --short HEAD)$/,
   /^config --get init\.defaultBranch$/,
@@ -371,6 +374,23 @@ describe("a row's diff", () => {
     expect(answer).toMatchObject({ kind: "uncommitted", branch: "main", base: "HEAD" });
     expect(answer!.patch).toContain("+changed by Bob Tully");
     expect(answer!.patch).toContain("+++ b/notes/new.md");
+    onlyGuardedReads(seen);
+    expect(repoState(repo)).toEqual(before);
+  });
+
+  test("the last commit (the review page's `changes=last`) is the checked-out commit's own diff, not the uncommitted changes, read only", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const repo = scratchRepo(now);
+    commitAt(repo, "berths.ts", now - DAY);
+    writeFileSync(join(repo, "base.txt"), "not committed yet\n");
+    const before = repoState(repo);
+    const seen = watched();
+    const work = createInboxLocalWork({ runtime: seen.runtime, projects: () => [], skip: () => false });
+    const answer = await work.diff(project("prj_a", repo), null, true);
+    expect(answer).toMatchObject({ kind: "last", branch: "main", base: "HEAD~1" });
+    expect(answer!.patch).toContain("+++ b/berths.ts");
+    expect(answer!.patch).not.toContain("not committed yet");
+    expect(answer!.patch).not.toContain("base.txt");
     onlyGuardedReads(seen);
     expect(repoState(repo)).toEqual(before);
   });

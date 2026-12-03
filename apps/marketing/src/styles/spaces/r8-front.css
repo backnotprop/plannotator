@@ -1,0 +1,407 @@
+/* The Spaces front page (src/pages/workspaces/index.astro). The page's own styles are
+   public/assets/spaces/r8/front.css, every rule under .sfd-r8. This sheet covers what the
+   layout around it needs: a dark page before that sheet arrives (whatever the theme cookie
+   says), the parts of the site's global sheet that would change the design, and the colours
+   the waitlist dialog (SignupDialog.astro, signup.css) reads, in their dark values. */
+
+/* Tailwind's reset sets line-height 1.5 on <html>; the page was made with the browser's. */
+html {
+  line-height: normal;
+}
+
+/* Dark, no margin, and no Inter alternates from theme.css (it sets them on body). */
+html body {
+  margin: 0;
+  background: #0b0f2c;
+  font-feature-settings: normal;
+}
+html:root.pn-os-linux body {
+  font-feature-settings: normal;
+  font-variant-alternates: normal;
+}
+
+/* Tailwind's reset (preflight, in its base layer) changes margins, heading sizes, borders, image
+   sizing and vertical-align that the page leaves to the browser. Inside the page, take the base
+   layer back out; the page's own rules (not in a layer) still win over everything here. */
+@layer base {
+  .sfd-r8,
+  .sfd-r8 *,
+  .sfd-r8 *::before,
+  .sfd-r8 *::after {
+    all: revert-layer;
+  }
+}
+
+/* theme.css gives every element a 150ms colour transition once the page is marked
+   .transitions-ready (the page head does that, so the page's own transitions run).
+   Inside the page only its own transitions apply. */
+.sfd-r8 * {
+  transition: none;
+}
+
+/* The waitlist dialog, dark. */
+dialog.sg {
+  --paper: #1a2152;
+  --ink: #f3f4ff;
+  --soft: #a9aed3;
+  --quiet: #969ccb;
+  --iris: #9496ff;
+  --amber: #ffc65e;
+  --green: #79dcc5;
+  --mk-ink: #14162b;
+  --p-line: rgba(210, 218, 255, 0.12);
+  --p-well: rgba(205, 214, 255, 0.07);
+  --p-chip: rgba(205, 214, 255, 0.16);
+  --p-bar: rgba(205, 214, 255, 0.22);
+  --p-edge: rgba(210, 218, 255, 0.2);
+  --q1: #1d204a;
+  --q2: #292a58;
+  --tv: #2e297b;
+  --sv: #5c46dc;
+  --svt: #f6f4ff;
+  --btn: #f3f4ff;
+  --btn-ink: #11163c;
+  --shadow: 0 0 0 1px rgba(170, 182, 255, 0.2), 0 2px 4px rgba(0, 0, 20, 0.25), 0 30px 60px -20px rgba(0, 0, 16, 0.8);
+  --sans: "SFD Inter Variable", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "SFD Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+/* signup.css keeps its dark backdrop and pills for html:not(.light); this page is dark either way. */
+html.light dialog.sg::backdrop {
+  background: rgba(3, 5, 22, 0.7);
+}
+html.light .sg .ws-pill {
+  background: var(--p-chip);
+}
+html.light .sg .ws-pill:hover {
+  background: var(--p-bar);
+}
+html.light .sg .ws-pill.on {
+  background: var(--sv);
+}
+
+/* Phones: the header shows only the home tile. Open source and the header's "Book a call" stay
+   hidden under 900px ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
+@media (max-width: 899px) {
+  div.sfd-r8 .nav .links,
+  div.sfd-r8 .nav .acts {
+    display: none;
+  }
+}
+
+/* The header's "Open source" drop-down: the Spaces header's menu (the rows are SpacesOssList's, the
+   same words, counts and links; scripts/spaces/header.js opens and closes it), drawn in this
+   header's dark look. It opens under the button, its text lined up with the button's. Rows are
+   set apart by space; a pointer fills the row under it; focus is the only outline. */
+div.sfd-r8 .vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+div.sfd-r8 .nav .lk-dd {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+div.sfd-r8 .nav .lk-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: color 0.15s;
+}
+div.sfd-r8 .nav .lk-t:hover,
+div.sfd-r8 .nav .lk-t[aria-expanded="true"] {
+  color: var(--ink);
+}
+div.sfd-r8 .nav .lk-t:focus-visible {
+  outline: 2px solid var(--v);
+  outline-offset: 4px;
+  color: var(--ink);
+}
+div.sfd-r8 .nav .lk-v {
+  display: block;
+  flex: none;
+  color: var(--soft);
+}
+div.sfd-r8 .nav .lk-p {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 12px);
+  left: -19px;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 24px 48px -16px rgba(0, 0, 16, 0.75);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  transform-origin: 0 0;
+}
+div.sfd-r8 .nav .lk-p[data-state="closed"] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px) scale(0.985);
+  transition: opacity 110ms ease-out, transform 110ms ease-out, visibility 0s linear 110ms;
+}
+div.sfd-r8 .nav .lk-p[data-state="open"] {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 150ms ease-out, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  div.sfd-r8 .nav .lk-p[data-state] {
+    transition: none;
+  }
+}
+div.sfd-r8 .nav .lk-p :is(.os-card, .os-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: var(--ink);
+}
+div.sfd-r8 .nav .lk-p .os-card {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+div.sfd-r8 .nav .lk-p .os-name {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+div.sfd-r8 .nav .lk-p .os-card .os-name {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+div.sfd-r8 .nav .lk-p :is(.os-big, .os-st) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+div.sfd-r8 .nav .lk-p .os-big {
+  color: var(--ink);
+  font-size: 15px;
+}
+div.sfd-r8 .nav .lk-p .os-big b {
+  font-weight: 600;
+}
+div.sfd-r8 .nav .lk-p .os-st {
+  color: var(--soft);
+  font-size: 13px;
+}
+div.sfd-r8 .nav .lk-p :is(.os-big, .os-st) svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+div.sfd-r8 .nav .lk-p .os-line {
+  grid-column: 1 / -1;
+  display: block;
+  max-height: 2.8em;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+div.sfd-r8 .nav .lk-p .os-all {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-top: 7px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--soft);
+  font-weight: 500;
+}
+div.sfd-r8 .nav .lk-p .os-all::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: 12px;
+  left: 12px;
+  height: 1px;
+  background: var(--line);
+}
+@media (hover: hover) and (pointer: fine) {
+  div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):hover {
+    background: rgba(190, 200, 255, 0.07);
+    color: var(--ink);
+  }
+}
+div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
+  outline: 2px solid var(--v);
+  outline-offset: -2px;
+}
+
+/* The hero's phone hand note keeps its two lines below 350px: its longer line is about 12.8
+   times the font size wide, and at 320px only 286px are left inside the 16px insets, so the
+   size follows the width there (21.8px at 320). From 350px up the page's own 24px applies.
+   The div raises the weight above the page's .sfd-r8 .hero .hnm, whatever the load order. */
+@media (max-width: 349px) {
+  div.sfd-r8 .hero .hnm {
+    font-size: min(24px, 6.8vw);
+  }
+}
+
+/* The pull request section's hand note, "Did we stick to the decisions?", is longer than the old
+   "...the plan?". At 1181px and up 36px keeps its "?" clear of the right rail (at 38px it touched it).
+   Below, the size follows the width so the down-arrow beside it stays on screen (33px at 390).
+   At every width, so it lives here and not in the desktop-only front-art.css. */
+@media (min-width: 1181px) {
+  div.sfd-r8 .sfd .g6b .ask .note {
+    font-size: 36px;
+  }
+}
+@media (max-width: 1180px) {
+  div.sfd-r8 .sfd .g6 .ask .note {
+    font-size: min(38px, calc((100vw - 84px) / 9.2));
+  }
+}
+
+/* The hero sentence's column at every width: wider than the page's 440px. Change the width here only.
+   On narrow windows the column is simply as wide as the window allows. */
+div.sfd-r8 .hero .lede {
+  --hero-lede-max: 560px;
+  max-width: var(--hero-lede-max);
+}
+
+/* "Spaces is built on Cloudflare Artifacts.": the row centres the sentence on the logo's whole
+   box, which left the sentence's baseline 6px above the bottom of the letters in CLOUDFLARE
+   (they sit on the logo's bottom edge; measured in the page). Lift the logo 6px, without
+   changing layout. Where the row is static (1180px and below) the sentence can wrap beside
+   the logo, so the logo starts at the top of the row: its letters then meet the first line. */
+div.sfd-r8 .sfd .cfl.id {
+  transform: translateY(-6px);
+}
+@media (max-width: 1180px) {
+  div.sfd-r8 .sfd .cfl.id {
+    align-self: flex-start;
+  }
+}
+/* Below 390px the sentence beside the logo broke into three or four short lines: put the logo
+   on its own row and the sentence under it, at the row's 16px inset. */
+@media (max-width: 389.98px) {
+  div.sfd-r8 .sfd .cf {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  div.sfd-r8 .sfd .cfl.id {
+    margin: 0 0 12px;
+    transform: none;
+  }
+}
+
+/* The hero ground's name tags hold the agent's mark as <i class="mk"><img></i> (front-r11.js).
+   The page's general .mk rule paints the box in currentColor through the mask in --m, which a
+   tag never sets, so the mask drops and the box shows as a dark square over the mark. A tag's
+   .mk is only a frame for its picture. The header's and other .mk/.lg (with --m) are untouched. */
+div.sfd-r8 .pin .mk {
+  flex: none;
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+}
+div.sfd-r8 .pin .mk img {
+  display: block;
+  width: 14px;
+  height: 14px;
+  max-width: none;
+}
+
+/* The cycling "The plan" word (.pw, front-r11.js). Every number of its motion is here: the
+   script reads --pw-step and --pw-hold (milliseconds) and no longer sets the width's duration.
+   The leaving word fades and rises; the arriving one starts a little later and rises in from
+   below, so the two barely overlap. A word that is neither .on nor .out rests below, hidden,
+   and jumps there with no transition (that is the reset after .out, and it is invisible).
+   The slot clips only top and bottom (its padding-block included), so a word may overhang
+   left and right while the width (on .fit slots) makes its one move: earlier and shorter when the next word is wider.
+   overflow-y: clip needs Safari 16+; older Safari drops it and the words fade unclipped.
+   The hold may end before the arriving word does: by then the leaving word is at opacity 0. */
+div.sfd-r8 .sfd .pw {
+  --pw-leave-rise: 0.4em; /* the leaving word rises this far */
+  --pw-arrive-from: 0.2em; /* the arriving word starts this far below (less, so its descenders stay inside the bottom clip) */
+  --pw-out-ms: 260ms;
+  --pw-out-ease: cubic-bezier(.4, 0, 1, 1);
+  --pw-in-delay: 200ms;
+  --pw-in-ms: 520ms;
+  --pw-in-ease: cubic-bezier(.22, .61, .36, 1);
+  --pw-w-delay: 160ms; /* narrower next word */
+  --pw-w-ms: 240ms;
+  --pw-w-ease: ease-in-out;
+  --pw-grow-delay: 80ms; /* wider next word (data-w="grow") */
+  --pw-grow-ms: 200ms;
+  --pw-step: 2800;
+  --pw-hold: 700;
+  overflow: visible; /* both axes first: where clip is unknown, y must not stay the pack's hidden (x would turn auto) */
+  overflow-y: clip;
+}
+div.sfd-r8 .sfd .pw[data-w="grow"] {
+  --pw-w-delay: var(--pw-grow-delay);
+  --pw-w-ms: var(--pw-grow-ms);
+}
+div.sfd-r8 .sfd .pw.fit {
+  transition: width var(--pw-w-ms) var(--pw-w-ease) var(--pw-w-delay);
+}
+div.sfd-r8 .sfd .pw > span {
+  opacity: 0;
+  transform: translateY(var(--pw-arrive-from));
+  transition: none;
+}
+div.sfd-r8 .sfd .pw > span.on {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--pw-in-ms) var(--pw-in-ease) var(--pw-in-delay),
+    transform var(--pw-in-ms) var(--pw-in-ease) var(--pw-in-delay);
+}
+div.sfd-r8 .sfd .pw > span.out {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--pw-leave-rise)));
+  transition: opacity var(--pw-out-ms) var(--pw-out-ease), transform var(--pw-out-ms) var(--pw-out-ease);
+}
+/* Still mode and reduced motion stay without motion (the pack's own rules, at a weight above the ones above). */
+div.sfd-r8.still .sfd .pw.pw,
+div.sfd-r8.still .sfd .pw > span:is(*, .on, .out) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  div.sfd-r8 .sfd .pw.pw,
+  div.sfd-r8 .sfd .pw > span:is(*, .on, .out) {
+    transition: none;
+  }
+}

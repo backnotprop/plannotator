@@ -110,6 +110,14 @@
   opacity: 1;
 }
 
+/* Opened by hover and not pinned (owner, 2026-11-29: "Yes, hover and click"):
+ * the whole surface, its title row and edges included, holds the pointer, so
+ * moving from the ticks into the panel never leaves the rail. A clicked-open
+ * panel keeps today's rules (the surface lets the pointer through). */
+.pn-contents-rail[data-peek] .pn-contents-rail-surface {
+  pointer-events: auto;
+}
+
 .pn-contents-rail[data-revealed] .pn-contents-rail-title {
   transition-delay: var(--motion-duration-basic, 150ms), var(--motion-duration-basic, 150ms);
 }
@@ -144,6 +152,8 @@
 
 .pn-contents-rail-marker {
   --pn-contents-line-width: 26px;
+  --pn-contents-line-units: 26;
+  --pn-contents-rest: 6;
 
   position: relative;
   display: flex;
@@ -177,6 +187,7 @@
 
 .pn-contents-rail-line {
   --marker-progress: 0;
+  --pn-contents-near: 0;
 
   display: block;
   width: var(--pn-contents-line-width);
@@ -200,17 +211,97 @@
 }
 
 /* H1:H2 is 12px:10px with the shorter line inset 2px toward the document, at
- * a deliberately longer scale, then the same step for H3 and H4. */
+ * a deliberately longer scale, then the same step for H3 and H4.
+ * `--pn-contents-line-units` is the same width without its unit, for a fit
+ * host's scales below. */
 .pn-contents-rail-marker[data-level="2"] {
   --pn-contents-line-width: 22px;
+  --pn-contents-line-units: 22;
 }
 
 .pn-contents-rail-marker[data-level="3"] {
   --pn-contents-line-width: 18px;
+  --pn-contents-line-units: 18;
 }
 
 .pn-contents-rail-marker[data-level="4"] {
   --pn-contents-line-width: 14px;
+  --pn-contents-line-units: 14;
+}
+
+/* A host's band (MarkdownContentsRail's `fit`: the rail sets `data-fit` and
+ * the variables; only the Plannotator Inbox passes one, 2026-11-30, the
+ * owner's pick "Same band as the thread rail"). Without it none of these
+ * rules match and the ticks are the ones above.
+ *
+ * Closed, the ticks are the Inbox thread rail's short ticks
+ * (packages/inbox/thread/tickEntries.ts; the owner, 2026-11-30: "slim those
+ * ... to the shorter ticks, just to give the document more space again ...
+ * We should use the same length"): 6 px at rest for the document's top
+ * headings, one pixel shorter for each level below them (5, 4, 3 px, by
+ * `data-depth`), so it still reads as an outline. Every line, closed and
+ * open, ENDS at `--pn-contents-tick-end` (the thread's: 18 px into its 30 px
+ * band) and grows from there toward the text, as the thread's ticks do (the
+ * owner, 2026-11-30: "They should be growing inward to the left"): it is
+ * scaled from its right end. Closed, focus and the pointer grow a tick and
+ * its neighbours as the thread's pointer does, 16 px on it, then 12, 9 and 7
+ * (`--pn-contents-near`, set by the lens rules below; never shorter than the
+ * tick's rest, never longer than `--pn-contents-tick-max`). Open, the lines
+ * are the lengths above times `--pn-contents-open-scale`, the longest
+ * `--pn-contents-tick-max`. Opening grows them from the closed lengths to the
+ * panel's (no motion under reduced motion, below).
+ *
+ * Closed, the pointer takes the dock from `--pn-contents-hit-start` in (its
+ * `::before`; a pseudo-element's hits are its tick's), so a pointer resting
+ * just past a line's end beside the text opens nothing. */
+.pn-contents-rail-marker[data-depth="1"] {
+  --pn-contents-rest: 5;
+}
+
+.pn-contents-rail-marker[data-depth="2"] {
+  --pn-contents-rest: 4;
+}
+
+.pn-contents-rail-marker[data-depth="3"] {
+  --pn-contents-rest: 3;
+}
+
+.pn-contents-rail[data-fit]:not([data-revealed]) .pn-contents-rail-marker {
+  pointer-events: none;
+}
+
+.pn-contents-rail[data-fit]:not([data-revealed]) .pn-contents-rail-marker::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline: var(--pn-contents-hit-start) 0;
+  pointer-events: auto;
+}
+
+.pn-contents-rail[data-fit] .pn-contents-rail-tick {
+  padding-inline-start: 0;
+}
+
+/* The tick starts the line at the dock's left edge; moved so its right end is
+ * at the tick end, and scaled from there (the same translate open and closed,
+ * so opening animates the scale alone). */
+.pn-contents-rail[data-fit] .pn-contents-rail-line {
+  --pn-contents-open-width: calc(var(--pn-contents-line-units) * var(--pn-contents-open-scale) * 1px);
+
+  width: var(--pn-contents-open-width);
+  transform-origin: right center;
+  transform: translateX(calc(var(--pn-contents-tick-end) - var(--pn-contents-open-width)))
+    scaleX(calc(0.6154 + 0.3846 * var(--marker-progress)));
+}
+
+.pn-contents-rail[data-fit]:not([data-revealed]) .pn-contents-rail-line {
+  --pn-contents-closed: min(
+    var(--pn-contents-tick-max),
+    max(var(--pn-contents-rest), var(--pn-contents-near))
+  );
+
+  transform: translateX(calc(var(--pn-contents-tick-end) - var(--pn-contents-open-width)))
+    scaleX(calc(var(--pn-contents-closed) / (var(--pn-contents-line-units) * var(--pn-contents-open-scale))));
 }
 
 .pn-contents-rail-marker[data-current] .pn-contents-rail-line {
@@ -221,6 +312,7 @@
 .pn-contents-rail-marker[data-highlighted] .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible .pn-contents-rail-line {
   --marker-progress: 1;
+  --pn-contents-near: 16;
   background: var(--foreground);
   opacity: 1;
 }
@@ -230,6 +322,7 @@
 .pn-contents-rail-marker[data-highlighted] + .pn-contents-rail-marker .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible + .pn-contents-rail-marker .pn-contents-rail-line {
   --marker-progress: 0.7;
+  --pn-contents-near: 12;
   opacity: 0.78;
 }
 
@@ -238,6 +331,7 @@
 .pn-contents-rail-marker[data-highlighted] + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line {
   --marker-progress: 0.4;
+  --pn-contents-near: 9;
   opacity: 0.58;
 }
 
@@ -246,6 +340,7 @@
 .pn-contents-rail-marker[data-highlighted] + .pn-contents-rail-marker + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line,
 .pn-contents-rail-marker:focus-visible + .pn-contents-rail-marker + .pn-contents-rail-marker + .pn-contents-rail-marker .pn-contents-rail-line {
   --marker-progress: 0.2;
+  --pn-contents-near: 7;
   opacity: 0.46;
 }
 
@@ -314,23 +409,12 @@
 }
 
 /* Annotation marks (MarkdownContentsRail's `annotations` + `onSelectAnnotation`;
- * owner-approved 2026-11, "dots beside each heading's tick"). Closed: a row's
- * section's dots beside its tick's line, 3 px, in the annotation colours (the
- * annotation panel's: comment, deletion, global purple), a quiet "more" dot
- * for the rest. Open: 5 px at the end of each row, then "+N". Hovered,
- * focused or selected, a dot grows, as a tick's line grows when pointed at.
- * Drawn only when there are marks: without them none of these rules match. */
-.pn-contents-rail-marks {
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  box-sizing: border-box;
-  width: var(--pn-contents-dock-width);
-  pointer-events: none;
-}
-
+ * owner-approved 2026-11, "dots beside each heading's tick"), in the open
+ * panel only (the closed rail has none since 2026-11-29): 5 px at the end of
+ * each row, in the annotation colours (the annotation panel's: comment,
+ * deletion, global purple), then "+N". Hovered, focused or selected, a dot
+ * grows, as a tick's line grows when pointed at. Drawn only when there are
+ * marks: without them none of these rules match. */
 .pn-contents-rail-mark,
 .pn-contents-rail-more {
   --pn-contents-mark-comment: var(--annotation-comment, var(--accent));
@@ -350,17 +434,17 @@
   outline: none;
 }
 
-/* The dot: 3 px, centred in its 5 px slot (logical, as the slot's placement). */
-.pn-contents-rail-mark::after,
-.pn-contents-rail-more::after {
+/* The dot: 5 px, centred in its 8 px slot. */
+.pn-contents-rail-mark::after {
   content: '';
   position: absolute;
   box-sizing: border-box;
   inset-block: 0;
-  inset-inline-start: 1px;
-  width: 3px;
-  height: 3px;
+  inset-inline: 0;
+  width: 5px;
+  height: 5px;
   margin-block: auto;
+  margin-inline: auto;
   border-radius: 50%;
   background: var(--pn-contents-mark-comment);
   pointer-events: none;
@@ -374,69 +458,17 @@
   background: var(--pn-contents-mark-global);
 }
 
-.pn-contents-rail-mark[data-highlighted]::after,
-.pn-contents-rail-mark[data-selected]::after,
-.pn-contents-rail-mark:focus-visible::after {
-  inset-inline-start: 0;
-  width: 5px;
-  height: 5px;
-}
-
 /* Focused, a dot is drawn in the foreground, as a focused tick's line is:
  * a hairline ring round it, so its kind's colour stays. */
 .pn-contents-rail-mark:focus-visible::after {
   box-shadow: 0 0 0 1px var(--foreground);
 }
 
-/* The overflow: a quiet dot in the ticks' own colour. */
-.pn-contents-rail-more::after {
-  background: var(--muted-foreground);
-  opacity: 0.55;
-}
-
-.pn-contents-rail-more:focus-visible::after {
-  inset-inline-start: 0;
-  width: 5px;
-  height: 5px;
-  background: var(--foreground);
-  opacity: 1;
-}
-
-/* Closed, a row with marks: a tick's line, grown (hovered, focused or the
- * lens beside one), stops before its first mark (20 px into the dock, where
- * an H1's line ends at rest). The cap is 16 px of each level's line. */
-.pn-contents-rail:not([data-revealed]) .pn-contents-rail-marker[data-marks] {
-  --pn-contents-line-cap: 0.6154;
-}
-
-.pn-contents-rail:not([data-revealed]) .pn-contents-rail-marker[data-marks][data-level="2"] {
-  --pn-contents-line-cap: 0.7273;
-}
-
-.pn-contents-rail:not([data-revealed]) .pn-contents-rail-marker[data-marks][data-level="3"] {
-  --pn-contents-line-cap: 0.8889;
-}
-
-.pn-contents-rail:not([data-revealed]) .pn-contents-rail-marker[data-marks][data-level="4"] {
-  --pn-contents-line-cap: 1;
-}
-
-.pn-contents-rail:not([data-revealed]) .pn-contents-rail-marker[data-marks] .pn-contents-rail-line {
-  transform: scaleX(min(calc(0.6154 + 0.3846 * var(--marker-progress)), var(--pn-contents-line-cap)));
-}
-
-/* Open: at the end of the row, a little larger; they come in with the labels. */
+/* They come in with the labels. */
 .pn-contents-rail[data-revealed] .pn-contents-rail-mark,
 .pn-contents-rail[data-revealed] .pn-contents-rail-more {
   animation: pn-contents-rail-enter var(--motion-duration-basic, 150ms) cubic-bezier(0.23, 1, 0.32, 1)
     var(--motion-duration-basic, 150ms) both;
-}
-
-.pn-contents-rail[data-revealed] .pn-contents-rail-mark::after {
-  inset-inline: 0;
-  width: 5px;
-  height: 5px;
-  margin-inline: auto;
 }
 
 .pn-contents-rail[data-revealed] .pn-contents-rail-mark[data-highlighted]::after,
@@ -458,18 +490,13 @@
   white-space: nowrap;
 }
 
-.pn-contents-rail[data-revealed] .pn-contents-rail-more::after {
-  content: none;
-}
-
 .pn-contents-rail[data-revealed] .pn-contents-rail-more:is(:hover, :focus-visible) {
   color: var(--foreground);
 }
 
 /* A mark's card: the panel's floating surface holding the annotation panel
- * card's parts (AnnotationCardParts). Where the closed panel would be, or left
- * of the open one; placed (and narrowed, or moved below its row, in a narrow
- * pane) by the component. */
+ * card's parts (AnnotationCardParts). Left of the open panel; placed (and
+ * narrowed, or moved below its row, in a narrow pane) by the component. */
 .pn-contents-rail-card {
   position: absolute;
   z-index: 3;
@@ -523,7 +550,8 @@
   .pn-contents-rail[data-revealed] .pn-contents-rail-more {
     animation: none;
   }
-  .pn-contents-rail-line {
+  .pn-contents-rail-line,
+  .pn-contents-rail[data-fit][data-revealed] .pn-contents-rail-line {
     transition: none;
   }
   .pn-contents-rail-surface,
