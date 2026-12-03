@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeGuideData, GuideSection } from '@plannotator/core/guide';
 import type { DiffFile } from './types';
-import { useGuideHost } from './host';
+import { useGuideHost, type GuideFileScrollTarget, type GuideRevealLines } from './host';
 import { parseGuideLink } from '@plannotator/core/guide-links';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
 import { GuideSectionCard } from './GuideSectionCard';
@@ -122,9 +122,9 @@ export const GuideView: React.FC<GuideViewProps> = ({
     ?? null;
 
   const localRevealTokenRef = useRef(0);
-  const [localRevealTarget, setLocalRevealTarget] = useState<{ filePath: string; token: number } | null>(null);
-  const externalRevealTarget = host.revealFile
-    ? { filePath: host.revealFile.path, token: host.revealFile.token }
+  const [localRevealTarget, setLocalRevealTarget] = useState<GuideFileScrollTarget | null>(null);
+  const externalRevealTarget: GuideFileScrollTarget | null = host.revealFile
+    ? { filePath: host.revealFile.path, token: host.revealFile.token, ...(host.revealFile.lines ? { lines: host.revealFile.lines } : {}) }
     : null;
   const revealTarget = externalRevealTarget ?? localRevealTarget;
 
@@ -136,13 +136,13 @@ export const GuideView: React.FC<GuideViewProps> = ({
   }, [revealTarget?.filePath, revealTarget?.token]);
 
   const handleRequestReveal = useCallback(
-    (filePath: string) => {
+    (filePath: string, lines?: GuideRevealLines) => {
       onFocusFile(filePath);
       if (host.onRevealFile) {
-        host.onRevealFile(filePath);
+        host.onRevealFile(filePath, lines);
       } else {
         localRevealTokenRef.current += 1;
-        setLocalRevealTarget({ filePath, token: localRevealTokenRef.current });
+        setLocalRevealTarget({ filePath, token: localRevealTokenRef.current, ...(lines ? { lines } : {}) });
       }
     },
     [onFocusFile, host.onRevealFile],
@@ -185,7 +185,10 @@ export const GuideView: React.FC<GuideViewProps> = ({
       const link = parsed.link;
       let onClick: (() => void) | null = null;
       if (link.kind === 'chapter' && link.chapter <= guide.sections.length) onClick = () => jumpToChapter(link.chapter - 1);
-      if (link.kind === 'code' && guideFilePaths.has(link.path)) onClick = () => handleRequestReveal(link.path);
+      if (link.kind === 'code' && guideFilePaths.has(link.path)) {
+        const lines = link.startLine === undefined ? undefined : { start: link.startLine, end: link.endLine ?? link.startLine };
+        onClick = () => handleRequestReveal(link.path, lines);
+      }
       if (!onClick) return host.renderLink?.(href, label, key) ?? null;
       return (
         <button

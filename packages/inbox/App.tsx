@@ -299,7 +299,7 @@ import { setSessionLabels } from './sessionLabels';
 import { setSessionTitles } from './sessionTitles';
 import { setReviewSkillsDiagrams } from './skills';
 import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
-import { layerClosed, readRoute, routeOf, type Route } from './app/route';
+import { guideRoute, layerClosed, pictureRoute, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
 import { useCombinedHead } from './app/useCombinedHead';
 import { useCookieSwitch } from './app/useCookieSwitch';
@@ -4873,7 +4873,7 @@ function Inbox() {
       }}
       onOpenCard={boardEnabled ? (cardId) => go({ page: 'board', project: null, thread: null, board: 'lanes', card: cardId }) : undefined}
       onNewReview={(pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener)} onReviewLocal={(review, opener) => openCompose({ review }, opener)}
-      onOpenGuide={(id, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, guide: messageId })} onOpenPicture={(id, attachmentId, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, ...(attachmentId ? { file: { id: attachmentId, version: 'current', focus: null, view: 'side' } } : { msg: messageId }) })}
+      onOpenGuide={(id, messageId) => go(guideRoute({ project, view }, id, messageId))} onOpenPicture={(id, attachmentId, messageId) => go(pictureRoute({ project, view }, id, attachmentId, messageId))}
       prsSummary={sheetHead}
       onToast={showToast}
       onPullRequests={() => go({ page: 'prs', project, view, thread: null })}
@@ -5168,10 +5168,10 @@ function Inbox() {
     const stack = stacks.find((s) => s.id === route.stack || s.layers.some((l) => l.key === route.stack)) ?? null;
     main = (
       <StackPage
-        stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack}
-        loading={!sheetPulls.model} board={sheetPulls.model}
+        stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack} loading={!sheetPulls.model} board={sheetPulls.model} phone={phone}
         repoLabel={stack ? (repoLabels(stacks).get(`${stack.host}/${stack.repo}`.toLowerCase()) ?? stack.repo) : null}
-        phone={phone}
+        review={{ onNewReview: (pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener), onOpenThread: sheetShared.onOpenThread, onAsked: sheetPulls.reload, reviews: pulls.reviews,
+          onOpenGuide: (id, guide) => go(guideRoute(reviewsScope(), id, guide)), onOpenPicture: (id, file, msg) => go(pictureRoute(reviewsScope(), id, file, msg)) }}
         onBack={() => close(prsHome(route))}
         onOpenLayer={(pull, scope) => go({ ...route, layer: pull.key, scope: scope ?? 'layer', prsFrom: 'stack' })}
       />

@@ -921,6 +921,7 @@ packages/inbox/prs/sheetClose.test.tsx
 packages/inbox/prs/barFit.test.tsx
 packages/inbox/prs/sheetReview.test.tsx
 packages/inbox/prs/stackPage.test.tsx
+packages/inbox/prs/stackActions.test.tsx
 packages/inbox/pulls/pullReviewRange.test.tsx
 packages/inbox/fileQuestionCards.test.tsx
 packages/inbox/agents/agentsSection.test.tsx
@@ -1115,6 +1116,7 @@ packages/inbox/ask/diagramPartActions.test.tsx
 packages/ui/components/commentDrafts.reset.test.tsx
 packages/ui/components/Viewer.imageRegionsReadOnly.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.reset.test.tsx
+packages/inbox/projectComputerNames.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.hostSeams.test.tsx
 packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
 packages/ui/components/diagram/DiagramCanvas.motion.test.tsx

@@ -63,6 +63,10 @@ describe("the Inbox's web app manifest", () => {
     expect(pngSize((await served("/apple-touch-icon.png", "totman")).bytes)).toBe("256x256");
   });
 
+  test("a link launched into the installed app reuses its open window", () => {
+    expect(inboxManifest("glass").launch_handler).toEqual({ client_mode: "navigate-existing" });
+  });
+
   test("the icons are the studio's files, byte for byte", async () => {
     expect(Object.keys(INBOX_APP_ICON_PATHS).sort()).toEqual(Object.keys(ICON_SHA256).sort());
     for (const [name, sha256] of Object.entries(ICON_SHA256)) {

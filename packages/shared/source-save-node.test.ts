@@ -27,6 +27,35 @@ afterEach(() => {
 });
 
 describe("source-save node helpers", () => {
+	test("refuses to save a file that cannot be decoded losslessly as UTF-8", () => {
+		const root = tempRoot();
+		const filePath = join(root, "legacy.md");
+		const original = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
+		writeFileSync(filePath, original);
+		const snapshot = readSourceFileSnapshot(filePath);
+		const result = saveSourceFileAtomic(filePath, "changed\n", snapshot.hash);
+		expect(result).toMatchObject({ ok: false, code: "not-writable", message: expect.stringContaining("UTF-8") });
+		expect(readFileSync(filePath)).toEqual(original);
+	});
+
+	test("can save valid UTF-8 including the replacement character", () => {
+		const filePath = join(tempRoot(), "unicode.md");
+		writeFileSync(filePath, "Valid � text\n");
+		const snapshot = readSourceFileSnapshot(filePath);
+		expect(saveSourceFileAtomic(filePath, "Edited � text\n", snapshot.hash).ok).toBe(true);
+		expect(readFileSync(filePath, "utf8")).toBe("Edited � text\n");
+	});
+
+	test("does not overwrite non-UTF-8 bytes written after the file was opened", () => {
+		const filePath = join(tempRoot(), "changed.md");
+		writeFileSync(filePath, "Before\n");
+		const snapshot = readSourceFileSnapshot(filePath);
+		const external = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+		writeFileSync(filePath, external);
+		const result = saveSourceFileAtomic(filePath, "Edited\n", snapshot.hash);
+		expect(result).toMatchObject({ ok: false, code: "not-writable", message: expect.stringContaining("UTF-8") });
+		expect(readFileSync(filePath)).toEqual(external);
+	});
 	test("creates source-save capability for local text files", () => {
 		const root = tempRoot();
 		const filePath = join(root, "notes.txt");
