@@ -921,6 +921,7 @@ packages/inbox/prs/sheetClose.test.tsx
 packages/inbox/prs/barFit.test.tsx
 packages/inbox/prs/sheetReview.test.tsx
 packages/inbox/prs/stackPage.test.tsx
+packages/inbox/prs/stackActions.test.tsx
 packages/inbox/pulls/pullReviewRange.test.tsx
 packages/inbox/fileQuestionCards.test.tsx
 packages/inbox/agents/agentsSection.test.tsx
