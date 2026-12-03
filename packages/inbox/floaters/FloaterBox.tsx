@@ -293,7 +293,9 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
       // Written from the words as they stand (a mention's place counts from their start), then trimmed.
       const sent = replyWordsWithMentions(threadId, raw).trim();
-      const mentioned = mentionsFor(threadId, raw).map((m) => `${m.thread_id}@${m.at}`).join(',');
+      // The key's mentions: which threads, in the order they stand. Not their places, which a space typed before the
+      // words moves while the trimmed words, and the reply, stay the same.
+      const mentioned = [...mentionsFor(threadId, raw)].sort((a, b) => a.at - b.at).map((m) => m.thread_id).join(',');
       const skills = await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter);
       const feedback = withSkillsBlock('', skills);
       const uploads = files.draftFiles().map((file) => file.upload_id);

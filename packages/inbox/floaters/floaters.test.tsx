@@ -710,6 +710,36 @@ test("a floating draft's Send carries its thread mentions to the agent, as the t
   expect(sent).not.toBe(words);
 });
 
+test("a retry after a lost answer keeps the reply's key when only a space before its words changed, mention and all", async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  await until(() => document.querySelector('[data-rf-box="thr_b"] [data-rf-peek]') !== null, 'the thread read');
+  // The first reply reaches the Inbox, but its answer is lost on the way back.
+  const answered = globalThis.fetch;
+  let lose = 1;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await answered(input, init);
+    if (lose > 0 && new URL(String(input), 'http://inbox.test').pathname.endsWith('/reply')) {
+      lose -= 1;
+      throw new TypeError('Failed to fetch');
+    }
+    return response;
+  }) as typeof fetch;
+  const replies = () => fake.posts.filter((p) => p.path.endsWith('/reply'));
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => document.querySelector('[data-rf-box="thr_b"] .ib-rf-err') !== null, 'the failed Send');
+  // A space typed before the words: the mention moves with them, and the reply is the same one.
+  typeInto(field('thr_b')!, ` ${words}`);
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => replies().length === 2, 'the retry');
+  const [first, retry] = replies();
+  expect(String(retry!.body.words)).toContain(RATE_ID);
+  expect(retry!.body.words).toBe(first!.body.words);
+  expect(retry!.body.idempotency_key).toBe(first!.body.idempotency_key);
+});
+
 test('Undo after Discard brings the thread mentions back with the words', async () => {
   if (!hasDom) return;
   const words = `Same limit as ${RATE_TITLE}`;
