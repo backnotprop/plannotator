@@ -434,7 +434,7 @@ describe("install.sh", () => {
     expect(script).toContain("continue # explicit false is a veto, never a skip");
     // skills rides the same loop: not an agent, but the same three layers
     // and the same skipInstall key region.
-    expect(script).toContain("for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do");
+    expect(script).toContain("for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do");
     // The old whole-file grep form is gone.
     expect(script).not.toContain('grep -q \'"codex"[[:space:]]*:[[:space:]]*true\' "$_config_dir/config.json"');
     // Precedence by textual layering (later assignment wins): config grep,
@@ -1166,7 +1166,7 @@ describe("install.cmd", () => {
     // findstr - so a "codex": true under some OTHER key can never opt
     // anyone out and an explicit false inside skipInstall is honored.
     expect(script).toContain("$c.skipInstall.$k");
-    expect(script).toContain("@('codex','gemini','kiro','vibe','opencode','qwen','skills','claudePlugin')");
+    expect(script).toContain("@('codex','gemini','kiro','vibe','opencode','qwen','zcode','skills','claudePlugin')");
     expect(script).toContain("$v -is [bool] -and $v");
     expect(script).toContain("PLN_CONFIG_JSON");
     expect(script).toContain("skipInstall.codex");
@@ -3275,7 +3275,7 @@ describe("install-flags.json is written by every installer", () => {
   test("install.ps1 and install.cmd record the same neutral ids after both exits", () => {
     const ps = readScript("install.ps1");
     const cmd = readScript("install.cmd");
-    for (const id of ["minimal", "no-minimal", "verify-attestation", "skip-attestation", "with-call-flow", "skip-codex", "skip-gemini", "skip-kiro", "skip-vibe", "skip-opencode", "skip-qwen", "skip-skills", "skip-claude-plugin"]) {
+    for (const id of ["minimal", "no-minimal", "verify-attestation", "skip-attestation", "with-call-flow", "skip-codex", "skip-gemini", "skip-kiro", "skip-vibe", "skip-opencode", "skip-qwen", "skip-zcode", "skip-skills", "skip-claude-plugin"]) {
       expect(ps).toContain(`$ids += "${id}"`);
       expect(cmd).toContain(`call :AddInstallFlag ${id}`);
     }
@@ -5394,13 +5394,13 @@ describe("Claude Code plugin update: every installer (source scan)", () => {
     const cmd = readScript("install.cmd");
     expect(sh).toContain("        --skip-claude-plugin)");
     expect(sh).toContain('case "${PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE:-}" in');
-    expect(sh).toContain("for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do");
+    expect(sh).toContain("for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do");
     expect(ps).toContain("[switch]$SkipClaudePlugin");
     expect(ps).toContain("$env:PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE -match");
     expect(ps).toContain("$cfg.skipInstall.claudePlugin -is [bool]");
     expect(cmd).toContain('if /i "%~1"=="--skip-claude-plugin" (');
     expect(cmd).toContain('if /i "!PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE!"=="%%V"');
-    expect(cmd).toContain("'skills','claudePlugin'");
+    expect(cmd).toContain("'zcode','skills','claudePlugin'");
   });
 
   test("each installer runs the update after the legacy hooks.json repair", () => {
@@ -7409,4 +7409,36 @@ describe.skipIf(PS_SHELLS.length === 0)("install.ps1 always leaves a plannotator
       expect(existsSync(tmpFile)).toBe(false);
     }, QWEN_PS_TIMEOUT_MS);
   }
+});
+
+describe("ZCode integration in the installers", () => {
+  const sh = readScript("install.sh");
+  const ps1 = readScript("install.ps1");
+  const cmd = readScript("install.cmd");
+
+  test("all three detect ZCode, offer the skip switch and use the binary writer", () => {
+    for (const script of [sh, ps1, cmd]) {
+      expect(script).toContain("apps/zcode");
+      expect(script).toContain("zcode-install");
+      expect(script).toContain("zcode-install --help");
+      expect(script).toContain("PLANNOTATOR_SKIP_ZCODE_INSTALL");
+      expect(script).toContain("skipInstall.zcode");
+      expect(script).toContain("ZCODE_HOME");
+    }
+    expect(sh).toContain("--skip-zcode");
+    expect(ps1).toContain("-SkipZcode");
+    expect(cmd).toContain("--skip-zcode");
+  });
+
+  test("the sparse checkout carries the plugin source", () => {
+    for (const script of [sh, ps1, cmd]) {
+      expect(script).toMatch(/git sparse-checkout set [^\n]*apps\/zcode/);
+    }
+  });
+
+  test("the skip switch is recorded for a later auto-update", () => {
+    expect(sh).toContain('_if_add skip-zcode');
+    expect(ps1).toContain('"skip-zcode"');
+    expect(cmd).toContain("AddInstallFlag skip-zcode");
+  });
 });

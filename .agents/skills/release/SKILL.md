@@ -135,7 +135,7 @@ Write the draft to `RELEASE_NOTES_v<VERSION>.md` in the repo root and tell the u
 
 ## Phase 2: Version Bump
 
-Bump the version string in these **12 files** (and only these — other package.json files use stub versions). `scripts/check-release-version.mjs` (run in CI and on the tag) fails if any of them disagrees:
+Bump the version string in these **13 files** (and only these — other package.json files use stub versions). `scripts/check-release-version.mjs` (run in CI and on the tag) fails if any of them disagrees:
 
 | File | Field |
 |------|-------|
@@ -148,13 +148,14 @@ Bump the version string in these **12 files** (and only these — other package.
 | `apps/hook/.claude-plugin/plugin.json` | `"version"` |
 | `apps/hook-run/.claude-plugin/plugin.json` | `"version"` (the companion plugin `plannotator-run`, kept in step with the main one) |
 | `apps/copilot/plugin.json` | `"version"` |
+| `apps/zcode/.zcode-plugin/plugin.json` | `"version"` |
 | `.github/plugin/marketplace.json` | `"version"` of the `plannotator-copilot` entry |
 | `openpackage.yml` (root) | `version:` |
 | `packages/server/package.json` | `"version"` |
 
-Read each file, confirm the current version matches expectations, then update all 12 atomically.
+Read each file, confirm the current version matches expectations, then update all 13 atomically.
 
-`node scripts/check-release-version.mjs` (also `bun run check:release-version`) checks exactly these 12 files and fails the release when one differs; `apps/dsh-plugin/package.json` (`@plannotator/dsh`), `apps/cline-plugin/package.json` (`@plannotator/cline`) and `apps/openclaw-plugin/package.json` (`@plannotator/openclaw`) are among them.
+`node scripts/check-release-version.mjs` (also `bun run check:release-version`) checks exactly these 13 files and fails the release when one differs; `apps/dsh-plugin/package.json` (`@plannotator/dsh`), `apps/cline-plugin/package.json` (`@plannotator/cline`) and `apps/openclaw-plugin/package.json` (`@plannotator/openclaw`) are among them.
 
 `@plannotator/openclaw` (`apps/openclaw-plugin`) goes to npm like `@plannotator/cline`, in a publish step allowed to fail until its first version is on npm and its trusted publisher is set up. Its ClawHub release is not automated yet: see "OpenClaw on npm and ClawHub" in `docs/agent-guides/project-and-development.md`.
 

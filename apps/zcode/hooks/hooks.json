@@ -1,0 +1,56 @@
+{
+  "description": "Plannotator for ZCode. PermissionRequest on ExitPlanMode opens the plan review and holds the turn until the person decides (timeoutMs: 96 hours; ZCode's default is 60 seconds). ZCode stops the turn after a rejection; the hook card shows the reviewer's feedback to the person. PreToolUse on EnterPlanMode adds the planning context. SessionStart after a compaction reminds the model of the Inbox, while the Inbox is on. Stop caches the reply in the Plannotator data dir because ZCode deletes the hook transcript. Every hook passes --origin zcode so the review UI names the agent even where PATH and environment differ; hooks run inline (async has no effect in ZCode).",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "EnterPlanMode",
+        "hooks": [
+          {
+            "type": "process",
+            "command": "plannotator",
+            "args": ["--origin", "zcode", "improve-context"],
+            "timeoutMs": 5000
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "process",
+            "command": "plannotator",
+            "args": ["--origin", "zcode"],
+            "timeoutMs": 345600000
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "process",
+            "command": "plannotator",
+            "args": ["--origin", "zcode", "zcode-session-start"],
+            "timeoutMs": 5000
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "plannotator",
+            "args": ["--origin", "zcode", "zcode-stop-cache"],
+            "timeoutMs": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

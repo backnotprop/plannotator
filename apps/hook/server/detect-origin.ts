@@ -19,6 +19,14 @@ import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
  *     Claude Code started from a Qwen shell reads as Qwen here (and Qwen
  *     started from a Claude shell carries CLAUDECODE, so env alone cannot
  *     tell the nearer host).
+ *   > ZCode (ZCODE_SESSION_ID, ZCODE_PROJECT_DIR, ZCODE_PLUGIN_ROOT) — ZCode
+ *     sets its own variables for hook processes and, as Claude Code
+ *     compatibility aliases, CLAUDE_PROJECT_DIR and CLAUDE_SESSION_ID. The
+ *     ZCode variables are checked so the aliases cannot make a ZCode hook look
+ *     like Claude Code; the guard below keeps a Claude Code, Pi or Cursor
+ *     process started from a ZCode shell detected as itself. The plugin's
+ *     hooks and commands also pass `--origin zcode` (the explicit override
+ *     below), so detection does not depend on environment inheritance.
  *   > oh-my-pi harness (OMPCODE) — checked after the runtimes above because
  *     OMP exports OMPCODE into every shell it spawns; runtimes launched from
  *     an OMP session must still be detected as themselves.
@@ -43,7 +51,12 @@ import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
  * To add a new agent, also add an entry to AGENT_CONFIG in
  * packages/core/agents.ts (see header comment there).
  */
-export function detectOrigin(env: Record<string, string | undefined>): Origin {
+export function detectOrigin(
+  env: Record<string, string | undefined>,
+  originFlag?: string,
+): Origin {
+  const flagOverride = originFlag as Origin | undefined;
+  if (flagOverride && flagOverride in AGENT_CONFIG) return flagOverride;
   const originOverride = env.PLANNOTATOR_ORIGIN as Origin | undefined;
   return (originOverride && originOverride in AGENT_CONFIG) ? originOverride :
     env.CODEX_THREAD_ID ? "codex" :
@@ -51,26 +64,54 @@ export function detectOrigin(env: Record<string, string | undefined>): Origin {
     env.OPENCODE ? "opencode" :
     env.GEMINI_CLI ? "gemini-cli" :
     (env.QWEN_CODE_SESSION_ID || env.QWEN_CODE === "1") ? "qwen-code" :
+    (env.ZCODE_SESSION_ID || env.ZCODE_PROJECT_DIR || env.ZCODE_PLUGIN_ROOT) &&
+      !hasOtherAgentMarker(env) ? "zcode" :
     env.OMPCODE ? "oh-my-pi" :
-    env.DSH_SHELL && !hasNonDshAgentMarker(env) ? "dsh" :
+    env.DSH_SHELL && !hasOtherAgentMarker(env) ? "dsh" :
     "claude-code";
 }
 
 /**
- * Markers that agents outside the chain above set for the processes they
- * start. Any of them means an inherited DSH_SHELL is not the caller; such an
- * agent falls back to claude-code, as it did before DSH was detected.
+ * Take `--origin <agent>` out of the CLI arguments. The flag is global: ZCode's
+ * hooks and commands pass it because the app's environment is not the shell's.
+ * A following token that starts with `-` is another flag, not a value, so
+ * `--origin --help` keeps `--help`.
+ */
+export function takeOriginFlag(args: readonly string[]): { args: string[]; origin?: string } {
+  const index = args.indexOf("--origin");
+  if (index === -1) return { args: [...args] };
+  const value = args[index + 1];
+  const next = [...args];
+  if (value === undefined || value.startsWith("-")) {
+    next.splice(index, 1);
+    return { args: next };
+  }
+  next.splice(index, 2);
+  return { args: next, origin: value };
+}
+
+/**
+ * Markers agents outside this chain's ZCode and DSH checks set for the
+ * processes they start. A ZCode hook carries ZCODE_* without any of them; an
+ * agent launched from a ZCode shell (which may inherit ZCODE_SESSION_ID /
+ * ZCODE_PROJECT_DIR) keeps its own marker and must not be labelled zcode. An
+ * inherited DSH_SHELL beside one is not the caller either; such an agent falls
+ * back to claude-code, as it did before DSH was detected.
  *   CLAUDECODE, CLAUDE_CODE_ENTRYPOINT: Claude Code, its hooks and the Agent SDK.
  *   PI_SESSION_ID: Pi, on each bash call.
  *   CURSOR_AGENT: Cursor's agent CLI, in the shells it runs commands in
  *     (undocumented; confirmed by Cursor staff on forum.cursor.com, t/132427).
+ *   PLANNOTATOR_SESSION_TAG: the Claude Code mod tags every process of its
+ *     session (`claude-code:<id>`), its detached CLI included. Counted only when
+ *     it is a well-formed tag, by the rule the Inbox shim uses.
+ *   CODEX_THREAD_ID, COPILOT_CLI, OPENCODE, GEMINI_CLI and QWEN_CODE_SESSION_ID
+ *     are checked before zcode in the chain above; OMPCODE is checked after it,
+ *     so a ZCode hook started from an OMP shell still reads as zcode (the
+ *     nearer host).
  */
-const NON_DSH_AGENT_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "PI_SESSION_ID", "CURSOR_AGENT"] as const;
+const OTHER_AGENT_MARKERS = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "PI_SESSION_ID", "CURSOR_AGENT"] as const;
 
-function hasNonDshAgentMarker(env: Record<string, string | undefined>): boolean {
-  // PLANNOTATOR_SESSION_TAG: the Claude Code mod tags every process of its
-  // session (`claude-code:<id>`), its detached CLI included. Counted only when
-  // it is a well-formed tag, by the rule the Inbox shim uses.
+function hasOtherAgentMarker(env: Record<string, string | undefined>): boolean {
   if (inboxHostSessionFromEnv({ PLANNOTATOR_SESSION_TAG: env.PLANNOTATOR_SESSION_TAG })) return true;
-  return NON_DSH_AGENT_MARKERS.some((key) => !!env[key]);
+  return OTHER_AGENT_MARKERS.some((key) => !!env[key]);
 }

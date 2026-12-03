@@ -1,0 +1,186 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runZcodeInstall } from "./zcode-install";
+
+const roots: string[] = [];
+
+function scratch(): string {
+  const root = mkdtempSync(join(tmpdir(), "plannotator-zcode-install-"));
+  roots.push(root);
+  return root;
+}
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function configOf(path: string): Record<string, any> {
+  return JSON.parse(readFileSync(path, "utf8")) as Record<string, any>;
+}
+
+describe("zcode-install", () => {
+  test("--help succeeds before touching anything, so it is a capability probe", () => {
+    expect(runZcodeInstall(["--help"])).toBe(0);
+  });
+
+  test("merges the four hooks and the MCP server, keeping unrelated entries", () => {
+    const root = scratch();
+    const config = join(root, "cli", "config.json");
+    mkdirSync(join(root, "cli"), { recursive: true });
+    writeFileSync(config, JSON.stringify({
+      theme: "dark",
+      hooks: {
+        enabled: false,
+        events: {
+          Stop: [{ hooks: [{ type: "command", command: "/usr/bin/other" }] }],
+          PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "/usr/bin/other" }] }],
+        },
+      },
+      mcp: { servers: { other: { command: "/usr/bin/other" } } },
+    }));
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+    const merged = configOf(config);
+
+    expect(merged.theme).toBe("dark");
+    expect(merged.hooks.enabled).toBe(true);
+    expect(merged.hooks.events.Stop).toHaveLength(2);
+    expect(merged.hooks.events.Stop[0]).toEqual({ hooks: [{ type: "command", command: "/usr/bin/other" }] });
+    expect(merged.hooks.events.Stop[1].hooks[0]).toEqual({
+      type: "process",
+      command: "/opt/plannotator",
+      args: ["--origin", "zcode", "zcode-stop-cache"],
+      timeoutMs: 5000,
+    });
+    expect(merged.hooks.events.PreToolUse[0]).toEqual({ matcher: "Bash", hooks: [{ type: "command", command: "/usr/bin/other" }] });
+    expect(merged.hooks.events.PreToolUse[1].matcher).toBe("EnterPlanMode");
+    expect(merged.hooks.events.PreToolUse[1].hooks[0].timeoutMs).toBe(5000);
+    expect(merged.hooks.events.UserPromptSubmit).toBeUndefined();
+    expect(merged.hooks.events.PermissionRequest[0].matcher).toBe("ExitPlanMode");
+    expect(merged.hooks.events.PermissionRequest[0].hooks[0].timeoutMs).toBe(345600000);
+    expect(merged.hooks.events.SessionStart[0].matcher).toBe("compact");
+    expect(merged.mcp.servers.other).toEqual({ command: "/usr/bin/other" });
+    expect(merged.mcp.servers["plannotator-inbox"]).toEqual({
+      type: "stdio",
+      command: "/opt/plannotator",
+      args: ["inbox", "mcp"],
+      enabled: true,
+      timeoutMs: 60000,
+    });
+  });
+
+  test("a second run replaces its own entries instead of duplicating them", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, "{}");
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+
+    const merged = configOf(config);
+    for (const event of ["PreToolUse", "PermissionRequest", "SessionStart", "Stop"]) {
+      expect(merged.hooks.events[event]).toHaveLength(1);
+    }
+    expect(merged.hooks.events.UserPromptSubmit).toBeUndefined();
+  });
+
+  test("removes a managed UserPromptSubmit entry from an older install", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      hooks: {
+        enabled: true,
+        events: {
+          UserPromptSubmit: [{
+            hooks: [{
+              type: "process",
+              command: "/opt/plannotator",
+              args: ["--origin", "zcode", "zcode-user-prompt"],
+              timeoutMs: 5000,
+            }],
+          }],
+          Stop: [{ hooks: [{ type: "command", command: "/usr/bin/other" }] }],
+        },
+      },
+    }));
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+    const merged = configOf(config);
+    expect(merged.hooks.events.UserPromptSubmit).toBeUndefined();
+    expect(merged.hooks.events.Stop[0]).toEqual({ hooks: [{ type: "command", command: "/usr/bin/other" }] });
+  });
+
+  test("leaves an unreadable config unchanged", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, "{ not json");
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(1);
+    expect(readFileSync(config, "utf8")).toBe("{ not json");
+  });
+
+  test("leaves a foreign event of an unexpected type untouched", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      hooks: { enabled: true, events: { Custom: "not-an-array" } },
+    }));
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+
+    const merged = configOf(config);
+    expect(merged.hooks.events.Custom).toBe("not-an-array");
+    expect(merged.hooks.events.Stop).toHaveLength(1);
+  });
+
+  test("refuses a managed event that is not an array, leaving the file unchanged", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ hooks: { events: { Stop: "not-an-array" } } }));
+    const before = readFileSync(config, "utf8");
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(1);
+    expect(readFileSync(config, "utf8")).toBe(before);
+  });
+
+  test("refuses a non-object mcp section, leaving the file unchanged", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ mcp: [] }));
+    const before = readFileSync(config, "utf8");
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(1);
+    expect(readFileSync(config, "utf8")).toBe(before);
+  });
+
+  test("copies commands only over its own marker, and refreshes the plugin source", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    const commands = join(root, "zcode", "commands");
+    const pluginSource = join(root, "apps-zcode");
+    mkdirSync(commands, { recursive: true });
+    mkdirSync(join(root, "apps-commands"), { recursive: true });
+    mkdirSync(pluginSource, { recursive: true });
+    writeFileSync(join(pluginSource, "README.md"), "source");
+
+    const source = join(root, "apps-commands");
+    writeFileSync(join(source, "plannotator-review.md"), "<!-- plannotator-managed -->\nreview");
+    writeFileSync(join(source, "plannotator-last.md"), "<!-- plannotator-managed -->\nlast");
+    writeFileSync(join(commands, "plannotator-last.md"), "my own file");
+
+    expect(runZcodeInstall([
+      "--config", config,
+      "--binary", "/opt/plannotator",
+      "--commands-source", source,
+      "--commands-dest", commands,
+      "--plugin-source", pluginSource,
+      "--plugin-dest", join(root, "installed-plugin"),
+    ])).toBe(0);
+
+    expect(readFileSync(join(commands, "plannotator-review.md"), "utf8")).toContain("review");
+    expect(readFileSync(join(commands, "plannotator-last.md"), "utf8")).toBe("my own file");
+    expect(existsSync(join(root, "installed-plugin", "README.md"))).toBe(true);
+  });
+});
