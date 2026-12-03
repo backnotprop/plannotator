@@ -6,6 +6,8 @@
  * What regresses: with one PR whose description is long, the card met its height (560 px) and the box around the
  * hover card scrolled instead of the description giving way, so "Open review thread" under the card's foot showed
  * only the top few pixels of its words. Checked at 1440 by 900 and 1440 by 700, with no description, and with two PRs.
+ * Also its alignment: the line's icon on the comment count's left edge (it sat 26 px in), the Add field on the
+ * header's, and Add's right edge on Open on GitHub's.
  *
  * Build the binary first (see inbox.spec.ts). PLANNOTATOR_E2E_BINARY names another binary (an older release, to see
  * the bug).
@@ -182,6 +184,28 @@ test('one PR with a long description: the description scrolls, Open review threa
     const foot = (await page.locator('[data-pr-popover] [data-ref-card-foot]').boundingBox())!;
     const link = (await links.first().boundingBox())!;
     expect(foot.y + foot.height).toBeLessThanOrEqual(link.y + 1);
+    // One left edge: the line's icon under the comment count's, which starts where the card's header does.
+    const lefts = await page.locator('[data-pr-popover]').evaluate((card) => {
+      const firstText = (el: Element) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent!.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+        const range = document.createRange();
+        range.selectNodeContents(walker.nextNode()!);
+        return range.getBoundingClientRect().left;
+      };
+      return {
+        head: firstText(card.querySelector('[data-ref-card-head]')!),
+        count: firstText(card.querySelector('[data-ref-card-count]')!),
+        line: card.querySelector('[data-pr-review] svg')!.getBoundingClientRect().left,
+        field: card.querySelector('[data-pr-add-input]')!.getBoundingClientRect().left,
+      };
+    });
+    expect(Math.abs(lefts.line - lefts.count), JSON.stringify(lefts)).toBeLessThanOrEqual(1);
+    expect(Math.abs(lefts.count - lefts.head), JSON.stringify(lefts)).toBeLessThanOrEqual(1);
+    expect(Math.abs(lefts.field - lefts.head), JSON.stringify(lefts)).toBeLessThanOrEqual(1);
+    // Add ends where Open on GitHub does.
+    const open = (await page.locator('[data-pr-popover] [data-ref-card-open]').boundingBox())!;
+    const add = (await page.locator('[data-pr-popover] [data-pr-add]').boundingBox())!;
+    expect(Math.abs(open.x + open.width - (add.x + add.width))).toBeLessThanOrEqual(1);
     await context.close();
   }
 });

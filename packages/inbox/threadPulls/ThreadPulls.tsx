@@ -351,7 +351,8 @@ function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet, revie
       <>
         <RefCardView target={target} href={pull.url} result={result} sheet={sheet} onClose={onClose} />
         {link && review && (
-          <div className="ib-prpop-row flex-none" data-rv="">
+          // Under the card's foot, on its left edge and in its type (inbox.css `[data-rv-foot]`).
+          <div className="ib-prpop-row flex-none pb-2" data-rv="" data-rv-foot="">
             <ReviewLine link={link} onOpen={review.onOpen} />
           </div>
         )}
@@ -527,6 +528,33 @@ function PullsList({ answer, onRemove, onPost, review }: { answer: InboxThreadPu
 }
 
 /**
+ * The one PR's description fades at its foot while there is more of it to scroll (`data-more`, as the sidebar's
+ * projects do), so its last line is never cut through the middle. The card comes after its read: watched for.
+ */
+function useDescriptionFade(box: React.RefObject<HTMLDivElement | null>, on: boolean) {
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return;
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => update());
+    const update = () => {
+      const body = el.querySelector<HTMLElement>('[data-ref-card-body]');
+      if (!body) return;
+      resized?.observe(body);
+      body.toggleAttribute('data-more', body.scrollTop + body.clientHeight < body.scrollHeight - 1);
+    };
+    update();
+    el.addEventListener('scroll', update, true);
+    const changed = new MutationObserver(update);
+    changed.observe(el, { childList: true, subtree: true });
+    return () => {
+      el.removeEventListener('scroll', update, true);
+      resized?.disconnect();
+      changed.disconnect();
+    };
+  }, [box, on]);
+}
+
+/**
  * The card's body: the PRs (one: the hover card; several: the list), then the person's edit, an Add field and,
  * after a removal, its Undo. `onPost` (a thread with question cards): Post decisions on each PR's last line. `postOnAdd`
  * (Export decisions › Post on a pull request › Add a pull request…): the first PR added gets the post, and the card
@@ -618,12 +646,14 @@ export function PullsCard({
     });
   };
   const pulls = answer?.pulls ?? [];
+  const oneBox = useRef<HTMLDivElement>(null);
+  useDescriptionFade(oneBox, pulls.length === 1);
   return (
     <div className="ib-prpop-body flex min-h-0 flex-1 flex-col" data-pr-card="">
       {pulls.length === 1 ? (
         // A column, so the hover card's description is what gives way when the card meets its height: as a block, the
         // card kept its full height and this box scrolled, cutting off "Open review thread" under the card's foot.
-        <div className="ib-prpop-one flex min-h-0 flex-col overflow-y-auto" data-pr-one="">
+        <div ref={oneBox} className="ib-prpop-one flex min-h-0 flex-col overflow-y-auto" data-pr-one="">
           <OnePull pull={pulls[0]!} sheet={false} touch={sheet} onClose={onClose} onRetry={onRetry} retrying={retrying} review={review} />
         </div>
       ) : pulls.length > 1 ? (
