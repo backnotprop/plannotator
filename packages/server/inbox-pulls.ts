@@ -54,6 +54,7 @@ import {
   INBOX_PULLS_SEARCH_MAX,
   inboxCardRefsOf,
   inboxPullRepoKey,
+  inboxPullRefOfKey,
   inboxPullRepoOfKey,
   inboxPullStacks,
   inboxPullUrlsIn,
@@ -1467,16 +1468,21 @@ export function createInboxPulls(
    */
   const asked = new Map<string, { at: number; pull: InboxPull | null }>();
   const inHiddenRepo = (key: string) => !!options.repoHidden?.(inboxPullRepoOfKey(key));
+  /** The last answer held, of any age: what a page open on the PR keeps. The reads the person starts go to `askHidden`. */
   const askedOf = (key: string): InboxPull | undefined => (inHiddenRepo(key) ? (asked.get(key)?.pull ?? undefined) : undefined);
+  /**
+   * The person's reads (details, diff, file) ask here first: undefined unless the repository is hidden; the held answer
+   * while it is fresh; an older one is read again, so the PR's head and state move while the repository stays hidden.
+   */
   const askHidden = async (key: string): Promise<InboxPull | undefined> => {
     if (!inHiddenRepo(key)) return undefined;
     const hit = asked.get(key);
-    const parsed = /^([^/#]+)\/([^#]+)#(\d+)$/.exec(key);
-    if ((hit && now() - hit.at < INBOX_PULLS_REFRESH_MS) || !parsed) return hit?.pull ?? undefined;
-    const [, host, repo, number] = parsed as unknown as [string, string, string, string];
+    const ref = inboxPullRefOfKey(key);
+    if ((hit && now() - hit.at < INBOX_PULLS_REFRESH_MS) || !ref) return hit?.pull ?? undefined;
+    const { host, repo, number, platform } = ref;
     if (now() < (holdUntil.get(host) ?? 0)) return hit?.pull ?? undefined;
-    const cli: RefCli = hosts.get(host)?.cli ?? (hit?.pull?.platform === "gitlab" ? "glab" : "gh");
-    const read = await readForgePull(run, cli, cli === "glab" ? "gitlab" : "github", host, repo, Number(number), hit?.pull ?? null);
+    const cli: RefCli = hosts.get(host)?.cli ?? (platform === "gitlab" ? "glab" : "gh");
+    const read = await readForgePull(run, cli, cli === "glab" ? "gitlab" : "github", host, repo, number, hit?.pull ?? null);
     if (read.limited) holdUntil.set(host, now() + REF_RATE_LIMIT_MS);
     if (read.pull) noteState(key, read.pull.state, read.pull.merged_at);
     asked.delete(key);
@@ -2311,7 +2317,7 @@ export function createInboxPulls(
       return { ...named, ...(avatars.get(asked) ?? {}) };
     },
     async details(key) {
-      const pull = readable(key) ?? (await askHidden(key));
+      const pull = (await askHidden(key)) ?? readable(key);
       if (!pull) throw new InboxPullsError("pull_unknown", "That pull request is not in the list.");
       const forge = pull.platform === "github" ? "GitHub" : "GitLab";
       const failed = () => new InboxPullsError("pull_details_failed", `${forge} did not answer. Try again in a minute.`);
@@ -2414,7 +2420,7 @@ export function createInboxPulls(
       // The PR may have moved since the last read of the list: its head is what the code is read at (a due read is
       // waited for).
       if (repos) await this.list(repos, { refresh: false, wait: true }).catch(() => {});
-      const pull = findKnown(key) ?? departedOf(key) ?? (await askHidden(key));
+      const pull = (await askHidden(key)) ?? findKnown(key) ?? departedOf(key);
       const sha = pull ? (pull.head_sha ?? readHeads.get(key)) : null;
       const parts = pull ? splitPath(pull.repo) : null;
       if (!pull || !sha || !parts) return null;
@@ -2518,7 +2524,7 @@ export function createInboxPulls(
     async diff(key, scope, from, pinnedHead, repos) {
       // Restarted, and a page open on a PR no list names reads its diff before any list read: read the list once first.
       if (repos && !reposRead) await this.list(repos, { refresh: false }).catch(() => {});
-      const pull = readable(key) ?? (await askHidden(key));
+      const pull = (await askHidden(key)) ?? readable(key);
       if (!pull) throw new InboxPullsError("pull_unknown", "That pull request is not in the list. Refresh the list and try again.");
       // Whole stack: from the branch the lowest open layer is based on (merged layers are not read again), and from
       // the stack's own base when that branch is gone (a merged layer's branch, deleted). A range likewise.

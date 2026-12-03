@@ -27,7 +27,7 @@ import { createInboxPullHidden } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { createPullRisk, type RiskRun } from "./inbox-pull-risk";
 import { createPullRiskAuto } from "./inbox-pull-risk-auto";
-import { createInboxPulls } from "./inbox-pulls";
+import { createInboxPulls, INBOX_PULLS_REFRESH_MS } from "./inbox-pulls";
 import { createInboxPullStates } from "./inbox-reviews";
 
 const HOST = "github.com";
@@ -686,5 +686,56 @@ describe("a PR of a hidden repository the person opens is read", () => {
     // Shown again, the lists read it, and a read by hand is no longer needed.
     l.showRepo();
     expect(await l.pulls.file(keyOf(BUSY, 999), "src/retry.ts")).toBeNull();
+  });
+
+  test("opened again after the hold, it is read again: its new head is what the file is read at; within the hold, not", async () => {
+    let clock = Date.UTC(2026, 11, 1);
+    let head = "a".repeat(40);
+    const prReads: string[] = [];
+    const fileReads: string[] = [];
+    const run = (async (cli, args) => {
+      const endpoint = args.find((a) => a.startsWith("repos/")) ?? "";
+      if (cli !== "gh" || !endpoint) return { stdout: "", stderr: "not found", exitCode: 127 };
+      if (endpoint === `repos/${BUSY}/pulls/7`) {
+        prReads.push(head);
+        return { stdout: JSON.stringify({ number: 7, html_url: `https://github.com/${BUSY}/pull/7`, title: "PR 7", user: { login: "tomas" }, state: "open", merged: false, merged_at: null, draft: false, base: { ref: "main" }, head: { ref: "b7", sha: head, repo: { full_name: BUSY } }, updated_at: "2026-11-19T10:00:00Z", requested_reviewers: [] }), stderr: "", exitCode: 0 };
+      }
+      const ref = /\?ref=(\w+)$/.exec(endpoint)?.[1];
+      if (ref) {
+        fileReads.push(ref);
+        return { stdout: `${Buffer.from(`at ${ref.slice(0, 1)}\n`).toString("base64")}\n`, stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "gh: Not Found (HTTP 404)", exitCode: 1 };
+    }) as RefRunner;
+    const pulls = createInboxPulls({ run, now: () => clock, repoHidden: (repo) => repo === `${HOST}/${BUSY}` });
+    expect((await pulls.file(keyOf(BUSY, 7), "src/a.ts"))?.contents).toBe("at a\n");
+    head = "b".repeat(40);
+    clock += INBOX_PULLS_REFRESH_MS - 1_000;
+    expect((await pulls.file(keyOf(BUSY, 7), "src/a.ts"))?.contents).toBe("at a\n");
+    expect(prReads).toHaveLength(1);
+    clock += 2_000;
+    expect((await pulls.file(keyOf(BUSY, 7), "src/a.ts"))?.contents).toBe("at b\n");
+    expect(prReads).toHaveLength(2);
+    expect(fileReads).toEqual(["a".repeat(40), "b".repeat(40)]);
+  });
+
+  test("a GitLab merge request in a hidden repository (a subgroup's) is read when opened", async () => {
+    const SHA = "c".repeat(40);
+    const reads: string[] = [];
+    const run = (async (cli, args) => {
+      const endpoint = args.find((a) => a.startsWith("projects/")) ?? "";
+      if (cli !== "glab" || !endpoint) return { stdout: "", stderr: "not found", exitCode: 127 };
+      reads.push(endpoint);
+      if (endpoint === "projects/acme%2Fplatform%2Fapi/merge_requests/61") {
+        return { stdout: JSON.stringify({ iid: 61, web_url: "https://gitlab.com/acme/platform/api/-/merge_requests/61", title: "Retry uploads", author: { username: "tomas" }, state: "opened", source_branch: "retry", target_branch: "main", sha: SHA, updated_at: "2026-11-19T10:00:00Z", reviewers: [] }), stderr: "", exitCode: 0 };
+      }
+      if (endpoint.startsWith("projects/acme%2Fplatform%2Fapi/repository/files/src%2Fa.go/raw") && endpoint.endsWith(`?ref=${SHA}`)) return { stdout: "package api\n", stderr: "", exitCode: 0 };
+      return { stdout: '{"message":"404 Not Found"}', stderr: "", exitCode: 1 };
+    }) as RefRunner;
+    const pulls = createInboxPulls({ run, repoHidden: (repo) => repo === "gitlab.com/acme/platform/api" });
+    const file = await pulls.file("gitlab.com/acme/platform/api#61:pull", "src/a.go");
+    expect(file?.contents).toBe("package api\n");
+    expect(file?.platform).toBe("gitlab");
+    expect(reads[0]).toBe("projects/acme%2Fplatform%2Fapi/merge_requests/61");
   });
 });
