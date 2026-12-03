@@ -3572,6 +3572,25 @@ const ReviewApp: React.FC = () => {
     });
   }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
 
+  // A folder's right-click "Mark N files viewed" (or "not viewed"): the per-file
+  // Viewed checkbox's gesture for each file it changes (persist, auto-view
+  // suppression, the platform's Viewed state in PR mode).
+  const handleSetFilesViewed = useCallback((paths: string[], viewed: boolean) => {
+    const changed = paths.filter(path => viewedFilesRef.current.has(path) !== viewed);
+    if (changed.length === 0) return;
+    setViewedFiles(prev => {
+      const next = new Set(prev);
+      for (const path of changed) {
+        if (viewed) next.add(path);
+        else next.delete(path);
+      }
+      return next;
+    });
+    for (const path of changed) applyAutoViewSuppression(path, viewed);
+    persistViewed(changed, viewed);
+    syncPlatformViewed(changed, viewed);
+  }, [syncPlatformViewed, applyAutoViewSuppression, persistViewed]);
+
   // Auto-mark-viewed. The marker never decides anything the reviewer can't
   // undo: it only ADDS to viewedFiles, exactly like the `v` shortcut, and
   // gates nothing on submit.
@@ -6489,6 +6508,7 @@ const ReviewApp: React.FC = () => {
                 onDoubleClickFile={(index) => completeNavigatorSelection(() => handleFilePinned(index))}
                 annotations={allAnnotations}
                 viewedFiles={viewedFiles}
+                onSetFilesViewed={handleSetFilesViewed}
                 hideViewedFiles={hideViewedFiles}
                 onToggleHideViewed={() => setHideViewedFiles(prev => !prev)}
                 showViewedControls={reviewShowViewedControls}

@@ -481,6 +481,7 @@ packages/review-editor/App.panelView.test.tsx
 packages/review-editor/App.agentTool.test.tsx
 packages/review-editor/App.agentGone.test.tsx
 packages/review-editor/App.guideViewed.test.tsx
+packages/review-editor/App.folderViewed.test.tsx
 packages/review-editor/App.semanticSwitch.test.tsx
 packages/review-editor/App.fileContentOnce.test.tsx
 packages/review-editor/components/ReviewPanelToggle.test.tsx
@@ -555,6 +556,7 @@ packages/review-editor/dock/panels/ReviewSemanticDiffPanel.window.test.tsx
 packages/review-editor/components/PanelChrome.test.tsx
 packages/review-editor/components/FileTree.search-placement.test.tsx
 packages/review-editor/components/ChangesTreeView.test.tsx
+packages/review-editor/components/ChangesTreeView.folderViewed.test.tsx
 packages/review-editor/components/FileHeader.fileKind.test.tsx
 packages/review-editor/components/FileHeader.narrow.test.tsx
 packages/review-editor/components/FileHeader.mount.test.tsx

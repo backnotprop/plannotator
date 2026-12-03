@@ -3,7 +3,8 @@ import type { FileTreeRowDecorationContext, FileTreeRowParts, FileTreeSortEntry,
 import { FileTree as PierreFileTree, useFileTree } from '@pierre/trees/react';
 import type { FileTreeNode } from '../utils/buildFileTree';
 import type { DiffFile } from '../types';
-import { GROUP_ICONS, TreeRowMenu, ancestorsOf, countParts, fileRowParts, gitStatusFor, leadAtRoot, type FileRowState } from './treeRows';
+import { filesUnder, folderViewedAction } from './folderViewed';
+import { FolderRowMenu, GROUP_ICONS, TreeRowMenu, ancestorsOf, countParts, fileRowParts, gitStatusFor, leadAtRoot, type FileRowState } from './treeRows';
 import { treeLook } from './treeLook';
 import { useTreeSearchKeys } from './treeSearchKeys';
 import { useTreeMemory, type TreeMemory } from './treeMemory';
@@ -46,6 +47,8 @@ interface ChangesTreeViewProps extends FileRowState {
   handleRef?: React.Ref<ChangesTreeHandle>;
   grouping?: string;
   memory?: TreeMemory;
+  /** Sets the Viewed state of many files at once: a folder's right-click "Mark N files viewed". Absent: folder rows have no menu. */
+  onSetFilesViewed?: (paths: string[], viewed: boolean) => void;
 }
 
 const NO_PATHS: ReadonlySet<string> = new Set();
@@ -375,8 +378,22 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
       data-lead-room={leadRoom ? '' : undefined}
       style={{ height: '100%' }}
       renderContextMenu={(item, context) => {
+        const p = live.current.props;
         const entry = live.current.layout.entries.get(item.path);
-        return entry?.kind === 'file' ? <TreeRowMenu path={entry.file.path} repoRoot={live.current.props.repoRoot} close={context.close} anchor={context.anchorRect} /> : null;
+        if (entry?.kind === 'file') return <TreeRowMenu path={entry.file.path} repoRoot={p.repoRoot} close={context.close} anchor={context.anchorRect} />;
+        if (!entry || !p.onSetFilesViewed || !p.showViewedControls) return null;
+        const action = folderViewedAction(filesUnder(entry.kind === 'folder' ? [entry.node] : entry.group.tree), p.viewedFiles);
+        if (!action) return null;
+        return (
+          <FolderRowMenu
+            action={action}
+            onSetViewed={p.onSetFilesViewed}
+            path={entry.kind === 'folder' ? entry.node.path : null}
+            repoRoot={p.repoRoot}
+            close={context.close}
+            anchor={context.anchorRect}
+          />
+        );
       }}
     />
   );
