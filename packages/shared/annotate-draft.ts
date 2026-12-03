@@ -78,22 +78,22 @@ const PATH_COPY_FILE_RE = /^file-[0-9a-f]{16}\.json$/;
  * its tombstone) never reads it, so a save never moves a copy it did not show.
  */
 function unclaimedContentKey(contentKey: string, targetKey: string): string | undefined {
-  if (loadDraft(targetKey) || getDraftTombstoneGeneration(targetKey) !== null) return undefined;
-  if (!loadDraft(contentKey)) return undefined;
-  let names: string[];
+  // Runs while the session is built: a drafts folder that cannot be read or
+  // made means "no old copy to offer", never a failed start.
   try {
-    names = readdirSync(getDraftDir());
+    if (loadDraft(targetKey) || getDraftTombstoneGeneration(targetKey) !== null) return undefined;
+    if (!loadDraft(contentKey)) return undefined;
+    for (const name of readdirSync(getDraftDir())) {
+      if (!PATH_COPY_FILE_RE.test(name)) continue;
+      const stored = loadDraft(name.slice(0, -".json".length)) as { patchKey?: unknown; patchKeys?: unknown } | null;
+      if (!stored) continue;
+      if (stored.patchKey === contentKey) return undefined;
+      if (Array.isArray(stored.patchKeys) && stored.patchKeys.includes(contentKey)) return undefined;
+    }
+    return contentKey;
   } catch {
     return undefined;
   }
-  for (const name of names) {
-    if (!PATH_COPY_FILE_RE.test(name)) continue;
-    const stored = loadDraft(name.slice(0, -".json".length)) as { patchKey?: unknown; patchKeys?: unknown } | null;
-    if (!stored) continue;
-    if (stored.patchKey === contentKey) return undefined;
-    if (Array.isArray(stored.patchKeys) && stored.patchKeys.includes(contentKey)) return undefined;
-  }
-  return contentKey;
 }
 
 /**
