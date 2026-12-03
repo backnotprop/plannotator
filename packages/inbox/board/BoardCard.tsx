@@ -6,6 +6,7 @@ import { AuthorMark, Icon } from '../icons';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { DeliveryTick } from '../components/DeliveryTick';
 import { RefMark, markLabel } from './RefMark';
+import { PriorityMark } from './PriorityMark';
 import {
   cardAge,
   cardLabel,
@@ -60,11 +61,12 @@ export function cardFacts(card: InboxCardWire, common: CardCommon, project: stri
   return { unread, sent, mark, label, hasLine: !!sent || !!line?.you || !!waiting };
 }
 
-export function CardMeta({ card, mark, now }: { card: InboxCardWire; mark: InboxCardMark | null; now: number }) {
+export function CardMeta({ card, mark, now, priority = true }: { card: InboxCardWire; mark: InboxCardMark | null; now: number; priority?: boolean }) {
   const owner = cardOwnerName(card);
   const age = cardAge(card.heard_at, now);
   return (
     <span className="ib-bc-meta">
+      {priority && <PriorityMark card={card} />}
       {mark && <RefMark mark={mark} />}
       <BoardProjectMark projectId={card.project_id} />
       <Tip content={owner === 'You' ? 'Your card' : owner}>

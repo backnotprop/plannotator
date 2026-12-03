@@ -4,7 +4,9 @@ import { inboxApi } from '../api';
 import { PULLS_FOCUS_MS, PULLS_FOCUS_REFRESH_MS, PULLS_TICK_MS, pullsPendingMs } from '../pulls/usePulls';
 import { onHiddenWritten, pullsShown, settleHidden, useHiddenChanges } from '../pulls/hiddenPulls';
 import type { Route } from '../app/route';
-import { boardInProject, boardProjectName, sheetModel } from './sheetModel';
+import { boardInDocket, boardInProject, boardProjectName, sheetModel } from './sheetModel';
+import { takeDocket, useDocket } from '../pulls/docket';
+import { onPullsRan } from './bulkActions';
 
 export interface SheetPullsState {
   model: InboxPullsAnswer | null;
@@ -45,6 +47,8 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
           if (controller.signal.aborted) return;
           setModel(answer);
           settleHidden(answer.hidden, Date.now(), answer.hidden_repos);
+          // The board on its own page (a phone's) follows the docket without Reviews' list read.
+          takeDocket(answer.docket);
           setError(null);
           // Others (the projects' other PRs) and a linked machine's board still being read: on the server's next answer.
           const pending = answer.hosts.some((h) => h.others_pending) || Object.values(answer.machines ?? {}).some((m) => m.pending);
@@ -107,6 +111,8 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
 
   // A PR hidden or shown again (hiddenPulls.ts): read again from the server's cache.
   useEffect(() => onHiddenWritten(() => readRef.current(false)), []);
+  // A bulk run from Reviews' picks merged, approved or closed PRs: the forges are asked again, as after the board's own.
+  useEffect(() => onPullsRan(() => readRef.current(true)), []);
 
   const refresh = useCallback(() => read(true), [read]);
   // What was hidden here leaves at once, before the server's next answer says so.
@@ -115,13 +121,17 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
 }
 
 /**
- * The board as the window shows it: it follows Reviews' project filter, in Reviews' pane, on its own page (a phone's)
- * and beside a thread opened from Reviews (`project`), and its head (the sidebar's summary) counts that project's.
+ * The board as the window shows it: it follows Reviews' project filter and its Docket view, in Reviews' pane, on its
+ * own page (a phone's) and beside a thread opened from Reviews (`project`, `docket`), and its head (the sidebar's
+ * summary) counts what it shows.
  */
-export function useBoardInProject(model: InboxPullsAnswer | null, route: Pick<Route, 'page' | 'project' | 'reviews'>, names: ReadonlyMap<string, string>, projects: readonly { id: string; name: string }[]) {
-  const project = route.page === 'reviews' || route.page === 'prs' ? (route.project ?? null) : (route.reviews?.project ?? null);
-  const board = useMemo(() => (model ? boardInProject(model, project) : null), [model, project]);
+export function useBoardInProject(model: InboxPullsAnswer | null, route: Pick<Route, 'page' | 'project' | 'reviews' | 'view'>, names: ReadonlyMap<string, string>, projects: readonly { id: string; name: string }[]) {
+  const own = route.page === 'reviews' || route.page === 'prs';
+  const project = own ? (route.project ?? null) : (route.reviews?.project ?? null);
+  const docketOn = (own ? route.view : route.reviews?.view) === 'docket';
+  const docket = useDocket();
+  const board = useMemo(() => (model ? boardInDocket(boardInProject(model, project), docketOn ? docket : null) : null), [model, project, docketOn, docket]);
   const head = useMemo(() => (board ? sheetModel(board, Date.now(), {}).head : null), [board]);
-  return { project, board, head, name: boardProjectName(project, names, projects) };
+  return { project, docket: docketOn, board, head, name: boardProjectName(project, names, projects) };
 }
 

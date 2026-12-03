@@ -303,12 +303,6 @@ public enum RowOffers {
     ((row.resolvedAt == nil || row.backFromArchive == true) && (row.readAt == nil || row.unseen > 0) && waitsOnPerson(row)) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
   }
 
-  /// `canToggleRead`.
-  public static func canToggleRead(_ row: InboxListRow, drawn: InboxListGroupId?) -> Bool {
-    if row.resolvedAt != nil, row.agentAfterArchive != true { return false }
-    return row.readAt != nil || waitsOnPerson(row) || seenHeldInNew(row, drawn: drawn) || guideHeldInNew(row)
-  }
-
   /// `canMarkUnread`: read (not bold, its latest agent message seen), not archived, and an agent wrote after the
   /// person's reply. A row whose questions still wait takes it too once opened; its Mark read stays in the menu.
   public static func canMarkUnread(_ row: InboxListRow) -> Bool {
@@ -332,9 +326,8 @@ public enum RowOffers {
     if canSnooze, !ListRules.archived(row) { out += row.snoozed != nil ? [.snooze, .unsnooze] : [.snooze] }
     if canMarkRead, drawn != .archived {
       if offersMarkRead(row, drawn: drawn) { out.append(.read) }
+      // Mark unread brings a thread marked read back up: the menu offers no Move back (rowMenu.ts).
       if canMarkUnread(row) { out.append(.markUnread) }
-      // The window asks this one without the drawn group (rowMenu.ts).
-      if row.readAt != nil, canToggleRead(row, drawn: nil) { out.append(.unread) }
     }
     if row.resolvedAt == nil, !(row.hidePulls ?? []).isEmpty { out.append(.hidePulls) }
     if row.resolvedAt == nil { out.append(.archive) } else if drawn == .archived { out.append(.unarchive) }

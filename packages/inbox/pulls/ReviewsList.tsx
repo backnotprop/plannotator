@@ -28,6 +28,10 @@ import { useHeldReviews } from './heldReviews';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar } from '../components/HeldNoticeLine';
 import { heldCountLine } from '../newsWords';
 import { useShowListNotices } from './listNotices';
+import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, useReviewedMarks } from './reviewedMarks';
+import { ADD_TO_DOCKET, docketChoices, REMOVE_FROM_DOCKET, useDocket } from './docket';
+import { DocketGlyph } from './DocketMark';
+import { ReviewGroupBox, ReviewPicksContext } from './reviewPicks';
 
 /** The list's scroll box (ReviewsMenu's trigger): where the held list watches the pointer and keys. */
 const ListBody = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
@@ -171,8 +175,8 @@ function HiddenFold({
 }
 
 /**
- * Reviews' rows' right-click menu (and the menu key, Shift+F10; a long press on a phone): Hide, on a row about open
- * PRs or an open layer's row (that one PR). The list's body is its trigger (`className`, `.ib-lbody`), so the bands
+ * Reviews' rows' right-click menu (and the menu key, Shift+F10; a long press on a phone): Add to docket or Remove from
+ * docket (docket.ts), Mark reviewed or Mark not reviewed, Ship, Hide, on a row about open PRs or an open layer's row (that one PR). The list's body is its trigger (`className`, `.ib-lbody`), so the bands
  * stay its direct children.
  */
 export function ReviewsMenu({
@@ -180,21 +184,33 @@ export function ReviewsMenu({
   links,
   phone,
   onHide,
+  onMarkReviewed,
+  onDocket,
+  onSelect,
+  onClickCapture,
   onTarget,
   className,
   busy,
   ship,
   children,
 }: {
+  /** Start picking with this row picked (reviewPicks.tsx), after Mark reviewed in the menu. Absent: no Select. */
+  onSelect?: (rowId: string) => void;
+  /** A click on the list before its rows hear it: a pick while picking (reviewPicks.tsx). */
+  onClickCapture?: (event: React.MouseEvent) => void;
   rows: readonly InboxReviewRow[];
   links: InboxPullsAnswer['links'];
   phone: boolean;
   /** Absent: no menu, the browser's own. */
   onHide?: (pulls: InboxPull[]) => void;
+  /** Mark the row's open PRs reviewed (`on`) or not (reviewedMarks.ts), first in the menu. Absent: no such items. */
+  onMarkReviewed?: (pulls: InboxPull[], on: boolean) => void;
+  /** Put the row's open PRs in the docket (`on`) or take them out (docket.ts), first in the menu. Absent: no such items. */
+  onDocket?: (pulls: InboxPull[], on: boolean) => void;
   onTarget: (id: string | null) => void;
   className: string;
   busy?: boolean;
-  /** Ship (ShipMenu.tsx), first in the menu of a row about one open PR. Absent: no Ship. */
+  /** Ship (ShipMenu.tsx), after Mark reviewed in the menu of a row about one open PR. Absent: no Ship. */
   ship?: ShipHandlers;
   children: React.ReactNode;
 }) {
@@ -224,6 +240,10 @@ export function ReviewsMenu({
   const target = menu.targetId ? (hideable.get(menu.targetId) ?? null) : null;
   const targetId = target ? menu.targetId! : null;
   const targetPulls = target?.pulls ?? [];
+  // Mark reviewed / Mark not reviewed (reviewedMarks.ts): over the row's open PRs, a stack's every open layer.
+  const choices = markChoices(targetPulls, useReviewedMarks());
+  // Add to docket / Remove from docket (docket.ts): over the same PRs.
+  const docketing = docketChoices(targetPulls, useDocket());
   const title = target?.title ?? 'Review';
   const shipTo = target && ship ? shipTarget(target.row, target.pulls, ship.repoProjects) : null;
   const shipNow = shipTo ? (ship?.ships.get(shipTo.pull.key) ?? null) : null;
@@ -239,7 +259,7 @@ export function ReviewsMenu({
   };
   return (
     <ContextMenu.Root {...menu.root}>
-      <ContextMenu.Trigger ref={body} className={className} aria-busy={busy ? true : undefined} {...menu.trigger}>
+      <ContextMenu.Trigger ref={body} className={className} aria-busy={busy ? true : undefined} onClickCapture={onClickCapture} {...menu.trigger}>
         <ListBody.Provider value={body}>{children}</ListBody.Provider>
       </ContextMenu.Trigger>
       <ContextMenu.Portal container={portal ?? undefined}>
@@ -251,6 +271,38 @@ export function ReviewsMenu({
                 <div className="ib-pm-title" dir="auto" aria-hidden="true">
                   {title}
                 </div>
+                {onDocket && docketing.add && (
+                  <Menu.Item className="ib-pmi" label={ADD_TO_DOCKET} onClick={() => onDocket(targetPulls, true)} data-reviews-docket="on">
+                    <DocketGlyph size={15} />
+                    {ADD_TO_DOCKET}
+                  </Menu.Item>
+                )}
+                {onDocket && docketing.remove && (
+                  <Menu.Item className="ib-pmi" label={REMOVE_FROM_DOCKET} onClick={() => onDocket(targetPulls, false)} data-reviews-docket="off">
+                    <Icon name="x" size={15} />
+                    {REMOVE_FROM_DOCKET}
+                  </Menu.Item>
+                )}
+                {onMarkReviewed && choices.mark && (
+                  <Menu.Item className="ib-pmi" label={MARK_REVIEWED} onClick={() => onMarkReviewed(targetPulls, true)} data-reviews-mark="on">
+                    <Icon name="checkCircle" size={15} />
+                    {MARK_REVIEWED}
+                  </Menu.Item>
+                )}
+                {onMarkReviewed && choices.unmark && (
+                  <Menu.Item className="ib-pmi" label={MARK_NOT_REVIEWED} onClick={() => onMarkReviewed(targetPulls, false)} data-reviews-mark="off">
+                    <Icon name="x" size={15} />
+                    {MARK_NOT_REVIEWED}
+                  </Menu.Item>
+                )}
+                {/* Picking starts with this row picked (reviewPicks.tsx); a layer's row picks its stack's. */}
+                {onSelect && (
+                  <Menu.Item className="ib-pmi" label="Select" onClick={() => onSelect(target.row.id)} data-reviews-select="">
+                    <Icon name="todoOpen" size={15} />
+                    Select
+                  </Menu.Item>
+                )}
+                {(onMarkReviewed || onDocket || onSelect) && <Menu.Separator className="ib-pm-sep" />}
                 {shipTo && ship && (
                   <ShipMenuItems
                     shipping={shipping}
@@ -442,9 +494,12 @@ export function ReviewsList({
     saveReviewFolds(next);
   };
   const local = localGroup && risk === 'all' ? localGroup({ open: folds.local, onToggle: () => toggle('local') }) : null;
-  // A row opened from a folded group keeps its group open.
-  const waitingOpen = unfolded('waiting') || groups.waiting.some(isOpenRow);
-  const listedOpen = unfolded('not_reviewed') || groups.not_reviewed.some(isOpenRow);
+  // A row opened from a folded group keeps its group open; so does a picked row while picking, so no pick is acted
+  // on unseen.
+  const picks = useContext(ReviewPicksContext);
+  const shownRow = (row: InboxReviewRow) => isOpenRow(row) || (!!picks?.on && picks.has(row.id));
+  const waitingOpen = unfolded('waiting') || groups.waiting.some(shownRow);
+  const listedOpen = unfolded('not_reviewed') || groups.not_reviewed.some(shownRow);
   /** The layer of this row's stack that shows selected on its own row (`selectedLayer`), when this row is the open one. */
   const openLayerOf = (row: InboxReviewRow): string | null => {
     const stack = row.stacks[0];
@@ -460,7 +515,7 @@ export function ReviewsList({
   };
   // Those High could not place, behind one quiet line; one opened from there keeps them shown.
   const [notRankedFolded, setNotRankedOpen] = useState(false);
-  const notRankedOpen = notRankedFolded || notRanked.some(isOpenRow);
+  const notRankedOpen = notRankedFolded || notRanked.some(shownRow);
   // Held with the rows (a line coming or going would move them), and said by no live region: a read is no news.
   const notices = view.notices;
   // The board beside the list leaves these out (listNotices.ts).
@@ -571,7 +626,8 @@ export function ReviewsList({
   }
   if (listedCount === 0 && rows.length === 0) {
     // Never "nothing" before Others answers, and the wait never hides a host's own failure.
-    const othersOnItsWay = (filter === 'all' || filter === 'others') && model.hosts.some((h) => h.others_pending) && !model.hosts.some((h) => h.error);
+    // The docket can hold others' PRs, so it waits for Others' read too.
+    const othersOnItsWay = (filter === 'all' || filter === 'others' || filter === 'docket') && model.hosts.some((h) => h.others_pending) && !model.hosts.some((h) => h.error);
     if (othersOnItsWay) return <p className="ib-pr-empty" data-pulls-empty="reading">Reading your pull requests…</p>;
     // A view with nothing in it, while the read was whole: what the view holds. Never while a host failed or was cut.
     if (filter !== 'all' && notices.every((n) => n.key.startsWith('unsigned:'))) {
@@ -579,7 +635,7 @@ export function ReviewsList({
       return (
         <div className="ib-pr-empty" data-pulls-empty={`view-${filter}`}>
           <p className="ib-pr-empty-h">{empty.head}</p>
-          {[empty.line, ...notices.map((n) => n.line)].map((line) => (
+          {[...(empty.line ? [empty.line] : []), ...notices.map((n) => n.line)].map((line) => (
             <p key={line}>{line}</p>
           ))}
           {hiddenFold}
@@ -607,13 +663,13 @@ export function ReviewsList({
     <>
       {newsBar}
       {notice}
-      <ReviewGroup label="On you" name="on_you" count={groups.on_you.length}>{groups.on_you.map(draw)}</ReviewGroup>
-      <ReviewGroup label="With your agents" name="agents" count={groups.agents.length}>{groups.agents.map(draw)}</ReviewGroup>
-      <ReviewGroup label="Ready to land" name="ready" count={groups.ready.length}>{groups.ready.map(draw)}</ReviewGroup>
-      <ReviewGroup label="Waiting on others" name="waiting" count={groups.waiting.length} fold={{ open: waitingOpen, onToggle: () => toggle('waiting') }}>
+      <ReviewGroup label="On you" name="on_you" count={groups.on_you.length} box={<ReviewGroupBox rows={groups.on_you} label="On you" />}>{groups.on_you.map(draw)}</ReviewGroup>
+      <ReviewGroup label="With your agents" name="agents" count={groups.agents.length} box={<ReviewGroupBox rows={groups.agents} label="With your agents" />}>{groups.agents.map(draw)}</ReviewGroup>
+      <ReviewGroup label="Ready to land" name="ready" count={groups.ready.length} box={<ReviewGroupBox rows={groups.ready} label="Ready to land" />}>{groups.ready.map(draw)}</ReviewGroup>
+      <ReviewGroup label="Waiting on others" name="waiting" count={groups.waiting.length} fold={{ open: waitingOpen, onToggle: () => toggle('waiting') }} box={<ReviewGroupBox rows={groups.waiting} label="Waiting on others" />}>
         {groups.waiting.map(draw)}
       </ReviewGroup>
-      <ReviewGroup label="Open, not reviewed" name="not_reviewed" count={groups.not_reviewed.length} fold={{ open: listedOpen, onToggle: () => toggle('not_reviewed') }}>
+      <ReviewGroup label="Open, not reviewed" name="not_reviewed" count={groups.not_reviewed.length} fold={{ open: listedOpen, onToggle: () => toggle('not_reviewed') }} box={<ReviewGroupBox rows={groups.not_reviewed} label="Open, not reviewed" />}>
         {groups.not_reviewed.map(draw)}
       </ReviewGroup>
       {notJudgedLine}

@@ -24,8 +24,9 @@ export const GRID_STATE_OPTIONS: ReadonlyArray<{ value: GridStatePick; label: st
 
 export const gridPickCount = (filter: GridFilter): number => filter.states.length + filter.pulls.length;
 
+/** Not moving keeps Stale lines too (round 4): work quiet for three hours is still work that is not moving. */
 export function gridStateMatches(line: Pick<GridLine, 'group'>, pick: GridStatePick): boolean {
-  return line.group === pick;
+  return line.group === pick || (pick === 'quiet' && line.group === 'stale');
 }
 
 /**

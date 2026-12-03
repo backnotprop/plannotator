@@ -42,6 +42,8 @@ export interface InboxAgentDoorContext {
   mcp: InboxMcpContext;
   /** The Inbox's own handler for the window routes the agent's commands use (inbox-agent-routes.ts). */
   route?: (req: Request) => Promise<Response>;
+  /** The experimental Swarm switch (hidden): while off, `route` neither carries nor names `swarm`. */
+  swarm?: () => boolean;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -301,7 +303,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (far) return far;
     const fetched = await inboxAgentFetchAction(store, agent.session, tool, args);
     if (fetched) return fetched;
-    const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name }, tool, args);
+    const routed = await inboxAgentRouteAction(context.route, { host: inboxCloudHostOf(agent.preset), session: agent.session, name: agent.name }, tool, args, context.swarm?.() === true);
     if (routed) return routed;
 
     const tools = await servedTools(contextFor(agent, []));

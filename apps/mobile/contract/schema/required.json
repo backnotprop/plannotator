@@ -471,6 +471,25 @@
       "session",
       "started_at"
     ],
+    "InboxGridNudge": [
+      "quiet_from"
+    ],
+    "InboxGridNudgeRow": [
+      "agent",
+      "last",
+      "seq",
+      "taken",
+      "to"
+    ],
+    "InboxGridNudgeRowAgent": [
+      "host",
+      "session"
+    ],
+    "InboxGridNudgeRowLast": [
+      "answered_at",
+      "at",
+      "quiet_from"
+    ],
     "InboxGuideCommentTarget": [
       "file",
       "line_end",
@@ -933,6 +952,27 @@
       "key",
       "message_id"
     ],
+    "InboxSwarmMemberWire": [
+      "host",
+      "joined",
+      "name",
+      "session"
+    ],
+    "InboxSwarmMemberWireDoing": [
+      "at",
+      "text"
+    ],
+    "InboxSwarmPlan": [
+      "at",
+      "message_id",
+      "parts"
+    ],
+    "InboxSwarmPlanPart": [
+      "at",
+      "by",
+      "does",
+      "who"
+    ],
     "InboxTag": [
       "host",
       "session",
@@ -982,6 +1022,11 @@
       "read_at",
       "review",
       "state"
+    ],
+    "InboxThreadSwarm": [
+      "ghost_id",
+      "members",
+      "on"
     ],
     "InboxTidyMark": [
       "id",

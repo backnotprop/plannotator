@@ -95,6 +95,10 @@ import { SystemPane } from '../system/SystemPane';
 import type { ReactNode } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import { focusWhenGone, hiddenLabel, hideWithUndo, itemsBy, showRepoWithToast, showWithToast } from './hiddenPulls';
+import { markReviewedWithToast, useReviewedMarks } from './reviewedMarks';
+import { ReviewPicksContext, useReviewPicks } from './reviewPicks';
+import { ReviewsPickBar } from './ReviewsPickBar';
+import { changeDocketWithToast, docketProgress, useDocket } from './docket';
 import { useKeptStack } from './keptStack';
 import { withShipState } from './routePull';
 import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
@@ -192,7 +196,10 @@ export function PullsPage(given: PullsPageProps) {
   const gone = !!given.project && !!model && given.projects.length > 0 && !offered.some((p) => p.id === given.project);
   const props = gone ? { ...given, project: null } : given;
   const { state, phone } = props;
-  const groups = useMemo(() => (model ? pullGroups(model, props.project, props.filter) : null), [model, props.project, props.filter]);
+  // The person's docket (docket.ts): the Docket view's rows, and its "3 of 7 reviewed".
+  const docket = useDocket();
+  const reviewedMarks = useReviewedMarks();
+  const groups = useMemo(() => (model ? pullGroups(model, props.project, props.filter, docket) : null), [model, props.project, props.filter, docket]);
   // A stack the address names opens even when the view leaves it out (a link like `view=mine&stack=…`): never a blank pane.
   const found = useMemo(() => {
     if (!groups || !model || !props.stackId) return null;
@@ -202,7 +209,8 @@ export function PullsPage(given: PullsPageProps) {
   const open = useKeptStack(found, props.stackId, model);
   // The list a layer's diff closed back to (`#reviews&back=`, no stack open): that layer's stack is the open row.
   const listed = open ?? (groups && !props.stackId && props.layerId ? findStack(groups, props.layerId) : null);
-  const rows = useMemo(() => (answer ? reviewRowsIn(answer, props.project, props.filter) : null), [answer, props.project, props.filter]);
+  const rows = useMemo(() => (answer ? reviewRowsIn(answer, props.project, props.filter, docket) : null), [answer, props.project, props.filter, docket]);
+  const progress = useMemo(() => (rows && props.filter === 'docket' ? docketProgress(rows, docket, reviewedMarks) : undefined), [rows, props.filter, docket, reviewedMarks]);
   // Risk ranking (inbox-pull-risk.ts). The filter acts only once rules exist, and never closes the stack open beside the list.
   const risk = usePullRisk(model);
   const rulesSet = !!risk.answer?.rules;
@@ -239,10 +247,21 @@ export function PullsPage(given: PullsPageProps) {
   // A pane address the list never had is cleared once the read settles; a closed pane gives focus back to its row.
   useClearUnfoundStack(props.stackId, open?.stack.id ?? null, model);
   const opener = useFocusBackToRow(open?.stack.id ?? null, head);
+  // Picking rows (reviewPicks.tsx): the header is the picks' bar meanwhile (ReviewsPickBar.tsx).
+  const col = useRef<HTMLElement>(null);
+  // Kept across renders: the picks read it, and a new list every render would draw every row again.
+  const listRows = useMemo(() => (model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS), [model, answer, ranked]);
+  const picks = useReviewPicks(listRows, `${props.filter}\n${props.project ?? ''}\n${activeRisk}`, col);
+  const hidePulls = (pulls: InboxPull[]) => {
+    // The PR open beside the list leaves with its row.
+    if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
+    return hideWithUndo(pulls, props.onToast);
+  };
 
   const list = (
-    <section className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="">
-      <div className="ib-lhead" ref={head}>
+    <section ref={col} className={`ib-listcol${phone ? '' : ' ib-narrow ib-resizable'} ib-prlist`} aria-label="Reviews" data-pulls-list="" data-reviews-picking={picks.view.on ? '' : undefined}>
+      {picks.view.on && model && <ReviewsPickBar picks={picks} model={model} phone={phone} onToast={props.onToast} onRan={state.refresh} onHide={hidePulls} />}
+      <div className="ib-lhead" ref={head} hidden={picks.view.on && !!model}>
         <SidebarTrigger />
         <h1 dir="auto" tabIndex={-1} data-pulls-heading="">
           Reviews
@@ -253,7 +272,7 @@ export function PullsPage(given: PullsPageProps) {
             {/* Shown once a first answer came: before it, there is nothing to filter. */}
             {model && (
               <PullFilterControl
-                count={(project, filter) => (answer ? reviewRowsIn(answer, project, filter).length : 0)}
+                count={(project, filter) => (answer ? reviewRowsIn(answer, project, filter, docket).length : 0)}
                 filter={props.filter}
                 project={props.project}
                 projects={offered}
@@ -283,21 +302,22 @@ export function PullsPage(given: PullsPageProps) {
           </button>
         </Tip>
       </div>
-      {model && <PullScopeLine filter={props.filter} projectName={projectName} triggerRef={trigger} onClear={() => props.onScope({ filter: 'all', project: null })} />}
+      {model && <PullScopeLine filter={props.filter} projectName={projectName} docket={progress} triggerRef={trigger} onClear={() => props.onScope({ filter: 'all', project: null })} />}
       <ReviewsMenu
         className="ib-lbody"
         busy={state.loading && !model}
-        rows={model && answer && ranked ? [...ranked.rows, ...ranked.notRanked] : NO_ROWS}
+        rows={listRows}
         links={model && answer ? reviewLinksOf(model, answer) : NO_LINKS}
         phone={phone}
         onTarget={setMenuRow}
         ship={shipping.handlers}
-        onHide={(pulls) => {
-          // The PR open beside the list leaves with its row.
-          if (open && pulls.some((pull) => open.stack.layers.some((layer) => layer.key === pull.key))) props.onOpenStack(null);
-          void hideWithUndo(pulls, props.onToast);
-        }}
+        onHide={(pulls) => void hidePulls(pulls)}
+        onMarkReviewed={(pulls, on) => void markReviewedWithToast(pulls, on, props.onToast)}
+        onDocket={(pulls, on) => void changeDocketWithToast(pulls, on, props.onToast)}
+        onSelect={picks.start}
+        onClickCapture={picks.onClickCapture}
       >
+        <ReviewPicksContext.Provider value={picks.view}>
         {!model && state.error && (
           <div className="ib-error" role="alert" style={{ margin: '8px 2px' }}>
             {state.error}
@@ -354,6 +374,7 @@ export function PullsPage(given: PullsPageProps) {
             localGroup={(fold) => <OnThisComputer project={props.project} projectNames={props.projectNames} openKey={localOpenKey(localOpen)} phone={phone} readAgain={answer} fold={fold} onOpen={(what) => openLocal(what, phone)} />}
           />
         )}
+        </ReviewPicksContext.Provider>
       </ReviewsMenu>
       {shipping.log}
       <PullsFoot model={model} loading={state.loading} error={model ? state.error : null} onRefresh={state.refresh} />
@@ -691,6 +712,7 @@ function StackView(props: PullsPageProps & { item: InboxPullItem; model: InboxPu
         onPicture={(thread, page) => (props.onOpenPicture ? props.onOpenPicture(thread, page.attachment_id, page.message_id) : props.onOpenThread(thread))}
         onAsked={props.state.reload}
         onHide={hide}
+        onToast={props.onToast}
         foot={link?.last && !ended ? <StackReply key={link.thread_id} link={link} agent={agent ?? 'the agent'} onOpenThread={() => props.onOpenThread(link.thread_id)} /> : null}
       />
     );

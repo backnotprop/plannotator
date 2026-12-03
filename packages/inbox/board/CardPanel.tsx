@@ -12,6 +12,7 @@ import {
   inboxSectionWaitsOnPerson,
   type InboxCardColumn,
   type InboxCardHistoryEntry,
+  type InboxCardPriority,
   type InboxCardRef,
   type InboxCardWire,
   type InboxInitiative,
@@ -31,6 +32,7 @@ import { clearCardTop, fitCardTop } from './cardTopFit';
 import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
+import { CardPriorityMenu } from './PriorityMark';
 import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -79,6 +81,7 @@ export interface CardPanelProps {
    */
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (initiative: string | null) => void;
+  onPriority?: (priority: InboxCardPriority | null) => void;
 }
 
 /**
@@ -254,6 +257,12 @@ export function CardPanel(props: CardPanelProps) {
             <>
               <span className="ib-tdot" aria-hidden="true" />
               <CardInitiativeMenu initiatives={liveInitiatives} value={card.initiative ?? null} onPick={props.onInitiative} />
+            </>
+          )}
+          {props.onPriority && (
+            <>
+              <span className="ib-tdot" aria-hidden="true" />
+              <CardPriorityMenu card={card} onPick={props.onPriority} />
             </>
           )}
         </div>

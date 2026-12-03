@@ -1470,7 +1470,7 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.host === host && entry.wakeOnly === undefined && entry.holding > 0;
   };
 
-  /** `{ host?, session }` naming a live session in any project, or null when it is not live (compose's Send). */
+  /** `{ host?, session }` naming a live session or its live continuation, in any project (compose's Send). */
   const composeTarget = (to: unknown): { host: string; session: string; root: string | null } | null => {
     if (!to || typeof to !== "object" || Array.isArray(to)) {
       throw new InboxError("validation_error", "to: { host, session } of a live session.", { field: "to" });
@@ -1478,9 +1478,9 @@ export function createInboxLiveSessions(options: {
     const { host, session } = to as Record<string, unknown>;
     if (typeof session !== "string" || !session) throw new InboxError("validation_error", "to.session: the live session to send to.", { field: "to.session" });
     if (host !== undefined && typeof host !== "string") throw new InboxError("validation_error", "to.host: a string.", { field: "to.host" });
-    const entry = sessions.get(session);
-    if (!entry || !isLive(entry) || (host !== undefined && entry.host !== host)) return null;
-    return { host: entry.host, session, root: entry.root };
+    const target = standInOf(session);
+    if (!target || (host !== undefined && target.entry.host !== host)) return null;
+    return { host: target.entry.host, session: target.session, root: target.entry.root };
   };
 
   const answer = (body: unknown, status = 200) =>
