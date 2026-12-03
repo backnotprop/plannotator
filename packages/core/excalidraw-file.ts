@@ -101,7 +101,7 @@ export function excalidrawPartKey(id: string): string {
  * top-level `elements` array counts, never an id inside a shape's `boundElements` or a binding.
  */
 export function excalidrawElementLine(text: string, key: string): readonly [number, number] | null {
-  if (key === '' || !text.replace(/\s+$/u, '').includes('\n')) return null;
+  if (key === '' || !text.trimEnd().includes('\n')) return null;
   // One frame per open object or array: for an object, the last key read and whether a key comes next.
   const stack: { array: boolean; key: string; keyNext: boolean }[] = [];
   let line = 1;

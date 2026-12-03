@@ -69,6 +69,13 @@ describe('excalidrawElementLine', () => {
     expect(excalidrawElementLine(text, 'missing')).toBeNull();
   });
 
+  test('a long run of spaces inside the file does not slow the line lookup', () => {
+    const text = `{${' '.repeat(400_000)}"type": "excalidraw",\n"elements": [\n{\n"id": "build", "type": "rectangle"\n}\n]\n}`;
+    const began = performance.now();
+    expect(excalidrawElementLine(text, 'build')).toEqual([4, 4]);
+    expect(performance.now() - began).toBeLessThan(2_000);
+  });
+
   // Excalidraw's own serializer: shapes before the arrow between them, each listing the arrow in `boundElements`.
   const SAVED = drawing([
     box('build', { boundElements: [{ type: 'arrow', id: 'arrow-1' }] }),
