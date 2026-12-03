@@ -1,5 +1,23 @@
 ## Environment Variables
 
+### Settings from a project `.env` file
+
+The compiled binary never reads `bunfig.toml` from the folder it starts in, and Bun's own `.env` loading is off (the build flags in project-and-development.md, "No autoloaded files in the binary"). At startup the binary itself reads the `.env` files of the folder it starts in, the same files and order Bun used: `.env.<mode>.local`, `.env.local` (not when the mode is `test`), `.env.<mode>`, then `.env`, where the mode is `NODE_ENV` (default `development`). From them it takes only the settings in the first list below, and only when the real environment does not already set them. `$NAME` in a value is not expanded. The list and the reason for each entry: `PROJECT_ENV_SETTINGS` in `packages/shared/project-env.ts`, applied by `apps/hook/server/project-env-load.ts`, the first import of the CLI entry. The Pi extension runs under Node, which never read `.env` files, and does not read them.
+
+Read from a project `.env` file (when not set in the real environment):
+
+- `PLANNOTATOR_PORT` (a port number), `PLANNOTATOR_LIVE_PORT` (a port or range)
+- `PLANNOTATOR_FILE_BROWSER_MAX_FILES`, `PLANNOTATOR_GLIMPSE_WIDTH`, `PLANNOTATOR_GLIMPSE_HEIGHT` (positive whole numbers)
+- `PLANNOTATOR_SHARE` (only `disabled`)
+- `PLANNOTATOR_INBOX`, `PLANNOTATOR_INBOX_CONNECT`, `PLANNOTATOR_INBOX_NOTES`, `PLANNOTATOR_REVIEW_PROGRESS`, `PLANNOTATOR_PACKAGE_LOOKUP` (only their off values: `0`, `false`, `off`, `disabled`)
+- `PLANNOTATOR_JINA`, `PLANNOTATOR_ANNOTATE_HISTORY`, `PLANNOTATOR_FEEDBACK_HISTORY`, `PLANNOTATOR_GUIDE_HISTORY` (only `0` or `false`), `PLANNOTATOR_GIT_REMOTE_CHECK` (only `0`, `false` or `disabled`)
+- `PLANNOTATOR_LAUNCH_URL` (only `off`)
+- `DO_NOT_TRACK`, `NO_ANON_PING`
+
+Only from the real environment: every other variable in this guide, and every variable that is not Plannotator's own (for example `PATH`, `HOME`, `NODE_ENV`, git and gh settings, proxy settings, API keys and tokens).
+
+### All variables
+
 | Variable | Description |
 |----------|-------------|
 | `PLANNOTATOR_REMOTE` | Set to `1` / `true` for remote mode, `0` / `false` for local mode, or leave unset for SSH auto-detection. Uses a fixed port in remote mode; browser-opening behavior depends on the environment. Remote mode binds `0.0.0.0` and turns off these features: Ask this session (in-process and pull bridge), host control, the agent terminal, open-in, Update now, live app annotation, the strict-gate client lease. Everything else (approve/deny, feedback, agent jobs, `/api/git-add`, `/api/pr-action`, `/api/source/save`, `/api/save-notes`, SDK Ask AI) stays reachable by anyone who can reach the URL. WSL2 does not need it (#1983): local mode binds `127.0.0.1`, WSL2's `localhostForwarding` (default on; mirrored networking too) makes that reachable from Windows at `http://localhost:<port>`, and local mode already opens the Windows browser through `cmd.exe` when neither `BROWSER` nor `PLANNOTATOR_BROWSER` is set and WSL interop is on (`isWSL` in `packages/server/browser.ts`; Pi's `network.ts` likewise), so the guide tells WSL2 users to leave it unset. A "remote but bind loopback" knob was considered and not added: its reachability is exactly local mode's. Remote ready messages also render a terminal QR code of the advertised URL when stderr is a TTY and the advertised host is overridden away from localhost (a QR of a localhost URL scans to nowhere), so another device can join without retyping the URL. **Behind a proxy or a shared port, use remote mode.** A local session treats a reader as this machine when the Host is loopback and no proxy header is present (`isThisMachineReader`, #2291), and opens documents from anywhere on disk for such a reader. A proxy with default settings looks local. For example, nginx's `proxy_pass http://127.0.0.1:<port>` sends `Host: 127.0.0.1` and no `X-Forwarded-For`. A VS Code dev tunnel looks local too. So a proxy in front of a local session must run in remote mode or set `PLANNOTATOR_ALLOWED_HOSTS`, or every reader behind it can open documents outside the project. A GitHub Codespace (`CODESPACES=true`) is detected and keeps the roots. In remote mode the Files sidebar offers only folders inside the session's roots and only the vaults Obsidian lists on that machine (`referenceReadRefusal`, see "Who may list what" in `server-and-storage.md`). Added folders outside the roots, and vaults Obsidian does not list there, answer `403`. |

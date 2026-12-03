@@ -5,6 +5,7 @@
   "exports": {
     "./agents": "./agents.ts",
     "./child-env": "./child-env.ts",
+    "./project-env": "./project-env.ts",
     "./annotatable": "./annotatable.ts",
     "./annotate-bundle": "./annotate-bundle.ts",
     "./diff-files": "./diff-files.ts",

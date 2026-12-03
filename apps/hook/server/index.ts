@@ -84,6 +84,7 @@
  */
 
 // First import: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
+import "./project-env-load";
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
