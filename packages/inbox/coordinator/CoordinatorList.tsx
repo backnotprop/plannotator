@@ -5,10 +5,12 @@
  * Project, computer, PR and time only in the tooltip. Pointing at a line steps its background and its line in the chat
  * (coordinatorFocus.ts); the coordinator's fresh point scrolls a line into view and fills it briefly. The step count
  * (or, with no steps, a small chevron) is a button that opens the row in place to its peek (CoordinatorPeek.tsx), one
- * row at a time; Escape inside closes it. A row with nothing to peek at has no button.
+ * row at a time; Escape inside closes it. Only a row with a step still to do, or an event other than its start line,
+ * has the button. The pointer and focus link is on the row's wrapper, so pointing at the count (drawn over the row,
+ * not inside its button) keeps the row's hover and its chat line's.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { InboxCoordinator, InboxCoordinatorActivity } from '../../shared/inbox/coordinator-types';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -17,9 +19,10 @@ import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, type CoordinatorFace } from './CoordinatorPeek';
-import { peekEvents } from './coordinatorPeekModel';
+import { peekEvents, peekWorthOpening } from './coordinatorPeekModel';
 
 const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
+const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
 
 /** The tooltip: project, computer, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
@@ -31,20 +34,31 @@ interface PeekProps {
   peekOpen: boolean;
   onPeek: (thread: string | null) => void;
   activity: readonly InboxCoordinatorActivity[];
+  /** The summary lines the person cleared: an activity line with the same words is not shown again. */
+  cleared: readonly InboxCoordinatorCleared[];
   face: CoordinatorFace | null;
 }
 
-function Row({ line, onOpen, peekOpen, onPeek, activity, face }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
+function Row({ line, onOpen, peekOpen, onPeek, activity, cleared, face }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
   const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
-  const events = useMemo(() => peekEvents(line.thread, line.entry, activity, [status, second]), [line.thread, line.entry, activity, status, second]);
-  // Something to show: a step still to do (the count says so before any read), or something that happened.
-  const peekable = (!!line.place.steps && line.place.steps.done < line.place.steps.total) || events.length > 0;
+  const events = useMemo(() => peekEvents(line.thread, line.entry, activity, [status, second], cleared), [line.thread, line.entry, activity, status, second, cleared]);
+  // Something to show: a step still to do (the count says so before any read), or something that happened besides its start.
+  const peekable = peekWorthOpening(!!line.place.steps && line.place.steps.done < line.place.steps.total, events);
   const peekId = `ib-co-peek-${useId()}`;
   const toggle = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLButtonElement>(null);
+  // The count going away while it has focus (the row lost its steps and events): focus goes to the row, not the page.
+  // Read while rendering, before the button leaves the page.
+  const lostFocus = !peekable && !!toggle.current && typeof document !== 'undefined' && document.activeElement === toggle.current;
+  useLayoutEffect(() => {
+    if (lostFocus) main.current?.focus();
+  }, [lostFocus]);
+  const closeEmpty = useCallback(() => onPeek(null), [onPeek]);
+  const title = titleOf(line.row);
   return (
     <li
       className="ib-co-li"
@@ -55,12 +69,13 @@ function Row({ line, onOpen, peekOpen, onPeek, activity, face }: { line: Coordin
         onPeek(null);
         toggle.current?.focus();
       }}
+      {...linkHandlers(line.id)}
     >
-      <button type="button" className="ib-co-row" data-co-row={line.id} data-co-group={line.place.group} title={lineTip(line)} onClick={() => onOpen(line.id)} {...linkHandlers(line.id)} {...marks}>
+      <button ref={main} type="button" className="ib-co-row" data-co-row={line.id} data-co-group={line.place.group} title={lineTip(line)} onClick={() => onOpen(line.id)} {...marks}>
         <span className="ib-co-l1">
           <CoordinatorMark mark={line.place.mark} seed={line.id} />
           <span className="ib-co-name" dir="auto">
-            {titleOf(line.row)}
+            {title}
           </span>
           {status && (
             <span className="ib-co-status" dir="auto">
@@ -83,7 +98,7 @@ function Row({ line, onOpen, peekOpen, onPeek, activity, face }: { line: Coordin
           ref={toggle}
           type="button"
           className="ib-co-count"
-          aria-label="Show steps and recent activity"
+          aria-label={`Show steps and recent activity for ${title}`}
           aria-expanded={peekOpen}
           aria-controls={peekOpen ? peekId : undefined}
           data-co-count={line.id}
@@ -92,7 +107,7 @@ function Row({ line, onOpen, peekOpen, onPeek, activity, face }: { line: Coordin
           {count ? <span aria-hidden="true">{count}</span> : <Icon name={peekOpen ? 'chevU' : 'chevD'} size={12} />}
         </button>
       )}
-      {peekOpen && peekable && <CoordinatorPeek id={peekId} threadId={line.id} count={count} events={events} face={face} />}
+      {peekOpen && peekable && <CoordinatorPeek id={peekId} threadId={line.id} count={count} events={events} face={face} onEmpty={closeEmpty} />}
     </li>
   );
 }
@@ -125,6 +140,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, face = null }: { c
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
   const activity = coordinator.activity ?? NO_ACTIVITY;
+  const cleared = coordinator.cleared ?? NO_CLEARED;
   return (
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
       <div className="ib-co-sidehead">
@@ -139,7 +155,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, face = null }: { c
             </h3>
             <ul>
               {inGroup.map((line) => (
-                <Row key={line.id} line={line} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} face={face} />
+                <Row key={line.id} line={line} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
               ))}
             </ul>
           </section>

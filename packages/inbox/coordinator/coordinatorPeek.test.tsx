@@ -3,7 +3,10 @@
  * catches: the count not opening and closing the peek (or not saying so to a screen reader), two peeks open at once,
  * Escape not closing it (or dropping focus), a done step drawn as still to do, the events out of order or without their
  * times, a button on a row with nothing to show, the hairline left over when one part is empty, and the steps read for
- * every row (or before a peek opens) instead of once when it opens.
+ * every row (or before a peek opens) instead of once when it opens; also a control with no thread in its name, a control
+ * for a row with nothing but its start line, a merge drawn with a time, a steps read left open after the peek closes (or
+ * never given up), a bare fill with nothing in it, focus dropped to the page when the count goes, and the row's hover
+ * link lost when the pointer moves onto its count.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -36,14 +39,19 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+let wrap: (node: ReactNode) => ReactNode = (node) => node;
 async function render(node: ReactNode) {
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>));
+  const client = new QueryClient();
+  wrap = (inner) => <QueryClientProvider client={client}>{inner}</QueryClientProvider>;
+  await act(async () => root!.render(wrap(node)));
 }
+/** The same tree drawn again with new props (state kept). */
+const rerender = (node: ReactNode) => act(async () => root!.render(wrap(node)));
 
 function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Partial<InboxCoordinatorThread> = {}): CoordinatorLine {
   const thread: GridThreadIn = {
@@ -57,6 +65,8 @@ function line(id: string, name: string, over: Partial<GridThreadIn>, entry: Part
 
 const PAGE = line('msg_page', 'Pagination for the list endpoint', { steps: { done: 2, total: 4, doing: 'Cover the edge pages', at: iso(MIN) }, last_agent_at: iso(20 * MIN) }, { status_line: { text: 'writing the cursor tests', at: iso(MIN) } });
 const LEDGER = line('msg_ledger', 'Ledger rounding bug', { steps: { done: 4, total: 5, doing: 'Get the suite green', at: iso(MIN) } });
+/** Steps to do and nothing known that happened (no start time either): all a peek could show is what the read brings. */
+const BARE = line('msg_bare', 'Quill docs sidebar', { steps: { done: 1, total: 3, doing: 'Draw the sidebar', at: iso(MIN) } }, { added_at: 'never' });
 const QUIET = line('msg_quiet', 'Rebuild the search index', {}, { added_at: 'never' });
 const LINES = [PAGE, LEDGER, QUIET];
 const linesOf = (lines: CoordinatorLine[]): CoordinatorLines => ({ lines, byId: new Map(lines.map((l) => [l.id, l])), groups: [{ group: 'working', lines }] });
@@ -103,7 +113,8 @@ test.skipIf(!hasDom)('the count opens and closes the peek, one row at a time; Es
   watch();
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
   const toggle = count('msg_page')!;
-  expect(toggle.getAttribute('aria-label')).toBe('Show steps and recent activity');
+  // Its name says which thread it opens (the visible label stays the count).
+  expect(toggle.getAttribute('aria-label')).toBe('Show steps and recent activity for Pagination for the list endpoint');
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(toggle.textContent).toBe('2/4');
   // Closed: no fill and no peek.
@@ -164,11 +175,11 @@ test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after it
     ['doing', 'Cover the edge pages', '7 of 12 written'],
     ['todo', 'Update the API reference', null],
   ]);
-  // The row's status line is not repeated; the two newest of the rest, in time order.
+  // The row's status line is not repeated, nor the agent's last message; the two newest of the rest, in time order.
   const events = [...p.querySelectorAll('[data-co-event]')].map((e) => [e.querySelector('[data-co-who]')!.getAttribute('data-co-who'), e.querySelector('.ib-co-pk-t')!.textContent, e.querySelector('time')!.textContent]);
   expect(events).toEqual([
+    ['coordinator', 'Started it', whenTime(iso(90 * MIN))],
     ['coordinator', 'Told it to cover the last page', whenTime(iso(40 * MIN))],
-    ['agent', 'Last message', whenTime(iso(20 * MIN))],
   ]);
   // Both parts are there: the hairline sits between them (the events list follows the steps list).
   expect(p.querySelector('.ib-co-pk-steps + .ib-co-pk-evs')).not.toBeNull();
@@ -197,4 +208,107 @@ test.skipIf(!hasDom)('nothing to show: no button, the count stays plain text; no
   expect(p.querySelector('.ib-co-pk-steps')).toBeNull();
   expect([...p.querySelectorAll('[data-co-event] .ib-co-pk-t')].map((e) => e.textContent)).toEqual(['PR #398 merged']);
   expect(p.querySelector('[data-co-who]')!.getAttribute('data-co-who')).toBe('pr');
+  // A merge has no time: the only one known is when the Inbox saw it.
+  expect(p.querySelector('[data-co-event] time')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a row whose only event is its start line, with no step to do, has no control', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  const started = line('msg_started', 'Rebuild the search index', { steps: { done: 3, total: 3, doing: null, at: iso(MIN) } });
+  const fresh = line('msg_fresh', 'Fern API retries', {});
+  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [{ kind: 'started', thread_id: 'msg_fresh', text: 'Started it with Codex on Studio', at: iso(9 * MIN) }] }} lines={linesOf([started, fresh])} onOpen={() => {}} />);
+  expect(count('msg_started')).toBeNull();
+  expect(count('msg_fresh')).toBeNull();
+});
+
+test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list goes, and given up after the thread PR reads time', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { THREAD_PULLS_READ_MS } = await import('../api');
+  const signals: AbortSignal[] = [];
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    signals.push(init!.signal!);
+    return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)));
+  }) as typeof fetch;
+  // The read's own timer, caught so the test fires it rather than waiting.
+  const realSetTimeout = globalThis.setTimeout;
+  const timers: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms === THREAD_PULLS_READ_MS) {
+      timers.push(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(fn, ms, ...rest);
+  }) as typeof setTimeout;
+  try {
+    // Steps to do and no event: while the read is out, the peek draws nothing (no bare fill).
+    await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
+    await act(async () => count('msg_bare')!.click());
+    await settle();
+    expect(signals).toHaveLength(1);
+    expect(peek('msg_bare')!.hasAttribute('hidden')).toBe(true);
+    // Closed: the read ends.
+    await act(async () => count('msg_bare')!.click());
+    expect(signals[0]!.aborted).toBe(true);
+    // Reopened and the list goes: that read ends too.
+    await act(async () => count('msg_bare')!.click());
+    await settle();
+    expect(signals).toHaveLength(2);
+    act(() => root!.unmount());
+    root = null;
+    expect(signals[1]!.aborted).toBe(true);
+    // A stalled read (a linked computer asleep) is given up at the PR reads' time; with nothing to show, the peek closes itself.
+    await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
+    await act(async () => count('msg_bare')!.click());
+    await settle();
+    expect(signals).toHaveLength(3);
+    expect(timers.length).toBeGreaterThan(0);
+    await act(async () => timers.at(-1)!());
+    await settle();
+    expect(signals[2]!.aborted).toBe(true);
+    expect(peek('msg_bare')).toBeNull();
+    expect(count('msg_bare')!.getAttribute('aria-expanded')).toBe('false');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
+
+test.skipIf(!hasDom)('no empty strip: a read with no step to do, and no event, closes the peek', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  globalThis.fetch = (async (_input: RequestInfo | URL) => Response.json({ on: true, steps: [{ ...STEPS[0]!, steps: STEPS[0]!.steps.map((s) => ({ ...s, status: 'done' })) }] })) as typeof fetch;
+  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
+  await act(async () => count('msg_bare')!.click());
+  await settle();
+  expect(peek('msg_bare')).toBeNull();
+  expect(li('msg_bare').hasAttribute('data-co-open')).toBe(false);
+});
+
+test.skipIf(!hasDom)('the count going away while it has focus moves focus to the row, not the page', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  const c = { ...coordinator(), activity: [] };
+  await render(<CoordinatorList coordinator={c} lines={linesOf([LEDGER])} onOpen={() => {}} />);
+  await act(async () => count('msg_ledger')!.focus());
+  expectFocusOn(count('msg_ledger')!, 'the count');
+  // Its last step done: nothing to open, so no count button.
+  const allDone = { ...LEDGER, place: { ...LEDGER.place, steps: { done: 5, total: 5 } } } as CoordinatorLine;
+  await rerender(<CoordinatorList coordinator={c} lines={linesOf([allDone])} onOpen={() => {}} />);
+  expect(count('msg_ledger')).toBeNull();
+  expectFocusOn(document.querySelector<HTMLElement>('[data-co-row="msg_ledger"]')!, 'the row, after its count went');
+});
+
+test.skipIf(!hasDom)("pointing at the count keeps the row's hover link (the count sits over the row, not inside it)", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
+  const row = document.querySelector<HTMLElement>('[data-co-row="msg_page"]')!;
+  const toggle = count('msg_page')!;
+  await act(async () => row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
+  expect(row.hasAttribute('data-co-hover')).toBe(true);
+  await act(async () => row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: toggle })));
+  await act(async () => toggle.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: row })));
+  expect(row.hasAttribute('data-co-hover')).toBe(true);
+  // Leaving the row's place altogether drops it.
+  await act(async () => toggle.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
+  expect(row.hasAttribute('data-co-hover')).toBe(false);
 });
