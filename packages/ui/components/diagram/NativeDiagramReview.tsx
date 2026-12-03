@@ -8,7 +8,8 @@ import { REF_CARD_CLOSE_MS, REF_CARD_DELAY_MS } from '../RefHoverCard';
 import { DOUBLE_TAP_MS } from '../imageZoom';
 import { SparklesIcon } from '../SparklesIcon';
 import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
-import { AskDrawer, CardActionButton, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type CardAction, type SubmitResult } from './NativeDiagramCard';
+import { AskDrawer, CardActionButton, CloseButton, FloatingCard, SavedNote, RefActions, ReferenceDetails, TextEditor, type CardAction, type CardPlacer, type SubmitResult } from './NativeDiagramCard';
+import { CAMERA_EASE_MS, prefersReducedMotion } from './diagramCamera';
 import { useFrameChrome } from './useFrameChrome';
 import {
   anchorOnPart, othersWords, partFace, partKey, placeCommentPins, reviewSvg, screenRect,
@@ -143,6 +144,8 @@ type Card = {
 };
 const NO_COMMENTS: readonly NativeDiagramComment[] = [];
 const noop = () => {};
+/** The camera's own ease (`easeOutCubic`), for the card's. */
+const EASE_OUT_CUBIC = 'cubic-bezier(0.33, 1, 0.68, 1)';
 const BUBBLE = 'M13 1.1C6.55 1.1 1.4 5.83 1.4 11.62c0 3.62 2.02 6.8 5.08 8.68l-0.85 3.5 4.28-2.02c1.01 0.25 2.05 0.38 3.09 0.38 6.45 0 11.6-4.73 11.6-10.54C24.6 5.83 19.45 1.1 13 1.1Z';
 
 export function NativeDiagramReview(props: NativeDiagramReviewProps) {
@@ -471,6 +474,15 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     onSelectComment?.(null);
     onSelectPart?.(anchor);
   }
+  // Whether an open editor holds words: a comment's or a question's unsent words, or an edit of a saved comment (which
+  // holds its words from the start).
+  function holdsWords() {
+    const written = (key: string) => !!drafts.current.get(key)?.trim();
+    return (card?.mode === 'write' && (!!card.commentId || written(commentKey))) || (asking && written(askKey));
+  }
+  // What was open when the last click on the drawing landed, if it was an editor holding words, and when: a double
+  // click begun by that click puts it back.
+  const heldBeforeClick = useRef<{ card: Card | null; asking: boolean; at: number } | null>(null);
   function leaveCommentEditor() {
     if (!card) return;
     if (card.direct && !card.commentId) { close(); return; }
@@ -534,9 +546,13 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
   // layer), the reference badges, the pins, and an open card with its part or pin, straight in the DOM, touching only
   // those elements; the next render (at rest) puts them where React would. `rendered`: the view of the last render.
   // `cardAt`: what the card was placed beside at the last render, and where that was.
+  // A part's card is placed by its own rule (`placeCard`, the one it has at rest, keeping its side); `cardLive`: where the
+  // moving camera last put it, so the render at rest can ease it from there if its place at rest is elsewhere.
   const rendered = useRef<Viewport | null>(null);
   const badgeScale = useRef(0);
   const cardAt = useRef<{ pinId?: string; part?: DiagramPart; x: number; y: number } | null>(null);
+  const placeCard = useRef<CardPlacer | null>(null);
+  const cardLive = useRef<{ box: HTMLElement; left: number; top: number } | null>(null);
   // `onPinsMove`, at most once a frame, whether the pins moved with the camera or at a render.
   const pinsFrame = useRef(0);
   const pinsMove = useRef(onPinsMove);
@@ -571,13 +587,17 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
     const at = cardAt.current;
     // A narrow frame's card is a sheet at its foot (the stylesheet), which never moves with the drawing.
     if (box && room && at && (room.width > 640 || box.hasAttribute('data-positioned-note'))) {
-      const pin = at.pinId ? pins.find(p => p.comment.id === at.pinId) : undefined;
-      const rect = !at.pinId && at.part ? screenRect(at.part, view) : undefined;
-      const now = pin ?? (rect && { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-      if (now) {
-        const left = parseFloat(box.style.left) || 0, top = parseFloat(box.style.top) || 0, gap = 8;
+      const left = parseFloat(box.style.left) || 0, top = parseFloat(box.style.top) || 0, gap = 8;
+      if (at.pinId) {
+        // A note on a pin moves with its pin.
+        const pin = pins.find(p => p.comment.id === at.pinId);
         const along = (start: number, by: number, size: number, max: number) => Math.max(gap, Math.min(max - size - gap, start + by)) - start;
-        box.style.translate = `${along(left, now.x - at.x, room.w, room.width)}px ${along(top, now.y - at.y, room.h, room.height)}px`;
+        if (pin) box.style.translate = `${along(left, pin.x - at.x, room.w, room.width)}px ${along(top, pin.y - at.y, room.h, room.height)}px`;
+      } else if (at.part && placeCard.current) {
+        // A part's card stands beside its part as it does at rest, on the side it had when the camera began to move.
+        const spot = placeCard.current(screenRect(at.part, view));
+        box.style.translate = `${spot.left - left}px ${spot.top - top}px`;
+        cardLive.current = { box, ...spot };
       }
     }
     if (pins.length) schedulePinsMove();
@@ -660,7 +680,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           setNotePanned(true);
           return () => { setNotePanned(false); return undo(); };
         })}
-        anchor={anchorRect} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
+        anchor={anchorRect} placer={placeCard} host={hostRef.current} mode={card.mode} heading={card.mode === 'references' ? activePart.title : `Comment on ${activePart.title}`}
         pinned={card.pinned} compact={compactCard && card.mode === 'references'} keyboardOpen={!!card.keyboard} onClose={card.mode === 'write' ? leaveCommentEditor : () => close()} onEnter={stopTimers} onLeave={leavePreview}>
         {card.mode === 'write' ? <>
           {/* Opened straight from the part, the editor names it as its card would have. */}
@@ -731,8 +751,18 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       <span className="sr-only" role="status">{notice}</span>
       {/* Each render of the overlay places the targets and the card itself: what the moving camera added comes off. */}
       <AfterRender run={() => {
-        container.current?.querySelector<HTMLElement>('.ndr-card')?.style.removeProperty('translate');
+        const box = container.current?.querySelector<HTMLElement>('.ndr-card');
+        box?.style.removeProperty('translate');
         container.current?.querySelector<HTMLElement>('.ndr-targets')?.style.removeProperty('transform');
+        // A part's card whose place at rest differs from where the moving camera left it (its side changed: there was
+        // no room left there) eases over, never jumps; at once under reduced motion.
+        const live = cardLive.current;
+        cardLive.current = null;
+        if (!box || live?.box !== box || typeof box.animate !== 'function' || prefersReducedMotion(box.ownerDocument.defaultView)) return;
+        const dx = live.left - (parseFloat(box.style.left) || 0), dy = live.top - (parseFloat(box.style.top) || 0);
+        if (Math.hypot(dx, dy) < 1) return;
+        // Added to what a camera moving again writes, so the card stays with its part while it eases.
+        box.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0px 0px' }], { duration: CAMERA_EASE_MS, easing: EASE_OUT_CUBIC, composite: 'add' });
       }} />
       {onPinsMove && <PinsMoved schedule={schedulePinsMove}
         where={JSON.stringify([frameSize?.width, frameSize?.height, pins.map(p => [p.comment.id, p.x.toFixed(1), p.y.toFixed(1)])])} />}
@@ -754,13 +784,16 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
       fitWidth={frame ? FRAME_FIT : undefined}
       // A double click on a part shows it at a readable size. What its first click opened closes for the view: the card,
       // or the empty comment editor in the frame. A draft that first click handed to the host's composer is let go
-      // (`onCancelRequest`); a host draft that was open before it is never touched. Words already written stay open.
+      // (`onCancelRequest`); a host draft that was open before it is never touched. An editor that holds words for this part
+      // (or a question) stays open, even when its first click closed it or opened a card in its place.
       onDoubleClickElement={hit => {
         const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
         if (!part) return;
         const key = partKey(part);
         const fresh = freshHandOff.current;
         freshHandOff.current = null;
+        const held = heldBeforeClick.current;
+        heldBeforeClick.current = null;
         if (fresh?.key === key && handedOff.current === key && Date.now() - fresh.at <= DOUBLE_TAP_MS) {
           // The host holds it: without a way to let it go there, the view stays as the first click left it.
           if (!onCancelRequest) return;
@@ -768,11 +801,15 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
           setDrafting(null);
           onSelectPart?.(null);
           onCancelRequest();
-        } else if (card || asking) {
-          const written = (key: string) => !!drafts.current.get(key)?.trim();
-          // An edit of a saved comment holds its words from the start.
-          const keep = (card?.mode === 'write' && (!!card.commentId || written(commentKey))) || (asking && written(askKey));
-          if (!keep) close(false);
+        } else if (held && Date.now() - held.at <= DOUBLE_TAP_MS && (!held.card || partKey(held.card.anchor) === key)) {
+          // Its first click closed an editor that held words (or put a card in its place): it is back as it was. An editor
+          // of another part stays closed as that click left it (its words wait in `drafts`), so the view goes to this part.
+          setCard(held.card);
+          setAsking(held.asking);
+          onSelectPart?.(held.card?.anchor ?? null);
+          onSelectComment?.(held.card?.commentId ?? null);
+        } else if ((card || asking) && !holdsWords()) {
+          close(false);
         }
         canvas.current?.zoomToBox?.(part);
       }}
@@ -780,6 +817,7 @@ function ReviewSurface({ drawing, parts, comments = NO_COMMENTS, onRequestCommen
         aria-label="Expand diagram" title="Expand diagram" onClick={onExpand}><Maximize aria-hidden="true" /></Button>}
       ariaLabel={`Diagram canvas. Drag${inline ? '' : ', scroll'} or use arrow keys to pan. Pinch or use plus and minus to zoom. Press 0 to fit. Tab to a part to review it.`}
       onClickElement={(hit, _, point) => {
+        heldBeforeClick.current = holdsWords() ? { card, asking, at: Date.now() } : null;
         if (!hit) { if (card || asking) close(false); return; }
         const part = diagram.parts[Number(hit.getAttribute('data-native-hit'))];
         if (part) show(pointerAnchor(part, hit, point));

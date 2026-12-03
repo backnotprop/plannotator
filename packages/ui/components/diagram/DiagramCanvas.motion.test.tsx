@@ -12,6 +12,7 @@ import { DiagramCanvas, type DiagramCanvasHandle } from './DiagramCanvas';
 import { NativeDiagramBlock } from './NativeDiagramBlock';
 import type { Block, HostDraft } from '../../types';
 import { axisRange, PART_ZOOM_MAX } from './diagramCamera';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 /** Reduced motion, as the person's system would ask for it (happy-dom's device setting). Returns the restore. */
 function preferReducedMotion(): () => void {
@@ -75,11 +76,19 @@ describe.if(hasDom)('diagram canvas motion', () => {
     target.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'mouse', clientX: x, clientY: y, bubbles: true, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
   const key = (k: string) => act(async () => { canvas().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); });
   const wait = (ms: number) => act(() => new Promise(r => setTimeout(r, ms)));
+  const click = (target: Element, x: number, y: number) => act(async () => { pointer('pointerdown', target, x, y); pointer('pointerup', target, x, y); });
   // At Fit the drawing fits the frame, so the bounds hold it still; zoomed in it is far larger than the frame and free
   // to move.
   const zoomIn = async () => {
     for (let i = 0; i < 8; i++) await key('+');
     await wait(300);
+  };
+  /** The frame (the surface, and the canvas a card is placed in) at its laid-out size, as a browser would give it. */
+  const layOutFrame = () => {
+    for (const el of [host.querySelector('.ndr-surface')!, canvas()]) {
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: FRAME.width });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: FRAME.height });
+    }
   };
 
   test('a drag moves the drawing with no React render per move, and renders once it lets go', async () => {
@@ -502,9 +511,7 @@ describe.if(hasDom)('diagram canvas motion', () => {
     const drawing = (ids: string[]) => <NativeDiagramReview source={source} comments={ids.map(comment)} onCreateComment={() => {}} />;
     await render(drawing(['a']));
     // The frame laid out as a browser would, wide enough for a card that moves with its part.
-    const surface = host.querySelector<HTMLElement>('.ndr-surface')!;
-    Object.defineProperty(surface, 'clientWidth', { configurable: true, value: FRAME.width });
-    Object.defineProperty(surface, 'clientHeight', { configurable: true, value: FRAME.height });
+    layOutFrame();
     await zoomIn();
     await act(async () => { pointer('pointerdown', part(1), 300, 200); pointer('pointerup', part(1), 300, 200); });
     const card = () => host.querySelector<HTMLElement>('.ndr-card')!;
@@ -536,6 +543,133 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(at(pin()).x).toBeCloseTo(pin0.x + 120, 3);
   });
 
+  /** Cards laid out at `w` × `h` (happy-dom lays out nothing). */
+  const sizeCards = (w: number, h: number) => {
+    const proto = HTMLElement.prototype;
+    const was = { width: Object.getOwnPropertyDescriptor(proto, 'offsetWidth')!, height: Object.getOwnPropertyDescriptor(proto, 'offsetHeight')! };
+    Object.defineProperty(proto, 'offsetWidth', { configurable: true, get(this: HTMLElement) { return this.classList.contains('ndr-card') ? w : was.width.get!.call(this); } });
+    Object.defineProperty(proto, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.classList.contains('ndr-card') ? h : was.height.get!.call(this); } });
+    restore.push(() => { Object.defineProperty(proto, 'offsetWidth', was.width); Object.defineProperty(proto, 'offsetHeight', was.height); });
+  };
+  /** The eases started on the open card: their keyframes. */
+  const watchCardEases = () => {
+    const eases: Keyframe[][] = [];
+    const proto = Element.prototype as Element & { animate: Element['animate'] };
+    const was = Object.getOwnPropertyDescriptor(proto, 'animate');
+    proto.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null) {
+      if (this.classList.contains('ndr-card')) eases.push(frames as Keyframe[]);
+      return { cancel() {}, finish() {} } as unknown as Animation;
+    };
+    restore.push(() => { if (was) Object.defineProperty(proto, 'animate', was); });
+    return eases;
+  };
+  const CARD = { width: 240, height: 120 };
+  type Box = { left: number; top: number; width: number; height: number };
+  /** The open card where it shows now: its place plus what the moving camera added. */
+  const cardBox = (): Box => {
+    const el = host.querySelector<HTMLElement>('.ndr-card')!;
+    const [tx = 0, ty = 0] = (el.style.translate || '0px 0px').split(' ').map(parseFloat);
+    return { left: parseFloat(el.style.left) + tx, top: parseFloat(el.style.top) + ty, ...CARD };
+  };
+  /** Part `i` on screen now. */
+  const partBox = (i: number): Box => {
+    const r = part(i), v = view();
+    const n = (name: string) => Number(r.getAttribute(name));
+    return { left: v.x + n('x') * v.scale, top: v.y + n('y') * v.scale, width: n('width') * v.scale, height: n('height') * v.scale };
+  };
+  /** How far the card lies over the part (0: clear of it). */
+  const overlap = (a: Box, b: Box) => Math.max(0, Math.min(
+    Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left),
+    Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top)));
+  const sideOf = (c: Box, p: Box) => c.left >= p.left + p.width - 1 ? 'right' : c.left + c.width <= p.left + 1 ? 'left'
+    : c.top >= p.top + p.height - 1 ? 'below' : c.top + c.height <= p.top + 1 ? 'above' : 'over';
+  // (happy-dom's WheelEvent keeps neither the modifier keys nor the pointer: set as a browser sets them.)
+  const ctrlWheel = (x: number, y: number) => act(async () => {
+    const event = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    for (const [k, value] of Object.entries({ ctrlKey: true, clientX: x, clientY: y })) Object.defineProperty(event, k, { value });
+    canvas().dispatchEvent(event);
+  });
+  /** Opens the card of the part on the left (it has room on its right), with the frame laid out. */
+  const openLeftPartCard = async () => {
+    sizeCards(CARD.width, CARD.height);
+    await review();
+    layOutFrame();
+    const index = host.querySelector('[data-native-focus][aria-label="panel Client"]')!.getAttribute('data-native-focus')!;
+    await click(part(Number(index)), 300, 380);
+    expect(host.querySelector('.ndr-card')).not.toBeNull();
+    return Number(index);
+  };
+
+  test('an open card stays beside its part, on one side, through a zoom and a pan, with no render per move and no jump at rest (was: it slid onto its part, then jumped)', async () => {
+    const eases = watchCardEases();
+    const i = await openLeftPartCard();
+    const side = sideOf(cardBox(), partBox(i));
+    expect(side).toBe('right');
+    // Zoom about the middle of the part: it grows on both sides, and its card's side still has room.
+    const p = partBox(i);
+    const before = commits;
+    let last = cardBox();
+    for (let n = 0; n < 3; n++) {
+      await ctrlWheel(p.left + p.width / 2, p.top + p.height / 2);
+      last = cardBox();
+      expect(overlap(last, partBox(i))).toBeLessThanOrEqual(1);
+      expect(sideOf(last, partBox(i))).toBe(side);
+    }
+    expect(view().scale).toBeGreaterThan(2.5);
+    expect(commits - before).toBe(0);
+    await wait(400);
+    // At rest: where the moving camera left it.
+    expect(Math.hypot(cardBox().left - last.left, cardBox().top - last.top)).toBeLessThanOrEqual(2);
+    // A pan with the hand.
+    await act(async () => { pointer('pointerdown', empty(), 500, 300); });
+    const panned = commits;
+    for (let n = 1; n <= 10; n++) {
+      await act(async () => { pointer('pointermove', empty(), 500 - n * 6, 300 + n * 4); });
+      last = cardBox();
+      expect(overlap(last, partBox(i))).toBeLessThanOrEqual(1);
+      expect(sideOf(last, partBox(i))).toBe(side);
+    }
+    expect(commits - panned).toBe(0);
+    await act(async () => { pointer('pointerup', empty(), 440, 340); });
+    await wait(400);
+    expect(Math.hypot(cardBox().left - last.left, cardBox().top - last.top)).toBeLessThanOrEqual(2);
+    expect(eases).toHaveLength(0);
+  });
+
+  test('a zoom that leaves no room on its card’s side keeps the side while it moves, and at rest eases the card to its new side from where it was', async () => {
+    const eases = watchCardEases();
+    const i = await openLeftPartCard();
+    // Zoom about the part's left edge: it grows to the right, past the room its card had there.
+    const p = partBox(i);
+    let last = cardBox();
+    for (let n = 0; n < 3; n++) {
+      await ctrlWheel(p.left + 1, p.top + p.height / 2);
+      last = cardBox();
+      expect(overlap(last, partBox(i))).toBeLessThanOrEqual(1);
+      expect(sideOf(last, partBox(i))).toBe('right');
+    }
+    await wait(400);
+    const rest = cardBox();
+    expect(sideOf(rest, partBox(i))).not.toBe('right');
+    expect(overlap(rest, partBox(i))).toBeLessThanOrEqual(1);
+    // Eased from where the moving camera left it, never a jump.
+    expect(eases).toHaveLength(1);
+    const [dx = 0, dy = 0] = String(eases[0]![0]!.translate).split(' ').map(parseFloat);
+    expect(Math.hypot(rest.left + dx - last.left, rest.top + dy - last.top)).toBeLessThanOrEqual(2);
+    expect(String(eases[0]![1]!.translate)).toBe('0px 0px');
+  });
+
+  test('under reduced motion the card takes its new side at rest at once', async () => {
+    restore.push(preferReducedMotion());
+    const eases = watchCardEases();
+    const i = await openLeftPartCard();
+    const p = partBox(i);
+    for (let n = 0; n < 3; n++) await ctrlWheel(p.left + 1, p.top + p.height / 2);
+    await wait(400);
+    expect(sideOf(cardBox(), partBox(i))).not.toBe('right');
+    expect(eases).toHaveLength(0);
+  });
+
   test('a drag let go past a bound springs back to it', async () => {
     await review();
     const fit = view();
@@ -563,7 +697,6 @@ describe.if(hasDom)('diagram canvas motion', () => {
     expect(view()).toEqual(released);
   });
 
-  const click = (target: Element, x: number, y: number) => act(async () => { pointer('pointerdown', target, x, y); pointer('pointerup', target, x, y); });
 
   test('a double click never closes an editor that holds words: the part still zooms, the words stay', async () => {
     restore.push(preferReducedMotion());
@@ -578,6 +711,94 @@ describe.if(hasDom)('diagram canvas motion', () => {
     });
     await click(part(1), 301, 200);
     expect(host.querySelector<HTMLTextAreaElement>('.ndr-card textarea')?.value).toBe('Retry here?');
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  const type = (textarea: HTMLTextAreaElement, words: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, words);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const doubleClick = async (target: Element) => { await click(target, 300, 200); await click(target, 301, 200); };
+  const editor = () => host.querySelector<HTMLTextAreaElement>('.ndr-card textarea');
+
+  test('an editor with words written in it, then a double click on its part: it stays open with its words and the part zooms (was: its first click closed it)', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    await click(part(1), 300, 200);
+    await type(editor()!, 'Retry here?');
+    await wait(400);
+    await doubleClick(part(1));
+    expect(editor()?.value).toBe('Retry here?');
+    expectFocusOn(editor(), 'the comment editor');
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('an empty editor, then a double click on its part: it closes and the part zooms, as before', async () => {
+    restore.push(preferReducedMotion());
+    await review();
+    const fit = view();
+    await click(part(1), 300, 200);
+    expect(editor()).not.toBeNull();
+    await wait(400);
+    await doubleClick(part(1));
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('an editor with words on one part, then a double click on another part: the editor stays closed, the other part zooms, the words wait for their part', async () => {
+    restore.push(preferReducedMotion());
+    const selected: (string | null)[] = [];
+    await render(<NativeDiagramReview source={source} onCreateComment={() => {}} onSelectPart={p => { selected.push(p ? p.id : null); }} />);
+    const fit = view();
+    await click(part(1), 300, 200);
+    const label = host.querySelector('.ndr-card')!.getAttribute('aria-label');
+    await type(editor()!, 'Retry here?');
+    await wait(400);
+    const other = Number(host.querySelector('[data-native-focus][aria-label="panel Client"]')!.getAttribute('data-native-focus')!);
+    expect(other).not.toBe(1);
+    const first = part(1).closest('[data-native-hit]')!;
+    const firstId = selected[selected.length - 1];
+    expect(firstId).not.toBeNull();
+    const before = selected.length;
+    await doubleClick(part(other));
+    expect(editor()).toBeNull();
+    expect(selected.slice(before).includes(firstId)).toBe(false);
+    expect(view().scale).toBeGreaterThan(fit.scale);
+    expect(first.hasAttribute('data-selected')).toBe(false);
+    // Its own part brings the editor back with the words.
+    await wait(400);
+    await click(part(1), 300, 200);
+    expect(host.querySelector('.ndr-card')!.getAttribute('aria-label')).toBe(label);
+    expect(editor()?.value).toBe('Retry here?');
+  });
+
+  test('a question with words written in it, then a double click on a part: the question stays open with its words and the part zooms', async () => {
+    restore.push(preferReducedMotion());
+    await render(<NativeDiagramReview source={source} onCreateComment={() => {}} onAskAI={() => {}} />);
+    const fit = view();
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-native-ask]')!.click(); });
+    const question = () => host.querySelector<HTMLTextAreaElement>('.ndr-ask textarea');
+    await type(question()!, 'Why two hops?');
+    await wait(400);
+    await doubleClick(part(1));
+    expect(question()?.value).toBe('Why two hops?');
+    expect(view().scale).toBeGreaterThan(fit.scale);
+  });
+
+  test('an edit of a saved comment, then a double click on its part: the edit stays open with its words and the part zooms', async () => {
+    restore.push(preferReducedMotion());
+    const saved = { id: 'c1', text: 'Check the retry', anchor: { kind: 'panel' as const, id: 'server', title: 'Server', x: .5, y: .5 } };
+    await render(<NativeDiagramReview source={source} comments={[saved]} onCreateComment={() => {}} onEditComment={() => {}} />);
+    const fit = view();
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-native-comment="c1"]')!.click(); });
+    const edit = [...host.querySelectorAll<HTMLButtonElement>('.ndr-card button')].find(b => b.textContent === 'Edit')!;
+    await act(async () => { edit.click(); });
+    await type(editor()!, 'Check the retry budget');
+    await wait(400);
+    const server = host.querySelector('[data-native-focus][aria-label="panel Server"]')!.getAttribute('data-native-focus')!;
+    await doubleClick(part(Number(server)));
+    expect(editor()?.value).toBe('Check the retry budget');
     expect(view().scale).toBeGreaterThan(fit.scale);
   });
 
