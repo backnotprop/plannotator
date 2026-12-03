@@ -9,6 +9,7 @@
 
 import { inboxReplyQuoteExcerpt } from '@plannotator/core/inbox-reply-quote';
 import type { InboxMessageWire, InboxReplyQuote } from '@plannotator/core/inbox-types';
+import { diagramPartQuoteShown } from './ask/diagramPartQuote';
 
 /** The person-facing words of the quote (tooltips and what a screen reader hears). */
 export const REPLY_QUOTE_WORDS = {
@@ -25,8 +26,13 @@ export const REPLY_QUOTE_WORDS = {
 /** The most characters of selected words a quote keeps (the Inbox refuses more: INBOX_MESSAGE_COMMENT_QUOTE_MAX). */
 const SELECTED_MAX = 20_000;
 
-/** The quote's text as its line shows it: the selected words in quotes, else the message's first words. */
+/**
+ * The quote's text as its line shows it: a diagram's part as "Part · Drawing" (its words, ids and file, go to the
+ * agent: ask/diagramPartQuote.ts), the selected words in quotes, else the message's first words.
+ */
 export function quoteLineText(message: Pick<InboxMessageWire, 'author' | 'body'>, words: string | undefined): string {
+  const part = words === undefined ? null : diagramPartQuoteShown(words);
+  if (part) return part;
   if (words !== undefined) return `“${words.replace(/\s+/g, ' ').trim()}”`;
   return inboxReplyQuoteExcerpt(message);
 }

@@ -83,7 +83,10 @@
  *   PLANNOTATOR_PORT   - Fixed port to use (default: random locally, 19432 for remote)
  */
 
-// First import: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
+// First import: the allowed Plannotator settings from the start folder's `.env`
+// files reach process.env before any module reads it (project-env-load.ts).
+import "./project-env-load";
+// Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
@@ -272,6 +275,7 @@ import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxSwarmCommand } from "./inbox-swarm-command";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
@@ -507,6 +511,21 @@ const rawArgs = process.argv.slice(2);
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(capabilityDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "swarm") {
+    const swarmDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxSwarmCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(swarmDataDir),
       }),
     );
   }

@@ -14,6 +14,8 @@ import type { ReplyStart } from './replyStart';
  */
 export function replyRecipientList(input: {
   participants: readonly RecipientPerson[];
+  /** More sessions to offer after the thread's agents: a swarm's members no message names. Never a Remove row. */
+  also?: readonly RecipientPerson[];
   thread: InboxThread;
   askerEnded: boolean;
   asking: AskingSession | null;
@@ -31,9 +33,11 @@ export function replyRecipientList(input: {
   const people: RecipientPerson[] = [...input.participants];
   // An agent the person removed is in no row until they write to it again (core inbox-removed.ts).
   const removed = inboxRemovedNow(thread.messages);
-  const add = (host: string | null, session: string) => {
-    if (!removed.has(session) && !people.some((p) => p.session === session)) people.push({ host, session });
+  const add = (host: string | null, session: string, name?: string | null) => {
+    if (!removed.has(session) && !people.some((p) => p.session === session)) people.push({ host, session, ...(name ? { name } : {}) });
   };
+  // A swarm thread's other members a reply can reach (swarm/useThreadSwarm.tsx `useSwarmParticipants`), after its agents.
+  for (const p of input.also ?? []) add(p.host, p.session, p.name);
   /** Remove on a row (approval "inbox-remove-agent-from-thread"): one of the thread's agents, never the last one. */
   const removable = (session: string) =>
     !!input.removeOn && input.participants.length > 1 && input.participants.some((p) => p.session === session) && inboxCanRemove(thread.messages, session);

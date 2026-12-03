@@ -35,6 +35,8 @@
 @source "../../packages/inbox/plans/**/*.tsx";
 /* Grid: the page of every agent's work (packages/inbox/grid/). */
 @source "../../packages/inbox/grid/**/*.tsx";
+/* Swarm: New message's other agents, a swarm thread's summary row, Ghost button and ghost pane (packages/inbox/swarm/). */
+@source "../../packages/inbox/swarm/**/*.tsx";
 /* Settings → Reviews (packages/inbox/reviewSettings/), and code review's page it hosts (packages/ui/components/settings/). */
 @source "../../packages/inbox/reviewSettings/**/*.tsx";
 /* The shared page frame a plan is drawn in (packages/ui/components/frame: its .tsx and its .ts class recipes, not its
@@ -80,6 +82,10 @@
 @import "../../packages/inbox/plans/planHeader.css";
 @import "../../packages/inbox/grid/grid.css";
 @import "../../packages/inbox/grid/grid-motion.css";
+/* Swarm (packages/inbox/swarm/): its pieces, and the Swarm badge with its motion. */
+@import "../../packages/inbox/swarm/swarm.css";
+@import "../../packages/inbox/swarm/swarmBadge.css";
+@import "../../packages/inbox/swarm/swarmPlan.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */
@@ -101,6 +107,8 @@
 @import "../../packages/inbox/cloudflare.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";
+/* Picking Reviews' rows: the boxes in the PR icons' place and the picks' bar (packages/inbox/pulls/reviewPicks.css). */
+@import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
 @import "../../packages/inbox/recentView.css";
 /* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */

@@ -20,6 +20,7 @@ import { fetchBbPRCard } from "@plannotator/shared/pr-provider";
 import { prCommandRuntime } from "./pr";
 
 import { childEnv } from "@plannotator/shared/child-env";
+import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { withSessionLinearCards } from "@plannotator/shared/linear-cards";
 import { sessionTailnetAskAllowed } from "./session-tailnet";
@@ -60,8 +61,10 @@ export function createBunRefCliRunner(timeoutMs: number = REF_TIMEOUT_MS): RefRu
     const group = process.platform !== "win32";
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      proc = Bun.spawn([cli, ...args], {
-        env: childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1", ...env }),
+      // The CLI by absolute path, also from a folder the Inbox's PATH lacks (packages/shared/cli-lookup.ts).
+      const { command, env: forgeEnv } = forgeCliSpawn(cli, childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1", ...env }));
+      proc = Bun.spawn([command, ...args], {
+        env: forgeEnv,
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",

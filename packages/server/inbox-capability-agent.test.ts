@@ -7,7 +7,7 @@
  * does not take; the route answering another site's page or a request through a device door.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxCapabilitySwitches, InboxCapabilitySwitchKey } from "@plannotator/core/inbox-types";
+import { inboxCapabilitySwitchesOf, type InboxCapabilitySwitches, type InboxCapabilitySwitchKey } from "@plannotator/core/inbox-types";
 import { capabilityAskOf, capabilityLineText, capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 
@@ -43,6 +43,26 @@ function world() {
 }
 
 const SHELL_NOW = "Agents get the routine action in their next session (a session's tools are listed once, at its start); from a shell it works now: `plannotator routine --help`.";
+
+describe("Swarm in plannotator inbox capability", () => {
+  // Swarm ships hidden (INBOX_SWARM_AGENT_SWITCH_SHOWN): an agent never learns of it here, off or on.
+  for (const on of [false, true]) {
+    test(`hidden from agents while it is ${on ? "on" : "off"}: never listed or turned, and no line for the person`, async () => {
+      const w = world();
+      // As this Inbox's own settings say it: `experimental.swarm`, not a key of its own.
+      Object.assign(w.here, inboxCapabilitySwitchesOf({ board: { on: false }, experimental: { decision_mode: { on: false, env: null }, swarm: { on, env: null } } }));
+      expect(w.here.swarm).toEqual({ on });
+      const listed = await w.call({});
+      expect(listed.content[0]!.text).not.toContain("swarm");
+      expect(Object.keys(listed.structuredContent!.capabilities as object)).not.toContain("swarm");
+      const refused = await w.call({ capability: "swarm", on: !on, thread_id: "msg_work" });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]!.text).toContain("capability: one of");
+      expect(refused.content[0]!.text).not.toContain("swarm");
+      expect([w.here.swarm, w.turns, w.lines]).toEqual([{ on }, [], []]);
+    });
+  }
+});
 
 describe("plannotator inbox capability, on the Inbox's side", () => {
   test("turns one on here: one line for the person, in the thread named", async () => {
