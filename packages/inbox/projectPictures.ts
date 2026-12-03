@@ -4,14 +4,21 @@
  * every list read (api.ts), so a picture set in another window shows here at the next read.
  */
 import { useSyncExternalStore } from 'react';
+import { isInboxOwnFace, isInboxSetFace } from '@plannotator/core/inbox-types';
 import type { MarksChoice } from './listLook';
 import { inboxUrl, machineOf } from './inboxUrl';
 
-/** A project's icon picked with Set icon…: one of the eight colours and a glyph's name (none: its letters). */
+/**
+ * A project's icon picked with Set icon…: one of the eight colours and a glyph's name (none: its letters), or an icon
+ * from the agents' icon sets or a picture an agent animated for it (`face`: `set:<set>/<icon>` or `own:<hash>`).
+ */
 export interface ProjectLook {
   hue: number;
   glyph?: string;
+  face?: string;
 }
+
+const isProjectFace = (value: unknown): value is string => typeof value === 'string' && (isInboxSetFace(value) || isInboxOwnFace(value));
 
 /** What the project menu's Set icon… hands on: a picture file, null to take it away, or an icon (null: the letters). */
 export type ProjectIconPick = File | null | { look: ProjectLook | null };
@@ -27,12 +34,13 @@ interface KnownProject {
 /** A look as a list read brings it, or undefined: anything else (a newer shape, a bad colour) is passed over. */
 function lookOf(value: unknown): ProjectLook | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const { hue, glyph } = value as { hue?: unknown; glyph?: unknown };
+  const { hue, glyph, face } = value as { hue?: unknown; glyph?: unknown; face?: unknown };
   if (typeof hue !== 'number' || !Number.isInteger(hue) || hue < 0 || hue > 7) return undefined;
+  if (isProjectFace(face)) return { hue, face };
   return typeof glyph === 'string' && glyph ? { hue, glyph } : { hue };
 }
 
-const sameLook = (a: ProjectLook | undefined, b: ProjectLook | undefined) => a?.hue === b?.hue && a?.glyph === b?.glyph;
+const sameLook = (a: ProjectLook | undefined, b: ProjectLook | undefined) => a?.hue === b?.hue && a?.glyph === b?.glyph && a?.face === b?.face;
 const projects = new Map<string, KnownProject>();
 let projectsVersion = 0;
 const projectListeners = new Set<() => void>();
@@ -158,6 +166,15 @@ export function defaultPictureUrl(projectId: string, marks: MarksChoice): string
   if (!projectId || (!marks.logo && !marks.github)) return null;
   const query = `v=0-${marks.logo ? 1 : 0}${marks.github ? 1 : 0}${marks.logo ? '&logo=1' : ''}${projects.get(projectId)?.picture === undefined ? '' : '&upload=0'}`;
   return inboxUrl(`/projects/${encodeURIComponent(projectId)}/picture`, query, machineOf(projectId));
+}
+
+/**
+ * A project's icon from the agents' icons (`look.face`), as the project's machine serves it (`face=1`; a linked
+ * machine's through this Inbox's forward). `still`: its first frame, for one an agent animated. `v` is the face, so a
+ * new pick is a new address.
+ */
+export function projectFaceUrl(projectId: string, face: string, still: boolean): string {
+  return inboxUrl(`/projects/${encodeURIComponent(projectId)}/picture`, `face=1${still ? '&still=1' : ''}&v=${encodeURIComponent(face)}`, machineOf(projectId));
 }
 
 /** Tests only. */

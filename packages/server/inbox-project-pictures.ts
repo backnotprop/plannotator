@@ -27,7 +27,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { sniffImageContentType } from "@plannotator/shared/review-image";
-import type { InboxProjectRepo } from "@plannotator/core/inbox-types";
+import { isInboxOwnFace, isInboxSetFace, type InboxProjectRepo } from "@plannotator/core/inbox-types";
 import { readCapped } from "./inbox-card-favicons";
 
 export type ProjectPictureFrom = "upload" | "repo" | "github";
@@ -59,19 +59,28 @@ export interface ProjectPictureOptions {
  * name (`glyph`), or no glyph for the project's letters on that colour. The window keeps the glyphs it offers
  * (packages/inbox/projectGlyphs.tsx); a name it does not know (one a newer Inbox offers, or one since dropped) draws
  * the letters on that colour, so the name is checked here for its shape only.
+ *
+ * Or an icon from the agents' icon sets, or a picture an agent animated for it (`face`: `set:<set>/<icon>` or
+ * `own:<hash>`, as an agent's face, packages/server/inbox-project-faces.ts), drawn in place of the glyph and the
+ * letters; `hue` stays, the colour a one-colour set's icon is drawn on. The route checks that it is kept here.
  */
 export interface ProjectLook {
   hue: number;
   glyph?: string;
+  face?: string;
 }
 const GLYPH_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** A look as the window sends it, or kept on disk: `{ hue, glyph? }`, null for none, undefined when it is neither. */
+/** A look as the window sends it, or kept on disk: `{ hue, glyph?, face? }`, null for none, undefined when it is neither. */
 export function parseProjectLook(value: unknown): ProjectLook | null | undefined {
   if (value === null) return null;
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { hue, glyph } = value as { hue?: unknown; glyph?: unknown };
+  const { hue, glyph, face } = value as { hue?: unknown; glyph?: unknown; face?: unknown };
   if (typeof hue !== "number" || !Number.isInteger(hue) || hue < 0 || hue > 7) return undefined;
+  if (face !== undefined && face !== null) {
+    if (!isInboxSetFace(face) && !isInboxOwnFace(face)) return undefined;
+    return { hue, face };
+  }
   if (glyph === undefined || glyph === null) return { hue };
   if (typeof glyph !== "string" || glyph.length > 40 || !GLYPH_NAME.test(glyph)) return undefined;
   return { hue, glyph };
@@ -269,6 +278,8 @@ export interface ProjectPictures {
   look(projectId: string): ProjectLook | undefined;
   /** Keep the project's icon (null: none, its letters as before) and take its uploaded picture away; false when not saved. */
   setLook(projectId: string, look: ProjectLook | null): boolean;
+  /** The set icons and agents' pictures the projects' icons show (`face`): a picture one shows is never removed. */
+  faces(): Set<string>;
   /** The project's picture in order (uploaded unless `upload` is false, the repo's logo when `logo`, the GitHub owner's when `github`), or null. */
   get(project: { id: string; root: string }, use: { logo: boolean; github: boolean; upload?: boolean; repo: () => InboxProjectRepo | null | Promise<InboxProjectRepo | null> }): Promise<ProjectPicture | null>;
 }
@@ -484,7 +495,7 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
     },
     look(projectId) {
       const kept = lookMap().get(projectId);
-      return kept ? (kept.glyph ? { hue: kept.hue, glyph: kept.glyph } : { hue: kept.hue }) : undefined;
+      return kept ? (kept.face ? { hue: kept.hue, face: kept.face } : kept.glyph ? { hue: kept.hue, glyph: kept.glyph } : { hue: kept.hue }) : undefined;
     },
     setLook(projectId, look) {
       if (!PROJECT_ID.test(projectId)) return false;
@@ -498,6 +509,7 @@ export function createProjectPictures(options: ProjectPictureOptions): ProjectPi
       dropUpload(projectId);
       return true;
     },
+    faces: () => new Set([...lookMap().values()].flatMap((look) => (look.face ? [look.face] : []))),
     async get(project, use) {
       if (use.upload !== false && PROJECT_ID.test(project.id) && uploadTimes().has(project.id)) {
         const upload = readPicture(join(uploadDir, project.id), UPLOAD_TYPES);
