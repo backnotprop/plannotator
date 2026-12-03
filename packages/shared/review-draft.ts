@@ -43,7 +43,9 @@ export interface ReviewDraftKeys {
   patchKey: string;
   /** Stable review target key; absent on unsupported surfaces. */
   targetKey?: string | null;
-  /** Prefix for this target's remembered patch keys. Older unscoped keys stay on disk. */
+  /** Prefix of this target's scoped patch keys. A target copy remembers those
+   * and bare (unscoped) keys, so a delete reaches both; another target's
+   * scoped keys are never remembered. */
   patchKeyPrefix?: string;
   /** Pre-target local drafts can still be restored on their unchanged patch. */
   legacyPatchKey?: string;
@@ -157,12 +159,15 @@ export function loadReviewDraft(keys: ReviewDraftKeys): ReviewDraftLoadResult {
 const MAX_REMEMBERED_PATCH_KEYS = 64;
 const PATCH_KEY_RE = /^[0-9a-f]{16}$/;
 
-/** Every patch key a stored target copy has been saved under (#1590). */
+/** Every patch key a stored target copy has been saved under (#1590): bare
+ * keys, plus keys scoped by this target's `prefix` (never another target's). */
 function rememberedPatchKeys(stored: Record<string, unknown> | null, prefix = ""): string[] {
   if (!stored) return [];
   const list = Array.isArray(stored.patchKeys) ? stored.patchKeys : [];
   const keys = [...list, stored.patchKey].filter(
-    (k): k is string => typeof k === "string" && k.startsWith(prefix) && PATCH_KEY_RE.test(k.slice(prefix.length)),
+    (k): k is string => typeof k === "string" && (
+      PATCH_KEY_RE.test(k) || (prefix !== "" && k.startsWith(prefix) && PATCH_KEY_RE.test(k.slice(prefix.length)))
+    ),
   );
   return [...new Set(keys)];
 }
@@ -175,9 +180,11 @@ export function saveReviewDraft(keys: ReviewDraftKeys, body: object): boolean {
   if (killedByTombstone(generationOf(body), getDraftTombstoneGeneration(targetKey))) return false;
   // Never let a client-supplied field masquerade as the server's stamps.
   const { patchChanged: _changed, patchKey: _key, patchKeys: _keys, ...clean } = body as Record<string, unknown>;
-  if (keys.legacyPatchKey && Array.isArray(clean.codeAnnotations)) {
+  if (keys.legacyPatchKey && targetKey.startsWith("local-") && Array.isArray(clean.codeAnnotations)) {
     // A local session can visit several comparisons/worktrees. Its sidebar
     // keeps the session's comments, but each target persists only its own.
+    // (Annotate's legacy fallback also sets legacyPatchKey; its file targets
+    // are not stamped.)
     clean.codeAnnotations = clean.codeAnnotations
       .filter((a) => !a.localReviewTarget || a.localReviewTarget === targetKey)
       .map((a) => ({ ...a, localReviewTarget: targetKey }));

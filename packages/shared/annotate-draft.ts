@@ -13,6 +13,10 @@
  *    content key it was saved on, so a delete reaches all of them; the path
  *    key's tombstone guards both keys. All of that is review-draft.ts's dual
  *    key logic, reused verbatim with the content key as the "patch" key.
+ *    The old text-only content key is still read when the file has no copy
+ *    of its own and no file's path copy claims that key
+ *    (`unclaimedContentKey`), and a delete still reaches the text-only keys a
+ *    path copy remembers.
  *  - Per-document copies: every document a session holds comments on other
  *    than its own root (a folder session's files, a single-file session's
  *    linked documents, a plan's linked documents) is saved under that
@@ -43,9 +47,9 @@
  * Runtime-agnostic: node:fs via draft.ts only. Vendored to Pi.
  */
 
-import { realpathSync, statSync } from "fs";
+import { readdirSync, realpathSync, statSync } from "fs";
 import { isAbsolute, resolve as resolvePath } from "path";
-import { contentHash, deleteDraft, getDraftGeneration, loadDraft, saveDraft } from "./draft";
+import { contentHash, deleteDraft, getDraftDir, getDraftGeneration, getDraftTombstoneGeneration, loadDraft, saveDraft } from "./draft";
 import {
   deleteReviewDraft,
   loadReviewDraft,
@@ -59,6 +63,37 @@ import {
 /** Stable draft key for a local file, by absolute path. */
 export function annotateFileDraftKey(absolutePath: string): string {
   return `file-${contentHash(`v1|file|${absolutePath}`)}`;
+}
+
+/** A file's path copy on disk (not its path-scoped content copies). */
+const PATH_COPY_FILE_RE = /^file-[0-9a-f]{16}\.json$/;
+
+/**
+ * The text-only content key, when a single-file session may still read it.
+ * Earlier versions saved a file's draft under the text alone; drafts saved
+ * before path copies existed live only there. Such a copy is offered only
+ * when no file's path copy claims it (`patchKey` / `patchKeys`): a claimed
+ * copy belongs to the file that saved it, and another file with the same
+ * text must not get those comments. A file that already has a path copy (or
+ * its tombstone) never reads it, so a save never moves a copy it did not show.
+ */
+function unclaimedContentKey(contentKey: string, targetKey: string): string | undefined {
+  if (loadDraft(targetKey) || getDraftTombstoneGeneration(targetKey) !== null) return undefined;
+  if (!loadDraft(contentKey)) return undefined;
+  let names: string[];
+  try {
+    names = readdirSync(getDraftDir());
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    if (!PATH_COPY_FILE_RE.test(name)) continue;
+    const stored = loadDraft(name.slice(0, -".json".length)) as { patchKey?: unknown; patchKeys?: unknown } | null;
+    if (!stored) continue;
+    if (stored.patchKey === contentKey) return undefined;
+    if (Array.isArray(stored.patchKeys) && stored.patchKeys.includes(contentKey)) return undefined;
+  }
+  return contentKey;
 }
 
 /**
@@ -459,10 +494,15 @@ export function createAnnotateDraftSession(options: AnnotateDraftSessionOptions)
   const contentKey = contentHash(options.draftSource);
   const targetKey = options.filePath ? annotateFileDraftKey(options.filePath) : null;
   const patchKeyPrefix = targetKey ? `${targetKey}-content-` : "";
+  // A single file reads the old text-only copy only when no file claims it
+  // and it has no copy of its own; the next save moves it under this file's
+  // keys (review-draft.ts `legacyPatchKey`).
+  const legacyPatchKey = targetKey ? unclaimedContentKey(contentKey, targetKey) : undefined;
   const keys: ReviewDraftKeys = {
     patchKey: `${patchKeyPrefix}${contentKey}`,
     targetKey,
     patchKeyPrefix,
+    ...(legacyPatchKey ? { legacyPatchKey } : {}),
   };
   const store = options.documents
     ? createDocumentDraftStore({
