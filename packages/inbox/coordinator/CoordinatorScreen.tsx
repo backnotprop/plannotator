@@ -4,9 +4,9 @@
  * its list beside it; or, while open, its own page in the chat's place. Any other thread, or the switch off: the pane
  * as it is. Wired in thread/ThreadSlot.tsx by `withCoordinator` around the pane.
  *
- * Opened from its sidebar entry the chat takes the whole room (the Inbox's own full screen: the list steps aside), as
- * the drawn screen has it. A phone has no room beside the chat: the list is behind a "Threads" toggle above the
- * messages instead.
+ * Beside the coordinator's list the Inbox list steps aside (drawn and hidden, as full screen keeps it; the sidebar
+ * stays), as the drawn screen has it. The chat opens on its summary. A phone has no room beside the chat: the list is
+ * behind a "Threads" toggle above the messages instead.
  */
 import { cloneElement, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -22,28 +22,28 @@ interface ScreenProps {
   phone: boolean;
   /** Opens a thread in the Inbox. */
   open: (thread: string) => void;
-  /** The Inbox's full screen for the open thread. */
-  full?: (on: boolean) => void;
 }
 
-/** The chat to open in full screen once it is on screen (its sidebar entry's press). */
-let fullFor: string | null = null;
-export const openCoordinatorChat = (thread: string, go: () => void) => {
-  fullFor = thread;
-  go();
-};
+/** Once per chat opened: the pane shows its top, where "Since you were last here" is, after the thread's own landing. */
+function useSummaryFirst(threadId: string, on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => {
+      const body = document.querySelector(`section.ib-pane[data-thread-id="${CSS.escape(threadId)}"] [data-coordinator-since]`);
+      body?.scrollIntoView({ block: 'start' });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [threadId, on]);
+}
 
-function Screen({ pane, thread, phone, open, full }: ScreenProps & { pane: ReactElement<{ notice?: ReactNode }> }) {
+function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<{ notice?: ReactNode }> }) {
   const coordinators = useCoordinators();
   const coordinator = coordinatorOfChat(coordinators, thread.thread_id);
   const lines = useCoordinatorLines(coordinator);
   const pageOpen = useCoordinatorPageOpen(thread.thread_id);
   const [listOpen, setListOpen] = useState(false);
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
-  useEffect(() => {
-    if (coordinator && fullFor === thread.thread_id && !phone) full?.(true);
-    if (fullFor === thread.thread_id) fullFor = null;
-  }, [coordinator, thread.thread_id, phone, full]);
+  useSummaryFirst(thread.thread_id, !!coordinator?.summary);
   // Another thread opened: the page closes.
   useEffect(() => () => openCoordinatorPage(null), [thread.thread_id]);
   // One shape whatever the record says, so the thread's pane is never drawn anew when a chat becomes a coordinator's,

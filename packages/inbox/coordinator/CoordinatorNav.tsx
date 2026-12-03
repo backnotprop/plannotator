@@ -1,7 +1,7 @@
 /**
  * The sidebar's entries for coordinators (docs/agent-guides/inbox-coordinator.md): one per coordinator chat, under
  * Inbox, only while the `coordinator` switch is on. Its name, and how many of its threads need the person. A press
- * opens the chat as the coordinator screen (full screen: CoordinatorScreen.tsx).
+ * opens the chat as the coordinator screen (CoordinatorScreen.tsx).
  */
 import { useSyncExternalStore } from 'react';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -9,7 +9,6 @@ import { readRoute } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
-import { openCoordinatorChat } from './CoordinatorScreen';
 import { useCoordinators } from './coordinatorStore';
 import { useCoordinatorLines } from './useCoordinatorLines';
 
@@ -26,7 +25,7 @@ function Entry({ coordinator, open, wrap }: { coordinator: InboxCoordinator; ope
   const lines = useCoordinatorLines(coordinator);
   const waiting = lines.lines.filter((l) => l.place.group === 'needs_you').length;
   const on = open === coordinator.thread_id;
-  const go = () => openCoordinatorChat(coordinator.thread_id, () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id }));
+  const go = () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id });
   return (
     <button type="button" className={`ib-nav ib-co-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} onClick={wrap(go)} data-coordinator-nav={coordinator.id}>
       <Icon name="layers" />

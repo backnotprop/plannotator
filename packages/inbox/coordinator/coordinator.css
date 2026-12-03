@@ -4,6 +4,10 @@
  * dark follow the theme. A linked or hovered line steps its background (never an outline); a pointed line takes the
  * list's own fading fill (`ib-rws-flash-a/b`, inbox.css); reduced motion: a plain brief background step.
  */
+/* Beside the coordinator's list the Inbox list steps aside, drawn and hidden as full screen keeps it (inbox.css
+   `data-thread-full`): J/K still read its order; the sidebar stays. */
+.pn-inbox .ib-main:has(> :is(.ib-co-side, .ib-co-page)) { position: relative; }
+.pn-inbox .ib-main:has(> :is(.ib-co-side, .ib-co-page)) > .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
 .ib-co-side {
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
@@ -70,8 +74,8 @@
 .pn-inbox .ib-co-link:hover { text-decoration: underline; }
 
 /* Under the message a thread came from: one line each. */
-.ib-co-under { margin-top: 6px; display: grid; gap: 2px; }
-.ib-co-tline-w { display: grid; gap: 6px; }
+.ib-co-under { margin-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.ib-co-tline-w { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .ib-co-tline {
   --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
   display: flex; align-items: center; gap: 7px; width: 100%; min-height: 30px; padding: 0 8px 0 2px; border: 0; border-radius: 6px;
@@ -145,7 +149,7 @@
 .ib-co-area:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-co-editbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .ib-co-fail { color: var(--co-red); font-size: var(--ib-fs-12-5, 12.5px); }
-.ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; border-top: 1px solid var(--ib-pane-line, var(--border)); }
+.ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; border-top: 1px solid var(--ib-pane-line, var(--border)); white-space: nowrap; }
 .ib-co-set:last-child { border-bottom: 1px solid var(--ib-pane-line, var(--border)); }
 .ib-co-set select { border: 0; background: none; color: var(--foreground); font: inherit; text-align: right; cursor: pointer; padding: 4px 2px; border-radius: 6px; }
 .ib-co-set select:hover { background: var(--muted); }
@@ -156,7 +160,7 @@
 .ib-co-seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; cursor: pointer; }
 .ib-co-seg button[aria-pressed="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent); }
 .ib-co-seg button:focus-visible { outline: 2px solid var(--ring); }
-.ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-pane-line, var(--border)); }
+.ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-pane-line, var(--border)); white-space: nowrap; }
 .pn-inbox .ib-co-stopbtn { padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 600; cursor: pointer; }
 .pn-inbox .ib-co-stopbtn:hover { color: var(--co-red); }
 .ib-co-act { flex: none; width: 400px; overflow-y: auto; padding: 24px 20px; border-left: 1px solid var(--ib-pane-line, var(--border)); font-size: var(--ib-fs-13, 13px); }

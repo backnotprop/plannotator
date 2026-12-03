@@ -36,7 +36,7 @@ export function CoordinatorMark({ mark, seed }: { mark: Mark; seed: string }) {
     <span className="ib-co-mark" data-co-mark={mark}>
       {mark === 'question' ? (
         <span className="ib-mk ib-co-ask">
-          <RexMark mark={{ state: 'blocked', kind: 'question' }} seed={seed} size={16} />
+          <RexMark mark={{ state: 'blocked', kind: 'question' }} seed={seed} size={30} />
         </span>
       ) : mark === 'stuck' ? (
         <Icon name="xCircle" size={14} />
