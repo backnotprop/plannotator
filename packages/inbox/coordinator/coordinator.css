@@ -127,24 +127,28 @@
 .ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
 .ib-co-since-t { flex: 1; min-width: 0; }
 /* The person's ×: always in the line's box at its end (so the text never moves or wraps when it shows), shown while the
-   line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px by the line's whole height:
-   there a line's padding makes one line of text 44 px tall (every line the same space above and below, so one line's
-   target never covers the next's; the block's top margin gives way to it), and the × sits 10 px further in, a gutter
-   the text wraps before (8 gap + 10 + 20 + the line's 6 px end padding = 44), so a tap on the words never clears. */
+   line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px wide by its own line's
+   whole height: there a line keeps 5 px above and below its text (one line about 29 px; a wrapped one grows by its
+   lines), so the lines stay compact and one line's target meets the next's without covering it, and the × sits 10 px
+   further in, a gutter the text wraps before (8 gap + 10 + 20 + the line's 6 px end padding = 44), so a tap on the
+   words never clears. "Clear" there stands 8 px below the last line, 28 px tall, its target reaching 8 px above and
+   below (44 px) without touching that line's. */
 .pn-inbox .ib-co-x {
   flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 1.45em; margin-inline-start: 4px; padding: 0; border: 0; border-radius: 4px; background: none;
   color: var(--muted-foreground); cursor: pointer; opacity: 0;
 }
-.ib-co-pres-lines[data-co-touch] { margin-top: 0; }
-.ib-co-pres-lines[data-co-touch] .ib-co-since-l { position: relative; padding-block: calc((44px - 1.45em) / 2); }
+.ib-co-pres-lines[data-co-touch] .ib-co-since-l { position: relative; padding-block: 5px; }
 .pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x { margin-inline-start: 10px; }
 .pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
+.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-clearall { position: relative; height: 28px; margin-top: 8px; }
+.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-clearall::after { content: ""; position: absolute; inset: -8px 0; }
 @media (pointer: coarse) {
-  .ib-co-pres-lines { margin-top: 0; }
-  .ib-co-since-l { position: relative; padding-block: calc((44px - 1.45em) / 2); }
+  .ib-co-since-l { position: relative; padding-block: 5px; }
   .pn-inbox .ib-co-x { margin-inline-start: 10px; }
   .pn-inbox .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
+  .pn-inbox .ib-co-pres-lines .ib-co-clearall { position: relative; height: 28px; margin-top: 8px; }
+  .pn-inbox .ib-co-pres-lines .ib-co-clearall::after { content: ""; position: absolute; inset: -8px 0; }
 }
 .pn-inbox .ib-co-x:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
 .pn-inbox .ib-co-x:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
