@@ -100,6 +100,8 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
       return { ok: true, session, ref: session };
     },
     sessions: async () => null,
+    // Codex's host puts a reply in as a turn on the thread it runs (inbox-launch-codex.ts `deliver`).
+    ...(agent === "codex" ? { deliver: async () => "delivered" as const } : {}),
     live: () => ({ busy: null, busySince: null, polls: 0 }),
     resume: async () => ({ ...nothing, failure: null }),
     stop: async () => nothing,

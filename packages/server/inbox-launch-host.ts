@@ -351,11 +351,11 @@ export interface LaunchHost {
    * Make the session for a launch, with the person's login env. No first turn: the root is moved to the
    * session (`settleLaunch`) and its own channel delivers it (but see `startsWithTurn`). It writes its own start.log entries.
    * `wrote`: the agent of an earlier, cut-short start already wrote in the launch's thread (T3 Code): take that session,
-   * never start a second.
+   * never start a second. `message`: the launched message's id (Orca: a Codex chat's first prompt names it).
    */
   start(
     launch: InboxLaunchRecord,
-    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean },
+    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean; message?: string },
   ): Promise<{ ok: true; session: string; ref: string; inner?: InboxLaunchInner; declined?: string; declined_effort?: string } | ({ ok: false; away?: LaunchStartAway; why?: LaunchStartWhy; declined?: string; declined_effort?: string } & LaunchStartFailure)>;
   /**
    * Start in Rex (Settings → Agents' "Start new agents in"): the agent's ordinary interactive command, for a Rex tab

@@ -1,8 +1,8 @@
 /**
  * Start an agent in Orca: Settings → Agents' "Start new agents in" Orca, as T3 Code is. New message starts the
- * person's Claude Code as a new Orca chat in the project's folder, with the Inbox's first turn as its prompt and the
- * person's model and effort; a folder Orca has no project for is added first. When Orca isn't open or says no, the
- * agent starts in the background and the line says why. The other agents keep starting as they did.
+ * person's Claude Code or Codex as a new Orca chat in the project's folder, with a fixed first prompt and the person's
+ * model and effort; a folder Orca has no project for is added first. When Orca isn't open or says no, the agent starts
+ * in the background and the line says why. OpenCode and Pi keep starting as they did.
  *
  * The launch engine and the real Orca runner against the Orca stand-in (tests/helpers/fake-orca.ts: an `orca` that
  * answers `status`, `repo list`, `repo add` and `agent launch` as Orca 1.4.281's CLI does), in a scratch home and data
@@ -13,11 +13,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_ORCA_TOO_OLD, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
-import { INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
+import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } from "@plannotator/shared/inbox/connection";
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
+import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs, orcaReadPrompt } from "./inbox-launch-orca";
 import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 
@@ -264,7 +264,7 @@ describe("Start new agents in Orca", () => {
     // Orca was never asked: the line says it isn't on this computer (`missing`), not that it didn't start a chat.
     expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ refused: true, missing: true });
     const settings = await t.settings();
-    expect(settings).toMatchObject({ orca_here: false, orca_agents: ["claude-code"] });
+    expect(settings).toMatchObject({ orca_here: false, orca_agents: ["claude-code", "codex"] });
     // Not known, so not said: "Orca isn't open on this computer now" needs `orca_open: false`.
     expect(settings).not.toHaveProperty("orca_open");
   });
@@ -324,14 +324,16 @@ describe("Start new agents in Orca", () => {
     expect(t.background).toHaveLength(0);
   });
 
-  test("the Inbox's own agents stay: Codex starts in the background as before, and Orca is never asked", async () => {
-    const t = setup();
-    const root = await t.send("Eight.", "codex", "Eight");
-    await until("the background start", () => t.background.length > 0);
-    expect(t.background[0]!.agent).toBe("codex");
-    expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
-    expect(launches(t.orca!)).toHaveLength(0);
-  });
+  for (const agent of ["opencode", "pi"] as const) {
+    test(`the Inbox's own agents stay: ${agent} starts in the background as before, and Orca is never asked`, async () => {
+      const t = setup();
+      const root = await t.send("Eight.", agent, "Eight");
+      await until("the background start", () => t.background.length > 0);
+      expect(t.background[0]!.agent).toBe(agent);
+      expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
+      expect(launches(t.orca!)).toHaveLength(0);
+    });
+  }
 
   test("with the background chosen, Orca is never asked, and Settings says Orca is here and open", async () => {
     const t = setup({}, "inbox");
@@ -339,7 +341,7 @@ describe("Start new agents in Orca", () => {
     await until("the background start", () => t.background.length > 0);
     expect(launches(t.orca!)).toHaveLength(0);
     expect(t.store.message(root.id)!.launch!.orca).toBeUndefined();
-    expect(await t.settings()).toMatchObject({ orca_here: true, orca_agents: ["claude-code"] });
+    expect(await t.settings()).toMatchObject({ orca_here: true, orca_agents: ["claude-code", "codex"] });
     // Settings waits at most ORCA_SETTINGS_WAIT_MS for `orca status` (a loaded computer may take longer to answer): the
     // answer is there by a later read, and it says Orca is open.
     expect(await until("Orca's answer", async () => (await t.settings()).orca_open !== undefined && t.settings())).toMatchObject({ orca_here: true, orca_open: true });
@@ -357,6 +359,71 @@ describe("Start new agents in Orca", () => {
 });
 
 // #3869: "Start a new one" for an Orca chat whose chat is gone ran `claude --bg` outside Orca, where its person never sees it.
+/** A Codex thread id, as Codex's MCP calls name the thread the chat's Codex runs as. */
+const CODEX_THREAD = "0199c3a2-5b7e-7c1d-9e2f-3a4b5c6d7e8f";
+
+/** The chat's Codex answers in the message's thread as its own Codex thread (its `send_message` with `reply_to`). */
+const codexWrites = (t: ReturnType<typeof setup>, root: { id: string }, body: string, session = CODEX_THREAD, host = "codex") =>
+  t.store.sendMessage({ project_id: t.project.id, reply_to: root.id, author: { kind: "agent", host, session, name: "Codex" }, body, wakes: true }).message;
+
+describe("Codex in Orca", () => {
+  test("Codex starts as an Orca chat with the model and the effort, and its first prompt names the message by its id, never the person's words", async () => {
+    const t = setup();
+    const root = await t.send("Fix the checkout total.", "codex", "Checkout copy", { model: "gpt-5.5", effort: "high" });
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    const [call] = launches(t.orca!);
+    expect(call!.argv).toEqual(expect.arrayContaining(["--agent", "codex", "--surface", "chat", "--json"]));
+    expect(flag(call!.argv, "--worktree")).toBe(`path:${t.shop}`);
+    expect(flag(call!.argv, "--model")).toBe("gpt-5.5");
+    expect(flag(call!.argv, "--effort")).toBe("high");
+    const prompt = flag(call!.argv, "--prompt")!;
+    expect(prompt).toBe(orcaReadPrompt(root.id));
+    expect(prompt).toContain(`read_thread (message_id ${root.id})`);
+    expect(prompt).toContain(INBOX_LAUNCHED_LINE);
+    for (const arg of call!.argv) for (const word of ["Fix the checkout total", "Checkout copy"]) expect(arg).not.toContain(word);
+    // The chat is Orca's, nothing started in the background, and the message waits in the Inbox for the chat's Codex.
+    const settled = t.store.message(root.id)!;
+    expect(settled.to).toMatchObject({ host: "orca", session: FAKE_ORCA_SESSION });
+    expect(settled.delivery).toBeUndefined();
+    expect(settled.launch!.inner).toMatchObject({ agent: "Codex", model: "gpt-5.5" });
+    expect(t.background).toHaveLength(0);
+    expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ started: true });
+  });
+
+  test("once the chat's Codex answers as its own thread, the message and a reply written meanwhile are that thread's, and the message reads delivered", async () => {
+    const t = setup();
+    const root = await t.send("Fix the checkout total.", "codex", "Checkout copy");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    const early = t.store.sendReply(root.id, { words: "Also the tax line.", questions: [], idempotency_key: "early" } as never).reply!;
+    // Another agent's words in the thread move nothing.
+    codexWrites(t, root, "I can look too.", "5b0c7d1e-2f3a-4b5c-8d9e-0f1a2b3c4d5e", "claude-code");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(t.store.message(root.id)!.to).toMatchObject({ host: "orca", session: FAKE_ORCA_SESSION });
+    codexWrites(t, root, "On it: the total drops the cents.");
+    await until("the move", () => t.store.message(root.id)!.to?.host === "codex");
+    const moved = t.store.message(root.id)!;
+    expect(moved.to).toEqual({ host: "codex", session: CODEX_THREAD });
+    expect(moved.delivery).toMatchObject({ state: "delivered", host: "codex", session: CODEX_THREAD });
+    expect(t.store.message(early.id)!.to).toEqual({ host: "codex", session: CODEX_THREAD });
+    // Still Orca's chat: Orca's id is kept, Stop stays Orca's, and its line reads connected.
+    expect(moved.launch!.session_ref).toBe(FAKE_ORCA_SESSION);
+    expect(await t.route(moved.launch!.id, "stop")).toMatchObject({ ok: false, message: INBOX_RUN_IN_ORCA_STOP });
+    t.clock.now += ORCA_CONNECT_WAIT_MS + 1000;
+    expect(t.launch.runOfMessage(root.id)?.state).not.toBe("failed");
+    // The thread is Orca's to run, never the background Codex host's: a reply goes the Codex wake's own way.
+    expect(await t.launch.deliver("codex", CODEX_THREAD, "Also the tax line.")).toBe("queue");
+  });
+
+  test("Orca didn't put the first prompt in: the chat's Codex gets its read line as the mail, still none of the message", async () => {
+    const t = setup({ promptOutcome: "not-delivered" });
+    const root = await t.send("Fix the checkout total.", "codex", "Checkout copy");
+    await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+    await until("the mail", () => t.orca!.mail().length > 0);
+    expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", body: orcaReadPrompt(root.id) })]);
+    expect(t.store.message(root.id)!.delivery).toBeUndefined();
+  });
+});
+
 describe("a reply that starts a new session in place of an Orca chat's", () => {
   const ASKER = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
   /** The reply box's "New Claude Code session" for a Claude Code session that asked; `orcaChat`: the chat it was. */
