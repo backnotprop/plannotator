@@ -852,6 +852,20 @@ export function createInboxLiveSessions(options: {
     sessions.set(session, entry);
   };
 
+  /**
+   * A session the Inbox wakes itself named by its host's own title, read by the Inbox (Antigravity:
+   * inbox-antigravity-title.ts), as a poll names a polling one: `label` given, `title` generated. Never a session
+   * whose connection polls, nor a pinned one.
+   */
+  const nameWakeOnly = (session: string, label: string | null, title: string | null): void => {
+    const entry = sessions.get(session);
+    if (!entry || entry.wakeOnly === undefined || entry.pinned) return;
+    if ((entry.label ?? null) !== label) labelChanges += 1;
+    entry.label = label;
+    if ((entry.title ?? null) !== title) labelChanges += 1;
+    entry.title = title;
+  };
+
   const markOff = (session: string, off: boolean): void => {
     const entry = sessions.get(session);
     if (entry?.wakeOnly !== undefined) setInboxOff(entry, off);
@@ -1639,6 +1653,7 @@ export function createInboxLiveSessions(options: {
     placedSessions,
     stateChanged,
     seenWakeOnly,
+    nameWakeOnly,
     pinCloud,
     liveFor,
     askerLive,
