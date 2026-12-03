@@ -22,6 +22,7 @@ import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
+import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
 import type { MessageReactApi } from '../thread/messageReact';
@@ -712,6 +713,7 @@ export function ThreadMore(
                   </>
                 )}
                 {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
+                <CoordinatorMenuItem thread={thread} />
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />

@@ -86,6 +86,11 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
   expect((await fetch(`${base}/api/inbox/coordinators`, { headers: window })).status).toBe(404);
   expect((await make(window, { thread_id: chat.thread_id, serverSession: server.serverSession })).status).toBe(404);
   expect((await fetch(end, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession }) })).status).toBe(404);
+  // The window's other writes, and the trial's temporary dev route, are not there either.
+  for (const action of ["instructions", "settings", "flags", "dev-set"]) {
+    const res = await fetch(end.replace(/end$/, action), { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, instructions: "x", summary: "x" }) });
+    expect(res.status).toBe(404);
+  }
   expect(existsSync(file)).toBe(false);
   // Nor is the switch named in the settings answer (the window's, a cloud agent's) or a save's answer.
   const settings = async () => ((await (await fetch(`${base}/api/inbox/settings`)).json()) as { experimental: Record<string, unknown> }).experimental;
@@ -110,6 +115,12 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     expect(((await made.json()) as { coordinator: { thread_id: string } }).coordinator.thread_id).toBe(chat.thread_id);
     expect(existsSync(file)).toBe(true);
     await until(() => stream.names.includes("coordinators"));
+    // On, the person's instructions save through the window and are refused to an agent's bare call.
+    const id = ((await (await fetch(`${base}/api/inbox/coordinators`, { headers: window })).json()) as { coordinators: { id: string }[] }).coordinators[0]!.id;
+    const instructions = `${base}/api/inbox/coordinators/${id}/instructions`;
+    expect((await fetch(instructions, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ instructions: "Mine" }) })).status).toBe(403);
+    const saved = await fetch(instructions, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, instructions: "Propose first." }) });
+    expect(((await saved.json()) as { coordinator: { instructions: { text: string } } }).coordinator.instructions.text).toBe("Propose first.");
   } finally {
     await stream.stop();
   }

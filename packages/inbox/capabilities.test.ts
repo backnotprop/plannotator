@@ -122,11 +122,24 @@ describe('event: capabilities', () => {
     expect((grid.settings as { experimental?: unknown }).experimental).toEqual({ ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } });
   });
 
-  test('the coordinator switch turned on: the window takes nothing new, and its frame is not one the window hears', () => {
+  test('the coordinator switch rides in the settings (on while carried, off when a frame leaves it out); only its own frame reads the record again', async () => {
     const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
     const before = { ...OFF, experimental: off } as Held;
-    const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, coordinator: { on: true, env: null } } }), before);
-    expect((on.settings as { experimental?: unknown }).experimental).toEqual(off);
-    expect(INBOX_EVENT_FRAMES as readonly string[]).not.toContain('coordinators');
+    const { coordinatorEvents } = await import('./coordinator/coordinatorEvents');
+    let reads = 0;
+    const stop = coordinatorEvents.subscribe(() => reads++);
+    try {
+      const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, coordinator: { on: true, env: null } } }), before);
+      expect((on.settings as { experimental?: unknown }).experimental).toEqual({ ...off, coordinator: { on: true, env: null } });
+      // The settings decide whether the record is read (coordinatorStore.ts `setCoordinatorSwitch`): a switch frame reads nothing itself.
+      expect(reads).toBe(0);
+      const offAgain = hear(JSON.stringify({ board: { on: false }, experimental: off }), on.settings as Held);
+      expect((offAgain.settings as { experimental?: { coordinator?: unknown } }).experimental?.coordinator).toBeUndefined();
+      expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('coordinators');
+      dispatchInboxFrame({ name: 'coordinators', data: '{}', id: null }, {} as InboxEventHandlers);
+      expect(reads).toBe(1);
+    } finally {
+      stop();
+    }
   });
 });

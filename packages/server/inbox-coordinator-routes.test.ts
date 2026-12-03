@@ -26,7 +26,11 @@ const ROOTS: Record<string, Root> = {
   msg_chat2: { id: "msg_chat2", thread_id: "msg_chat2", started_by_person: true, launch: { id: "lch_2" } },
   msg_agent: { id: "msg_agent", thread_id: "msg_agent" },
   msg_typed: { id: "msg_typed", thread_id: "msg_typed", started_by_person: true },
+  msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
+  msg_a: { id: "msg_a", thread_id: "msg_a" },
+  msg_b: { id: "msg_b", thread_id: "msg_b" },
 };
+const PROJECTS = new Set(["prj_a", "prj_b"]);
 
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
@@ -38,6 +42,8 @@ function setup(start: { on?: boolean } = {}) {
     on: () => state.on,
     coordinators,
     root: (threadId) => ROOTS[threadId] ?? null,
+    knownAgent: (host) => ["claude-code", "codex", "pi", "opencode"].includes(host),
+    projectExists: (id) => PROJECTS.has(id),
     fromDeviceDoor: (req) => doors.has(req),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
@@ -143,5 +149,125 @@ describe("on", () => {
     expect((await call(`/api/inbox/coordinators/${made.id}/end`, { body: {}, window: false }))?.status).toBe(403);
     expect(coordinators.get(made.id)?.ended_at).toBeUndefined();
     expect((await call("/api/inbox/coordinators", { method: "DELETE" }))?.status).toBe(405);
+  });
+});
+
+describe("the person's parts and the trial's dev route", () => {
+  const made = (coordinators: ReturnType<typeof setup>["coordinators"]) => coordinators.make({ thread_id: "msg_chat", name: null }).id;
+  const at = (id: string, action: string) => `/api/inbox/coordinators/${id}/${action}`;
+
+  test("every write is the window's and is 404 while off or through a door", async () => {
+    const { call, coordinators, state } = setup();
+    const id = made(coordinators);
+    const bodies: [string, Record<string, unknown>][] = [
+      ["instructions", { instructions: "Mine" }],
+      ["settings", { settings: { max_open: 2 } }],
+      ["flags", { thread_id: "msg_x", question_id: "q1", decision: "kept" }],
+      ["dev-set", { summary: "From an agent" }],
+    ];
+    for (const [action, body] of bodies) {
+      expect((await call(at(id, action), { body, window: false }))?.json.code).toBe("window_only");
+      expect((await call(at(id, action), { body, door: true }))?.status).toBe(404);
+      state.on = false;
+      expect((await call(at(id, action), { body }))?.status).toBe(404);
+      state.on = true;
+      expect((await call(at(id, action), { method: "GET" }))?.status).toBe(405);
+    }
+    const after = coordinators.get(id)!;
+    expect([after.instructions, after.settings, after.summary]).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("instructions: cleaned, kept across a new store, refused past the cap, cleared by null", async () => {
+    const { call, coordinators, dir } = setup();
+    const id = made(coordinators);
+    const saved = await call(at(id, "instructions"), { body: { instructions: `  Propose first.\r\n\tAt most two.\u0007${String.fromCharCode(0x202e)}\n\n\n\nBilling: tell me.  ` } });
+    expect(saved?.json.coordinator.instructions.text).toBe("Propose first.\n At most two.\n\nBilling: tell me.");
+    expect(createInboxCoordinators(dir).get(id)?.instructions?.text).toBe("Propose first.\n At most two.\n\nBilling: tell me.");
+    expect((await call(at(id, "instructions"), { body: { instructions: "x".repeat(4001) } }))).toMatchObject({ status: 422, json: { field: "instructions" } });
+    expect((await call(at(id, "instructions"), { body: { instructions: 5 } }))?.status).toBe(422);
+    expect(coordinators.get(id)?.instructions?.text).toBe("Propose first.\n At most two.\n\nBilling: tell me.");
+    expect((await call(at(id, "instructions"), { body: { instructions: null } }))?.json.coordinator.instructions).toBeUndefined();
+  });
+
+  test("settings: each field checked, the rest kept, defaults until changed", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const one = await call(at(id, "settings"), { body: { settings: { max_open: 2, before_start: "proposes" } } });
+    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, max_open: 2, before_start: "proposes", looks_after: "all" });
+    const two = await call(at(id, "settings"), { body: { settings: { starts_with: "codex", looks_after: ["prj_a", "prj_a", " prj_b "] } } });
+    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", max_open: 2, before_start: "proposes", looks_after: ["prj_a", "prj_b"] });
+    for (const settings of [
+      { max_open: 0 },
+      { max_open: 13 },
+      { max_open: 2.5 },
+      { before_start: "asks" },
+      { starts_with: "Claude Code" },
+      { starts_with: "x".repeat(41) },
+      { looks_after: [] },
+      { looks_after: Array.from({ length: 51 }, (_, i) => `prj_${i}`) },
+      { looks_after: "some" },
+      // Well formed, but not an agent the Inbox knows, or not one of its projects.
+      { starts_with: "nobody" },
+      { looks_after: ["prj_a", "prj_gone"] },
+      { colour: "red" },
+      null,
+    ]) {
+      expect((await call(at(id, "settings"), { body: { settings } }))?.status).toBe(422);
+    }
+    expect(coordinators.get(id)?.settings?.max_open).toBe(2);
+    expect(coordinators.get(id)?.settings?.looks_after).toEqual(["prj_a", "prj_b"]);
+  });
+
+  test("the dev route adds only threads on this computer: one unknown thread refuses the whole add", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const res = await call(at(id, "dev-set"), { body: { add: [{ thread_id: "msg_a" }, { thread_id: "msg_elsewhere" }] } });
+    expect(res).toMatchObject({ status: 422, json: { code: "validation_error", field: "thread_id" } });
+    expect(coordinators.get(id)?.managed).toEqual([]);
+  });
+
+  test("flags: the person dismisses or keeps what the coordinator flagged; an ended coordinator takes no writes", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const set = await call(at(id, "dev-set"), {
+      body: { add: [{ thread_id: "msg_dry", from_message_id: "msg_say" }], flags: [{ thread_id: "msg_dry", question_id: "msg_q1", why: "The run moved to Studio.", question: "Which Node version?" }] },
+    });
+    expect(set?.json.coordinator.managed[0].flagged[0]).toMatchObject({ question_id: "msg_q1", why: "The run moved to Studio.", question: "Which Node version?", decision: null });
+    const kept = await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1", decision: "kept" } });
+    expect(kept?.json.coordinator.managed[0].flagged[0]).toMatchObject({ decision: "kept", decided_at: expect.any(String) });
+    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q2", decision: "kept" } }))).toMatchObject({ status: 404, json: { code: "flag_not_found" } });
+    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1", decision: "later" } }))?.status).toBe(422);
+    coordinators.end(id);
+    expect((await call(at(id, "instructions"), { body: { instructions: "x" } }))).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
+    expect((await call(at(id, "dev-set"), { body: { summary: "x" } }))?.json.code).toBe("coordinator_ended");
+  });
+
+  test("the dev route: the coordinator's parts, cleaned and capped; a thread it does not hold is refused", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const res = await call(at(id, "dev-set"), {
+      body: {
+        add: [{ thread_id: "msg_a" }, { thread_id: "msg_b", how: "adopted" }],
+        status_lines: [{ thread_id: "msg_a", text: `tests red\nsince 08:50\u0000 ${"x".repeat(200)}` }],
+        summary: Array.from({ length: 12 }, (_, i) => `Line ${i}`).join("\n"),
+        activity: Array.from({ length: 50 }, (_, i) => ({ kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` })),
+        point: "msg_b",
+      },
+    });
+    for (let i = 50; i < 105; i++) coordinators.log(id, { kind: "status", thread_id: "msg_a", text: `Rewrote ${i}` });
+    expect((await call(at(id, "dev-set"), { body: { activity: Array.from({ length: 51 }, () => ({ kind: "note", text: "x" })) } }))?.status).toBe(422);
+    expect(res?.status).toBe(200);
+    const c = { ...res?.json.coordinator, activity: coordinators.get(id)!.activity };
+    expect(c.managed.map((m: { thread_id: string; how: string }) => [m.thread_id, m.how])).toEqual([["msg_a", "started"], ["msg_b", "adopted"]]);
+    expect(c.managed[0].status_line.text.startsWith("tests red since 08:50 x")).toBe(true);
+    expect(Array.from(c.managed[0].status_line.text as string).length).toBe(120);
+    expect(c.summary.text.split("\n")).toHaveLength(8);
+    expect(c.activity).toHaveLength(100);
+    expect(c.activity[0].text).toBe("Rewrote 5");
+    expect(c.pointed).toEqual({ thread_id: "msg_b", at: expect.any(String) });
+    expect((await call(at(id, "dev-set"), { body: { status_lines: [{ thread_id: "msg_z", text: "x" }] } }))?.json.code).toBe("thread_not_held");
+    expect((await call(at(id, "dev-set"), { body: { point: "msg_z" } }))?.status).toBe(409);
+    expect((await call(at(id, "dev-set"), { body: { activity: [{ kind: "hack", text: "x" }] } }))?.status).toBe(422);
+    expect((await call(at(id, "dev-set"), { body: { add: "msg_a" } }))?.status).toBe(422);
   });
 });
