@@ -12,6 +12,7 @@ import type React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { InboxListRow, InboxReplyMention } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { useInboxQueryClient } from './data/client';
 import { heldList } from './data/queries/list';
 import { selfMachineId } from './inboxUrl';
@@ -155,7 +156,7 @@ export function useThreadPicker(options: {
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
       if (!open || !trigger) return false;
-      if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return false;
+      if (isImeCompositionKey(e) || e.metaKey || e.ctrlKey || e.altKey) return false;
       switch (e.key) {
         case 'ArrowDown':
         case 'ArrowUp':
