@@ -63,6 +63,7 @@ import {
   INBOX_ASK_POLL_FIELD,
   INBOX_AUTO_RELOAD_POLL_FIELD,
   INBOX_CONTINUES_POLL_FIELD,
+  INBOX_HANDED_OVER_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
   INBOX_ORCA_CHAT_POLL_FIELD,
   INBOX_TITLE_POLL_FIELD,
@@ -675,20 +676,24 @@ export class TranscriptForkedFrom {
  *
  * Every record counts, wherever it is in the transcript and whatever follows
  * it (a report of 2026-11-10: one conversation still listed as two agents
- * after many more rows went into its old transcript). Claude Code itself drops a record once a real turn follows it
- * (the person went back to that session); here that is the Inbox's to judge,
- * and it does: a session that still polls keeps its own, and the continuing
- * one stands in only while the old one does not
- * (packages/server/inbox-continuations.ts).
+ * after many more rows went into its old transcript): such a session is in
+ * `continues`, and while it still polls it keeps its own
+ * (packages/server/inbox-continuations.ts). A record no real turn (a `user` or
+ * `assistant` row) follows is also a hand-over as Claude Code itself reads it
+ * (it drops a record once the person goes back to that session): the session
+ * is then handed over (`handedOver`), and the Inbox gives this session its
+ * items even while the old id still polls (issue #4208).
  *
  * `$1` the folder, `$2` how many of each transcript's last bytes to look in,
  * `$3` how many transcripts, the most recently written first. The work is
  * capped by those two (TRANSCRIPT_CONTINUED_IN_READ_BYTES and
  * TRANSCRIPT_CONTINUED_IN_FILES_MAX) and by the call's time
  * (TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS). Each file is streamed through `grep`,
- * a line at a time, never held whole; only its last 4 records come back, each
- * cut to 1,024 characters: no transcript is copied into the module. Bare
- * quotes are structure only, as for the title.
+ * a line at a time, never held whole; a file that holds a record is streamed
+ * again through `awk`, which gives back its last 4 records, each cut to 1,024
+ * characters and followed by a TRANSCRIPT_TURN_AFTER line when a real turn
+ * comes after it: no transcript is copied into the module. Bare quotes are
+ * structure only, as for the title.
  */
 /** The last bytes of each transcript looked in: 64 MB, so a record under months of later rows is still found. */
 export const TRANSCRIPT_CONTINUED_IN_READ_BYTES = 64 * 1024 * 1024
@@ -696,7 +701,9 @@ export const TRANSCRIPT_CONTINUED_IN_READ_BYTES = 64 * 1024 * 1024
 export const TRANSCRIPT_CONTINUED_IN_FILES_MAX = 200
 /** The longest one look over a folder may take. */
 export const TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS = 20_000
-export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0; ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3" | while IFS= read -r f; do tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C grep -a -F '"type":"continued-in"' | tail -n 4 | LC_ALL=C cut -c 1-1024; done | head -n 400; exit 0`
+export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0; ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3" | while IFS= read -r f; do tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C grep -a -q -F '"type":"continued-in"' || continue; tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C awk '/"type":"continued-in"/ { n += 1; r[n] = substr($0, 1, 1024); at[n] = NR; next } /"type":"(user|assistant)"/ { last = NR } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) { print r[i]; if (last > at[i]) print "turn-after" } }'; done | head -n 400; exit 0`
+/** The line the read prints after a record a real turn follows in its transcript: the person went back to that session. */
+export const TRANSCRIPT_TURN_AFTER = 'turn-after'
 /** The waits between looks, doubling: the record is written just after the new session starts, so the first look may be too early. */
 export const TRANSCRIPT_CONTINUED_IN_RETRY_MS = 2_000
 /** Quick looks before the session is taken to continue nothing for now (about a minute in all). */
@@ -712,11 +719,28 @@ const TRANSCRIPT_CONTINUED_IN_RECENT_FILES = 50
 /** The longest line of sessions followed back (the poll's `continues` takes as many). */
 export const TRANSCRIPT_CONTINUED_IN_CHAIN_MAX = 8
 
-/** The hand-overs in TRANSCRIPT_CONTINUED_IN_SCRIPT's output: each whole record that names two different session ids. */
-export function transcriptHandoversOf(output: string): { from: string; to: string }[] {
+/** A `continued-in` record: `wentBack` when a real turn follows it in the old transcript (the person went back there). */
+export interface TranscriptHandover {
+  from: string
+  to: string
+  wentBack?: true
+}
+
+/**
+ * The hand-overs in TRANSCRIPT_CONTINUED_IN_SCRIPT's output: each whole record that names two different session ids,
+ * with `wentBack` when the TRANSCRIPT_TURN_AFTER line right after it says a real turn follows it.
+ */
+export function transcriptHandoversOf(output: string): TranscriptHandover[] {
   const id = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-  const out: { from: string; to: string }[] = []
+  const out: TranscriptHandover[] = []
+  let last: TranscriptHandover | null = null
   for (const line of output.split('\n')) {
+    if (line.trim() === TRANSCRIPT_TURN_AFTER) {
+      if (last) last.wentBack = true
+      last = null
+      continue
+    }
+    last = null
     let record: { type?: unknown; sessionId?: unknown; continuedInSessionId?: unknown } | null = null
     try {
       const parsed = JSON.parse(line)
@@ -728,9 +752,28 @@ export function transcriptHandoversOf(output: string): { from: string; to: strin
     if (record?.type !== 'continued-in') continue
     const { sessionId: from, continuedInSessionId: to } = record
     if (typeof from !== 'string' || typeof to !== 'string' || !id.test(from) || !id.test(to) || from === to) continue
-    out.push({ from, to })
+    last = { from, to }
+    out.push(last)
   }
   return out
+}
+
+/**
+ * Of `line` (`transcriptContinuedLineOf`), the sessions Claude Code itself handed over to `sessionId`: each by a
+ * record no real turn follows, naming `sessionId` or a session of the line handed over itself. A session the person
+ * went back to after its record (`wentBack`) is not, nor anything behind it.
+ */
+export function transcriptHandedOverOf(handovers: readonly TranscriptHandover[], sessionId: string, line: readonly string[]): string[] {
+  const handed = new Set<string>()
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const { from, to, wentBack } of handovers) {
+      if (wentBack || handed.has(from) || !line.includes(from) || (to !== sessionId && !handed.has(to))) continue
+      handed.add(from)
+      grew = true
+    }
+  }
+  return line.filter((session) => handed.has(session))
 }
 
 /**
@@ -757,10 +800,16 @@ export function transcriptContinuedLineOf(handovers: readonly { from: string; to
 
 /**
  * Finds the sessions whose transcripts say they were continued in this one. Found: kept for the session in this
- * process. Not found: looked for a few times at once, then every TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS.
+ * process. Not found: looked for a few times at once, then every TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS. While some
+ * of them are handed over (`handedOver`), looked at again as often, so the person going back to an old session (a
+ * real turn after its record) ends its hand-over; once ended, it stays ended in this process.
  */
 export class TranscriptContinuedIn {
   private settled: string[] | null = null
+  /** Of `settled`, the sessions handed over to this one (`transcriptHandedOverOf`) as the looks so far found them. */
+  private handed: string[] = []
+  /** Sessions a look found in the line but not handed over: never handed over again in this process. */
+  private readonly notHanded = new Set<string>()
   private retryAt = Number.NEGATIVE_INFINITY
   private looks = 0
   /** Per folder: full looks failed in a row, and when the next full look may run. */
@@ -775,17 +824,18 @@ export class TranscriptContinuedIn {
 
   /** The session ids this conversation continues (INBOX_CONTINUES_POLL_FIELD), nearest first: none while unknown and when there is none. */
   async read(): Promise<string[]> {
-    if (this.settled) return this.settled
+    // Found with nothing handed over: kept, never looked for again.
+    if (this.settled && this.handed.length === 0) return this.settled
     const now = await this.host.now()
-    if (now < this.retryAt) return []
+    if (now < this.retryAt) return this.settled ?? []
     this.looks += 1
-    this.retryAt = now + (this.looks >= TRANSCRIPT_CONTINUED_IN_LOOKS_MAX ? TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS : TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (this.looks - 1))
+    this.retryAt = now + (this.settled || this.looks >= TRANSCRIPT_CONTINUED_IN_LOOKS_MAX ? TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS : TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (this.looks - 1))
     const folders: string[] = []
     for (const path of await this.candidates().catch(() => [] as readonly string[])) {
       const folder = path.replace(/[\\/][^\\/]*$/, '')
       if (folder && folder !== path && !folders.includes(folder)) folders.push(folder)
     }
-    const handovers: { from: string; to: string }[] = []
+    const handovers: TranscriptHandover[] = []
     for (const folder of folders) {
       const failed = this.fullLookFailed.get(folder)
       const fullLook = !failed || now >= failed.retryAt
@@ -806,8 +856,20 @@ export class TranscriptContinuedIn {
       }
     }
     const line = transcriptContinuedLineOf(handovers, this.sessionId)
-    if (line.length > 0) this.settled = line
-    return line
+    if (line.length === 0) return this.settled ?? []
+    // The line stays as first found (a later look over fewer bytes may see less of it); only the hand-overs move.
+    const handed = transcriptHandedOverOf(handovers, this.sessionId, line)
+    for (const session of line) if (!handed.includes(session)) this.notHanded.add(session)
+    const was = this.handed
+    this.settled ??= line
+    this.handed = this.settled.filter((session) => !this.notHanded.has(session) && (handed.includes(session) || was.includes(session)))
+    if (this.handed.length > 0) this.retryAt = now + TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS
+    return this.settled
+  }
+
+  /** Of `read()`'s sessions, the ones Claude Code itself handed over to this session (INBOX_HANDED_OVER_POLL_FIELD), as the last look found them. */
+  handedOver(): string[] {
+    return [...this.handed]
   }
 }
 
@@ -1189,6 +1251,12 @@ export interface InboxLinkOptions {
    * Set by the host, never by the model. Absent, empty or a rejection: nothing sent.
    */
   continues?: () => Promise<readonly string[]>
+  /**
+   * Which of `continues` Claude Code itself handed over to this session (`TranscriptContinuedIn.handedOver`), read
+   * right after it for every poll and sent as INBOX_HANDED_OVER_POLL_FIELD when there is one (only ids `continues`
+   * named). Set by the host, never by the model. Absent, empty or a throw: nothing sent (the `continues` rule holds).
+   */
+  handedOver?: () => readonly string[]
   /**
    * Where the session lives (`inboxPlaceFromEnv`: a Rex pane's ids), read for every poll and sent as
    * INBOX_PLACE_POLL_FIELD when there is one. Set by the host, never by the model. Absent, null or a rejection:
@@ -1805,6 +1873,17 @@ export class InboxLink {
     return this.lastLabel
   }
 
+  /** The ids of `continues` the host handed over to this session (`InboxLinkOptions.handedOver`); none on a throw. */
+  private handedOverOf(continues: readonly string[]): string[] {
+    if (!this.options.handedOver || continues.length === 0) return []
+    try {
+      const ids = this.options.handedOver()
+      return continues.filter((id) => ids.includes(id))
+    } catch {
+      return []
+    }
+  }
+
   /**
    * The replies and messages the Inbox has for this session now (waitMs 0),
    * or null when it did not answer. The poll says where the session works and
@@ -1818,7 +1897,8 @@ export class InboxLink {
     const label = await this.labelNow()
     const title = this.options.title ? await Promise.resolve().then(this.options.title).catch(() => '') : null
     const continues = this.options.continues ? await this.options.continues().catch(() => [] as readonly string[]) : []
-    const model = this.options.model ? await this.options.model().catch(() => null) : null
+    const handedOver = this.handedOverOf(continues)
+    const model =this.options.model ? await this.options.model().catch(() => null) : null
     const effort = this.options.effort ? this.options.effort() : null
     const context = this.options.contextPercent ? await this.options.contextPercent().catch(() => null) : null
     const place = this.options.place ? await this.options.place().catch(() => null) : null
@@ -1831,6 +1911,8 @@ export class InboxLink {
       waitMs,
       // The session this conversation was branched from: the Inbox hands this one what waits for it once it is gone.
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
+      // Of those, the ones Claude Code handed over to it: the Inbox hands it their items even while the old id polls.
+      ...(handedOver.length > 0 ? { [INBOX_HANDED_OVER_POLL_FIELD]: handedOver } : {}),
       // Where it lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
       // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.

@@ -773,6 +773,9 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       contextPercent: () => readContextPercent($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async () => [...new Set([...(await forkedFrom.read()), ...(await continuedIn.read())])],
+      // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
+      // this session their items even while their old id still polls.
+      handedOver: () => continuedIn.handedOver(),
       place: () => placeOf($),
       // The Orca chat this session is: only Orca's own chat session (`panel` sorts out a nested run's inherited id).
       ...(settings.panel && settings.entrypoint === 'orca' ? { orcaChat: () => orcaChatOf($) } : {}),

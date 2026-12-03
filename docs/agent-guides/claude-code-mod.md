@@ -1511,9 +1511,22 @@ handed to C: C says `[B, A]`); a session is named once, so records that point
 at each other end the line. A record counts wherever it is and whatever follows
 it (a report of 2026-11-10: a conversation still listed as two agents; before,
 only a record in a transcript's last 8 KB with no `user` or `assistant` row
-after it counted, as Claude Code itself reads it). Whether the old session
-still goes on is the Inbox's to judge: one that still polls keeps its own. A cut
-or broken record is nothing. The work is capped: the last 64 MB of each
+after it counted, as Claude Code itself reads it), and such a session is in
+`continues`: one that still polls keeps its own. A record no `user` or
+`assistant` row follows in its transcript is also a hand-over as Claude Code
+itself reads it, and the poll says so: `handed_over`
+(`INBOX_HANDED_OVER_POLL_FIELD`, `TranscriptContinuedIn.handedOver`, only ids
+`continues` names), through a line of such records only (A → B → C with a turn
+in B after its record: C says `[B, A]` and hands over neither). The Inbox then
+gives this session that id's items even while the old id still polls (issue
+#4208; "A conversation that goes on under a new session id" in
+`inbox-notifications-and-agents.md`). For that, one `awk` pass reads each
+transcript that holds a record and prints `turn-after` after a record a row
+follows (`TRANSCRIPT_TURN_AFTER`; the PowerShell twin the same). While the
+session has a hand-over it looks again every 10 minutes, so the person going
+back to the old session (a turn after the record) ends it there; once ended it
+stays ended in that process, and a session found with none is not looked at
+again. A cut or broken record is nothing. The work is capped: the last 64 MB of each
 transcript (`TRANSCRIPT_CONTINUED_IN_READ_BYTES`), streamed through `grep` a
 line at a time and never held whole, the 200 most recently written transcripts
 of a folder (`TRANSCRIPT_CONTINUED_IN_FILES_MAX`), each file's last 4 records,
@@ -1531,9 +1544,12 @@ that process; never at delivery. A session that was already running gets the
 new read without a restart: after an update the Inbox reloads its module
 ("Plannotator reloads itself after an update"), and the new module looks at
 its first poll. The poll
-sends both cases' ids in the one `continues` list. Not checked: a hand-over
-whose new transcript is in another project folder (a worktree move) is not
-found.
+sends both cases' ids in the one `continues` list, and only the hand-over
+case's standing ones in `handed_over`. Version skew: an older Inbox ignores
+`handed_over` (the `continues` rule: the old id keeps its own while it polls);
+an older mod never sends it, and a newer Inbox then keeps the `continues` rule.
+Not checked: a hand-over whose new transcript is in another project folder (a
+worktree move) is not found.
 Beside it, `exportSessionProject` (`controller.ts`) sets
 `PLANNOTATOR_SESSION_PROJECT=claude-code:<session id>:<folder>`, the folder
 the session's `plannotator_inbox` tool files under (`InboxLink.projectFolder()`,

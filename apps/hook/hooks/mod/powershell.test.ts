@@ -358,13 +358,13 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     mkdirSync(dir)
     const handover = (from: string, to: string) => `${JSON.stringify({ type: 'continued-in', sessionId: from, continuedInSessionId: to })}\n`
     writeFileSync(join(dir, 's1.jsonl'), `{"type":"user","sessionId":"s1"}\n${handover('s1', 's2')}{"type":"custom-title","customTitle":"T"}\n`)
-    // A real turn after the record does not undo it.
+    // A real turn after the record does not undo it; the read says it follows (the person went back there).
     writeFileSync(join(dir, 's3.jsonl'), `${handover('s3', 's5')}{"type":"assistant","sessionId":"s3"}\n`)
     writeFileSync(join(dir, 's2.jsonl'), '{"type":"user","sessionId":"s2"}\n')
     writeFileSync(join(dir, 'notes.txt'), handover('s4', 's2'))
     const result = run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [dir, '4096', '50']))
     expect(result.code).toBe(0)
-    expect(transcriptHandoversOf(result.out).sort((a, b) => a.from.localeCompare(b.from))).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5' }])
+    expect(transcriptHandoversOf(result.out).sort((a, b) => a.from.localeCompare(b.from))).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5', wentBack: true }])
     expect(run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [join(scratch(), 'missing'), '4096', '50']))).toMatchObject({ code: 0, out: '' })
   })
 

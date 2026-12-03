@@ -39,12 +39,12 @@ import { basename } from "node:path";
 import { INBOX_AUTO_SEND_AFTER_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { createInboxContinuations, parseInboxContinues } from "./inbox-continuations";
+import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
 import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
@@ -687,9 +687,10 @@ export function createInboxLiveSessions(options: {
     entry.place = parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]);
     // Sent on every poll while a prompt is up in its terminal, so the latest stands: a poll without it says none.
     setBlocked(entry, body, at);
-    // Sent on every poll, so the latest stands: a poll without it withdraws the claim.
+    // Sent on every poll, so the latest stands: a poll without it withdraws the claim (and without `handed_over`, the
+    // host's hand-over: an older connection never sends it).
     const continues = parseInboxContinues(body[INBOX_CONTINUES_POLL_FIELD], session);
-    continuations.claim(session, continues);
+    continuations.claim(session, continues, parseInboxHandedOver(body[INBOX_HANDED_OVER_POLL_FIELD], continues));
     options.onPoll?.(session, continues);
     // Sent on every poll by a mod in an Orca chat, so the latest stands; an older mod never sends it (as before).
     if (host === "claude-code") options.onOrcaChat?.(session, parseInboxOrcaChat(body[INBOX_ORCA_CHAT_POLL_FIELD]));
@@ -766,7 +767,8 @@ export function createInboxLiveSessions(options: {
 
   /**
    * A conversation that goes on under a new session id (inbox-continuations.ts): a poll's `continues` names the
-   * ids it continues, and while one of those does not poll, the continuing session stands in for it.
+   * ids it continues, and while one of those does not poll, the continuing session stands in for it; an id the host
+   * handed over to it (`handed_over`) it takes over even while that id polls.
    */
   const continuations = createInboxContinuations({
     isLive: (session) => {
@@ -774,20 +776,24 @@ export function createInboxLiveSessions(options: {
       return !!entry && isLive(entry);
     },
   });
-  /** The entry that answers for `session` now: its own while it is live, else that of the live session continuing it. */
+  /**
+   * The entry that answers for `session` now: that of the live session continuing it when one stands in for it
+   * (it is gone, or was handed over), else its own while it is live.
+   */
   const standInOf = (session: string): { session: string; entry: SeenSession } | null => {
-    const own = sessions.get(session);
-    if (own && isLive(own)) return { session, entry: own };
     const heir = continuations.heirOf(session);
     const entry = heir === null ? undefined : sessions.get(heir);
-    return heir !== null && entry ? { session: heir, entry } : null;
+    if (heir !== null && entry) return { session: heir, entry };
+    const own = sessions.get(session);
+    return own && isLive(own) ? { session, entry: own } : null;
   };
   /**
    * What waits for `session`'s connection: its own items, then those of the sessions it stands in for, oldest
-   * first. `as` is the session an item waits for (the one its delivery is recorded for).
+   * first. `as` is the session an item waits for (the one its delivery is recorded for). A session another stands in
+   * for (taken over while it still polls) is handed none of its own: they are that one's.
    */
   const pendingOf = (session: string, options: { tags?: boolean } = {}): { message: InboxMessage; as: string }[] => {
-    const own = store.pendingReplies(session, options).map((message) => ({ message, as: session }));
+    const own = continuations.heirOf(session) === null ? store.pendingReplies(session, options).map((message) => ({ message, as: session })) : [];
     const inherited = continuations.inheritedBy(session);
     if (inherited.length === 0) return own;
     const seen = new Set(own.map((item) => item.message.id));

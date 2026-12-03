@@ -343,6 +343,8 @@ export interface SessionInfo {
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
   continues?: () => Promise<readonly string[]>
+  /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
+  handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
   place?: () => Promise<InboxPlace | null>
   /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
@@ -463,6 +465,7 @@ export class PlannotatorMod {
           ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
           ...(session.firstStart ? { firstStart: session.firstStart } : {}),
           ...(session.continues ? { continues: session.continues } : {}),
+          ...(session.handedOver ? { handedOver: session.handedOver } : {}),
           ...(session.place ? { place: session.place } : {}),
           ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
           instanceId: this.instanceId,
