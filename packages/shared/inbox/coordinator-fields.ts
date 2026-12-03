@@ -94,19 +94,30 @@ export const COORDINATOR_PASS_THREADS_MAX = 999;
 type Pass = NonNullable<InboxCoordinator["pass"]>;
 const isIso = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
 
-/** A pass read from the file, leniently: null when it is not one. */
-export function passOf(value: unknown): Pass | null {
+/** How far ahead of this clock a pass's start may be (another clock's skew) before it is not believed. */
+export const COORDINATOR_PASS_SKEW_MS = 60_000;
+
+/**
+ * A pass read from the file, leniently: null when it is not one. Nor is one that begins more than a minute from now
+ * (it would read as checking for as long), or that ended before it began.
+ */
+export function passOf(value: unknown, now = Date.now()): Pass | null {
   const v = value as Partial<Pass> | null;
   if (!v || typeof v !== "object" || !isIso(v.started_at)) return null;
+  const started = Date.parse(v.started_at);
+  if (started - now > COORDINATOR_PASS_SKEW_MS) return null;
+  const ended = isIso(v.ended_at) ? v.ended_at : null;
+  if (ended !== null && Date.parse(ended) < started) return null;
   const threads = typeof v.threads === "number" && Number.isInteger(v.threads) ? Math.min(Math.max(v.threads, 0), COORDINATOR_PASS_THREADS_MAX) : 0;
-  return { started_at: v.started_at, threads, ended_at: isIso(v.ended_at) ? v.ended_at : null };
+  return { started_at: v.started_at, threads, ended_at: ended };
 }
 
 /**
  * What the screen says of its last pass: checking while one runs (begun under `COORDINATOR_PASS_STALE_MS` ago, not
  * ended); checked, with when, once one ended; nothing before any pass, or for one that never ended.
  */
-export function coordinatorPassState(pass: InboxCoordinator["pass"], now: number): { kind: "checking"; threads: number } | { kind: "checked"; at: number } | null {
+export function coordinatorPassState(raw: InboxCoordinator["pass"], now: number): { kind: "checking"; threads: number } | { kind: "checked"; at: number } | null {
+  const pass = passOf(raw, now);
   if (!pass) return null;
   if (pass.ended_at) {
     const at = Date.parse(pass.ended_at);

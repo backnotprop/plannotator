@@ -16,7 +16,6 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
-import { titleOf } from '../components/rowParts';
 import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { gridAskedByCoordinator } from '../grid/gridOn';
@@ -118,8 +117,8 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
   const list = useListModel(useQueryClient());
   const sections = list?.sections ?? null;
   const chatRow = useMemo(() => (sections ? gridRows(sections).find((r) => r.thread_id === coordinator.thread_id) : undefined), [sections, coordinator.thread_id]);
-  // No name of its own: the chat's thread name. Neither yet (the list not read): no entry, never an empty button.
-  const label = coordinator.name || (chatRow ? titleOf(chatRow) : '');
+  // Its name as its presence says it (`coordinatorName`). None yet (the list not read): no entry, never an empty button.
+  const label = coordinatorName(coordinator, chatRow);
   if (!label) return null;
   const waiting = lines.lines.filter((l) => l.place.group === 'needs_you').length;
   const on = current === coordinator.thread_id;

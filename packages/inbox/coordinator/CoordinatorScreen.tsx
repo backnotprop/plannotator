@@ -16,6 +16,7 @@
 import { cloneElement, useState, type ReactElement, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { useCoordinatorUp } from './coordinatorUp';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 
 interface ScreenProps {
@@ -25,12 +26,14 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; speakerNames?: ReadonlyMap<string, string> | null };
+type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null };
 
 function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   // Its agent's sessions with the coordinator's name, set by its notice (no hook reads anything for a plain pane).
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
+  // Its presence gone up: the header carries its face and name, so a phone's header gives way again. A plain pane: no subscription.
+  const up = useCoordinatorUp(thread.thread_id, coordinator !== null);
   if (!coordinator) return <>{pane}{null}</>;
   const props = { coordinator, thread, phone, open };
   const notice = (
@@ -51,7 +54,7 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
   );
   return (
     <>
-      {cloneElement(pane, { notice, sketchHeader, speakerNames: speakers })}
+      {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers })}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part {...props} />
       </CoordinatorBoundary>

@@ -118,7 +118,11 @@
 .ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
 .ib-co-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14-5, 14.5px); line-height: 20px; font-weight: 600; letter-spacing: -0.006em; }
 .ib-co-head .ib-co-state { align-items: center; padding-left: 12px; border-left: 1px solid var(--ib-hair); height: 20px; line-height: 20px; }
-.ib-phead:has(> .ib-co-head) > .ib-phsubj { display: none; }
+/* The title stays in the page, hidden to the eye only (the .ib-sr technique): it is the pane's h2 and the focus target
+   (and stays visible to a screen reader when a phone's tight header would hide its subject: this is the subject then).
+   While it is being renamed (its field, `data-renaming`) the header does not swap at all: the title shows, not this. */
+.ib-phead:has(> .ib-co-head):not(:has(> .ib-phsubj[data-renaming])) > .ib-phsubj { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; visibility: visible; }
+.ib-phead:has(> .ib-phsubj[data-renaming]) > .ib-co-head { display: none; }
 
 .ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
 .ib-co-dot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }

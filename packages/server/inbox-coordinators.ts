@@ -382,7 +382,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     setPass(id, running, now = new Date()) {
       const c = live(id);
-      if (running) c.pass = passOf({ started_at: now.toISOString(), threads: running.threads, ended_at: null });
+      if (running) c.pass = passOf({ started_at: now.toISOString(), threads: running.threads, ended_at: null }, now.getTime());
       else if (c.pass && !c.pass.ended_at) c.pass = { ...c.pass, ended_at: now.toISOString() };
       else return copy(c);
       save();

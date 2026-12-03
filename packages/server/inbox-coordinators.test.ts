@@ -168,7 +168,8 @@ describe("its pass", () => {
     const dir = dataDir();
     const store = createInboxCoordinators(dir);
     const c = store.make({ thread_id: "msg_chat", name: null });
-    const t0 = new Date("2026-12-03T10:00:00.000Z");
+    // An hour ago, to the second: a pass read back must not lie ahead of this clock.
+    const t0 = new Date(Math.floor(Date.now() / 1000) * 1000 - 60 * 60_000);
     // Ending a pass never begun changes nothing and writes nothing new.
     let heard = 0;
     store.subscribe(() => heard++);
@@ -190,6 +191,18 @@ describe("its pass", () => {
     expect(coordinatorPassState(null, end.getTime())).toBeNull();
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...store.get(c.id)!, pass: { started_at: "soon", threads: 3 } }] }));
     expect(createInboxCoordinators(dir).get(c.id)!.pass).toBeUndefined();
+    // A pass that begins more than a minute ahead of this clock (it would say "checking" for as long), or that ended
+    // before it began, is no pass; a start a few seconds ahead (another clock's skew) still is.
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const passes = [
+      { started_at: at(5 * 60_000), threads: 3, ended_at: null },
+      { started_at: at(-60_000), threads: 3, ended_at: at(-120_000) },
+      { started_at: at(20_000), threads: 3, ended_at: null },
+    ];
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: passes.map((pass, i) => ({ ...store.get(c.id)!, id: `${c.id.slice(0, -1)}${i}`, thread_id: `msg_chat${i}`, pass })) }));
+    expect(createInboxCoordinators(dir).list().map((k) => k.pass ?? null)).toEqual([null, null, passes[2]!]);
+    // The window reads a pass from the wire as the file does: no state for either.
+    expect(passes.map((pass) => coordinatorPassState(pass, Date.now())?.kind ?? null)).toEqual([null, null, "checking"]);
   });
 });
 
