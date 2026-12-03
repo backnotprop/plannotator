@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { getPriority, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   AUTO_UPDATE_INTERVAL_MS,
@@ -31,6 +31,7 @@ import {
   runAutoUpdateCheck,
   runInstallerForeground,
   startManualUpdate,
+  windowsSystemPrograms,
   type AutoUpdateDeps,
   type InstallerLaunch,
 } from "./auto-update";
@@ -799,7 +800,210 @@ describe.skipIf(process.platform !== "win32" || !Bun.which("powershell.exe"))("W
     expect(hashCommand(installerBaseEnv(inherited, "win32"))).toBe("Get-FileHash");
     expect(installerBaseEnv(inherited, "linux")).toBe(inherited);
   }, 60_000);
+
+  // A person must never see a console window open for a detached update. The
+  // watcher lists every visible top-level window on this desktop every 50 ms.
+  // First a console started to be seen must be seen (else a pass proves
+  // nothing), then the real detached launch runs a stand-in installer that
+  // stays up for seconds, and no console may show while it runs.
+  test("the detached installer shows no console window, while a console started to be seen is seen", async () => {
+    const system = windowsSystemPrograms();
+    const watchLog = join(dataDir, "windows.log");
+    const stopFile = join(dataDir, "windows.stop");
+    writeFileSync(join(dataDir, "watch-windows.ps1"), WINDOW_WATCHER);
+    const watcher = Bun.spawn(
+      [system.powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(dataDir, "watch-windows.ps1"), watchLog, stopFile],
+      { stdout: "ignore", stderr: Bun.file(join(dataDir, "watcher.err")), windowsHide: true },
+    );
+    const watcherErrors = () => (existsSync(join(dataDir, "watcher.err")) ? readFileSync(join(dataDir, "watcher.err"), "utf8").trim().slice(0, 600) : "");
+    const fake = [
+      "param([string]$Version, [switch]$NonInteractive)",
+      "Write-Output ('started ' + $Version)",
+      "Start-Sleep -Seconds 4",
+      "Write-Output 'finished'",
+      "exit 0",
+    ].join("\r\n");
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(fake) });
+    const read = () => (existsSync(watchLog) ? readFileSync(watchLog, "utf8") : "");
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const waitFor = async (done: () => boolean, ms: number) => {
+      const end = Date.now() + ms;
+      while (!done() && Date.now() < end) await Bun.sleep(50);
+      return done();
+    };
+    try {
+      if (!(await waitFor(() => read().includes("ready\t"), 60_000))) {
+        watcher.kill();
+        await watcher.exited;
+        throw new Error(`the window watcher did not start: ${read()} ${watcherErrors()}`);
+      }
+
+      // Positive control: a console opened the way a person opens one.
+      const controlStart = Date.now();
+      const control = Bun.spawnSync(
+        [system.powershell, "-NoProfile", "-NonInteractive", "-Command", "(Start-Process -PassThru -FilePath $env:ComSpec -ArgumentList '/d','/c','ping -n 8 127.0.0.1').Id"],
+        { stdout: "pipe", stderr: "pipe", windowsHide: true },
+      );
+      const controlPid = Number(control.stdout.toString().trim());
+      const controlSeen = await waitFor(() => watchedConsoles(read(), controlStart).length > 0, 15_000);
+      Bun.spawnSync([win32.join(system.root, "System32", "taskkill.exe"), "/pid", String(controlPid), "/t", "/f"], { stdout: "ignore", stderr: "ignore" });
+      await waitFor(() => !alive(controlPid), 10_000);
+
+      // The same hop without windowsHide, to show what the hidden flag does.
+      const bareStart = Date.now();
+      const bare = spawn(system.cmd, ["/d", "/c", system.powershell, "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 3"], {
+        detached: true,
+        stdio: "ignore",
+        cwd: dataDir,
+      });
+      await waitFor(() => !alive(bare.pid!), 20_000);
+      await Bun.sleep(300);
+
+      // The real detached launch, exactly as Update now and auto-update start it.
+      const paths = autoUpdatePaths(dataDir);
+      const entry = join(dataDir, "launch.ts");
+      const moduleUrl = pathToFileURL(join(import.meta.dir, "auto-update.ts")).href;
+      writeFileSync(entry, `
+        import { acquireUpdateLock, launchInstaller } from ${JSON.stringify(moduleUrl)};
+        if (!acquireUpdateLock(${JSON.stringify(paths.lock)})) throw new Error("lock not acquired");
+        launchInstaller(${JSON.stringify({ version: "v0.28.0", logPath: paths.log, resultPath: paths.result, lockPath: paths.lock, platform: "win32", flags: [] })});
+      `);
+      const launchStart = Date.now();
+      // The launcher stands in for Plannotator, which already runs; only what
+      // it launches is under test, so its own process is left out below.
+      const launcher = Bun.spawn([process.execPath, entry], {
+        env: { ...process.env, PLANNOTATOR_INSTALL_SCRIPT_URL: `http://127.0.0.1:${server.port}/install.ps1` },
+        stdout: "pipe",
+        stderr: "pipe",
+        windowsHide: true,
+      });
+      const launched = await launcher.exited;
+      const holder = existsSync(paths.lock) ? parseUpdateLockHolder(readFileSync(paths.lock, "utf8")) : null;
+      const finished = await waitFor(() => existsSync(paths.result), 45_000);
+      if (holder) await waitFor(() => !alive(holder.pid), 15_000);
+      await Bun.sleep(300);
+      writeFileSync(stopFile, "");
+      await watcher.exited;
+
+      const log = read();
+      const controlWindows = watchedConsoles(log, controlStart, bareStart);
+      const bareWindows = watchedConsoles(log, bareStart, launchStart);
+      const launchWindows = watchedConsoles(log, launchStart).filter((w) => w.pid !== launcher.pid);
+      console.log(
+        [
+          `window watch: ${log.split("\n").find((line) => line.startsWith("info\t")) ?? "(no info)"}`,
+          `  console started to be seen (pid ${controlPid}): ${JSON.stringify(controlWindows)}`,
+          `  cmd.exe hop without windowsHide: ${JSON.stringify(bareWindows)}`,
+          `  detached update (cmd.exe pid ${holder?.pid}): ${JSON.stringify(launchWindows)}`,
+          `  update.log: ${existsSync(paths.log) ? readFileSync(paths.log, "utf8").replace(/\s+/g, " ").slice(0, 400) : "(none)"}`,
+          `  watcher errors: ${watcherErrors() || "none"}`,
+        ].join("\n"),
+      );
+      expect(controlSeen).toBe(true);
+      expect(launched).toBe(0);
+      expect(holder).not.toBeNull();
+      expect(finished).toBe(true);
+      expect(readFileSync(paths.log, "utf8")).toContain("finished");
+      expect(launchWindows).toEqual([]);
+    } finally {
+      writeFileSync(stopFile, "");
+      await watcher.exited;
+      server.stop(true);
+    }
+  }, 150_000);
 });
+
+type WatchedWindow = { at: number; hwnd: string; pid: number; program: string; className: string; title: string };
+
+// Console windows: the classic console host's, Windows Terminal's (the default
+// terminal on Windows 11), and any window of the programs a console runs in.
+const CONSOLE_CLASSES = ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow"];
+const CONSOLE_PROGRAMS = ["cmd", "powershell", "pwsh", "conhost", "openconsole", "windowsterminal"];
+
+/** The console-like windows the watcher saw become visible in [from, to). */
+function watchedConsoles(log: string, from: number, to = Infinity): WatchedWindow[] {
+  return log
+    .split("\n")
+    .filter((line) => line.startsWith("shown\t"))
+    .map((line) => {
+      const [, at, hwnd, pid, program, className, title] = line.replace(/\r$/, "").split("\t");
+      return { at: Number(at), hwnd, pid: Number(pid), program, className, title: title ?? "" };
+    })
+    .filter((w) => w.at >= from && w.at < to)
+    .filter((w) => CONSOLE_CLASSES.includes(w.className) || CONSOLE_PROGRAMS.includes(w.program.toLowerCase()));
+}
+
+// Windows PowerShell 5.1: lists the visible top-level windows of this desktop
+// every 50 ms and appends one "shown" line each time a window becomes visible
+// (the first pass lists what was already up), until the stop file appears.
+const WINDOW_WATCHER = String.raw`
+param([string]$Out, [string]$Stop)
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PlannotatorWindowWatch {
+  public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr hwnd, StringBuilder text, int size);
+  [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
+  [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint threadId);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder info, int length, out int needed);
+  static string ObjectName(IntPtr obj) { var s = new StringBuilder(256); int n; GetUserObjectInformation(obj, 2, s, 512, out n); return s.ToString(); }
+  public static string Station() { return ObjectName(GetProcessWindowStation()); }
+  public static string Desktop() { return ObjectName(GetThreadDesktop(GetCurrentThreadId())); }
+  public static List<string> Visible() {
+    var found = new List<string>();
+    EnumWindows(delegate (IntPtr hwnd, IntPtr lParam) {
+      if (!IsWindowVisible(hwnd)) return true;
+      uint owner; GetWindowThreadProcessId(hwnd, out owner);
+      var cls = new StringBuilder(256); GetClassName(hwnd, cls, 256);
+      var title = new StringBuilder(256); InternalGetWindowText(hwnd, title, 256);
+      found.Add(hwnd.ToInt64() + "\t" + owner + "\t" + cls + "\t" + title.ToString().Replace("\t", " ").Replace("\n", " "));
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+'@
+$startup = Get-ItemProperty -LiteralPath 'HKCU:\Console\%%Startup' -ErrorAction SilentlyContinue
+$terminal = [bool](Get-Command wt.exe -ErrorAction SilentlyContinue)
+[IO.File]::AppendAllText($Out, "info" + [char]9 + "session=" + (Get-Process -Id $PID).SessionId + " interactive=" + [Environment]::UserInteractive + " station=" + [PlannotatorWindowWatch]::Station() + " desktop=" + [PlannotatorWindowWatch]::Desktop() + " os=" + [Environment]::OSVersion.VersionString + " wt=" + $terminal + " delegationConsole=" + $startup.DelegationConsole + " delegationTerminal=" + $startup.DelegationTerminal + [char]10)
+$shown = @{}
+$first = $true
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while (-not (Test-Path -LiteralPath $Stop) -and $clock.Elapsed.TotalSeconds -lt 170) {
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $current = @{}
+  foreach ($line in [PlannotatorWindowWatch]::Visible()) {
+    $parts = $line.Split([char]9)
+    $current[$parts[0]] = $true
+    if (-not $shown.ContainsKey($parts[0])) {
+      $program = '?'
+      try { $program = (Get-Process -Id ([int]$parts[1]) -ErrorAction Stop).ProcessName } catch {}
+      [IO.File]::AppendAllText($Out, (@('shown', $now, $parts[0], $parts[1], $program, $parts[2], $parts[3]) -join [char]9) + [char]10)
+    }
+  }
+  $shown = $current
+  if ($first) {
+    [IO.File]::AppendAllText($Out, "ready" + [char]9 + $now + [char]10)
+    $first = $false
+  }
+  Start-Sleep -Milliseconds 50
+}
+`;
 
 describe("update checks off", () => {
   test("auto-update needs the check: off means no request and no install", async () => {
