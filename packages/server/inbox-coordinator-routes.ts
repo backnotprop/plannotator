@@ -87,7 +87,8 @@ function listOf(value: unknown, field: string): Record<string, unknown>[] {
  * coordinator's tool lands. Window only and switch-gated like every route here. Each part is optional:
  * `{ add?: [{ thread_id, how?, from_message_id? }], done?: [thread_id], status_lines?: [{ thread_id, text }],
  * summary?: text | null, flags?: [{ thread_id, question_id, why, question?, from_message_id? }],
- * activity?: [{ kind, thread_id?, text }], point?: thread_id | null }`, applied in that order; a refusal stops it there.
+ * activity?: [{ kind, thread_id?, text }], point?: thread_id | null, pass?: { threads } | "done" }`, applied in that
+ * order; a refusal stops it there.
  */
 function devSet(store: InboxCoordinatorStore, id: string, body: Record<string, unknown>, local: (threadId: string) => boolean): InboxCoordinator {
   const adds = listOf(body.add, "add").map((add) => {
@@ -120,6 +121,12 @@ function devSet(store: InboxCoordinatorStore, id: string, body: Record<string, u
     store.log(id, { kind: line.kind as InboxCoordinatorActivityKind, thread_id: thread, text: typeof line.text === "string" ? line.text : "" });
   }
   if (body.point !== undefined && !store.point(id, body.point === null ? null : threadIdOf(body.point))) throw new InboxError("thread_not_held", "It does not hold that thread.");
+  if (body.pass === "done") store.setPass(id, false);
+  else if (body.pass !== undefined) {
+    const threads = (body.pass as { threads?: unknown } | null)?.threads;
+    if (typeof threads !== "number" || !Number.isInteger(threads) || threads < 0) throw new InboxError("validation_error", 'pass: { threads } or "done".', { field: "pass" });
+    store.setPass(id, { threads });
+  }
   const coordinator = store.get(id);
   if (!coordinator) throw new InboxError("coordinator_not_found", "No such coordinator.");
   return coordinator;

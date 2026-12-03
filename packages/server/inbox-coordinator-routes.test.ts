@@ -269,5 +269,9 @@ describe("the person's parts and the trial's dev route", () => {
     expect((await call(at(id, "dev-set"), { body: { point: "msg_z" } }))?.status).toBe(409);
     expect((await call(at(id, "dev-set"), { body: { activity: [{ kind: "hack", text: "x" }] } }))?.status).toBe(422);
     expect((await call(at(id, "dev-set"), { body: { add: "msg_a" } }))?.status).toBe(422);
+    // Its pass: begun with how many threads, then ended; a pass that is not one is refused.
+    expect((await call(at(id, "dev-set"), { body: { pass: { threads: 13 } } }))?.json.coordinator.pass).toEqual({ started_at: expect.any(String), threads: 13, ended_at: null });
+    expect((await call(at(id, "dev-set"), { body: { pass: "done" } }))?.json.coordinator.pass.ended_at).toEqual(expect.any(String));
+    expect((await call(at(id, "dev-set"), { body: { pass: { threads: "all" } } }))?.status).toBe(422);
   });
 });

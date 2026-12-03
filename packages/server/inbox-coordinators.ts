@@ -22,7 +22,7 @@ import type {
   InboxCoordinatorThread,
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
@@ -62,6 +62,8 @@ export interface InboxCoordinatorStore {
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
   /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
   point(id: string, threadId: string | null, now?: Date): InboxCoordinator | null;
+  /** Its pass over its threads: begun (with how many it looks at), or ended (`false`; nothing when none was begun). */
+  setPass(id: string, running: { threads: number } | false, now?: Date): InboxCoordinator;
 }
 
 /** The settings a coordinator runs with: its own, else the defaults. */
@@ -131,7 +133,8 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, summary: rawSummary, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, ...rest } = c;
+  const { ended_at, summary: rawSummary, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, ...rest } = c;
+  const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
@@ -149,6 +152,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
+    ...(pass ? { pass } : {}),
   };
 }
 
@@ -337,6 +341,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (threadId !== null && !heldEntry(c, threadId)) return null;
       if (threadId === null) delete c.pointed;
       else c.pointed = { thread_id: threadId, at: now.toISOString() };
+      save();
+      return copy(c);
+    },
+    setPass(id, running, now = new Date()) {
+      const c = live(id);
+      if (running) c.pass = passOf({ started_at: now.toISOString(), threads: running.threads, ended_at: null });
+      else if (c.pass && !c.pass.ended_at) c.pass = { ...c.pass, ended_at: now.toISOString() };
+      else return copy(c);
       save();
       return copy(c);
     },

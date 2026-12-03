@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { COORDINATOR_PASS_STALE_MS, coordinatorPassState } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
 const roots: string[] = [];
@@ -159,5 +160,35 @@ describe("make, add, release, done, end", () => {
     stop();
     store.end(c.id);
     expect(heard).toBe(2);
+  });
+});
+
+describe("its pass", () => {
+  test("a pass is checking only while it runs and is fresh; ended, it is up to date from its end; kept across a new store", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const c = store.make({ thread_id: "msg_chat", name: null });
+    const t0 = new Date("2026-12-03T10:00:00.000Z");
+    // Ending a pass never begun changes nothing and writes nothing new.
+    let heard = 0;
+    store.subscribe(() => heard++);
+    expect(store.setPass(c.id, false).pass).toBeUndefined();
+    expect(heard).toBe(0);
+
+    const running = store.setPass(c.id, { threads: 13 }, t0).pass!;
+    expect(coordinatorPassState(running, t0.getTime() + 60_000)).toEqual({ kind: "checking", threads: 13 });
+    // A pass that never ended stops reading as checking: no arc turns for a pass that died.
+    expect(coordinatorPassState(running, t0.getTime() + COORDINATOR_PASS_STALE_MS)).toBeNull();
+
+    const end = new Date(t0.getTime() + 90_000);
+    const ended = store.setPass(c.id, false, end).pass!;
+    expect(coordinatorPassState(ended, end.getTime() + 4 * 60_000)).toEqual({ kind: "checked", at: end.getTime() });
+    expect(createInboxCoordinators(dir).get(c.id)!.pass).toEqual({ started_at: t0.toISOString(), threads: 13, ended_at: end.toISOString() });
+
+    // A new pass reads as checking again; a pass on the file that is not one reads as none.
+    expect(coordinatorPassState(store.setPass(c.id, { threads: 2 }, end).pass, end.getTime() + 1000)).toEqual({ kind: "checking", threads: 2 });
+    expect(coordinatorPassState(null, end.getTime())).toBeNull();
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...store.get(c.id)!, pass: { started_at: "soon", threads: 3 } }] }));
+    expect(createInboxCoordinators(dir).get(c.id)!.pass).toBeUndefined();
   });
 });

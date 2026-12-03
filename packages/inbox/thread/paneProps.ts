@@ -88,6 +88,8 @@ export interface ThreadPaneProps {
   /** The reply box's + → Canvas (null: no canvas here), and the thread header's canvas button (canvas/useThreadCanvas.tsx). */
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
+  /** A name for an agent session's messages, ahead of every other (a coordinator's chat: its agent's sessions read as the coordinator). */
+  speakerNames?: ReadonlyMap<string, string> | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;

@@ -7,7 +7,7 @@
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
  * coordinator writes (status lines, summary, flags, activity) is cut at its cap.
  */
-import type { InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */
@@ -81,6 +81,36 @@ export function cleanLines(value: unknown, max: number, maxLines = Number.POSITI
 
 /** Characters as the caps count them (code points). */
 export const textLength = (text: string) => codePoints(text).length;
+
+/** A pass begun this long ago and never ended is not running any more: the screen stops saying it checks. */
+export const COORDINATOR_PASS_STALE_MS = 15 * 60_000;
+/** The most threads a pass says it looks at. */
+export const COORDINATOR_PASS_THREADS_MAX = 999;
+
+type Pass = NonNullable<InboxCoordinator["pass"]>;
+const isIso = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+/** A pass read from the file, leniently: null when it is not one. */
+export function passOf(value: unknown): Pass | null {
+  const v = value as Partial<Pass> | null;
+  if (!v || typeof v !== "object" || !isIso(v.started_at)) return null;
+  const threads = typeof v.threads === "number" && Number.isInteger(v.threads) ? Math.min(Math.max(v.threads, 0), COORDINATOR_PASS_THREADS_MAX) : 0;
+  return { started_at: v.started_at, threads, ended_at: isIso(v.ended_at) ? v.ended_at : null };
+}
+
+/**
+ * What the screen says of its last pass: checking while one runs (begun under `COORDINATOR_PASS_STALE_MS` ago, not
+ * ended); checked, with when, once one ended; nothing before any pass, or for one that never ended.
+ */
+export function coordinatorPassState(pass: InboxCoordinator["pass"], now: number): { kind: "checking"; threads: number } | { kind: "checked"; at: number } | null {
+  if (!pass) return null;
+  if (pass.ended_at) {
+    const at = Date.parse(pass.ended_at);
+    return Number.isFinite(at) ? { kind: "checked", at } : null;
+  }
+  const started = Date.parse(pass.started_at);
+  return Number.isFinite(started) && now - started < COORDINATOR_PASS_STALE_MS ? { kind: "checking", threads: pass.threads } : null;
+}
 
 /** A settings refusal: the field and its words. */
 export interface CoordinatorFieldRefusal {

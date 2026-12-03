@@ -75,10 +75,51 @@
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point] { background: color-mix(in oklch, var(--primary) 16%, transparent); }
 }
 
-/* In the chat: "Since you were last here", above the messages. */
-.ib-co-since { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); font-size: var(--ib-fs-13, 13px); }
-.ib-co-since-h { margin: 0 0 4px; display: flex; align-items: baseline; gap: 8px; }
-.ib-co-since-h time { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+/* Its face (CoordinatorPresence.tsx): its agent's face, no tile, at 48, 30 or 20 px; the working arc round it while a
+   pass runs (the Inbox's own arc motion, rexMark.css `rex-working`; still under reduced motion). */
+.ib-co-face { --f: 20px; position: relative; flex: none; display: inline-grid; place-items: center; width: var(--f); height: var(--f); }
+.ib-co-face[data-size="48"] { --f: 48px; }
+.ib-co-face[data-size="30"] { --f: 30px; }
+.ib-co-face > .ib-mk { width: var(--f); height: var(--f); background: none; }
+.ib-co-face > .ib-mk > :is(svg, img) { width: 100%; height: 100%; object-fit: contain; }
+.ib-co-face > .ib-mk:not(.ib-face) > svg { width: 70%; height: 70%; }
+.pn-inbox .ib-co-face > .am { --am: var(--f); }
+.pn-inbox .ib-co-face > .am :is(.am-plain, .am-tile) > :is(.ib-mk, .ib-mk > svg, .ib-mk > img) { width: 34px; height: 34px; }
+.ib-co-arc { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 72 300; transform: rotate(-60deg); pointer-events: none; }
+.ib-co-face[data-size="30"] .ib-co-arc { inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); stroke-width: 4; }
+.ib-co-face[data-size="20"] .ib-co-arc { inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); stroke-width: 5; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-arc { animation: rex-working 1900ms linear infinite; }
+}
+
+/* Its state: an icon and a few words, quiet. */
+.ib-co-state { display: inline-flex; align-items: baseline; gap: 6px; flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; white-space: nowrap; }
+/* The icon centred on the words; the words keep the line's baseline (the name's, beside it). */
+.ib-co-state > :is(svg, .ib-co-ring) { align-self: center; }
+.ib-co-state .ib-co-ring { color: var(--primary); }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-state[data-co-state="checking"] .ib-co-ring { animation: ib-run-spin 1.4s linear infinite; }
+}
+
+/* In the chat: its presence above the messages. The face in its own column; the name, the greeting and the "since you
+   were last here" lines share the text column's left edge. */
+.ib-co-pres { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); font-size: var(--ib-fs-13, 13px); }
+.ib-co-pres > .ib-co-face { grid-column: 1; grid-row: 1 / span 3; align-self: start; margin-top: 1px; }
+.ib-co-pres > :not(.ib-co-face) { grid-column: 2; }
+.ib-co-pres-l1 { display: flex; align-items: baseline; gap: 10px; min-width: 0; height: 24px; }
+.pn-inbox .ib-co-pres-name { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-17, 17px); line-height: 24px; font-weight: 650; letter-spacing: -0.012em; }
+.ib-co-pres-l1 .ib-co-state { margin-left: auto; }
+.pn-inbox .ib-co-greet { margin: 0; font-size: var(--ib-fs-14, 14px); line-height: 22px; color: var(--muted-foreground); }
+.ib-co-greet b { color: var(--foreground); font-weight: 550; }
+.ib-co-pres-lines { margin-top: 7px; }
+
+/* In the header once the presence has gone up: face, name, a rule, the state, in the title's place. */
+/* Centred in the bar, as the title is; the name and the state in equal 20 px line boxes, so their baselines sit level. */
+.ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.ib-co-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14-5, 14.5px); line-height: 20px; font-weight: 600; letter-spacing: -0.006em; }
+.ib-co-head .ib-co-state { align-items: center; padding-left: 12px; border-left: 1px solid var(--ib-hair); height: 20px; line-height: 20px; }
+.ib-phead:has(> .ib-co-head) > .ib-phsubj { display: none; }
+
 .ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
 .ib-co-dot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .ib-co-dot::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); }
@@ -131,9 +172,12 @@
 .pn-inbox .ib-co-btn.ib-co-primary { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
 .pn-inbox .ib-co-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* The sidebar entry. */
+/* The sidebar entry: its face in the icon's place; two or more under a quiet "Coordinators" heading (not a fold). */
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-nav .ib-co-navn { margin-left: auto; }
+.ib-co-nav > .ib-co-face { margin: 0 -2px; }
+.pn-inbox h3.ib-co-sec { margin-bottom: 0; line-height: inherit; letter-spacing: normal; }
+.pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
 
 /* A phone: the list behind a toggle above the messages. */
 .ib-co-phone { margin: 0 0 12px; display: grid; gap: 8px; }

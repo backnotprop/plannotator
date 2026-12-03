@@ -1,0 +1,156 @@
+/**
+ * A coordinator's presence (docs/agent-guides/inbox-coordinator.md; owner's pick "presence 2", 2026-12-03), in the
+ * coordinator's chunk:
+ * - `CoordinatorFace`: its face is its chat's agent's face, kept and picked as every agent's is (agents/agentFaces.ts,
+ *   the face picker and "Animate it": the 48 px face is that agent's own animated mark, agents/AgentMark.tsx); none
+ *   picked, the agent's own mark. While a pass runs, the Inbox's working arc turns round it (still under reduced motion).
+ * - `CoordinatorPresence`: at the top of its chat, the face beside its name and its state at the right; one greeting
+ *   the Inbox writes from its counts (presenceWords.ts); the "since you were last here" lines on the name's left edge.
+ * - `CoordinatorHead`: once that block has gone up with the chat, the pane's header carries the 30 px face, the name
+ *   and the state in the title's place (the header stays one slim row).
+ */
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import type { InboxAgent, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
+import { FaceOfMark, Icon } from '../icons';
+import { shortTime } from '../format';
+import { AgentMark } from '../agents/AgentMark';
+import { useShownAgentFace } from '../agents/projectFace';
+import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
+import { presenceGreeting, presenceStateWords } from './presenceWords';
+import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
+import { SinceLine } from './CoordinatorChat';
+
+type Open = (thread: string) => void;
+
+/** The agent the Inbox launched for this chat (its face is the coordinator's), once the agents are read. */
+export function useChatAgent(chat: string): InboxAgent | null {
+  const groups = useInboxAgents();
+  return useMemo(() => inboxAgentsFlat(groups).find((a) => a.launch?.thread_id === chat) ?? null, [groups, chat]);
+}
+
+/** Its name: the person's, else the chat's thread name. */
+export const coordinatorName = (coordinator: InboxCoordinator, thread: Pick<InboxThread, 'thread_name' | 'subject'>) => coordinator.name || thread.thread_name || thread.subject || '';
+
+function StillFace({ agent, host }: { agent: InboxAgent | null; host: string | null }) {
+  const face = useShownAgentFace(agent?.id ?? null);
+  return <FaceOfMark host={agent?.host ?? host} face={face} agent={agent?.id ?? null} />;
+}
+
+/**
+ * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are
+ * read. `checking`: the working arc turns round it.
+ */
+export function CoordinatorFace({ chat, host, name, size, checking = false }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean }) {
+  const agent = useChatAgent(chat);
+  return (
+    <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined}>
+      {size === 48 && agent ? <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} /> : <StillFace agent={agent} host={host} />}
+      {checking && (
+        <svg className="ib-co-arc" viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="47" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+/** Its state: a pass running, or how long ago the last one ended. Nothing before its first pass. */
+function PassState({ coordinator }: { coordinator: InboxCoordinator }) {
+  const now = useMinuteClock();
+  const state = coordinatorPassState(coordinator.pass, now);
+  if (!state) return null;
+  return (
+    <span className="ib-co-state" data-co-state={state.kind}>
+      {state.kind === 'checking' ? <span className="ib-co-ring" aria-hidden="true" /> : <Icon name="check" size={13} />}
+      {presenceStateWords(state, now)}
+    </span>
+  );
+}
+
+const checkingNow = (coordinator: InboxCoordinator, now: number) => coordinatorPassState(coordinator.pass, now)?.kind === 'checking';
+
+/* ---------- the block gone up: what the header reads ---------- */
+
+const upChats = new Set<string>();
+const upListeners = new Set<() => void>();
+function setUp(chat: string, up: boolean) {
+  if (upChats.has(chat) === up) return;
+  if (up) upChats.add(chat);
+  else upChats.delete(chat);
+  for (const listener of upListeners) listener();
+}
+const subscribeUp = (listener: () => void) => {
+  upListeners.add(listener);
+  return () => upListeners.delete(listener);
+};
+const useUp = (chat: string) => useSyncExternalStore(subscribeUp, () => upChats.has(chat), () => false);
+
+export function CoordinatorPresence({ coordinator, thread, lines, onOpen }: { coordinator: InboxCoordinator; thread: InboxThread; lines: CoordinatorLines; onOpen: Open }) {
+  const now = useMinuteClock();
+  const top = useRef<HTMLDivElement>(null);
+  const chat = coordinator.thread_id;
+  // The name's line out of the chat's view (scrolled up past the header): the header carries it.
+  useEffect(() => {
+    const el = top.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const watch = new IntersectionObserver(([entry]) => {
+      // Out of view above (not below, and not a pane drawn hidden, whose box is empty).
+      if (entry) setUp(chat, !entry.isIntersecting && entry.boundingClientRect.height > 0 && entry.boundingClientRect.bottom < innerHeight / 2);
+    });
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      setUp(chat, false);
+    };
+  }, [chat]);
+  const name = coordinatorName(coordinator, thread);
+  const count = (group: string) => lines.groups.find((g) => g.group === group)?.lines.length ?? 0;
+  const summary = coordinator.summary;
+  const host = thread.messages[0]?.launch?.agent ?? null;
+  return (
+    <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="">
+      <CoordinatorFace chat={chat} host={host} name={name} size={48} checking={checkingNow(coordinator, now)} />
+      <div className="ib-co-pres-l1" ref={top}>
+        <h3 className="ib-co-pres-name" dir="auto">
+          {name}
+        </h3>
+        <PassState coordinator={coordinator} />
+      </div>
+      <p className="ib-co-greet" data-co-greeting="">
+        <b>{presenceGreeting(count('needs_you'), count('stuck'))}</b>
+        {summary && (
+          <>
+            {' Since you were last here, '}
+            <time dateTime={summary.at}>{shortTime(summary.at)}</time>:
+          </>
+        )}
+      </p>
+      {summary && (
+        <div className="ib-co-pres-lines">
+          {summary.text.split('\n').filter((t) => t.trim()).map((text, i) => (
+            <SinceLine key={i} text={text} lines={lines} onOpen={onOpen} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** In the pane's header, once the block has gone up: the 30 px face, the name, a rule, the state. Nothing before. */
+export function CoordinatorHead({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
+  const now = useMinuteClock();
+  const up = useUp(coordinator.thread_id);
+  if (!up) return null;
+  const name = coordinatorName(coordinator, thread);
+  return (
+    <div className="ib-co-head" data-co-head="">
+      <CoordinatorFace chat={coordinator.thread_id} host={thread.messages[0]?.launch?.agent ?? null} name={name} size={30} checking={checkingNow(coordinator, now)} />
+      <span className="ib-co-head-name" dir="auto">
+        {name}
+      </span>
+      <PassState coordinator={coordinator} />
+    </div>
+  );
+}

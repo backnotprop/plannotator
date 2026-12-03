@@ -1,8 +1,9 @@
 /**
  * The coordinator screen (docs/agent-guides/inbox-coordinator.md): a coordinator's chat is the ordinary thread view
- * (`ThreadPane`, unchanged), with the summary above its messages, its threads under the messages they came from, and
- * its list beside it; or, while open, its own page in the chat's place. Wired in thread/ThreadSlot.tsx by
- * `withCoordinator` around the pane.
+ * (`ThreadPane`, unchanged), with its presence and summary above its messages (and, scrolled past, its face, name and
+ * state in the header's title place: the pane's `sketchHeader`), its own messages under its name (`speakerNames`), its
+ * threads under the messages they came from, and its list beside it; or, while open, its own page in the chat's place.
+ * Wired in thread/ThreadSlot.tsx by `withCoordinator` around the pane.
  *
  * Small and loaded with the window: the switch off, or any thread that is not a coordinator's chat, gets the pane as it
  * is, with no hook of the coordinator's (no lines, no clock, no subscription but the record's, which reads nothing while
@@ -12,10 +13,10 @@
  * Beside the coordinator's list the Inbox list steps aside (drawn and hidden, as full screen keeps it; the sidebar
  * stays). A phone has no room beside the chat: the list is behind a "Threads" toggle above the messages instead.
  */
-import { cloneElement, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, useState, type ReactElement, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
-import { CoordinatorBoundary, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
+import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 
 interface ScreenProps {
   thread: InboxThread;
@@ -24,21 +25,33 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<{ notice?: ReactNode }> }) {
+type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; speakerNames?: ReadonlyMap<string, string> | null };
+
+function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
+  // Its agent's sessions with the coordinator's name, set by its notice (no hook reads anything for a plain pane).
+  const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
   if (!coordinator) return <>{pane}{null}</>;
   const props = { coordinator, thread, phone, open };
   const notice = (
     <>
       {pane.props.notice}
       <CoordinatorBoundary retry={CoordinatorNoticePart.retry}>
-        <CoordinatorNoticePart.Part {...props} />
+        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} />
       </CoordinatorBoundary>
+    </>
+  );
+  const sketchHeader = (
+    <>
+      <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
+        <CoordinatorHeadPart.Part coordinator={coordinator} thread={thread} />
+      </CoordinatorBoundary>
+      {pane.props.sketchHeader}
     </>
   );
   return (
     <>
-      {cloneElement(pane, { notice })}
+      {cloneElement(pane, { notice, sketchHeader, speakerNames: speakers })}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part {...props} />
       </CoordinatorBoundary>
@@ -47,6 +60,6 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
 }
 
 /** The pane, as a coordinator's screen when its thread is a coordinator's chat (and the switch is on). */
-export function withCoordinator(props: ScreenProps, pane: ReactElement<{ notice?: ReactNode }>): ReactElement {
+export function withCoordinator(props: ScreenProps, pane: ReactElement<PaneProps>): ReactElement {
   return <Screen {...props} pane={pane} />;
 }

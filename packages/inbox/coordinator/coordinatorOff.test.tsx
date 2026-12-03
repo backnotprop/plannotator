@@ -65,17 +65,29 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   const { coordinatorEvents } = await import('./coordinatorEvents');
   const { CoordinatorNav } = await import('./CoordinatorNav');
   const { withCoordinator } = await import('./CoordinatorScreen');
+  const lazy = await import('./coordinatorLazy');
   resetCoordinatorsForTest();
   const paths = watchRequests();
+  const paneProps: Record<string, unknown>[] = [];
+  function Pane(props: Record<string, unknown>) {
+    paneProps.push(props);
+    return <section className="ib-pane" data-thread-id="msg_chat" />;
+  }
   await render(
     <>
       <CoordinatorNav />
-      {withCoordinator({ thread: thread('msg_chat'), phone: false, open: () => {} }, <section className="ib-pane" data-thread-id="msg_chat" />)}
+      <CoordinatorNav place="group" />
+      {withCoordinator({ thread: thread('msg_chat'), phone: false, open: () => {} }, <Pane notice={null} />)}
     </>,
   );
   await act(async () => coordinatorEvents.emit());
   await flush();
   expect(recordReads(paths)).toEqual([]);
+  // Off: nothing drawn in either sidebar place, the pane as it was given (no header part, no names), and the
+  // coordinator's chunk never asked for.
+  expect(host!.querySelector('[data-coordinator-nav], [data-coordinator-group], [data-co-presence], [data-co-head]')).toBeNull();
+  expect(paneProps.every((p) => !('sketchHeader' in p) && !('speakerNames' in p))).toBe(true);
+  for (const part of [lazy.CoordinatorNavPart, lazy.CoordinatorNoticePart, lazy.CoordinatorHeadPart, lazy.CoordinatorSidePart]) expect(part.isLoaded()).toBe(false);
 
   await act(async () => setCoordinatorSwitch(true));
   await flush();

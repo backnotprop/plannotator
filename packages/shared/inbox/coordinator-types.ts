@@ -78,6 +78,12 @@ export interface InboxCoordinator {
   activity?: InboxCoordinatorActivity[];
   /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
   pointed?: { thread_id: string; at: string } | null;
+  /**
+   * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
+   * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
+   * and not ended), and "up to date" with the age of the last one that ended.
+   */
+  pass?: { started_at: string; threads: number; ended_at: string | null } | null;
 }
 
 /** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */

@@ -1,8 +1,8 @@
 /**
  * The coordinator's pieces in its chat (docs/agent-guides/inbox-coordinator.md). The chat is the ordinary thread view;
  * these are added to it without changing it:
- * - "Since you were last here": the coordinator's summary, above the messages (the pane's `notice`), a line per line it
- *   wrote; a held thread's name in a line is a link, and the line carries that thread's state icon.
+ * - "Since you were last here": the coordinator's summary, in its presence above the messages (CoordinatorPresence.tsx),
+ *   a line per line it wrote; a held thread's name in a line is a link, and the line carries that thread's state icon.
  * - Under the chat message a thread came from: one line per thread it holds, and the Inbox's own wait card
  *   (components/RowBadge.tsx `WaitCard`) for a thread held up on the person. Drawn into that message's article.
  * - Flagged questions: "Dismiss the question" / "It still matters", the person's answer to the coordinator.
@@ -12,7 +12,6 @@ import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxCoordinator, InboxCoordinatorFlag } from '../../shared/inbox/coordinator-types';
 import { HostMark, Icon } from '../icons';
-import { shortTime } from '../format';
 import { cardOf, titleOf } from '../components/rowParts';
 import { CoordinatorMark, markWords } from './CoordinatorMark';
 import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
@@ -31,7 +30,7 @@ function NameLink({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
 }
 
 /** One summary line: the first held thread named in it, if any, becomes a link and lends the line its icon. */
-function SinceLine({ text, lines, onOpen }: { text: string; lines: CoordinatorLines; onOpen: Open }) {
+export function SinceLine({ text, lines, onOpen }: { text: string; lines: CoordinatorLines; onOpen: Open }) {
   const named = [...lines.lines].sort((a, b) => titleOf(b.row).length - titleOf(a.row).length).find((l) => titleOf(l.row) && text.includes(titleOf(l.row)));
   const marks = useCoordinatorMarks(named?.id ?? '');
   if (!named) return <p className="ib-co-since-l" dir="auto"><span className="ib-co-dot" aria-hidden="true" />{text}</p>;
@@ -46,21 +45,6 @@ function SinceLine({ text, lines, onOpen }: { text: string; lines: CoordinatorLi
         {text.slice(at + name.length)}
       </span>
     </p>
-  );
-}
-
-export function CoordinatorSince({ coordinator, lines, onOpen }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: Open }) {
-  const summary = coordinator.summary;
-  if (!summary) return null;
-  return (
-    <section className="ib-co-since" aria-label="Since you were last here" data-coordinator-since="">
-      <p className="ib-co-since-h">
-        <b>Since you were last here</b> <time dateTime={summary.at}>{shortTime(summary.at)}</time>
-      </p>
-      {summary.text.split('\n').filter((t) => t.trim()).map((text, i) => (
-        <SinceLine key={i} text={text} lines={lines} onOpen={onOpen} />
-      ))}
-    </section>
   );
 }
 
