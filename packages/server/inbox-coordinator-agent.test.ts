@@ -142,6 +142,25 @@ describe("see", () => {
     expect((await call({ verb: "show", thread: "msg_far", any: true }))?.json.code).toBe("thread_not_found");
     expect((await call({ verb: "agent", thread: "msg_other", any: true }))?.json.code).toBe("thread_not_managed");
   });
+
+  test("person: the summary lines the person cleared, and when, newest first, so it does not write them back", async () => {
+    const { call, coordinators, id } = setup();
+    expect((await call({ verb: "person" }))?.json.json.cleared).toEqual([]);
+    await call({ verb: "summary", text: "Merged: harbor docs links, #212\nStuck: ledger rounding, tests red" });
+    coordinators.clearLines(id, ["Stuck: ledger rounding, tests red"], new Date("2026-12-03T09:00:00Z"));
+    coordinators.clearLines(id, ["Merged: harbor docs links, #212"], new Date("2026-12-03T09:05:00Z"));
+    const seen = await call({ verb: "person" });
+    expect(seen?.json.json.cleared).toEqual([
+      { text: "Merged: harbor docs links, #212", at: "2026-12-03T09:05:00.000Z" },
+      { text: "Stuck: ledger rounding, tests red", at: "2026-12-03T09:00:00.000Z" },
+    ]);
+    // The plain output carries them too, with when.
+    expect(seen?.json.text).toContain("2026-12-03T09:00:00.000Z");
+    expect(seen?.json.text).toContain("Stuck: ledger rounding, tests red");
+    // A rewrite with the same words is still the person's cleared line; the record keeps the clear.
+    await call({ verb: "summary", text: "Stuck: ledger rounding, tests red" });
+    expect((await call({ verb: "person" }))?.json.json.cleared).toHaveLength(2);
+  });
 });
 
 describe("keep what the person sees true", () => {

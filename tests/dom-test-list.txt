@@ -108,6 +108,7 @@ packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
 packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
+packages/inbox/coordinator/presenceClear.test.tsx
 packages/inbox/fileViewClean.test.tsx
 packages/inbox/documentContents.test.tsx
 packages/inbox/contentsDots.test.tsx

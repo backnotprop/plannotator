@@ -11,6 +11,7 @@ import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
+import { withCleared } from '../../shared/inbox/coordinator-cleared';
 
 export interface CoordinatorsState {
   on: boolean;
@@ -109,7 +110,26 @@ export const coordinatorWrites = {
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   decide: (id: string, threadId: string, questionId: string, decision: 'dismissed' | 'kept') => write(`/coordinators/${id}/flags`, { thread_id: threadId, question_id: questionId, decision }),
+  clear: (id: string, lines: readonly string[]) => clearLines(id, lines),
 };
+
+/**
+ * Summary lines the person cleared: gone from the screen at once, then written. Refused, they come back (only those:
+ * a read that came meanwhile keeps the rest of what it read) and the refusal is thrown for the caller's toast.
+ */
+async function clearLines(id: string, lines: readonly string[]): Promise<InboxCoordinator> {
+  const swap = (fn: (c: InboxCoordinator) => InboxCoordinator) => {
+    if (state.on) publish(true, all.map((c) => (c.id === id ? fn(c) : c)));
+  };
+  const before = all.find((c) => c.id === id)?.cleared;
+  swap((c) => ({ ...c, cleared: withCleared(c.cleared, lines, new Date().toISOString(), c.summary) }));
+  try {
+    return await write(`/coordinators/${id}/clear`, { lines });
+  } catch (error) {
+    swap(({ cleared: _optimistic, ...c }) => (before ? { ...c, cleared: before } : c));
+    throw error;
+  }
+}
 
 /** Tests only: the record as a read would leave it, without a read. */
 export function setCoordinatorsForTest(on: boolean, list: InboxCoordinator[]): void {

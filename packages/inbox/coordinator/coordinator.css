@@ -125,6 +125,36 @@
 .ib-phead:has(> .ib-phsubj[data-renaming]) > .ib-co-head { display: none; }
 
 .ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
+.ib-co-since-t { flex: 1; min-width: 0; }
+/* The person's ×: always in the line's box at its end (so the text never moves or wraps when it shows), shown while the
+   line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px wide and the line's whole
+   height (a taller one would cover the next line's ×), so the row does not grow. */
+.pn-inbox .ib-co-x {
+  flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 1.45em; margin-inline-start: 4px; padding: 0; border: 0; border-radius: 4px; background: none;
+  color: var(--muted-foreground); cursor: pointer; opacity: 0;
+}
+.ib-co-pres-lines[data-co-touch] .ib-co-since-l { position: relative; }
+.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
+@media (pointer: coarse) {
+  .ib-co-since-l { position: relative; }
+  .pn-inbox .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
+}
+.pn-inbox .ib-co-x:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.pn-inbox .ib-co-x:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
+/* Keyboard focus only: after a pointer's press, focus moves on to the next line's × without showing it. */
+.ib-co-since-l:is(:hover, :has(:focus-visible)) > .ib-co-x, .ib-co-pres-lines[data-co-touch] .ib-co-x { opacity: 1; }
+@media (hover: none) { .pn-inbox .ib-co-x { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .pn-inbox .ib-co-x { transition: opacity 120ms ease-out; } }
+/* "Clear" after the last line, its text on the lines' left edge. */
+.pn-inbox .ib-co-clearall {
+  display: inline-flex; align-items: center; height: 22px; margin: 4px -6px 0; padding: 0 6px; border: 0; border-radius: 6px; background: none;
+  color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); cursor: pointer;
+}
+.pn-inbox .ib-co-clearall:hover { color: var(--foreground); background: var(--muted); }
+.pn-inbox .ib-co-clearall:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-pres:focus { outline: none; }
+.ib-co-pres:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 8px; }
 .ib-co-dot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .ib-co-dot::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); }
 .pn-inbox .ib-co-link { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 550; cursor: pointer; }

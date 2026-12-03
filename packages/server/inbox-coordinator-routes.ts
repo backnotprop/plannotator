@@ -11,13 +11,16 @@
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, max_open?, before_start?, looks_after? } }`.
  * - `POST /api/inbox/coordinators/:id/flags` `{ thread_id, question_id, decision: "dismissed" | "kept" }`.
+ * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
+ *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * The coordinator's own writes are its commands' route (inbox-coordinator-agent.ts). Each answers `{ ok, coordinator }`. Writes to an ended coordinator are refused `409 coordinator_ended`.
  *
  * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
  */
 import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
 import { chatRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
-import { isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_CAPS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
@@ -55,9 +58,9 @@ const STATUS: Record<string, number> = {
   flag_not_found: 404,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "flags"] as const;
+const ACTIONS = ["end", "instructions", "settings", "flags", "clear"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|clear)$/;
 // A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
 const KEY_RE = /^[A-Za-z0-9_-]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
 
@@ -69,6 +72,16 @@ function keyOf(value: unknown, field: string): string {
 function threadIdOf(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
   return value;
+}
+
+/** The lines to clear: 1 to `summary_lines` lines of text, each with words left after cleaning. */
+function clearLinesOf(value: unknown): string[] {
+  const words = `lines: 1 to ${COORDINATOR_CAPS.summary_lines} summary lines.`;
+  if (!Array.isArray(value) || value.length < 1 || value.length > COORDINATOR_CAPS.summary_lines) throw new InboxError("validation_error", words, { field: "lines" });
+  for (const line of value) {
+    if (typeof line !== "string" || line.length > COORDINATOR_CAPS.summary * 2 || !clearedText(line)) throw new InboxError("validation_error", words, { field: "lines" });
+  }
+  return value as string[];
 }
 
 function nameOf(value: unknown): string | null {
@@ -116,6 +129,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
         return done(options.coordinators.setSettings(id, patch));
       }
+      if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
       const decision = body.decision;
       if (decision !== "dismissed" && decision !== "kept") throw new InboxError("validation_error", 'decision: "dismissed" or "kept".', { field: "decision" });
       const flag = options.coordinators.decideFlag(id, threadIdOf(body.thread_id), keyOf(body.question_id, "question_id"), decision);

@@ -15,6 +15,7 @@
  */
 import { cloneElement, useState, type ReactElement, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxToastModel } from '../components/Toast';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorUp } from './coordinatorUp';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
@@ -26,7 +27,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null };
+type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null; onToast?: (toast: Omit<InboxToastModel, 'id'>) => void };
 
 function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
@@ -40,7 +41,7 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
     <>
       {pane.props.notice}
       <CoordinatorBoundary retry={CoordinatorNoticePart.retry}>
-        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} />
+        <CoordinatorNoticePart.Part {...props} onSpeakers={setSpeakers} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
     </>
   );

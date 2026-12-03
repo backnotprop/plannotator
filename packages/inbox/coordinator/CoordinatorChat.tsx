@@ -30,20 +30,22 @@ function NameLink({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
 }
 
 /** One summary line: the first held thread named in it, if any, becomes a link and lends the line its icon. */
-export function SinceLine({ text, lines, onOpen }: { text: string; lines: CoordinatorLines; onOpen: Open }) {
+/** One summary line; `end`: what sits at its end (the person's ×), off the text's own box so the text never moves. */
+export function SinceLine({ text, lines, onOpen, end = null }: { text: string; lines: CoordinatorLines; onOpen: Open; end?: ReactNode }) {
   const named = [...lines.lines].sort((a, b) => titleOf(b.row).length - titleOf(a.row).length).find((l) => titleOf(l.row) && text.includes(titleOf(l.row)));
   const marks = useCoordinatorMarks(named?.id ?? '');
-  if (!named) return <p className="ib-co-since-l" dir="auto"><span className="ib-co-dot" aria-hidden="true" />{text}</p>;
+  if (!named) return <p className="ib-co-since-l" dir="auto"><span className="ib-co-dot" aria-hidden="true" /><span className="ib-co-since-t">{text}</span>{end}</p>;
   const name = titleOf(named.row);
   const at = text.indexOf(name);
   return (
     <p className="ib-co-since-l" dir="auto" data-co-since={named.id} {...marks}>
       <CoordinatorMark mark={named.place.mark} seed={named.id} />
-      <span>
+      <span className="ib-co-since-t">
         {text.slice(0, at)}
         <NameLink line={named} onOpen={onOpen} />
         {text.slice(at + name.length)}
       </span>
+      {end}
     </p>
   );
 }

@@ -20,7 +20,8 @@ import { useShownAgentFace } from '../agents/projectFace';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { presenceGreeting, presenceStateWords } from './presenceWords';
 import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
-import { SinceLine } from './CoordinatorChat';
+import { summaryLinesShown } from '../../shared/inbox/coordinator-cleared';
+import { PresenceLines, type CoordinatorToast } from './PresenceLines';
 import { setCoordinatorUp as setUp, useCoordinatorUp as useUp } from './coordinatorUp';
 
 type Open = (thread: string) => void;
@@ -74,11 +75,19 @@ function PassState({ coordinator }: { coordinator: InboxCoordinator }) {
   );
 }
 
+/** No line left after a press that had focus: the block takes it (focusable only from then), not the page. */
+function focusBlock(el: HTMLElement | null) {
+  if (!el) return;
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+}
+
 const checkingNow = (coordinator: InboxCoordinator, now: number) => coordinatorPassState(coordinator.pass, now)?.kind === 'checking';
 
-export function CoordinatorPresence({ coordinator, thread, lines, onOpen }: { coordinator: InboxCoordinator; thread: InboxThread; lines: CoordinatorLines; onOpen: Open }) {
+export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone = false, onToast }: { coordinator: InboxCoordinator; thread: InboxThread; lines: CoordinatorLines; onOpen: Open; phone?: boolean; onToast?: CoordinatorToast }) {
   const now = useMinuteClock();
   const top = useRef<HTMLDivElement>(null);
+  const block = useRef<HTMLElement>(null);
   const chat = coordinator.thread_id;
   // The name's line out of the chat's view (scrolled up past the header): the header carries it.
   useEffect(() => {
@@ -96,10 +105,12 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen }: { co
   }, [chat]);
   const name = coordinatorName(coordinator, thread);
   const count = (group: string) => lines.groups.find((g) => g.group === group)?.lines.length ?? 0;
-  const summary = coordinator.summary;
+  const shown = summaryLinesShown(coordinator.summary, coordinator.cleared);
+  // Every line cleared: the block is the face, the name and the greeting, without "Since you were last here".
+  const summary = shown.length ? coordinator.summary : null;
   const host = thread.messages[0]?.launch?.agent ?? null;
   return (
-    <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="">
+    <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="" ref={block}>
       <CoordinatorFace chat={chat} host={host} name={name} size={48} checking={checkingNow(coordinator, now)} />
       <div className="ib-co-pres-l1" ref={top}>
         <h3 className="ib-co-pres-name" dir="auto">
@@ -119,12 +130,8 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen }: { co
           )}
         </p>
       )}
-      {summary && (
-        <div className="ib-co-pres-lines">
-          {summary.text.split('\n').filter((t) => t.trim()).map((text, i) => (
-            <SinceLine key={i} text={text} lines={lines} onOpen={onOpen} />
-          ))}
-        </div>
+      {coordinator.summary && (
+        <PresenceLines coordinator={coordinator} shown={shown} lines={lines} onOpen={onOpen} phone={phone} onToast={onToast} onEmptied={() => focusBlock(block.current)} />
       )}
     </section>
   );

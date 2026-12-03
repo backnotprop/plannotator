@@ -188,6 +188,7 @@
     "./inbox/coordinator": "./inbox/coordinator.ts",
     "./inbox/coordinator-types": "./inbox/coordinator-types.ts",
     "./inbox/coordinator-fields": "./inbox/coordinator-fields.ts",
+    "./inbox/coordinator-cleared": "./inbox/coordinator-cleared.ts",
     "./inbox/coordinator-groups": "./inbox/coordinator-groups.ts",
     "./inbox/coordinator-view": "./inbox/coordinator-view.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
+import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
 const SESSION = "srv_test";
@@ -163,6 +164,7 @@ describe("the person's parts", () => {
       ["instructions", { instructions: "Mine" }],
       ["settings", { settings: { max_open: 2 } }],
       ["flags", { thread_id: "msg_x", question_id: "q1", decision: "kept" }],
+      ["clear", { lines: ["Merged: harbor docs links"] }],
     ];
     for (const [action, body] of bodies) {
       expect((await call(at(id, action), { body, window: false }))?.json.code).toBe("window_only");
@@ -173,7 +175,28 @@ describe("the person's parts", () => {
       expect((await call(at(id, action), { method: "GET" }))?.status).toBe(405);
     }
     const after = coordinators.get(id)!;
-    expect([after.instructions, after.settings, after.summary]).toEqual([undefined, undefined, undefined]);
+    expect([after.instructions, after.settings, after.summary, after.cleared]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  test("clear: the person's summary lines, from the window only; checked; kept, so the same words stay cleared; none for an ended one", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    coordinators.setSummary(id, "Merged: harbor docs links, #212\nStuck: ledger rounding\nquill-docs: draft ready");
+    const one = await call(at(id, "clear"), { body: { lines: ["Stuck: ledger rounding"] } });
+    expect(one?.status).toBe(200);
+    expect(one?.json.coordinator.cleared).toEqual([{ text: "Stuck: ledger rounding", at: expect.any(String) }]);
+    // The coordinator writes the same words again: still not drawn.
+    coordinators.setSummary(id, "Stuck: ledger rounding\nMerged: harbor docs links, #212");
+    expect(summaryLinesShown(coordinators.get(id)!.summary, coordinators.get(id)!.cleared)).toEqual(["Merged: harbor docs links, #212"]);
+    for (const lines of [[], Array.from({ length: 9 }, (_, i) => `Line ${i}`), ["  "], [5], "Stuck", null, ["x".repeat(2401)]]) {
+      expect((await call(at(id, "clear"), { body: { lines } }))).toMatchObject({ status: 422, json: { field: "lines" } });
+    }
+    // Another site's page, another run's serverSession: refused, nothing kept.
+    expect((await call(at(id, "clear"), { body: { lines: ["Merged: harbor docs links, #212"] }, window: false }))?.json.code).toBe("window_only");
+    expect(coordinators.get(id)!.cleared).toHaveLength(1);
+    expect((await call("/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/clear", { body: { lines: ["x"] } }))?.json.code).toBe("coordinator_not_found");
+    coordinators.end(id);
+    expect((await call(at(id, "clear"), { body: { lines: ["Merged: harbor docs links, #212"] } }))).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
   });
 
   test("instructions: cleaned, kept across a new store, refused past the cap, cleared by null", async () => {

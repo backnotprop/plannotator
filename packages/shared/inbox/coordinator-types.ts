@@ -36,6 +36,12 @@ export interface InboxCoordinatorFlag {
   decided_at?: string | null;
 }
 
+/** A summary line the person cleared: its cleaned text, and when. */
+export interface InboxCoordinatorCleared {
+  text: string;
+  at: string;
+}
+
 /** How a coordinator runs: the person's, from its page. */
 export interface InboxCoordinatorSettings {
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
@@ -70,6 +76,8 @@ export interface InboxCoordinator {
   ended_at?: string | null;
   /** The coordinator's "since you were last here" lines, and when it wrote them. */
   summary?: { text: string; at: string } | null;
+  /** The summary lines the person cleared, newest last: not drawn, now or when written again (coordinator-cleared.ts). */
+  cleared?: InboxCoordinatorCleared[];
   /** The person's own instructions for it, kept in the Inbox (never in an agent's files), and when they were saved. */
   instructions?: { text: string; at: string } | null;
   /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */

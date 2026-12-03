@@ -83,6 +83,9 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   await act(async () => coordinatorEvents.emit());
   await flush();
   expect(recordReads(paths)).toEqual([]);
+  // No coordinator path at all is asked (the record, nor a clear of its summary lines), and no × or "Clear" is drawn.
+  expect(paths.filter((p) => p.includes('/api/inbox/coordinators'))).toEqual([]);
+  expect(host!.querySelector('.ib-co-x, .ib-co-clearall')).toBeNull();
   // Off: nothing drawn in either sidebar place, the pane as it was given (no header part, no names), and the
   // coordinator's chunk never asked for.
   expect(host!.querySelector('[data-coordinator-nav], [data-coordinator-group], [data-co-presence], [data-co-head]')).toBeNull();
@@ -98,6 +101,7 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   await act(async () => coordinatorEvents.emit());
   await flush();
   expect(recordReads(paths)).toHaveLength(1);
+  expect(paths.filter((p) => p.includes('/api/inbox/coordinators/'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)('an ordinary thread pane is drawn once: no coordinator clock, and a record change elsewhere does not draw it again', async () => {

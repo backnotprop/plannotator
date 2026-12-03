@@ -23,6 +23,7 @@ import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorUnder } from './CoordinatorChat';
 import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { CoordinatorPage } from './CoordinatorPage';
+import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { useCoordinatorLines } from './useCoordinatorLines';
 import css from './coordinator.css?inline';
@@ -42,6 +43,8 @@ export interface CoordinatorPartProps {
   open: (thread: string) => void;
   /** The names its chat's messages are drawn with: the coordinator's name for its agent's sessions. */
   onSpeakers?: (names: ReadonlyMap<string, string> | null) => void;
+  /** The Inbox's toast (the pane's own): a clear the server refused says why. */
+  onToast?: CoordinatorToast;
 }
 
 export { CoordinatorHead };
@@ -71,14 +74,14 @@ function useSummaryFirst(threadId: string, on: boolean) {
   }, [threadId, on]);
 }
 
-export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers }: CoordinatorPartProps) {
+export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onToast }: CoordinatorPartProps) {
   const lines = useCoordinatorLines(coordinator);
   useSpeakers(coordinator, thread, onSpeakers);
   const [listOpen, setListOpen] = useState(false);
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
     <>
-      <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} />
+      <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
       {phone && lines.lines.length > 0 && (
         <div className="ib-co-phone">
           <button type="button" className="ib-co-btn" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)} data-co-phone-toggle="">
