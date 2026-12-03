@@ -70,6 +70,11 @@ describe('pullReviewLinks', () => {
     expect(pullReviewLinks(model, null)(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: { host: 'codex', session: 'ses_2', name: 'Night shift' } });
   });
 
+  test('an agent known by neither host nor name: the thread, with no agent (no "with An agent" mark)', () => {
+    const model = answer([pr(9802)], { 'github.com/acme/bundler-web#9802': link(REVIEW, { agent: { host: null, session: 'ses_3', name: '  ' } }) });
+    expect(pullReviewLinks(model, null)(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: null });
+  });
+
   test('no review thread yet: the PR\'s page in Reviews; a draft too', () => {
     const model = answer([pr(9811), pr(9810, { state: 'draft' })]);
     const linkOf = pullReviewLinks(model, reviewsOfPulls(model));

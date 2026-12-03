@@ -588,9 +588,12 @@ export function PullsCard({
   live.current = { postOnAdd, onPost, onClose };
   const opened = useRef(0);
   useEffect(() => void (opened.current += 1), [adding, postOnAdd]);
-  /** One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it). */
-  const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}) => {
-    if (locked) return;
+  /**
+   * One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it).
+   * True when it landed at once.
+   */
+  const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}): Promise<boolean> => {
+    if (locked) return false;
     setBusy(true);
     setError(null);
     const landed = (next: InboxThreadPullsAnswer) => {
@@ -599,11 +602,13 @@ export function PullsCard({
     };
     try {
       landed(await inboxApi.changeThreadPulls(threadId, body));
+      return true;
     } catch (cause) {
       // Held for the linked computer: a status where the error goes; once it took it, its answer is the list (seen
       // only through a whole outbox read, no answer: the list is read again, the one shown stays meanwhile).
       if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => void (answer == null ? inboxApi.threadPulls(threadId).then(landed, () => {}) : landed(threadPullsOf(answer))) });
       else setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -700,7 +705,13 @@ export function PullsCard({
             onAdd={() => setField({ fromRow: true })}
             onRemove={() => {
               focusNext.current = 'undo';
-              void remove(one);
+              void remove(one).then((landed) => {
+                if (landed) return;
+                // Not removed (refused, or held for the linked computer): no Undo to go to, now or once it lands; focus
+                // back on ⋯, never left on the page.
+                focusNext.current = null;
+                if (!body.current?.contains(document.activeElement)) body.current?.querySelector<HTMLElement>('[data-pr-more]')?.focus({ preventScroll: true });
+              });
             }}
           />
         ) : !showField ? (

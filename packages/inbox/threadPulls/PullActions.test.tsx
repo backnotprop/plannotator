@@ -22,7 +22,7 @@ import { pullReviewLinks, type PullReviewLink } from './model';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
-const { ThreadPullsButton } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
+const { ThreadPullsButton, PullsCard } = (hasDom ? await import('./ThreadPulls') : {}) as typeof import('./ThreadPulls');
 const { RefCardView } = (hasDom ? await import('@plannotator/ui/components/RefHoverCard') : {}) as typeof import('@plannotator/ui/components/RefHoverCard');
 const refCard = (hasDom ? await import('@plannotator/ui/utils/refCard') : null) as typeof import('@plannotator/ui/utils/refCard') | null;
 
@@ -81,17 +81,21 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let answer: InboxThreadPullsAnswer = answerOf([]);
 let posts: Record<string, unknown>[] = [];
+/** The server refuses a removal. */
+let refuseRemove = false;
 
 beforeEach(() => {
   if (!hasDom) return;
   n = 0;
   posts = [];
+  refuseRemove = false;
   answer = answerOf([]);
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
+      if (Array.isArray(body.remove) && refuseRemove) return Response.json({ error: 'That PR could not be removed.' }, { status: 400 });
       if (Array.isArray(body.remove)) answer = answerOf(answer.pulls.filter((p) => !(body.remove as string[]).includes(p.url)));
       return Response.json(answer);
     }
@@ -163,6 +167,16 @@ describe.skipIf(!hasDom)('the recap: the comment count in the numbers line', () 
     expect(none.querySelector('[data-ref-card-comments]')).toBeNull();
     expect(none.textContent).not.toContain('comment');
   });
+  test('an answer with no pull details: no count and no stray " · " left behind', () => {
+    const target = { platform: 'github' as const, host: 'github.com', owner: 'charlie-dunn', repo: 'harbor', kind: 'pull' as const, number: 412 };
+    const result = cardOf('https://github.com/charlie-dunn/harbor/pull/412', 3);
+    if (!result.ok) throw new Error('card');
+    act(() => root!.render(<RefCardView target={target} href="https://github.com/charlie-dunn/harbor/pull/412" result={{ ...result, data: { ...result.data, pull: undefined } }} recap />));
+    expect(host!.querySelector('[data-ref-card-comments]')).toBeNull();
+    expect(host!.textContent).not.toContain('comment');
+    // Every "·" is followed by words: none at the end, none doubled.
+    expect(host!.textContent!.replace(/\s+/g, ' ')).not.toMatch(/·(?!\s*[\p{L}\p{N}+−])/u);
+  });
   test('the hover card elsewhere keeps its foot and count', () => {
     const target = { platform: 'github' as const, host: 'github.com', owner: 'charlie-dunn', repo: 'harbor', kind: 'pull' as const, number: 412 };
     act(() => root!.render(<RefCardView target={target} href="https://github.com/charlie-dunn/harbor/pull/412" result={cardOf('https://github.com/charlie-dunn/harbor/pull/412', 3)} />));
@@ -210,7 +224,9 @@ describe.skipIf(!hasDom)("one PR: the card's row", () => {
       const review = q('[data-pr-review]')!;
       expect(review.querySelector('.ib-prpa-ic [data-icon]')!.getAttribute('data-icon')).toBe('questionBubble');
       const mark = review.querySelector('[data-pr-review-agent]')!;
-      expect([mark.getAttribute('data-pr-review-agent'), mark.getAttribute('aria-label')]).toEqual([agent.host, `with ${name}`]);
+      expect(mark.getAttribute('data-pr-review-agent')).toBe(agent.host);
+      // Named as two phrases, a comma between them.
+      expect(review.getAttribute('aria-label')).toBe(`Open review thread, with ${name}`);
       // After the words, never before them.
       expect(review.querySelector('.ib-prpa-w')!.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       await click(review);
@@ -231,6 +247,35 @@ describe.skipIf(!hasDom)("one PR: the card's row", () => {
     await openOne({ review: reviewOf([pr], null) }, pr);
     expect(q('[data-pr-review]')!.getAttribute('data-pr-review')).toBe('thread');
     expect(q('[data-pr-review] [data-pr-review-agent]')).toBeNull();
+    act(() => root!.unmount());
+    root = createRoot(host!);
+    // An agent known by neither host nor name: no mark, never "with An agent".
+    await openOne({ review: reviewOf([pr], { host: null, session: 'ses_x', name: null }) }, pr);
+    expect(q('[data-pr-review] [data-pr-review-agent]')).toBeNull();
+    expect(q('[data-pr-review]')!.hasAttribute('aria-label')).toBe(false);
+    expect(popover()!.textContent).not.toContain('An agent');
+  });
+
+  test('the review link and its mark arriving after the first measure: Post decisions moves into ⋯, nothing pushed out', async () => {
+    // The row is 350 px wide; its controls need 300 px, or 400 with the review link and its mark.
+    const saved = { scroll: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth'), client: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth') };
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-pr-actions') ? (this.querySelector('[data-pr-review-agent]') ? 400 : 300) : 0; } });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-pr-actions') ? 350 : 0; } });
+    try {
+      const pr = pull('charlie-dunn/harbor#412');
+      await openOne({ onPost: () => undefined }, pr);
+      expect(rowControls()).toEqual(['post', 'forge', 'more']);
+      act(() => root!.render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={() => undefined} review={reviewOf([pr], { host: 'codex', session: 'ses_c', name: 'Codex' })} />));
+      await settle();
+      expect(rowControls()).toEqual(['review', 'forge', 'more']);
+      await click(q('[data-pr-more]'));
+      expect([...popover()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual(['Post decisions', 'Add a PR', 'Remove from this thread']);
+    } finally {
+      for (const [key, d] of [['scrollWidth', saved.scroll], ['clientWidth', saved.client]] as const) {
+        if (d) Object.defineProperty(HTMLElement.prototype, key, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+      }
+    }
   });
 
   test('⋯ holds Add a PR and Remove from this thread; Escape closes only the menu, focus back on ⋯', async () => {
@@ -277,6 +322,31 @@ describe.skipIf(!hasDom)("one PR: the card's row", () => {
     expect(posts).toEqual([{ remove: [pr.url] }]);
     expect(q('[data-pr-removed]')!.textContent).toContain(`Removed ${pr.ref}`);
     expectFocusOn(q('[data-pr-undo]'), 'Undo');
+  });
+
+  test('Remove refused: the error, focus back on ⋯ (not the page); a later removal elsewhere does not pull focus to Undo', async () => {
+    refuseRemove = true;
+    const a = pull('charlie-dunn/harbor#412');
+    const b = pull('charlie-dunn/harbor#418');
+    const card = (pulls: InboxThreadPullWire[]) => <PullsCard threadId={THREAD} answer={answerOf(pulls)} onAnswer={() => {}} sheet={false} onClose={() => {}} />;
+    act(() => root!.render(card([a])));
+    await settle();
+    const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+    await click(find('[data-pr-more]'));
+    await click(find(`[role="menuitem"][data-pr-remove="${a.ref}"]`));
+    expect(find('[data-pr-error]')!.textContent).toContain('could not be removed');
+    expect(find('[data-pr-removed]')).toBeNull();
+    expectFocusOn(find('[data-pr-more]'), '⋯ in the row');
+    // A read since lists two; one is removed with its own ×: no jump to Undo (the refused removal's aim is gone).
+    refuseRemove = false;
+    answer = answerOf([a, b]);
+    act(() => root!.render(card([a, b])));
+    await settle();
+    const x = find(`[data-pr-row] [data-pr-remove="${b.ref}"]`)!;
+    x.focus();
+    await click(x);
+    expect(find('[data-pr-removed]')).not.toBeNull();
+    expect(document.activeElement).not.toBe(find('[data-pr-undo]'));
   });
 });
 

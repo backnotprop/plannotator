@@ -12913,6 +12913,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
    prs.css's `.ib-prpop` padding (12 px 14 px) is the Pull requests page's popover's, which carries no
    `data-pr-popover`. */
 .ib-prpop[data-pr-popover] { padding: 0; }
+/* The head's count ("2 pull requests") in the card's own font, as the phone's sheet already draws it (below): the
+   card's text, the recap's numbers line included, is one font; prs.css's mono count is the Pull requests page's. */
 .ib-prpop[data-pr-popover] .ib-prpop-n { font-family: inherit; font-variant-numeric: normal; }
 .ib-prpop.ib-prpop-sheet { z-index: 120; left: var(--ib-sheet-inset); right: var(--ib-sheet-inset); bottom: calc(100% - var(--ib-vvh, 100%) + var(--ib-sheet-inset) + env(safe-area-inset-bottom, 0px)); top: auto; width: auto; max-width: none; max-height: min(78dvh, calc(var(--ib-vvh, 100dvh) - 64px - env(safe-area-inset-top, 0px))); padding: 0; border-width: 0; border-radius: var(--ib-sheet-corner, 12px); box-shadow: var(--ib-float-s); font-size: inherit; animation: var(--ib-sheet-rise); }
 :root[data-ib-keyboard] .ib-prpop.ib-prpop-sheet { bottom: calc(100% - var(--ib-vvh, 100%) + var(--ib-sheet-inset)); }
@@ -12991,7 +12993,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-sheet :is(.ib-prpa-btn, .ib-prpa-ibtn) { height: 44px; }
 .ib-prpop-sheet .ib-prpa-btn { padding: 0 14px; font-size: var(--ib-fs-14, 14px); }
 .ib-prpop-sheet .ib-prpa-ibtn { width: 44px; }
-.ib-prpop-sheet .ib-prpop-add .ib-prpa-ibtn { width: 44px; }
 @media (pointer: coarse) { :is(.ib-prpa-btn, .ib-prpa-ibtn) { height: 44px; } .ib-prpa-ibtn { width: 44px; } }
 /* Open review thread (ThreadPulls.tsx `ReviewLine`): its own line under the PR, in the link colour, lined up with the
    title (14 px padding + 16 px mark + 10 px gap); the row's own link keeps line 1 with the ×. The
@@ -13023,7 +13024,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-prpop-undo { display: flex; align-items: center; gap: 8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .ib-prpop-err { font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--ib-ref-closed); }
 .ib-prpop-close { min-height: 44px; padding: 0 12px; border-radius: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); align-self: flex-end; }
-@media (pointer: coarse) { .ib-prpop-input, .ib-prpop-tbtn { height: 44px; font-size: var(--ib-fs-16-in, 16px); } .ib-prpop-rm1 { height: auto; min-height: 44px; } }
+@media (pointer: coarse) { .ib-prpop-input, .ib-prpop-tbtn { height: 44px; font-size: var(--ib-fs-16-in, 16px); } }
 
 /* ── A phone's sidebar sheet, once open (approval "inbox-phone-sidebar-sheet", "Sheet 1 · Same sections, fixed") ──
    Every rule here is under `.ib-sb-sheet-in`, which exists only while the navigation is a phone's sheet

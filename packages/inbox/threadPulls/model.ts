@@ -5,7 +5,7 @@
  * Pure but for the bus.
  */
 
-import type { InboxPullsAnswer, InboxReviewsAnswer, InboxThreadPullState, InboxThreadPullWire, InboxThreadPullsAnswer, InboxThreadPullsSummary } from '@plannotator/core/inbox-types';
+import type { InboxPullLink, InboxPullsAnswer, InboxReviewsAnswer, InboxThreadPullState, InboxThreadPullWire, InboxThreadPullsAnswer, InboxThreadPullsSummary } from '@plannotator/core/inbox-types';
 import { inboxPullIsOpen, inboxPullStacks, inboxThreadPullHeadline } from '@plannotator/core/inbox-types';
 import { linkAgentName } from '../pulls/model';
 import { stackLink } from '../pulls/topology';
@@ -126,17 +126,26 @@ export function pullReviewLinks(model: Pick<InboxPullsAnswer, 'pulls' | 'links' 
       const hidden = model.hidden?.find((h) => h.key === pull.pull)?.thread_id;
       if (!hidden || hidden === here) return null;
       const link = model.links[pull.pull];
-      const name = link?.thread_id === hidden ? linkAgentName(link) : null;
-      return { kind: 'thread', threadId: hidden, agent: name ? { host: link?.agent?.host ?? null, session: link?.agent?.session ?? null, name } : null };
+      return { kind: 'thread', threadId: hidden, agent: link?.thread_id === hidden ? reviewAgent(link) : null };
     }
     const link = stackLink(stack, model.links);
     const ended = link?.agent?.ended === true;
     const mentioned = !!link && !ended && reviews?.rows.find((row) => row.stacks.some((s) => s.id === stack.id))?.reviewed === false;
     if (!link || mentioned) return { kind: 'launchpad', stackId: stack.id };
     if (link.thread_id === here) return { kind: 'launchpad', stackId: stack.id, here: true };
-    const name = linkAgentName(link);
-    return { kind: 'thread', threadId: link.thread_id, agent: name ? { host: link.agent?.host ?? null, session: link.agent?.session ?? null, name } : null };
+    return { kind: 'thread', threadId: link.thread_id, agent: reviewAgent(link) };
   };
+}
+
+/**
+ * The review thread's agent, as its mark and "with <agent>" show it: none for an agent known by neither host nor name
+ * (never "with An agent", a default). An ended agent keeps its mark.
+ */
+function reviewAgent(link: InboxPullLink): { host: string | null; session: string | null; name: string } | null {
+  const agent = link.agent;
+  if (!agent || (!agent.host && !agent.name?.trim())) return null;
+  const name = linkAgentName(link);
+  return name ? { host: agent.host ?? null, session: agent.session ?? null, name } : null;
 }
 
 /** The popover's head: the repository (or "3 repositories") and the count ("Stack of 3", "5 pull requests"). */

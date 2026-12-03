@@ -33,18 +33,20 @@ function usePopoverHost(row: RefObject<HTMLElement | null>): HTMLElement | null 
 }
 
 /** Open review thread, or Open in Reviews in the PR's own review thread; the review thread's agent's mark after it. */
-export function ReviewAction({ link, onOpen, className = 'ib-prpa-btn ib-prpa-primary', of }: { link: PullReviewLink; onOpen: (link: PullReviewLink) => void; className?: string; of?: string }) {
+export function ReviewAction({ link, onOpen }: { link: PullReviewLink; onOpen: (link: PullReviewLink) => void }) {
   const inReviews = link.kind === 'launchpad' && link.here === true;
   const agent = link.kind === 'thread' ? link.agent : null;
+  const words = inReviews ? OPEN_IN_REVIEWS : 'Open review thread';
   return (
-    <button type="button" className={className} onClick={() => onOpen(link)} aria-describedby={of} data-pr-review={link.kind}>
+    // Named as two phrases ("Open review thread, with Codex"), not one run-on name.
+    <button type="button" className="ib-prpa-btn ib-prpa-primary" onClick={() => onOpen(link)} aria-label={agent ? `${words}, with ${agent.name}` : undefined} data-pr-review={link.kind}>
       <span className="ib-prpa-ic" aria-hidden="true">
         <Icon name={inReviews ? 'reviews' : 'questionBubble'} size={14} />
       </span>
-      <span className="ib-prpa-w">{inReviews ? OPEN_IN_REVIEWS : 'Open review thread'}</span>
+      <span className="ib-prpa-w">{words}</span>
       {agent && (
         <Tip content={`with ${agent.name}`}>
-          <span className="ib-prpa-agent" role="img" aria-label={`with ${agent.name}`} data-pr-review-agent={agent.host ?? ''}>
+          <span className="ib-prpa-agent" aria-hidden="true" data-pr-review-agent={agent.host ?? ''}>
             <HostMark host={agent.host} agent={agent.session} />
           </span>
         </Tip>
@@ -109,9 +111,12 @@ export interface OnePullActionsProps {
 
 /**
  * True when the row cannot hold all its controls (a larger text size, a narrow window): Post decisions then goes into
- * ⋯, as on a phone, rather than anything being cut. It comes back once the row has the room it needed.
+ * ⋯, as on a phone, rather than anything being cut. It comes back once the row has the room it needed. Measured again
+ * when the row's width changes, when a control's own size does (the text size), and when what the row draws does
+ * (`content`: the review link or its agent's mark arriving after the first measure), so ⋯ is never pushed out of the
+ * card, where its overflow would hide it (and Add a PR and Remove with it).
  */
-function useRowTooNarrow(row: RefObject<HTMLElement | null>, on: boolean): boolean {
+function useRowTooNarrow(row: RefObject<HTMLElement | null>, on: boolean, content: string): boolean {
   const [narrow, setNarrow] = useState(false);
   const needed = useRef(0);
   const now = useRef(narrow);
@@ -133,11 +138,12 @@ function useRowTooNarrow(row: RefObject<HTMLElement | null>, on: boolean): boole
     void document.fonts?.ready.then(() => live && fit());
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
     observer?.observe(el);
+    for (const child of el.children) observer?.observe(child);
     return () => {
       live = false;
       observer?.disconnect();
     };
-  }, [row, on]);
+  }, [row, on, content]);
   return on && narrow;
 }
 
@@ -148,7 +154,8 @@ export function OnePullActions({ pull, link, onOpenReview, onPost, sheet, locked
   const [open, setOpen] = useState(false);
   // An item that moves focus on (the Add field, the removal's Undo) keeps the menu from putting it back on ⋯.
   const movesFocus = useRef(false);
-  const narrow = useRowTooNarrow(row, !!onPost && !sheet);
+  const shown = link && onOpenReview ? `${link.kind}:${link.kind === 'thread' ? (link.agent?.host ?? '') + (link.agent?.name ?? '') : (link.here ?? '')}` : 'none';
+  const narrow = useRowTooNarrow(row, !!onPost && !sheet, shown);
   const postInMenu = sheet || narrow;
   return (
     <div ref={row} className="ib-prpa" data-pr-actions="one">
@@ -232,7 +239,7 @@ export function PullsActions({ postable, onPost, sheet, onAdd }: { postable: rea
                 <Icon name="send" size={14} />
               </span>
               <span className="ib-prpa-w">Post decisions</span>
-              <span className="ib-prpa-ic ib-prpa-chev" aria-hidden="true">
+              <span className="ib-prpa-ic" aria-hidden="true">
                 <Icon name="chevR" size={12} />
               </span>
             </Menu.Trigger>
