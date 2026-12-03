@@ -78,6 +78,27 @@ describe("annotate stdout", () => {
       .toBe('{"decision":"annotated","feedback":"Revise this."}');
   });
 
+  // #4455: a gated session whose tab closed with no decision tells the agent
+  // so (`closedBy: "tab"`), on both JSON records; a deliberate Close and the
+  // agent's own close keep today's bytes, and plaintext/hook stay silent.
+  test("a tab closed before a decision marks the dismissed JSON records closedBy tab; a Close does not", () => {
+    const tabClosed = { feedback: "", exit: true, annotations: [], closedBy: "tab" as const };
+    expect(formatAnnotateOutcome(tabClosed, { hook: false, json: true }, { target: "/abs/plan.md" }))
+      .toBe('{"decision":"dismissed","closedBy":"tab","target":"/abs/plan.md"}');
+    expect(serializeStrictAnnotateResult(tabClosed)).toBe('{"decision":"dismissed","closedBy":"tab"}');
+    expect(formatAnnotateOutcome(tabClosed, { hook: false, json: false })).toBeNull();
+    expect(formatAnnotateOutcome(tabClosed, { hook: true, json: true })).toBeNull();
+
+    for (const closed of [
+      { feedback: "", exit: true, annotations: [] },
+      { feedback: "", exit: true, annotations: [], closedBy: "agent" as const },
+    ]) {
+      expect(formatAnnotateOutcome(closed, { hook: false, json: true }, { target: "/abs/plan.md" }))
+        .toBe('{"decision":"dismissed","target":"/abs/plan.md"}');
+      expect(serializeStrictAnnotateResult(closed)).toBe('{"decision":"dismissed"}');
+    }
+  });
+
   // Failure caught: "Approve with a note…" hidden in a gated session whose
   // output delivers the note (plaintext, which the Claude Code mod and the
   // classic skill launch), or shown where it is dropped (--hook, no gate).

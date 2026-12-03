@@ -1022,7 +1022,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	 * settles. A review the agent closed itself (host control) delivers
 	 * nothing: one notification says what was kept.
 	 */
-	function trackReview<T extends { closedBy?: "agent"; unsentAnnotations?: number }>(
+	function trackReview<T extends { closedBy?: "agent" | "tab"; unsentAnnotations?: number }>(
 		ctx: ExtensionContext,
 		origin: PiSessionIdentity,
 		kind: Exclude<PiReviewKind, "plan">,
