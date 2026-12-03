@@ -25785,6 +25785,62 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-window-api-inbox-coordinators-id-dev-set",
+      "title": "window:/api/inbox/coordinators/:id/dev-set",
+      "surface": [
+        "window:/api/inbox/coordinators/:id/dev-set"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-coordinators-id-flags",
+      "title": "window:/api/inbox/coordinators/:id/flags",
+      "surface": [
+        "window:/api/inbox/coordinators/:id/flags"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-coordinators-id-instructions",
+      "title": "window:/api/inbox/coordinators/:id/instructions",
+      "surface": [
+        "window:/api/inbox/coordinators/:id/instructions"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-window-api-inbox-coordinators-id-settings",
+      "title": "window:/api/inbox/coordinators/:id/settings",
+      "surface": [
+        "window:/api/inbox/coordinators/:id/settings"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-03",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

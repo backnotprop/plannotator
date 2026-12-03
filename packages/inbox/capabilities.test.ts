@@ -122,11 +122,21 @@ describe('event: capabilities', () => {
     expect((grid.settings as { experimental?: unknown }).experimental).toEqual({ ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } });
   });
 
-  test('the coordinator switch turned on: the window takes nothing new, and its frame is not one the window hears', () => {
+  test('the coordinator switch turned on: the settings take nothing new; the record is read again on its frame and on a switch frame', async () => {
     const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
     const before = { ...OFF, experimental: off } as Held;
-    const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, coordinator: { on: true, env: null } } }), before);
-    expect((on.settings as { experimental?: unknown }).experimental).toEqual(off);
-    expect(INBOX_EVENT_FRAMES as readonly string[]).not.toContain('coordinators');
+    const { coordinatorEvents } = await import('./coordinator/coordinatorEvents');
+    let reads = 0;
+    const stop = coordinatorEvents.subscribe(() => reads++);
+    try {
+      const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, coordinator: { on: true, env: null } } }), before);
+      expect((on.settings as { experimental?: unknown }).experimental).toEqual(off);
+      expect(reads).toBe(1);
+      expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('coordinators');
+      dispatchInboxFrame({ name: 'coordinators', data: '{}', id: null }, {} as InboxEventHandlers);
+      expect(reads).toBe(2);
+    } finally {
+      stop();
+    }
   });
 });

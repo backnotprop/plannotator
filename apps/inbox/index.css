@@ -86,6 +86,8 @@
 @import "../../packages/inbox/swarm/swarm.css";
 @import "../../packages/inbox/swarm/swarmBadge.css";
 @import "../../packages/inbox/swarm/swarmPlan.css";
+/* The `coordinator` switch's screen, list and page (packages/inbox/coordinator/; plain classes, no Tailwind). */
+@import "../../packages/inbox/coordinator/coordinator.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */
 @import "../../packages/inbox/permissionCard.css";
 /* `:::run` and `:::secret` cards (packages/inbox/parts/RunBlocks/). */

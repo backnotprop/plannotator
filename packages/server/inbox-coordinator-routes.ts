@@ -56,7 +56,8 @@ const STATUS: Record<string, number> = {
 
 
 const ACTIONS = ["end", "instructions", "settings", "flags", "dev-set"] as const;
-const ONE_RE = new RegExp(`^/api/inbox/coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/(${ACTIONS.join("|")})$`);
+// Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|dev-set)$/;
 const KEY_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
 function keyOf(value: unknown, field: string): string {

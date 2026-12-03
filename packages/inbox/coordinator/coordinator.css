@@ -1,0 +1,173 @@
+/*
+ * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
+ * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
+ * dark follow the theme. A linked or hovered line steps its background (never an outline); a pointed line takes the
+ * list's own fading fill (`ib-rws-flash-a/b`, inbox.css); reduced motion: a plain brief background step.
+ */
+.ib-co-side {
+  --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
+  --co-amber: var(--ib-st-amber, var(--warning));
+  --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
+  flex: none; width: 400px; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--card); color: var(--foreground); font-size: var(--ib-fs-13, 13px);
+}
+.ib-co-sidehead { flex: none; display: flex; align-items: baseline; gap: 8px; height: 44px; padding: 14px 16px 0; }
+.ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
+.ib-co-group + .ib-co-group { margin-top: 10px; }
+.ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
+.ib-co-group ul { list-style: none; margin: 0; padding: 0; }
+
+.ib-co-row {
+  display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 32px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
+}
+.ib-co-row:has(.ib-co-l2) { padding-block: 5px; }
+.ib-co-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; height: 22px; }
+.ib-co-name { flex: none; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ib-co-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.ib-co-row[data-co-group="needs_you"] .ib-co-status { color: var(--co-amber); }
+.ib-co-row[data-co-group="stuck"] .ib-co-status { color: var(--co-red); }
+.ib-co-end { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 8px; }
+.ib-co-end .ib-mk { transform: scale(0.82); }
+.ib-co-steps { min-width: 24px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+.ib-co-l2 { padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+
+/* The state marks: 16 px, one column. */
+.ib-co-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-co-mark[data-co-mark="stuck"] { color: var(--co-red, var(--destructive)); }
+.ib-co-mark[data-co-mark="shipped"] { color: var(--success); }
+.ib-co-mark[data-co-mark="working"], .ib-co-mark[data-co-mark="idle"] { color: var(--primary); }
+.ib-co-ring { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid color-mix(in oklch, currentColor 30%, transparent); border-top-color: currentColor; }
+.ib-co-mark[data-co-mark="idle"] .ib-co-ring { border-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-mark[data-co-mark="working"] .ib-co-ring { animation: ib-run-spin 1.4s linear infinite; }
+}
+/* The Inbox's question bubble alone in the state column: centred in it, not on an icon's corner. */
+.ib-co-ask { position: relative; width: 16px; height: 16px; isolation: isolate; }
+.ib-co-ask > .ib-rxm { right: auto !important; bottom: auto !important; left: 50%; top: 50%; translate: -50% -50%; }
+
+/* Linked both ways (coordinatorFocus.ts): a background step. Pointed at: the list's fading fill. */
+:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):is(:hover, [data-co-hover]) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
+  :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="b"] { animation: ib-rws-flash-b 1.6s ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point] { background: color-mix(in oklch, var(--primary) 16%, transparent); }
+}
+
+/* In the chat: "Since you were last here", above the messages. */
+.ib-co-since { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-pane-line, var(--border)); font-size: var(--ib-fs-13, 13px); }
+.ib-co-since-h { margin: 0 0 4px; display: flex; align-items: baseline; gap: 8px; }
+.ib-co-since-h time { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
+.ib-co-dot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
+.ib-co-dot::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); }
+.pn-inbox .ib-co-link { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 550; cursor: pointer; }
+.pn-inbox .ib-co-link:hover { text-decoration: underline; }
+
+/* Under the message a thread came from: one line each. */
+.ib-co-under { margin-top: 6px; display: grid; gap: 2px; }
+.ib-co-tline-w { display: grid; gap: 6px; }
+.ib-co-tline {
+  --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 30px; padding: 0 8px 0 2px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
+}
+.ib-co-elbow { flex: none; width: 12px; height: 15px; margin: -9px 2px 0 6px; border-left: 1.5px solid var(--border); border-bottom: 1.5px solid var(--border); border-bottom-left-radius: 5px; }
+.ib-co-tline .ib-mk { transform: scale(0.82); }
+.ib-co-tname { color: var(--primary); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-tstate { font-weight: 550; }
+.ib-co-tstate[data-co-group="needs_you"] { color: var(--co-amber); }
+.ib-co-tstate[data-co-group="stuck"] { color: var(--co-red); }
+.ib-co-tstatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-tstatus::before { content: "· "; }
+.ib-co-tsteps { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+.ib-co-card { padding-left: 28px; max-width: 560px; }
+
+/* A flagged question: its words, and the person's two answers in one row. */
+.ib-co-flag { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 4px 4px 2px; font-size: var(--ib-fs-13, 13px); }
+.ib-co-loose { margin: -6px 0 12px; }
+.ib-co-flagic { flex: none; color: var(--muted-foreground); }
+.ib-co-flagq { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
+.ib-co-flagq > :first-child, .ib-co-flagq { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-flagwhy { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-flagacts { flex: none; display: inline-flex; gap: 4px; }
+.ib-co-flagdone { flex: none; color: var(--muted-foreground); }
+
+/* Buttons: the Inbox's quiet ones. */
+.pn-inbox .ib-co-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; cursor: pointer;
+}
+.pn-inbox .ib-co-btn:hover:not(:disabled) { background: var(--muted); }
+.pn-inbox .ib-co-btn.ib-co-quiet { border-color: transparent; background: none; color: var(--muted-foreground); }
+.pn-inbox .ib-co-btn.ib-co-quiet:hover:not(:disabled) { color: var(--foreground); background: var(--muted); }
+.pn-inbox .ib-co-btn.ib-co-primary { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
+.pn-inbox .ib-co-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* The sidebar entry. */
+.ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-nav .ib-co-navn { margin-left: auto; }
+
+/* A phone: the list behind a toggle above the messages. */
+.ib-co-phone { margin: 0 0 12px; display: grid; gap: 8px; }
+.ib-co-phone .ib-co-side { width: auto; background: none; }
+.ib-co-phone .ib-co-sidehead { display: none; }
+.ib-co-phone .ib-co-scroll { padding: 0; overflow: visible; }
+
+/* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). */
+.ib-main:has(> .ib-co-page) > section.ib-pane:not(.ib-co-page) { display: none; }
+.ib-co-page { --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); font-size: var(--ib-fs-14, 14px); }
+.ib-co-pagehead { flex: none; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--ib-pane-line, var(--border)); min-width: 0; }
+.ib-co-pagehead h2 { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; white-space: nowrap; }
+.ib-co-pagehead h2 > :last-child { color: var(--muted-foreground); font-weight: 550; }
+.ib-co-pagehead h2 .ib-ic { color: var(--muted-foreground); }
+.ib-co-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ib-co-meta .ib-mk { transform: scale(0.82); }
+.pn-inbox .ib-co-back { margin-left: auto; flex: none; }
+.ib-co-pagebody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.ib-co-pagemain { flex: 1; min-width: 0; overflow-y: auto; padding: 24px 40px 0; display: flex; flex-direction: column; }
+.ib-co-pagemain > * { width: 100%; max-width: 720px; }
+.ib-co-sec { margin-bottom: 28px; }
+.ib-co-sec h3, .ib-co-act h3 { margin: 0 0 10px; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.ib-co-sech { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.ib-co-sech h3 { margin: 0; }
+.ib-co-instr { margin: 0 0 8px; white-space: pre-wrap; line-height: 1.6; overflow-wrap: anywhere; }
+.ib-co-hint { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-co-area {
+  display: block; width: 100%; min-height: 120px; padding: 10px 12px; margin-bottom: 8px; resize: vertical; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card); color: var(--foreground); font: inherit; line-height: 1.6;
+}
+.ib-co-area:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-co-editbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ib-co-fail { color: var(--co-red); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; border-top: 1px solid var(--ib-pane-line, var(--border)); }
+.ib-co-set:last-child { border-bottom: 1px solid var(--ib-pane-line, var(--border)); }
+.ib-co-set select { border: 0; background: none; color: var(--foreground); font: inherit; text-align: right; cursor: pointer; padding: 4px 2px; border-radius: 6px; }
+.ib-co-set select:hover { background: var(--muted); }
+.ib-co-set select:focus-visible { outline: 2px solid var(--ring); }
+.ib-co-pick { display: inline-flex; align-items: center; gap: 6px; }
+.ib-co-pick .ib-mk { transform: scale(0.82); }
+.ib-co-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 7px; background: var(--muted); }
+.ib-co-seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; cursor: pointer; }
+.ib-co-seg button[aria-pressed="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent); }
+.ib-co-seg button:focus-visible { outline: 2px solid var(--ring); }
+.ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-pane-line, var(--border)); }
+.pn-inbox .ib-co-stopbtn { padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 600; cursor: pointer; }
+.pn-inbox .ib-co-stopbtn:hover { color: var(--co-red); }
+.ib-co-act { flex: none; width: 400px; overflow-y: auto; padding: 24px 20px; border-left: 1px solid var(--ib-pane-line, var(--border)); font-size: var(--ib-fs-13, 13px); }
+.ib-co-act ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ib-co-act li { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.ib-co-act li > .ib-ic { flex: none; color: var(--muted-foreground); }
+.ib-co-act li > span { flex: 1; min-width: 0; }
+.ib-co-act time { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .ib-co-pagebody { flex-direction: column; overflow-y: auto; }
+  .ib-co-pagemain { padding: 16px 16px 0; overflow: visible; }
+  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-pane-line, var(--border)); padding: 16px; overflow: visible; }
+  .ib-co-pagehead .ib-co-meta { display: none; }
+}
