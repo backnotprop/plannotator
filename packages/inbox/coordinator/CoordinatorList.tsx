@@ -38,10 +38,9 @@ function Row({ line, onOpen }: { line: CoordinatorLine; onOpen: (thread: string)
               {status}
             </span>
           )}
-          <span className="ib-co-end">
-            {agent?.host && <HostMark host={agent.host} />}
-            {line.place.steps && <span className="ib-co-steps">{`${line.place.steps.done}/${line.place.steps.total}`}</span>}
-          </span>
+          {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
+          <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
+          <span className="ib-co-steps">{line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : ''}</span>
         </span>
         {second && second !== status && (
           <span className="ib-co-l2" dir="auto">

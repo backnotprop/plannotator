@@ -11,6 +11,7 @@
 import { cloneElement, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
+import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorSince, CoordinatorUnder } from './CoordinatorChat';
 import { CoordinatorPage, openCoordinatorPage, useCoordinatorPageOpen } from './CoordinatorPage';
@@ -44,6 +45,13 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
   const [listOpen, setListOpen] = useState(false);
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   useSummaryFirst(thread.thread_id, !!coordinator?.summary);
+  // The list's steps and looks come with Grid's fields: asked for while this screen shows.
+  const shows = !!coordinator;
+  useEffect(() => {
+    if (!shows) return;
+    gridAskedByCoordinator(true);
+    return () => gridAskedByCoordinator(false);
+  }, [shows]);
   // Another thread opened: the page closes.
   useEffect(() => () => openCoordinatorPage(null), [thread.thread_id]);
   // One shape whatever the record says, so the thread's pane is never drawn anew when a chat becomes a coordinator's,

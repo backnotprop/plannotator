@@ -12,11 +12,15 @@
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
   --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
-  flex: none; width: 400px; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  flex: none; width: 452px; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   background: var(--card); color: var(--foreground); font-size: var(--ib-fs-13, 13px);
 }
-.ib-co-sidehead { flex: none; display: flex; align-items: baseline; gap: 8px; height: 44px; padding: 14px 16px 0; }
-.ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+/* A pane like the others (inbox.css `.ib-main > .ib-pane`): the same card, and a header the chat's own height
+   (`.ib-phead`, 46 px with its hairline), so both headers share one row. */
+.ib-main > .ib-co-side { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); overflow: hidden; }
+.ib-main > .ib-co-side:last-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
 .ib-co-group + .ib-co-group { margin-top: 10px; }
@@ -28,14 +32,21 @@
   border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
 }
 .ib-co-row:has(.ib-co-l2) { padding-block: 5px; }
-.ib-co-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; height: 22px; }
-.ib-co-name { flex: none; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ib-co-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.ib-co-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
+.ib-co-l1 > .ib-co-mark { margin-right: 2px; }
+/* Only when a line must give way: the status line goes first, cut after a whole word (one clamped line breaks only
+   where text may wrap); the name keeps its room up to 70% of the line. */
+.ib-co-name { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ib-co-status {
+  flex: 0 1 auto; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; overflow-wrap: normal; line-height: 22px; max-height: 22px;
+}
 .ib-co-row[data-co-group="needs_you"] .ib-co-status { color: var(--co-amber); }
 .ib-co-row[data-co-group="stuck"] .ib-co-status { color: var(--co-red); }
-.ib-co-end { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 8px; }
-.ib-co-end .ib-mk { transform: scale(0.82); }
-.ib-co-steps { min-width: 24px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+/* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
+.ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
+.ib-co-agent .ib-mk { transform: scale(0.82); }
+.ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-co-l2 { padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 
 /* The state marks: 16 px, one column. */
@@ -64,7 +75,7 @@
 }
 
 /* In the chat: "Since you were last here", above the messages. */
-.ib-co-since { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-pane-line, var(--border)); font-size: var(--ib-fs-13, 13px); }
+.ib-co-since { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); font-size: var(--ib-fs-13, 13px); }
 .ib-co-since-h { margin: 0 0 4px; display: flex; align-items: baseline; gap: 8px; }
 .ib-co-since-h time { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
@@ -98,7 +109,8 @@
 .ib-co-flagic { flex: none; color: var(--muted-foreground); }
 .ib-co-flagq { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 8px; }
 .ib-co-flagq > :first-child, .ib-co-flagq { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-flagwhy { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Why, after the question: cut after a whole word when the row is short of room (as the list's status line). */
+.ib-co-flagwhy { min-width: 0; color: var(--muted-foreground); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; white-space: normal; overflow-wrap: normal; }
 .ib-co-flagacts { flex: none; display: inline-flex; gap: 4px; }
 .ib-co-flagdone { flex: none; color: var(--muted-foreground); }
 
@@ -126,13 +138,16 @@
 /* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). */
 .ib-main:has(> .ib-co-page) > section.ib-pane:not(.ib-co-page) { display: none; }
 .ib-co-page { --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); font-size: var(--ib-fs-14, 14px); }
-.ib-co-pagehead { flex: none; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--ib-pane-line, var(--border)); min-width: 0; }
+/* Title and meta share one baseline (the header's items align by baseline from a fixed top inset); Back to chat is
+   centred in the header's height. */
+.ib-co-pagehead { flex: none; display: flex; align-items: baseline; gap: 12px; box-sizing: border-box; height: 46px; padding: 13px 16px 0 20px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); min-width: 0; }
 .ib-co-pagehead h2 { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; white-space: nowrap; }
 .ib-co-pagehead h2 > :last-child { color: var(--muted-foreground); font-weight: 550; }
 .ib-co-pagehead h2 .ib-ic { color: var(--muted-foreground); }
-.ib-co-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ib-co-meta .ib-mk { transform: scale(0.82); }
-.pn-inbox .ib-co-back { margin-left: auto; flex: none; }
+/* Mark, agent, a middle dot, the date: one line, its text on the title's baseline. */
+.ib-co-meta { display: inline-flex; align-items: baseline; gap: 5px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; overflow: hidden; min-width: 0; }
+.ib-co-meta .ib-mk { transform: scale(0.82); align-self: center; }
+.pn-inbox .ib-co-back { margin-left: auto; flex: none; align-self: center; margin-top: -13px; }
 .ib-co-pagebody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 .ib-co-pagemain { flex: 1; min-width: 0; overflow-y: auto; padding: 24px 40px 0; display: flex; flex-direction: column; }
 .ib-co-pagemain > * { width: 100%; max-width: 720px; }
@@ -149,21 +164,24 @@
 .ib-co-area:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-co-editbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .ib-co-fail { color: var(--co-red); font-size: var(--ib-fs-12-5, 12.5px); }
-.ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; border-top: 1px solid var(--ib-pane-line, var(--border)); white-space: nowrap; }
-.ib-co-set:last-child { border-bottom: 1px solid var(--ib-pane-line, var(--border)); }
-.ib-co-set select { border: 0; background: none; color: var(--foreground); font: inherit; text-align: right; cursor: pointer; padding: 4px 2px; border-radius: 6px; }
-.ib-co-set select:hover { background: var(--muted); }
-.ib-co-set select:focus-visible { outline: 2px solid var(--ring); }
-.ib-co-pick { display: inline-flex; align-items: center; gap: 6px; }
-.ib-co-pick .ib-mk { transform: scale(0.82); }
-.ib-co-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 7px; background: var(--muted); }
-.ib-co-seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; cursor: pointer; }
-.ib-co-seg button[aria-pressed="true"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent); }
-.ib-co-seg button:focus-visible { outline: 2px solid var(--ring); }
-.ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-pane-line, var(--border)); white-space: nowrap; }
+/* "How it runs": a hairline above each row (as the chat's header line), labels on the heading's left edge, values on
+   one right edge (a choice's chevron and the segmented control's edge both end there). */
+.ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
+.pn-inbox .ib-co-pick {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
+  background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); cursor: pointer;
+}
+.pn-inbox .ib-co-pick:hover, .pn-inbox .ib-co-pick[data-popup-open] { background: var(--muted); }
+.pn-inbox .ib-co-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
+.ib-co-pick > .ib-ic { flex: none; color: var(--muted-foreground); }
+.ib-co-pick > .ib-mk { transform: scale(0.82); }
+.pn-inbox .ib-co-seg .ib-seg-o { height: 24px; padding: 0 10px; border: 0; background: none; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); }
+.pn-inbox .ib-co-seg .ib-seg-o[data-on] { background: var(--card); }
+.pn-inbox .ib-co-seg .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
 .pn-inbox .ib-co-stopbtn { padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 600; cursor: pointer; }
 .pn-inbox .ib-co-stopbtn:hover { color: var(--co-red); }
-.ib-co-act { flex: none; width: 400px; overflow-y: auto; padding: 24px 20px; border-left: 1px solid var(--ib-pane-line, var(--border)); font-size: var(--ib-fs-13, 13px); }
+.ib-co-act { flex: none; width: 430px; overflow-y: auto; padding: 24px 20px; border-left: 1px solid var(--ib-sep-s, var(--ib-hair)); font-size: var(--ib-fs-13, 13px); }
 .ib-co-act ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .ib-co-act li { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .ib-co-act li > .ib-ic { flex: none; color: var(--muted-foreground); }
@@ -172,6 +190,6 @@
 @media (max-width: 767px) {
   .ib-co-pagebody { flex-direction: column; overflow-y: auto; }
   .ib-co-pagemain { padding: 16px 16px 0; overflow: visible; }
-  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-pane-line, var(--border)); padding: 16px; overflow: visible; }
+  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px; overflow: visible; }
   .ib-co-pagehead .ib-co-meta { display: none; }
 }

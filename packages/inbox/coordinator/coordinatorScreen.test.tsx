@@ -221,3 +221,17 @@ test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls 
     HTMLElement.prototype.scrollIntoView = realScroll;
   }
 });
+
+test("the list's steps: while a coordinator screen shows, the list reads ask for Grid's fields (where steps come), and stop once no screen shows", async () => {
+  const { gridAskedByCoordinator } = await import('../grid/gridOn');
+  const { listGridAsked } = await import('../listRead');
+  expect(listGridAsked()).toBe(false);
+  gridAskedByCoordinator(true);
+  expect(listGridAsked()).toBe(true);
+  // A remount overlaps its unmount: the ask holds until the last screen goes.
+  gridAskedByCoordinator(true);
+  gridAskedByCoordinator(false);
+  expect(listGridAsked()).toBe(true);
+  gridAskedByCoordinator(false);
+  expect(listGridAsked()).toBe(false);
+});

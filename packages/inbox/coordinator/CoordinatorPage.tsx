@@ -16,6 +16,7 @@ import { titleOf } from '../components/rowParts';
 import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
+import { CoordinatorPick } from './CoordinatorPick';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
 let pageOf: string | null = null;
@@ -116,50 +117,42 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
     <section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
       <h3 id="ib-co-runs-h">How it runs</h3>
       <div className="ib-co-set">
-        <label htmlFor="ib-co-agent">Starts new threads with</label>
-        <span className="ib-co-pick">
-          {s.starts_with && <HostMark host={s.starts_with} />}
-          <select id="ib-co-agent" value={s.starts_with ?? ''} onChange={(e) => change({ starts_with: e.target.value || null })}>
-            <option value="">The chat's agent</option>
-            {AGENTS.map((a) => (
-              <option key={a} value={a}>
-                {hostName(a)}
-              </option>
-            ))}
-          </select>
-        </span>
+        <span id="ib-co-agent">Starts new threads with</span>
+        <CoordinatorPick
+          label="Starts new threads with"
+          value={s.starts_with ?? ''}
+          options={[{ value: '', label: "The chat's agent" }, ...AGENTS.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
+          onChange={(next) => change({ starts_with: next || null })}
+        />
       </div>
       <div className="ib-co-set">
-        <label htmlFor="ib-co-max">At most open at once</label>
-        <select id="ib-co-max" value={s.max_open} onChange={(e) => change({ max_open: Number(e.target.value) })} data-co-max="">
-          {Array.from({ length: COORDINATOR_CAPS.max_open_max }, (_, i) => i + 1).map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
+        <span>At most open at once</span>
+        <CoordinatorPick
+          label="At most open at once"
+          value={String(s.max_open)}
+          options={Array.from({ length: COORDINATOR_CAPS.max_open_max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
+          onChange={(next) => change({ max_open: Number(next) })}
+        />
       </div>
       <div className="ib-co-set">
         <span id="ib-co-before">Before starting a thread</span>
-        <span className="ib-co-seg" role="group" aria-labelledby="ib-co-before">
-          <button type="button" aria-pressed={s.before_start === 'starts'} onClick={() => change({ before_start: 'starts' })}>
+        <span className="ib-seg ib-co-seg" role="group" aria-labelledby="ib-co-before">
+          <button type="button" className="ib-seg-o" aria-pressed={s.before_start === 'starts'} data-on={s.before_start === 'starts' ? '' : undefined} onClick={() => change({ before_start: 'starts' })}>
             Starts by itself
           </button>
-          <button type="button" aria-pressed={s.before_start === 'proposes'} onClick={() => change({ before_start: 'proposes' })}>
+          <button type="button" className="ib-seg-o" aria-pressed={s.before_start === 'proposes'} data-on={s.before_start === 'proposes' ? '' : undefined} onClick={() => change({ before_start: 'proposes' })}>
             Proposes first
           </button>
         </span>
       </div>
       <div className="ib-co-set">
-        <label htmlFor="ib-co-scope">Looks after</label>
-        <select id="ib-co-scope" value={scope} onChange={(e) => change({ looks_after: e.target.value === 'all' ? 'all' : [e.target.value] })}>
-          <option value="all">All projects</option>
-          {projects.map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
+        <span>Looks after</span>
+        <CoordinatorPick
+          label="Looks after"
+          value={scope}
+          options={[{ value: 'all', label: 'All projects' }, ...projects.map(([id, name]) => ({ value: id, label: name }))]}
+          onChange={(next) => change({ looks_after: next === 'all' ? 'all' : [next] })}
+        />
       </div>
     </section>
   );
@@ -222,13 +215,16 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           <Icon name="chevR" size={14} />
           <span>Instructions and setup</span>
         </h2>
-        {agent && (
-          <span className="ib-co-meta">
-            <HostMark host={agent} />
-            {hostName(agent)}
-          </span>
-        )}
-        <span className="ib-co-meta">{`coordinator since ${shortTime(coordinator.created_at)}`}</span>
+        <span className="ib-co-meta">
+          {agent && (
+            <>
+              <HostMark host={agent} />
+              <span>{hostName(agent)}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
+          <span>{`coordinator since ${shortTime(coordinator.created_at)}`}</span>
+        </span>
         <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={() => openCoordinatorPage(null)} data-co-back="">
           <Icon name="back" size={14} />
           Back to chat
