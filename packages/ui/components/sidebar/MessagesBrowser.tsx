@@ -52,7 +52,10 @@ export const MessagesBrowser: React.FC<MessagesBrowserProps> = ({
   annotationCounts,
 }) => {
   const [oldestFirst, setOldestFirst] = React.useState(() => getItem(ORDER_KEY) === "oldest");
-  const orderedMessages = oldestFirst ? [...messages].reverse() : messages;
+  // A message keeps its number (#1 is the newest) in either order, so the
+  // list agrees with the "Message N of M" control above the document.
+  const numbered = messages.map((msg, idx) => ({ msg, number: idx + 1 }));
+  const orderedMessages = oldestFirst ? numbered.reverse() : numbered;
 
   if (messages.length === 0) {
     return (
@@ -64,25 +67,25 @@ export const MessagesBrowser: React.FC<MessagesBrowserProps> = ({
 
   return (
     <div className="p-2">
-      <div className="px-2 pt-1 pb-2 flex items-center justify-between gap-2 text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+      <div className="px-2 pt-1 pb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span>Recent messages</span>
         <button
           type="button"
-          aria-label="Reverse message order"
+          title={oldestFirst ? "Show newest first" : "Show oldest first"}
           onClick={() => {
             const next = !oldestFirst;
             setOldestFirst(next);
             setItem(ORDER_KEY, next ? "oldest" : "newest");
           }}
-          className="rounded px-1 py-1 hover:bg-muted/50 text-foreground"
+          className="-my-0.5 rounded-sm px-1.5 py-0.5 hover:bg-muted/50 hover:text-foreground transition-colors"
         >
           {oldestFirst ? "Oldest first" : "Newest first"}
         </button>
       </div>
       <div className="space-y-0.5">
-        {orderedMessages.map((msg, idx) => {
+        {orderedMessages.map(({ msg, number }) => {
           const isSelected = msg.messageId === selectedMessageId;
-          const isDefault = msg.messageId === messages[0]?.messageId;
+          const isDefault = number === 1;
           const ts = formatTimestamp(msg.timestamp);
           const annotationCount = annotationCounts?.get(msg.messageId) ?? 0;
           return (
@@ -96,7 +99,7 @@ export const MessagesBrowser: React.FC<MessagesBrowserProps> = ({
               }`}
             >
               <span className="font-mono text-[10px] text-muted-foreground pt-0.5 w-8 shrink-0 text-right">
-                #{idx + 1}
+                #{number}
                 {isDefault ? " ★" : ""}
               </span>
               <span className="flex-1 min-w-0">

@@ -36,15 +36,19 @@ test.skipIf(typeof document === 'undefined')('reverses messages, preserves newes
       annotationCounts={new Map([['new', 2]])} />));
   };
   const rows = () => Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).filter(b => b.textContent?.includes('answer'));
+  const orderToggle = () => Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(b => /^(Newest|Oldest) first$/.test(b.textContent ?? ''));
   await mount();
   expect(rows().map(b => b.textContent?.includes('Newest'))).toEqual([true, false]);
-  // The order control's accessible name is an intentional action label.
-  const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Reverse message order"]');
-  expect(toggle).not.toBeNull();
-  await act(async () => toggle!.click());
+  expect(orderToggle()?.textContent).toBe('Newest first');
+  await act(async () => orderToggle()!.click());
+  expect(orderToggle()?.textContent).toBe('Oldest first');
   expect(rows().map(b => b.textContent?.includes('Newest'))).toEqual([false, true]);
   expect(rows()[0].textContent).not.toContain('★');
   expect(rows()[1].textContent).toContain('★');
+  // Each message keeps its number in either order (the "Message N of M"
+  // control above the document counts from the newest).
+  expect(rows()[0].textContent).toMatch(/^#2(?!\d)/);
+  expect(rows()[1].textContent).toMatch(/^#1(?!\d)/);
   expect(rows()[1].querySelector('[title="2 annotations"]')).not.toBeNull();
   await act(async () => rows()[0].click());
   expect(selected).toBe('old');
@@ -53,6 +57,6 @@ test.skipIf(typeof document === 'undefined')('reverses messages, preserves newes
   root = null;
   await mount();
   expect(rows()[0].textContent).toContain('Earlier');
-  await act(async () => host!.querySelector<HTMLButtonElement>('button[aria-label="Reverse message order"]')!.click());
+  await act(async () => orderToggle()!.click());
   expect(rows()[0].textContent).toContain('Newest');
 });

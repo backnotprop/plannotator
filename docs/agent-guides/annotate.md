@@ -215,7 +215,7 @@ The advertised `appUrl` is the proxy under its LOCALHOST spelling with the targe
 
 ### Recent assistant message order
 
-The Messages sidebar lets you switch between Newest first (the default) and Oldest first. It remembers the choice using the UI storage backend (cookies by default, so it persists across review ports). The star stays on the newest assistant message in either order; selecting a message and its annotation count still follow that message.
+The Messages sidebar lets you switch between Newest first (the default) and Oldest first. It remembers the choice using the UI storage backend (cookies by default, so it persists across review ports). The star stays on the newest assistant message in either order; selecting a message and its annotation count still follow that message. Each message keeps its number (#1 is the newest) in both orders, so the list agrees with the "Message N of M" control above the document; the order never changes the feedback sent to the agent.
 
 ## Measured diagrams
 
