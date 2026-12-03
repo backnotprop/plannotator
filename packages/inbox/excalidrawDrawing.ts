@@ -17,7 +17,7 @@
  * an arrow or a line an edge, anything else a node) and its words.
  */
 import { exportToCanvas, exportToSvg, getCommonBounds, restoreElements } from '@excalidraw/excalidraw';
-import { parseExcalidrawFile } from '@plannotator/core/excalidraw-file';
+import { EXCALIDRAW_KEY_MAX_CHARS, excalidrawPartKey, parseExcalidrawFile } from '@plannotator/core/excalidraw-file';
 import { thingsOf, type Thing } from '@plannotator/shared/inbox/canvas/reading';
 import type { CanvasScene } from '@plannotator/shared/inbox/canvas/scene';
 import {
@@ -130,14 +130,19 @@ export async function drawExcalidraw(source: string, dark: boolean): Promise<str
   const things = thingsOf(scene);
   const thingOf = new Map<string, Thing>();
   const byThingId = new Map<string, Thing>();
+  // Two elements with one id: the first is the part (as `excalidrawElementLine` names the first's line), later ones
+  // are drawn but take no comment.
   for (const thing of things) {
-    byThingId.set(thing.id, thing);
-    for (const id of thing.elementIds) thingOf.set(id, thing);
+    if (!byThingId.has(thing.id)) byThingId.set(thing.id, thing);
+    for (const id of thing.elementIds) if (!thingOf.has(id)) thingOf.set(id, thing);
   }
 
   const doc = svg.ownerDocument;
   const layer = doc.createElementNS(SVG_NS, 'g');
-  const byId = new Map(elements.map((el) => [el.id, el]));
+  const byId = new Map<string, Element>();
+  for (const el of elements) if (!byId.has(el.id)) byId.set(el.id, el);
+  // The part each key names: one element, or one sketch whose strokes all carry its first stroke's key.
+  const claimed = new Map<string, unknown>();
   // Frames first: a part inside one is on top of it.
   const ordered = [...elements.filter((el) => frames.has(el.id)), ...elements.filter((el) => !frames.has(el.id))];
   for (const el of ordered) {
@@ -148,10 +153,15 @@ export async function drawExcalidraw(source: string, dark: boolean): Promise<str
     // named by its first stroke.
     const sketch = thing?.kind === 'sketch';
     if (thing !== undefined && !sketch && thing.elementIds[0] !== el.id) continue;
+    if (!sketch && byId.get(el.id) !== el) continue;
+    const key = excalidrawPartKey(sketch ? thing.elementIds[0]! : el.id);
+    const owner = sketch ? thing : el;
+    if ((claimed.get(key) ?? owner) !== owner) continue;
+    claimed.set(key, owner);
     const hit = hitShape(doc, el, offsetX, offsetY);
     hit.setAttribute(EXCALIDRAW_PART_ATTR, partKind(el.type));
-    hit.setAttribute(EXCALIDRAW_ID_ATTR, sketch ? thing.elementIds[0]! : el.id);
-    hit.setAttribute(EXCALIDRAW_LABEL_ATTR, partLabel(thing, byThingId));
+    hit.setAttribute(EXCALIDRAW_ID_ATTR, key);
+    hit.setAttribute(EXCALIDRAW_LABEL_ATTR, partLabel(thing, byThingId).slice(0, EXCALIDRAW_KEY_MAX_CHARS));
     layer.appendChild(hit);
   }
   svg.appendChild(layer);

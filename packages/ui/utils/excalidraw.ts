@@ -12,8 +12,9 @@
  *
  * The svg the host draws carries one invisible hit shape per part, on top of
  * the drawing, with the part named in `data-excalidraw-*` attributes (the
- * element's own id in the file, its kind for the viewer, its words). The
- * finder reads only those attributes; it never reads the drawing.
+ * element's key in the file, `excalidrawPartKey`; its kind for the viewer; its
+ * words, cut to the anchor's cap). The finder reads only those attributes; it
+ * never reads the drawing.
  */
 import { diagramWholeSourceLines, type DiagramTarget, type DiagramTargetKind } from '@plannotator/core/diagram-anchor';
 import { excalidrawElementLine } from '@plannotator/core/excalidraw-file';
@@ -54,13 +55,15 @@ export function loadExcalidrawDrawing(): Promise<ExcalidrawDraw> {
 export const EXCALIDRAW_PART_ATTR = 'data-excalidraw-part';
 export const EXCALIDRAW_ID_ATTR = 'data-excalidraw-id';
 export const EXCALIDRAW_LABEL_ATTR = 'data-excalidraw-label';
-export const EXCALIDRAW_FROM_ATTR = 'data-excalidraw-from';
-export const EXCALIDRAW_TO_ATTR = 'data-excalidraw-to';
 
 const PART_KINDS: ReadonlySet<string> = new Set<DiagramTargetKind>(['node', 'edge', 'cluster']);
 
-function cssString(value: string): string {
-  return `"${value.replace(/["\\]/gu, '\\$&').replace(/\n/gu, '\\a ')}"`;
+/** The first part of this kind (any kind when null) whose attribute is exactly `value`: compared, never put in a selector. */
+function partWith(svg: Element, kind: string | null, name: string, value: string): Element | null {
+  for (const part of Array.from(svg.querySelectorAll(`[${EXCALIDRAW_PART_ATTR}]`))) {
+    if ((kind === null || part.getAttribute(EXCALIDRAW_PART_ATTR) === kind) && part.getAttribute(name) === value) return part;
+  }
+  return null;
 }
 
 export const EXCALIDRAW_FINDER: DiagramFinder = {
@@ -70,25 +73,16 @@ export const EXCALIDRAW_FINDER: DiagramFinder = {
     const kind = part?.getAttribute(EXCALIDRAW_PART_ATTR) ?? '';
     const id = part?.getAttribute(EXCALIDRAW_ID_ATTR) ?? '';
     if (part === null || part === undefined || !PART_KINDS.has(kind) || id === '') return null;
-    const from = part.getAttribute(EXCALIDRAW_FROM_ATTR);
-    const to = part.getAttribute(EXCALIDRAW_TO_ATTR);
-    return {
-      family: 'excalidraw',
-      kind: kind as DiagramTargetKind,
-      id,
-      ...(from ? { from } : {}),
-      ...(to ? { to } : {}),
-      label: part.getAttribute(EXCALIDRAW_LABEL_ATTR) ?? '',
-    } satisfies DiagramTarget;
+    return { family: 'excalidraw', kind: kind as DiagramTargetKind, id, label: part.getAttribute(EXCALIDRAW_LABEL_ATTR) ?? '' } satisfies DiagramTarget;
   },
   findTarget(svg, target) {
     if (target.kind === 'diagram') return null;
     if (target.id !== undefined) {
-      const byId = svg.querySelector(`[${EXCALIDRAW_PART_ATTR}][${EXCALIDRAW_ID_ATTR}=${cssString(target.id)}]`);
+      const byId = partWith(svg, null, EXCALIDRAW_ID_ATTR, target.id);
       if (byId !== null) return byId;
     }
     if (target.label === '') return null;
-    return svg.querySelector(`[${EXCALIDRAW_PART_ATTR}="${target.kind}"][${EXCALIDRAW_LABEL_ATTR}=${cssString(target.label)}]`);
+    return partWith(svg, target.kind, EXCALIDRAW_LABEL_ATTR, target.label);
   },
   sourceLine(source, target) {
     if (target.kind === 'diagram') return diagramWholeSourceLines(source);

@@ -9,7 +9,7 @@ import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/que
 import { inboxUrl, machineOf } from './inboxUrl';
 import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
-import { parseExcalidrawFile } from '@plannotator/core/excalidraw-file';
+import { isExcalidrawDrawable } from '@plannotator/core/excalidraw-file';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
@@ -56,10 +56,14 @@ const CODE_VIEW_TEXT_EXTENSIONS = new Set(['log', 'yaml', 'yml', 'json', 'jsonc'
  */
 export type InboxViewKind = InboxAttachmentKind | 'excalidraw';
 
-/** The kind the window draws a file as: its stored kind, except data and log files, drawn as code, and drawings. */
-export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxViewKind {
+/**
+ * The kind the window draws a file as: its stored kind, except data and log files, drawn as code, and drawings.
+ * Given the file's `text`, a `.excalidraw` file that does not parse, or has nothing to draw, takes the view it took
+ * before drawings (the code view, its lines and line comments).
+ */
+export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string, text?: string): InboxViewKind {
   const kind = readInboxAttachmentKind(kindValue);
-  if ((kind === 'text' || kind === 'code') && /\.excalidraw$/i.test(name.trim())) return 'excalidraw';
+  if ((kind === 'text' || kind === 'code') && /\.excalidraw$/i.test(name.trim()) && (text === undefined || isExcalidrawDrawable(text))) return 'excalidraw';
   if ((kind === 'text' || kind === 'code') && diagramRenderKindForPath(name) === 'plannotator-diagram') return 'plannotator-diagram';
   if (kind !== 'text') return kind;
   const lower = name.toLowerCase();
@@ -131,12 +135,12 @@ export function codeDocumentBlocks(text: string, name: string): Block[] {
 
 /**
  * A `.excalidraw` file as ONE drawing block (the diagram viewer draws it through the drawing the window registers,
- * `excalidrawDrawing.ts`), or, when its text is not a drawing within the caps (`parseExcalidrawFile`), its text as
+ * `excalidrawDrawing.ts`), or, when its text is not a drawing within the caps (`isExcalidrawDrawable`), its text as
  * one code block, with no error shown. Its first line is document line 1, as a whole-file diagram's is.
  */
 export function excalidrawDocumentBlocks(text: string, name: string): Block[] {
   // Its text is JSON: highlighted as JSON, never taken for a drawing block (no diagramSourceLineOffset).
-  if (!parseExcalidrawFile(text)?.elements.length) return codeDocumentBlocks(text, `${name}.json`);
+  if (!isExcalidrawDrawable(text)) return codeDocumentBlocks(text, `${name}.json`);
   return [
     {
       id: 'block-0',

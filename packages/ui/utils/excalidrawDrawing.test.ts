@@ -7,7 +7,8 @@
  * - a host's hit shape does not resolve to a part named by the element id
  *   with its words, or a comment's anchor does not come back to the same part
  *   (restore by id, then by words) and to the file line of that id;
- * - without a registered drawing the Viewer would try to draw (the gate).
+ * - without a registered drawing the Viewer would try to draw (the gate);
+ * - an id with a control character or a quote breaks the selector, so the drawing turns into an error notice.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -85,5 +86,18 @@ describe.skipIf(!hasDom)('the Excalidraw drawing in the diagram viewer', () => {
     expect(result.findTarget(svg, { ...anchor!, id: 'renamed' }, 'excalidraw-block-0')).toBe(hit);
     const arrow = EXCALIDRAW_FINDER.targetFromElement(svg, svg.querySelector('[data-excalidraw-id="arrow-1"]')!, 'excalidraw-block-0');
     expect(arrow).toMatchObject({ kind: 'edge', id: 'arrow-1', label: 'Build → Publish' });
+  });
+
+  test('a part whose id or words hold a carriage return, a quote and a bracket is still found, never a throw', async () => {
+    setExcalidrawDrawing(async () => async () => MARKUP);
+    const result = await renderDiagram('excalidraw', 'excalidraw-block-0', SOURCE, THEME);
+    if (result.ok === false) throw new Error(result.message);
+    const svg = result.svgNode;
+    const odd = 'a\r"]\f\\b\n';
+    const hit = svg.querySelector('[data-excalidraw-id="blob-1"]')!;
+    hit.setAttribute('data-excalidraw-id', odd);
+    hit.setAttribute('data-excalidraw-label', odd);
+    expect(EXCALIDRAW_FINDER.findTarget(svg, { family: 'excalidraw', kind: 'node', id: odd, label: '' }, 'excalidraw-block-0')).toBe(hit);
+    expect(EXCALIDRAW_FINDER.findTarget(svg, { family: 'excalidraw', kind: 'node', id: 'gone', label: odd }, 'excalidraw-block-0')).toBe(hit);
   });
 });

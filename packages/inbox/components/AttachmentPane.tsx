@@ -380,7 +380,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   // The current file cannot be read (gone, or no longer the file that was sent): the sent version opens.
   const currentUnavailable = attachment.unavailable !== null;
-  const kind = inboxViewKind(attachment.kind, attachment.name);
+  const kind = inboxViewKind(attachment.kind, attachment.name, view?.text);
   const effectiveVersion = currentUnavailable || kind === 'plannotator-diagram' ? 'sent' : version;
   const downloadName = `Download ${attachment.name}${effectiveVersion === 'sent' ? ' (the version it sent)' : ''}`;
   // Images in a Markdown file load relative to its folder, for the version on screen (#2228); one
@@ -405,7 +405,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       .then(async (next) => {
         // Its code's grammars and KaTeX are chunks loaded on first use (#2593): the file draws once they are in,
         // so its code paints highlighted and its math typeset, never plain first (threadDrawReady.ts).
-        await attachmentDrawReady(kind, attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+        await attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, next.text), attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
         if (!cancelled) setView(next);
       })
       .catch((cause) => {
