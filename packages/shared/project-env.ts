@@ -60,8 +60,6 @@ export const PROJECT_ENV_SETTINGS: Readonly<Record<string, ProjectEnvSetting>> =
     reason: "a fixed port or range for this session's server; only in a local session (decided by the real environment), which listens on 127.0.0.1",
     accept: (value, env) => (isRemoteSessionEnv(env) ? null : portSelection(value)),
   },
-  // Off values only. Owner decision pending: to also accept on values, this is the one line to change.
-  PLANNOTATOR_REMOTE: { reason: "keeps the session local (only off values)", accept: word("0", "false") },
   PLANNOTATOR_LIVE_PORT: { reason: "a port or range for the live app proxy, which always listens on 127.0.0.1", accept: portSelection },
   PLANNOTATOR_FILE_BROWSER_MAX_FILES: { reason: "a limit on how many files the file browser lists, held to 1-200000", accept: wholeNumberIn(1, 200_000) },
   PLANNOTATOR_GLIMPSE_WIDTH: { reason: "the native window's width, held to 400-8192", accept: wholeNumberIn(400, 8192) },

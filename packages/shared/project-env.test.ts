@@ -75,15 +75,16 @@ describe("project .env settings", () => {
   });
 
   test("off switches take only their off values; on values and junk are ignored", () => {
-    expect(fromDotenv("PLANNOTATOR_SHARE=disabled\nPLANNOTATOR_INBOX=off\nPLANNOTATOR_JINA=false\nPLANNOTATOR_REMOTE=0\n")).toEqual({
+    expect(fromDotenv("PLANNOTATOR_SHARE=disabled\nPLANNOTATOR_INBOX=off\nPLANNOTATOR_JINA=false\n")).toEqual({
       PLANNOTATOR_SHARE: "disabled",
       PLANNOTATOR_INBOX: "off",
       PLANNOTATOR_JINA: "false",
-      PLANNOTATOR_REMOTE: "0",
     });
     const on = "PLANNOTATOR_SHARE=enabled\nPLANNOTATOR_JINA=1\nPLANNOTATOR_REMOTE=true\nPLANNOTATOR_PORT=http://x\nPLANNOTATOR_LIVE_PORT=99999\nDO_NOT_TRACK=0\nNO_ANON_PING= 0 \n";
     expect(fromDotenv(on)).toEqual({});
+    // Remote mode comes only from the real environment: a file can turn it neither on nor off.
     expect(fromDotenv("PLANNOTATOR_REMOTE=1\n")).toEqual({});
+    expect(fromDotenv("PLANNOTATOR_REMOTE=0\n", { SSH_TTY: "/dev/ttys001" })).toEqual({});
   });
 
   test("an off word in any case or with spaces reaches its real consumer as that off", () => {
@@ -107,15 +108,13 @@ describe("project .env settings", () => {
       expect(launchSwitchEndpoint(fromDotenv(`PLANNOTATOR_LAUNCH_URL=${value}\n`), true, true)).toBeNull();
     }
     for (const value of [...spellings("false"), "0", '" 0 "']) {
-      const env = fromDotenv(`PLANNOTATOR_JINA=${value}\nPLANNOTATOR_ANNOTATE_HISTORY=${value}\nPLANNOTATOR_FEEDBACK_HISTORY=${value}\nPLANNOTATOR_GUIDE_HISTORY=${value}\nPLANNOTATOR_REMOTE=${value}\n`);
+      const env = fromDotenv(`PLANNOTATOR_JINA=${value}\nPLANNOTATOR_ANNOTATE_HISTORY=${value}\nPLANNOTATOR_FEEDBACK_HISTORY=${value}\nPLANNOTATOR_GUIDE_HISTORY=${value}\n`);
       withProcessEnv(env, () => {
         expect(resolveUseJina(false, { jina: true })).toBe(false);
         expect(resolveAnnotateHistory({ annotateHistory: true })).toBe(false);
         expect(resolveFeedbackHistory({ feedbackHistory: true })).toBe(false);
         expect(resolveGuideHistory({ guideHistory: true })).toBe(false);
       });
-      expect(remoteOverride(env.PLANNOTATOR_REMOTE)).toBe(false);
-      expect(isRemoteSessionEnv({ ...env, SSH_TTY: "/dev/ttys001" })).toBe(false);
     }
   });
 
@@ -150,7 +149,7 @@ describe("project .env settings", () => {
     expect(fromDotenv(text, { PLANNOTATOR_REMOTE: "1" })).toEqual({});
     expect(fromDotenv(text, { PLANNOTATOR_REMOTE: "true" })).toEqual({});
     // A file cannot make the session local for its own port: remote is decided by the real environment.
-    expect(fromDotenv(`PLANNOTATOR_REMOTE=0\n${text}`, { SSH_TTY: "/dev/ttys001" })).toEqual({ PLANNOTATOR_REMOTE: "0" });
+    expect(fromDotenv(`PLANNOTATOR_REMOTE=0\n${text}`, { SSH_TTY: "/dev/ttys001" })).toEqual({});
   });
 
   test("sizes and the file-browser limit are held to sane ranges", () => {

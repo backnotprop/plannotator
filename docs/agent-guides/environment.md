@@ -9,7 +9,6 @@ Read from a project `.env` file (when not set in the real environment):
 - `PLANNOTATOR_PORT` (a port or range; only when the real environment makes the session local: `PLANNOTATOR_REMOTE` is `0` / `false`, or it is unset and neither `SSH_TTY` nor `SSH_CONNECTION` is set), `PLANNOTATOR_LIVE_PORT` (a port or range)
 - `PLANNOTATOR_FILE_BROWSER_MAX_FILES` (a whole number, held to 1-200000), `PLANNOTATOR_GLIMPSE_WIDTH` (held to 400-8192), `PLANNOTATOR_GLIMPSE_HEIGHT` (held to 300-8192)
 - `PLANNOTATOR_SHARE` (only `disabled`)
-- `PLANNOTATOR_REMOTE` (only `0` or `false`)
 - `PLANNOTATOR_INBOX`, `PLANNOTATOR_INBOX_CONNECT`, `PLANNOTATOR_INBOX_NOTES`, `PLANNOTATOR_REVIEW_PROGRESS`, `PLANNOTATOR_PACKAGE_LOOKUP` (only their off values: `0`, `false`, `off`, `disabled`)
 - `PLANNOTATOR_JINA`, `PLANNOTATOR_ANNOTATE_HISTORY`, `PLANNOTATOR_FEEDBACK_HISTORY`, `PLANNOTATOR_GUIDE_HISTORY` (only `0` or `false`), `PLANNOTATOR_GIT_REMOTE_CHECK` (only `0`, `false` or `disabled`)
 - `PLANNOTATOR_LAUNCH_URL` (only `off`)
