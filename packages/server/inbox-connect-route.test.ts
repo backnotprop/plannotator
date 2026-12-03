@@ -5,8 +5,9 @@
  * a time, and `GET /api/inbox/agents` reports what it did. Fake agent CLIs and
  * a scratch home (tests/helpers/fake-agents.ts).
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { loadConfig } from "@plannotator/shared/config";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -96,4 +97,47 @@ test("a browser request (an Origin) never reaches the connect route", async () =
   });
   expect(answer.status).toBe(403);
   expect(fake.calls()).toEqual([]);
+});
+
+describe("POST /api/inbox/control/mcp-command (an app or wrapper in front of `inbox mcp`)", () => {
+  // The failures this guards: a browser page or a caller without the token changing what every agent runs, a
+  // malformed command saved, or a saved one that Settings does not show or the connect step does not write.
+  const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+  const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+  beforeEach(() => {
+    // config.json is read through the env, as the Inbox reads it: this test's own.
+    process.env.PLANNOTATOR_DATA_DIR = join(fake.root, "data");
+  });
+  afterEach(() => {
+    process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+  });
+
+  const setCommand = (s: InboxServer, body: unknown, headers: Record<string, string> = { Authorization: `Bearer ${s.token}` }) =>
+    fetch(`http://127.0.0.1:${s.port}/api/inbox/control/mcp-command`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const settings = async (s: InboxServer) =>
+    (await (await fetch(`http://127.0.0.1:${s.port}/api/inbox/settings`)).json()) as { mcp_command: string[]; mcp_command_source: string };
+
+  test("takes the token and no Origin, saves the command, shows it in Settings, and the connect step writes it; null clears it", async () => {
+    fake.install("codex");
+    const s = await start();
+    expect(await settings(s)).toMatchObject({ mcp_command: ["/opt/plannotator", "inbox", "mcp"], mcp_command_source: "default" });
+    expect((await setCommand(s, { command: WRAP }, {})).status).toBe(401);
+    expect((await setCommand(s, { command: WRAP }, { Authorization: `Bearer ${s.token}`, Origin: `http://127.0.0.1:${s.port}` })).status).toBe(403);
+    for (const bad of [{}, { command: [] }, { command: ["inbox-launcher"] }, { command: ["/a", "b", "c", "d", "e"] }]) {
+      const refused = await setCommand(s, bad);
+      expect([bad, refused.status, ((await refused.json()) as { code: string }).code]).toEqual([bad, 400, "validation_error"]);
+    }
+    expect(loadConfig().inboxMcpCommand).toBeUndefined();
+
+    const answer = await setCommand(s, { command: WRAP });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ mcp_command: WRAP, mcp_command_source: "config" });
+    expect(loadConfig().inboxMcpCommand).toEqual(WRAP);
+    expect(await settings(s)).toMatchObject({ mcp_command: WRAP, mcp_command_source: "config" });
+    expect((await (await control(s, s.token)).json()) as { connect: { added: string[] } }).toMatchObject({ connect: { added: ["codex"] } });
+    expect(fake.calls().filter((c) => c.args[1] === "add")).toEqual([{ name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...WRAP] }]);
+
+    expect(await (await setCommand(s, { command: null })).json()).toEqual({ mcp_command: ["/opt/plannotator", "inbox", "mcp"], mcp_command_source: "default" });
+    expect(loadConfig().inboxMcpCommand).toBeUndefined();
+  });
 });

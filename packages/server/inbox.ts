@@ -133,7 +133,9 @@ import {
   parseExperimentalEnv,
   resolveExperimental,
   savedExperimental,
+  parseInboxMcpCommand,
   parseInboxToolEnv,
+  resolveInboxMcpCommand,
   resolveInboxPhones,
   resolveInboxTool,
   saveConfig,
@@ -3019,6 +3021,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { results, ...(await agentsModel()) };
   };
 
+  /** The stdio MCP entry every connect path writes, and where it comes from: "default", or an override's "config" / "env". */
+  const mcpCommandState = () => {
+    const override = resolveInboxMcpCommand(loadConfig(), agentEnvironment.env);
+    return { mcp_command: override?.command ?? [...selfCommand, "inbox", "mcp"], mcp_command_source: override?.source ?? "default" };
+  };
+
   /** The agent tool knob per host: the effective value, and whether the env var decides it. */
   const inboxToolState = () => {
     const config = loadConfig();
@@ -4568,8 +4576,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     port,
     url: baseUrl,
     mcp_url: `http://127.0.0.1:${port}/mcp`,
-    /** The stdio MCP entry as argv: `<this CLI> inbox mcp`. */
-    mcp_command: [...selfCommand, "inbox", "mcp"],
+    /**
+     * The stdio MCP entry as argv, as every connect path writes it: `<this CLI> inbox mcp`, or the override
+     * (PLANNOTATOR_INBOX_MCP_COMMAND, config.json `inboxMcpCommand`), named by `mcp_command_source`.
+     */
+    ...mcpCommandState(),
     home: homedir(),
     data_dir: dataDir,
     inbox_tool: inboxToolState(),
@@ -6922,6 +6933,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const target = windows.lastUsed();
         if (target) for (const listener of showListeners) listener(threadId, target);
         return json({ shown: target !== null, thread: threadId });
+      }
+      // A wrapper or app that starts `plannotator inbox mcp` itself (config.json `inboxMcpCommand`): every connect
+      // path writes `command` from then on, and `null` clears it. Entries already written stay Plannotator's.
+      if (path === "/api/inbox/control/mcp-command") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = (await req.json().catch(() => null)) as { command?: unknown } | null;
+        const command = body?.command === null ? null : parseInboxMcpCommand(body?.command);
+        if (command === null && body?.command !== null) {
+          return json({ error: "command: 1 to 4 strings, the first an absolute path, or null to clear it.", code: "validation_error" }, 400);
+        }
+        if (!saveConfig({ inboxMcpCommand: command ?? undefined })) {
+          return json({ error: "Plannotator's config.json can't be written.", code: "config_unwritable" }, 500);
+        }
+        return json(mcpCommandState());
       }
       if (path === "/api/inbox/control/session-off") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);

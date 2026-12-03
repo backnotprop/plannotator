@@ -386,6 +386,16 @@ export interface PlannotatorConfig {
    */
   inboxTool?: boolean | Partial<Record<InboxToolHost, boolean>>;
   /**
+   * The stdio command the Inbox writes as each agent's `plannotator-inbox`
+   * entry, in place of `<this CLI> inbox mcp`: a wrapper that starts
+   * `plannotator inbox mcp` itself (a sandbox, a devcontainer, Nix, or an app
+   * that hosts the agents). Argv of 1 to 4 strings, the first an absolute
+   * path (parseInboxMcpCommand). Set here or with
+   * `POST /api/inbox/control/mcp-command`. PLANNOTATOR_INBOX_MCP_COMMAND wins
+   * over this key. Unset or invalid: `<this CLI> inbox mcp`.
+   */
+  inboxMcpCommand?: string[];
+  /**
    * The Plannotator Inbox's one-line reminder at session start
    * (INBOX_REMINDER_TEXT), on the hosts that register `plannotator_inbox`
    * (the Claude Code mod, Pi, OpenCode), set in this file or by the Inbox's Settings → Agents: `true` / `false`
@@ -2537,6 +2547,52 @@ export function parseInboxToolEnv(env: NodeJS.ProcessEnv = process.env): boolean
   if (v === "1" || v === "true" || v === "on") return true;
   if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
   return undefined;
+}
+
+/**
+ * An Inbox MCP command (`inboxMcpCommand`, PLANNOTATOR_INBOX_MCP_COMMAND) as it
+ * must be: 1 to 4 non-empty strings with no control characters, the first an
+ * absolute path. Anything else: null.
+ */
+export function parseInboxMcpCommand(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4) return null;
+  if (!value.every((word) => typeof word === "string" && word !== "" && !/[\u0000-\u001f\u007f]/.test(word))) return null;
+  return isAbsolute(value[0]) ? [...value] : null;
+}
+
+/**
+ * The PLANNOTATOR_INBOX_MCP_COMMAND override: a JSON array of strings
+ * (`["/opt/wrap/bin/inbox", "--sandbox"]`), or one absolute path on its own
+ * (`/opt/wrap/bin/inbox`, spaces and all). Unset, empty or invalid: undefined
+ * (it does not decide).
+ */
+export function parseInboxMcpCommandEnv(env: Readonly<Record<string, string | undefined>> = process.env): string[] | undefined {
+  const raw = env.PLANNOTATOR_INBOX_MCP_COMMAND?.trim();
+  if (!raw) return undefined;
+  let value: unknown = [raw];
+  if (raw.startsWith("[")) {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  }
+  return parseInboxMcpCommand(value) ?? undefined;
+}
+
+/**
+ * The command that replaces `<this CLI> inbox mcp` in the agents' entries, and
+ * where it comes from: PLANNOTATOR_INBOX_MCP_COMMAND → config.inboxMcpCommand.
+ * Null: neither is set (or valid), so the Inbox writes its own command.
+ */
+export function resolveInboxMcpCommand(
+  config: PlannotatorConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { command: string[]; source: "env" | "config" } | null {
+  const fromEnv = parseInboxMcpCommandEnv(env);
+  if (fromEnv) return { command: fromEnv, source: "env" };
+  const fromConfig = parseInboxMcpCommand(config.inboxMcpCommand);
+  return fromConfig ? { command: fromConfig, source: "config" } : null;
 }
 
 /**

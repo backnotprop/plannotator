@@ -66,6 +66,7 @@ import {
   loadConfig,
   parseInboxToolEnv,
   resolveClaudeCodeMod,
+  resolveInboxMcpCommand,
   resolveInboxTool,
   resolvePiInboxTool,
   saveConfig,
@@ -1876,7 +1877,7 @@ export function writeInboxAgents(dataDir: string, file: InboxAgentsFile): void {
 
 export interface ConnectOptions {
   dataDir: string;
-  /** The stdio entry's argv without `inbox mcp`: `selfCommand()`. */
+  /** The stdio entry's argv without `inbox mcp`: `selfCommand()`. An override (inboxMcpCommand) replaces the whole entry. */
   selfCommand: readonly string[];
   environment: AgentEnvironment;
   now?: () => Date;
@@ -1952,9 +1953,22 @@ type AgentOutcome =
   | { kind: "installing"; step: ToolConnectStep }
   | { kind: "none" };
 
-/** The commands that count as this CLI's entry: what it writes now, and what a record says it wrote. */
+/**
+ * The stdio entry every connect path writes: the override (PLANNOTATOR_INBOX_MCP_COMMAND, config.inboxMcpCommand)
+ * when one is set, else `<this CLI> inbox mcp`.
+ */
+export function inboxMcpCommand(selfCommand: readonly string[], env: AgentEnvironment["env"]): string[] {
+  return resolveInboxMcpCommand(loadConfig(), env)?.command ?? [...selfCommand, "inbox", "mcp"];
+}
+
+/**
+ * The commands that count as this CLI's entry: its own `inbox mcp`, the override when one is set (an entry written
+ * before or after it was set is Plannotator's either way), and what a record says it wrote.
+ */
 function ourCommands(options: ConnectOptions, record?: InboxAgentRecord): string[][] {
   const commands = [[...options.selfCommand, "inbox", "mcp"]];
+  const override = resolveInboxMcpCommand(loadConfig(), options.environment.env);
+  if (override) commands.push(override.command);
   if (record?.command) commands.push(record.command);
   return commands;
 }
@@ -1969,7 +1983,7 @@ async function connectOne(spec: AgentSpec, options: ConnectOptions, at: string):
   const timeoutMs = options.agentTimeoutMs ?? INBOX_CONNECT_AGENT_TIMEOUT_MS;
   const way = await spec.way(e, true);
   const file = spec.file(e);
-  const command = [...options.selfCommand, "inbox", "mcp"];
+  const command = inboxMcpCommand(options.selfCommand, e.env);
   if (way.kind === "none") return { kind: "none" };
   if (way.kind === "manual") return { kind: "manual", why: way.why };
   if (way.kind === "tool") {
