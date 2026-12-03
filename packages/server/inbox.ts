@@ -329,8 +329,9 @@ import { createInboxThreadTags } from "./inbox-thread-tags";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
-import { createAgentIcons, createInboxAgentIcons, INBOX_AGENT_ICONS_DIR } from "./inbox-agent-icons";
+import { agentIconHeaders, createAgentIcons, createInboxAgentIcons, INBOX_AGENT_ICONS_DIR } from "./inbox-agent-icons";
 import { createInboxIconAnimate } from "./inbox-icon-animate";
+import { projectFaceKept, projectFacePicture, type ProjectFaceSources } from "./inbox-project-faces";
 import { createBuiltInIconSets, createInboxIconSets } from "./inbox-icon-sets";
 import { createIconSetFetcher, iconSetsPointer, INBOX_ICON_SETS_DIR } from "./inbox-icon-set-fetch";
 import { createInboxAgentFacesFile } from "@plannotator/shared/inbox/agent-faces";
@@ -6364,6 +6365,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     touch: () => void agentFacesFile.touch(),
     setIconKept: async (set, icon) => (builtInIconSets.ids.has(set) ? !!(await builtInIconSets.read(set, icon)) : !!iconSetFetcher.read(set, icon)),
+    // A project's icon too (Set icon… → Sets, inbox-project-faces.ts); its change reads as a tags change does.
+    projects: { has: (id) => !!store.project(id), look: (id) => projectPictures.look(id), setLook: (id, look) => projectPictures.setLook(id, look), changed: () => projectIconChanged() },
   });
   const agentIcons = createInboxAgentIcons({
     icons: agentIconFiles,
@@ -6371,8 +6374,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     readBody: (req) => readBody(req),
     json,
-    kept: () => iconAnimate.kept(),
+    kept: () => new Set([...iconAnimate.kept(), ...projectPictures.faces()]),
   });
+  /** The pictures a project's icon draws from (inbox-project-faces.ts): the agents' pictures and the sets' icons. */
+  const projectFaceSources: ProjectFaceSources = { icons: agentIconFiles, setIcon: (set, icon) => (builtInIconSets.ids.has(set) ? builtInIconSets.read(set, icon) : iconSetFetcher.read(set, icon)) };
+  /** A project's icon changed outside a window's own write (an agent's hand-back): every window and linked machine reads the projects again, as for its tags. */
+  const projectIconChanged = () => {
+    for (const listener of threadTagListeners) listener();
+  };
   const agentFaces = createInboxAgentFaces({ file: agentFacesFile, serverSession, readBody: (req) => readBody(req), json, icons: () => agentIconFiles.list() });
   const iconSets = createInboxIconSets({ builtIn: builtInIconSets, fetcher: iconSetFetcher, serverSession, readBody: (req) => readBody(req), json });
   // Snoozes: threads out of the list until a time (packages/server/inbox-snooze.ts).
@@ -9047,6 +9056,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
             return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
           }
+          // `face=1`: the icon from the agents' icons its look shows (inbox-project-faces.ts; `still=1` for its still),
+          // with their headers; an empty 204 without one (the window draws the letters on the look's colour).
+          if (url.searchParams.get("face") === "1") {
+            const face = projectPictures.look(project.id)?.face;
+            const drawn = face ? await projectFacePicture(face, url.searchParams.get("still") === "1", projectFaceSources) : null;
+            if (!drawn) return new Response(null, { status: 204, headers: { "cache-control": "private, max-age=60" } });
+            return new Response(drawn.body as BodyInit, { headers: { ...agentIconHeaders(drawn.type), "cache-control": "private, max-age=3600" } });
+          }
           const picture = await projectPictures.get(
             { id: project.id, root: project.root },
             { ...pictureSources(rowsState().rows ?? [], url.searchParams), repo: () => repos.get(project.root) ?? repos.refresh(project.root) },
@@ -9071,7 +9088,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // Set icon…: `{ look: { hue, glyph? } | null }`, kept beside the pictures; it takes the uploaded picture's place.
           const look = parseProjectLook(body.look);
           if (look === undefined) throw new InboxError("validation_error", "look: a color (0 to 7) and a glyph's name, or null.", { field: "look" });
+          // An icon from the agents' icons (`face`): only one this Inbox keeps, the same check as the agents' faces get.
+          if (look?.face && !(await projectFaceKept(look.face, projectFaceSources))) throw new InboxError("validation_error", "No such picture.", { field: "look" });
           if (!projectPictures.setLook(projectId, look)) throw new InboxError("config_not_saved", "That was not saved.");
+          projectIconChanged();
         } else if (body.picture === null) {
           projectPictures.removeUpload(projectId);
         } else {

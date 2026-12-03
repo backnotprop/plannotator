@@ -12943,14 +12943,16 @@ public struct ProjectFolderCombinedItem: Codable, Hashable, Sendable {
 public struct ProjectFolderLook: Codable, Hashable, Sendable {
   public var hue: Double
   public var glyph: String?
+  public var face: String?
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["hue", "glyph"]
+  static let knownKeys: Set<String> = ["hue", "glyph", "face"]
 
-  public init(hue: Double, glyph: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(hue: Double, glyph: String? = nil, face: String? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.hue = hue
     self.glyph = glyph
+    self.face = face
     self.unknownFields = unknownFields
   }
 
@@ -12958,6 +12960,7 @@ public struct ProjectFolderLook: Codable, Hashable, Sendable {
     let c = try decoder.container(keyedBy: WireKey.self)
     self.hue = try c.decode(Double.self, forKey: WireKey("hue"))
     self.glyph = try c.decodeIfPresent(String.self, forKey: WireKey("glyph"))
+    self.face = try c.decodeIfPresent(String.self, forKey: WireKey("face"))
     self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
   }
 
@@ -12965,6 +12968,7 @@ public struct ProjectFolderLook: Codable, Hashable, Sendable {
     var c = encoder.container(keyedBy: WireKey.self)
     try c.encode(self.hue, forKey: WireKey("hue"))
     try c.encodeIfPresent(self.glyph, forKey: WireKey("glyph"))
+    try c.encodeIfPresent(self.face, forKey: WireKey("face"))
     try WireKey.write(unknownFields, to: &c)
   }
 }

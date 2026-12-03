@@ -15,9 +15,10 @@
  *   no project before) the project's name is in the mark's tooltip.
  * - Agent icons off (`hideAgents`) also takes the agent mark off the row's hover card (InboxList.tsx `RowMark`).
  */
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { lookMarks, useListLook, type ListLook, type MarksChoice, type MarksWhat } from './listLook';
 import { glyphOf, type GlyphArt } from './projectGlyphs';
+import { useProjectFaceArt, type ProjectFaceArt } from './projectFaceArt';
 import { hasSetPicture, knownLook, projectPictureUrl, useKnownProjects } from './projectPictures';
 
 export type { MarkStyle, MarksChoice, MarksWhat } from './listLook';
@@ -182,10 +183,14 @@ export type MarkSize = 12 | 14 | 16 | 20 | 24 | 30;
  * A thread's or project's letters on a tinted (or solid) tile. Decorative: the name is always in text beside it.
  * `letters` and `hue`: these in place of the name's and the seed's (an agent's project tile, agents/projectFace.tsx,
  * which sizes itself: no `size`). `glyph`: a project's icon (Set icon…) drawn in the letters' place and colour.
- * `onPicture`: told whether the picture showed (it loaded) or not (it failed: the letters stay).
+ * `onPicture`: told whether the picture showed (it loaded) or not (it failed: the letters stay). `face`: a project's
+ * icon from the agents' icons (Set icon… → Sets): a one-colour set's icon as a mask in the glyph's place and colour,
+ * any other as a picture drawn whole on no tile (the letters show until it loads, and if it does not).
  */
-export function LetterMark({ name, seed, size, solid = false, className, picture, letters: given, hue, split = false, glyph: Glyph, onPicture }: { name: string; seed: string; size?: MarkSize; solid?: boolean; className?: string; picture?: string | null; letters?: Letters; hue?: number; split?: boolean; glyph?: GlyphArt | null; onPicture?: (shown: boolean) => void }) {
+export function LetterMark({ name, seed, size, solid = false, className, picture: picked, letters: given, hue, split = false, glyph: Glyph, onPicture, face }: { name: string; seed: string; size?: MarkSize; solid?: boolean; className?: string; picture?: string | null; letters?: Letters; hue?: number; split?: boolean; glyph?: GlyphArt | null; onPicture?: (shown: boolean) => void; face?: ProjectFaceArt | null }) {
   const letters = given ?? markLetters(name);
+  const mask = face?.mono ? face.src : null;
+  const picture = face && !face.mono ? face.src : picked;
   // The picture covers the letters once it has loaded; until then, and when there is none (a 404), the letters show.
   const [loaded, setLoaded] = useState<string | null>(null);
   const shown = !!picture && loaded === picture;
@@ -195,12 +200,13 @@ export function LetterMark({ name, seed, size, solid = false, className, picture
       data-hue={hue ?? hueOf(seed)}
       data-size={size}
       data-solid={solid ? '' : undefined}
-      data-kind={Glyph ? 'glyph' : letters.kind}
+      data-kind={mask ? 'mask' : Glyph ? 'glyph' : letters.kind}
       data-n={letters.count}
       data-pic={shown ? '' : undefined}
+      data-face={face && !face.mono ? (face.pixel ? 'pixel' : '') : undefined}
       aria-hidden="true"
     >
-      {Glyph ? <Glyph aria-hidden /> : split && letters.count === 2 ? <SplitLetters text={letters.text} /> : letters.text}
+      {mask ? <i className="ib-lm-mask" style={{ '--set-src': `url("${mask}")` } as CSSProperties} /> : Glyph ? <Glyph aria-hidden /> : split && letters.count === 2 ? <SplitLetters text={letters.text} /> : letters.text}
       {picture && <img src={picture} alt="" decoding="async" onLoad={() => {
             setLoaded(picture);
             onPicture?.(true);
@@ -232,17 +238,22 @@ function SplitLetters({ text }: { text: string }) {
  * picked, or a picture set, which wins). `glyph` null with a colour: the letters on that colour (a glyph this Inbox
  * does not offer draws the letters too, never an empty tile).
  */
-export function projectIconOf(projectId: string): { hue: number; glyph: GlyphArt | null } | null {
+export function projectIconOf(projectId: string): { hue: number; glyph: GlyphArt | null; face: string | null } | null {
   const look = hasSetPicture(projectId) ? null : knownLook(projectId);
-  return look ? { hue: look.hue, glyph: glyphOf(look.glyph)?.Art ?? null } : null;
+  return look ? { hue: look.hue, glyph: look.face ? null : (glyphOf(look.glyph)?.Art ?? null), face: look.face ?? null } : null;
 }
 
-/** A project's mark: its picture when it has one, else its icon (Set icon…), else its letters (hued by the project id). */
-export function ProjectMark({ projectId, name, size, solid = false, className }: { projectId: string; name: string; size: MarkSize; solid?: boolean; className?: string }) {
+/**
+ * A project's mark: its picture when it has one, else its icon (Set icon…), else its letters (hued by the project id).
+ * `moving`: the sidebar's, where a picture an agent animated moves (as an agent's does there); everywhere else, and
+ * under reduced motion, its still.
+ */
+export function ProjectMark({ projectId, name, size, solid = false, className, moving = false }: { projectId: string; name: string; size: MarkSize; solid?: boolean; className?: string; moving?: boolean }) {
   const { marks, pictures } = useRowMarks();
   useKnownProjects();
   const icon = projectIconOf(projectId);
-  return <LetterMark name={name} seed={projectId} size={size} solid={solid} className={className} picture={pictures ? projectPictureUrl(projectId, marks) : null} hue={icon?.hue} glyph={icon?.glyph} />;
+  const face = useProjectFaceArt(projectId, icon?.face ?? null, moving);
+  return <LetterMark name={name} seed={projectId} size={size} solid={solid} className={className} picture={pictures && !face ? projectPictureUrl(projectId, marks) : null} hue={icon?.hue} glyph={icon?.glyph} face={face} />;
 }
 
 /** The colour alone (style "Dot"): an 8 px dot in the thread's hue. */
