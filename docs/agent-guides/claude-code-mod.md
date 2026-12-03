@@ -492,7 +492,13 @@ cancelled). With `PLANNOTATOR_MOD_DEBUG=1` each `session.end` logs its
 `sessionId`, `agentId`, reason and whether it disposed, a rebuild or re-arm
 logs a `self-heal:` line, and each reason a waiting reply is not submitted
 (`inbox: not delivering <id>: <reason>`, at most once a minute per reason)
-is logged. The launch
+is logged. For a conversation that goes on under a new session id (#4208),
+each instance a module makes logs the session it serves now and the one
+before (`inbox: this module serves session …`; every line carries its
+module's tag, so two processes on one conversation and one process moving
+between its ids read apart), each item handed to the link names the session
+it polled as, and each `continued-in` look logs what it found or how many
+folders failed (ids and counts, never a path). The launch
 directory is created owner-only (`umask 077`, `chmod 700`) before `stdin` is
 written; once a decision is delivered its files are removed (`cleanupArgv`),
 except `feedback.md`, which Claude reads afterwards. A launch whose server

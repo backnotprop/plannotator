@@ -787,6 +787,9 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     instance.carryQueued(previous)
     instance.inbox?.setInboxOff(offState.off)
     mod = instance
+    // Debug log only (#4208): the session this module serves now and before. Each line carries its module's tag, so
+    // two processes on one conversation, or one process moving between its ids, read apart.
+    if (settings.debugPath) host.debug(`inbox: this module serves session ${String(sessionId)} now (before: ${previous ? previous.session.sessionId : 'none'})`)
     if (offState.off) await noteSessionOff($, instance, true)
     // Beside the tag, for the same session: the project its shell's `plannotator inbox call` / `card` file under.
     // Not awaited: every hook (ExitPlanMode included) waits on this switch, and the turn start and each Bash call export again.

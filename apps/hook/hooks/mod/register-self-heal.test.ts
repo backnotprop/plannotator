@@ -30,8 +30,10 @@ const DATA = '/data'
 const LEASE = `${inboxSessionDirOf(DATA, SESSION)}/watcher.json`
 const REGISTRY = JSON.stringify({ v: 1, pid: 4242, port: 5150, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:5150' })
 
+const DEBUG_LOG = `${DATA}/claude-code-mod/debug.log`
+
 /** The engine beneath the mod: files, a clock the test moves, and the timers it arms (the test fires them). */
-function engine() {
+function engine(options: { debug?: boolean } = {}) {
   const files = new Map<string, string>([
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
@@ -41,6 +43,7 @@ function engine() {
   const env = new Map<string, string>([
     ['HOME', '/home/me'],
     ['PLANNOTATOR_DATA_DIR', DATA],
+    ...(options.debug ? ([['PLANNOTATOR_MOD_DEBUG', '1']] as const) : []),
   ])
   const store = new Map<string, unknown>()
   const timers: { ms: number; fn: () => void; live: boolean }[] = []
@@ -48,6 +51,10 @@ function engine() {
     files,
     timers,
     now: 1_000_000,
+    /** What `$.session.id()` answers: the process's session now. */
+    sessionId: SESSION,
+    /** The lines the mod appended to its debug log (`PLANNOTATOR_MOD_DEBUG=1`). */
+    debugLines: [] as string[],
     /** Set: `$.session.id()` never answers. */
     idHangs: false,
     live: (ms: number) => timers.filter((timer) => timer.live && timer.ms === ms),
@@ -68,7 +75,7 @@ function engine() {
         stat: async (path: string) => (files.has(path) ? { kind: 'file', size: files.get(path)!.length } : null),
       },
       session: {
-        id: () => (world.idHangs ? new Promise(() => undefined) : Promise.resolve(SESSION)),
+        id: () => (world.idHangs ? new Promise(() => undefined) : Promise.resolve(world.sessionId)),
         cwd: async () => '/w',
         root: async () => '/w',
         messages: async () => [],
@@ -84,7 +91,12 @@ function engine() {
         },
       },
       store: { get: async (key: string) => store.get(key), set: async (key: string, value: unknown) => void store.set(key, value) },
-      process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+      process: {
+        run: async (argv: readonly string[], options?: { stdin?: string }) => {
+          if (argv.includes(DEBUG_LOG) && options?.stdin) world.debugLines.push(...options.stdin.split('\n').filter(Boolean))
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      },
       http: { fetch: async () => ({ status: 200, ok: true, text: JSON.stringify({ commands: [] }) }) },
       tool: { register: async (spec: { name: string }) => ({ tool: `mcp__plugin_plannotator__${spec.name}` }) },
       command: { list: async () => [], register: async () => undefined },
@@ -98,9 +110,9 @@ function engine() {
 
 const pass = (e: unknown) => e
 
-async function started(name: string) {
+async function started(name: string, options: { debug?: boolean } = {}) {
   const hook = await freshHooks(name)
-  const world = engine()
+  const world = engine(options)
   await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/w' }))
   await settle()
   return { hook, world }
@@ -203,5 +215,46 @@ describe('the self-heal', () => {
       await world.fire(INBOX_TICK_MS)
       expect(lease(world)?.owner).toBe('other-process')
     }
+  })
+})
+
+describe('the debug log when the session id moves (#4208)', () => {
+  // A conversation that goes on under a new id kept its old id live in the Inbox. Whether a second process or one
+  // process moving between its ids did it can only be read from the log: each line carries its module's tag.
+  const served = (world: ReturnType<typeof engine>) =>
+    world.debugLines.flatMap((text) => {
+      const found = /serves session (\S+) now \(before: (\S+)\)/.exec(text)
+      return found ? [{ now: found[1], before: found[2], tag: /\[([0-9a-f]+)\]/.exec(text)?.[1] }] : []
+    })
+
+  test('each instance this module makes says which session it serves now and which before, by a hook or by the self-heal', async () => {
+    const { hook, world } = await started('debug-moved', { debug: true })
+    expect(served(world).map(({ now, before }) => [now, before])).toEqual([[SESSION, 'none']])
+
+    // The process goes on under a new id: the next turn's hook makes the instance for it.
+    world.sessionId = 'sess-moved'
+    await hook('turn.start')(world.$, { turnId: 't1', text: 'Go on.' }, pass)
+    await settle()
+    // Back to the first id with no hook: the self-heal makes it again.
+    world.sessionId = SESSION
+    world.now += MOD_HEAL_EVERY_MS
+    await world.fire(MOD_HEAL_EVERY_MS)
+
+    const lines = served(world)
+    expect(lines.map(({ now, before }) => [now, before])).toEqual([
+      [SESSION, 'none'],
+      ['sess-moved', SESSION],
+      [SESSION, 'sess-moved'],
+    ])
+    // One module made them all: one tag.
+    expect(new Set(lines.map(({ tag }) => tag)).size).toBe(1)
+  })
+
+  test('nothing is written with the debug log off', async () => {
+    const { hook, world } = await started('debug-off')
+    world.sessionId = 'sess-moved'
+    await hook('turn.start')(world.$, { turnId: 't1', text: 'Go on.' }, pass)
+    await settle()
+    expect(world.debugLines).toEqual([])
   })
 })
