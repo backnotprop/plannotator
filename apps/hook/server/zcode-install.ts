@@ -83,9 +83,10 @@ function isManagedHook(hook: unknown): boolean {
   const record = asObject(hook);
   if (!record) return false;
   const command = typeof record.command === "string" ? record.command : "";
-  if (basename(command).replace(/\.exe$/i, "") !== "plannotator") return false;
+  const name = basename(command.replace(/\\/g, "/")).toLowerCase().replace(/\.exe$/, "");
+  if (name !== "plannotator") return false;
   const args = Array.isArray(record.args) ? record.args.filter((value): value is string => typeof value === "string") : [];
-  return args.includes("zcode") || command.includes("zcode");
+  return args.includes("zcode");
 }
 
 function processHook(binary: string, args: string[], timeoutMs: number): Record<string, unknown> {
@@ -95,7 +96,10 @@ function processHook(binary: string, args: string[], timeoutMs: number): Record<
 function mergeConfig(path: string, binary: string): Record<string, unknown> {
   let config: Record<string, unknown> = {};
   if (existsSync(path)) {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+    const contents = readFileSync(path, "utf8");
+    // A file ZCode created but never wrote (0 bytes) is not corrupt input:
+    // read it as no settings.
+    const parsed: unknown = contents.trim() === "" ? {} : JSON.parse(contents);
     const record = asObject(parsed);
     if (!record) throw new Error(`${path} is not a JSON object`);
     config = record;
@@ -164,7 +168,23 @@ function mergeConfig(path: string, binary: string): Record<string, unknown> {
   return config;
 }
 
-function installCommands(source: string, destination: string): number {
+/** A path as one shell word: single quotes, with a literal ' written as '\''. */
+function shellQuote(path: string): string {
+  return `'${path.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The command files name `plannotator` for the plugin (marketplace installs
+ * need it on PATH). The installer knows the binary's absolute path, so the
+ * copies it writes use that instead: ZCode Desktop is a GUI process whose
+ * Bash tool may not see the shell's PATH.
+ */
+function withBinaryPath(markdown: string, binary: string): string {
+  const quoted = shellQuote(binary);
+  return markdown.replace(/^plannotator(?= (?:--origin zcode|inbox) )/gm, () => quoted);
+}
+
+function installCommands(source: string, destination: string, binary: string): number {
   if (!existsSync(source) || !statSync(source).isDirectory()) {
     console.error(`zcode-install: commands source not found: ${source}`);
     return 0;
@@ -180,7 +200,7 @@ function installCommands(source: string, destination: string): number {
       console.log(`zcode-install: ${to} exists without the Plannotator marker; left it unchanged.`);
       continue;
     }
-    cpSync(from, to);
+    writeFileSync(to, withBinaryPath(readFileSync(from, "utf8"), binary));
     copied += 1;
   }
   console.log(`Installed ZCode commands to ${destination} (${copied}).`);
@@ -223,7 +243,7 @@ export function runZcodeInstall(argv: string[]): number {
     mergeConfig(options.config, options.binary);
     console.log(`Configured ZCode hooks and the plannotator-inbox MCP server in ${options.config}.`);
     if (options.commandsSource && options.commandsDest) {
-      installCommands(options.commandsSource, options.commandsDest);
+      installCommands(options.commandsSource, options.commandsDest, options.binary);
     }
     if (options.pluginSource && options.pluginDest) {
       installPlugin(options.pluginSource, options.pluginDest);

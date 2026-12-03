@@ -142,6 +142,7 @@ const PURGE_OWNED_TOP_LEVEL = [
   "feedback",
   "inbox",
   "t3-code",
+  "zcode-last",
   "drafts",
   "review-progress",
   "active",
@@ -1957,7 +1958,7 @@ function isManagedZcodeHook(
   const args = Array.isArray(hook.args)
     ? hook.args.filter((argument): argument is string => typeof argument === "string")
     : [];
-  return args.includes("zcode") || (typeof hook.command === "string" && hook.command.includes("zcode"));
+  return args.includes("zcode");
 }
 
 function isManagedZcodeMcp(
@@ -1983,6 +1984,13 @@ function cleanupZcodeConfig(
   const recovery = {
     manualCleanup: `Make ${filePath} a readable, writable strict JSON object. Remove only Plannotator entries from hooks.events (commands run by the plannotator binary with --origin zcode) and the mcp.servers.plannotator-inbox server, then save the file.`,
   };
+  // An empty file (0 bytes, or whitespace) holds nothing of ours and is not
+  // corrupt input: nothing to clean, and no manual-cleanup warning.
+  try {
+    if (readFileSync(filePath, "utf8").trim() === "") return;
+  } catch {
+    // Missing is fine; unreadable is reported by readJsonRecord.
+  }
   const parsed = readJsonRecord(
     "ZCode",
     filePath,

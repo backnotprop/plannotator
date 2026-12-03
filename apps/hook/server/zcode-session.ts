@@ -68,7 +68,7 @@ function parseRecords(contents: string): ZcodeStopRecord[] {
     const text = typeof record.text === "string" ? record.text.trim() : "";
     const timestamp = typeof record.timestamp === "string" ? record.timestamp : "";
     const cwd = typeof record.cwd === "string" ? record.cwd : "";
-    if (!text || !timestamp || !cwd) continue;
+    if (!text || !timestamp || !Number.isFinite(Date.parse(timestamp)) || !cwd) continue;
     records.push({
       sessionId: typeof record.sessionId === "string" ? record.sessionId : "",
       cwd,

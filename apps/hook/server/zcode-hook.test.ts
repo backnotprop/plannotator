@@ -11,7 +11,7 @@
  * Scratch data dir and temp ZCode home; never a browser, never the Inbox.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
@@ -221,6 +221,44 @@ describe("ZCode plan review hook", () => {
     const out = JSON.parse((await new Response(proc.stdout).text()).trim());
     expect(out.hookSpecificOutput.decision.behavior).toBe("allow");
     expect(out.hookSpecificOutput.decision.updatedInput.plan).toBe(PLAN);
+  }, 30_000);
+});
+
+describe("ZCode hook subcommands", () => {
+  test("improve-context returns the PreToolUse context when a hook is enabled", async () => {
+    const s = scratch();
+    mkdirSync(join(s.data, "hooks", "compound"), { recursive: true });
+    writeFileSync(join(s.data, "hooks", "compound", "enterplanmode-improve-hook.txt"), "Prefer small steps.");
+    const proc = Bun.spawn([process.execPath, "run", entry, "--origin", "zcode", "improve-context"], {
+      cwd: s.root,
+      env: env(s),
+      stdin: new TextEncoder().encode(""),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    procs.push(proc);
+    expect(await proc.exited).toBe(0);
+    const out = JSON.parse((await new Response(proc.stdout).text()).trim());
+    expect(out.hookSpecificOutput.hookEventName).toBe("PreToolUse");
+    expect(out.hookSpecificOutput.additionalContext).toContain("Prefer small steps.");
+  }, 30_000);
+
+  test("zcode-session-start prints the SessionStart reminder through the CLI", async () => {
+    const s = scratch();
+    mkdirSync(join(s.data, "inbox"), { recursive: true });
+    writeFileSync(join(s.data, "inbox", "turned-on"), JSON.stringify({ on: true, by: "command" }) + "\n");
+    const proc = Bun.spawn([process.execPath, "run", entry, "--origin", "zcode", "zcode-session-start"], {
+      cwd: s.root,
+      env: env(s),
+      stdin: new TextEncoder().encode(JSON.stringify({ hook_event_name: "SessionStart", source: "compact" })),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    procs.push(proc);
+    expect(await proc.exited).toBe(0);
+    const out = JSON.parse((await new Response(proc.stdout).text()).trim());
+    expect(out.hookSpecificOutput.hookEventName).toBe("SessionStart");
+    expect(out.hookSpecificOutput.additionalContext).toContain("Plannotator Inbox");
   }, 30_000);
 });
 

@@ -51,14 +51,21 @@ import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
  * To add a new agent, also add an entry to AGENT_CONFIG in
  * packages/core/agents.ts (see header comment there).
  */
+/**
+ * Whether a value names an agent in AGENT_CONFIG (own property only, so
+ * `toString` and other inherited names are not origins).
+ */
+function isKnownOrigin(value: unknown): value is Origin {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(AGENT_CONFIG, value);
+}
+
 export function detectOrigin(
   env: Record<string, string | undefined>,
   originFlag?: string,
 ): Origin {
-  const flagOverride = originFlag as Origin | undefined;
-  if (flagOverride && flagOverride in AGENT_CONFIG) return flagOverride;
-  const originOverride = env.PLANNOTATOR_ORIGIN as Origin | undefined;
-  return (originOverride && originOverride in AGENT_CONFIG) ? originOverride :
+  if (isKnownOrigin(originFlag)) return originFlag;
+  const originOverride = env.PLANNOTATOR_ORIGIN;
+  return isKnownOrigin(originOverride) ? originOverride :
     env.CODEX_THREAD_ID ? "codex" :
     env.COPILOT_CLI ? "copilot-cli" :
     env.OPENCODE ? "opencode" :
@@ -78,16 +85,24 @@ export function detectOrigin(
  * `--origin --help` keeps `--help`.
  */
 export function takeOriginFlag(args: readonly string[]): { args: string[]; origin?: string } {
-  const index = args.indexOf("--origin");
+  const index = args.findIndex((arg) => arg === "--origin" || arg.startsWith("--origin="));
   if (index === -1) return { args: [...args] };
-  const value = args[index + 1];
+  const token = args[index]!;
   const next = [...args];
-  if (value === undefined || value.startsWith("-")) {
+  if (token.startsWith("--origin=")) {
+    const value = token.slice("--origin=".length);
     next.splice(index, 1);
-    return { args: next };
+    return isKnownOrigin(value) ? { args: next, origin: value } : { args: next };
   }
-  next.splice(index, 2);
-  return { args: next, origin: value };
+  const value = args[index + 1];
+  if (isKnownOrigin(value)) {
+    next.splice(index, 2);
+    return { args: next, origin: value };
+  }
+  // An unknown value stays where it was: `plannotator --origin review` must
+  // keep `review` as the subcommand, not swallow it and run plan mode.
+  next.splice(index, 1);
+  return { args: next };
 }
 
 /**

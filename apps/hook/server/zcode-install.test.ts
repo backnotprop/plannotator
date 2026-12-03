@@ -155,6 +155,70 @@ describe("zcode-install", () => {
     expect(readFileSync(config, "utf8")).toBe(before);
   });
 
+  test("treats an empty config file as no settings", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, "");
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+
+    const merged = configOf(config);
+    expect(merged.hooks.events.Stop).toHaveLength(1);
+    expect(merged.mcp.servers["plannotator-inbox"].command).toBe("/opt/plannotator");
+  });
+
+  test("recognizes a managed hook through a Windows path and leaves a zcode-named user hook alone", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({
+      hooks: {
+        enabled: true,
+        events: {
+          Stop: [{
+            hooks: [
+              { type: "process", command: "C:\\Tools\\Plannotator.EXE", args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: 5000 },
+              { type: "process", command: "/home/u/zcode-stuff/bin/plannotator", args: ["--serve"], timeoutMs: 5000 },
+            ],
+          }],
+        },
+      },
+    }));
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+
+    const merged = configOf(config);
+    const commands = merged.hooks.events.Stop.flatMap((group: { hooks: { command: string }[] }) =>
+      group.hooks.map((hook) => hook.command),
+    );
+    expect(commands).toContain("/home/u/zcode-stuff/bin/plannotator");
+    expect(commands).not.toContain("C:\\Tools\\Plannotator.EXE");
+    expect(commands).toContain("/opt/plannotator");
+  });
+
+  test("the copied commands use the binary's absolute path, quoted", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    const source = join(root, "apps-commands");
+    const commands = join(root, "zcode", "commands");
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, "plannotator-review.md"), "<!-- plannotator-managed -->\n```bash\nplannotator --origin zcode review $ARGUMENTS\n```\n");
+    writeFileSync(join(source, "plannotator-inbox.md"), "<!-- plannotator-managed -->\n```bash\nplannotator inbox --open\n```\n");
+
+    expect(runZcodeInstall([
+      "--config", config,
+      "--binary", "/opt/plannotator dev/bin/plannotator",
+      "--commands-source", source,
+      "--commands-dest", commands,
+    ])).toBe(0);
+
+    expect(readFileSync(join(commands, "plannotator-review.md"), "utf8")).toContain(
+      "'/opt/plannotator dev/bin/plannotator' --origin zcode review $ARGUMENTS",
+    );
+    expect(readFileSync(join(commands, "plannotator-inbox.md"), "utf8")).toContain(
+      "'/opt/plannotator dev/bin/plannotator' inbox --open",
+    );
+  });
+
   test("copies commands only over its own marker, and refreshes the plugin source", () => {
     const root = scratch();
     const config = join(root, "config.json");

@@ -106,6 +106,19 @@ describe("ZCode Stop cache", () => {
     expect(statSync(file).size).toBeLessThanOrEqual(300 * 1024);
   });
 
+  test("a record with an unparseable timestamp is skipped, never reordering the picker", () => {
+    const s = scratch();
+    mkdirSync(join(s.dataDir, "zcode-last"), { recursive: true });
+    writeFileSync(join(s.dataDir, "zcode-last", "messages.jsonl"), [
+      JSON.stringify({ sessionId: "s1", cwd: s.cwd, timestamp: "not-a-date", text: "Broken." }),
+      JSON.stringify({ sessionId: "s1", cwd: s.cwd, timestamp: "2026-12-01T10:00:00.000Z", text: "Good." }),
+    ].join("\n") + "\n");
+
+    expect(readZcodeRecentMessages({ dataDir: s.dataDir, cwd: s.cwd })).toEqual([
+      expect.objectContaining({ text: "Good." }),
+    ]);
+  });
+
   test("the SessionStart reminder is emitted while the Inbox is on", () => {
     // The off state (and the scratch-data-dir test exception) is the Inbox's
     // own gate, tested in turned-on.test.ts; here the reminder's shape matters.

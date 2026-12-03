@@ -3303,13 +3303,17 @@ elif [ "$zcode_available" -eq 1 ]; then
             --config "$ZCODE_CONFIG"
             --binary "$PLANNOTATOR_BIN"
         )
-        if [ -d "$ZCODE_SOURCE/commands" ]; then
-            zcode_args+=(--commands-source "$ZCODE_SOURCE/commands" --commands-dest "$ZCODE_COMMANDS_DIR")
+        if [ "$skip_skills" -eq 1 ]; then
+            echo "ZCode commands and plugin source skipped (--skip-skills)."
         else
-            echo "ZCode commands are not in this checkout; skipped the command files." >&2
-        fi
-        if [ -d "$ZCODE_SOURCE" ]; then
-            zcode_args+=(--plugin-source "$ZCODE_SOURCE" --plugin-dest "$ZCODE_PLUGIN_DIR")
+            if [ -d "$ZCODE_SOURCE/commands" ]; then
+                zcode_args+=(--commands-source "$ZCODE_SOURCE/commands" --commands-dest "$ZCODE_COMMANDS_DIR")
+            else
+                echo "ZCode commands are not in this checkout; skipped the command files." >&2
+            fi
+            if [ -d "$ZCODE_SOURCE" ]; then
+                zcode_args+=(--plugin-source "$ZCODE_SOURCE" --plugin-dest "$ZCODE_PLUGIN_DIR")
+            fi
         fi
 
         if ! "$PLANNOTATOR_BIN" "${zcode_args[@]}"; then

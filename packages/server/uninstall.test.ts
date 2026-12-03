@@ -3476,4 +3476,59 @@ describe("ZCode", () => {
     expect(existsSync(join(commands, "plannotator-future.md"))).toBe(false);
     expect(existsSync(join(commands, "notes.md"))).toBe(true);
   });
+
+  test("recognizes a Windows .EXE hook and leaves a zcode-named user hook alone", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    writeText(binaryPath(fixture.homeDir));
+    writeJson(configPath, {
+      hooks: {
+        enabled: true,
+        events: {
+          Stop: [{
+            hooks: [
+              { type: "process", command: "C:\\Tools\\Plannotator.EXE", args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: 5000 },
+              { type: "process", command: "/home/u/zcode-stuff/bin/plannotator", args: ["--serve"], timeoutMs: 5000 },
+            ],
+          }],
+        },
+      },
+    });
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    const config = readJson(configPath);
+    const commands = config.hooks.events.Stop.flatMap((group: { hooks: { command: string }[] }) =>
+      group.hooks.map((hook) => hook.command),
+    );
+    expect(commands).not.toContain("C:\\Tools\\Plannotator.EXE");
+    expect(commands).toContain("/home/u/zcode-stuff/bin/plannotator");
+  });
+
+  test("an empty config is a quiet no-op", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    writeText(binaryPath(fixture.homeDir));
+    writeText(configPath, "");
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(configPath, "utf8")).toBe("");
+  });
+
+  test("--purge removes the reply cache; a plain uninstall keeps it", async () => {
+    const fixture = createFixture();
+    const cache = join(fixture.dataDir, "zcode-last", "messages.jsonl");
+    writeText(cache, "{}\n");
+    writeText(binaryPath(fixture.homeDir));
+
+    await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+    expect(existsSync(cache)).toBe(true);
+
+    const purged = await runPlannotatorUninstall({ purge: true, dryRun: false }, fixture.environment);
+    expect(purged.ok).toBe(true);
+    expect(existsSync(join(fixture.dataDir, "zcode-last"))).toBe(false);
+  });
 });

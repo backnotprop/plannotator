@@ -101,6 +101,11 @@ describe("detectOrigin", () => {
     expect(detectOrigin({ ZCODE_SESSION_ID: "z1" }, "nope")).toBe("zcode");
   });
 
+  test("inherited object names are not origins", () => {
+    expect(detectOrigin({ PLANNOTATOR_ORIGIN: "toString" })).toBe("claude-code");
+    expect(detectOrigin({}, "toString")).toBe("claude-code");
+  });
+
   test("PLANNOTATOR_ORIGIN still wins over a ZCode marker", () => {
     expect(detectOrigin({ ZCODE_SESSION_ID: "z1", PLANNOTATOR_ORIGIN: "codex" })).toBe("codex");
   });
@@ -141,5 +146,15 @@ describe("takeOriginFlag", () => {
 
   test("no flag leaves the arguments as they are", () => {
     expect(takeOriginFlag(["review", "docs"])).toEqual({ args: ["review", "docs"] });
+  });
+
+  test("accepts the --origin=<agent> form", () => {
+    expect(takeOriginFlag(["--origin=zcode", "review"])).toEqual({ args: ["review"], origin: "zcode" });
+  });
+
+  test("an unknown value stays where it was, so it cannot be swallowed", () => {
+    expect(takeOriginFlag(["--origin", "review"])).toEqual({ args: ["review"] });
+    expect(takeOriginFlag(["--origin", "typo", "review"])).toEqual({ args: ["typo", "review"] });
+    expect(takeOriginFlag(["--origin=nope", "review"])).toEqual({ args: ["review"] });
   });
 });

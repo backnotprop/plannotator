@@ -7,7 +7,7 @@ The plugin is a thin declaration over the `plannotator` binary: ZCode's hooks op
 ## Requirements
 
 - [ZCode](https://zcode.z.ai) 4.1 or newer.
-- The `plannotator` binary. The Plannotator installers put it in `~/.local/bin` (macOS/Linux) or `%LOCALAPPDATA%\plannotator` (Windows) and add it to the shell PATH. ZCode Desktop is a GUI process: if it does not see that PATH, install Plannotator with its installer, which writes the hooks and MCP server into `~/.zcode/cli/config.json` with the binary's absolute path.
+- The `plannotator` binary. The Plannotator installers put it in `~/.local/bin` (macOS/Linux) or `%LOCALAPPDATA%\plannotator` (Windows) and add it to the shell PATH. ZCode Desktop is a GUI process: if it does not see that PATH, install Plannotator with its installer, which writes the hooks and MCP server into `~/.zcode/cli/config.json` with the binary's absolute path, and copies the slash commands with that same path.
 
 ## What it adds
 
@@ -24,7 +24,7 @@ The plugin is a thin declaration over the `plannotator` binary: ZCode's hooks op
 
 The Plannotator installer is the supported path: it detects ZCode from `${ZCODE_HOME:-~/.zcode}/cli/config.json` and installs the commands, the hooks, and the MCP server at user scope. It also copies this plugin to the Plannotator data dir.
 
-To install the plugin through ZCode instead, publish it in a marketplace (for example `zai-org/zcode-plugins`); a local marketplace needs a `marketplace.json` beside the plugin directory, with this directory as the plugin's `source`. ZCode's plugin hooks run from local-directory and marketplace plugins alike.
+To install the plugin through ZCode instead, publish it in a marketplace (for example `zai-org/zcode-plugins`); a local marketplace needs a `marketplace.json` beside the plugin directory, with this directory as the plugin's `source`. ZCode's plugin hooks run from local-directory and official-marketplace plugins alike; a marketplace install runs `plannotator` from PATH, while the installer copies use its absolute path.
 
 ## Hooks run inline
 

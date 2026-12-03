@@ -2713,13 +2713,17 @@ if ($zcodeAvailable -and $skipZcodeResolved) {
         "--config", $zcodeConfigPath,
         "--binary", $zcodeExePath
     )
-    if (Test-Path (Join-Path $zcodeSource "commands")) {
-        $zcodeArgs += @("--commands-source", (Join-Path $zcodeSource "commands"), "--commands-dest", $zcodeCommandsDir)
+    if ($skipSkillsResolved) {
+        Write-Host "ZCode commands and plugin source skipped ($skipSkillsSource)."
     } else {
-        Write-Host "ZCode commands are not in this checkout; skipped the command files."
-    }
-    if (Test-Path $zcodeSource) {
-        $zcodeArgs += @("--plugin-source", $zcodeSource, "--plugin-dest", $zcodePluginDir)
+        if (Test-Path (Join-Path $zcodeSource "commands")) {
+            $zcodeArgs += @("--commands-source", (Join-Path $zcodeSource "commands"), "--commands-dest", $zcodeCommandsDir)
+        } else {
+            Write-Host "ZCode commands are not in this checkout; skipped the command files."
+        }
+        if (Test-Path $zcodeSource) {
+            $zcodeArgs += @("--plugin-source", $zcodeSource, "--plugin-dest", $zcodePluginDir)
+        }
     }
 
     & $zcodeExePath @zcodeArgs

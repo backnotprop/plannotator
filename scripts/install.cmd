@@ -1692,13 +1692,17 @@ if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="0" (
     if not exist "!_CONFIG_DIR!" mkdir "!_CONFIG_DIR!" >nul 2>&1
 
     set "ZCODE_ARGS=zcode-install --config "!ZCODE_CONFIG!" --binary "!INSTALL_PATH!""
-    if exist "!ZCODE_SOURCE!\commands" (
-        set "ZCODE_ARGS=!ZCODE_ARGS! --commands-source "!ZCODE_SOURCE!\commands" --commands-dest "!ZCODE_COMMANDS_DIR!""
+    if "!SKIP_SKILLS!"=="1" (
+        echo ZCode commands and plugin source skipped ^(!SKIP_SKILLS_SOURCE!^).
     ) else (
-        echo ZCode commands are not in this checkout; skipped the command files.
-    )
-    if exist "!ZCODE_SOURCE!" (
-        set "ZCODE_ARGS=!ZCODE_ARGS! --plugin-source "!ZCODE_SOURCE!" --plugin-dest "!ZCODE_PLUGIN_DIR!""
+        if exist "!ZCODE_SOURCE!\commands" (
+            set "ZCODE_ARGS=!ZCODE_ARGS! --commands-source "!ZCODE_SOURCE!\commands" --commands-dest "!ZCODE_COMMANDS_DIR!""
+        ) else (
+            echo ZCode commands are not in this checkout; skipped the command files.
+        )
+        if exist "!ZCODE_SOURCE!" (
+            set "ZCODE_ARGS=!ZCODE_ARGS! --plugin-source "!ZCODE_SOURCE!" --plugin-dest "!ZCODE_PLUGIN_DIR!""
+        )
     )
 
     "!INSTALL_PATH!" !ZCODE_ARGS!
