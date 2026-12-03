@@ -7,7 +7,8 @@
  * or tap, picks one end, the next the other; the bar opens "Layers i–j" in the PR view. A layer whose head moved since
  * the person last opened it is marked, and the header counts them (q-6cf84c0b, `looked.ts`).
  *
- * Under the title, the PR page's row for the whole stack (StackActions.tsx): Open the diff, Guided review, Picture it.
+ * Right after the header, the PR page's row for the whole stack (StackActions.tsx): Open the diff, Guided review,
+ * Picture it. The page keeps one rule between the header's part and the list.
  *
  * Left for later (not in this first version): the docked inspector and the merged fold.
  */
@@ -136,8 +137,8 @@ export function StackPage(props: StackPageProps) {
               ),
             )}
           </p>
-          {props.review && <StackActions stack={stack} board={props.board ?? null} review={props.review} now={now} onOpenLayer={props.onOpenLayer} />}
         </header>
+        {props.review && <StackActions stack={stack} board={props.board ?? null} review={props.review} now={props.now} onOpenLayer={props.onOpenLayer} />}
         {picked && (
           <StackRangeBar
             stack={stack}

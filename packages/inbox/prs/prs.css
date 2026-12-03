@@ -206,7 +206,11 @@
 .ib-prst-crumb { display: flex; align-items: center; gap: 4px; padding: 16px 0 0; margin-left: -4px; font-size: var(--ib-fs-14, 14px); }
 .ib-prst-repo { color: var(--muted-foreground); }
 .ib-prst-head { padding: 8px 0 14px; border-bottom: 1px solid var(--ib-line); }
-/* The PR page's row for the whole stack (StackActions.tsx): its lines end on the header's own rule, never two rules. */
+/* The PR page's row for the whole stack (StackActions.tsx), right after the header: the header's rule moves under the
+   row and its lines, so one rule sits between them and the list, never two. */
+.ib-prst-head:has(+ .ib-prst-acts) { padding-bottom: 0; border-bottom: 0; }
+.ib-prst-acts { padding-bottom: 14px; border-bottom: 1px solid var(--ib-line); }
+.ib-prst-acts .ib-lp-row { margin-top: 14px; }
 .ib-prst-acts .ib-lp-line:last-child { border-bottom: 0; padding-bottom: 0; }
 .ib-prst-head code,
 .ib-prst-basen code { font-family: var(--font-mono); font-size: 0.95em; }

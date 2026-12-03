@@ -3,7 +3,8 @@
  * then a line for each thing made for it (`LaunchpadLines`). The single PR's page (PullLaunchpad.tsx) draws it for its PR;
  * a stack's page (prs/StackPage.tsx) draws the same row for the whole stack (the owner, 2026-12-03: "treat stacked PRs
  * like normal PRs"). With a live review thread, Guided review and Picture it ask that thread (`LaunchpadLiveAsks`);
- * without one, `start` opens the New review box; with neither, they are off.
+ * without one, `start` opens the New review box; with neither, they are off. `asks` false: neither can work from this
+ * computer (a stack page's stack of a repository that is no project here, or a linked machine's), so neither is drawn.
  */
 import type { InboxPull, InboxPullLink, InboxPullStack } from '@plannotator/core/inbox-types';
 import { LaunchpadLines, type LaunchPicturePage } from './LaunchpadLines';
@@ -23,6 +24,7 @@ export function LaunchpadActions({
   pr,
   link: given,
   mentioned = false,
+  asks: drawAsks = true,
   now,
   start,
   startThread = null,
@@ -38,6 +40,7 @@ export function LaunchpadActions({
   pr: InboxPull;
   link: InboxPullLink | null;
   mentioned?: boolean;
+  asks?: boolean;
   now: number;
   start: LaunchpadStart | null;
   startThread?: (() => void) | null;
@@ -70,12 +73,16 @@ export function LaunchpadActions({
         <button type="button" className="ib-btn ib-pri" onClick={onDiff} data-launch-go="diff" data-pulls-open-diff="">
           Open the diff
         </button>
-        <button type="button" className="ib-btn" disabled={!asks.guide.onPress} onClick={(event) => asks.guide.onPress?.(event.currentTarget)} data-launch-go="guide">
-          Guided review
-        </button>
-        <button type="button" className="ib-btn" disabled={!asks.picture.onPress} onClick={(event) => asks.picture.onPress?.(event.currentTarget)} data-launch-go="picture">
-          Picture it
-        </button>
+        {drawAsks && (
+          <>
+            <button type="button" className="ib-btn" disabled={!asks.guide.onPress} onClick={(event) => asks.guide.onPress?.(event.currentTarget)} data-launch-go="guide">
+              Guided review
+            </button>
+            <button type="button" className="ib-btn" disabled={!asks.picture.onPress} onClick={(event) => asks.picture.onPress?.(event.currentTarget)} data-launch-go="picture">
+              Picture it
+            </button>
+          </>
+        )}
         {startThread && !link && !named && (
           <button type="button" className="ib-btn" onClick={startThread} data-launch-go="start-thread">
             {START_THREAD}

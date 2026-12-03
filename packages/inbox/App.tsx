@@ -5170,7 +5170,7 @@ function Inbox() {
       <StackPage
         stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack} loading={!sheetPulls.model} board={sheetPulls.model} phone={phone}
         repoLabel={stack ? (repoLabels(stacks).get(`${stack.host}/${stack.repo}`.toLowerCase()) ?? stack.repo) : null}
-        review={{ onNewReview: (pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener), onOpenThread: sheetShared.onOpenThread, onAsked: sheetPulls.refresh,
+        review={{ onNewReview: (pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener), onOpenThread: sheetShared.onOpenThread, onAsked: sheetPulls.reload, reviews: pulls.reviews,
           onOpenGuide: (id, guide) => go(guideRoute(reviewsScope(), id, guide)), onOpenPicture: (id, file, msg) => go(pictureRoute(reviewsScope(), id, file, msg)) }}
         onBack={() => close(prsHome(route))}
         onOpenLayer={(pull, scope) => go({ ...route, layer: pull.key, scope: scope ?? 'layer', prsFrom: 'stack' })}

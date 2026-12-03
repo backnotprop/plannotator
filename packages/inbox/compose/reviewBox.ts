@@ -80,8 +80,11 @@ export interface ReviewBoxPull {
   title: string;
   /** The Inbox projects its repository is: To offers only these. */
   projects: readonly string[];
-  /** It has a review thread: picking it opens that, so a PR never gets a second one. */
-  thread: { id: string; agent: string | null } | null;
+  /**
+   * It has a review thread: picking it opens that, so a PR never gets a second one. `keys`: the PRs that thread holds
+   * (its Reviews row's), when known.
+   */
+  thread: { id: string; agent: string | null; keys?: readonly string[] } | null;
   /** The first project's name, as the picker shows it. */
   project: string | null;
 }
@@ -112,7 +115,7 @@ export function reviewBoxPulls(answer: InboxReviewsAnswer | null, projectNames: 
 }
 
 /** A stack as the box takes it. An agent that ended left no thread to go back to: a new one can start. */
-export function reviewBoxPull(stack: InboxPullStack, row: Pick<InboxReviewRow, 'reviewed' | 'thread_id' | 'link' | 'review'>, links: Parameters<typeof handoffStack>[1], projects: readonly string[]): ReviewBoxPull {
+export function reviewBoxPull(stack: InboxPullStack, row: Pick<InboxReviewRow, 'reviewed' | 'thread_id' | 'link' | 'review'> & Partial<Pick<InboxReviewRow, 'pull_keys'>>, links: Parameters<typeof handoffStack>[1], projects: readonly string[]): ReviewBoxPull {
   const ended = row.link?.agent?.ended === true;
   // In review as the page says it: a thread that only named the PR, or was archived before its review, isn't.
   const inReview = row.reviewed && !!row.thread_id && !ended;
@@ -123,9 +126,22 @@ export function reviewBoxPull(stack: InboxPullStack, row: Pick<InboxReviewRow, '
     label: labelOf(handed, openLayers(handed)),
     title: stackTitle(handed, links),
     projects,
-    thread: inReview ? { id: row.thread_id!, agent: row.review?.agent?.name ?? row.link?.agent?.name ?? null } : null,
+    thread: inReview ? { id: row.thread_id!, agent: row.review?.agent?.name ?? row.link?.agent?.name ?? null, ...(row.pull_keys ? { keys: row.pull_keys } : {}) } : null,
     project: null,
   };
+}
+
+/**
+ * The box's pick is in review already: the list (`reviewBoxPulls`) has it with a thread, and that thread holds every
+ * layer the pick hands over (its Reviews row's PRs; else the layers the list hands it). A stack's page asking for the
+ * whole stack while one member has its own thread is not: that thread reviews the member, not the stack
+ * (prs/StackActions.tsx), so the pick stays.
+ */
+export function reviewPickInReview(pick: ReviewBoxPull, listed: readonly ReviewBoxPull[] | undefined): boolean {
+  const there = listed?.find((pull) => pull.id === pick.id);
+  if (!there?.thread) return false;
+  const held = new Set(there.thread.keys ?? openLayers(there.stack).map((layer) => layer.key));
+  return openLayers(pick.stack).every((layer) => held.has(layer.key));
 }
 
 /** A link's PR when the picker lists it too: it then goes the picker's way. A stack's merged layer isn't what the stack hands off, so it's reviewed on its own. */
