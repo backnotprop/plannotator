@@ -24,6 +24,7 @@ export function LaunchpadActions({
   pr,
   link: given,
   mentioned = false,
+  threads = [],
   asks: drawAsks = true,
   now,
   start,
@@ -40,6 +41,8 @@ export function LaunchpadActions({
   pr: InboxPull;
   link: InboxPullLink | null;
   mentioned?: boolean;
+  /** A stack held by several review threads: a Thread line each (`LaunchpadLines`), with no link of its own. */
+  threads?: readonly InboxPullLink[];
   asks?: boolean;
   now: number;
   start: LaunchpadStart | null;
@@ -97,6 +100,7 @@ export function LaunchpadActions({
       <LaunchpadLines
         link={link}
         named={named}
+        threads={threads}
         untiedThread={link || named ? null : untiedThread}
         page={page}
         pictureOnTheWay={asks.picture.onTheWay}
