@@ -42,6 +42,7 @@ export function hashOf(route: Route): string {
     hash =
       'prs' +
       (route.project ? `&project=${encodeURIComponent(route.project)}` : '') +
+      (route.view && route.view !== 'all' ? `&view=${route.view}` : '') +
       (route.prsView === 'merged' ? '&state=merged' : '') +
       sheetLayoutHash(route.prsLayout) +
       (route.stack ? `&stack=${encodeURIComponent(route.stack)}` : '') +

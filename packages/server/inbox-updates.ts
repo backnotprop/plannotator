@@ -423,11 +423,21 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
    * release the cached release list names (What's new's panel). A request for
    * any other version reads only what is saved.
    */
+  const knownVersions = (state: ReturnType<typeof readUpdateState>) => [options.version, knownLatestRelease(state)?.version, onDisk, state.pending?.version];
   const fetchableVersion = (version: string): boolean => {
     if (!release) return false;
-    const state = readUpdateState(options.dataDir);
-    const known = [options.version, knownLatestRelease(state)?.version, onDisk, state.pending?.version];
+    const known = knownVersions(readUpdateState(options.dataDir));
     return known.some((v) => normalizeStableVersion(v) === version) || releaseListNames(options.dataDir, version);
+  };
+  /** The newest of those releases (null: none is a release): What's new's "seen" stamp goes no further (inbox-whats-new-seen.ts). */
+  const newestKnownRelease = (): string | null => {
+    const listed = readReleaseList(options.dataDir)?.releases.map((r) => r.version) ?? [];
+    let newest: string | null = null;
+    for (const v of [...knownVersions(readUpdateState(options.dataDir)), ...listed]) {
+      const version = normalizeStableVersion(v);
+      if (version && (!newest || compareStableVersions(version, newest) === 1)) newest = version;
+    }
+    return newest;
   };
 
   /**
@@ -802,6 +812,8 @@ export function createInboxUpdates(options: InboxUpdatesOptions) {
     },
     /** The newest release this machine knows of. */
     knownLatest: () => knownLatestRelease(readUpdateState(options.dataDir))?.version ?? null,
+    /** The newest release this Inbox knows (the versions whose notes it may fetch); null when none is a release. */
+    newestKnownRelease,
     /** The install script owns this copy, so it can update itself. */
     selfUpdates: () => release && isManaged(),
     /** That linked machine's Update ended with no error and no new binary: the version it was for. */

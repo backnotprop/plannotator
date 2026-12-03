@@ -8,7 +8,8 @@
  * What lives on this disk is read here and sent along: each attached file and each picture the body shows from this
  * disk is read by this Inbox's own file rules, kept here with the answer while it waits (inbox-outbox-files.ts), and
  * sent to that computer's `uploads` route just before the answer (as a window's reply on another computer sends its
- * files), and a branch report gets its head and remote from this computer's git.
+ * files), and a branch report gets its head and remote from this computer's git. A cloud agent's reply is not read
+ * from this disk at all: its files are the bytes it sent, and nothing else its body names goes (`cloudReplyFiles`).
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -26,6 +27,12 @@ import { checkOutboxFiles, holdOutboxFiles, outboxFileTooLarge, type OutboxFile 
 import type { PeerLink } from "./inbox-peer-link";
 import { FAR_AGENT_REPLY_ROUTE, TAG_ACROSS_MARK } from "./inbox-far-tags";
 import { farReplyRefusal } from "./inbox-mcp-far-read";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
+import { inboxMessageShownFileRefsInOrder } from "@plannotator/shared/inbox/message-images";
+import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
+import type { InboxSendUpload } from "./inbox-cloud-pictures";
+import { notSentFileRefusal } from "./inbox-no-local-reads";
+import { contentOnlyPrototypeApps } from "./inbox-prototypes";
 
 /** How long send_message waits for the other computer's answer while it is online. */
 const FAR_REPLY_WAIT_MS = 6_000;
@@ -50,8 +57,25 @@ export interface FarReplyDeps {
   dismissHeld: (key: string) => void;
   /** Files on this disk, read by this Inbox's attachment rules (no folder, no dotenv file, it must exist). */
   readFiles: (paths: string[], base: string | undefined) => Promise<InboxAttachment[]>;
+  /** Files a cloud agent sent as bytes, by their upload ids here: nothing is read from this disk. Absent: it sends none. */
+  sentFiles?: (ids: string[]) => Promise<InboxAttachment[]>;
   /** Those files kept here with the answer (pending uploads), by the other computer's upload rules. */
   holdFiles: (files: readonly { attachment: InboxAttachment; name: string }[]) => Promise<OutboxFile[]>;
+}
+
+/**
+ * A cloud agent's reply's files: each one it sent as bytes, by its upload id, in its order. Its body names no other file:
+ * the computer that holds the thread may be an older one that would read a picture or a running app it names there.
+ */
+function cloudReplyFiles(body: string, given: readonly string[], sent: readonly InboxSendUpload[]): { path: string; name: string | null }[] {
+  const byId = new Map(sent.map((upload) => [upload.id, upload]));
+  const missing = given.findIndex((id) => !byId.has(id));
+  if (missing >= 0) throw notSentFileRefusal(missing);
+  const names = new Set(given.map((id) => byId.get(id)!.name));
+  const named = inboxMessageShownFileRefsInOrder(body).find((ref) => !names.has(ref));
+  if (named !== undefined) throw new InboxError("validation_error", `body: ${named}: A cloud agent's picture shows only from a file it attached when it sent the message.`, { field: "body" });
+  contentOnlyPrototypeApps(body);
+  return given.map((id) => ({ path: byId.get(id)!.path, name: byId.get(id)!.name }));
 }
 
 /** What this file needs of the linked machines (inbox-machines.ts) and of the wakes this Inbox was handed (inbox-far-wakes.ts). */
@@ -92,6 +116,7 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
     heldWrite: machines.heldWrite,
     dismissHeld: machines.dismissHeld,
     readFiles: (paths, base) => readFarFiles(storeDir, paths, base),
+    sentFiles: (ids) => inboxUploadAttachments(storeDir, ids, new Date().toISOString()),
     holdFiles: (files) => holdOutboxFiles(storeDir, files, new Date().toISOString()),
   };
 }
@@ -139,6 +164,7 @@ export async function farAgentReply(
   input: Record<string, unknown> & { body: string; reply_to?: string; idempotency_key?: string; agent_session?: string; agent_name?: string; agent_host?: string; project_path?: string },
   nextStep: () => Promise<string>,
   workingFolder: string | undefined,
+  sent?: readonly InboxSendUpload[],
 ): Promise<{ text: string; structured: Record<string, unknown> } | null> {
   // The agent's whole wait with files, the far read and the copy here included, is FAR_FILES_WAIT_MS.
   const started = Date.now();
@@ -150,11 +176,15 @@ export async function farAgentReply(
   const name = deps.nameOf(place.machine) ?? "the other computer";
   // An older Plannotator there takes no answer: refused as before, never held to be refused later.
   if (deps.takes(place.machine) === false) throw new InboxError("thread_on_other_machine", farReplyRefusal(replyTo, name));
-  const here = workingFolder && isAbsolute(workingFolder) ? workingFolder : input.project_path && isAbsolute(input.project_path) ? input.project_path : undefined;
+  // A cloud agent's reply (`sent`: the agent door's call; or its author, as the door writes it): no folder here is its
+  // own, so nothing is read from this disk and no git runs for it; it carries only the files it sent as bytes.
+  const cloud = sent !== undefined || isInboxCloudAuthor({ kind: "agent", host: input.agent_host, session: input.agent_session });
+  const here = cloud ? undefined : workingFolder && isAbsolute(workingFolder) ? workingFolder : input.project_path && isAbsolute(input.project_path) ? input.project_path : undefined;
   // Files and the pictures the body shows from this disk: read here, sent there, named as the body names them.
   const given = Array.isArray(input.attachments) ? (input.attachments as unknown[]).filter((item): item is string => typeof item === "string") : [];
+  const ownFiles = cloud ? cloudReplyFiles(input.body, given, sent ?? []) : null;
   const pictures = here ? planAgentBodyPictures(input.body, given, here, (path) => existsSync(path) && statSync(path).isFile()) : { body: input.body, files: [] };
-  const files = [...given.map((path) => ({ path, name: null as string | null })), ...pictures.files.map((file) => ({ path: file.path, name: file.name as string | null }))];
+  const files = ownFiles ?? [...given.map((path) => ({ path, name: null as string | null })), ...pictures.files.map((file) => ({ path: file.path, name: file.name as string | null }))];
   const key = input.idempotency_key?.trim() || `far-reply:${randomUUID()}`;
   // The outbox is this whole computer's, and the thread's computer keeps keys per project: each key is this session's
   // own (two sessions may both send "reply-1"), and the outbox's is this thread's too. The same session's retry is the
@@ -178,7 +208,8 @@ export async function farAgentReply(
   if (!before && files.length > 0) {
     // Size and name first, so a file that computer would refuse is never copied here.
     checkOutboxFiles(files, here ?? "/");
-    const read = await deps.readFiles(files.map((file) => file.path), here);
+    if (ownFiles && !deps.sentFiles) throw notSentFileRefusal(0);
+    const read = ownFiles ? await deps.sentFiles!(given) : await deps.readFiles(files.map((file) => file.path), here);
     keptFiles = await deps.holdFiles(read.map((attachment, i) => ({ attachment, name: files[i]!.name ?? attachment.name })));
   }
   const { agent_session: _session, agent_name: _name, agent_host: _host, project_path: _path, attachments: _attachments, ...rest } = input;

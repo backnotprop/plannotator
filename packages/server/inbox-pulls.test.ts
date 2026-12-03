@@ -26,16 +26,17 @@
  *    asked for a PR the list never named reaching the CLI.
  */
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_REPO_TTL_MS, inboxId, PULL_DETAILS_START, PULL_THREAD_STEP, type InboxPullHidden, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewsAnswer } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { INBOX_PULLS_GOOD_RECENT_MS } from "./inbox-pulls-health";
 import { startInboxServer, type InboxServer } from "./inbox";
 import {
   compareBranch,
-  createInboxPulls,
+  createInboxPulls as createReader,
   type InboxPulls,
   GITHUB_SEARCH_MAX_CHARS,
   githubPullSearches,
@@ -50,6 +51,7 @@ import {
   INBOX_PULLS_FRESH_MS,
   INBOX_PULLS_OTHERS_CALLS_MAX,
   INBOX_PULLS_OTHERS_DEADLINE_MS,
+  INBOX_PULLS_OTHERS_GROUPS_MAX,
   INBOX_PULLS_OTHERS_FRESH_MS,
   INBOX_PULLS_RATE_FLOOR,
   linkInboxPulls,
@@ -64,6 +66,18 @@ import type { RefRunner } from "./ref-cards";
 import type { PRRuntime } from "@plannotator/shared/pr-provider";
 import type { PullAvatarOptions } from "./inbox-pull-avatars";
 import type { PullRiskOptions, RiskRun } from "./inbox-pull-risk";
+
+/**
+ * The reader, its lists waiting for a due read: these tests are of what the forge answers now (a list with an answer
+ * to show otherwise serves it at once and its read lands later: inbox-pulls-reads.test.ts). The Inbox's own routes
+ * below use the real one.
+ */
+function createInboxPulls(...args: Parameters<typeof createReader>) {
+  const pulls = createReader(...args);
+  const list = pulls.list.bind(pulls);
+  pulls.list = (repos, options) => list(repos, { ...options, wait: true });
+  return pulls;
+}
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -649,8 +663,14 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
       answer.data.everyMerged = structuredClone(answer.data.merged);
       later();
       const before = w.forge.graphql().length;
-      const merged = await listed(w, "?refresh=1");
+      await listed(w, "?refresh=1");
       expect(w.forge.graphql().length).toBeGreaterThan(before);
+      // The last answer is served while the read runs; once it lands, the next list sees the PR merged.
+      let merged = await listed(w);
+      for (let i = 0; i < 100 && merged.hosts.some((h) => h.others_pending); i++) {
+        await new Promise((done) => setTimeout(done, 10));
+        merged = await listed(w);
+      }
       expect(merged.hidden ?? []).toEqual([]);
     } finally {
       setSystemTime();
@@ -796,6 +816,112 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
     expect((await threadRows(w.base)).some((row) => row.thread_id === handed)).toBe(true);
   });
 
+  /** The forge calls from `from` on that name the repository: a search scoped to it, or a read of one of its PRs. */
+  const naming = (w: { forge: Forge }, from = 0) => w.forge.calls.slice(from).filter((c) => c.args.some((a) => a.includes("repo:northwind/billing-svc") || a.includes("repos/northwind/billing-svc/")));
+  const untilRead = async (w: { pulls: (query?: string) => Promise<Response> }, query: string) => {
+    let answer = await listed(w, query);
+    for (let i = 0; i < 100 && answer.hosts.some((h) => h.others_pending); i++) {
+      await Bun.sleep(10);
+      answer = await listed(w, query);
+    }
+    return answer;
+  };
+
+  /** Its PRs' node ids (a details read goes by them, never by repository). */
+  const detailsOf = (w: { forge: Forge }, from = 0) => w.forge.calls.slice(from).flatMap((c) => [...(c.args.find((a) => a.startsWith("query=query InboxPullsDetails")) ?? "").matchAll(/"(PR_billing_\d+)"/g)].map((m) => m[1]!));
+  const withIds = () => {
+    const answer = everywhere();
+    for (const search of Object.values(answer.data)) {
+      for (const node of (search as { nodes?: Record<string, unknown>[] }).nodes ?? []) {
+        if ((node.repository as { nameWithOwner: string }).nameWithOwner === "northwind/billing-svc") node.id = `PR_billing_${node.number}`;
+      }
+    }
+    return answer;
+  };
+
+  test("a hidden repository is not read: the board's, the list's and Reviews' reads name it nowhere, read none of its PRs' details and judge none of them; Show again reads it again", async () => {
+    const runs: RiskRun[] = [];
+    const w = await world({
+      codeReview: true,
+      answer: withIds(),
+      config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
+      pullRisk: { run: async (run) => (runs.push(run), { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
+    });
+    await w.send("Starting on the billing service.", "first");
+    const REPO = "github.com/northwind/billing-svc";
+    expect((await call(w.base, { hide_repos: [{ key: REPO, label: "billing-svc" }] })).status).toBe(200);
+    const board = await untilRead(w, "?everywhere=1");
+    await untilRead(w, "");
+    const rows = await reviews(w.base);
+    await Bun.sleep(100);
+    expect(naming(w)).toEqual([]);
+    expect(detailsOf(w)).toEqual([]);
+    expect(runs).toEqual([]);
+    expect(board.pulls.some((p) => p.key.startsWith(`${REPO}#`))).toBe(false);
+    expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith(`${REPO}#`)))).toBe(false);
+    expect(rows.hidden_repos?.map((r) => r.key)).toEqual([REPO]);
+
+    expect((await call(w.base, { show_repos: [REPO] })).status).toBe(200);
+    const back = w.forge.calls.length;
+    const again = await untilRead(w, "?everywhere=1");
+    expect(naming(w, back).length).toBeGreaterThan(0);
+    expect(again.pulls.some((p) => p.key === KEY)).toBe(true);
+    // The same reads, shown again: its PRs' details are read and its PRs judged (what the empty answers above rule out).
+    expect(detailsOf(w, back)).toContain("PR_billing_412");
+    for (let i = 0; i < 100 && runs.length === 0; i++) await Bun.sleep(20);
+    expect(runs.length).toBeGreaterThan(0);
+  });
+
+  /** A world whose risk judgments of the billing repository run until `release`. */
+  const heldRisk = async () => {
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    const runs: RiskRun[] = [];
+    const w = await world({
+      codeReview: true,
+      answer: everywhere(),
+      config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
+      pullRisk: { run: async (run) => (runs.push(run), await held, { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
+    });
+    await w.send("Starting on the billing service.", "first");
+    await w.pulls();
+    for (let i = 0; i < 100 && runs.length === 0; i++) await Bun.sleep(20);
+    expect(runs.length).toBeGreaterThan(0);
+    const risk = async () => (await (await fetch(`${w.base}/api/inbox/pulls/risk`)).json()) as InboxPullRiskAnswer;
+    const settled = async () => {
+      release();
+      let answer = await risk();
+      for (let i = 0; i < 100 && answer.pending > 0; i++) answer = (await Bun.sleep(20), await risk());
+      return answer;
+    };
+    return { w, settled };
+  };
+
+  test("a hide write that changes no repository's state forgets nothing: a judgment running across it is kept", async () => {
+    const { w, settled } = await heldRisk();
+    // Show again of a repository not hidden (a second window's stale list, an Undo of nothing).
+    expect((await call(w.base, { show_repos: ["github.com/northwind/billing-svc"] })).status).toBe(200);
+    expect((await settled()).judgments[KEY]?.level).toBe("high");
+  });
+
+  test("a repository really hidden and shown again: a judgment running across it is kept nowhere (the head it read may be stale)", async () => {
+    const { w, settled } = await heldRisk();
+    const REPO = "github.com/northwind/billing-svc";
+    expect((await call(w.base, { hide_repos: [{ key: REPO, label: "billing-svc" }] })).status).toBe(200);
+    expect((await call(w.base, { show_repos: [REPO] })).status).toBe(200);
+    expect((await settled()).judgments[KEY]).toBeUndefined();
+  });
+
+  test("a PR hidden on its own: its repository is still read", async () => {
+    const w = await world({ codeReview: true, answer: everywhere() });
+    await w.send("Starting on the billing service.", "first");
+    expect((await call(w.base, { hide: [{ key: KEY, title: "PR 412", url: "https://github.com/northwind/billing-svc/pull/412" }] })).status).toBe(200);
+    const rows = await reviews(w.base);
+    expect(naming(w).length).toBeGreaterThan(0);
+    expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith("github.com/northwind/billing-svc#") && k !== KEY))).toBe(true);
+    expect(rows.rows.some((row) => row.pull_keys.includes(KEY))).toBe(false);
+  });
+
   test("the Inbox list: a pinned thread is never left out", async () => {
     const { w, handed } = await handedAndHidden();
     const pin = await fetch(`${w.base}/api/inbox/threads/${handed}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pinned: true }) });
@@ -885,6 +1011,12 @@ describe("close and reopen (the board's Close and its Undo)", () => {
     try {
       await w.pulls();
       await w.pulls("?everywhere=1");
+      // The last answer is served while the read runs: list until it has landed (no read pending).
+      for (let i = 0; i < 100; i++) {
+        const shown = (await (await w.pulls()).json()) as InboxPullsAnswer;
+        if (!shown.hosts.some((h) => h.others_pending)) break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
       expect(await stateOf(w)).toBeUndefined();
       const reopened = await call(w.base, "reopen", { key: KEY });
       expect(reopened.status).toBe(200);
@@ -1268,7 +1400,8 @@ describe("the reader", () => {
     now += INBOX_PULLS_FRESH_MS;
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    expect(limited.hosts[0]!.error).toBe("rate_limited");
+    // One failure with a recent answer: the answer stands and nothing is told (inbox-pulls-health.ts).
+    expect(limited.hosts[0]!.error).toBeUndefined();
     expect(f.graphql()).toHaveLength(3);
     // Held: asked again only after the hold, even on a refresh.
     now += 31_000;
@@ -1883,7 +2016,7 @@ describe("the whole stack's diff (finding C and merged layers)", () => {
 describe("the worst case (break-ui on #2590)", () => {
   const repos = [{ host: "github.com", repo: "northwind/billing-svc", project_id: "prj_1" }];
 
-  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, a failure says when that answer was read", async () => {
+  test("a host that times out on the first read: marked unavailable with no last read (its PRs aren't shown); after one answer, failures keep it, told with that answer's time once sustained", async () => {
     let now = 1_000_000;
     const f = forge();
     // gh stopped at the list's time limit: nothing it said names a cause.
@@ -1900,7 +2033,16 @@ describe("the worst case (break-ui on #2590)", () => {
     f.fail = "GraphQL: API rate limit already exceeded for user ID 48213.";
     const limited = await pulls.list(repos);
     expect(limited.pulls).toHaveLength(3);
-    expect(limited.hosts[0]).toMatchObject({ error: "rate_limited", last_read: readAt });
+    // Told only once sustained: three in a row (the host held meanwhile counts) and no answer in the last 10 minutes.
+    expect(limited.hosts[0]!.error).toBeUndefined();
+    expect(limited.hosts[0]!.last_read).toBeUndefined();
+    for (const wait of [60_000, 120_000, INBOX_PULLS_GOOD_RECENT_MS]) {
+      now += wait;
+      await pulls.list(repos);
+    }
+    const told = await pulls.list(repos);
+    expect(told.pulls).toHaveLength(3);
+    expect(told.hosts[0]).toMatchObject({ error: "rate_limited", last_read: readAt });
   });
 
   test("gh not installed is told apart from gh signed out; the host it would have asked is listed as unsigned", async () => {
@@ -1922,7 +2064,8 @@ describe("the worst case (break-ui on #2590)", () => {
     const listed = await createInboxPulls({ run: f.run }).list(repos);
     // The searches were limited to the project's repository (`repo:`): every PR they found is the project's.
     expect(f.graphql()[0]!.args.some((a) => a.startsWith("authored=") && a.includes(" repo:northwind/billing-svc"))).toBe(true);
-    expect(listed.hosts[0]!.capped).toEqual({ shown: 100, total: 133 });
+    // Its link: the cut search, on the project's own pull requests page.
+    expect(listed.hosts[0]!.capped).toEqual({ shown: 100, total: 133, url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=.*review-requested/) });
     // Nothing left out: no count said.
     expect(parseGithubPulls(JSON.stringify(GH_ANSWER), "github.com")!.capped).toBeUndefined();
     expect((await createInboxPulls({ run: forge().run }).list(repos)).hosts[0]!.capped).toBeUndefined();
@@ -2155,22 +2298,25 @@ describe("the worst case (break-ui on #2590)", () => {
 });
 
 describe("the searches (scoped to the projects' repositories)", () => {
-  test("repo: qualifiers while they fit, newest first; past GitHub's limit, unscoped", () => {
+  test("repo: qualifiers, newest first; past GitHub's limit, split into groups, never unscoped", () => {
     const own = githubPullSearches(Date.parse("2026-11-03T00:00:00Z"), ["northwind/billing-svc", "Northwind/Web-App"]);
-    for (const q of Object.values(own)) {
+    expect(own).toHaveLength(1);
+    for (const q of Object.values(own[0]!)) {
       expect(q).toContain("sort:updated-desc");
       expect(q).toContain("repo:northwind/billing-svc repo:northwind/web-app");
       expect(q.length).toBeLessThanOrEqual(GITHUB_SEARCH_MAX_CHARS);
     }
-    expect(own.assigned).toContain("assignee:@me");
+    expect(own[0]!.assigned).toContain("assignee:@me");
     const many = Array.from({ length: 12 }, (_, i) => `northwind/service-number-${i}`);
-    for (const q of Object.values(githubPullSearches(0, many))) expect(q).not.toContain("repo:");
+    const groups = githubPullSearches(0, many);
+    expect(groups.length).toBeGreaterThan(1);
+    for (const set of groups) for (const q of Object.values(set)) expect(q).toContain("repo:");
   });
 
-  test("Others: never unscoped, at most a few searches under GitHub's limit, the repositories in the order given (each once); none without repositories", () => {
+  test("Others: never unscoped, at most a dozen searches under GitHub's limit, the repositories in the order given (each once); none without repositories", () => {
     const many = Array.from({ length: 500 }, (_, i) => `northwind/service-number-${i}`);
     const { searches, covered } = githubOthersSearches(many);
-    expect(searches).toHaveLength(INBOX_PULLS_OTHERS_CALLS_MAX);
+    expect(searches).toHaveLength(INBOX_PULLS_OTHERS_GROUPS_MAX);
     const named: string[] = [];
     for (const q of searches) {
       expect(q.length).toBeLessThanOrEqual(GITHUB_SEARCH_MAX_CHARS);
@@ -2299,7 +2445,9 @@ describe("Mine, To review and Others (the list's filters)", () => {
     answer = withError;
     now += INBOX_PULLS_FRESH_MS;
     const failed = await pulls.list(repos);
-    expect(failed.hosts[0]!.error).toBe("unavailable");
+    // A failed read: the last answer stays (told only once sustained).
+    expect(failed.hosts[0]!.error).toBeUndefined();
+    expect(f.graphql()).toHaveLength(2);
     expect(failed.pulls).toHaveLength(3);
   });
 
@@ -2311,14 +2459,15 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const first = await listSettled(pulls, repos);
     expect(first.pulls.map((p) => p.number).sort()).toEqual([412, 413, 880, 900]);
 
-    // Others answers a GraphQL error: the own lists are read and shown; Others' last answer is kept and said.
+    // Others answers a GraphQL error: the own lists are read and shown; Others' last answer is kept (a recent one: no
+    // word of the failure until it is sustained).
     f.othersAnswer = { ...othersOf(1, []), errors: [{ type: "RESOURCE_LIMITS_EXCEEDED", message: "Resource limits exceeded" }] };
     now += INBOX_PULLS_OTHERS_FRESH_MS;
     const second = await listSettled(pulls, repos);
     expect(f.graphql()).toHaveLength(2);
     expect(f.others()).toHaveLength(2);
     expect(second.hosts[0]!.error).toBeUndefined();
-    expect(second.hosts[0]!).toMatchObject({ others_error: "unavailable", others_last_read: new Date(1_000_000).toISOString() });
+    expect(second.hosts[0]!.others_error).toBeUndefined();
     expect(second.pulls.map((p) => p.number).sort()).toEqual([412, 413, 880, 900]);
 
     // Others never answered at all: the own lists stand alone, and the host says Others is missing (no last read).
@@ -2360,7 +2509,7 @@ describe("Mine, To review and Others (the list's filters)", () => {
     }
   });
 
-  test("the whole Others read has one deadline: past it, Others is said as failed and its read can run again", async () => {
+  test("an Others call has its own deadline: past it, Others (never read) is said as failed and is not asked again within its backoff", async () => {
     const f = forge();
     let asked = 0;
     let letGo: () => void = () => {};
@@ -2421,16 +2570,17 @@ describe("Mine, To review and Others (the list's filters)", () => {
     expect(f.others()).toHaveLength(4);
   });
 
-  test("a big Others read is bounded: 500 repositories, one request of at most 3 searches, the most active repositories first", async () => {
+  test("a big Others read is bounded: 500 repositories, at most a dozen searches two to a call, the most active repositories first", async () => {
     const many = Array.from({ length: 500 }, (_, i) => ({ host: "github.com", repo: `northwind/service-number-${i}`, project_id: "prj_1" }));
     // The person's own PR is in the last repository by name: the most active, so it is searched first.
     const hot = many.at(-1)!.repo;
     const f = forge({ data: { viewer: { login: "dana" }, requested: { nodes: [] }, authored: { nodes: [ghPull(412, { repository: { nameWithOwner: hot }, url: `https://github.com/${hot}/pull/412` })] }, assigned: { nodes: [] }, merged: { nodes: [] } } });
     const listed = await listSettled(createInboxPulls({ run: f.run }), many);
     const others = f.others();
-    expect(others).toHaveLength(1);
-    const searches = others[0]!.args.filter((a) => /^others\d+=/.test(a));
-    expect(searches.length).toBeLessThanOrEqual(INBOX_PULLS_OTHERS_CALLS_MAX);
+    expect(others.length).toBeLessThanOrEqual(Math.ceil(INBOX_PULLS_OTHERS_GROUPS_MAX / 2));
+    for (const call of others) expect(call.args.filter((a) => /^others\d+=/.test(a)).length).toBeLessThanOrEqual(2);
+    const searches = others.flatMap((call) => call.args.filter((a) => /^others\d+=/.test(a)));
+    expect(searches.length).toBeLessThanOrEqual(INBOX_PULLS_OTHERS_GROUPS_MAX);
     expect(searches[0]).toContain(`repo:${hot} `);
     // Not every repository was read: how many open PRs there are is not known.
     // Only Others left PRs out: the person's own lists are whole (`of: "others"`).
@@ -2442,7 +2592,7 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const own = { data: { viewer: { login: "dana" }, requested: { nodes: [] }, authored: { nodes: [ghPull(412)] }, assigned: { nodes: [] }, merged: { nodes: [] } } };
     const f = forge(own);
     f.othersAnswer = othersOf(140, many);
-    expect((await listSettled(createInboxPulls({ run: f.run }), repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others" });
+    expect((await listSettled(createInboxPulls({ run: f.run }), repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others", url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=/) });
     const all = forge(own);
     all.othersAnswer = othersOf(2, [ghPull(900, { author: { login: "mei" } }), ghPull(412)]);
     expect((await listSettled(createInboxPulls({ run: all.run }), repos)).hosts[0]!.capped).toBeUndefined();
@@ -2454,11 +2604,13 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const f = forge(own);
     f.othersAnswer = othersOf(140, many);
     const pulls = createInboxPulls({ run: f.run });
-    expect((await listSettled(pulls, repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others" });
+    expect((await listSettled(pulls, repos)).hosts[0]!.capped).toEqual({ shown: 101, total: 140, of: "others", url: expect.stringMatching(/^https:\/\/github\.com\/northwind\/billing-svc\/pulls\?q=/) });
     f.othersFail = "HTTP 502: Bad Gateway";
     const more = [...repos, { host: "github.com", repo: "northwind/web-app", project_id: "prj_2" }];
     const after = await listSettled(pulls, more);
+    // The old set's answer holds nothing of the new project: its first failure is told, with no count from the old set.
     expect(after.hosts[0]!.others_error).toBe("unavailable");
+    expect(f.others()).toHaveLength(2);
     expect(after.hosts[0]!.capped).toBeUndefined();
   });
 
@@ -2473,7 +2625,8 @@ describe("Mine, To review and Others (the list's filters)", () => {
     const held = await pulls.list(repos, { refresh: true, others: true });
     expect(f.graphql()).toHaveLength(1);
     expect(f.others()).toHaveLength(othersBefore);
-    expect(held.hosts[0]!.error).toBe("rate_limited");
+    // Held with a recent answer: the answer stands, told only once sustained.
+    expect(held.hosts[0]!.error).toBeUndefined();
     expect(held.pulls).toHaveLength(3);
     // Diffs are REST, not the GraphQL budget: still read.
     const diff = await pulls.diff("github.com/northwind/billing-svc#412", "layer");
@@ -2487,6 +2640,13 @@ describe("Mine, To review and Others (the list's filters)", () => {
 describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the end)", () => {
   const PR412 = "github.com/northwind/billing-svc#412";
   const SHA412 = "412".padStart(40, "a");
+  /** What the forge says of the PR now (an approval asks it first, as Merge does): open, at `sha`. */
+  const forgeHead = (w: { forge: Forge }, sha: string, endpoint = "repos/northwind/billing-svc/pulls/412") => {
+    w.forge.rest = (cli, args) =>
+      args.length === 4 && args[0] === "api" && args[3] === endpoint
+        ? { stdout: JSON.stringify(cli === "glab" ? { state: "opened", sha } : { state: "open", head: { sha } }), stderr: "", exitCode: 0 }
+        : null;
+  };
 
   test("GitHub: one review on the PR, pinned to the commit read, as the review app's provider posts it", async () => {
     const w = await world({ codeReview: true });
@@ -2510,6 +2670,7 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     await w.send("Ready.", "posting");
     await w.pulls();
     const review = { key: PR412, head_sha: SHA412, action: "approve", body: "Ship it." };
+    forgeHead(w, SHA412);
     expect((await w.review(review)).status).toBe(200);
     const again = await w.review(review);
     expect(again.status).toBe(409);
@@ -2517,6 +2678,77 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     expect(w.post.calls).toHaveLength(1);
     expect((await w.review({ ...review, body: "Ship it, and watch the retries." })).status).toBe(200);
     expect(w.post.calls).toHaveLength(2);
+  });
+
+  test("approve marks it reviewed at the approved head (inbox-pull-reviewed.ts); a comment does not; the lists carry the mark", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "One question." })).status).toBe(200);
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
+    forgeHead(w, SHA412);
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" })).status).toBe(200);
+    const marks = ((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!;
+    expect(Object.keys(marks)).toEqual([PR412]);
+    expect(marks[PR412]!.sha).toBe(SHA412);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual(marks);
+  });
+
+  test("approve asks the forge first, as Merge does: a push since (even at the list's head), an older commit still on the PR, or a forge that can't say approves nothing and marks nothing", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    const pushed = "b".repeat(40);
+    forgeHead(w, pushed);
+    const moved = await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" });
+    expect(moved.status).toBe(409);
+    expect(await moved.json()).toMatchObject({ code: "pull_moved", error: "This pull request has new commits since you read it." });
+    expect(w.forge.calls.some((c) => c.args.length === 4 && c.args[3] === "repos/northwind/billing-svc/pulls/412")).toBe(true);
+    // An older commit GitHub would still take a review at: a comment posts there, an approval does not.
+    w.forge.prCommits = [SHA412, pushed];
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "On what I read." })).status).toBe(200);
+    expect(w.post.calls).toHaveLength(1);
+    w.forge.rest = undefined;
+    const unread = await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" });
+    expect(((await unread.json()) as { code: string }).code).toBe("pull_head_unknown");
+    expect(w.post.calls).toHaveLength(1);
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
+  });
+
+  test("Mark reviewed and Mark not reviewed (POST /pulls/reviewed): stamped with the commit the window showed over a newer list head, the list's head when it sent none, kept in the file, gone when taken off", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    const mark = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/pulls/reviewed`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // The window still shows an older commit than the list now has: that one is marked, so the row reads New commits.
+    const seen = "f".repeat(40);
+    const on = await mark({ keys: [PR412], on: true, heads: { [PR412]: seen } });
+    expect(on.status).toBe(200);
+    expect(((await on.json()) as { marked_reviewed: Record<string, { sha: string }> }).marked_reviewed[PR412]!.sha).toBe(seen);
+    expect(Object.keys(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!)).toEqual([PR412]);
+    expect(JSON.parse(readFileSync(join(w.dataDir, "inbox", "pull-reviewed.json"), "utf8")).reviewed[PR412].sha).toBe(seen);
+    const bare = await mark({ keys: [PR412], on: true });
+    expect(((await bare.json()) as { marked_reviewed: Record<string, { sha: string }> }).marked_reviewed[PR412]!.sha).toBe(SHA412);
+    expect((await mark({ keys: [PR412], on: false })).status).toBe(200);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual({});
+    expect((await mark({ keys: [], on: true })).status).toBe(422);
+  });
+
+  test("the docket (POST /pulls/docket): put in, carried by both lists, kept in the file, taken out", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).docket).toEqual({});
+    const change = (body: Record<string, unknown>) => fetch(`${w.base}/api/inbox/pulls/docket`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const added = await change({ keys: [PR412], on: true });
+    expect(added.status).toBe(200);
+    expect(Object.keys(((await added.json()) as { docket: Record<string, { at: string }> }).docket)).toEqual([PR412]);
+    expect(Object.keys(((await (await w.pulls()).json()) as InboxPullsAnswer).docket!)).toEqual([PR412]);
+    expect(Object.keys(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).docket!)).toEqual([PR412]);
+    expect(Object.keys(JSON.parse(readFileSync(join(w.dataDir, "inbox", "pull-docket.json"), "utf8")).docket)).toEqual([PR412]);
+    expect((await change({ keys: [PR412], on: false })).status).toBe(200);
+    expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).docket).toEqual({});
+    expect((await change({ keys: [PR412] })).status).toBe(422);
   });
 
   test("a second review at the same head with the same main comment but another line comment posts (200)", async () => {
@@ -2586,6 +2818,7 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
       cmd === "glab" && args[1] === "projects/northwind%2Fdata%2Fledger/merge_requests/61" && args.length === 2
         ? { stdout: JSON.stringify({ diff_refs: { base_sha: "c".repeat(40), start_sha: "d".repeat(40), head_sha: sha } }), stderr: "", exitCode: 0 }
         : { stdout: "{}", stderr: "", exitCode: 0 };
+    forgeHead(w, sha, "projects/northwind%2Fdata%2Fledger/merge_requests/61");
     const res = await w.review({ key, head_sha: sha, action: "approve", body: "Looks right.", fileComments: [{ path: "ledger.py", line: 4, side: "RIGHT", body: "Nit." }] });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { submission: { status: string } }).submission.status).toBe("complete");

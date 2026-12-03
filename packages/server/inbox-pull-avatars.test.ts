@@ -8,10 +8,13 @@
  *  - a failed fetch served as a picture, or a failed refetch losing the picture already kept;
  *  - the cache growing past its cap, or dropping the newest picture before the oldest;
  *  - something not an image (SVG, HTML) or too big served from the Inbox's origin; a fetch that never ends;
- *  - loopback http fetched outside the test sandbox.
+ *  - loopback http fetched outside the test sandbox;
+ *  - a picture fetched (or served from disk) from anywhere but the PR's own forge, Gravatar included, directly or
+ *    through a redirect.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPullAvatars, type PullAvatarOptions } from "./inbox-pull-avatars";
@@ -205,8 +208,9 @@ describe("PR authors' pictures", () => {
     const s = scripted();
     s.options.lookup = async (name) => (name === "ghe.corp.example" ? ["10.0.0.5"] : ["10.0.0.9"]);
     const avatars = createPullAvatars({ ...s.options, dir: tempDir() });
-    avatars.allow("ghe.corp.example", { ana: "https://ghe.corp.example/avatars/u/3?s=96", eve: "https://intranet.corp.example/x.png", loop: "http://127.0.0.1:8123/a.png" });
+    avatars.allow("ghe.corp.example", { ana: "https://ghe.corp.example/avatars/u/3?s=96", eve: "https://avatars.ghe.corp.example/u/4", loop: "http://127.0.0.1:8123/a.png" });
     expect((await avatars.get("ghe.corp.example", "ana")).ok).toBe(true);
+    // The forge's picture subdomain, but on a private address: only the forge's own name may be private.
     expect(await avatars.get("ghe.corp.example", "eve")).toEqual({ ok: false, miss: "not_public" });
     expect(await avatars.get("ghe.corp.example", "loop")).toEqual({ ok: false, miss: "not_https" });
     expect(s.fetched).toEqual(["https://ghe.corp.example/avatars/u/3?s=96"]);
@@ -285,13 +289,19 @@ describe("PR authors' pictures", () => {
   });
 
   describe("redirects", () => {
-    test("to a private address (a name that resolves to 10.x, or the metadata IP) is refused", async () => {
-      for (const location of ["https://internal.corp.example/a.png", "https://169.254.169.254/latest/meta-data/"]) {
+    test("to a private address (the forge's picture host resolving to 10.x, or the metadata IP) is refused", async () => {
+      const cases: [string, string][] = [
+        ["https://avatars.githubusercontent.com/u/2", "not_public"],
+        ["https://169.254.169.254/latest/meta-data/", "third_party"],
+      ];
+      for (const [location, miss] of cases) {
         const s = scripted((url) => (url === URL_A ? redirect(location) : picture()));
-        s.options.lookup = async (name) => (name === "internal.corp.example" ? ["10.0.0.7"] : ["140.82.112.3"]);
+        // The first answer is public; the name the redirect names resolves to a private address now.
+        let asked = 0;
+        s.options.lookup = async () => (asked++ === 0 ? ["140.82.112.3"] : ["10.0.0.7"]);
         const avatars = createPullAvatars({ ...s.options, dir: tempDir() });
         avatars.allow("github.com", { tomas: URL_A });
-        expect(await avatars.get("github.com", "tomas")).toEqual({ ok: false, miss: "not_public" });
+        expect(await avatars.get("github.com", "tomas")).toEqual({ ok: false, miss: miss as never });
         expect(s.fetched).toEqual([URL_A]);
       }
     });
@@ -307,17 +317,17 @@ describe("PR authors' pictures", () => {
     test("three are followed; a fourth is refused", async () => {
       const chain = (hops: number) => (url: string) => {
         const at = Number(new URL(url).searchParams.get("hop") ?? "0");
-        return at < hops ? redirect(`https://avatars.example/a.png?hop=${at + 1}`) : picture();
+        return at < hops ? redirect(`https://avatars.githubusercontent.com/u/1?hop=${at + 1}`) : picture();
       };
       const three = scripted(chain(3));
       const ok = createPullAvatars({ ...three.options, dir: tempDir() });
-      ok.allow("github.com", { tomas: "https://avatars.example/a.png" });
+      ok.allow("github.com", { tomas: "https://avatars.githubusercontent.com/u/1" });
       expect((await ok.get("github.com", "tomas")).ok).toBe(true);
       expect(three.fetched).toHaveLength(4);
 
       const four = scripted(chain(4));
       const refused = createPullAvatars({ ...four.options, dir: tempDir() });
-      refused.allow("github.com", { tomas: "https://avatars.example/a.png" });
+      refused.allow("github.com", { tomas: "https://avatars.githubusercontent.com/u/1" });
       expect(await refused.get("github.com", "tomas")).toEqual({ ok: false, miss: "redirect" });
       expect(four.fetched).toHaveLength(4);
     });
@@ -358,6 +368,63 @@ describe("PR authors' pictures", () => {
       expect(await onPort.get("ghe.corp.example", "cy")).toEqual({ ok: false, miss: "not_public" });
       // Within its own port, a redirect is followed.
       expect((await onPort.get("ghe.corp.example", "di")).ok).toBe(true);
+    });
+  });
+
+  describe("only the PR's own forge", () => {
+    const GRAVATAR = "https://secure.gravatar.com/avatar/5e1f0c9a7b2d4e6f8a0b1c2d3e4f5a6b?s=80&d=identicon";
+
+    test("a picture at Gravatar or another site is never asked for; the forge's own pictures still load", async () => {
+      const s = scripted();
+      const avatars = createPullAvatars({ ...s.options, dir: tempDir() });
+      avatars.allow("github.com", { grav: GRAVATAR, cdn: "https://cdn.example.net/u/1.png", lab: "https://gitlab.com/uploads/-/system/user/avatar/9/a.png", own: URL_A });
+      avatars.allow("gitlab.com", { grav: GRAVATAR, gh: URL_A, own: "https://gitlab.com/uploads/-/system/user/avatar/7/a.png" });
+      avatars.allow("ghe.corp.example", { grav: GRAVATAR, own: "https://ghe.corp.example/avatars/u/3", sub: "https://avatars.ghe.corp.example/u/4" });
+      for (const [host, login] of [["github.com", "grav"], ["github.com", "cdn"], ["github.com", "lab"], ["gitlab.com", "grav"], ["gitlab.com", "gh"], ["ghe.corp.example", "grav"]]) {
+        expect(await avatars.get(host!, login!)).toEqual({ ok: false, miss: "third_party" });
+      }
+      expect(s.fetched).toEqual([]);
+      for (const [host, login] of [["github.com", "own"], ["gitlab.com", "own"], ["ghe.corp.example", "own"], ["ghe.corp.example", "sub"]]) {
+        expect((await avatars.get(host!, login!)).ok).toBe(true);
+      }
+      expect(s.fetched.map((u) => new URL(u).hostname)).toEqual(["avatars.githubusercontent.com", "gitlab.com", "ghe.corp.example", "avatars.ghe.corp.example"]);
+    });
+
+    test("a redirect from the forge to Gravatar is refused, and Gravatar is never asked", async () => {
+      const s = scripted((url) => (url.startsWith("https://gitlab.com/") ? redirect(GRAVATAR) : picture()));
+      const avatars = createPullAvatars({ ...s.options, dir: tempDir() });
+      avatars.allow("gitlab.com", { jun: "https://gitlab.com/uploads/-/system/user/avatar/7/a.png" });
+      expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "third_party" });
+      expect(s.fetched).toEqual(["https://gitlab.com/uploads/-/system/user/avatar/7/a.png"]);
+    });
+
+    test("a Gravatar picture an older Inbox kept on disk is not served", async () => {
+      const dir = tempDir();
+      mkdirSync(dir, { recursive: true });
+      const base = join(dir, createHash("sha256").update("gitlab.com\njun").digest("hex").slice(0, 32));
+      writeFileSync(`${base}.img`, png());
+      writeFileSync(`${base}.json`, JSON.stringify({ type: "image/png", at: Date.now(), url: GRAVATAR }));
+      const s = scripted();
+      const avatars = createPullAvatars({ ...s.options, dir });
+      avatars.allow("gitlab.com", { jun: GRAVATAR });
+      expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "third_party" });
+      expect(s.fetched).toEqual([]);
+    });
+
+    test("a Gravatar picture kept on disk is not served when the forge's own picture fails to load", async () => {
+      const dir = tempDir();
+      mkdirSync(dir, { recursive: true });
+      const base = join(dir, createHash("sha256").update("gitlab.com\njun").digest("hex").slice(0, 32));
+      writeFileSync(`${base}.img`, png(64, 7));
+      writeFileSync(`${base}.json`, JSON.stringify({ type: "image/png", at: Date.now(), url: GRAVATAR }));
+      const own = "https://gitlab.com/uploads/-/system/user/avatar/7/a.png";
+      const s = scripted(() => new Response("busy", { status: 503 }));
+      const avatars = createPullAvatars({ ...s.options, dir });
+      avatars.allow("gitlab.com", { jun: own });
+      expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "status" });
+      // Within the miss's hour too: still the initial, never the old bytes.
+      expect(await avatars.get("gitlab.com", "jun")).toEqual({ ok: false, miss: "status" });
+      expect(s.fetched).toEqual([own]);
     });
   });
 });

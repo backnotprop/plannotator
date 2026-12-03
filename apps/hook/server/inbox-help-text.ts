@@ -5,7 +5,7 @@
  * as the CLI reads them at each run.
  */
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
-import { loadConfig } from "@plannotator/shared/config";
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import type { AgentEnvironment } from "@plannotator/server/inbox-agents";
@@ -35,6 +35,7 @@ export function inboxHelpText(command: readonly string[], topic?: string | null,
     codeReview,
     branchReviews: codeReview && config.inboxBranchReviews === true,
     words: inboxAgentWords(config),
+    swarm: resolveExperimental(config, "swarm"),
     agentEnvironment: options.agentEnvironment,
   });
 }

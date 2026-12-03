@@ -60,7 +60,7 @@ export function ListColumnEdge({ controls, onCollapse }: { controls?: string; on
 		minWidth: LIST_COLUMN_MIN,
 		// No cap of its own: the thread pane's minimum is the only limit.
 		maxWidth: Number.POSITIVE_INFINITY,
-		// The floating panes' gutters, when the Soft panes switch is on (inbox.css: max-width: calc(100% - 480px - var(--ib-gutter))).
+		// The floating panes' gutter and gap, when the Soft panes switch is on (inbox.css: max-width: calc(100% - 480px - var(--ib-pane-gap))).
 		reserveViewport: READING_PANE_MIN + paneGutters(),
 		container,
 		side: "left",

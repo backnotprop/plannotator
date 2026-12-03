@@ -19,7 +19,6 @@ import {
 import { startLiveAppProxyNode } from "../generated/live-proxy-node.ts";
 import type { LiveAppProxy } from "../generated/live-proxy-core.ts";
 
-import { contentHash } from "../generated/draft.ts";
 import { annotateDraftFilePath, annotateSessionHasRootlessDocuments, createAnnotateDraftSession } from "../generated/annotate-draft.ts";
 import { isDocServeAllowed, isPathAllowed } from "../generated/doc-resolve.ts";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "../generated/host-control.ts";
@@ -62,6 +61,7 @@ import {
 	handleAnnotateMediaRequest,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
 	handleLaunchSwitchRequest,
 	piLaunchSwitch,
 	handleReferenceSkillsRequest,
@@ -478,7 +478,6 @@ export async function startAnnotateServer(options: {
 				: bundleFiles
 					? `bundle:\0${bundlePaths.join("\0")}`
 					: options.renderHtml && options.rawHtml ? options.rawHtml : options.markdown;
-	const draftKey = contentHash(draftSource);
 	// Drafts follow the file as well as its text: mirror of the Bun server
 	// (packages/server/annotate.ts), logic in annotate-draft.ts. Not governed
 	// by PLANNOTATOR_ANNOTATE_HISTORY: drafts are crash recovery.
@@ -493,7 +492,7 @@ export async function startAnnotateServer(options: {
 		filePath: options.filePath,
 	});
 	const annotateDrafts = createAnnotateDraftSession({
-		contentKey: draftKey,
+		draftSource,
 		filePath: draftFilePath,
 		documents:
 			draftFilePath !== null || (options.mode === "annotate-folder" && options.folderPath) || bundleFiles || rootlessDocuments
@@ -1252,6 +1251,8 @@ export async function startAnnotateServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "annotate", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "annotate")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
 		} else if (url.pathname.startsWith("/api/launch-switch/")) {
 			// The launch switch's one-time dialog (generated/launch-switch.ts).
 			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);

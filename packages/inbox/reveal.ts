@@ -444,13 +444,13 @@ type RevealClaimAnswer = Awaited<ReturnType<typeof inboxApi.claimReveal>>;
  * answer was lost (the phone's network dropped after the Inbox stamped it) is sent again, once, and is shown it again.
  * An answer from the Inbox (any status) is final; another window's or device's key still gets `show: false`.
  */
-export async function claimRevealOnce(id: InboxRevealClaimId, key: string): Promise<RevealClaimAnswer> {
+export async function claimRevealOnce(id: InboxRevealClaimId, key: string, step?: 'hold' | 'keep' | 'seen'): Promise<RevealClaimAnswer> {
   try {
-    return await inboxApi.claimReveal(id, key);
+    return await inboxApi.claimReveal(id, key, undefined, step);
   } catch (cause) {
     if (cause instanceof InboxApiError) throw cause;
     await new Promise((resolve) => setTimeout(resolve, REVEAL_TIMES.claimRetryMs));
-    return inboxApi.claimReveal(id, key);
+    return inboxApi.claimReveal(id, key, undefined, step);
   }
 }
 
@@ -594,7 +594,7 @@ export function useStepsReveal(input: StepsRevealInput) {
 /** What a registered offer of the line brings: its id, its moment and its need (the line does the rest). */
 export interface LineRevealInput {
   /** Its id in the line (`INBOX_REVEALS`, and `lineOffers` on the server). */
-  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'band_tip' | 'search_tip' | 'ticks_tip'>;
+  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'band_tip' | 'search_tip' | 'ticks_tip' | 'swarm_tip'>;
   /**
    * The Inbox has it for this page, as the load's latch holds it (`useLineLatch`): `reveal.next === id`, or (an `ahead` offer such as List view)
    * `reveal.ahead` names it, so it goes at its own moment even while another offer is next.

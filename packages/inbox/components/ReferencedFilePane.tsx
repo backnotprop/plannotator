@@ -9,7 +9,8 @@
  * commented, counted and sent like any attachment. A file the message already carries opens as that attachment.
  */
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
-import { diagramAsk } from '../ask/sideSource';
+import { diagramPartActions } from '../ask/diagramPartActions';
+import { useSideButton } from '../ask/sideButton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
@@ -400,7 +401,8 @@ function RefDocument({
 }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const viewer = useRef<ViewerHandle>(null);
-  const { side, reply } = useDiagramQuestionRoutes(scope.message);
+  const { side, quote } = useDiagramQuestionRoutes(scope.message);
+  const sideButton = useSideButton();
   const blocks = useMemo(() => attachmentBlocks(kind, text, name), [kind, text, name]);
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
@@ -426,11 +428,11 @@ function RefDocument({
             selectedAnnotationId={null}
             resolveLocalLink={resolveLocalLink}
             onOpenDiagramFile={onOpenDiagramFile}
-            onAskDiagramAI={diagramAsk(scope.message, () => [
+            diagramPartActions={diagramPartActions([
               `Diagram file: ${origin.path}`, `Message: ${scope.message}`,
               origin.pull ? `Version: ${origin.pull.label} (${origin.pull.url})` : 'Version: referenced checkout',
               origin.attachment_id && `Attachment: ${origin.attachment_id}`,
-            ].filter(Boolean).join('\n'), side, reply)}
+            ].filter(Boolean).join('\n'), { quote, side, sideButton })}
             questionDecisionLines={false}
             stickyActions={false}
             disableCodePathValidation

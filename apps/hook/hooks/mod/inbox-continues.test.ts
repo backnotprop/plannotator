@@ -29,6 +29,7 @@ import {
   InboxLink,
   inboxRegistryPathOf,
   TRANSCRIPT_CONTINUED_IN_CHAIN_MAX,
+  TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS,
   TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS,
   TRANSCRIPT_CONTINUED_IN_LOOKS_MAX,
   TRANSCRIPT_CONTINUED_IN_RETRY_MS,
@@ -280,6 +281,69 @@ describe('the sessions whose transcripts say they were continued in this one', (
     state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
     expect(await found.read()).toEqual([A])
     expect(state.runs).toBe(2)
+  })
+
+  test('after deep looks time out twice in a row a recent hand-over can still be found', async () => {
+    const dir = project({ [A]: turn(A, 'One.'), [B]: compacted(B) })
+    const { host, state } = realHost()
+    let timeouts = 0
+    const found = new TranscriptContinuedIn({
+      now: host.now,
+      run: async (argv) => {
+        if (Number(argv.at(-2)) > 1024 * 1024) {
+          timeouts += 1
+          throw new Error('timed out')
+        }
+        return host.run(argv)
+      },
+    }, B, async () => [join(dir, `${B}.jsonl`)])
+
+    expect(await found.read()).toEqual([])
+    writeFileSync(join(dir, `${A}.jsonl`), turn(A, 'One.') + handover(A, B))
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2
+    expect(await found.read()).toEqual([A])
+    expect(timeouts).toBe(2)
+  })
+
+  test('deep looks are put off only after two in a row fail, and one that works starts the count again', async () => {
+    const later = line({ type: 'system', content: 'x'.repeat(4_000) }).repeat(300)
+    const dir = project({ [A]: handover(A, B) + later, [B]: compacted(B) })
+    const { host, state } = realHost()
+    // What each deep look does, in turn: fail, work and find nothing, or read the folder.
+    const deep = ['fail', 'nothing', 'fail', 'fail', 'read']
+    const looks: string[] = []
+    const found = new TranscriptContinuedIn({
+      now: host.now,
+      run: async (argv) => {
+        if (Number(argv.at(-2)) <= 1024 * 1024) {
+          looks.push('recent')
+          return host.run(argv)
+        }
+        looks.push('deep')
+        const outcome = deep.shift()
+        if (outcome === 'fail') return { exitCode: 124, stdout: '', stderr: '' }
+        if (outcome === 'nothing') return { exitCode: 0, stdout: '', stderr: '' }
+        return host.run(argv)
+      },
+    }, B, async () => [join(dir, `${B}.jsonl`)])
+
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2
+    expect(await found.read()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 4
+    expect(await found.read()).toEqual([])
+    // One failure, one that worked, then two failures: deep in each, then only recent records until the wait ends.
+    expect(looks).toEqual(['deep', 'deep', 'deep', 'deep'])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 8
+    expect(await found.read()).toEqual([])
+    expect(looks.at(-1)).toBe('recent')
+    state.now += TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS
+    expect(await found.read()).toEqual([A])
+    expect(looks.at(-1)).toBe('deep')
   })
 
   test('only the end of a long transcript is read, and a folder that is not there is nothing', async () => {

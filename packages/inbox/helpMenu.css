@@ -2,6 +2,18 @@
    look (`.ib-keys-tg`, inbox.css); the menu is the Inbox's own (`.ib-pm`), a bottom sheet on a phone. */
 .ib-help-menu { min-width: 200px; }
 .ib-help-ver { padding: 4px 8px 3px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; cursor: default; }
+/* On a computer the menu is roomier than the Inbox's other menus (the owner, 2026-11-30: "it should be bigger"): 320 px
+   wide (never wider than the window less its 8 px gaps), 36 px rows, each size one step up the menu scale. It opens
+   above "?" and out to its right (HelpMenu.tsx). A phone's sheet keeps its own sizes (inbox.css, `[data-phone]`). */
+.ib-pm-pos:not([data-phone]) .ib-help-menu { width: 320px; max-width: calc(100vw - 16px); padding: 6px; font-size: var(--ib-fs-14, 14px); }
+.ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pmi { height: 36px; padding: 0 10px; gap: 10px; font-size: var(--ib-fs-14, 14px); }
+.ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pmi .ib-ic { width: 16px; height: 16px; }
+.ib-pm-pos:not([data-phone]) .ib-help-menu .ib-pm-sep { margin: 6px 4px; }
+.ib-pm-pos:not([data-phone]) .ib-help-ver { padding: 6px 10px 4px; font-size: var(--ib-fs-13, 13px); }
+/* The Connect agent row (parts/ConnectAgentPill.tsx `ConnectAgentMenuItem`), a plain row led by the pill's four marks at
+   their 16 px (`.ib-cpill-ags`, inbox.css) where the other rows' icon starts: its check after a copy in `--success`, as
+   the sidebar's pill draws it (inbox.css `.ib-cpill[data-connect-prompt="copied"]`). */
+.ib-pmi[data-connect-prompt="copied"] .ib-ic { color: var(--success); }
 /* Unread release notes: the sidebar toggle's 7 px dot (inbox.css `.ib-sb-trigger-dot`), on "?" and on the What's new row. */
 .pn-inbox .ib-help-tg { overflow: visible; }
 .ib-help-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 1.5px var(--ib-ground, var(--background)); pointer-events: none; }

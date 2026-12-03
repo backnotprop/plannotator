@@ -1,3 +1,5 @@
+import { anyInboxStartedOff, endInboxStartOff, inboxStartedOff, markInboxSessionOn } from "./session-start-off";
+
 const KEY = Symbol.for("plannotator.inbox.sessionsOff");
 
 function sessionsOff(): Set<string> {
@@ -10,19 +12,27 @@ function sessionsOff(): Set<string> {
 }
 
 export function isInboxSessionOff(sessionId: string): boolean {
+  return !!sessionId && (sessionsOff().has(sessionId) || inboxStartedOff(sessionId));
+}
+
+export function isInboxSessionTurnedOff(sessionId: string): boolean {
   return !!sessionId && sessionsOff().has(sessionId);
 }
 
 export function setInboxSessionOff(sessionId: string, off: boolean): void {
   if (!sessionId) return;
   if (off) sessionsOff().add(sessionId);
-  else sessionsOff().delete(sessionId);
+  else {
+    sessionsOff().delete(sessionId);
+    markInboxSessionOn(sessionId);
+  }
 }
 
 export function anyInboxSessionOff(): boolean {
-  return sessionsOff().size > 0;
+  return sessionsOff().size > 0 || anyInboxStartedOff();
 }
 
 export function clearInboxSessionsOff(): void {
   sessionsOff().clear();
+  endInboxStartOff();
 }
