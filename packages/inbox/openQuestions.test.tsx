@@ -447,13 +447,14 @@ test.skipIf(!hasDom)('the button sits after Reply (no Re-ask in the foot), count
   expect(all.indexOf(actionRows()[0]!)).toBe(4);
   expect(actionRows()[0]!.querySelector('.ib-oq-n.ib-oq-act svg')).not.toBeNull();
   expect(actionRows()[0]!.getAttribute('aria-label')).toMatch(/^Approve the 2FA prompt\. Action item\. /);
-  // Re-ask on the list's last row, a menu item after the rows, then "Skip…" (approval "oq-skip-select").
+  // Re-ask on the list's last row, a menu item after the rows, then "Skip…" (approval "oq-skip-select"), then the quiet
+  // way into Work and decisions.
   const item = reaskItem()!;
   expect(item.getAttribute('role')).toBe('menuitem');
   expect(item.textContent?.trim()).toBe('Re-ask in one new message');
-  const lastTwo = [...list()!.querySelectorAll('[role="menuitem"]')].slice(-2);
+  const lastThree = [...list()!.querySelectorAll('[role="menuitem"]')].slice(-3);
   // Identity as booleans: a failing DOM-node diff is slow to print.
-  expect(lastTwo[0] === item && lastTwo[1]!.hasAttribute('data-open-questions-skip-mode')).toBe(true);
+  expect(lastThree[0] === item && lastThree[1]!.hasAttribute('data-open-questions-skip-mode') && lastThree[2]!.hasAttribute('data-open-questions-pane')).toBe(true);
   expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toMatch(/^Ask Claude Code to ask the 3 open questions and 1 action item again, together in one message.* Your 1 pick is sent too\.$/);
   // No native tooltips anywhere in the list.
   expect(list()!.querySelector('[title]')).toBeNull();
@@ -1051,12 +1052,12 @@ test.skipIf(!hasDom)('at rest: no Skip on any row; the last row is Re-ask and "S
   await renderLive({ initial: withM2Skipped(sample()) });
   await openList();
   expect(list()!.querySelector('[data-open-question-skip], .ib-oq-skip')).toBeNull();
-  // Every menu item: the four question rows, the action item's row, then Re-ask and "Skip…" on one last row.
+  // Every menu item: the four question rows, the action item's row, then Re-ask, "Skip…" and Work and decisions on one last row.
   const items = [...list()!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   const kindOf = (n: HTMLElement) =>
-    n.hasAttribute('data-skip-toggle') ? 'skip them' : n.hasAttribute('data-reask') ? 'reask' : n.hasAttribute('data-open-questions-skip-mode') ? 'skip…' : n.hasAttribute('data-open-action') ? 'action' : 'row';
+    n.hasAttribute('data-skip-toggle') ? 'skip them' : n.hasAttribute('data-reask') ? 'reask' : n.hasAttribute('data-open-questions-skip-mode') ? 'skip…' : n.hasAttribute('data-open-questions-pane') ? 'pane' : n.hasAttribute('data-open-action') ? 'action' : 'row';
   // First the skip row this Send's toggle (approval "reply-bar-pairs"), when picks wait and a question is unanswered.
-  expect(items.map(kindOf)).toEqual(['skip them', 'row', 'row', 'row', 'row', 'action', 'reask', 'skip…']);
+  expect(items.map(kindOf)).toEqual(['skip them', 'row', 'row', 'row', 'row', 'action', 'reask', 'skip…', 'pane']);
   expect(skipMode()!.textContent).toBe('Skip…');
   expect(skipMode()!.closest('.ib-oq-last') === reaskItem()!.closest('.ib-oq-last')).toBe(true);
   expect(document.getElementById(skipMode()!.getAttribute('aria-describedby')!)?.textContent).toBe('Choose questions to skip. Skips ride your next Send.');
