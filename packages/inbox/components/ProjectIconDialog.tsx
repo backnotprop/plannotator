@@ -44,7 +44,7 @@ const sameLook = (a: ProjectLook | null, b: ProjectLook | null) => a?.hue === b?
  * project's icon as it is an agent's (`face`). With a set's icon or a picture an agent animated chosen, the foot offers
  * "Animate it" (agents/AnimateIt.tsx, for this project: it keeps the pick first), or "Use the original" for an animated one.
  */
-export function ProjectIconDialog({ projectId, name, picture, onLook, onOwn, onClose, backTo }: { projectId: string; name: string; picture: string | null; onLook: (look: ProjectLook | null) => Promise<boolean>; onOwn: () => void; onClose: () => void; backTo: () => HTMLElement | null }) {
+export function ProjectIconDialog({ projectId, root = null, name, picture, onLook, onOwn, onClose, backTo }: { projectId: string; root?: string | null; name: string; picture: string | null; onLook: (look: ProjectLook | null) => Promise<boolean>; onOwn: () => void; onClose: () => void; backTo: () => HTMLElement | null }) {
   const uid = useId();
   const kept = hasSetPicture(projectId) ? null : knownLook(projectId);
   const [hue, setHue] = useState(kept?.hue ?? hueOf(projectId));
@@ -185,7 +185,7 @@ export function ProjectIconDialog({ projectId, name, picture, onLook, onOwn, onC
             <span dir="auto">{name}</span>
           </span>
         </span>
-        {face && <AnimateIt key={face} project={{ id: projectId, name, keep: (back) => onLook({ hue, face: back }) }} face={face as AgentFace} onDone={onClose} beforeStart={keepFirst} compact />}
+        {face && <AnimateIt key={face} project={{ id: projectId, root, name, keep: (back) => onLook({ hue, face: back }) }} face={face as AgentFace} onDone={onClose} beforeStart={keepFirst} compact />}
         <button type="button" className="ib-btn ib-pri ib-pgi-use" data-use-icon="" disabled={saving} aria-busy={saving || undefined} onClick={() => void keep()}>
           {USE_THIS_ICON}
         </button>
