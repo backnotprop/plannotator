@@ -4838,6 +4838,42 @@
           ],
           "additionalProperties": true
         },
+        "coordinator_note": {
+          "type": "object",
+          "properties": {
+            "coordinator": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "start",
+                "tell"
+              ],
+              "x-open": true
+            }
+          },
+          "required": [
+            "coordinator",
+            "name",
+            "host",
+            "kind"
+          ],
+          "additionalProperties": true
+        },
         "moved_note": {
           "anyOf": [
             {

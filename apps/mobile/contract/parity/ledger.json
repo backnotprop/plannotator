@@ -25881,6 +25881,48 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-start",
+      "title": "enum:InboxMessageWire.coordinator_note.kind.start",
+      "surface": [
+        "enum:InboxMessageWire.coordinator_note.kind.start"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-tell",
+      "title": "enum:InboxMessageWire.coordinator_note.kind.tell",
+      "surface": [
+        "enum:InboxMessageWire.coordinator_note.kind.tell"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxmessagewire-coordinator-note",
+      "title": "field:InboxMessageWire.coordinator_note",
+      "surface": [
+        "field:InboxMessageWire.coordinator_note"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

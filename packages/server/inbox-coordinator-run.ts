@@ -127,8 +127,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
     const from = deps.newestChatMessage(c.thread_id, session);
     const sent = await deps.start({ to: { launch }, body, thread_name: name, idempotency_key: `coordinator-${c.id}-${t}` }, noteOf(c, "start"));
-    deps.coordinators.add(c.id, { thread_id: sent.thread_id, how: "started", from_message_id: from });
-    deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` });
+    deps.coordinators.add(c.id, { thread_id: sent.thread_id, how: "started", from_message_id: from }, new Date(t));
+    deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, t);
     const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, started_limit: after.limit, starts_today: after.today.length };
     return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} of ${after.limit} started threads open.`, json };
@@ -149,7 +149,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const owner = deps.threadOwner(threadId);
     const note = deps.tell(threadId, { body, to: owner?.host ? { host: owner.host, session: owner.session } : null, coordinator_note: noteOf(c, "tell") });
     if (!note) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer.`);
-    deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body });
+    deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));
     const next = iso(t + COORDINATOR_RUN_LIMITS.tell_ms);
     return { text: `Told ${threadId}. Its agent gets it as its next turn.`, json: { thread: threadId, delivered: "queued", message: note.id, next_tell_after: next } };
   };
@@ -166,17 +166,19 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       throw new InboxError(code, code === "thread_held" ? "Another coordinator looks after that thread. The person can ask it to release the thread." : message, details);
     }
     const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
-    deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null });
-    if (!already) deps.coordinators.log(c.id, { kind: "adopted", thread_id: threadId, text: root.thread_name ?? root.subject ?? threadId });
+    const at = new Date(deps.now());
+    deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);
+    if (!already) deps.coordinators.log(c.id, { kind: "adopted", thread_id: threadId, text: root.thread_name ?? root.subject ?? threadId }, at);
     return { text: already ? `You already look after ${threadId}.` : `Adopted ${threadId}.`, json: { thread: threadId, state: "adopted", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, deps.now()).open } };
   };
 
   const letGo = (ask: CoordinatorRunAsk, c: InboxCoordinator, verb: "release" | "done") => {
     const threadId = ask.thread!;
     ownLive(c, threadId);
-    if (verb === "release") deps.coordinators.release(c.id, threadId);
-    else deps.coordinators.done(c.id, threadId);
-    deps.coordinators.log(c.id, { kind: verb === "release" ? "released" : "done", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId });
+    const at = new Date(deps.now());
+    if (verb === "release") deps.coordinators.release(c.id, threadId, at);
+    else deps.coordinators.done(c.id, threadId, at);
+    deps.coordinators.log(c.id, { kind: verb === "release" ? "released" : "done", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId }, at);
     const json = { thread: threadId, state: verb === "release" ? "released" : "done", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, deps.now()).open };
     return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
   };
