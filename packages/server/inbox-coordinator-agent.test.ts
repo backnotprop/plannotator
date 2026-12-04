@@ -99,7 +99,8 @@ describe("who may call", () => {
   test("bad asks: 422 with the field", async () => {
     const { call } = setup();
     for (const [body, field] of [
-      [{ verb: "start" }, "verb"],
+      [{ verb: "handover" }, "verb"],
+      [{ verb: "start" }, "name"],
       [{ verb: "list", extra: 1 }, "extra"],
       [{ verb: "status", thread: "msg_led" }, "line"],
       [{ verb: "show", thread: "../x" }, "thread"],

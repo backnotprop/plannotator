@@ -1540,6 +1540,12 @@ export interface InboxReplyCommand {
    */
   notice?: string
   /**
+   * With `moved`, the Inbox's own lines that open the body, before the words someone wrote (a coordinator's first
+   * message, coordinator-words.ts): the body starts with them and a blank line, so a connection that does not know
+   * the field words them as body. A wake that names the tools its own way (codexWakeText) words them as its own lines.
+   */
+  lead?: string
+  /**
    * On a reply handed to a session the person tagged with `@` that does not
    * own the thread (approval "inbox-tag-agents"): the owning session's agent,
    * named from its host (`Claude Code`). The wake takes
