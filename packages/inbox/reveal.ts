@@ -60,7 +60,7 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'steps', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines']);
 
 /**
  * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or the view
@@ -412,8 +412,6 @@ export function useLineLatch<T>(input: { read: T | null; frozen: boolean; againA
 export const BOARD_REVEAL_MIN_ROWS = 5;
 /** And they are in this many projects or more (approval "inbox-one-time-dialogs": "5+ open threads, 2+ projects"). */
 export const BOARD_REVEAL_MIN_PROJECTS = 2;
-/** The Checklist's moment: the thread just left has this many messages or more from one agent ("a long agent run"). */
-export const STEPS_REVEAL_MIN_RUN = 5;
 
 /** What one load knows for the Board reveal (`due`: the load's latch, `useLineLatch`) and what holds now. */
 export interface BoardRevealInput {
@@ -467,25 +465,6 @@ export function boardRevealMayClaim(gate: Pick<BoardRevealInput, 'due' | 'blocke
   if (!gate.due || gate.blocked || !gate.listLoaded || gate.firstRun) return false;
   if (pageAge < REVEAL_TIMES.pageAgeMs || gate.rows.length < BOARD_REVEAL_MIN_ROWS) return false;
   return new Set(gate.rows.map((row) => row.project.id)).size >= BOARD_REVEAL_MIN_PROJECTS;
-}
-
-/** The Checklist's own gate: the Board's, without its two projects (approval "inbox-checklist-reveal": 5 rows). */
-function stepsRevealMayClaim(gate: Pick<BoardRevealInput, 'due' | 'blocked' | 'listLoaded' | 'firstRun' | 'rows'>, pageAge: number): boolean {
-  if (!gate.due || gate.blocked || !gate.listLoaded || gate.firstRun) return false;
-  return pageAge >= REVEAL_TIMES.pageAgeMs && gate.rows.length >= BOARD_REVEAL_MIN_ROWS;
-}
-
-/**
- * Leaving a thread counts for the Checklist when the Board's leave does and one agent sent `STEPS_REVEAL_MIN_RUN`
- * messages or more in it (approval "inbox-one-time-dialogs": "just left a thread where one agent sent 5+ messages").
- */
-export function stepsRevealLeaveCounts(visit: RevealVisit, now: number, next: string | null): boolean {
-  return boardRevealLeaveCounts(visit, now, next) && (revealThreadFactsOf(visit.threadId)?.mostFromOneAgent ?? 0) >= STEPS_REVEAL_MIN_RUN;
-}
-
-/** The Checklist's idle moment: the page idle on a thread where one agent sent `STEPS_REVEAL_MIN_RUN` messages or more. */
-export function stepsRevealIdleCounts(thread: string | null): boolean {
-  return thread !== null && (revealThreadFactsOf(thread)?.mostFromOneAgent ?? 0) >= STEPS_REVEAL_MIN_RUN;
 }
 
 /** Bro mode's moment: the last agent message of the thread left has this many words or more. */
@@ -548,44 +527,6 @@ export function useBoardReveal(input: BoardRevealInput) {
       const answer = await claimRevealOnce('board', key.current);
       // The claim turns nothing on; the answer only reports a Board turned on elsewhere, so its row shows now.
       if (answer.board?.on) latest.current.onBoardOn();
-      return answer.show;
-    },
-  });
-}
-
-/** What one load knows for the Checklist reveal: the Board's (`on`: the settings say the Checklist is on). */
-export interface StepsRevealInput extends Omit<BoardRevealInput, 'onBoardOn'> {
-  /** The claim's answer says the Checklist is on (another tab or device turned it on). */
-  onStepsOn: () => void;
-}
-
-/**
- * The Checklist reveal (approval "inbox-checklist-reveal", 2026-11-04): the Board's calm moment and gate (back on
- * the list after reading a thread, 60 s into the page, 5 rows or more), and the thread just left was a long agent run
- * (approval "inbox-one-time-dialogs"). The claim only stamps it; the page opens `ChecklistIntro`, whose "Turn it on"
- * turns the Checklist on.
- */
-export function useStepsReveal(input: StepsRevealInput) {
-  const latest = useRef(input);
-  latest.current = input;
-  const key = useRef<string | null>(null);
-  return useRevealMoment({
-    wanted: input.due && !input.blocked,
-    thread: input.thread,
-    rows: input.rows,
-    clear: input.clear,
-    place: input.place,
-    heldBack: input.heldBack,
-    toast: input.toast,
-    leaveCounts: (visit, now, _row, next) => stepsRevealLeaveCounts(visit, now, next),
-    idle: input.idle,
-    idleCounts: stepsRevealIdleCounts,
-    mayClaim: (pageAge) => stepsRevealMayClaim(latest.current, pageAge),
-    holds: () => !latest.current.on,
-    claim: async () => {
-      key.current ??= newUuid();
-      const answer = await claimRevealOnce('steps', key.current);
-      if (answer.steps?.on) latest.current.onStepsOn();
       return answer.show;
     },
   });

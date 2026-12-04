@@ -454,8 +454,9 @@ test.skipIf(!hasDom)('#settings/capabilities opens Capabilities; the Board switc
 /** Routines has its row everywhere but Windows. */
 const SCHEDULED_ROW = process.platform === 'win32' ? [] : ['Routines'];
 
-// The checklist (approval "inbox-thread-steps"): off by default, under the Board, saving config.json `inboxSteps`.
-test.skipIf(!hasDom)('Capabilities: the Checklist switch, off by default under the Board, saves inboxSteps to config.json, both ways', async () => {
+// The checklist (approval "inbox-thread-steps"): on for everybody (the owner, 2026-12-04), under the Board, its switch
+// saving config.json `inboxSteps`, which only shows or hides it in the window.
+test.skipIf(!hasDom)('Capabilities: the Checklist switch, on by default under the Board, saves inboxSteps to config.json, both ways', async () => {
   const config = () => {
     try {
       return (JSON.parse(readFileSync(join(current!.dataDir, 'config.json'), 'utf8')) as { inboxSteps?: boolean }).inboxSteps;
@@ -475,16 +476,18 @@ test.skipIf(!hasDom)('Capabilities: the Checklist switch, off by default under t
   // Peers: each switch has its own element, so the Board's selector finds one switch (e2e inbox-board, inbox-tailnet-owner).
   expect(el.querySelectorAll('[data-settings-board] [role="switch"]').length).toBe(1);
   expect(el.querySelector('[data-settings-steps]')?.contains(switchNamed(el, 'Checklist'))).toBe(true);
-  expect(switchNamed(el, 'Checklist')!.getAttribute('aria-checked')).toBe('false');
+  // Never set (config.json has no `inboxSteps`): on.
+  expect(config()).toBeUndefined();
+  expect(switchNamed(el, 'Checklist')!.getAttribute('aria-checked')).toBe('true');
   try {
-    act(() => switchNamed(el, 'Checklist')!.click());
-    await until(() => config() === true, 'config.json inboxSteps true');
-    await until(() => switchNamed(el, 'Checklist')!.getAttribute('aria-checked') === 'true', 'the switch on');
     act(() => switchNamed(el, 'Checklist')!.click());
     await until(() => config() === false, 'config.json inboxSteps false');
     await until(() => switchNamed(el, 'Checklist')!.getAttribute('aria-checked') === 'false', 'the switch off');
+    act(() => switchNamed(el, 'Checklist')!.click());
+    await until(() => config() === true, 'config.json inboxSteps true');
+    await until(() => switchNamed(el, 'Checklist')!.getAttribute('aria-checked') === 'true', 'the switch on');
   } finally {
-    await call(current!.port, '/api/inbox/settings', 'POST', JSON.stringify({ steps: { on: false } }));
+    await call(current!.port, '/api/inbox/settings', 'POST', JSON.stringify({ steps: { on: true } }));
   }
 });
 

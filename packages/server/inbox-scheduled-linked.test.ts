@@ -67,7 +67,8 @@ describe("routines and capability switches across linked computers", () => {
   const dataDir = (name: string) => {
     const dir = join(root, name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+    // The Checklist hidden here, so an agent's `capability checklist on` below turns it (it is on unless turned off).
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, inboxSteps: false }));
     return dir;
   };
   /**

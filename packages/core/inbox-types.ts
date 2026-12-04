@@ -3898,18 +3898,18 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * is listed only while Routines are on, so the default entry and the Board's are unchanged by it (re-measured the same
  * way before the `ship` change, 16,141 bytes either way); with the Board, the Checklist and Routines on it took
  * 20,601 → 20,439 bytes and the description 2,200 → 2,039 characters.
+ * Thread steps for every agent (the owner, 2026-12-04: the checklist is on for everybody; the person's switch only
+ * hides it in the window): the `steps` action and send_message's `steps` field are in every entry now. Re-measured on
+ * the entry as the tool builds it from a real Inbox's tool list (Pi's request shape, the tool list made in process and
+ * checked byte-equal to the bundled default list before the change), with main as of 2026-12-04: 16,490 bytes without
+ * steps, 17,391 with them (+901, the approved text on the field, its line on when to start one, and a short action
+ * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
+ * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
+ * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
  */
-const INBOX_TOOL_COST_NOW = { bytes: 15890, tokens: 4275 };
+const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 17819, tokens: 4864 } as const;
-/**
- * What thread steps add to the entry when the person turns them on (the
- * `steps` action and send_message's `steps` field; approval
- * "inbox-thread-steps"), for the switch's words. Measured on Pi's request
- * shape from a real Inbox, steps on minus steps off (checked within 5% by
- * inbox-steps-agent.test.ts): 901 bytes (the approved text on the field, with its line on when to start one, and a short action line); tokens scaled from the entry's bytes per token and stated high. Off, they add nothing.
- */
-export const INBOX_TOOL_COST_STEPS = { bytes: 901, tokens: 248 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,

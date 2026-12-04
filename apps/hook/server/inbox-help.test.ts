@@ -19,7 +19,7 @@ import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { HARNESSES, harnessPanel, shellLine } from "@plannotator/inbox/harnesses";
 import { parseInboxQuestionBlocks, parseInboxSupersedeRef } from "@plannotator/core/inbox-questions";
 import { startInboxServer } from "@plannotator/server/inbox";
-import { INBOX_FILLED_ARGUMENTS, INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
+import { INBOX_FILLED_ARGUMENTS, INBOX_STEPS_LEAD, inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { formatTopLevelHelp } from "./cli";
 import { INBOX_AGENT_LABELS, inboxAttachmentKind, inboxAttachmentNameRefusal } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_HOSTS } from "@plannotator/shared/config";
@@ -209,20 +209,24 @@ describe("the guide against what it describes", () => {
     expect(formatTopLevelHelp({ board: true })).toContain("plannotator card ");
   });
 
-  // What regresses: an agent whose person never turned thread steps on reads about them in the guide
-  // (approval "inbox-thread-steps": off adds zero words), or, on, a guide that names a field the Inbox does not take.
-  test("with thread steps off the guide says nothing of them; on, it covers the steps tool and send_message's field as served", async () => {
+  // What regresses: a guide that leaves thread steps out for an agent (the checklist is on for everybody: the
+  // person's switch only hides it in the window), names a field the Inbox does not take, or names steps while code
+  // review only, which lists no steps action.
+  test("the guide covers the steps tool and send_message's field as a real Inbox serves them, with the checklist hidden too; code review only, nothing", async () => {
     const word = /(?<![A-Za-z_])steps(?![A-Za-z_])/gi;
     const hits = (text: string) => [...text.matchAll(word)].map((m) => text.slice(Math.max(0, m.index! - 40), m.index! + 20));
-    expect(hits(help)).toEqual([]);
-    expect(hits(helpBoardOff)).toEqual([]);
-    const helpSteps = formatInboxHelp({ command: COMMAND, dataDir: DATA_DIR, platform: "linux", steps: true });
-    expect(helpSteps).toContain("\n### steps\n");
-    expect(helpSteps).toContain(`steps: ${INBOX_STEPS_LEAD}`);
-    expect(helpSteps).toContain("plannotator inbox steps [--session <id>] <thread> --json '<list>'");
+    const reviewOnly = formatInboxHelp({ command: COMMAND, dataDir: DATA_DIR, platform: "linux", words: inboxAgentWords({ inboxReviewOnly: true }) });
+    expect(hits(reviewOnly)).toEqual([]);
+    for (const helpSteps of [help, helpBoardOff]) {
+      expect(helpSteps).toContain("\n### steps\n");
+      expect(helpSteps).toContain(`steps: ${INBOX_STEPS_LEAD}`);
+      expect(helpSteps).toContain("plannotator inbox steps [--session <id>] <thread> --json '<list>'");
+    }
+    const helpSteps = helpBoardOff;
     const savedData = process.env.PLANNOTATOR_DATA_DIR;
     process.env.PLANNOTATOR_DATA_DIR = join(root, "served-steps-data");
-    const server = await startInboxServer({ dataDir: join(root, "served-steps-data"), steps: true, phones: false });
+    // The person hid the checklist in the window: agents are served steps all the same.
+    const server = await startInboxServer({ dataDir: join(root, "served-steps-data"), steps: false, phones: false });
     const client = new Client({ name: "inbox-help-test", version: "1.0.0" });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));

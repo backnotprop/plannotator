@@ -717,7 +717,7 @@ export interface InboxServerOptions {
   windowHeartbeatMs?: number;
   /** The Board, decided here instead of config.json `inboxBoard` (tests). Absent: config.json decides on every request. */
   board?: boolean;
-  /** Thread steps, decided here instead of config.json `inboxSteps` (tests). Absent: config.json decides on every request. */
+  /** The Checklist shown in the window, decided here instead of config.json `inboxSteps` (tests); agents keep steps either way. Absent: config.json decides on every request. */
   steps?: boolean;
   /** Tests: routines on or off, over config.json `inboxScheduledThreads`. */
   scheduled?: boolean;
@@ -2042,8 +2042,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
-    // Thread steps: the steps tool and field are listed and served only while the person has them on (never while code review only).
-    stepsOn: () => stepsOn() && reviewOnly.words().action("steps"),
+    // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
+    // switch says (it only hides the checklist in the window); never while code review only.
+    stepsOn: () => agentStepsOn(),
+    // Tidy's steps rule follows the person's switch: a Tidy wake hands no steps lines while the checklist is hidden.
+    stepsShown: () => stepsOn(),
     // Routines: the routine tool is listed and served only while the person has them on.
     scheduledOn: () => scheduledCap.on(),
     scheduled: () => scheduled,
@@ -3731,13 +3734,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { on: boardOn() };
   };
   /**
-   * Thread steps (approval "inbox-thread-steps", 2026-11-03): on only when
-   * the person turned it on (config.json `inboxSteps`). Off, agents get
-   * nothing of it: no `steps` tool or field, no wake or compaction line, no
-   * Tidy rule; the window shows no steps. Read on every request; the lists
-   * kept are never deleted by it.
+   * The Checklist switch (approval "inbox-thread-steps", 2026-11-03; on for everybody since the owner's 2026-12-04
+   * decision): whether the window shows checklists. On unless the person turned it off (config.json `inboxSteps`
+   * false; unset is on, so someone who never touched it sees it, and an explicit off from before stays off). Off, the
+   * window shows no checklist and Tidy has no steps rule; agents still keep their lists (`agentStepsOn`). Read on every
+   * request; the lists kept are never deleted by it.
    */
-  const stepsOn = () => options.steps ?? loadConfig().inboxSteps === true;
+  const stepsOn = () => options.steps ?? loadConfig().inboxSteps !== false;
+  /**
+   * Thread steps for agents: the `steps` action and field, read_thread's lines, the wake lines and the compaction
+   * count, for every agent whatever the person's switch says (the owner, 2026-12-04). Not while code review only,
+   * which lists none of the full Inbox's actions.
+   */
+  const agentStepsOn = () => reviewOnly.words().action("steps");
   /**
    * A Tidy wake that listed only steps, not yet delivered, once steps are off: withdrawn, so no turn goes out
    * (amendment 2: turning the switch off stops a Tidy that is already running). Recorded delivered by the Inbox
@@ -3770,7 +3779,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (validateOnly) return { on: stepsOn() };
     const was = stepsOn();
     saveConfig({ inboxSteps: on });
-    if ((loadConfig().inboxSteps === true) !== on) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+    if ((loadConfig().inboxSteps !== false) !== on) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     // Every window follows at once (its Settings switch, the thread's steps button).
     if (was !== stepsOn()) for (const listener of capabilityListeners) listener();
     if (was && !stepsOn()) withdrawStepsOnlyTidies();
@@ -4012,8 +4021,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * a test's `board` option decides it too.
    */
   const boardUndecided = () => INBOX_CARD_ACTION_ON && options.board === undefined && loadConfig().inboxBoard === undefined;
-  /** The Checklist can be revealed only while config.json `inboxSteps` is unset, as the Board. */
-  const stepsUndecided = () => options.steps === undefined && loadConfig().inboxSteps === undefined;
   /** Bro mode's offer, while config.json `inboxBro` is unset (the person never decided). */
   const broUndecided = () => loadConfig().inboxBro === undefined;
   /** The personal agents dialog: open while no personal agent is connected (core/inbox-personal-agents.ts). */
@@ -4068,7 +4075,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // good days of sends. Read once the routines module exists (`routinesIntroUndecided`), on a release build only.
     // Inside the line's state (`state`, `now`), the walk waits while the line would refuse it anyway (its tenure).
     routines: (state, now) => routinesIntroUndecided(state && now ? () => routinesIntroWaits(state, now) : undefined),
-    steps: stepsUndecided,
+    // The Checklist's dialog is retired (the checklist is on for everybody): no `steps` here, so an older page's claim
+    // or Not now for it is refused, and its old `inboxReveals.steps` stamps are read by nothing.
     agent_rules: agentRulesUnset,
     personal_agents: noPersonalAgent,
     priority: priorityIntroIsOpen,
@@ -4161,8 +4169,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       voice: voiceIntroOpen(),
       snooze: snoozeIntroDue(snooze, now, snoozeIntroRelease),
       // Every undecided owner (the owner: "the board we just show every user"), also someone who saw the first-visit
-      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). The Checklist
-      // (approval "inbox-checklist-reveal"): never decided by the person and never revealed. The Board need not be on.
+      // dialog before the Board was a switch: the reveal offers it to them too (`claimReveal`). The Checklist's dialog
+      // (approval "inbox-checklist-reveal") is retired: the Checklist is on for everybody (2026-12-04).
       // The offers are read below, once the line's stamps are known.
     };
     const state: RevealState = {
@@ -4653,7 +4661,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     /** Launch (config.json `inboxLaunch`, on unless `enabled` is false; off by default on Windows): Settings → Agents' "Start agents from New message" switch, and while on its full-permissions switch and scratch root. */
     // Rex is not asked here (every window load reads this): Settings → Agents reads its own, which asks (`rex_here`).
     launch: launch.settingsState(),
-    /** Thread steps (config.json `inboxSteps`): off unless the person turned it on. */
+    /** The Checklist shown in the window (config.json `inboxSteps`): on unless the person turned it off. */
     steps: { on: stepsOn() },
     /** Bro mode (config.json `inboxBro`): off unless the person turned it on. */
     bro: { on: broOn() },
@@ -5102,14 +5110,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const receiver = session ?? store.recipientOf(reply)?.session ?? null;
     // The details line (approval "inbox-wake-context"). A brand new thread has nothing to say yet: its only message is this one.
     const context = command.new_thread ? {} : wakeContextOf(reply, receiver);
-    // Thread steps (approval "inbox-thread-steps"): the session's own list in this thread, one wake line, only while
-    // the person has steps on.
+    // Thread steps (approval "inbox-thread-steps"): the session's own list in this thread, one wake line, for every
+    // agent but one while code review only (`agentStepsOn`).
     // A thread's PRs (approval "inbox-pr-binding"): what the person changed since the thread's owner last saw it, one line.
     const pulls = receiver ? pullsChangedFor(reply.thread_id, receiver) : null;
     const withPulls = pulls ? { pulls_changed: pulls } : {};
     // No list of the session's there yet: a reply that answers its questions carries the line that says when to start
     // one (`steps_start`), never a plain reply or a 👍, and never once the session has kept a list there.
-    if (!stepsOn() || !receiver) return { ...command, ...context, ...withPulls };
+    if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls };
     const list = store.stepsOf(reply.thread_id, receiver);
     if (!list) return { ...command, ...context, ...withPulls, ...(store.answersQuestionsOf(reply, receiver) ? { steps_start: true as const } : {}) };
     const { done, total, doing } = inboxStepsProgress(list.steps);
@@ -5367,8 +5375,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * has no such tool) would say "unknown tool", with nothing written:
    * `wait_for_reply`, gone from the Inbox while an older plugin, skill or
    * client may still call it, and `card` while the Board is off (a session
-   * listed the tool while it was on; its tool list is fixed for the session).
-   * Anything else, or a body that does not read, goes on to the MCP server
+   * listed the tool while it was on; its tool list is fixed for the session),
+   * and `steps` while code review only. Anything else, or a body that does not read, goes on to the MCP server
    * unchanged.
    */
   const refusedToolCall = (body: unknown): Response | null => {
@@ -5380,7 +5388,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         ? INBOX_REMOVED_ACTION_TEXT
         : call.params?.name === "card" && !boardOn()
           ? INBOX_BOARD_OFF_TEXT
-          : call.params?.name === "steps" && !stepsOn()
+          : call.params?.name === "steps" && !agentStepsOn()
             ? INBOX_STEPS_OFF_TEXT
             : call.params?.name === "routine" && !scheduledCap.on()
               ? INBOX_SCHEDULED_OFF_TEXT
@@ -5389,13 +5397,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
-   * A send_message carrying `steps` while steps are off (a session that listed
-   * the field while they were on): the message still goes, without the list,
-   * instead of failing on a field the schema no longer has. Null when the
-   * body needs no change.
+   * A send_message carrying `steps` while agents have no steps (code review
+   * only, from a session that listed the field before): the message still
+   * goes, without the list, instead of failing on a field the schema no longer
+   * has. Null when the body needs no change.
    */
   const withoutOffSteps = (body: unknown): unknown | null => {
-    if (stepsOn() || !body || typeof body !== "object" || Array.isArray(body)) return null;
+    if (agentStepsOn() || !body || typeof body !== "object" || Array.isArray(body)) return null;
     const call = body as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
     if (call.method !== "tools/call" || call.params?.name !== "send_message" || !call.params.arguments || !("steps" in call.params.arguments)) return null;
     const { steps: _dropped, ...rest } = call.params.arguments;
