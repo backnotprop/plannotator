@@ -39,7 +39,6 @@ import { errorText } from '../toastError';
 import { useVoiceSession } from '../voice';
 import { floaterName, onFloaterEvent, peekText } from './model';
 import { quoteLineText, quoteToSend } from '../replyQuote';
-import { whenTime } from '../format';
 
 const NO_UPLOADS: readonly InboxDraftFile[] = [];
 /** How long the press waits to learn whether the agent ended (as the thread's Send does). */
@@ -312,7 +311,7 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
         ...(uploads.length > 0 ? { uploads } : {}),
         // The message the draft quotes rides the words (approval "inbox-reply-quote").
         ...(() => {
-          const sendQuote = words !== '' ? quoteToSend(draft.draft?.quote ?? null, model.thread.messages, whenTime) : undefined;
+          const sendQuote = words !== '' ? quoteToSend(draft.draft?.quote ?? null, model.thread.messages) : undefined;
           return sendQuote ? { quote: sendQuote } : {};
         })(),
         clear_draft: savedAs ?? '',

@@ -47,6 +47,7 @@ import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
 import { noteTravelFrom } from './titleFilterMotion';
+import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
 export { useTitleFilterList } from './TitleFilter';
 export { RecentViewBar, RecentViewSaid } from './RecentViewBar';
@@ -103,7 +104,7 @@ function usePortal(anchor: RefObject<HTMLElement | null>) {
   return portal;
 }
 
-const DAY_WORDS = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const DAY_WORDS = { format: (d: Date) => monthDay(d) };
 /** A range in words: "Oct 20 – Nov 1". */
 export function rangeWords(range: { from: string; to: string }): string {
   const [a, b] = range.from <= range.to ? [range.from, range.to] : [range.to, range.from];
