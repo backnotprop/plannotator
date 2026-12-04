@@ -25993,6 +25993,20 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-field-inboxlaunchrecord-stopped-by-coordinator-at",
+      "title": "field:InboxLaunchRecord.stopped_by_coordinator_at",
+      "surface": [
+        "field:InboxLaunchRecord.stopped_by_coordinator_at"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

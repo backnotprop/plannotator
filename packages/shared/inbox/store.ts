@@ -8810,16 +8810,17 @@ export class InboxStore {
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
       | { clone: InboxLaunchClone; made_inode?: string | null }
-      | { stopped_by_person: { at: string; held_reply: string | null } | null },
+      | { stopped: { at: string; by: "person" | "coordinator"; held_reply: string | null } | null },
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message?.launch) throw new InboxError("message_not_found", `No launched thread ${messageId}.`);
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
-    // The person's Stop, kept over a restart (or cleared once the session starts again).
-    if ("stopped_by_person" in outcome) {
-      const { stopped_by_person_at: _at, held_reply: _held, ...rest } = message.launch;
-      const stop = outcome.stopped_by_person;
-      const next: InboxMessage = { ...message, launch: stop ? { ...rest, stopped_by_person_at: stop.at, ...(stop.held_reply ? { held_reply: stop.held_reply } : {}) } : rest };
+    // A Stop (the person's or a coordinator's), kept over a restart (or cleared once the session starts again).
+    if ("stopped" in outcome) {
+      const { stopped_by_person_at: _at, stopped_by_coordinator_at: _byCoordinator, held_reply: _held, ...rest } = message.launch;
+      const stop = outcome.stopped;
+      const at = stop ? (stop.by === "person" ? { stopped_by_person_at: stop.at } : { stopped_by_coordinator_at: stop.at }) : null;
+      const next: InboxMessage = { ...message, launch: stop ? { ...rest, ...at, ...(stop.held_reply ? { held_reply: stop.held_reply } : {}) } : rest };
       this.appendMessage(next, this.stamp());
       return next;
     }

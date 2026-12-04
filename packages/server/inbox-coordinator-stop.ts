@@ -6,12 +6,14 @@
  *
  * - Only a thread this coordinator started and holds live (`thread_not_managed`, `not_started_by_you`): an adopted
  *   thread's agent is the person's, or another agent's. Only the thread root's own launch, the one the coordinator
- *   started: never a session the person started later in the thread with a reply.
+ *   started, and its own session: never a session the person started later in the thread with a reply. Once they did
+ *   (it is the thread's newest launch), the thread is theirs: both refused (`person_took_over`).
  * - `stop` is the run line's Stop, read on the line as not the person's ("<agent> stopped. Your reply starts it
- *   again."). The thread stays.
- * - `restart` starts the same session again, never a new one: a stopped one by the coordinator's note, as the person's
- *   reply does (the coordinator's words, or `RESTART_WORDS`; a tell, counted as one); a failed start, a clone that
- *   failed or was stopped, or a turn that ended in an error, by Try again, as it was (the words are not sent).
+ *   again."). The thread stays. The launch record keeps it over an Inbox restart, as not the person's, so a reply that
+ *   was waiting at the stop does not start the agent again by itself.
+ * - `restart` starts the same session again, never a new one: a stopped one by the coordinator's note to that session,
+ *   as the person's reply does (the coordinator's words, or `RESTART_WORDS`; a tell, counted as one); a failed start, a
+ *   clone that failed or was stopped, or a turn that ended in an error, by Try again, as it was (the words are not sent).
  * - An agent the person stopped stays stopped: neither `restart` nor `tell` (`personStoppedRefusal`) starts it again;
  *   only the person's own reply does. The launch record keeps the person's Stop over an Inbox restart.
  */
@@ -21,12 +23,13 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /**
  * The launch engine's reach into a thread's launch. `run`: the thread's newest launch (what a tell reaches); `root`:
- * the thread root's own launch (what stop and restart act on). Each null when the Inbox runs no launch there;
- * `{ run: null }` while its agent is live and idle (or its line has nothing to say).
+ * the thread root's own launch (what stop and restart act on), `taken_over` when a later launch in the thread (a
+ * session the person started there with a reply) is its newest, and `to` its own session. Each null when the Inbox runs
+ * no launch there; `run: null` while its agent is live and idle (or its line has nothing to say).
  */
 export interface CoordinatorLaunches {
   run: (threadId: string) => { run: InboxRun | null } | null;
-  root: (threadId: string) => { run: InboxRun | null } | null;
+  root: (threadId: string) => { run: InboxRun | null; taken_over: boolean; to: { host: string; session: string } | null } | null;
   stop: (threadId: string) => Promise<InboxRun | null>;
   retry: (threadId: string) => Promise<InboxRun | null>;
 }
@@ -44,14 +47,25 @@ export function personStoppedRefusal(launch: { run: InboxRun | null } | null): I
   return new InboxError("stopped_by_person", "The person stopped this thread's agent. It stays stopped until they start it again; ask them in your chat if it should go on.");
 }
 
+/**
+ * The agent the coordinator started in the thread is stopped now, and the thread is still its (the person did not take
+ * it over with a session of their own): what the coordinator list reads as its stopped thread, and what restart acts on.
+ */
+export function ownStopped(root: ReturnType<CoordinatorLaunches["root"]>): boolean {
+  return !!root && !root.taken_over && root.run?.state === "stopped";
+}
+
 export interface CoordinatorStopDeps {
   launches: CoordinatorLaunches;
   /** The coordinator's live entry for the thread (else `thread_not_managed`). */
   ownLive: (c: InboxCoordinator, threadId: string) => InboxCoordinatorThread;
   /** The thread's name, for its activity line. */
   name: (threadId: string) => string;
-  /** The coordinator's note into the thread (as `tell` writes it, and counted as one): a stopped agent starts again on it. */
-  note: (c: InboxCoordinator, threadId: string, body: string) => { id: string } | null;
+  /**
+   * The coordinator's note into the thread (as `tell` writes it, and counted as one), to `to`, the root launch's own
+   * session: a stopped agent starts again on it.
+   */
+  note: (c: InboxCoordinator, threadId: string, body: string, to: { host: string; session: string } | null) => { id: string } | null;
   log: (c: InboxCoordinator, kind: "stopped" | "restarted", threadId: string, text: string) => void;
 }
 
@@ -61,6 +75,8 @@ export function createCoordinatorStop(deps: CoordinatorStopDeps) {
     if (entry.how !== "started") throw new InboxError("not_started_by_you", `You did not start ${threadId}, so its agent is not yours to stop or start: tell the person, or release the thread.`);
     const launch = deps.launches.root(threadId);
     if (!launch) throw new InboxError("launch_not_found", `The Inbox on this computer runs no agent you started in ${threadId}.`);
+    // The person replied there to a session of their own: the thread's agent is theirs now, not the one you started.
+    if (launch.taken_over) throw new InboxError("person_took_over", `The person took ${threadId} over with a session of their own, so its agent is theirs now: ask them in your chat if it should change.`);
     return launch;
   };
 
@@ -86,13 +102,15 @@ export function createCoordinatorStop(deps: CoordinatorStopDeps) {
 
   const restart = async (c: InboxCoordinator, threadId: string, words: string | null) => {
     const launch = started(c, threadId);
-    const refusal = personStoppedRefusal(launch);
+    // The person's Stop, of the root's own session or of the thread's newest.
+    const refusal = personStoppedRefusal(launch) ?? personStoppedRefusal(deps.launches.run(threadId));
     if (refusal) throw refusal;
     const run = launch.run;
     if (!run) throw new InboxError("not_stopped", `The agent of ${threadId} is not stopped, so there is nothing to restart. \`agent ${threadId}\` says what it is doing; a tell gives it words.`);
     if (RUNNING.has(run.state)) throw new InboxError("still_running", `The agent of ${threadId} is running (${run.state}). To give it new words, use tell.`);
-    if (run.state === "stopped") {
-      const note = deps.note(c, threadId, words ?? RESTART_WORDS);
+    if (run.state === "stopped" && launch.to) {
+      // To the root's own session, never the thread's owner now (which may be a session the person started there).
+      const note = deps.note(c, threadId, words ?? RESTART_WORDS, launch.to);
       if (!note) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer.`);
       deps.log(c, "restarted", threadId, `Started ${deps.name(threadId)} again`);
       return { text: `Starting the agent of ${threadId} again, in the same thread and session${words ? ", with your words" : ""}.`, json: { thread: threadId, restarted: true, how: "note", message: note.id, words_sent: true } };

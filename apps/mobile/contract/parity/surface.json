@@ -1340,6 +1340,7 @@
       "InboxLaunchRecord.session",
       "InboxLaunchRecord.session_ref",
       "InboxLaunchRecord.started_at",
+      "InboxLaunchRecord.stopped_by_coordinator_at",
       "InboxLaunchRecord.stopped_by_person_at",
       "InboxLaunchRecord.t3",
       "InboxLaunchRex.block",

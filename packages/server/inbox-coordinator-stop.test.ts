@@ -58,7 +58,8 @@ function setup() {
     newestChatMessage: () => null,
     launches: {
       run: (id) => runs[id] ?? null,
-      root: (id) => roots[id] ?? runs[id] ?? null,
+      // A root of its own here: the person started a later session in the thread (it is the newest).
+      root: (id) => (roots[id] ?? runs[id] ? { run: (roots[id] ?? runs[id])!.run, taken_over: !!roots[id], to: { host: "codex", session: `ses_root_${id}` } } : null),
       stop: async (id) => {
         asked.stop.push(id);
         runs[id] = { run: runOf("stopped") };
@@ -123,8 +124,9 @@ test("restart of a stopped agent goes on in the same thread and session, by its 
   await w.call({ verb: "stop", thread: "msg_ledger" });
   const again = await w.call({ verb: "restart", thread: "msg_ledger" });
   expect(again).toMatchObject({ status: 200, json: { json: { thread: "msg_ledger", restarted: true, how: "note", words_sent: true } } });
-  // The coordinator's note to the thread's own session (what starts it again, as the person's reply does), never a start.
-  expect(w.told).toEqual([{ thread: "msg_ledger", input: { body: RESTART_WORDS, to: { host: "codex", session: "ses_msg_ledger" }, coordinator_note: { coordinator: w.id, name: "Release week", host: "claude-code", kind: "tell" } } }]);
+  // The coordinator's note to the root launch's own session (what starts it again, as the person's reply does), never
+  // a start, and never to the thread's owner now.
+  expect(w.told).toEqual([{ thread: "msg_ledger", input: { body: RESTART_WORDS, to: { host: "codex", session: "ses_root_msg_ledger" }, coordinator_note: { coordinator: w.id, name: "Release week", host: "claude-code", kind: "tell" } } }]);
   expect(w.asked.retry).toEqual([]);
   // The restart's note is a tell: logged as told, and the next note to that thread waits out the minute.
   expect(w.activity().filter((a) => a[0] === "told")).toEqual([["told", "msg_ledger", RESTART_WORDS]]);
@@ -172,15 +174,15 @@ test("restart of a failed start is Try again; one the person must trust, one gon
   expect(w.asked.retry.length).toBe(4);
 });
 
-test("stop and restart read the thread root's own launch, never a later one the person started in the thread", async () => {
+test("once the person took the thread over with a session of their own, stop and restart are refused; nothing is asked or told", async () => {
   const w = setup();
   // The person replied in the thread to a new session of their own, which works now; the coordinator's own has stopped.
   w.runs.msg_ledger = { run: runOf("working") };
   w.roots.msg_ledger = { run: runOf("stopped") };
-  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { stopped: false, run: "stopped" } } });
-  expect(w.asked.stop).toEqual([]);
-  // Its restart is of that stopped root session.
-  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { how: "note" } } });
+  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code: "person_took_over" } });
+  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code: "person_took_over" } });
+  expect(w.asked).toEqual({ stop: [], retry: [] });
+  expect(w.told).toEqual([]);
 });
 
 test("an agent the person stopped stays stopped: no restart, no tell; after their own reply starts it, a tell goes", async () => {

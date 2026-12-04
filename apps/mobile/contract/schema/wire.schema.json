@@ -3986,6 +3986,9 @@
         "stopped_by_person_at": {
           "type": "string"
         },
+        "stopped_by_coordinator_at": {
+          "type": "string"
+        },
         "held_reply": {
           "type": "string"
         },

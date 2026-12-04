@@ -263,12 +263,12 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
         launches: deps.launches,
         ownLive,
         name: (threadId) => deps.root(threadId)?.thread_name ?? threadId,
-        // A restart's note is a tell: it counts toward one a minute, and is logged as told.
-        note: (c, threadId, body) => {
+        // A restart's note is a tell: it counts toward one a minute, and is logged as told. It goes to the root launch's
+        // own session (`to`), never the thread's owner now.
+        note: (c, threadId, body, to) => {
           const t = deps.now();
           tellGate(c, threadId, t);
-          const owner = deps.threadOwner(threadId);
-          const note = deps.tell(threadId, { body, to: owner?.host ? { host: owner.host, session: owner.session } : null, coordinator_note: noteOf(c, "tell") });
+          const note = deps.tell(threadId, { body, to, coordinator_note: noteOf(c, "tell") });
           if (note) deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));
           return note;
         },

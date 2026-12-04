@@ -95,6 +95,7 @@ const STATUS: Record<string, number> = {
   pass_not_running: 409,
   not_started_by_you: 409,
   stopped_by_person: 409,
+  person_took_over: 409,
   still_running: 409,
   not_stopped: 409,
   still_starting: 409,

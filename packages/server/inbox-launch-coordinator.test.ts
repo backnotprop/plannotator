@@ -6,6 +6,10 @@
  * (`resume`, never a second `start`); the person's own Stop still reads as theirs, a coordinator's stop after it never
  * relabels it, and it outlives an Inbox restart with the reply it held; a coordinator reaches only the thread root's own
  * launch; a live, idle agent reads as a launch with no line (not "no launch"); Try again refuses a launch that did not fail.
+ * Through the coordinator's verbs: a restart's note goes to the root's own session, and once the person took the thread
+ * over with a session of their own, restart and stop are refused and nothing is resumed. A kept Stop (the person's or a
+ * coordinator's) is cleared by a poll of the session started again, the first one after an Inbox restart too; a
+ * coordinator's Stop outlives a restart as not the person's, so the reply that waited does not start it by itself.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +17,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
-import { personStoppedRefusal } from "./inbox-coordinator-stop";
+import { createCoordinatorRun } from "./inbox-coordinator-run";
+import { ownStopped, personStoppedRefusal } from "./inbox-coordinator-stop";
+import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxLaunch } from "./inbox-launch";
 
 const restore: (() => void)[] = [];
@@ -37,7 +43,7 @@ async function until(check: () => boolean) {
 
 /** A thread the engine started with the fake host, its session connected and resting after one answer. `fresh()`: the
  * Inbox restarted, a new engine over the same store, with a host that has seen no polls since. */
-async function started() {
+async function started(hostOptions: Parameters<typeof fakeLaunchHost>[0] = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-coordinator-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -50,8 +56,8 @@ async function started() {
   const clock = { now: Date.parse("2026-12-04T09:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "ledger", root: folder });
-  const fake = fakeLaunchHost();
-  const engine = (host: ReturnType<typeof fakeLaunchHost>) => {
+  const fake = fakeLaunchHost(hostOptions);
+  const engine =(host: ReturnType<typeof fakeLaunchHost>) => {
     const made = createInboxLaunch({
       store,
       live: { runStateOf: () => null },
@@ -88,12 +94,39 @@ async function started() {
     const host = fakeLaunchHost();
     return { host, launch: engine(host) };
   };
-  const personStop = async (engineNow = launch) => {
-    const req = new Request(`http://127.0.0.1/api/inbox/launch/${prepared.launch.id}/stop`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) });
-    await engineNow.route(req, `/api/inbox/launch/${prepared.launch.id}/stop`, "local");
+  const personStop = async (engineNow = launch, launchId = prepared.launch.id) => {
+    const req = new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) });
+    await engineNow.route(req, `/api/inbox/launch/${launchId}/stop`, "local");
   };
-  return { store, clock, fake, launch, thread, prepared, project, fresh, personStop };
+  return { store, clock, fake, launch, thread, prepared, project, dataDir, fresh, personStop };
 }
+
+/** The coordinator's run verbs over the real store and engine, wired as inbox.ts wires them; `thread` on its list as started. */
+function coordinatorOver(w: Awaited<ReturnType<typeof started>>, engine = w.launch) {
+  const coordinators = createInboxCoordinators(w.dataDir);
+  const c = coordinators.make({ thread_id: "msg_chat", name: "Release week" });
+  coordinators.add(c.id, { thread_id: w.thread.id, how: "started", from_message_id: null });
+  const run = createCoordinatorRun({
+    coordinators,
+    root: (threadId) => w.store.message(threadId),
+    threadOwner: (threadId) => w.store.threadOwner(threadId),
+    projects: () => w.store.listProjects(),
+    trusts: () => true,
+    home: "/home/charlie",
+    start: async () => {
+      throw new Error("no start here");
+    },
+    tell: (threadId, input) => w.store.tellAsCoordinator(threadId, input),
+    newestChatMessage: () => null,
+    launches: { run: (id) => engine.threadRun(id), root: (id) => engine.rootRun(id), stop: (id) => engine.stopThread(id), retry: (id) => engine.retryThread(id) },
+    now: () => w.clock.now,
+  });
+  const verb = (name: "stop" | "restart") => run({ verb: name, thread: w.thread.id }, coordinators.get(c.id)!, "ses_coord");
+  return { verb };
+}
+
+/** What the host was asked to start or resume. */
+const startsOf = (calls: string[]) => calls.filter((call) => call.startsWith("resume") || call.startsWith("start "));
 
 test("a coordinator's stop is the host's Stop, never read as the person's; its note starts the same session again", async () => {
   const { store, clock, fake, launch, thread } = await started();
@@ -165,4 +198,120 @@ test("a coordinator's stop and restart act on the thread root's own launch, neve
   await launch.stopThread(thread.id);
   expect(fake.calls.filter((call) => call.startsWith("stop "))).toEqual(["stop f1"]);
   expect(launch.rootRun(thread.id)!.run).toMatchObject({ state: "stopped" });
+});
+
+test("restart through the coordinator's verbs: its note goes to its own session (f1), which the engine resumes", async () => {
+  const w = await started();
+  const coordinator = coordinatorOver(w);
+  await coordinator.verb("stop");
+  w.clock.now += 1_000;
+  expect(await coordinator.verb("restart")).toMatchObject({ json: { how: "note", words_sent: true } });
+  const note = w.store.windowThread(w.thread.id)!.messages.at(-1)!;
+  expect(note.to).toMatchObject({ host: FAKE, session: "session-f1" });
+  await until(() => w.fake.calls.includes("resume f1"));
+});
+
+test("after the person takes the thread over with a session of their own and stops it, a coordinator's restart and stop are refused, and nothing is resumed", async () => {
+  const w = await started();
+  const { store, clock, fake, launch, thread, project } = w;
+  const coordinator = coordinatorOver(w);
+  // 1. The coordinator stops its own agent (f1).
+  await coordinator.verb("stop");
+  expect(fake.calls).toContain("stop f1");
+  // 2. The person replies with a new session of their own (f2), which answers.
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const mine = await launch.prepare(target, { name: "Ledger rounding bug", body: "Mine.", resolveProject: async () => project });
+  clock.now += 1_000;
+  const { reply } = store.sendReply(thread.id, { words: "Mine.", idempotency_key: "reply-own", to: mine.to, launch: mine.launch, took_over: true });
+  launch.begin(reply);
+  await until(() => store.message(reply.id)!.launch!.session_ref === "f2");
+  clock.now += 1_000;
+  fake.poll("session-f2", true, clock.now);
+  store.recordDelivery(reply.id, { host: FAKE, session: "session-f2" });
+  store.sendMessage({ project_id: project.id, author: { kind: "agent", host: FAKE, session: "session-f2", name: "Fake Agent" }, body: "Doing it my way.", reply_to: reply.id, idempotency_key: "answer-2" });
+  fake.poll("session-f2", false, clock.now);
+  // 3. The person presses Stop on f2.
+  await w.personStop(launch, mine.launch.id);
+  expect(store.message(reply.id)!.launch!.stopped_by_person_at).toBeTruthy();
+  // 4. The coordinator's restart, and its stop: refused; the thread is the person's now.
+  clock.now += 2_000;
+  await expect(coordinator.verb("restart")).rejects.toMatchObject({ code: "person_took_over" });
+  await expect(coordinator.verb("stop")).rejects.toMatchObject({ code: "person_took_over" });
+  launch.threadRun(thread.id);
+  await Bun.sleep(150);
+  launch.threadRun(thread.id);
+  expect(startsOf(fake.calls)).toEqual(["start Ledger rounding bug", "start Ledger rounding bug"]);
+  // The coordinator list reads it as the verbs do: its own agent there is stopped, but the thread is not its stopped one.
+  expect(launch.rootRun(thread.id)).toMatchObject({ taken_over: true, run: { state: "stopped" } });
+  expect(ownStopped(launch.rootRun(thread.id))).toBe(false);
+});
+
+test("a person's Stop is cleared by a poll from the session started again by hand, with no Inbox restart", async () => {
+  // Its last polls still read live after the Stop: only a poll past them is the session started again.
+  const { store, clock, fake, launch, thread, personStop } = await started({ liveAfterStop: true });
+  await personStop();
+  expect(store.message(thread.id)!.launch!.stopped_by_person_at).toBeTruthy();
+  expect(launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+  clock.now += 60_000;
+  fake.poll("session-f1", true, clock.now);
+  expect(launch.threadRun(thread.id)!.run?.state).not.toBe("stopped");
+  await until(() => store.message(thread.id)!.launch!.stopped_by_person_at === undefined);
+});
+
+test("after an Inbox restart, the first poll of the session started again by hand clears the person's Stop, and a reply resumes nothing", async () => {
+  const { store, clock, thread, fresh, personStop } = await started();
+  await personStop();
+  clock.now += 10 * 60_000;
+  const after = fresh();
+  // Not polled since the restart: still the person's Stop.
+  expect(after.launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+  // The person starts the session by hand: its first poll here, busy.
+  after.host.poll("session-f1", true, clock.now);
+  expect(after.launch.threadRun(thread.id)!.run?.state).not.toBe("stopped");
+  await until(() => store.message(thread.id)!.launch!.stopped_by_person_at === undefined);
+  expect(personStoppedRefusal(after.launch.rootRun(thread.id))).toBeNull();
+  // A reply of theirs while it works goes to the live session: nothing resumed beside it.
+  clock.now += 1_000;
+  store.sendReply(thread.id, { words: "And refunds.", idempotency_key: "reply-busy" });
+  after.launch.threadRun(thread.id);
+  await Bun.sleep(150);
+  after.launch.threadRun(thread.id);
+  expect(startsOf(after.host.calls)).toEqual([]);
+});
+
+test("a coordinator's Stop outlives an Inbox restart, as not the person's: the reply that waited does not start it by itself", async () => {
+  const { store, clock, thread, launch, fresh } = await started();
+  clock.now += 1_000;
+  const waiting = store.sendReply(thread.id, { words: "Also check refunds.", idempotency_key: "reply-held" }).reply;
+  await launch.stopThread(thread.id);
+  expect(store.message(thread.id)!.launch).toMatchObject({ stopped_by_coordinator_at: new Date(clock.now).toISOString(), held_reply: waiting.id });
+  expect(store.message(thread.id)!.launch!.stopped_by_person_at).toBeUndefined();
+
+  clock.now += 10 * 60_000;
+  const after = fresh();
+  expect(after.launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: false });
+  expect(personStoppedRefusal(after.launch.rootRun(thread.id))).toBeNull();
+  expect(ownStopped(after.launch.rootRun(thread.id))).toBe(true);
+  await Bun.sleep(150);
+  after.launch.threadRun(thread.id);
+  expect(startsOf(after.host.calls)).toEqual([]);
+
+  // The person's next reply starts it again (the held one along), and the kept Stop is gone from the record.
+  clock.now += 1_000;
+  store.sendReply(thread.id, { words: "Go on.", idempotency_key: "reply-go" });
+  await until(() => after.host.calls.includes("resume f1"));
+  expect(store.message(thread.id)!.launch!.stopped_by_coordinator_at).toBeUndefined();
+  expect(store.message(thread.id)!.launch!.held_reply).toBeUndefined();
+});
+
+test("whose Stop the record keeps: the person's wins over a coordinator's, before or after it", async () => {
+  for (const order of [["person", "coordinator"], ["coordinator", "person"]] as const) {
+    const w = await started();
+    for (const by of order) await (by === "person" ? w.personStop() : w.launch.stopThread(w.thread.id));
+    expect(typeof w.store.message(w.thread.id)!.launch!.stopped_by_person_at).toBe("string");
+    expect(w.store.message(w.thread.id)!.launch!.stopped_by_coordinator_at).toBeUndefined();
+    w.clock.now += 10 * 60_000;
+    const after = w.fresh();
+    expect(after.launch.threadRun(w.thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+  }
 });
