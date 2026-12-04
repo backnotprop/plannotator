@@ -418,7 +418,8 @@ import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
-import { coordinatorOfChat } from "@plannotator/shared/inbox/coordinator";
+import { agentStopped } from "./inbox-coordinator-stop";
+import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
 import { createPullRisk, type PullRiskOptions } from "./inbox-pull-risk";
@@ -1638,6 +1639,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridHidden = createInboxGridHidden(dataDir, (thread) => store.message(thread) !== null);
   // `coordinator`'s record (inbox-coordinators.ts): read lazily, written only when one is made.
   const coordinators = createInboxCoordinators(dataDir);
+  /** The windows' streams, told when which held threads' agents are stopped moved (`heldStoppedSoon`). */
+  const heldStoppedListeners = new Set<() => void>();
+  let heldStoppedSoon: () => void = () => {};
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
   const pullHidden = createInboxPullHidden(dataDir);
   // The person's Reviewed marks (inbox-pull-reviewed.ts): kept on this machine, as Hide is; nothing goes to the forge.
@@ -4912,7 +4916,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const onShips = () => send(`event: ships\ndata: {}\n\n`);
         if (windowId) shipListeners.add(onShips);
         // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows only (never through a device door), and only while the switch is on.
-        const stopCoordinators = windowId && !fromDeviceDoor.has(req) ? coordinators.subscribe(() => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`)) : () => {};
+        const onCoordinators = () => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`);
+        const stopRecord = windowId && !fromDeviceDoor.has(req) ? coordinators.subscribe(onCoordinators) : () => {};
+        // Which held threads' agents are stopped moved (a Stop, a start again): the record's answer says so, so read it again.
+        if (windowId && !fromDeviceDoor.has(req)) heldStoppedListeners.add(onCoordinators);
+        const stopCoordinators = () => {
+          stopRecord();
+          heldStoppedListeners.delete(onCoordinators);
+        };
         // A run card's state changed here (any window's press, a phone's, a run ending): the cards showing it read
         // again, so a window polls only while a command it shows is running. Windows only (additive).
         const onRunState = (messageIds: readonly string[] | null) => send(`event: runs\ndata: ${JSON.stringify(messageIds ? { message_ids: messageIds } : { all: true })}\n\n`);
@@ -6002,6 +6013,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // A run line moved: a delivery move to every window, no label change; the Agents section shows the launch's state.
       for (const listener of deliveryListeners) listener(false, true, false, true);
       shipLaunchMoved?.();
+      heldStoppedSoon();
     },
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
@@ -6168,12 +6180,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   shipWatch.resume();
   shipLaunchMoved = () => shipWatch.starting();
+  // The coordinator list's Stuck for a stopped agent (`stopped_threads` on the record's answer): when which held threads
+  // are stopped moves, a window reads the record again. Looked at once a run line moved, after it settled.
+  let heldStoppedKey = "";
+  let heldStoppedTimer: ReturnType<typeof setTimeout> | null = null;
+  heldStoppedSoon = () => {
+    if (heldStoppedTimer || heldStoppedListeners.size === 0 || !coordinatorOn()) return;
+    heldStoppedTimer = setTimeout(() => {
+      heldStoppedTimer = null;
+      const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
+      const key = held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",");
+      if (key === heldStoppedKey) return;
+      heldStoppedKey = key;
+      for (const listener of heldStoppedListeners) listener();
+    }, 50);
+  };
   const coordinatorRoutes = createInboxCoordinatorRoutes({
     on: coordinatorOn,
     coordinators,
     root: (threadId) => store.message(threadId),
     knownAgent: (host) => (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
     projectExists: (id) => store.project(id) !== null,
+    // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
+    stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
     json,
@@ -6191,6 +6220,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return { rows: model.sections.flatMap((section) => section.threads), agents: model.agents.flatMap((group) => group.agents) };
     },
     steps: (threadId) => store.threadSteps(threadId)[0] ?? null,
+    stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
     readBody: (req) => readBody(req),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({
@@ -6203,6 +6233,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
+      // stop, restart (inbox-coordinator-stop.ts): the run line's own Stop and Try again.
+      launches: { run: (threadId) => launch.threadRun(threadId), root: (threadId) => launch.rootRun(threadId), stop: (threadId) => launch.stopThread(threadId), retry: (threadId) => launch.retryThread(threadId) },
       now: () => Date.now(),
     }),
   });

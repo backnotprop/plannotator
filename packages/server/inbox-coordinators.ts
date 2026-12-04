@@ -69,7 +69,10 @@ export interface InboxCoordinatorStore {
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
   /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
   point(id: string, threadId: string | null, now?: Date): InboxCoordinator | null;
-  /** Its pass over its threads: begun (with how many it looks at), or ended (`false`; nothing when none was begun). */
+  /**
+   * Its pass over its threads: begun (with how many it looks at; the last one's end is kept as `last_ended_at`), or
+   * ended (`false`; nothing when none was begun).
+   */
   setPass(id: string, running: { threads: number } | false, now?: Date): InboxCoordinator;
 }
 
@@ -418,7 +421,8 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     setPass(id, running, now = new Date()) {
       const c = live(id);
-      if (running) c.pass = passOf({ started_at: now.toISOString(), threads: running.threads, ended_at: null }, now.getTime());
+      // A new pass keeps when the last one ended, so a pass that never ends reads as that last look.
+      if (running) c.pass = passOf({ started_at: now.toISOString(), threads: running.threads, ended_at: null, last_ended_at: c.pass?.ended_at ?? c.pass?.last_ended_at ?? null }, now.getTime());
       else if (c.pass && !c.pass.ended_at) c.pass = { ...c.pass, ended_at: now.toISOString() };
       else return copy(c);
       save();

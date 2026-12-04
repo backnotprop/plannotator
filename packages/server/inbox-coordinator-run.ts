@@ -1,5 +1,6 @@
 /**
- * The coordinator's verbs that run threads (`plannotator inbox coordinator start | tell | adopt | release | done`),
+ * The coordinator's verbs that run threads (`plannotator inbox coordinator start | tell | adopt | release | done`, and
+ * `stop | restart` in inbox-coordinator-stop.ts),
  * behind the experimental switch `coordinator` (docs/agent-guides/inbox-coordinator.md). Called by the commands' route
  * (inbox-coordinator-agent.ts) after its guards: the switch is on, this computer's own request, and the caller is the
  * session that owns a live coordinator's chat now. Bun only (the Inbox).
@@ -10,7 +11,8 @@
  *   gets, symlinks followed): only the person trusts a folder. Its first message is marked
  *   `coordinator_note` (the wake and the window say it is the coordinator's, under the name the person gave it).
  * - `start` and `adopt` stay inside the person's "Looks after" (`not_looked_after`).
- * - `tell` is an Inbox note to the thread's agent (store `tellAsCoordinator`), never the person's words.
+ * - `tell` is an Inbox note to the thread's agent (store `tellAsCoordinator`), never the person's words; refused for an
+ *   agent the person stopped (a note would start it again).
  * - Limits (`COORDINATOR_RUN_LIMITS`): open threads it started, at most the person's "At most open at once"
  *   (`settings.max_open`); 30 starts in any 24 hours; one tell per thread a minute. Adopted threads never count as
  *   starts. Each refusal says when it works again. A start is counted from its checks, before its first await, so two
@@ -25,8 +27,9 @@ import { cleanLine, cleanLines, COORDINATOR_START_AGENTS, isCoordinatorStartAgen
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { readsAsYou } from "./inbox-sessions";
+import { createCoordinatorStop, personStoppedRefusal, type CoordinatorLaunches } from "./inbox-coordinator-stop";
 
-export const COORDINATOR_RUN_VERBS = ["start", "tell", "adopt", "release", "done"] as const;
+export const COORDINATOR_RUN_VERBS = ["start", "tell", "adopt", "release", "done", "stop", "restart"] as const;
 export type CoordinatorRunVerb = (typeof COORDINATOR_RUN_VERBS)[number];
 export const isCoordinatorRunVerb = (verb: string): verb is CoordinatorRunVerb => (COORDINATOR_RUN_VERBS as readonly string[]).includes(verb);
 
@@ -70,6 +73,8 @@ export interface CoordinatorRunDeps {
   tell: (threadId: string, input: { body: string; to: { host: string; session: string } | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
+  /** The launch engine's Stop, Try again and run line for a thread (inbox-coordinator-stop.ts). Absent: `stop` and `restart` are refused. */
+  launches?: CoordinatorLaunches;
   /** A folder's real path (symlinks followed), or null when it is not there. Defaults to the file system's. */
   realFolder?: (folder: string) => string | null;
   now: () => number;
@@ -194,18 +199,26 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} of ${after.limit} started threads open.`, json };
   };
 
-  const tell = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
-    const threadId = ask.thread!;
-    ownLive(c, threadId);
-    const body = cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);
-    if (!body) throw bad("text", "your words for the thread.");
-    const t = deps.now();
+  /** One note to a thread's agent a minute (a `tell`, or a restart's words): else refused, with when it works again. */
+  const tellGate = (c: InboxCoordinator, threadId: string, t: number) => {
     const last = (c.activity ?? []).filter((a) => a.kind === "told" && a.thread_id === threadId).at(-1);
     const since = last ? t - Date.parse(last.at) : Number.POSITIVE_INFINITY;
     if (since < COORDINATOR_RUN_LIMITS.tell_ms) {
       const wait = COORDINATOR_RUN_LIMITS.tell_ms - since;
       throw new InboxError("rate_limited", `One tell per thread a minute. It works again in ${inWords(wait)}.`, { retry_after_s: Math.ceil(wait / 1000) });
     }
+  };
+
+  const tell = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
+    const threadId = ask.thread!;
+    ownLive(c, threadId);
+    const body = cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);
+    if (!body) throw bad("text", "your words for the thread.");
+    const t = deps.now();
+    tellGate(c, threadId, t);
+    // A note starts a stopped agent again: never one the person stopped.
+    const stopped = personStoppedRefusal(deps.launches?.run(threadId) ?? null);
+    if (stopped) throw stopped;
     const owner = deps.threadOwner(threadId);
     const note = deps.tell(threadId, { body, to: owner?.host ? { host: owner.host, session: owner.session } : null, coordinator_note: noteOf(c, "tell") });
     if (!note) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer.`);
@@ -245,10 +258,34 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
   };
 
+  const stops = deps.launches
+    ? createCoordinatorStop({
+        launches: deps.launches,
+        ownLive,
+        name: (threadId) => deps.root(threadId)?.thread_name ?? threadId,
+        // A restart's note is a tell: it counts toward one a minute, and is logged as told. It goes to the root launch's
+        // own session (`to`), never the thread's owner now.
+        note: (c, threadId, body, to) => {
+          const t = deps.now();
+          tellGate(c, threadId, t);
+          const note = deps.tell(threadId, { body, to, coordinator_note: noteOf(c, "tell") });
+          if (note) deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));
+          return note;
+        },
+        log: (c, kind, threadId, text) => void deps.coordinators.log(c.id, { kind, thread_id: threadId, text }, new Date(deps.now())),
+      })
+    : null;
+
   return async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string): Promise<{ text: string; json: Record<string, unknown> }> => {
     if (ask.verb === "start") return start(ask, c, session);
     if (ask.verb === "tell") return tell(ask, c);
     if (ask.verb === "adopt") return adopt(ask, c);
+    if (ask.verb === "stop" || ask.verb === "restart") {
+      if (!stops) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
+      if (ask.verb === "stop") return stops.stop(c, ask.thread!);
+      const words = ask.text === undefined ? null : cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);
+      return stops.restart(c, ask.thread!, words);
+    }
     return letGo(ask, c, ask.verb);
   };
 }
