@@ -28,10 +28,15 @@ describe("parse", () => {
     expect(call(["flag", "msg_01Q2/q-9a1c", "--why", "The run moved."])).toEqual({ verb: "flag", question: "msg_01Q2/q-9a1c", why: "The run moved." });
     expect(call(["unflag", "msg_01Q2/q-9a1c"])).toEqual({ verb: "unflag", question: "msg_01Q2/q-9a1c" });
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
+    expect(call(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "Fix it."])).toEqual({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Fix it." });
+    expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
+    expect(call(["tell", "msg_01QUILL", "PR", "#212", "merged."])).toEqual({ verb: "tell", thread: "msg_01QUILL", text: "PR #212 merged." });
+    expect(call(["tell", "msg_01QUILL", "-"])).toEqual({ verb: "tell", thread: "msg_01QUILL", stdin: true });
+    for (const verb of ["adopt", "release", "done"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["tell", "msg_1", "hi"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop", "msg_1"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -70,6 +75,9 @@ describe("run", () => {
     expect(JSON.parse(h.out[1]!)).toEqual({ open: 1 });
     expect(await runInboxCoordinatorCommand(["summary", "-", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);
     expect(h.sent[2]!.body).toMatchObject({ verb: "summary", text: "Stuck: Ledger\nMerged: links" });
+    // `-` reads start's goal (and a tell's words) from stdin.
+    expect(await runInboxCoordinatorCommand(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "-", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);
+    expect(h.sent[3]!.body).toMatchObject({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Stuck: Ledger\nMerged: links" });
   });
 
   test("a refusal: exit 1, `<code>: <message>` on stderr, nothing on stdout; the off 404 reads as off", async () => {

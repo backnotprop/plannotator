@@ -48,8 +48,6 @@ export interface InboxCoordinatorSettings {
   starts_with: string | null;
   /** At most this many of its started threads open at once. */
   max_open: number;
-  /** "starts": it starts a thread by itself; "proposes": it asks the person first. */
-  before_start: "starts" | "proposes";
   /** Every project, or these project ids. */
   looks_after: "all" | string[];
 }

@@ -3676,6 +3676,19 @@ export class InboxStore {
    * that session as any reply does and no other. Null when the thread is gone.
    */
   tellShip(threadId: string, input: { body: string; to: InboxAddressee | null; ship_note: NonNullable<InboxMessage["ship_note"]> }): InboxMessage | null {
+    return this.tellNote(threadId, input.body, input.to, { ship_note: input.ship_note });
+  }
+
+  /**
+   * A coordinator's words into a thread it coordinates (server inbox-coordinator-run.ts `tell`): the same kind of note
+   * as Ship's, to that session (`to`), marked `coordinator_note` so the wake and the window say whose words they are.
+   */
+  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }): InboxMessage | null {
+    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note });
+  }
+
+  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note">): InboxMessage | null {
+    const input = { body, to };
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;
     const members = this.threadMembers.get(threadId) ?? [threadId];
@@ -3700,7 +3713,7 @@ export class InboxStore {
       resolved_at: null,
       idempotency_key: null,
       ...(input.to ? { to: input.to } : {}),
-      ship_note: input.ship_note,
+      ...mark,
     };
     this.appendMessage(note, at);
     return note;
@@ -8524,6 +8537,8 @@ export class InboxStore {
     review_batch?: InboxReviewBatch;
     /** Where the person wrote it (`InboxMessage.sent_from`); absent from this computer. */
     sent_from?: InboxSentFrom | null;
+    /** A coordinator started it (server inbox-coordinator-run.ts): never from a request's body. */
+    coordinator_note?: InboxMessage["coordinator_note"];
   }): { message: InboxMessage; replayed: boolean } {
     const key = typeof input.idempotency_key === "string" ? input.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
@@ -8572,6 +8587,7 @@ export class InboxStore {
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(threadName ? { thread_name: threadName, named_by: { kind: auto ? ("auto" as const) : ("person" as const), at } } : {}),
       ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments.map((attachment) => ({ ...attachment, sent_at: at })) } : {}),
     };

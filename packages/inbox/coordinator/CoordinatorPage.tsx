@@ -1,14 +1,14 @@
 /**
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
- * it starts threads with, how many at once, whether it starts or proposes first, what it looks after), its recent
+ * it starts threads with, how many at once, what it looks after), its recent
  * activity, and Stop being a coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. Reminders are not drawn yet: nothing sets one.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorSettings } from '../../shared/inbox/coordinator-types';
-import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS } from '../../shared/inbox/coordinator-fields';
+import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, COORDINATOR_START_AGENTS } from '../../shared/inbox/coordinator-fields';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { hostName } from '../components/NewMessage';
@@ -20,8 +20,6 @@ import { CoordinatorPick } from './CoordinatorPick';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
-
-const AGENTS = ['claude-code', 'codex', 'pi', 'opencode'] as const;
 const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof Icon>[0]['name']> = {
   started: 'plus',
   adopted: 'plus',
@@ -106,7 +104,7 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
         <CoordinatorPick
           label="Starts new threads with"
           value={s.starts_with ?? ''}
-          options={[{ value: '', label: "The chat's agent" }, ...AGENTS.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
+          options={[{ value: '', label: "The chat's agent" }, ...COORDINATOR_START_AGENTS.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
           onChange={(next) => change({ starts_with: next || null })}
         />
       </div>
@@ -118,17 +116,6 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
           options={Array.from({ length: COORDINATOR_CAPS.max_open_max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
           onChange={(next) => change({ max_open: Number(next) })}
         />
-      </div>
-      <div className="ib-co-set">
-        <span id="ib-co-before">Before starting a thread</span>
-        <span className="ib-seg ib-co-seg" role="group" aria-labelledby="ib-co-before">
-          <button type="button" className="ib-seg-o" aria-pressed={s.before_start === 'starts'} data-on={s.before_start === 'starts' ? '' : undefined} onClick={() => change({ before_start: 'starts' })}>
-            Starts by itself
-          </button>
-          <button type="button" className="ib-seg-o" aria-pressed={s.before_start === 'proposes'} data-on={s.before_start === 'proposes' ? '' : undefined} onClick={() => change({ before_start: 'proposes' })}>
-            Proposes first
-          </button>
-        </span>
       </div>
       <div className="ib-co-set">
         <span>Looks after</span>

@@ -20047,7 +20047,6 @@
       "surface": [
         "setting:theme",
         "setting:text_size",
-        "setting:font",
         "setting:notifications",
         "setting:sound",
         "setting:mark_read_warning",
@@ -25898,10 +25897,66 @@
       }
     },
     {
+      "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-start",
+      "title": "enum:InboxMessageWire.coordinator_note.kind.start",
+      "surface": [
+        "enum:InboxMessageWire.coordinator_note.kind.start"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-tell",
+      "title": "enum:InboxMessageWire.coordinator_note.kind.tell",
+      "surface": [
+        "enum:InboxMessageWire.coordinator_note.kind.tell"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-field-inboxmessagewire-coordinator-note",
+      "title": "field:InboxMessageWire.coordinator_note",
+      "surface": [
+        "field:InboxMessageWire.coordinator_note"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-settings-appearance",
       "title": "settings:appearance",
       "surface": [
         "settings:appearance"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-setting-font",
+      "title": "setting:font",
+      "surface": [
+        "setting:font"
       ],
       "flows": [],
       "mobile": "undecided",

@@ -9,6 +9,8 @@
  */
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
+export { COORDINATOR_START_AGENTS, isCoordinatorStartAgent } from "./coordinator-agents";
+
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */
   status_line: 120,
@@ -36,12 +38,16 @@ export const COORDINATOR_CAPS = {
   project: 200,
   /** Characters in `starts_with`. */
   agent: 40,
+  /**
+   * Threads it let go of (released or done) kept per coordinator: past it the ones let go longest ago fall off (adopt
+   * and release over and over never grows the file), except a start of the last 24 hours, which the day's cap counts.
+   */
+  released: 100,
 } as const;
 
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({
   starts_with: null,
   max_open: 4,
-  before_start: "starts",
   looks_after: "all",
 }) as InboxCoordinatorSettings;
 
@@ -157,10 +163,6 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
     }
     patch.max_open = n;
   }
-  if ("before_start" in raw) {
-    if (raw.before_start !== "starts" && raw.before_start !== "proposes") return { field: "before_start", message: 'before_start: "starts" or "proposes".' };
-    patch.before_start = raw.before_start;
-  }
   if ("looks_after" in raw) {
     const scope = raw.looks_after;
     if (scope === "all") patch.looks_after = "all";
@@ -180,12 +182,19 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
 export const isFieldRefusal = (value: unknown): value is CoordinatorFieldRefusal =>
   !!value && typeof value === "object" && typeof (value as CoordinatorFieldRefusal).field === "string" && typeof (value as CoordinatorFieldRefusal).message === "string";
 
-/** Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not know is kept. */
+/** Settings an earlier build kept and this one has not: dropped when read, never kept as a newer build's field. */
+const RETIRED_SETTINGS: ReadonlySet<string> = new Set(["before_start"]);
+
+/**
+ * Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not
+ * know is kept, but a retired one is dropped.
+ */
 export function settingsOf(value: unknown): InboxCoordinatorSettings {
   const settings: InboxCoordinatorSettings = { ...COORDINATOR_DEFAULT_SETTINGS };
   if (!value || typeof value !== "object" || Array.isArray(value)) return settings;
   const unknown: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    if (RETIRED_SETTINGS.has(key)) continue;
     if (!(key in COORDINATOR_DEFAULT_SETTINGS)) unknown[key] = field;
     else {
       const patch = settingsPatchOf({ [key]: field });
