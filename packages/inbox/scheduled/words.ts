@@ -1,7 +1,7 @@
 /** The words routines show: times, the list's order, and the lines in a thread. Pure. */
 import type { InboxScheduledOutcome, InboxScheduledRow, InboxScheduledRun, InboxScheduledSchedule, InboxScheduledSkipReason } from '@plannotator/core/inbox-scheduled-types';
 import { inboxScheduleWordsForPerson } from '@plannotator/core/inbox-scheduled-words';
-import { clockTime, monthDay, plural, weekdayMonthDay, weekdayName } from '../format';
+import { clockTime, monthDay, monthDayTime, plural, weekdayMonthDay, weekdayName } from '../format';
 
 // The person's locale, through the one module (inbox-format.ts).
 const TIME = { format: (d: Date) => clockTime(d) };
@@ -20,7 +20,7 @@ export function timeFrom(iso: string, ref: Date = new Date()): string {
   if (days === 0) return time(d);
   if (days === 1) return `yesterday ${time(d)}`;
   if (days > 1 && days < 7) return `${WEEKDAY.format(d)} ${time(d)}`;
-  return `${MONTH_DAY.format(d)}, ${time(d)}`;
+  return monthDayTime(d);
 }
 
 /** The list's Last run: "Today 11:50 AM", "Yesterday 5:02 PM", else "Fri, Nov 6". */
@@ -38,7 +38,7 @@ export function runWhenWords(iso: string, now: Date = new Date()): string {
   const days = daysBetween(d, now);
   if (days === 0) return `Today ${time(d)}`;
   if (days > 0 && days < 7) return `${WEEKDAY.format(d)} ${time(d)}`;
-  return `${MONTH_DAY.format(d)}, ${time(d)}`;
+  return monthDayTime(d);
 }
 
 /** "In 14 hours", "In 3 days"; "Off", "Done", or "None" with no schedule. */
@@ -144,7 +144,7 @@ export function nextWhenWords(iso: string, now: Date = new Date()): string {
   const days = daysBetween(now, d);
   if (days === 0) return time(d);
   if (days > 0 && days < 7) return `${WEEKDAY.format(d)} ${time(d)}`;
-  return `${MONTH_DAY.format(d)}, ${time(d)}`;
+  return monthDayTime(d);
 }
 
 /** The editor's foot: "On · next run today at 7:00 PM" ("tomorrow at", "Wed at", else "Nov 30 at"). */

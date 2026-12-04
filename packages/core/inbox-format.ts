@@ -126,6 +126,17 @@ function dayAndTime(date: Date, now: Date, locale?: string): string {
   return dateFormat(thisYear ? DAY_TIME_OPTIONS : DAY_YEAR_TIME_OPTIONS, locale).format(date);
 }
 
+/**
+ * "Nov 2, 9:00 AM": a month, day and time, never a year, joined as `dateTime` joins them (English ", ", other
+ * languages the locale's own form: "2 nov., 09:00" or "11月2日 9:00").
+ */
+export function monthDayTime(at: DateInput, locale?: string): string {
+  const date = dateOf(at);
+  if (!date) return '';
+  if (isEnglishDateLocale(locale)) return `${dateFormat(DAY_OPTIONS, locale).format(date)}, ${dateFormat(TIME_OPTIONS, locale).format(date)}`;
+  return dateFormat(DAY_TIME_OPTIONS, locale).format(date);
+}
+
 /** "10:42 AM" today, "Oct 3" before, "Sep 2, 2025" in another year. */
 export function shortTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);

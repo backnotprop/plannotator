@@ -24,6 +24,7 @@ import {
   mediumDateTime,
   monthDay,
   monthDayClock,
+  monthDayTime,
   monthDayYear,
   shortTime,
   weekdayMonthDay,
@@ -113,6 +114,13 @@ describe('other locales read their own clock, month names and order', () => {
     expect(isEnglishDateLocale('en-GB')).toBe(true);
     expect(isEnglishDateLocale('fr-FR')).toBe(false);
     expect(plain(whenTime(iso(EARLIER), NOW, 'en-GB'))).toBe('10 Oct, 20:22');
+  });
+
+  test("monthDayTime (a routine's runs) joins the same way: en-US as main wrote it, ja-JP with no comma, never a year", () => {
+    expect(monthDayTime(LAST_YEAR, 'en-US')).toBe(`${WAS_DAY(LAST_YEAR)}, ${WAS_TIME(LAST_YEAR)}`);
+    expect(monthDayTime(LAST_YEAR, 'ja-JP')).not.toMatch(/日,|2025/);
+    expect(monthDayTime(LAST_YEAR, 'ja-JP')).toContain('20:22');
+    expect(monthDayTime('not a date', 'ja-JP')).toBe('');
   });
 });
 

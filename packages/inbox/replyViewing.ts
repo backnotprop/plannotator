@@ -17,8 +17,6 @@ export function replyViewingOf(
   attachment: Pick<InboxAttachmentState, 'id' | 'message_id' | 'kind' | 'changed_since_sent' | 'unavailable'>,
   open: { version: 'current' | 'sent'; linked?: string | null },
   messages: readonly Pick<InboxMessageWire, 'id' | 'created_at'>[],
-  // The agent reads it, and the store keeps only the en-US shape (INBOX_VIEWING_TIME).
-  time: (iso: string) => string = agentWhenTime,
 ): ReplyViewing {
   const sentAt = messages.find((message) => message.id === attachment.message_id)?.created_at;
   // Only an HTML page opens linked pages. On any other file `linked=` is just words in an address an agent can write, and
@@ -26,7 +24,8 @@ export function replyViewingOf(
   const page = attachment.kind === 'html' ? open.linked?.split('#', 1)[0] : undefined;
   return {
     attachment_id: attachment.id,
-    ...(sentAt ? { time: time(sentAt) } : {}),
+    // The agent reads it, and the store keeps only the en-US shape (INBOX_VIEWING_TIME): never the person's locale.
+    ...(sentAt ? { time: agentWhenTime(sentAt) } : {}),
     ...(page ? { page } : {}),
     // Sent and current are one picture until the file changes. With the file gone or unreadable, the sent copy is what the viewer shows.
     ...((open.version === 'sent' && attachment.changed_since_sent) || attachment.unavailable ? { as_sent: true as const } : {}),

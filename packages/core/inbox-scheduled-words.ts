@@ -48,16 +48,22 @@ function cronWords(cron: string, clock: (hour: number, minute: number) => string
  * `inboxScheduleWordsForPerson`.
  */
 export function inboxScheduleWords(schedule: InboxScheduledSchedule): string {
-  return scheduleWords(schedule, clock, (wall) => wall.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }));
+  return scheduleWords(schedule, clock, EN_US_DAY);
 }
+
+/** "Fri, Nov 20": a wall date's day in en-US, read in UTC so no zone moves it. */
+const EN_US_DAY = (wall: Date): string => wall.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 
 /**
  * `inboxScheduleWords` as the window shows it to a person: the same words, the times and the day in their locale
- * ("Every weekday at 09:00" in fr-FR). An English locale reads exactly the rows' `schedule_words`.
+ * ("Every weekday at 09:00" in fr-FR). The time is `clockTime`'s, the clock every other time in the window uses for
+ * that locale (en-GB "09:00", not "9:00 AM"). An English locale keeps the rows' day and plain spaces, so en-US reads
+ * exactly the rows' `schedule_words`.
  */
 export function inboxScheduleWordsForPerson(schedule: InboxScheduledSchedule, locale?: string): string {
-  if (isEnglishDateLocale(locale)) return inboxScheduleWords(schedule);
-  return scheduleWords(schedule, (hour, minute) => clockTime(new Date(2026, 0, 1, hour, minute), locale), (wall) => weekdayMonthDay(wall, locale, "UTC"));
+  const clockOf = (hour: number, minute: number) => clockTime(new Date(2026, 0, 1, hour, minute), locale);
+  if (isEnglishDateLocale(locale)) return scheduleWords(schedule, (hour, minute) => clockOf(hour, minute).replace(/[  ]/g, " "), EN_US_DAY);
+  return scheduleWords(schedule, clockOf, (wall) => weekdayMonthDay(wall, locale, "UTC"));
 }
 
 function scheduleWords(schedule: InboxScheduledSchedule, clockOf: (hour: number, minute: number) => string, dayOf: (wall: Date) => string): string {

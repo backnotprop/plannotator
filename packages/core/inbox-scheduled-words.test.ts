@@ -5,6 +5,7 @@
  * "9:00 AM".
  */
 import { describe, expect, test } from 'bun:test';
+import { clockTime } from './inbox-format';
 import { inboxScheduleWords, inboxScheduleWordsForPerson } from './inbox-scheduled-words';
 
 const WEEKDAYS = { cron: '0 9 * * 1-5', tz: 'Europe/Paris' };
@@ -18,9 +19,15 @@ describe('schedule words', () => {
     expect(inboxScheduleWords(null)).toBe('Runs when you run it.');
   });
 
-  test('an English window reads exactly those words', () => {
-    for (const s of [WEEKDAYS, ONCE, null, { cron: '30 14 * * 1,3', tz: 'UTC' }]) expect(inboxScheduleWordsForPerson(s, 'en-US')).toBe(inboxScheduleWords(s));
-    expect(inboxScheduleWordsForPerson(WEEKDAYS, 'en-GB')).toBe(inboxScheduleWords(WEEKDAYS));
+  test('an en-US window reads exactly those words', () => {
+    for (const s of [WEEKDAYS, ONCE, null, { cron: '30 14 * * 1,3', tz: 'UTC' }, { cron: '0 0 * * *', tz: 'UTC' }]) expect(inboxScheduleWordsForPerson(s, 'en-US')).toBe(inboxScheduleWords(s));
+  });
+
+  test("an en-GB window's schedule uses the same clock as its other times", () => {
+    const weekdays = plain(inboxScheduleWordsForPerson(WEEKDAYS, 'en-GB'));
+    expect(weekdays).toBe(`Every weekday at ${plain(clockTime(new Date(2026, 0, 1, 9, 0), 'en-GB'))}`);
+    expect(weekdays).not.toMatch(/AM|PM/);
+    expect(plain(inboxScheduleWordsForPerson(ONCE, 'en-GB'))).toContain(' at 17:00');
   });
 
   test("another locale reads its own clock and day; the words around them stay", () => {
