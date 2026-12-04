@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createWorktreePool, type WorktreePool } from "./generated/worktree-pool.ts";
+import { reviewPatchSha256, type ReviewSnapshot } from "./generated/review-approval.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
 	prepareLocalReviewDiff,
@@ -160,6 +161,7 @@ type CodeReviewOptions = {
 
 export type CodeReviewDecision = {
 	approved: boolean;
+	snapshot?: ReviewSnapshot;
 	feedback?: string;
 	reviewDirectory?: string;
 	annotations?: unknown[];
@@ -509,6 +511,7 @@ async function createCodeReviewBrowserSession(
 		(options.defaultBranch !== undefined || options.diffType !== undefined);
 
 	let rawPatch: string;
+	let staticPatchSha256: string | undefined;
 	let gitRef: string;
 	let diffError: string | undefined;
 	let gitCtx: Awaited<ReturnType<typeof prepareLocalReviewDiff>>["gitContext"] | undefined;
@@ -519,6 +522,7 @@ async function createCodeReviewBrowserSession(
 	let initialBase: string | undefined;
 	let initialBaseExplicit = false;
 	let initialFingerprint: string | undefined;
+	let initialHideWhitespace: boolean | undefined;
 	let initialFileIdentities: Record<string, string> | undefined;
 	let worktreeCleanup: (() => void | Promise<void>) | undefined;
 	let worktreePool: WorktreePool | undefined;
@@ -738,7 +742,9 @@ async function createCodeReviewBrowserSession(
 				"--patch-file - (stdin) is not available here; pass a file path instead",
 			);
 		}
-		rawPatch = readFileSync(resolve(options.cwd ?? ctx.cwd, options.patchFile), "utf-8");
+		const patchBytes = readFileSync(resolve(options.cwd ?? ctx.cwd, options.patchFile));
+		staticPatchSha256 = reviewPatchSha256(patchBytes);
+		rawPatch = patchBytes.toString("utf8");
 		if (!rawPatch.trim()) {
 			throw new Error("Static patch review requires non-empty unified-diff content.");
 		}
@@ -748,6 +754,7 @@ async function createCodeReviewBrowserSession(
 		// --- Local Review Mode ---
 		let cwd = options.cwd ?? ctx.cwd;
 		const config = loadConfig();
+		initialHideWhitespace = config.diffOptions?.hideWhitespace ?? false;
 		const managedVcs = await detectManagedVcs(cwd, options.vcsType);
 		if (options.includeReviewDirectory) cwd = await managedVcs?.getRoot?.(cwd) ?? cwd;
 		const forcedVcs = !!options.vcsType && options.vcsType !== "auto";
@@ -805,7 +812,7 @@ async function createCodeReviewBrowserSession(
 				requestedDiffType,
 				requestedBase,
 				configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
-				hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
+				hideWhitespace: initialHideWhitespace,
 			});
 			gitCtx = result.gitContext;
 			diffType = result.diffType;
@@ -825,7 +832,7 @@ async function createCodeReviewBrowserSession(
 			workspace = await buildLocalWorkspaceReview(cwd, {
 				requestedDiffType: options.diffType,
 				configuredDiffType: resolveDefaultDiffType(config),
-				hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
+				hideWhitespace: initialHideWhitespace,
 			});
 			if (workspace.repos.length === 0) {
 				throw new Error("Not in a VCS repo and no nested Git/JJ/GitButler repositories were found.");
@@ -848,6 +855,7 @@ async function createCodeReviewBrowserSession(
 		agentPresence: () => (isCtxAlive(ctx) || hasCurrentPiSession() ? "here" : "away"),
 		liveReviewAgent: piLiveReviewAgent(ctx),
 		rawPatch,
+		staticPatchSha256,
 		gitRef,
 		error: diffError,
 		origin: "pi",
@@ -860,6 +868,7 @@ async function createCodeReviewBrowserSession(
 		openStatePinned: openStateFromFlags,
 		gitRemoteCheck: options.gitRemoteCheck,
 		initialFingerprint,
+		initialHideWhitespace,
 		initialFileIdentities,
 		prMetadata,
 		prPatchIncomplete,

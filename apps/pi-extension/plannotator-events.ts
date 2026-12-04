@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DiffType, VcsSelection } from "./server.ts";
+import type { ReviewSnapshot } from "./generated/review-approval.ts";
 import {
 	getLastAssistantMessageText,
 	getRecentAssistantMessages,
@@ -193,6 +194,7 @@ export interface PlannotatorCodeReviewPayload {
 
 export interface PlannotatorCodeReviewResult {
 	approved: boolean;
+	snapshot?: ReviewSnapshot;
 	feedback?: string;
 	annotations?: unknown[];
 	agentSwitch?: string;

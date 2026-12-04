@@ -28,7 +28,7 @@ const metadata: PRMetadata = {
   headBranch: "stack/validation",
   defaultBranch: "main",
   baseSha: "base",
-  headSha: "head",
+  headSha: "a".repeat(40),
   url: "https://github.com/backnotprop/plannotator-stack-fixture/pull/3",
 };
 
@@ -67,7 +67,7 @@ describe("runPRFullStackDiff", () => {
       "--src-prefix=a/",
       "--dst-prefix=b/",
       "--end-of-options",
-      "origin/main...HEAD",
+      `origin/main...${metadata.headSha}`,
     ]);
   });
 

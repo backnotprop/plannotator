@@ -35,6 +35,7 @@ import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts
 import { createRequestHostGuard } from "./request-host-guard.ts";
 import { refuseCrossOriginWrite } from "./request-origin-guard.ts";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "../generated/review-draft.ts";
+import { createReviewApproval, DECISION_IN_PROGRESS, SNAPSHOT_STALE, type ReviewSnapshot } from "../generated/review-approval.ts";
 import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "../generated/feedback-archive.ts";
@@ -323,6 +324,7 @@ export interface ReviewServerResult {
 	isRemote: boolean;
 	waitForDecision: () => Promise<{
 		approved: boolean;
+		snapshot?: ReviewSnapshot;
 		feedback: string;
 		reviewDirectory?: string;
 		annotations: unknown[];
@@ -362,6 +364,8 @@ export async function startReviewServer(options: {
 	/** Return the active local directory with the decision for cross-directory feedback. */
 	includeReviewDirectory?: boolean;
 	rawPatch: string;
+	staticPatchSha256?: string;
+	initialHideWhitespace?: boolean;
 	gitRef: string;
 	htmlContent: string;
 	/**
@@ -579,7 +583,7 @@ export async function startReviewServer(options: {
 	let currentGitRef = options.gitRef;
 	let currentDiffType: DiffType | WorkspaceDiffType = options.diffType || workspace?.diffType || "uncommitted";
 	let currentError = options.error;
-	let currentHideWhitespace = loadConfig().diffOptions?.hideWhitespace ?? false;
+	let currentHideWhitespace = options.initialHideWhitespace ?? workspace?.hideWhitespace ?? loadConfig().diffOptions?.hideWhitespace ?? false;
 	let originalPRPatch = options.rawPatch;
 	let originalPRGitRef = options.gitRef;
 	let originalPRError = options.error;
@@ -1091,15 +1095,10 @@ export async function startReviewServer(options: {
 	// an await can build the AI context from that same snapshot — reading the
 	// live globals here would let the startup base upgrade hand Ask AI a
 	// context for a different changeset than the rendered patch.
-	// Snapshot identity clients echo on freshness probes: the content hash
-	// PLUS the view mode. Mode is included so a cross-tab mode switch with a
-	// byte-identical patch (layer vs full-stack on a single-PR stack) still
-	// flags old tabs; the BASE is deliberately excluded so a same-commit base
-	// canonicalization (main -> origin/main) stays banner-silent. draftKey
-	// itself stays a pure content hash — drafts survive content-identical
-	// mode round-trips.
+	// A committed refresh or switch changes the ID even for byte-identical patches.
+	// The content-only draft key is independent.
 	function currentSnapshotId(): string {
-		return `${draftKey}:${currentDiffType}${isPRMode ? `:${currentPRDiffScope}` : ""}${currentContextRevision ? `:${currentContextRevision}` : ""}${currentFileIdentities ? `:${contentHash(JSON.stringify(currentFileIdentities))}` : ""}`;
+		return `${serverSession}:${fingerprintGeneration}:${currentDiffType}${currentContextRevision ? `:${currentContextRevision}` : ""}`;
 	}
 
 	// --- Durable feedback archive (Node mirror of packages/server/review.ts) ---
@@ -1992,6 +1991,7 @@ export async function startReviewServer(options: {
 	let reviewDecided = false;
 	let resolveDecision!: (result: {
 		approved: boolean;
+		snapshot?: ReviewSnapshot;
 		feedback: string;
 		reviewDirectory?: string;
 		annotations: unknown[];
@@ -2012,6 +2012,7 @@ export async function startReviewServer(options: {
 	}) => void;
 	const decisionPromise = new Promise<{
 		approved: boolean;
+		snapshot?: ReviewSnapshot;
 		feedback: string;
 		reviewDirectory?: string;
 		annotations: unknown[];
@@ -2039,6 +2040,24 @@ export async function startReviewServer(options: {
 
 	const reviewAlreadyDecided = (res: import("node:http").ServerResponse) =>
 		json(res, { error: "This review session has already been decided.", code: "already_decided" }, 409);
+
+	const approval = createReviewApproval(currentSnapshotId, () => reviewDecided);
+	const serveSnapshotId = () => approval.serve(() => {
+		if (prMeta) return { kind: "pr", headSha: prMeta.headSha };
+		if (isStaticPatchMode || (!hasLocalAccess && !workspace)) {
+			return { kind: "patch", patch: currentPatch, sha256: options.staticPatchSha256 };
+		}
+		const diffType = currentDiffType;
+		const hideWhitespace = currentHideWhitespace;
+		const base = currentBase;
+		const recompute = workspace
+			? () => workspace.recomputePatch(diffType as WorkspaceDiffType, hideWhitespace)
+			: async () => {
+				const result = await runVcsDiff(diffType as DiffType, base, options.gitContext?.cwd, { hideWhitespace, captureFileIdentities: sessionVcsType === "git" });
+				return result.error ? null : result.patch;
+			};
+		return { kind: "vcs", diffType, patch: currentPatch, recompute };
+	});
 
 	// Host-only session control: mirrors packages/server/review.ts. Closing is
 	// the reviewer's Close, marked closedBy "agent", WITHOUT settling the draft
@@ -2590,13 +2609,14 @@ export async function startReviewServer(options: {
 			// this client's next freshness probe (echoing the OLD id) raises
 			// the Refresh banner for the consistent old snapshot served here.
 			const servedPatch = currentPatch;
+			const servedPRMetadata = prMeta;
 			const servedBase = currentBase;
 			const servedGitRef = currentGitRef;
 			const servedError = currentError;
 			const servedDiffType = currentDiffType;
 			const servedHideWhitespace = currentHideWhitespace;
 			const servedPRDiffScope = currentPRDiffScope;
-			const servedSnapshotId = currentSnapshotId();
+			const servedSnapshotId = serveSnapshotId();
 			const servedGitContext = clientGitContext;
 			const servedDraftTarget = localDraftTarget;
 			const sections = await buildSectionsSidecar(servedBase, servedDiffType as string);
@@ -2650,7 +2670,7 @@ export async function startReviewServer(options: {
 							? { agentCwd: options.agentCwd }
 							: {}),
 				...(isPRMode && {
-					prMetadata: prMeta,
+					prMetadata: servedPRMetadata,
 					platformUser,
 					prStackInfo,
 					prStackTree,
@@ -2958,7 +2978,7 @@ export async function startReviewServer(options: {
 						// between the epoch check and this response.
 						aiReviewContext: buildCurrentAiReviewContext(snapshot.rawPatch),
 						gitRef: currentGitRef,
-						snapshotId: currentSnapshotId(),
+						snapshotId: serveSnapshotId(),
 						approvalNotesSupported,
 						serverSession,
 						imagePreviewSupported,
@@ -3117,7 +3137,7 @@ export async function startReviewServer(options: {
 					// between the epoch check and this response.
 					aiReviewContext: buildCurrentAiReviewContext(result.patch, currentBase),
 					gitRef: currentGitRef,
-					snapshotId: currentSnapshotId(),
+					snapshotId: serveSnapshotId(),
 					localDraftTarget: nextDraftTarget,
 					...(nextDraftTarget && { draftState: reviewDrafts.state({ ...localReviewDraftKeys(draftKey, nextDraftTarget), legacyPatchKey: undefined }) }),
 					approvalNotesSupported,
@@ -3183,7 +3203,8 @@ export async function startReviewServer(options: {
 						rawPatch: currentPatch,
 						aiReviewContext: buildCurrentAiReviewContext(),
 						gitRef: currentGitRef,
-						snapshotId: currentSnapshotId(),
+						snapshotId: serveSnapshotId(),
+						prMetadata: prMeta,
 						draftState: reviewDrafts.state(currentDraftKeys()),
 						approvalNotesSupported,
 						serverSession,
@@ -3256,7 +3277,8 @@ export async function startReviewServer(options: {
 						rawPatch: currentPatch,
 						aiReviewContext: buildCurrentAiReviewContext(),
 						gitRef: currentGitRef,
-						snapshotId: currentSnapshotId(),
+						snapshotId: serveSnapshotId(),
+						prMetadata: prMeta,
 						draftState: reviewDrafts.state(currentDraftKeys()),
 						approvalNotesSupported,
 						serverSession,
@@ -3303,7 +3325,8 @@ export async function startReviewServer(options: {
 					rawPatch: currentPatch,
 					aiReviewContext: buildCurrentAiReviewContext(),
 					gitRef: currentGitRef,
-					snapshotId: currentSnapshotId(),
+					snapshotId: serveSnapshotId(),
+					prMetadata: prMeta,
 					draftState: reviewDrafts.state(currentDraftKeys()),
 					approvalNotesSupported,
 					serverSession,
@@ -3384,6 +3407,7 @@ export async function startReviewServer(options: {
 					switchedViewedFiles = Object.entries(viewedMap)
 						.filter(([, v]) => v).map(([p]) => p);
 				} catch {}
+				if (prMeta !== pr.metadata) return json(res, { superseded: true });
 				initialViewedFiles = switchedViewedFiles;
 
 				repoInfo = {
@@ -3395,7 +3419,7 @@ export async function startReviewServer(options: {
 					rawPatch: currentPatch,
 					aiReviewContext: buildCurrentAiReviewContext(),
 					gitRef: currentGitRef,
-					snapshotId: currentSnapshotId(),
+					snapshotId: serveSnapshotId(),
 					draftState: reviewDrafts.state(currentDraftKeys()),
 					approvalNotesSupported,
 					serverSession,
@@ -4279,41 +4303,55 @@ export async function startReviewServer(options: {
 					reviewAlreadyDecided(res);
 					return;
 				}
+				if (approval.isInProgress()) {
+					json(res, DECISION_IN_PROGRESS, 409);
+					return;
+				}
 				// Nobody left to receive it: keep the draft, archive nothing.
 				const refusal = agentRefusal(body, options.agentPresence);
 				if (refusal) {
 					json(res, refusal.body, refusal.status);
 					return;
 				}
-				// Archive BEFORE the draft delete: a failed write keeps the
-				// draft as the reviewer's recovery copy (#678 ordering).
-				// Defensive on the body's own types: a malformed value must
-				// degrade to the legacy behavior (settle + 200), never throw.
-				const approved = (body.approved as boolean) ?? false;
+				const approved = body.approved === true;
 				const feedbackText = (body.feedback as string) || "";
 				const annotationList = (body.annotations as unknown[]) || [];
 				const hasContent =
 					(typeof feedbackText === "string" && feedbackText.trim().length > 0) ||
 					(Array.isArray(annotationList) && annotationList.length > 0);
-				const durable = archiveReviewSubmission(
-					feedbackText,
-					annotationList,
-					approved ? (hasContent ? "approved-with-notes" : "lgtm") : "feedback",
-				);
-				if (durable) reviewDrafts.settle(currentDraftKeys(), readDraftGenerationFromBody(body), url.searchParams.get("client"));
-				resolveDecision({
-					approved,
-					feedback: feedbackText,
-					...(options.includeReviewDirectory && !prMeta && options.diffType !== STATIC_PATCH_DIFF_TYPE
-						? { reviewDirectory: resolveAgentCwd() } : {}),
-					annotations: annotationList,
-					agentSwitch: body.agentSwitch as string | undefined,
-					// The platform path's status post marks itself; only a real
-					// boolean true counts, so consumers never infer it from an
-					// empty annotation list (PR description, PR comment and
-					// editor comments ride only in `feedback`).
-					...(body.platform === true && { platform: true as const }),
-				});
+				const settle = (snapshot?: ReviewSnapshot) => {
+					if (snapshot) {
+						const refusal = agentRefusal(body, options.agentPresence);
+						if (refusal) { json(res, refusal.body, refusal.status); return false; }
+					}
+					// Keep the draft if writing the archive fails.
+					const durable = archiveReviewSubmission(
+						feedbackText,
+						annotationList,
+						approved ? (hasContent ? "approved-with-notes" : "lgtm") : "feedback",
+					);
+					if (durable) reviewDrafts.settle(currentDraftKeys(), readDraftGenerationFromBody(body), url.searchParams.get("client"));
+					resolveDecision({
+						approved,
+						...(snapshot && { snapshot }),
+						feedback: feedbackText,
+						...(options.includeReviewDirectory && !prMeta && options.diffType !== STATIC_PATCH_DIFF_TYPE
+							? { reviewDirectory: resolveAgentCwd() } : {}),
+						annotations: annotationList,
+						agentSwitch: body.agentSwitch as string | undefined,
+						...(body.platform === true && { platform: true as const }),
+					});
+				};
+				if (approved) {
+					let delivered = true;
+					const failure = await approval.approve(body.snapshotId, snapshot => { delivered = settle(snapshot) !== false; });
+					if (!delivered) return;
+					if (failure === "stale") { json(res, SNAPSHOT_STALE, 409); return; }
+					if (failure === "in-progress") { json(res, DECISION_IN_PROGRESS, 409); return; }
+					if (failure === "decided") { reviewAlreadyDecided(res); return; }
+				} else {
+					settle();
+				}
 				json(res, { ok: true });
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Failed to process feedback";

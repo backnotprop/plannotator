@@ -3,6 +3,7 @@ import { chmodSync, mkdtempSync, readdirSync, mkdirSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { startReviewServer as startBun } from "./review";
 import { startReviewServer as startPi } from "../../apps/pi-extension/server/serverReview";
 import { gitRuntime } from "./vcs";
@@ -84,6 +85,43 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
         body: JSON.stringify({ key: p.data.key, changes: paths.map(path => ({ path, viewed, fingerprint: p.data.fingerprints[path] })) }),
       });
     }
+
+    test("approval rejects stale source bytes and an obsolete snapshot ID", async () => {
+      const server = await open();
+      const get = async () => (await fetch(`${server.url}/api/diff`)).json();
+      const post = (route: string, body: object) => fetch(`${server.url}/api/${route}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const approve = (snapshotId: string) => post("feedback", { snapshotId, approved: true });
+      const refresh = async () => {
+        const response = await post("diff/switch", { diffType: "since-base", base: "main", hideWhitespace: true });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const original = await get();
+      expect((await get()).snapshotId).toBe(original.snapshotId);
+      writeFileSync(join(cwd, "a.txt"), "other\n");
+      const changed = await approve(original.snapshotId);
+      expect(changed.status).toBe(409);
+      expect(await changed.json()).toMatchObject({ reason: "snapshot-stale" });
+
+      const first = await refresh();
+      const second = await refresh();
+      expect(second.rawPatch).toBe(first.rawPatch);
+      expect(second.snapshotId).not.toBe(first.snapshotId);
+      const old = await approve(first.snapshotId);
+      expect(old.status).toBe(409);
+      expect(await old.json()).toMatchObject({ reason: "snapshot-stale" });
+
+      const responses = await Promise.all([approve(second.snapshotId), approve(second.snapshotId)]);
+      expect(responses.map(res => res.status).sort()).toEqual([200, 409]);
+      const refused = await responses.find(res => res.status === 409)!.json();
+      expect(refused.reason === "decision-in-progress" || refused.code === "already_decided").toBe(true);
+      expect(await server.waitForDecision()).toMatchObject({ approved: true, snapshot: {
+        kind: "vcs", diffType: "since-base", verified: "source",
+        sha256: createHash("sha256").update(second.rawPatch).digest("hex"),
+      } });
+    });
 
     test("PLANNOTATOR_REVIEW_PROGRESS=0 neither reads nor writes progress", async () => {
       // A record from an earlier session must not be served while the opt-out is on.

@@ -191,6 +191,16 @@ describe('image diffs read both sides in each review mode', () => {
       expect(await read(server.url, payload.snapshotId, 'old')).toEqual(MAIN);
       expect(await read(server.url, payload.snapshotId, 'new')).toEqual(BRANCH);
       expect(fake.calls.some((c) => c.args.some((a) => a.includes(`/contents/shot.png?ref=${head}`)))).toBe(true);
+      const approval = await fetch(`${server.url}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approved: true, snapshotId: payload.snapshotId }),
+      });
+      expect(approval.status).toBe(200);
+      expect(await server.waitForDecision()).toMatchObject({
+        approved: true,
+        snapshot: { kind: 'pr', headSha: head, verified: 'head' },
+      });
     }, 30_000);
   }
 });

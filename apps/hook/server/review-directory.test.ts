@@ -181,7 +181,7 @@ for (const bridge of [false, true]) {
       expect(await session.api("/api/code-nav/file?path=src/nested.ts")).toMatchObject({ content: "export const nested = 1;\n" });
       const switched = await session.api("/api/diff/switch", { diffType: `worktree:${worktree}:uncommitted` });
       expect(switched.rawPatch).toContain("switched = 42");
-      await session.api("/api/feedback", { feedback: "Check app.ts.", annotations: [], approved: true });
+      await session.api("/api/feedback", { feedback: "Check app.ts.", annotations: [], approved: true, snapshotId: switched.snapshotId });
       const output = await session.finish();
       expect(output.feedback ?? output.message).toContain(`Review directory: ${worktree}`);
       expect(output.feedback ?? output.message).not.toContain(`Review directory: ${target}`);

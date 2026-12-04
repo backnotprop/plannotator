@@ -101,6 +101,7 @@ import { createPiSessionBridgeHub, PI_INBOX_BRIEFING_CUSTOM_TYPE } from "./pi-se
 import { setupPiInbox } from "./inbox.ts";
 import type { BrowserDecisionSession, PlanReviewBrowserSession, PlanReviewDecision } from "./plannotator-browser.ts";
 import type { AnnotateBundleFile } from "./generated/annotate-bundle.ts";
+import { withReviewedSnapshot } from "./generated/review-approval.ts";
 import {
 	PLANNOTATOR_OUTCOME_REVIEW_POSTED,
 	PLANNOTATOR_TOOL_DESCRIPTION,
@@ -1132,7 +1133,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					sendUserMessageWithCurrentSessionFallback(
 						pi,
 						ctx,
-						withDecisionHeading(tracked, label, composeReviewApprovedMessage("pi", result.feedback, loadConfig())),
+						withDecisionHeading(tracked, label, withReviewedSnapshot(composeReviewApprovedMessage("pi", result.feedback, loadConfig()), result.snapshot)),
 						{ deliverAs: "followUp" },
 						errors.send,
 						origin,
@@ -1158,7 +1159,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				sendUserMessageWithCurrentSessionFallback(
 					pi,
 					ctx,
-					withDecisionHeading(tracked, label, reviewFeedback),
+					withDecisionHeading(tracked, label, withReviewedSnapshot(reviewFeedback, result.snapshot)),
 					{ deliverAs: "followUp" },
 					errors.send,
 					origin,

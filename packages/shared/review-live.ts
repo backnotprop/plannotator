@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withReviewedSnapshot, type ReviewSnapshot } from "./review-approval.ts";
 
 export const REVIEW_LIVE_PREFIX = "/api/live/";
 
@@ -140,10 +141,10 @@ export function reviewLiveSessionOf(env: Record<string, string | undefined>): Re
   return { thread, key, title: env.PLANNOTATOR_REVIEW_LIVE_TITLE || key };
 }
 
-export function reviewLiveDecisionWords(result: { approved: boolean; feedback: string; exit?: boolean }): string | null {
+export function reviewLiveDecisionWords(result: { approved: boolean; feedback: string; exit?: boolean; snapshot?: ReviewSnapshot }): string | null {
   if (result.exit) return null;
   const feedback = result.feedback.trim();
-  if (result.approved) return feedback ? `I approved the review, with notes:\n\n${feedback}` : "I approved the review.";
+  if (result.approved) return withReviewedSnapshot(feedback ? `I approved the review, with notes:\n\n${feedback}` : "I approved the review.", result.snapshot);
   return feedback || null;
 }
 
