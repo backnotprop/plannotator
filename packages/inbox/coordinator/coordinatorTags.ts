@@ -9,7 +9,7 @@
  * In the window's main bundle, tiny; no read and no state for a pane that is not a coordinator's chat.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { isCoordinatorStartAgent } from '../../shared/inbox/coordinator-fields';
+import { isCoordinatorStartAgent } from '../../shared/inbox/coordinator-agents';
 import { inboxApi } from '../api';
 import { TAG_READERS_GROUP, type TagOption } from '../tags';
 
