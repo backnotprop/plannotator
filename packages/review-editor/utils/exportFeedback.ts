@@ -210,9 +210,9 @@ function quoteBlock(text: string): string {
   return text.trim().split('\n').map((line) => `> ${line}`).join('\n');
 }
 
-/** The words a comment on a guide's prose was made on, as a Markdown quote. */
-export function guideProseQuote(anchor: GuideProseAnchor): string {
-  return `${quoteBlock(anchor.originalText)}\n`;
+/** The words a comment on a guide's prose was made on, as a Markdown quote and a blank line; '' without one. */
+export function guideProseQuote(anchor: GuideProseAnchor | undefined): string {
+  return anchor ? `${quoteBlock(anchor.originalText)}\n\n` : '';
 }
 
 /**
@@ -384,10 +384,17 @@ function renderGuideProseComments(annotations: CodeAnnotation[]): string {
   for (const chapter of chapters) {
     output += `### ${chapter || 'Overview'}\n\n`;
     for (const ann of byChapter.get(chapter)!) {
-      output += `${guideProseQuote(ann.guideProse!)}\n${renderGeneralComment(ann)}`;
+      output += `${guideProseQuote(ann.guideProse)}${renderGeneralComment(ann)}`;
     }
   }
   return output;
+}
+
+/** Review-level comments: the plain ones under Global comments, then those on the guide's prose. */
+function renderReviewLevelComments(general: CodeAnnotation[]): string {
+  const plain = general.filter(a => !a.guideProse);
+  const onGuide = general.filter(a => a.guideProse);
+  return (plain.length > 0 ? renderGeneralComments(plain) : '') + (onGuide.length > 0 ? renderGuideProseComments(onGuide) : '');
 }
 
 function groupByFile(annotations: CodeAnnotation[]): Map<string, CodeAnnotation[]> {
@@ -447,11 +454,7 @@ export function exportReviewFeedback(
   // section, first, and group only the rest by file.
   const general = annotations.filter(a => (a.scope ?? 'line') === 'general');
   const placed = annotations.filter(a => (a.scope ?? 'line') !== 'general');
-  const onGuide = general.filter(a => a.guideProse);
-  const plainGeneral = general.filter(a => !a.guideProse);
-  const generalSection =
-    (plainGeneral.length > 0 ? renderGeneralComments(plainGeneral) : '') +
-    (onGuide.length > 0 ? renderGuideProseComments(onGuide) : '');
+  const generalSection = renderReviewLevelComments(general);
 
   const prUrls = new Set(placed.map(a => a.prUrl).filter(Boolean));
   const isMultiPR = prUrls.size > 1;

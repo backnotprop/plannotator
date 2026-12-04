@@ -5252,7 +5252,7 @@ const ReviewApp: React.FC = () => {
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);
-    if (!prose) countToolbarAction('global_comment'); // the highlighter counts a prose comment itself
+    countToolbarAction('global_comment');
     return true;
   }, [identity, addCodeAnnotationsWithHistory, busyWithDecision, submitted, localDraftTarget]);
 

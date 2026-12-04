@@ -15,8 +15,9 @@ import { GuideSectionSkeleton } from '@plannotator/guide-viewer/GuideSkeleton';
 import { GuideView } from '@plannotator/guide-viewer/GuideView';
 import { ReviewGuideHost } from './ReviewGuideHost';
 import { GuideGlobalCommentPopover } from './GuideGlobalCommentPopover';
-import { GuideProseComments } from './GuideProseComments';
-import type { GuideGlobalComments, GuideProseWhere } from '@plannotator/guide-viewer/host';
+import { useGuideProseRenderer } from './GuideProseComments';
+import type { GuideGlobalComment, GuideGlobalComments } from '@plannotator/guide-viewer/host';
+import type { CodeAnnotation } from '@plannotator/ui/types';
 import type { GuideProseComment } from '../../reviewDecision';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
@@ -60,6 +61,11 @@ interface GuideScreenProps {
   barSlot?: HTMLElement | null;
   /** AI features are off: the landing page lists the saved guides only, with no launch. */
   launchOff?: boolean;
+}
+
+/** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose. */
+function toGuideGlobalComment(a: CodeAnnotation): GuideGlobalComment {
+  return { id: a.id, text: a.text ?? '', ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) };
 }
 
 /**
@@ -250,22 +256,15 @@ function ActiveGuide({
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
-}: {
+}: Pick<
+  GuideScreenProps,
+  'jobs' | 'capabilities' | 'launchJob' | 'onOpenFixedGuide' | 'onOpenSavedGuide' | 'onMarkFilesViewed' | 'viewedReady' | 'onAddGlobalComment' | 'onShowGlobalComment' | 'barSlot'
+> & {
   jobId: string;
-  jobs: AgentJobInfo[];
   /** A LATER guide job (different id, newer than `jobId`) that failed or was
    *  killed — surfaced as a slim strip above the still-good guide rather than
    *  silently dropped. Null when nothing newer has failed. */
   failedJob: AgentJobInfo | null;
-  capabilities: AgentCapabilities | null;
-  launchJob: (params: AgentLaunchParams) => Promise<AgentJobInfo | null>;
-  onOpenFixedGuide?: (jobId: string) => void;
-  onOpenSavedGuide?: (jobId: string) => void;
-  onMarkFilesViewed?: (paths: string[]) => void;
-  viewedReady: boolean;
-  onAddGlobalComment?: (text: string, prose?: GuideProseComment) => boolean | void;
-  onShowGlobalComment?: (id: string) => void;
-  barSlot?: HTMLElement | null;
 }) {
   const { guide, loading, error, reviewed, toggleReviewed, markReviewed, retry } = useGuideData(jobId);
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
@@ -281,7 +280,7 @@ function ActiveGuide({
   const generalAnnotations = useMemo(() => state.allAnnotations.filter((a) => a.scope === 'general'), [state.allAnnotations]);
   const globalComments = useMemo<GuideGlobalComments>(
     () => ({
-      comments: generalAnnotations.map((a) => ({ id: a.id, text: a.text ?? '', ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) })),
+      comments: generalAnnotations.map(toGuideGlobalComment),
       ...(onAddGlobalComment ? { onAdd: setGlobalAnchor } : {}),
       ...(onShowGlobalComment ? { onSelect: onShowGlobalComment } : {}),
       selectedId: state.selectedAnnotationId,
@@ -289,21 +288,7 @@ function ActiveGuide({
     [generalAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId],
   );
   // Words selected in the overview's or a chapter's text: global comments that carry the quote.
-  const proseAnnotations = useMemo(() => generalAnnotations.filter((a) => a.guideProse), [generalAnnotations]);
-  const renderProse = useCallback(
-    (prose: React.ReactNode, where: GuideProseWhere) => (
-      <GuideProseComments
-        where={where}
-        annotations={proseAnnotations}
-        onAdd={onAddGlobalComment}
-        onSelect={onShowGlobalComment ? (id) => id && onShowGlobalComment(id) : undefined}
-        selectedId={state.selectedAnnotationId}
-      >
-        {prose}
-      </GuideProseComments>
-    ),
-    [proseAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId],
-  );
+  const renderProse = useGuideProseRenderer(generalAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId);
   // Ticking a section "Reviewed" also marks its files viewed (#1786) once every
   // chapter that shows a file is ticked; un-ticking leaves viewed marks alone.
   // See filesViewedByTickingSection for the rule.
