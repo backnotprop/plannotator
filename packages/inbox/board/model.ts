@@ -18,6 +18,7 @@
  */
 
 import { projectMachineLabels } from '../projectLabels';
+import { DAY_OPTIONS, formatDate } from '@plannotator/core/inbox-format';
 import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
@@ -569,7 +570,7 @@ export function refState(data: Pick<ForgeRefCardData, 'state' | 'kind' | 'closed
 
 function dayOfMonth(iso: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return Number.isNaN(date.getTime()) ? '' : formatDate(date, DAY_OPTIONS);
 }
 
 /**

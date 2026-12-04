@@ -8,6 +8,7 @@
 import { inboxPullLabel, inboxPullRefOfKey, type InboxPull, type InboxPullChecks, type InboxPullPlatform, type InboxPullReview } from "./inbox-pulls";
 import { authorOf, forkWords, pullTitleLine, pullUrl, safeBranch } from "./inbox-pull-handoff";
 import { SHIP_INSTRUCTION, SHIP_NOTE_WAKE_INSTRUCTION, shipWakeLines } from "./inbox-ship-words";
+import { DAY_OPTIONS, TIME_OPTIONS, formatDate } from "./inbox-format";
 
 export type InboxShipState = "shipping" | "stuck" | "merged" | "stopped";
 
@@ -355,7 +356,8 @@ export function shipTimeWords(iso: string, now: Date = new Date()): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   const today = at.toDateString() === now.toDateString();
-  return today ? at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  // The window's ship log only (the person's locale); no agent reads it.
+  return formatDate(at, today ? TIME_OPTIONS : DAY_OPTIONS);
 }
 
 /** A merged ship shows on its row this long, then the row is as it was. */

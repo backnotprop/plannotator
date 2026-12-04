@@ -46,24 +46,57 @@ export function inboxStoredAgentName(raw: string | null | undefined): string | n
   return name ? name : null;
 }
 
-const TIME = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const DAY_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-const FULL = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+/**
+ * Every date and time a PERSON reads in the window goes through here: the platform's Intl.DateTimeFormat in the
+ * runtime's own locale (the browser's), so the 12- or 24-hour clock, month names and day-month order follow the
+ * person's setting ("2:20 PM" and "Oct 3" in en-US, "14:20" and "3 oct." in fr-FR). `locale` is for tests and
+ * callers that must pin one; absent, the runtime's default. Never for what an agent reads (tool output, wake lines,
+ * exported files): those keep their own fixed formats. Formatters are cached: building one per call is slow in lists.
+ */
+const DATE_FORMATS = new Map<string, Intl.DateTimeFormat>();
+export function dateFormat(options: Intl.DateTimeFormatOptions, locale?: string): Intl.DateTimeFormat {
+  const key = `${locale ?? ''}\u0000${JSON.stringify(options)}`;
+  let format = DATE_FORMATS.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    DATE_FORMATS.set(key, format);
+  }
+  return format;
+}
+
+/** One date or time in the person's locale with Intl's options; '' for a date that is not one. */
+export function formatDate(at: Date | number | string, options: Intl.DateTimeFormatOptions, locale?: string): string {
+  const date = at instanceof Date ? at : new Date(at);
+  return Number.isNaN(date.getTime()) ? '' : dateFormat(options, locale).format(date);
+}
+
+export const TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };
+export const DAY_OPTIONS: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+export const DAY_YEAR_OPTIONS: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+const FULL_OPTIONS: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' };
+// Counts stay en-US for now: this change is about dates and times; a count's separators are another change.
 const COUNT = new Intl.NumberFormat('en-US');
 
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 /** "Oct 3" this year, "Sep 2, 2025" another year: a day that never reads as this year's when it is not. */
-function dayOf(date: Date, now: Date): string {
-  return date.getFullYear() === now.getFullYear() ? DAY.format(date) : DAY_YEAR.format(date);
+function dayOf(date: Date, now: Date, locale?: string): string {
+  return dateFormat(date.getFullYear() === now.getFullYear() ? DAY_OPTIONS : DAY_YEAR_OPTIONS, locale).format(date);
+}
+
+/**
+ * "Oct 3, 10:42 AM" this year, "Sep 2, 2025, 10:42 AM" another: the day and the time, each in the locale's own
+ * format, joined by a comma. Not one combined Intl format: en-US's reads "Oct 3 at 10:42 AM", and en-US stays as it was.
+ */
+function dayAndTime(date: Date, now: Date, locale?: string): string {
+  return `${dayOf(date, now, locale)}, ${dateFormat(TIME_OPTIONS, locale).format(date)}`;
 }
 
 /** "10:42 AM" today, "Oct 3" before, "Sep 2, 2025" in another year. */
-export function shortTime(iso: string, now: Date = new Date()): string {
+export function shortTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return sameDay(date, now) ? TIME.format(date) : dayOf(date, now);
+  return sameDay(date, now) ? dateFormat(TIME_OPTIONS, locale).format(date) : dayOf(date, now, locale);
 }
 
 /**
@@ -71,16 +104,15 @@ export function shortTime(iso: string, now: Date = new Date()): string {
  * "Oct 10, 8:22 PM" another day, "Sep 2, 2025, 8:22 PM" another year. A
  * yesterday's message and today's reply never both read "8:22 PM".
  */
-export function whenTime(iso: string, now: Date = new Date()): string {
+export function whenTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return sameDay(date, now) ? TIME.format(date) : `${dayOf(date, now)}, ${TIME.format(date)}`;
+  return sameDay(date, now) ? dateFormat(TIME_OPTIONS, locale).format(date) : dayAndTime(date, now, locale);
 }
 
 /** "Friday, October 10, 2026 at 8:22 PM": the whole moment, for a time's hover text. */
-export function fullTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : FULL.format(date);
+export function fullTime(iso: string, locale?: string): string {
+  return formatDate(iso, FULL_OPTIONS, locale);
 }
 
 /** "1,284": a count with its thousands separated. */
@@ -89,26 +121,31 @@ export function formatCount(n: number): string {
 }
 
 /** "today", "yesterday", else "Oct 3": a day in a sentence ("Asked by Claude Code, today"). */
-export function dayWords(iso: string, now: Date = new Date()): string {
+export function dayWords(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((start(now) - start(date)) / 86_400_000);
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
-  return dayOf(date, now);
+  return dayOf(date, now, locale);
 }
 
 /** "Oct 3, 10:42 AM": a day and a time ("Sep 2, 2025, 10:42 AM" in another year). */
-export function dateTime(iso: string, now: Date = new Date()): string {
+export function dateTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : `${dayOf(date, now)}, ${TIME.format(date)}`;
+  return Number.isNaN(date.getTime()) ? '' : dayAndTime(date, now, locale);
 }
 
 /** Always the clock time ("10:42 AM"), for lines that say when within a thread. */
-export function clockTime(iso: string): string {
+export function clockTime(iso: string, locale?: string): string {
+  return formatDate(iso, TIME_OPTIONS, locale);
+}
+
+/** "Oct 3" this year, "Sep 2, 2025" another year: the day alone. */
+export function dayDate(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : TIME.format(date);
+  return Number.isNaN(date.getTime()) ? '' : dayOf(date, now, locale);
 }
 
 /** "2 questions" from two up (the count in plain words); nothing for one or none. */
