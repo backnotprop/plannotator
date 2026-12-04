@@ -47,6 +47,7 @@ import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpener
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
+import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
@@ -291,7 +292,7 @@ export const SEND_ROUTING_FIELDS = {
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext {
   store: InboxStore;
-  /** The Inbox's base URL, `http://localhost:<port>/`. */
+  /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -669,6 +670,8 @@ export async function sendProject(
     const far = parent ? null : (context.farThreadMachine?.(input.reply_to) ?? null);
     if (far) throw new InboxError("thread_on_other_machine", farReplyRefusal(input.reply_to, far));
     if (!parent) throw new InboxError("message_not_found", `No message ${input.reply_to}.`);
+    // Before attachments are kept: the store refuses it too (store.ts `sendMessage`).
+    if (context.store.ghostParentOf(parent.thread_id)) throw new InboxError("validation_error", SWARM_GHOST_SEND_REFUSED, { field: "reply_to" });
     return context.store.project(parent.project_id)!;
   }
   if (!input.project_path) {

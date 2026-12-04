@@ -18,6 +18,7 @@ import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewR
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
+import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
 import type { InboxSteps } from "./inbox-steps";
@@ -44,6 +45,7 @@ export * from "./inbox-delivery";
 export * from "./inbox-codex";
 export * from "./inbox-qwen";
 export * from "./inbox-muse";
+export * from "./inbox-vibe";
 export * from "./inbox-t3";
 export * from "./inbox-antigravity";
 // The Board's cards (approval "inbox-board"), the same way.
@@ -495,6 +497,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   antigravity: "Antigravity",
   cline: "Cline",
   muse: "Muse Code",
+  "mistral-vibe": "Vibe",
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
   orca: "Orca",
@@ -712,6 +715,8 @@ export interface InboxMessage {
    * never listed in the thread (as the 👍's note). Absent otherwise.
    */
   moved_note?: InboxMovedNote | null;
+  /** On a ghost thread's root (Swarm, inbox-swarm-types.ts): the thread it belongs to. Absent otherwise. */
+  ghost_of?: string;
   /**
    * On a person's reopened note: the questions an Undo of Mark read opened
    * again after a set-aside note had named them. Absent on every other message.
@@ -860,6 +865,12 @@ export interface InboxMessage {
    * failed turn's (`turn_error`), which notifies. Absent otherwise. Additive.
    */
   launch_note?: true;
+  /**
+   * A swarm's plan card (docs/agent-guides/inbox-swarm.md): the agent reply its first `swarm propose` wrote. Its body
+   * is the plan as plain words, for any reader that does not know the card; the window draws the swarm's plan in its
+   * place while Swarm is on. Written only by the Inbox itself. Absent otherwise. Additive.
+   */
+  swarm_plan?: true;
   /**
    * A guided review this message carries (submit_guide, PLAN step 5): the
    * snapshot is a content-addressed blob, `inbox/blobs/<sha256>`. Absent on
@@ -1204,6 +1215,8 @@ export interface InboxTag {
    * wake there, and takes that session's answer from there only. Absent for this computer's own sessions.
    */
   machine?: string;
+  /** In a swarm's ghost thread: this member's own cloud wake (elsewhere a message has one, `InboxMessage.cloud_wake`). */
+  cloud_wake?: InboxCloudWake | null;
 }
 
 /** How many sessions one reply may tag: any number (through 0.28.61, at most 8, for no stated reason). Kept so an importer still builds. */
@@ -1387,14 +1400,16 @@ export interface InboxAddressee {
 /**
  * Launch (start an agent from compose): the agents the Inbox can start a
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Codex
- * (`codex app-server`, owned by the Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox). Each can also start
- * in Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
+ * (`codex app-server`, owned by the Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe
+ * (`vibe-acp`, owned by the Inbox). Each but Mistral Vibe can also start in Rex or in T3 Code instead of in the
+ * background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
   | "pi"
   | "codex"
-  | "opencode";
+  | "opencode"
+  | "mistral-vibe";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {
@@ -2679,6 +2694,8 @@ export interface InboxThread {
   /** The thread's name, or null for an unnamed thread. */
   thread_name: string | null;
   resolved_at: string | null;
+  /** The window's read only, with the experimental switch `swarm` on: the thread's swarm (inbox-swarm-types.ts). */
+  swarm?: InboxThreadSwarm;
   /**
    * The window's read only (`GET /api/inbox/threads/:id`): the seq of the
    * archive line of a resolved thread, null for an open one. A message whose
@@ -2712,7 +2729,7 @@ export interface InboxThread {
  * (inbox-scheduled-types.ts). A reader that does not know a kind
  * skips its lines.
  */
-export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled";
+export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "swarm";
 
 /** One line of the store: a full snapshot of one record. */
 export type InboxLine =
@@ -2724,7 +2741,8 @@ export type InboxLine =
   | { v: 1; seq: number; at: string; kind: "steps"; id: string; record: InboxSteps }
   | { v: 1; seq: number; at: string; kind: "initiative"; id: string; record: InboxInitiative }
   | { v: 1; seq: number; at: string; kind: "thread_pull"; id: string; record: InboxThreadPull }
-  | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread };
+  | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread }
+  | { v: 1; seq: number; at: string; kind: "swarm"; id: string; record: InboxSwarmRecord };
 
 // ─────────────────────────────── Health ───────────────────────────────
 
@@ -3119,6 +3137,10 @@ export const INBOX_ROWS_OPTIONS = [
   // list, threads and pickers. A face picked for one agent stays. Agent icons is one three-way choice: each agent's
   // own (neither), from the project name (this), or hidden (`hideAgents`, which wins).
   "agentProjectIcons",
+  // "Computer names on projects" off (the owner, 2026-12-01: a setting, on by default), off by default, so a look saved
+  // before it keeps every linked computer's name on its projects: a project on another computer reads bare unless
+  // another project reads the same name (`projectMachineLabels`). No rival.
+  "hideMachineNames",
 ] as const;
 export type InboxRowsOption = (typeof INBOX_ROWS_OPTIONS)[number];
 

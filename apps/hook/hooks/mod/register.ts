@@ -164,7 +164,7 @@ import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
 import { inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { COMMANDS, debugAppendArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
+import { COMMANDS, debugAppendArgv, hostPidArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
 import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
@@ -190,10 +190,28 @@ function hexOf(bytes: Uint8Array): string {
 
 /** Debug lines waiting to be appended; at most this many are kept while an append runs. */
 const DEBUG_PENDING_MAX = 500
-let debugPending: string[] = []
+let debugPending: { at: string; text: string }[] = []
 let debugAppending = false
-/** Tells this process's lines apart from another's in the shared log. */
+/** Tells this module load's lines apart from another's in the shared log (a reload makes a new one). */
 let debugTag: string | null = null
+/**
+ * The pid of the Claude Code process this module runs in, beside the tag (#4208): the same pid under two tags is a
+ * reloaded module, two pids are two processes. Asked of the shell twice, as `knowHostPid` (controller.ts) does: `?`
+ * when the answers differ or there is none (Git Bash).
+ */
+let debugPid: Promise<string> | null = null
+function debugPidOf($: Engine): Promise<string> {
+  debugPid ??= (async () => {
+    const ask = async () => {
+      const result = await $.process.run(hostPidArgv(), { timeoutMs: 5_000 }).catch(() => null)
+      const text = result && result.exitCode === 0 ? String(result.stdout).trim() : ''
+      return /^\d+$/.test(text) && text !== '1' ? text : null
+    }
+    const first = await ask()
+    return first !== null && first === (await ask()) ? first : '?'
+  })()
+  return debugPid
+}
 
 /** This plugin's name: what `$.prompt.submit` stamps as the origin of our prompts. */
 const PLUGIN_NAME = 'plannotator'
@@ -325,7 +343,7 @@ function hostOf($: Engine, debugPath: string | null): Host {
     debug: (text) => {
       if (!debugPath) return
       debugTag ??= hexOf(crypto.getRandomValues(new Uint8Array(3)))
-      debugPending.push(`${new Date().toISOString()} [${debugTag}] ${text}`)
+      debugPending.push({ at: new Date().toISOString(), text })
       if (debugPending.length > DEBUG_PENDING_MAX) debugPending.splice(0, debugPending.length - DEBUG_PENDING_MAX)
       if (debugAppending) return
       // Appended (O_APPEND, launch.ts DEBUG_APPEND_SCRIPT), one batch at a
@@ -334,8 +352,9 @@ function hostOf($: Engine, debugPath: string | null): Host {
       debugAppending = true
       void (async () => {
         try {
+          const tag = `[${debugTag} pid ${await debugPidOf($).catch(() => '?')}]`
           while (debugPending.length > 0) {
-            const batch = debugPending
+            const batch = debugPending.map(({ at, text }) => `${at} ${tag} ${text}`)
             debugPending = []
             await $.process.run(debugAppendArgv(debugPath), { stdin: `${batch.join('\n')}\n`, timeoutMs: 5_000 }).catch(() => undefined)
           }
@@ -772,7 +791,10 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
-      continues: async () => [...new Set([...(await forkedFrom.read()), ...(await continuedIn.read())])],
+      continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
+      // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
+      // this session their items even while their old id still polls.
+      handedOver: () => continuedIn.handedOver(),
       place: () => placeOf($),
       // The Orca chat this session is: only Orca's own chat session (`panel` sorts out a nested run's inherited id).
       ...(settings.panel && settings.entrypoint === 'orca' ? { orcaChat: () => orcaChatOf($) } : {}),
@@ -787,6 +809,9 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     instance.carryQueued(previous)
     instance.inbox?.setInboxOff(offState.off)
     mod = instance
+    // Debug log only (#4208): the session this module serves now and before. Each line carries its module's tag, so
+    // two processes on one conversation, or one process moving between its ids, read apart.
+    if (settings.debugPath) host.debug(`inbox: this module serves session ${String(sessionId)} now (before: ${previous ? previous.session.sessionId : 'none'})`)
     if (offState.off) await noteSessionOff($, instance, true)
     // Beside the tag, for the same session: the project its shell's `plannotator inbox call` / `card` file under.
     // Not awaited: every hook (ExitPlanMode included) waits on this switch, and the turn start and each Bash call export again.

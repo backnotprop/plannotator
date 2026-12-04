@@ -11,7 +11,10 @@ import { renderInlineMarkdown } from './renderInlineMarkdown';
 
 const hasDom = typeof document !== 'undefined';
 
+let rendererProps: Record<string, unknown>[] = [];
+
 function FakeDiffRenderer(props: Record<string, unknown>) {
+  rendererProps.push(props);
   const files = props.files as DiffFile[];
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
@@ -29,7 +32,7 @@ const GUIDE: CodeGuideData = {
   },
   sections: [
     { title: 'Retry budget', overview: 'Read with [the tests](chapter:3).', diffs: [{ file: 'src/deliver.ts', summary: 'Asks for a budget.' }] },
-    { title: 'Backoff curve', overview: 'The curve.', diffs: [{ file: 'src/backoff.ts', summary: 'The curve.' }] },
+    { title: 'Backoff curve', overview: 'The curve, [its table](code:src/backoff.ts#L3-L5) and [the file](code:src/backoff.ts).', diffs: [{ file: 'src/backoff.ts', summary: 'The curve.' }] },
     { title: 'Prose only', overview: 'Context.', diffs: [] },
   ],
   reviewed: [false, false, false],
@@ -50,6 +53,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  rendererProps = [];
   if (root !== null) await act(async () => root?.unmount());
   root = null;
   host?.remove();
@@ -117,15 +121,22 @@ describe('guide overview (format version 2)', () => {
     expect(plain).toEqual(['symbol:computeBackoff', 'code:docs/notes.md']);
   });
 
-  test.skipIf(!hasDom)('a code link reveals its file; a chapter link with files reveals its first file', async () => {
-    const revealed: string[] = [];
-    await mount(<View guide={GUIDE} value={hostValue({ onRevealFile: (p) => revealed.push(p) })} />);
-    const click = async (href: string) => {
-      const button = overviewEl()!.querySelector(`button[data-guide-link="${href}"]`) as HTMLButtonElement;
+  test.skipIf(!hasDom)('a code link reveals its file at its lines; a chapter link with files reveals its first file', async () => {
+    const revealed: unknown[][] = [];
+    await mount(<View guide={GUIDE} value={hostValue({ onRevealFile: (...args) => revealed.push(args) })} />);
+    const click = async (href: string, within: Element = overviewEl()!) => {
+      const button = within.querySelector(`button[data-guide-link="${href}"]`) as HTMLButtonElement;
       await act(async () => button.click());
     };
     await click('code:src/deliver.ts#L2');
-    expect(revealed).toEqual(['src/deliver.ts']);
+    const chapter = host!.querySelector('[data-guide-section="1"]')!;
+    await click('code:src/backoff.ts#L3-L5', chapter);
+    await click('code:src/backoff.ts', chapter);
+    expect(revealed).toEqual([
+      ['src/deliver.ts', { start: 2, end: 2 }],
+      ['src/backoff.ts', { start: 3, end: 5 }],
+      ['src/backoff.ts', undefined],
+    ]);
     // Chapter 2 has a file: a link to it would reveal it. Chapter 3 is prose only: it scrolls to the card.
     const scrolled: string[] = [];
     const proto = (globalThis as { HTMLElement: typeof HTMLElement }).HTMLElement.prototype as HTMLElement & { scrollIntoView: unknown };
@@ -139,6 +150,14 @@ describe('guide overview (format version 2)', () => {
       proto.scrollIntoView = original as typeof proto.scrollIntoView;
     }
     expect(scrolled).toEqual(['2']);
+  });
+
+  test.skipIf(!hasDom)('without a host channel, a code link hands its lines to the file renderer', async () => {
+    await mount(<View guide={GUIDE} value={hostValue()} />);
+    const button = host!.querySelector('[data-guide-section="1"] button[data-guide-link="code:src/backoff.ts#L3-L5"]') as HTMLButtonElement;
+    await act(async () => button.click());
+    const targets = rendererProps.map((props) => props.fileScrollTarget).filter(Boolean);
+    expect(targets.at(-1)).toEqual({ filePath: 'src/backoff.ts', token: 1, lines: { start: 3, end: 5 } });
   });
 
   test.skipIf(!hasDom)('chapter links work in chapter overviews too', async () => {

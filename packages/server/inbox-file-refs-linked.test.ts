@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { diagramReplyTarget, diagramThreadReply } from "../inbox/ask/diagramThreadReply";
 import { artifactKey, threadArtifacts } from "../inbox/artifacts";
 import { diagramFileAsk } from "../inbox/ask/sideSource";
+import { diagramFileProvenance, diagramPartQuote } from "../inbox/ask/diagramPartActions";
 import type { AttachmentView } from "../inbox/api";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -215,6 +216,24 @@ describe("a file a message names, on a linked machine's thread, two real Inboxes
         expect(onOwner.annotations).toContainEqual(expect.objectContaining({
           attachment_id: attachment.id, version: attachment.sent_sha256, annotation: expect.objectContaining({ diagramAnchor: anchor }),
         }));
+        // A part's Reply (ask/diagramPartActions.tsx): the part quoted into the reply box goes through the forward as
+        // the reply's quote, and the agent there reads every word of it under the lead.
+        const partWords = diagramPartQuote({ part: { kind: "panel", id: "queue", title: "Queue", refs: [] } as never, title: `Delivery on ${there.name}`, assetId: "" },
+          diagramFileProvenance(attachment, attachment.sent_sha256));
+        const before = await (await windowGet(here, `${remote}/threads/${thread}`)).json();
+        const quoted = await windowPost(here, `${remote}/messages/${attachment.message_id}/reply`, {
+          idempotency_key: crypto.randomUUID(), words: "Why does the queue wait?", quote: { of: attachment.message_id, words: partWords }, seen_through_seq: before.cursor,
+        });
+        expect(quoted.status, await quoted.clone().text()).toBe(200);
+        const readQuoted = await client.callTool({ name: "read_thread", arguments: { thread_id: thread, format: "full" } });
+        const partReply = (readQuoted.structuredContent as Json).thread.messages.at(-1);
+        expect(partReply.author.kind).toBe("person");
+        expect(partReply.body).toContain(`Replying to these words in your message`);
+        expect(partReply.body).toContain("> panel: Queue (queue)");
+        expect(partReply.body).toContain(`> Diagram: Delivery on ${there.name}`);
+        expect(partReply.body).toContain(`> Diagram file: ${attachment.path}`);
+        expect(partReply.body).toContain(`> Attachment: ${attachment.id}`);
+        expect(partReply.body).toContain("Why does the queue wait?");
       } finally {
         await client.close();
       }

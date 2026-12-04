@@ -221,13 +221,16 @@ test.skipIf(!hasDom)('the tab counts threads with news the person has not looked
   await until(() => document.title === '(2) Plannotator Inbox' && iconLabel() === '2', 'the agent message counted');
   expect(badges.at(-1)).toBe(2);
 
-  // Opening it is the look: the count falls.
+  // Opening it is the look: the count falls. With a thread open, its name leads the title, after the count.
+  const subjects = new Map((await serverRows()).map((r) => [r.thread_id, r.subject]));
+  expect(subjects.get(fresh)).toBeTruthy();
+  expect(subjects.get(world.stopped)).toBeTruthy();
   openThread(fresh);
-  await until(() => document.title === '(1) Plannotator Inbox' && iconLabel() === '1', 'the opened thread cleared');
+  await until(() => document.title === `(1) ${subjects.get(fresh)} · Plannotator Inbox` && iconLabel() === '1', 'the opened thread cleared');
 
-  // Opening the last one: no prefix, the plain icon again.
+  // Opening the last one: no count prefix, the plain icon again.
   openThread(world.stopped);
-  await until(() => document.title === 'Plannotator Inbox' && iconHref() === '/favicon.ico', 'the plain tab');
+  await until(() => document.title === `${subjects.get(world.stopped)} · Plannotator Inbox` && iconHref() === '/favicon.ico', 'the plain tab');
   expect(badges.at(-1)).toBe('clear');
 });
 

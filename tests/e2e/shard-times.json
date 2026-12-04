@@ -227,8 +227,11 @@
   "inbox-review-risk-bars.spec.ts": 30,
   "inbox-review-selection-bar.spec.ts": 39,
   "inbox-review-stays-open.spec.ts": 120,
+  "inbox-reviews-bulk.spec.ts": 18,
+  "inbox-reviews-docket.spec.ts": 20,
   "inbox-reviews-on-this-computer.spec.ts": 8,
   "inbox-reviews-open-any-branch.spec.ts": 10,
+  "inbox-reviews-reviewed.spec.ts": 18,
   "inbox-reviews-settings.spec.ts": 6,
   "inbox-root-scroll.spec.ts": 12,
   "inbox-routine-editor.spec.ts": 14,
@@ -276,6 +279,8 @@
   "inbox-stale-page-webkit.spec.ts": 20,
   "inbox-starred-pills.spec.ts": 9,
   "inbox-supersede-read-webkit.spec.ts": 9,
+  "inbox-swarm-add-linked.spec.ts": 90,
+  "inbox-swarm.spec.ts": 40,
   "inbox-tag-across-computers.spec.ts": 120,
   "inbox-tag-colors.spec.ts": 4,
   "inbox-tag-handoff.spec.ts": 42,
@@ -292,6 +297,7 @@
   "inbox-thread-links.spec.ts": 80,
   "inbox-thread-panel.spec.ts": 28,
   "inbox-thread-parity.spec.ts": 1,
+  "inbox-thread-pull-review-line.spec.ts": 8,
   "inbox-thread-pulls-phone-sheet.spec.ts": 4,
   "inbox-thread-scroll-return.spec.ts": 101,
   "inbox-thread-sessions.spec.ts": 5,
@@ -357,5 +363,7 @@
   "vscode-guides-sanitize.spec.ts": 9,
   "compact-navigation-scroll.spec.ts": 20,
   "compact-panel-swipe.spec.ts": 60,
-  "review-semantic-pool.spec.ts": 8
+  "review-semantic-pool.spec.ts": 8,
+  "inbox-thread-picker.spec.ts": 25,
+  "inbox-thread-picker-machines.spec.ts": 35
 }

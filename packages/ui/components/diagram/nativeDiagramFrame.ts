@@ -7,11 +7,15 @@ import { fitWidthInHost, type ContentSize, type FitWidth } from './useDiagramVie
  */
 export const FRAME_FIT: FitWidth = {
   pad: 12,
-  // The zoom strip and Ask AI: 40 to 46 px tall, 10 to 16 px above the frame's bottom, then 4 px of air.
+  // The band the zoom strip and Ask AI stand in, at every width: the touch-sized strip of a narrow frame is 46 px tall,
+  // 10 px above the frame's bottom, then 4 px of air; a wider frame's slim strip (28 px, 8 px up) keeps the same band,
+  // so a note has the room under a part it had before (nativeNotePlacement.test.ts).
   bottom: 60,
   // A drawing narrower than the frame stays at its own size (its words at the size it was drawn), centred.
   maxScale: 1,
 };
+/** The widest frame whose zoom strip is touch-sized (nativeDiagramReview.css, `@container (max-width: 640px)`). */
+export const FRAME_NARROW_MAX = 640;
 /** Room for a note, a reference card and the Ask AI drawer, however flat the drawing. */
 export const FRAME_MIN_HEIGHT = 192;
 /** Below a page-filling frame, this much of the scroll area stays clear. */

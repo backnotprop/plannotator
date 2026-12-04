@@ -9,7 +9,7 @@
  * - The filter on top takes no focus when the sheet opens, so the keyboard stays down and the list has the screen;
  *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ and Enter work from it, as in ToPicker.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
@@ -31,6 +31,9 @@ export function PhoneToSheet({
   host,
   machines,
   opensOn,
+  checked,
+  onAdd,
+  aside,
 }: {
   open: boolean;
   groups: readonly ComposeGroup[];
@@ -48,6 +51,12 @@ export function PhoneToSheet({
   machines?: readonly ToMachine[];
   /** The machine the chips open on. */
   opensOn?: string;
+  /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
+  checked?: ReadonlySet<string>;
+  /** Given: each running row not picked carries Add an agent's `+` at its end, which adds it beside To (swarm/useSwarmPicks.tsx). */
+  onAdd?: (target: ComposeTarget, machine: string | null) => void;
+  /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
+  aside?: ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
@@ -103,7 +112,7 @@ export function PhoneToSheet({
   const indexOf = new Map(options.map((o, i) => [o.key, i]));
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }}>
+    <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }} aside={aside}>
       <div className="ib-sheet-body" onKeyDown={onKey}>
         <label className="ib-sheet-filter">
           <Icon name="search" size={18} />
@@ -169,7 +178,7 @@ export function PhoneToSheet({
                 />
               );
             }
-            const on = toItemOn(item, selected, typing);
+            const on = toItemOn(item, selected, typing) || (item.type === 'session' && !!checked?.has(item.key));
             const check = on && <Icon name="check" size={18} className="ib-sheet-check" />;
             if (item.type === 'start') {
               const s = item.start;
@@ -194,6 +203,24 @@ export function PhoneToSheet({
             const agent = hostLabel(target.host, target.runtime);
             const time = target.started_at ? whenTime(target.started_at) : null;
             const asleep = item.machine.asleep;
+            const state = parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null;
+            const add = onAdd && !on && !asleep && (
+              <button
+                type="button"
+                className="ib-swarm-add"
+                data-compose-add-agent={target.session}
+                // Its name, then the row's (which agent it adds): "Add an agent" alone on every row told them apart by nothing.
+                id={i >= 0 ? `${optionId(i)}-add` : undefined}
+                aria-label="Add an agent"
+                aria-labelledby={i >= 0 ? `${optionId(i)}-add ${optionId(i)}` : undefined}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onAdd(target, item.machine.machine);
+                }}
+              >
+                <Icon name="plus" size={16} />
+              </button>
+            );
             return (
               <SheetRow
                 key={item.key}
@@ -207,7 +234,7 @@ export function PhoneToSheet({
                 highlighted={i >= 0 && i === hl}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
-                end={check || (parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null)}
+                end={check || (add ? <>{state}{add}</> : state)}
                 ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}`}
                 attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key, 'data-session-label': target.label ? '' : undefined }}
                 onClick={() => pick(item)}
