@@ -6916,7 +6916,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Off, the door's paths fall through to the unknown-route 404 below.
     if (path === "/api/inbox/device" || path.startsWith(DOOR_PREFIX)) {
       if (via === "tailnet") return localOnly();
-      const answer = phones ? await phones.door(req, url) : null;
+      const answer = phones ? await phones.door(req, url, "local") : null;
       if (answer) return answer;
     }
 
@@ -9865,6 +9865,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       follows,
       computerName: devices.machineDoor.computerName,
       door: devices.machineDoor,
+      windowPort: () => port,
+      // The window's own address (start-time, as the canonical redirect reads it): its configured *.localhost name counts.
+      windowHost: () => (baseUrl ? new URL(baseUrl).hostname : null),
+      // Under the test sandbox only: the way back handed to an Inbox on this computer, one it cannot reach (WSL to Windows).
+      ...(process.env.PLANNOTATOR_TEST_SANDBOX && /^\d{1,5}$/.test(process.env.PLANNOTATOR_TEST_WAY_BACK_PORT ?? "")
+        ? { wayBackPort: () => Number(process.env.PLANNOTATOR_TEST_WAY_BACK_PORT) }
+        : {}),
       readBody,
       json,
       holds: (kind, id) =>
