@@ -15,13 +15,15 @@
  * Every text is cleaned and capped as the record's store does (packages/shared/inbox/coordinator-fields.ts).
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
- * `line`), `summary` (`text` or `clear`), `flag` (`question`, `why`), `unflag` (`question`), `point` (`thread`). Each
- * answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its `--json` value under `json`.
+ * `line`), `summary` (`text` or `clear`), `flag` (`question`, `why`), `unflag` (`question`), `point` (`thread`), `pass`
+ * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), and the run verbs
+ * (inbox-coordinator-run.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
+ * `--json` value under `json`.
  */
 import type { InboxAgent, InboxListRow, InboxSteps, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -30,14 +32,15 @@ import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } f
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", ...COORDINATOR_RUN_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /**
- * Per minute: reads of all kinds per coordinator; status lines per thread; summaries, flags and points per coordinator;
- * starts, adopts, releases and dones per coordinator (a tell has its own one per thread a minute).
+ * Per minute: reads of all kinds per coordinator; status lines per thread; summaries, flags, points and pass marks per
+ * coordinator; starts, adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
+ * minute).
  */
-export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10, start: 6, adopt: 10, release: 10, done: 10 } as const;
+export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -54,6 +57,11 @@ export interface CoordinatorAgentDeps {
   list: () => { rows: InboxListRow[]; agents: InboxAgent[] };
   /** A thread's latest checklist. */
   steps: (threadId: string) => InboxSteps | null;
+  /**
+   * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
+   * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
+   */
+  stopped?: (threadId: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
@@ -87,9 +95,20 @@ const STATUS: Record<string, number> = {
   folder_missing: 404,
   folder_unavailable: 409,
   not_looked_after: 409,
+  pass_not_running: 409,
+  not_started_by_you: 409,
+  stopped_by_person: 409,
+  person_took_over: 409,
+  still_running: 409,
+  not_stopped: 409,
+  still_starting: 409,
+  cannot_restart: 409,
+  launch_not_found: 404,
+  launch_in_t3: 409,
+  launch_in_rex: 409,
 };
 
-const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body"];
+const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "pass"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 
@@ -108,6 +127,8 @@ interface Ask {
   folder?: string;
   name?: string;
   body?: string;
+  /** `pass`: begin a look over its threads, or end it. */
+  pass?: "start" | "done";
   session: string;
 }
 
@@ -121,6 +142,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const session = typeof by?.session === "string" ? by.session.trim() : "";
   if (!session) throw bad("by.session", "the agent's session (run it from your agent session, or pass --session).");
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
+  if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
+  if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
   for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
@@ -134,7 +157,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   }
   if (ask.thread !== undefined && !THREAD_RE.test(ask.thread)) throw bad("thread", "a thread's id (msg_…).");
   if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
-  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], start: ["name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"] };
+  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], pass: ["pass"], start: ["name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
   return ask;
@@ -172,7 +195,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
     const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
     const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
-    return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id) };
+    return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
   };
 
   const answer = (ask: Ask, c: InboxCoordinator): Record<string, unknown> => {
@@ -243,6 +266,27 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const lines = saved.summary ? saved.summary.text.split("\n").length : 0;
       return { text: lines ? `Summary set: ${lines} line${lines === 1 ? "" : "s"}.` : "Summary cleared.", json: { lines, at: saved.summary?.at ?? null } };
     }
+    if (ask.verb === "pass") {
+      // The window says "checking N threads" while it runs, then "up to date" with its age (coordinator-fields.ts).
+      take(`pass:${c.id}`, COORDINATOR_AGENT_RATES.pass);
+      if (ask.pass === "start") {
+        const saved = deps.coordinators.setPass(c.id, { threads: live.length }, new Date(t));
+        const n = `${live.length} thread${live.length === 1 ? "" : "s"}`;
+        if (live.length === 0) return { text: `Pass begun over no threads; the person sees no "checking". Run pass done when you have looked.`, json: { pass: saved.pass ?? null } };
+        return { text: `Pass begun over ${n}. The person sees "checking ${n}" until you run pass done (at most ${COORDINATOR_PASS_STALE_MS / 60_000} min).`, json: { pass: saved.pass ?? null } };
+      }
+      const pass = passOf(c.pass, t);
+      if (!passRunning(pass, t)) {
+        throw new InboxError(
+          "pass_not_running",
+          pass && !pass.ended_at
+            ? `Your pass began over ${COORDINATOR_PASS_STALE_MS / 60_000} min ago, so it no longer counts as one. Look again: pass start, then pass done.`
+            : "No pass is running. Run pass start, look over your threads, then pass done.",
+        );
+      }
+      const saved = deps.coordinators.setPass(c.id, false, new Date(t));
+      return { text: 'Pass done. The person sees "up to date" and how long ago.', json: { pass: saved.pass ?? null } };
+    }
     if (ask.verb === "point") {
       managedEntry(ask.thread!);
       take(`point:${c.id}`, COORDINATOR_AGENT_RATES.point);
@@ -289,7 +333,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const ask = coordinatorAskOf(await deps.readBody(req));
       const c = coordinatorOfSession(deps, ask.session);
       if (isCoordinatorRunVerb(ask.verb) && !deps.run) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
-      if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
+      if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
       const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : answer(ask, c);
       return Response.json(result);
     } catch (error) {

@@ -305,7 +305,7 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(badge()).toBe('2');
   });
 
-  test('Not seen: one row with its count; on, only the bold rows and one in the badge; off, every row again', async () => {
+  test('Not seen: one row with its count; a view: on, only the bold rows, the menu closed, the funnel accent with no count (the bar shows it); picked again, every row', async () => {
     list = sections({
       waiting: [row('w-billing', 'billing', 1, 'claude-code', 'waiting'), { ...row('w-web', 'web', 2, 'codex', 'waiting'), unread: false }],
       new: [row('n-web', 'web', 3, 'codex', 'new')],
@@ -316,11 +316,22 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect([...document.querySelectorAll('[data-list-filter-not-seen]')].map((n) => n.textContent)).toEqual(['Not seen2']);
     await click($('[data-list-filter-not-seen]')!);
     expect(rowIds(el)).toEqual(['w-billing', 'n-web']);
-    expect(badge()).toBe('1');
+    expect($('[data-list-filter-menu]')).toBeNull();
+    expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect($('[data-view-switch-to="notSeen"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).notSeen).toBe(true);
+    // With a real pick beside it, the badge counts that pick alone.
+    await press(funnel());
+    await click($('[data-list-filter-agent="Codex"]')!);
+    expect(badge()).toBe('1');
+    await click($('[data-list-filter-agent="Codex"]')!);
+    expect($('[data-list-filter-not-seen]')?.getAttribute('aria-checked')).toBe('true');
     await click($('[data-list-filter-not-seen]')!);
     expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 's-docs']);
     expect(badge()).toBeNull();
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect($('[data-view-switch]')).toBeNull();
   });
 
   test('no thread in the list has a PR: no Pull request group, until a remembered pick of it needs unticking', async () => {

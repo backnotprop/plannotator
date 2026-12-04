@@ -24,7 +24,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "start", "tell", "adopt", "release", "done"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", "start", "tell", "adopt", "release", "done", "stop", "restart"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -43,15 +43,16 @@ export interface CoordinatorCall {
   folder?: string;
   name?: string;
   body?: string;
+  pass?: "start" | "done";
 }
 
-/** `stdin`: the field `-` stands for (summary's `text`, start's `body`, tell's `text`), read from stdin. */
+/** `stdin`: the field `-` stands for (summary's `text`, start's `body`, tell's and restart's `text`), read from stdin. */
 export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: false | "text" | "body" } | { ok: false; error: string };
 
 const VALUE_FLAGS = ["--state", "--why", "--session", "--agent", "--project", "--folder", "--name", "--body"];
 const BOOL_FLAGS = ["--json", "--any", "--clear"];
 /** Which flags each verb takes (besides --json and --session). */
-const TAKES: Record<Verb, string[]> = { list: ["--state"], show: ["--any"], person: [], agent: [], status: [], summary: ["--clear"], flag: ["--why"], unflag: [], point: [], start: ["--agent", "--project", "--folder", "--name", "--body"], tell: [], adopt: [], release: [], done: [] };
+const TAKES: Record<Verb, string[]> = { list: ["--state"], show: ["--any"], person: [], agent: [], status: [], summary: ["--clear"], flag: ["--why"], unflag: [], point: [], pass: [], start: ["--agent", "--project", "--folder", "--name", "--body"], tell: [], adopt: [], release: [], done: [], stop: [], restart: [] };
 
 export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
   const positional: string[] = [];
@@ -99,6 +100,16 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       if (!thread || !text) return { ok: false, error: "coordinator tell takes a thread's id and your words, in quotes, or - to read them from stdin." };
       return text === "-" ? done({ thread }, "text") : done({ thread, text });
     }
+    case "restart": {
+      const [thread, ...words] = rest;
+      const text = words.join(" ").trim();
+      if (!thread?.trim()) return { ok: false, error: "coordinator restart takes a thread's id, then your words for its agent if any, in quotes, or - to read them from stdin." };
+      return text === "-" ? done({ thread }, "text") : done(text ? { thread, text } : { thread });
+    }
+    case "pass":
+      if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
+      return done({ pass: rest[0] });
+    case "stop":
     case "show":
     case "agent":
     case "adopt":

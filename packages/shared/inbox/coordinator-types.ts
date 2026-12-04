@@ -52,7 +52,7 @@ export interface InboxCoordinatorSettings {
   looks_after: "all" | string[];
 }
 
-export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note";
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted";
 
 /** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
 export interface InboxCoordinatorActivity {
@@ -87,9 +87,15 @@ export interface InboxCoordinator {
   /**
    * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
    * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
-   * and not ended), and "up to date" with the age of the last one that ended.
+   * and not ended), and "up to date" with the age of the last one that ended. `last_ended_at`: when the pass before
+   * this one ended (kept when a new one begins), so a pass that never ends reads as the last look that did.
    */
-  pass?: { started_at: string; threads: number; ended_at: string | null } | null;
+  pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
+   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   */
+  stopped_threads?: string[];
 }
 
 /** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */
