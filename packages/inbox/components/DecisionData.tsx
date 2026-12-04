@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DecisionDataSummary, DecisionGroup, DecisionTrend } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { plural } from '../format';
+import { monthDay, plural } from '../format';
 import { HostMark, Icon } from '../icons';
 import { inboxUrl } from '../inboxUrl';
 import { DecisionAsk } from './DecisionAsk';
@@ -57,7 +57,7 @@ export function waitWords(milliseconds: number): string {
   return `${days} ${days === 1 ? 'day' : 'days'}`;
 }
 const percent = (part: number, of: number) => `${Math.round((part / of) * 100)}%`;
-const dayLabel = (at: number | string) => new Date(typeof at === 'string' ? `${at}T12:00:00` : at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const dayLabel = (at: number | string) => monthDay(new Date(typeof at === 'string' ? `${at}T12:00:00` : at));
 
 /** Round numbers for the axis, halves that stay whole. */
 export function axisTop(most: number): number {

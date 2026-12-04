@@ -673,6 +673,7 @@
       "InboxInlineImage.captured.on_open",
       "InboxLaunchAgent.claude-code",
       "InboxLaunchAgent.codex",
+      "InboxLaunchAgent.mistral-vibe",
       "InboxLaunchAgent.opencode",
       "InboxLaunchAgent.pi",
       "InboxLaunchClone.error.auth",

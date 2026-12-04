@@ -28,6 +28,7 @@ import { fitActivityInk, activityInkStyle, type ActivityInk } from '../activityI
 import { ProjectFilter } from '../board/ProjectFilter';
 import { Icon } from '../icons';
 import { Modal } from './Updates';
+import { dayOfMonth, hourOfDay, monthDay, weekdayMonthDay, weekdayName } from '../format';
 import {
   HOUR_MS,
   ACTIVITY_RANGES,
@@ -73,8 +74,8 @@ export interface ActivityChartProps {
 
 const REFRESH_AFTER_MS = 1500;
 
-const hourLabel = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric' });
-const dateLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+const hourLabel = (ms: number) => hourOfDay(ms);
+const dateLabel = (ms: number) => weekdayMonthDay(ms);
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 const rangeWords = (range: ActivityRange) => (range === 1 ? 'today' : range === 7 ? 'this week' : `in the last ${range} days`);
 
@@ -230,8 +231,8 @@ function ActivityPlot({ size, rows, days, model, look, width, height, onOpen }: 
             const withMonth = !narrow || i === 0 || day.date.getDate() === 1;
             return (
               <span key={day.col} className="ib-activity-day" style={{ left: day.col * layout.cell, width: day.hours * layout.cell }} data-narrow={narrow ? '' : undefined}>
-                <span className="ib-activity-wd">{day.date.toLocaleDateString(undefined, { weekday: narrow ? 'narrow' : 'short' })}</span>
-                <span className="ib-activity-dt">{day.date.toLocaleDateString(undefined, withMonth ? { month: 'short', day: 'numeric' } : { day: 'numeric' })}</span>
+                <span className="ib-activity-wd">{weekdayName(day.date, narrow ? 'narrow' : 'short')}</span>
+                <span className="ib-activity-dt">{withMonth ? monthDay(day.date) : dayOfMonth(day.date)}</span>
               </span>
             );
           })}
