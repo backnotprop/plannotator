@@ -49,6 +49,8 @@ import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
+import { switchListView, useViewsOn, viewPeekOn, viewSwitchDesign } from '../listViewSwitch';
+import { useViewPeek, ViewPeekMenu } from './ViewPeekMenu';
 export { useTitleFilterList } from './TitleFilter';
 export { RecentViewBar, RecentViewSaid } from './RecentViewBar';
 import {
@@ -168,6 +170,11 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const count = pickCount(filter);
   // Recent activity's view on in this list: its row ticked and the funnel in the accent colour (no count: not a pick).
   const recentOn = useRecentView(source.place ?? '');
+  // Design variants (listViewSwitch.ts): the views as one choice; a: the funnel's hover list.
+  const views = useViewsOn(source);
+  const peek = useViewPeek(viewPeekOn, open);
+  const switching = viewSwitchDesign !== null;
+  const switchTo = (key: 'recent' | 'notSeen' | 'sent') => () => switchListView(key, source, views);
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {
@@ -214,7 +221,11 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     {
       id: 'notSeen',
       title: null,
-      rows: [
+      rows: switching ? [
+        { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: countOf('notSeen', rowNotSeen), closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
+        { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
+        { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
+      ] : [
         { key: 'notSeen', label: 'Not seen', on: filter.notSeen, count: countOf('notSeen', rowNotSeen), onToggle: () => set({ notSeen: !source.filter.notSeen }), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         // Recent activity: a view, not a pick (listRecentView.ts): no count. Ticked while the view is on; a pick closes
         // the menu and turns it on (leaving Show last sent's), or leaves it as the bar's Done does (focus to the funnel).
@@ -345,14 +356,15 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
 
   return (
     <>
-      <Tip content={count > 0 ? `Filter · ${count} active` : 'Filter'}>
-        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || recentOn ? '' : undefined} data-list-filter="">
+      <Tip content={count > 0 ? `Filter · ${count} active` : 'Filter'} when={viewPeekOn ? () => false : undefined}>
+        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || recentOn || (switching && views.sent) ? '' : undefined} data-list-filter="" {...peek.funnel}>
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
             {count > 0 && <CountBadge count={count} data={{ 'data-list-filter-count': '' }} />}
           </span>
         </Menu.Trigger>
       </Tip>
+      {viewPeekOn && <ViewPeekMenu source={source} anchor={trigger} portal={portal} peek={peek} onMore={() => setOpen(true)} />}
       <FilterMenu handle={handle} open={open} onOpenChange={setOpen} phone={phone} portal={portal} longIds={longIds} sections={sections} onClear={clear} finalFocus={finalFocus} />
       <RangePanel key={rangeOpen ? 'open' : 'shut'} open={rangeOpen} onOpenChange={setRangeOpen} anchor={trigger} portal={portal} phone={phone} start={custom} onApply={(range) => set({ updated: range })} />
     </>

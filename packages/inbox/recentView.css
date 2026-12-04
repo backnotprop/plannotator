@@ -15,6 +15,21 @@
   .ib-rview { animation: ib-rview-in 200ms cubic-bezier(0.32, 0.72, 0, 1); }
   @keyframes ib-rview-in { from { grid-template-rows: 0fr; } }
 }
+/* DESIGN VARIANT b/c (components/ViewSwitchBar.tsx): the bar holds the three views as buttons; the one on wears the
+   sidebar's current-page look. Beside a thread and on a phone they take their short names. */
+.ib-vsw .ib-rview-row { gap: 6px; padding-left: 2px; }
+.ib-vsw-set { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ib-vsw-b { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--ib-rl-sm-s, 7px); background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; }
+.ib-vsw-b:hover { background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); }
+.ib-vsw-b[aria-pressed="true"] { background: var(--ib-cur-bg); color: var(--ib-cur-fg); font-weight: 550; box-shadow: var(--ib-cur-shadow); }
+.ib-vsw-b:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-vsw-b > svg.ib-ic { width: 15px; height: 15px; flex: none; color: var(--muted-foreground); }
+.ib-vsw-b[aria-pressed="true"] > svg.ib-ic { color: var(--primary); }
+.ib-vsw-s { display: none; }
+.ib-vsw-n { font-size: var(--ib-fs-12, 12px); font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-listcol.ib-narrow .ib-vsw-l { display: none; }
+.ib-listcol.ib-narrow .ib-vsw-s { display: inline; }
+.ib-listcol.ib-narrow .ib-vsw-b { padding: 0 8px; gap: 5px; }
 /* A phone: Filter by typing's phone insets; Done a thumb's target, 44 px tall. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-rview { padding: 2px 12px 6px; }
@@ -22,4 +37,10 @@
   .ib-rview-row > svg.ib-ic { width: 18px; height: 18px; }
   .ib-rview-note { display: none; }
   .ib-rview .ib-rview-done { height: 44px; padding: 0 18px; font-size: var(--ib-fs-15, 15px); border-radius: 10px; }
+  .ib-vsw .ib-rview-row { gap: 4px; padding-left: 0; }
+  .ib-vsw-l { display: none; }
+  .ib-vsw-s { display: inline; }
+  .ib-vsw-b { height: 44px; padding: 0 10px; gap: 6px; font-size: var(--ib-fs-15, 15px); border-radius: 10px; }
+  .ib-vsw-b > svg.ib-ic { width: 17px; height: 17px; }
+  .ib-vsw .ib-rview-done { padding: 0 14px; }
 }

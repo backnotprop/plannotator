@@ -1107,7 +1107,7 @@ export function InboxList(props: InboxListProps) {
           />
         )}
       </div>
-      {props.listFilter && <RecentViewBar place={props.listFilter.place ?? ''} picking={pick.on} />}{titleField}{props.listFilter && <RecentViewSaid place={props.listFilter.place ?? ''} />}
+      {props.listFilter && <RecentViewBar place={props.listFilter.place ?? ''} picking={pick.on} source={props.listFilter} />}{titleField}{props.listFilter && <RecentViewSaid place={props.listFilter.place ?? ''} />}
       {starredAbove && props.starred && (
         <StarredPills
           rows={props.starred.rows}

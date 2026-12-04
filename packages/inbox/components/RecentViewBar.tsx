@@ -11,6 +11,9 @@ import { Icon } from '../icons';
 import { leaveRecentView, recentViewTurn, useRecentView } from '../listRecentView';
 import { sentViewTurn, useSentView } from '../listSentView';
 import { SENT_VIEW_NOTE, SENT_VIEW_TITLE, SentViewBar } from './SentViewBar';
+import { viewBarOn } from '../listViewSwitch';
+import { ViewSwitchBar } from './ViewSwitchBar';
+import type { ListFilterSource } from './ListFilter';
 
 const TITLE = 'Recent activity';
 const NOTE = '· threads you acted in, newest first';
@@ -52,9 +55,11 @@ export function leaveRecentViewToFunnel(column: Element | null | undefined): voi
   column?.querySelector<HTMLElement>('[data-list-filter]')?.focus();
 }
 
-export function RecentViewBar({ place, picking }: { place: string; picking: boolean }) {
+export function RecentViewBar({ place, picking, source }: { place: string; picking: boolean; source?: ListFilterSource }) {
   const on = useRecentView(place);
   const sent = useSentView(place);
+  // Design variant b/c (listViewSwitch.ts): one bar for all three views.
+  if (viewBarOn && source) return <ViewSwitchBar source={source} picking={picking} />;
   return (
     <>
       {sent && !picking && <SentViewBar />}
