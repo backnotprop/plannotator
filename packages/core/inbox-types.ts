@@ -2366,7 +2366,7 @@ export interface InboxListRow extends InboxThreadSummary {
   acted_at?: string;
   /**
    * The person's latest send in the thread (core inbox-last-sent.ts: their reply or New message, never the Inbox's
-   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's "Show last sent"
+   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's Last sent
    * view sorts by it and shows it. Like `acted_at`, only on the list model the window and the phone read, never on
    * anything an agent reads; absent when the person never sent anything there (or from an older Inbox).
    */
