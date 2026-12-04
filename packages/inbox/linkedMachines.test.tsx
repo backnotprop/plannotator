@@ -608,6 +608,30 @@ test.skipIf(!hasDom)('"Show link code" without the tailnet still shows its six d
   }
 });
 
+test.skipIf(!hasDom)('"Show link code" where Tailscale failed: its card says so with this computer\'s address, and with nothing linked no standing callout', async () => {
+  const stub = globalThis.fetch;
+  const before = window.location.href;
+  const happy = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM;
+  const failed = '`tailscale` CLI not found on PATH.';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/machines/offer')
+      ? new Response(JSON.stringify({ link: `plannotator://link?v=1&id=${SELF}&name=Laptop&secret=s&code=482913`, code: '482913', expires_at: '2026-12-04T10:00:00.000Z', machine: { id: SELF, name: 'Laptop' }, tailnet: null, tailnet_error: failed }), { status: 201 })
+      : stub(input, init)) as typeof fetch;
+  try {
+    happy.setURL('http://localhost:59813/');
+    // The server's self row with nothing linked keeps no reason after a failed publish (inbox-link-same-computer.test.ts).
+    mount(<MachinesSection machines={[machine(SELF, 'Laptop', 'online', { reason: null })]} onChanged={noop} />);
+    act(() => document.querySelector<HTMLButtonElement>('[data-machine-offer-start]')!.click());
+    await settle();
+    expect(document.querySelector('[data-machine-offer-tailnet]')!.textContent).toContain(failed);
+    expect([...document.querySelector('[data-machine-offer-here]')!.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['localhost:59813', '482913']);
+    expect(document.querySelector('[data-machines-door-error]')).toBeNull();
+  } finally {
+    globalThis.fetch = stub;
+    happy.setURL(before);
+  }
+});
+
 test.skipIf(!hasDom)("this computer's address is the page's own loopback port, and none for a page opened over the tailnet", async () => {
   const { hereAddress } = await import('./components/Machines');
   expect(hereAddress({ hostname: '127.0.0.1', port: '59813' })).toBe('localhost:59813');

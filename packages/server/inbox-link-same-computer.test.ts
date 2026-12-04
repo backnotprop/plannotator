@@ -395,13 +395,36 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
   test("a link only to an Inbox on this computer leaves no \"not on your tailnet\" reason, and asks for no tailnet door", async () => {
     const studio = inbox("Studio");
     const laptop = inbox("Laptop");
-    // Show link code asks Tailscale, which is not there: said, as before, while nothing is linked.
+    // Show link code asks Tailscale, which is not there: its answer says so (the code's card), but with nothing linked
+    // no machine is cut off, so this Inbox keeps no reason (Settings → Machines draws no standing callout).
     const offered = await studio.post("/api/inbox/control/machines/offer", { tailscale: true });
     expect(offered.body.tailnet_error).toBeTruthy();
-    expect(studio.machines.machinesView().find((m) => m.self)!.reason).toBeTruthy();
+    expect(studio.machines.machinesView().find((m) => m.self)!.reason).toBeNull();
     expect((await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${studio.port}`, code: offered.body.code })).status).toBe(201);
     expect(studio.machines.machinesView().find((m) => m.self)!.reason).toBeNull();
     expect(studio.machines.hasTailnetLinks()).toBe(false);
+  });
+
+  test("a link over the tailnet, or a refusal owed to a machine unlinked there, still says why this Inbox is not on the tailnet", async () => {
+    // In a test sandbox loopback stands in for a tailnet machine: these links go over the tailnet.
+    const sandbox = { PLANNOTATOR_TEST_SANDBOX: "1" };
+    const studio = inbox("Studio", sandbox);
+    const laptop = inbox("Laptop", sandbox);
+    const reason = (i: ReturnType<typeof inbox>) => i.machines.machinesView().find((m) => m.self)!.reason;
+    const failed = (await laptop.post("/api/inbox/control/machines/offer", { tailscale: true })).body.tailnet_error;
+    expect(failed).toBeTruthy();
+    expect(reason(laptop)).toBeNull();
+    // Laptop links to Studio over the tailnet (one way: its own door could not be published): Studio cannot reach it, said.
+    const offered = await studio.post("/api/inbox/control/machines/offer", { tailscale: true });
+    const linked = await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${studio.port}`, code: offered.body.code, one_way: true });
+    expect(linked.status).toBe(201);
+    expect(laptop.machines.hasTailnetLinks()).toBe(true);
+    expect(reason(laptop)).toBe(failed);
+    // Studio holds no link, only Laptop's device: no reason, until that machine is unlinked unheard and owed its refusal there.
+    expect(reason(studio)).toBeNull();
+    const device = studio.devices.devices.list().find((d) => d.revoked_at === null)!;
+    studio.devices.machineDoor.revokeDevice(device.id, { oweRefusal: true });
+    expect(reason(studio)).toBe(offered.body.tailnet_error);
   });
 
   test("a saved loopback link is kept across a restart outside a test sandbox; a LAN address is never saved", () => {

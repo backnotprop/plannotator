@@ -124,6 +124,8 @@ export interface InboxMachineDoor {
   tailnetStatus?: () => Promise<TailscaleRunResult>;
   /** Why the door is not published while it should be (its port held, Tailscale stopped), or null. */
   tailnetError: () => string | null;
+  /** A machine unlinked over the tailnet is still owed its refusal, so the door stays for it; absent, never. */
+  owesRefusal?: () => boolean;
   /** Publish the door on the tailnet now (the tailnet switch's own path). */
   publishTailnet: () => { ok: true; address: string } | { ok: false; message: string };
   /** Phones off: take the tailnet door down once no machine is linked and no machine offer is open. */
@@ -564,6 +566,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
    */
   const sameComputer = (url: string): boolean =>
     (!addressEnv.PLANNOTATOR_TEST_SANDBOX || addressEnv.PLANNOTATOR_TEST_SAME_COMPUTER === "1") && isSameComputerAddress(url);
+  /** Whether a link goes over the tailnet (the tailnet door then publishes at start even with Phones off); one to an Inbox on this computer does not. */
+  const tailnetLinked = (): boolean => links.list().some((link) => !sameComputer(link.transport.url));
   // A linked machine's thread's reply draft (mark `reply-drafts`): kept there, held here while it is away. Every window
   // hears a change as it hears this Inbox's own (`event: drafts`).
   // The machines block says how many are held for each (`drafts_held`, for Unlink); it is sent only when that moved.
@@ -673,8 +677,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       state: "online",
       since: startedAt,
       // This Inbox's door, when it cannot be published (its port held by another mapping): the window and `link --list` say why.
-      // Not while every link is to an Inbox on this computer: none of them reaches this one over the tailnet.
-      reason: links.list().length > 0 && links.list().every((link) => sameComputer(link.transport.url)) ? null : context.door.tailnetError(),
+      // Only while something reaches this Inbox over the tailnet (a link there, or a refusal owed to a machine unlinked there):
+      // with no link, or links only to Inboxes on this computer, nothing is cut off, and a failed "Show link code" says so in its card.
+      reason: tailnetLinked() || context.door.owesRefusal?.() ? context.door.tailnetError() : null,
       version: null,
       address: context.door.tailnetAddress(),
       both_ways: true,
@@ -1756,7 +1761,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Whether any link exists. */
     hasLinks: () => links.list().length > 0,
     /** Whether a link goes over the tailnet (the tailnet door then publishes at start even with Phones off); one to an Inbox on this computer does not. */
-    hasTailnetLinks: () => links.list().some((link) => !sameComputer(link.transport.url)),
+    hasTailnetLinks: tailnetLinked,
     /** A linked machine's name, or null when it is not linked. */
     nameOf: (machine: string): string | null => links.get(machine)?.name ?? null,
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */

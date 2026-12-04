@@ -2278,6 +2278,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     tailnetStatus: () => readTailscale(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS),
     /** Why the door is not published, while it should be (a port held, Tailscale stopped), in the window's words. */
     tailnetError: () => tailnet.error,
+    owesRefusal,
     publishTailnet: (): { ok: true; address: string } | { ok: false; message: string } => {
       if (tailnet.address) return { ok: true, address: tailnet.address };
       const result = publish();
