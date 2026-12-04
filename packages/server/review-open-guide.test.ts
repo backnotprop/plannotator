@@ -9,13 +9,16 @@
  * fallback over process.cwd(); guides are seeded there.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveGuideRepoKeyFallback, saveGuide, type SavedGuideEnvelope } from "@plannotator/shared/guide-store";
 import { ReviewGuideError } from "@plannotator/shared/review-guide-open";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
+import { runGuideCli } from "./guide/guide-cli";
 import { startReviewServer } from "./review";
+import { prepareLocalReviewDiff } from "./vcs";
 
 const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_BROWSER"] as const;
 const saved: Record<string, string | undefined> = {};
@@ -91,5 +94,102 @@ describe("Bun review --guide", () => {
       expect(ready).toBe(false);
       expect(cleaned).toBe(true);
     }
+  });
+});
+
+// What regresses: `plannotator guide import` prints `plannotator review --guide
+// <id>`, and that review refuses the id in the same repository because its
+// check looked on another shelf than the running review lists (a repository
+// with an origin remote is keyed by the remote, not by its folder).
+describe("Bun review --guide in a git repository", () => {
+  const GIT_ENV_KEYS = ["GIT_ALLOW_PROTOCOL", "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT"] as const;
+  const savedGitEnv: Record<string, string | undefined> = {};
+  let repoDir = "";
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: repoDir, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] });
+
+  beforeEach(() => {
+    // Nothing here may reach a remote: only local paths are an allowed transport.
+    for (const key of GIT_ENV_KEYS) savedGitEnv[key] = process.env[key];
+    process.env.GIT_ALLOW_PROTOCOL = "file";
+    process.env.GIT_SSH_COMMAND = "/usr/bin/false";
+    process.env.GIT_TERMINAL_PROMPT = "0";
+    repoDir = mkdtempSync(join(tmpdir(), "plannotator-review-open-guide-repo-"));
+  });
+
+  afterEach(() => {
+    for (const key of GIT_ENV_KEYS) {
+      if (savedGitEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedGitEnv[key]!;
+    }
+    rmSync(repoDir, { recursive: true, force: true });
+  });
+
+  const initRepo = (remote?: string) => {
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(repoDir, "berths.ts"), "export const MAX = 4;\n");
+    git("add", "berths.ts");
+    git("-c", "user.email=charlie@example.test", "-c", "user.name=Charlie Dunn", "commit", "-q", "-m", "init");
+    if (remote) git("remote", "add", "origin", remote);
+    writeFileSync(join(repoDir, "berths.ts"), "export const MAX = 6;\n");
+  };
+
+  /** Save a guide the way `plannotator guide import` does; returns its id. */
+  const importGuide = async () => {
+    writeFileSync(join(repoDir, "guide.json"), JSON.stringify({
+      title: "Harbor dock limits",
+      intent: "Raise the berth cap.",
+      sections: [{ title: "Limit", overview: "The cap.", diffs: [{ file: "berths.ts", summary: "Raises the cap." }] }],
+      review: { gitRef: "HEAD" },
+    }));
+    writeFileSync(join(repoDir, "guide.patch"), git("diff"));
+    const res = await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch"], {}, repoDir);
+    expect(res.code).toBe(0);
+    return res.stdout!.trim();
+  };
+
+  /** Start the review as `plannotator review` does in the repository. */
+  const startInRepo = async (guide: string, onCleanup?: () => void) => {
+    const prepared = await prepareLocalReviewDiff({ cwd: repoDir });
+    return startReviewServer({
+      rawPatch: prepared.rawPatch,
+      gitRef: prepared.gitRef,
+      diffType: prepared.diffType,
+      gitContext: prepared.gitContext,
+      origin: "claude-code",
+      htmlContent: "<!doctype html><html><body>review</body></html>",
+      gitRemoteCheck: false,
+      guide,
+      ...(onCleanup ? { onCleanup } : {}),
+    });
+  };
+
+  for (const [name, remote] of [
+    ["with an origin remote", "git@example.invalid:acme/harbor.git"],
+    ["with no remote", undefined],
+  ] as const) {
+    test(`${name}: the id guide import printed opens the review, and the review lists that guide`, async () => {
+      initRepo(remote);
+      const id = await importGuide();
+      const server = await startInRepo(id);
+      try {
+        const rows = (await (await fetch(`${server.url}/api/guides`)).json()) as Array<{ id: string }>;
+        expect(rows.map((row) => row.id)).toContain(id);
+        expect((await fetch(`${server.url}/api/guide/saved:${id}`)).status).toBe(200);
+      } finally {
+        server.stop();
+      }
+    });
+  }
+
+  test("with an origin remote: a wrong id still stops the start with one line", async () => {
+    initRepo("git@example.invalid:acme/harbor.git");
+    await importGuide();
+    let cleaned = false;
+    const error = await startInRepo("1000-no-such-guide", () => { cleaned = true; }).then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(ReviewGuideError);
+    expect((error as Error).message).not.toContain("\n");
+    expect((error as Error).message).toContain("1000-no-such-guide");
+    expect(cleaned).toBe(true);
   });
 });
