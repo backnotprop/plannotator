@@ -499,9 +499,9 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           author={annotation.author}
           createdAt={annotation.createdAt}
         />
-        {annotation.markdownPreview && (
+        {(annotation.markdownPreview ?? annotation.guideProse) && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
-            {annotation.markdownPreview.originalText}
+            {(annotation.markdownPreview ?? annotation.guideProse)!.originalText}
           </div>
         )}
         {editingOutdated?.id === annotation.id ? (

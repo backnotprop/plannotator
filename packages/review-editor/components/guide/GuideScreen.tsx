@@ -15,7 +15,9 @@ import { GuideSectionSkeleton } from '@plannotator/guide-viewer/GuideSkeleton';
 import { GuideView } from '@plannotator/guide-viewer/GuideView';
 import { ReviewGuideHost } from './ReviewGuideHost';
 import { GuideGlobalCommentPopover } from './GuideGlobalCommentPopover';
-import type { GuideGlobalComments } from '@plannotator/guide-viewer/host';
+import { GuideProseComments } from './GuideProseComments';
+import type { GuideGlobalComments, GuideProseWhere } from '@plannotator/guide-viewer/host';
+import type { GuideProseComment } from '../../reviewDecision';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
 import { filesViewedByTickingSection, sectionsWithAllFilesViewed } from '../../utils/guideReviewedViewed';
@@ -46,9 +48,10 @@ interface GuideScreenProps {
   /** The current diff's restored Viewed state is ready to use. */
   viewedReady: boolean;
   /** Commit a global comment (the review's `scope: 'general'` comment, the
-   *  sidebar's "+ Global comment" handler). Absent: the guide shows its global
-   *  comments without the button (a decision is in flight or went). */
-  onAddGlobalComment?: (text: string) => boolean | void;
+   *  sidebar's "+ Global comment" handler); `prose`: one made on words of the
+   *  guide's prose. Absent: the guide shows its global comments without the
+   *  button, and its prose takes no new comment (a decision is in flight or went). */
+  onAddGlobalComment?: (text: string, prose?: GuideProseComment) => boolean | void;
   /** A global comment chosen in the guide's list: the sidebar shows it. */
   onShowGlobalComment?: (id: string) => void;
   /** Where the top bar holds the guide's diff controls (GuideDiffControls).
@@ -260,7 +263,7 @@ function ActiveGuide({
   onOpenSavedGuide?: (jobId: string) => void;
   onMarkFilesViewed?: (paths: string[]) => void;
   viewedReady: boolean;
-  onAddGlobalComment?: (text: string) => boolean | void;
+  onAddGlobalComment?: (text: string, prose?: GuideProseComment) => boolean | void;
   onShowGlobalComment?: (id: string) => void;
   barSlot?: HTMLElement | null;
 }) {
@@ -278,12 +281,28 @@ function ActiveGuide({
   const generalAnnotations = useMemo(() => state.allAnnotations.filter((a) => a.scope === 'general'), [state.allAnnotations]);
   const globalComments = useMemo<GuideGlobalComments>(
     () => ({
-      comments: generalAnnotations.map((a) => ({ id: a.id, text: a.text ?? '' })),
+      comments: generalAnnotations.map((a) => ({ id: a.id, text: a.text ?? '', ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) })),
       ...(onAddGlobalComment ? { onAdd: setGlobalAnchor } : {}),
       ...(onShowGlobalComment ? { onSelect: onShowGlobalComment } : {}),
       selectedId: state.selectedAnnotationId,
     }),
     [generalAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId],
+  );
+  // Words selected in the overview's or a chapter's text: global comments that carry the quote.
+  const proseAnnotations = useMemo(() => generalAnnotations.filter((a) => a.guideProse), [generalAnnotations]);
+  const renderProse = useCallback(
+    (prose: React.ReactNode, where: GuideProseWhere) => (
+      <GuideProseComments
+        where={where}
+        annotations={proseAnnotations}
+        onAdd={onAddGlobalComment}
+        onSelect={onShowGlobalComment ? (id) => id && onShowGlobalComment(id) : undefined}
+        selectedId={state.selectedAnnotationId}
+      >
+        {prose}
+      </GuideProseComments>
+    ),
+    [proseAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId],
   );
   // Ticking a section "Reviewed" also marks its files viewed (#1786) once every
   // chapter that shows a file is ticked; un-ticking leaves viewed marks alone.
@@ -480,7 +499,7 @@ function ActiveGuide({
     <div className="w-full">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} collapseAll={collapseAll ?? undefined}>
+      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined}>
         <GuideView
           guide={guide}
           reviewed={reviewed}

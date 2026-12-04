@@ -22,10 +22,11 @@ export const GuideOverview: React.FC<{
   const host = useGuideHost();
   const diagram = overview.diagram;
   const drawn = diagram ? host.renderOverviewDiagram?.(diagram) ?? null : null;
+  const prose = <div className={plain ? 'gv-prose' : 'mt-2 max-w-[72ch] space-y-2.5'}>{renderMarkdownProse(overview.text, { renderLink })}</div>;
   return (
     <section data-guide-overview aria-label="Overview" className={plain ? 'gv-overview' : 'mt-6'}>
       {!plain && <h2 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground/70">Overview</h2>}
-      <div className={plain ? 'gv-prose' : 'mt-2 max-w-[72ch] space-y-2.5'}>{renderMarkdownProse(overview.text, { renderLink })}</div>
+      {host.renderProse?.(prose, { kind: 'overview' }) ?? prose}
       {diagram && (
         <div data-guide-overview-diagram={diagram.kind} className="mt-4">
           {drawn ??
