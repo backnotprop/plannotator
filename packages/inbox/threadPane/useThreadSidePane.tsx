@@ -10,6 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from 'react-dom';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { threadPaneModel, threadPaneWaitingCount, type ThreadPaneCardTarget, type ThreadPaneDecision, type ThreadPaneInput, type ThreadPaneTab, type ThreadPaneWaitingItem, type ThreadPaneWorking } from '@plannotator/shared/inbox/thread-pane';
+import { usePaneScope } from '../panes/scope';
 import { isEditableTarget } from '../shortcuts/guards';
 import { Tip } from '../components/Tip';
 import { ListCheckGlyph } from './ListCheckGlyph';
@@ -33,6 +34,10 @@ export const THREAD_BESIDE_PANE_MIN = 380;
 /** A reply in progress in the thread: its box open, or a field of the thread holding focus. */
 const replyInProgress = (thread: HTMLElement) => !!thread.querySelector('.ib-rbox') || (thread.contains(document.activeElement) && isEditableTarget(document.activeElement));
 
+/** Whether the pane covers the thread whose section this is: drawn over it, or as a phone's sheet. */
+export const paneOverThread = (section: HTMLElement | null): boolean =>
+  !!section && (!!section.querySelector(':scope > [data-thread-pane-covers]') || !!section.parentElement?.querySelector(':scope > [data-thread-pane-covers]'));
+
 /**
  * Whether the slot (the thread and the pane beside it) is too narrow for both: measured before paint and on each
  * resize. A slot that narrows past that line while a reply is in progress closes the pane instead (`onTooNarrow`):
@@ -48,7 +53,11 @@ function usePaneCovers(active: boolean, host: RefObject<HTMLElement | null>, onT
     let measured = false;
     let beside = false;
     const measure = () => {
-      const pane = thread.nextElementSibling instanceof HTMLElement && thread.nextElementSibling.matches('.ib-tpane') ? thread.nextElementSibling : null;
+      // The slot is the same either way: the thread and the pane beside it, or the thread alone with the pane inside.
+      // The pane is the slot's own child, not always the thread's next one (a prototype window sits between them).
+      const pane = [...(thread.parentElement?.children ?? [])].find((el): el is HTMLElement => el instanceof HTMLElement && el.matches('.ib-tpane')) ?? null;
+      // Beside with the pane not found is half a measure: the decision stays as it is rather than flip.
+      if (measured && beside && !pane) return;
       const gap = pane ? Math.max(0, pane.getBoundingClientRect().left - thread.getBoundingClientRect().right) : 0;
       const room = thread.getBoundingClientRect().width + (pane ? pane.getBoundingClientRect().width + gap : 0);
       const next = room < THREAD_PANE_WIDTH + THREAD_BESIDE_PANE_MIN;
@@ -106,9 +115,10 @@ export function useThreadSidePane(input: {
   // Open on a tab, for one thread: another thread starts closed.
   const [state, setState] = useState<{ thread: string; tab: ThreadPaneTab } | null>(null);
   const tab = state && state.thread === input.threadId ? state.tab : null;
-  // Closed when the thread offers nothing any more (it never opens again by itself), when something covers the
+  // Closed when another thread comes in (the slot keeps this hook across threads: back on this one it is still
+  // closed), when the thread offers nothing any more (it never opens again by itself), when something covers the
   // thread, and when the other pane opens.
-  if (tab !== null && (!offered || input.covered || other?.open)) setState(null);
+  if (state !== null && (tab === null || !offered || input.covered || other?.open)) setState(null);
   useEffect(() => {
     if (fileOpen) setState(null);
   }, [fileOpen]);
@@ -117,23 +127,20 @@ export function useThreadSidePane(input: {
 
   /**
    * Focus moves into the pane only on the person's own way in (`ask`, once each); a pane drawn again (beside ↔ over
-   * the thread) keeps focus where it was, inside the pane if it was there (`carried`). A close by the person from inside
-   * puts focus on the header button, else the subject (`back`).
+   * the thread) keeps focus where it was, inside the pane if it was there (`carried`). A close with focus inside, by
+   * the person or by itself (the slot narrowed, something covered the thread), puts focus on the header button, else
+   * the subject, unless something else took it meanwhile.
    */
   const focus = useRef<PaneFocus>({ ask: 0, taken: 0, carried: false }).current;
   const [, setAsk] = useState(0);
-  const back = useRef(false);
   const close = useCallback(() => setState(null), []);
-  const closeByPerson = useCallback(() => {
-    back.current = true;
-    setState(null);
-  }, []);
   const covers = usePaneCovers(openOn && !phone, host, close);
+  // In a split view, an Escape from the page itself is the active slot's (panes/scope.ts).
+  const slotActive = usePaneScope().active;
   usePaneKeepsPlace(!openOn || phone ? 'none' : covers ? 'covers' : 'side', input.body, host, fileOpen);
   useLayoutEffect(() => {
     if (openOn) return;
-    const returning = back.current && focus.carried;
-    back.current = false;
+    const returning = focus.carried && (!document.activeElement || document.activeElement === document.body);
     focus.carried = false;
     if (!returning) return;
     const thread = host.current;
@@ -194,9 +201,10 @@ export function useThreadSidePane(input: {
           keepPaneTab(next);
           setState({ thread: threadId, tab: next });
         }}
-        onClose={closeByPerson}
+        onClose={close}
         covers={covers}
         phone={phone}
+        active={slotActive}
         host={host}
         focus={focus}
       />

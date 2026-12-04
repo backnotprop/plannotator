@@ -239,7 +239,7 @@ export function tabCount(n: number): string {
 
 export const TAB_LABEL = { working: 'Working on', waiting: 'Waiting on you', decided: 'Decided' } as const;
 
-/** What a screen reader hears for a tab: "Waiting on you, 3 questions". */
+/** What a screen reader hears for a tab: "Waiting on you, 3 items". */
 export function tabName(tab: keyof typeof TAB_LABEL, count: number): string {
   if (tab === 'working' || count === 0) return TAB_LABEL[tab];
   return `${TAB_LABEL[tab]}, ${plural(count, tab === 'waiting' ? 'item' : 'answer')}`;

@@ -15,7 +15,11 @@
  * - a draft pick counted (the counts must be the foot's less its permission prompts);
  * - the slot crossing the beside/over line: focus lost or taken, the thread under it reachable, a reply covered;
  * - focus not landing on the tab a way in opened, or dropped to the page on × and Escape;
- * - a phone's foot sheets carrying the way in.
+ * - a phone's foot sheets carrying the way in;
+ * - the pane open again when the person comes back to a thread;
+ * - a prototype window making the pane flip between beside and over on each resize, or losing its Escape to the pane;
+ * - a key from the page itself acting on a covered thread; an Escape from the page closing a pane in another slot;
+ * - focus dropped to the page when the pane closes by itself; a part of the thread drawn while covered left in reach.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
@@ -26,6 +30,8 @@ import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxStepsWire, InboxThread } from '@plannotator/core/inbox-types';
 import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 import { createStepsBus } from '../steps/useThreadSteps';
+
+import { PaneScopeContext } from '../panes/scope';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
@@ -154,7 +160,13 @@ async function settle(times = 4) {
   }
 }
 
-type Options = { checklist?: boolean; phone?: boolean; covered?: boolean };
+type Options = { checklist?: boolean; phone?: boolean; covered?: boolean; inactiveSlot?: boolean };
+
+/** The thread pane as the slot draws it: in a split view's slot that is not the active one when asked. */
+function drawn(thread: InboxThread, options: Options) {
+  const pane = <ThreadPane {...paneProps(thread, options)} />;
+  return options.inactiveSlot ? <PaneScopeContext.Provider value={{ paneId: 'pane_2', active: false }}>{pane}</PaneScopeContext.Provider> : pane;
+}
 
 function paneProps(thread: InboxThread, options: Options) {
   return {
@@ -179,13 +191,13 @@ async function render(thread: InboxThread = THREAD, options: Options = {}) {
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<ThreadPane {...paneProps(thread, options)} />);
+    root.render(drawn(thread, options));
   });
   await settle();
 }
 
 async function rerender(thread: InboxThread, options: Options = {}) {
-  act(() => root!.render(<ThreadPane {...paneProps(thread, options)} />));
+  act(() => root!.render(drawn(thread, options)));
   await settle();
 }
 
@@ -583,4 +595,130 @@ test.skipIf(!hasDom)('a phone: the foot\'s sheets leave the way in out (the head
   expect(q('section.ib-pane')!.hasAttribute('inert')).toBe(true);
   await press(q('[data-thread-pane-back]'));
   expect(q('section.ib-pane')!.hasAttribute('inert')).toBe(false);
+});
+
+const covering = () => pane()?.hasAttribute('data-thread-pane-covers') ?? false;
+const keyDown = (on: Element, k: string) =>
+  act(() => {
+    on.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: `Key${k.toUpperCase()}`, bubbles: true, cancelable: true }));
+  });
+/** A prototype window as Thread draws it: a full-window modal, the thread section's next sibling. */
+function prototypeWindow(): HTMLElement {
+  const el = document.createElement('div');
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('data-prototype-window', '');
+  q('section.ib-pane')!.after(el);
+  return el;
+}
+
+test.skipIf(!hasDom)('back on a thread after another (J then K), the pane is still closed: it never opens again by itself', async () => {
+  await render(THREAD);
+  await press(paneButton());
+  expect(pane()).not.toBeNull();
+  await rerender({ ...THREAD, thread_id: id(9) } as InboxThread);
+  expect(pane()).toBeNull();
+  await rerender(THREAD);
+  expect(pane()).toBeNull();
+  expect(q('section.ib-pane [inert]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a prototype window between the thread and the pane beside it: the pane stays beside on every resize', async () => {
+  const saved = HTMLElement.prototype.getBoundingClientRect;
+  const rect = (left: number, width: number) => ({ x: left, y: 0, top: 0, left, right: left + width, bottom: 800, width, height: 800, toJSON: () => ({}) }) as DOMRect;
+  // A slot of 1100 px: the thread 700 beside the pane's 400, or all 1100 with the pane over it.
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const beside = [...(this.parentElement?.children ?? [])].some((el) => el.matches('[data-thread-pane]'));
+    if (this.matches('section.ib-pane')) return rect(0, beside ? 700 : 1100);
+    if (this.matches('[data-thread-pane]') && !this.closest('section.ib-pane')) return rect(700, 400);
+    return saved.call(this);
+  };
+  try {
+    await render(THREAD);
+    await press(paneButton());
+    expect(covering()).toBe(false);
+    const proto = prototypeWindow();
+    for (let i = 0; i < 3; i++) {
+      await resize();
+      expect(covering()).toBe(false);
+    }
+    proto.remove();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = saved;
+  }
+});
+
+test.skipIf(!hasDom)('Escape with a prototype window open is the window\'s: the pane under it stays open', async () => {
+  await render(THREAD);
+  await press(paneButton());
+  const proto = prototypeWindow();
+  expect(escape(document.body).usedFirst).toBe(false);
+  expect(pane()).not.toBeNull();
+  proto.remove();
+  expect(escape(document.body).usedFirst).toBe(true);
+  expect(pane()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a key from the page itself while the pane covers the thread (over it, or a phone\'s sheet) is not the thread\'s', async () => {
+  await render(THREAD);
+  await press(paneButton());
+  expect(covering()).toBe(true);
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  keyDown(document.body, 'r');
+  await settle();
+  expect(q('.ib-rbox')).toBeNull();
+  // The pane closed, the same key from the page opens the reply box.
+  await press(q('[data-thread-pane-back]'));
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  keyDown(document.body, 'r');
+  await settle();
+  expect(q('.ib-rbox')).not.toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+
+  await render(THREAD, { phone: true });
+  await press(paneButton());
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  keyDown(document.body, 'r');
+  await settle();
+  expect(q('.ib-rbox')).toBeNull();
+});
+
+test.skipIf(!hasDom)('in a split view, an Escape from the page itself is the active slot\'s: the pane in another slot stays open', async () => {
+  await render(THREAD, { inactiveSlot: true });
+  await press(paneButton());
+  expect(escape(document.body).usedFirst).toBe(false);
+  expect(pane()).not.toBeNull();
+  // From inside its own pane, its Escape still closes it.
+  expect(escape(q('[data-thread-pane-tab][aria-selected="true"]')!).usedFirst).toBe(true);
+  expect(pane()).toBeNull();
+});
+
+test.skipIf(!hasDom)('the pane closing by itself with focus inside (the thread covered) puts focus on the header button, not the page', async () => {
+  const restore = slotWidth(() => 1200);
+  try {
+    await render(THREAD);
+    await press(paneButton());
+    expectFocusOn(q('[data-thread-pane-tab="waiting"]'), 'the tab the button opened');
+    await rerender(THREAD, { covered: true });
+    expect(pane()).toBeNull();
+    expectFocusOn(paneButton(), 'the header button after the pane closed by itself');
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('a part of the thread drawn while the pane covers it is out of reach too, and back in reach once it closes', async () => {
+  await render(THREAD);
+  await press(paneButton());
+  expect(covering()).toBe(true);
+  const late = document.createElement('div');
+  act(() => {
+    q('section.ib-pane')!.appendChild(late);
+  });
+  await settle();
+  expect(late.hasAttribute('inert')).toBe(true);
+  await press(q('[data-thread-pane-back]'));
+  expect(late.hasAttribute('inert')).toBe(false);
+  late.remove();
 });

@@ -10,7 +10,7 @@ import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent as ReactK
 import { threadPaneWaitingCount, type ThreadPaneTab } from '@plannotator/shared/inbox/thread-pane';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { selectionToolbarShowing } from '../selectionToolbar';
+import { STRANGERS_MARKUP, selectionToolbarShowing } from '../selectionToolbar';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import type { ThreadSidePaneShown } from './useThreadSidePane';
 import { DecidedTab, TAB_LABEL, WaitingTab, WorkingTab, tabCount, tabName } from './PaneTabs';
@@ -32,7 +32,10 @@ function panelEmptyOfButtons(tab: ThreadPaneTab, shown: ThreadSidePaneShown): bo
   return !shown.working.lists.some((list) => list.steps.some((s) => s.status === 'done' || s.status === 'dropped'));
 }
 
-export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host, focus }: { shown: ThreadSidePaneShown; tab: ThreadPaneTab; onTab: (tab: ThreadPaneTab) => void; onClose: () => void; covers: boolean; phone: boolean; host: RefObject<HTMLElement | null>; focus: PaneFocus }) {
+/** A layer over the window that holds the keys (a prototype window, a modal): its Escape is its own, not the pane's. */
+const modalLayerOpen = (): boolean => [...document.querySelectorAll('[aria-modal="true"], [data-prototype-window]')].some((el) => !el.closest(STRANGERS_MARKUP));
+
+export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, active, host, focus }: { shown: ThreadSidePaneShown; tab: ThreadPaneTab; onTab: (tab: ThreadPaneTab) => void; onClose: () => void; covers: boolean; phone: boolean; active: boolean; host: RefObject<HTMLElement | null>; focus: PaneFocus }) {
   const uid = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const tabRefs = useRef(new Map<ThreadPaneTab, HTMLButtonElement>());
@@ -40,6 +43,8 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host
   closeRef.current = onClose;
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   // Drawn again (beside the thread ↔ over it): focus that was inside stays inside, on the tab; never taken from elsewhere.
   useLayoutEffect(() => {
@@ -57,26 +62,42 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host
     tabRefs.current.get(tabRef.current)?.focus({ preventScroll: true });
   });
 
-  // Over the thread or as a phone's sheet, the thread under it is out of reach (Tab, a screen reader) until it closes.
+  // Over the thread or as a phone's sheet, the thread under it is out of reach (Tab, a screen reader) until it closes,
+  // a part of the thread drawn while it is covered too. Only what this marked is unmarked.
   useLayoutEffect(() => {
     const thread = host.current;
     if (!thread || !(covers || phone)) return;
-    const under = (phone ? [thread] : [...thread.children].filter((el) => el !== sectionRef.current)).filter((el) => !el.hasAttribute('inert'));
-    for (const el of under) el.setAttribute('inert', '');
+    const marked: Element[] = [];
+    const mark = (el: Element) => {
+      if (el === sectionRef.current || el.hasAttribute('inert')) return;
+      el.setAttribute('inert', '');
+      marked.push(el);
+    };
+    if (phone) mark(thread);
+    else for (const el of [...thread.children]) mark(el);
+    const later =
+      phone || typeof MutationObserver === 'undefined'
+        ? null
+        : new MutationObserver((records) => {
+            for (const record of records) for (const node of record.addedNodes) if (node instanceof Element && node.parentElement === thread) mark(node);
+          });
+    later?.observe(thread, { childList: true });
     return () => {
-      for (const el of under) el.removeAttribute('inert');
+      later?.disconnect();
+      for (const el of marked) el.removeAttribute('inert');
     };
   }, [covers, phone, host]);
 
   // Escape: one rung above closing the thread (App's window listener, which skips a used Escape). Only an Escape from
-  // the page itself, this thread or this pane (as ReferencedFilePane takes it): one in a review, the Ask AI window or
-  // another pane is theirs. Whatever owns the key first keeps it: a field, a menu or popover, a dialog, words selected
-  // in a message (their toolbar), an Escape something already used.
+  // this thread or this pane, or from the page itself in the active slot of a split view (as ReferencedFilePane takes
+  // it): one in a review, the Ask AI window or another pane is theirs. Whatever owns the key first keeps it: a field, a
+  // menu or popover, a dialog or a prototype window over the window, words selected in a message (their toolbar), an
+  // Escape something already used.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isComposingKey(event) || modalOpen() || selectionToolbarShowing()) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isComposingKey(event) || modalOpen() || modalLayerOpen() || selectionToolbarShowing()) return;
       const from = keyTarget(event);
-      const ours = !from || from === document.body || !!host.current?.contains(from) || !!sectionRef.current?.contains(from);
+      const ours = !from || from === document.body ? activeRef.current : !!host.current?.contains(from) || !!sectionRef.current?.contains(from);
       if (!ours || (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[role="menu"], [role="listbox"], [role="dialog"], [data-chat-window]')))) return;
       event.preventDefault();
       closeRef.current();
@@ -100,7 +121,7 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host
     <section
       ref={sectionRef}
       className={`ib-view ib-tpane${phone ? ' ib-full ib-phone' : covers ? ' ib-tp-covers' : ''}`}
-      aria-label="Work and decisions"
+      aria-labelledby={`${uid}-title`}
       data-thread-pane=""
       data-thread-pane-covers={full ? '' : undefined}
     >
@@ -111,7 +132,9 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host
             <span className="ib-pback-l">Thread</span>
           </button>
         )}
-        <h2 className="ib-tp-title">Work and decisions</h2>
+        <h2 className="ib-tp-title" id={`${uid}-title`}>
+          Work and decisions
+        </h2>
         {!full && (
           <Tip content="Close">
             <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Close Work and decisions" data-thread-pane-close="">
@@ -120,7 +143,7 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host
           </Tip>
         )}
       </div>
-      <div className="ib-seg ib-tp-tabs" role="tablist" aria-label="Work and decisions" onKeyDown={onTabKey}>
+      <div className="ib-seg ib-tp-tabs" role="tablist" aria-label="Sections" onKeyDown={onTabKey}>
         {shown.tabs.map((id) => {
           const on = id === tab;
           const n = id === 'working' ? '' : tabCount(counts[id]);
