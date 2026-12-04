@@ -505,6 +505,9 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   const { page, claude, billing } = world;
   for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
   await page.setViewportSize({ width: 320, height: 640 });
+  // The list holds threads that came while the person looked (its notice); a reload draws them all.
+  await page.reload();
+  await expect(listFilter(page)).toBeVisible();
   await listFilter(page).click();
   await page.locator('[data-list-filter-menu] [data-list-filter-not-seen]').click();
   const notSeen = page.locator('.ib-listcol [data-view-switch-to="notSeen"]');
