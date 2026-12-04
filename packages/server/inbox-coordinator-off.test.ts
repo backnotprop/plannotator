@@ -138,7 +138,7 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     // session is woken or added), while the same tag in an ordinary thread is resolved as a tag is (here refused: the
     // session is not live), and nothing of the coordinator's applies there.
     const reply = (messageId: string, key: string) =>
-      fetch(`${base}/api/inbox/messages/${messageId}/reply`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, body: "@Codex for the ledger rounding bug.", idempotency_key: key, tags: [{ host: "codex", session: "ses_codex_gone" }] }) });
+      fetch(`${base}/api/inbox/messages/${messageId}/reply`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, words: "@Codex for the ledger rounding bug.", idempotency_key: key, tags: [{ host: "codex", session: "ses_codex_gone" }] }) });
     const inChat = await reply(chat.id, "coordinator-tag-1");
     expect(inChat.status).toBe(200);
     const kept = server.store.thread(chat.thread_id)!.messages.at(-1)!;
