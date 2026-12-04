@@ -75,8 +75,9 @@ test.describe.configure({ mode: 'serial' });
 const rowButton = (page: Page, id: string) => page.locator(`.ib-lbody [data-thread-id="${id}"]`);
 const listFilter = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const recentPick = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-recent]');
-/** Recent activity's bar above the list (shown while its view is on). */
-const recentBar = (page: Page) => page.locator('.ib-listcol [data-recent-view]');
+/** The views' bar above the list with Recent activity the one on (shown while a view is on). */
+const recentBar = (page: Page) => page.locator('.ib-listcol [data-view-switch]', { has: page.locator('[data-view-switch-to="recent"][aria-pressed="true"]') });
+const doneButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-done]');
 
 /** The menu's Recent activity row: the menu closes, the bar shows, and the funnel stays at rest (not a filter). */
 async function viewOn(page: Page) {
@@ -313,7 +314,7 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await timesReadDown(page, seeded);
   await noOverflow(page);
   // Done is a thumb's target on a phone.
-  const done = await page.locator('[data-recent-view-done]').boundingBox();
+  const done = await doneButton(page).boundingBox();
   expect(done!.height).toBeGreaterThanOrEqual(44);
   await still(page);
   await shotBoth(page, '10-phone-act-times-dark.png', '11-phone-act-times-light.png');
@@ -328,7 +329,7 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
   // Done leaves it for what follows.
-  await page.locator('[data-recent-view-done]').click();
+  await doneButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
@@ -376,10 +377,10 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   await expect(recentPick(page).locator('.ib-pmi-n')).toHaveCount(0);
   await expect(recentPick(page).locator('.ib-pc-tick svg')).toHaveCount(0);
   expect(await recentPick(page).getAttribute('aria-checked')).toBe('false');
-  // It sits right under Not seen, then its sibling Show last sent, before Updated (Filter by typing's row is alone above them).
+  // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Show last sent', 'Today']);
+  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');

@@ -1,0 +1,436 @@
+/**
+ * The list's three views as one choice (listViewSwitch.ts): the funnel's hover list (components/ViewPeekMenu.tsx,
+ * components/useViewPeek.ts), the bar above the list (components/ViewSwitchBar.tsx) and the filter menu's rows
+ * (components/ListFilter.tsx), through the window's own wiring: app/useListView.ts `useListShown`, drawn by the real
+ * InboxList with its real filter button.
+ *
+ * What this catches: two views on at once, from any of the three places; picking the view that is on not going back to
+ * the whole list; a pointer only passing over the funnel opening the hover list, a touch opening it, or the list taking
+ * focus; Escape or "More filters…" not doing their part; the bar missing while a view is on (Not seen read back from
+ * the cookie included: it is the way out), its buttons not pressed as the view is, Done not giving back every thread
+ * and focus to the funnel; Not seen not remembered across a reload, or Recent activity and Last sent remembered; the
+ * bar's full names kept beside a thread; nothing said to a screen reader as Not seen turns on, or something said for a
+ * Not seen read back on load; Not seen with nothing unseen not selectable, or showing no words.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: nothing is fetched.
+ */
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { ListModel, ProjectFolder } from './api';
+import type { MachinesModel } from './machines';
+import type { Route } from './app/route';
+import { expectFocusOn } from '../../tests/helpers/focus';
+
+const hasDom = typeof document !== 'undefined';
+const { act } = (hasDom ? await import('react') : {}) as typeof import('react');
+const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
+const { useListShown } = (hasDom ? await import('./app/useListView') : {}) as typeof import('./app/useListView');
+const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
+const { ListFilterEmpty, RecentViewEmpty, clearedFrom } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
+const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { PEEK_OPEN_MS, PEEK_CLOSE_MS } = await import('./components/useViewPeek');
+const { listGroups } = await import('./held');
+const { LIST_FILTER_COOKIE, resetListFilterForTests } = await import('./listFilter');
+const { resetRecentViewForTests } = await import('./listRecentView');
+const { resetSentViewForTests } = await import('./listSentView');
+const { resetActedHereForTests } = await import('./listFilterRecent');
+const { resetRecentActsForTests } = await import('./recentActs');
+const { resetScheduledForTests } = await import('./scheduled/store');
+const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
+
+const NOW = new Date(2026, 11, 4, 15, 0, 0);
+const MACHINES: MachinesModel = { self: 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV', all: [], linked: [], names: new Map(), away: new Set() };
+const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
+
+function row(id: string, project: string, section: string, opts: { acted?: number; unread?: boolean; sent?: number } = {}): InboxListRow {
+  const at = hoursAgo(5);
+  return {
+    thread_id: id,
+    project: { id: `prj_${project}`, name: project },
+    subject: `Thread ${id}`,
+    thread_name: null,
+    author: { kind: 'agent', host: 'claude-code', session: `s_${id}`, name: null },
+    last_at: at,
+    last_agent_at: at,
+    last_author: 'agent',
+    section,
+    unread: opts.unread ?? false,
+    unseen: 0,
+    questions: { open: 0, picked: 0, stopped: false, holds_up: [] },
+    sent: null,
+    resolved_at: null,
+    ...(opts.acted !== undefined ? { acted_at: hoursAgo(opts.acted) } : {}),
+    ...(opts.sent !== undefined ? { last_sent: { at: hoursAgo(opts.sent), text: `Charlie Dunn's note in ${id}` } } : {}),
+  } as unknown as InboxListRow;
+}
+const project = (name: string) => ({ id: `prj_${name}`, name, key: name, root: `/code/${name}`, created_at: NOW.toISOString(), threads: 2, unread: 0, listed: 2, archived: 0 }) as ProjectFolder;
+const PROJECTS = [project('harbor'), project('ledger'), project('fern-api')];
+
+/**
+ * fern-api's and harbor's unseen; harbor's and ledger's acted in lately; ledger's and quill's sent in. Recent activity
+ * keeps harbor and ledger, Not seen fern and harbor, Last sent ledger and quill: each view its own rows.
+ */
+const LIST = {
+  sections: [
+    { id: 'waiting', label: 'Waiting on you', threads: [row('t-fern', 'fern-api', 'waiting', { unread: true }), row('t-harbor', 'harbor', 'waiting', { acted: 2, unread: true })] },
+    { id: 'sent', label: 'Sent', threads: [row('t-ledger', 'ledger', 'sent', { acted: 1, sent: 1 }), row('t-quill', 'ledger', 'sent', { sent: 3 })] },
+  ] as InboxListSection[],
+  snoozed: [],
+  projects: PROJECTS,
+} as unknown as ListModel;
+/** Nothing unseen anywhere. */
+const ALL_SEEN = {
+  ...LIST,
+  sections: LIST.sections.map((s) => ({ ...s, threads: s.threads.map((r) => ({ ...r, unread: false })) })),
+} as unknown as ListModel;
+
+const stored = new Map<string, string>();
+let root: ReturnType<typeof createRoot> | null = null;
+let host: HTMLElement | null = null;
+let sheet: HTMLStyleElement | null = null;
+let latest: ListModel = LIST;
+
+function freshPage() {
+  resetListFilterForTests();
+  resetRecentViewForTests();
+  resetSentViewForTests();
+  resetScheduledForTests();
+  resetActedHereForTests();
+  resetRecentActsForTests();
+}
+
+beforeEach(() => {
+  setSystemTime(NOW);
+  stored.clear();
+  setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
+  freshPage();
+  latest = LIST;
+});
+
+afterEach(() => {
+  setSystemTime();
+  if (hasDom) act(() => root?.unmount());
+  root = null;
+  resetStorageBackend();
+  freshPage();
+  if (!hasDom) return;
+  for (const node of document.body.querySelectorAll('[data-base-ui-portal], [role="presentation"]')) node.remove();
+  host?.remove();
+  host = null;
+  sheet?.remove();
+  sheet = null;
+  document.body.innerHTML = '';
+});
+
+const INBOX = { page: 'inbox', project: null, thread: null } as Route;
+
+/** The list as App draws it: `useListShown`'s sections, sort and filter source, and App's empty words. */
+function Harness({ route }: { route: Route }) {
+  const s = useListShown({
+    latest,
+    projects: PROJECTS,
+    route,
+    thread: null,
+    threadRow: null,
+    rowPatches: new Map(),
+    pinPatches: new Map(),
+    looking: new Set(),
+    shown: listGroups(latest),
+    machines: MACHINES,
+    hideAway: false,
+    openedHere: { current: new Set() },
+    heldOpen: () => null,
+    listSort: { epoch: 1, keep: null },
+    heldRead: new Set(),
+    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+  });
+  return (
+    <InboxList
+      title={s.listTitle}
+      path={null}
+      sections={s.listSections ?? []}
+      sort={s.listSortShown}
+      filtered={false}
+      narrow={route.thread !== null}
+      phone={false}
+      selectedThreadId={route.thread}
+      notice={null}
+      onShowNew={() => {}}
+      onOpen={() => {}}
+      listFilter={{ rows: s.listFilterRows, scoped: s.listFilterScoped, names: s.projectNames, filter: s.listFilterPicks, onChange: s.setListFilter, place: [route.project, route.machine, route.agent, route.tag].join('\n') }}
+      empty={s.listHeld ? null : s.recentEmpty ? <RecentViewEmpty /> : s.listFilterEmpty ? <ListFilterEmpty onClear={() => s.setListFilter(clearedFrom(s.listFilterPicks, s.listFilterScoped))} /> : null}
+    />
+  );
+}
+
+function draw(route: Route = INBOX) {
+  if (!root) {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.append(host);
+    root = createRoot(host);
+  }
+  act(() =>
+    root!.render(
+      <SidebarProvider>
+        <Harness route={route} />
+      </SidebarProvider>,
+    ),
+  );
+}
+
+/** A reload: what this page held in memory is gone, the cookie stays. */
+function reload() {
+  act(() => root?.unmount());
+  root = null;
+  host?.remove();
+  for (const node of document.body.querySelectorAll('[data-base-ui-portal], [role="presentation"]')) node.remove();
+  freshPage();
+  draw();
+}
+
+const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
+async function settle() {
+  for (let i = 0; i < 6; i += 1) await wait(0);
+}
+/** Base UI opens on the pointer's press, as a person's click does. */
+async function press(target: HTMLElement) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    target.click();
+  });
+  await settle();
+}
+async function click(target: HTMLElement) {
+  await act(async () => target.click());
+  await settle();
+}
+/** The pointer comes onto `target` (React reads enter from `pointerover`), or leaves it for the page. */
+const pointerOver = (target: HTMLElement, pointerType = 'mouse') =>
+  act(async () => void target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType, relatedTarget: document.body })));
+const pointerOut = (target: HTMLElement) => act(async () => void target.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body })));
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const funnel = () => $('.ib-lhead [data-list-filter]')!;
+const menu = () => $('[data-list-filter-menu]');
+const peek = () => $('[data-view-peek]');
+const bar = () => $('[data-view-switch]');
+const pressed = () => [...document.querySelectorAll('[data-view-switch-to][aria-pressed="true"]')].map((n) => n.getAttribute('data-view-switch-to'));
+const barButton = (key: string) => $(`[data-view-switch-to="${key}"]`)!;
+const rowIds = () => [...new Set([...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id')))];
+const cookieNotSeen = () => (stored.has(LIST_FILTER_COOKIE) ? JSON.parse(stored.get(LIST_FILTER_COOKIE)!).notSeen === true : false);
+const said = () => $('[data-recent-view-said]')?.textContent ?? '';
+/** The hover list, opened as a resting mouse opens it. */
+async function rest() {
+  await pointerOver(funnel());
+  await wait(PEEK_OPEN_MS + 40);
+  await settle();
+  expect(peek()).not.toBeNull();
+}
+const peekRow = (to: string) => $(`[data-view-peek] [data-view-peek-to="${to}"]`)!;
+
+describe.skipIf(!hasDom)("the funnel's hover list", () => {
+  test('a resting mouse opens it without taking focus; a pass-over, a touch or the whole menu open never does', async () => {
+    draw();
+    // Where the person's focus was: it stays there.
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    // Passing over: in and out before it would open.
+    await pointerOver(funnel());
+    await wait(PEEK_OPEN_MS / 2);
+    await pointerOut(funnel());
+    await wait(PEEK_OPEN_MS + 40);
+    expect(peek()).toBeNull();
+    // A touch rests no pointer: never.
+    await pointerOver(funnel(), 'touch');
+    await wait(PEEK_OPEN_MS + 40);
+    expect(peek()).toBeNull();
+    await rest();
+    expectFocusOn(field, 'the field focus was in');
+    const rows = [...peek()!.querySelectorAll('.ib-pmi')].map((n) => [n.querySelector('.ib-pmi-l')?.textContent, n.querySelector('.ib-pmi-n')?.textContent].filter(Boolean).join(' '));
+    expect(rows).toEqual(['All threads', 'Recent activity', 'Not seen 2', 'Last sent', 'More filters…']);
+    expect(peekRow('all').getAttribute('aria-checked')).toBe('true');
+    // Leaving it closes it, after a moment for the pointer to cross the gap.
+    await pointerOut(funnel());
+    await wait(PEEK_CLOSE_MS + 40);
+    await settle();
+    expect(peek()).toBeNull();
+    // The press on the funnel opens the whole menu, as today; resting over it then opens nothing.
+    await press(funnel());
+    expect(menu()).not.toBeNull();
+    await pointerOver(funnel());
+    await wait(PEEK_OPEN_MS + 40);
+    expect(peek()).toBeNull();
+  });
+
+  test('one click switches and closes it: one view at a time; the one on again, or All threads, gives back every thread', async () => {
+    draw();
+    await rest();
+    await click(peekRow('recent'));
+    expect(peek()).toBeNull();
+    expect(pressed()).toEqual(['recent']);
+    expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
+    await rest();
+    expect(peekRow('recent').getAttribute('aria-checked')).toBe('true');
+    await click(peekRow('notSeen'));
+    expect(pressed()).toEqual(['notSeen']);
+    expect(cookieNotSeen()).toBe(true);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    await rest();
+    await click(peekRow('sent'));
+    expect(pressed()).toEqual(['sent']);
+    expect(cookieNotSeen()).toBe(false);
+    expect(rowIds()).toEqual(['t-ledger', 't-quill']);
+    // The one on: back to every thread.
+    await rest();
+    await click(peekRow('sent'));
+    expect(bar()).toBeNull();
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+    await rest();
+    await click(peekRow('notSeen'));
+    await rest();
+    await click(peekRow('all'));
+    expect(bar()).toBeNull();
+    expect(cookieNotSeen()).toBe(false);
+  });
+
+  test('Escape closes it and leaves the view as it was; "More filters…" opens the whole menu', async () => {
+    draw();
+    await rest();
+    await click(peekRow('recent'));
+    await rest();
+    await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    await settle();
+    expect(peek()).toBeNull();
+    expect(pressed()).toEqual(['recent']);
+    await rest();
+    await click($('[data-view-peek-more]')!);
+    expect(peek()).toBeNull();
+    expect(menu()).not.toBeNull();
+  });
+});
+
+describe.skipIf(!hasDom)('the bar above the list', () => {
+  test('the three as buttons, one pressed; a click switches; the one pressed, or Done, gives back every thread with focus on the funnel', async () => {
+    draw();
+    await rest();
+    await click(peekRow('recent'));
+    const buttons = [...bar()!.querySelectorAll<HTMLButtonElement>('[data-view-switch-to]')];
+    expect(buttons.map((b) => [b.getAttribute('aria-label'), b.type, b.tabIndex])).toEqual([
+      ['Recent activity', 'button', 0],
+      ['Not seen 2', 'button', 0],
+      ['Last sent', 'button', 0],
+    ]);
+    await click(barButton('notSeen'));
+    expect(pressed()).toEqual(['notSeen']);
+    expect(cookieNotSeen()).toBe(true);
+    await click(barButton('sent'));
+    expect(pressed()).toEqual(['sent']);
+    expect(cookieNotSeen()).toBe(false);
+    await click(barButton('recent'));
+    expect(pressed()).toEqual(['recent']);
+    await click(barButton('recent'));
+    expect(bar()).toBeNull();
+    expectFocusOn(funnel(), 'the filter funnel');
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+    // Done, from Not seen.
+    await rest();
+    await click(peekRow('notSeen'));
+    expect($('[data-view-switch-done]')!.getAttribute('aria-label')).toBe('Done, leave Not seen');
+    await click($('[data-view-switch-done]')!);
+    expect(bar()).toBeNull();
+    expect(cookieNotSeen()).toBe(false);
+    expectFocusOn(funnel(), 'the filter funnel');
+  });
+
+  test("beside a thread the buttons take their short names; at full width their full ones", async () => {
+    sheet = document.createElement('style');
+    sheet.textContent = readFileSync(join(import.meta.dir, 'recentView.css'), 'utf8');
+    document.head.append(sheet);
+    draw();
+    await rest();
+    await click(peekRow('recent'));
+    const shown = () =>
+      [...bar()!.querySelectorAll('[data-view-switch-to] .ib-vsw-t')].filter((n) => getComputedStyle(n).display !== 'none').map((n) => n.textContent);
+    expect(shown()).toEqual(['Recent activity', 'Not seen', 'Last sent']);
+    // A thread opened beside it (drawn anew: happy-dom keeps an element's computed style when only an ancestor changes).
+    act(() => root!.unmount());
+    root = null;
+    host?.remove();
+    draw({ ...INBOX, thread: 't-fern' });
+    expect(shown()).toEqual(['Recent', 'Not seen', 'Sent']);
+  });
+
+  test('the whole menu switches the same way: its view rows ticked while on, a pick closes it', async () => {
+    draw();
+    await press(funnel());
+    await press($('[data-list-filter-menu] [data-list-filter-recent]')!);
+    expect(menu()).toBeNull();
+    expect(pressed()).toEqual(['recent']);
+    await press(funnel());
+    await press($('[data-list-filter-menu] [data-list-filter-not-seen]')!);
+    expect(menu()).toBeNull();
+    expect(pressed()).toEqual(['notSeen']);
+    await press(funnel());
+    expect($('[data-list-filter-menu] [data-list-filter-not-seen]')!.getAttribute('aria-checked')).toBe('true');
+    expect($('[data-list-filter-menu] [data-list-filter-recent]')!.getAttribute('aria-checked')).toBe('false');
+    await press($('[data-list-filter-menu] [data-list-filter-sent]')!);
+    expect(pressed()).toEqual(['sent']);
+    expect(cookieNotSeen()).toBe(false);
+  });
+});
+
+describe.skipIf(!hasDom)('a reload, and what is said', () => {
+  test('Not seen survives a reload, the bar with it (the way out), unsaid; Recent activity and Last sent end with the page', async () => {
+    draw();
+    await rest();
+    await click(peekRow('notSeen'));
+    await settle();
+    expect(said()).toBe('Not seen');
+    reload();
+    await settle();
+    expect(pressed()).toEqual(['notSeen']);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(said()).toBe('');
+    await rest();
+    await click(peekRow('recent'));
+    await settle();
+    expect(said()).toContain('Recent activity');
+    reload();
+    expect(bar()).toBeNull();
+    await rest();
+    await click(peekRow('sent'));
+    reload();
+    expect(bar()).toBeNull();
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+  });
+
+  test('a long count draws "99+" on its button, its name keeping the exact count', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => row(`t-many-${i}`, 'harbor', 'waiting', { unread: true }));
+    latest = { ...LIST, sections: [{ id: 'waiting', label: 'Waiting on you', threads: many }] } as unknown as ListModel;
+    draw();
+    await rest();
+    await click(peekRow('recent'));
+    expect(barButton('notSeen').querySelector('.ib-vsw-n')?.textContent).toBe('99+');
+    expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen 120');
+  });
+
+  test("Not seen with nothing unseen: still a pick, no count on its button, the filter's own words in the list", async () => {
+    latest = ALL_SEEN;
+    draw();
+    await rest();
+    expect(peekRow('notSeen').querySelector('.ib-pmi-n')?.textContent).toBe('0');
+    await click(peekRow('notSeen'));
+    expect(pressed()).toEqual(['notSeen']);
+    expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen');
+    expect(barButton('notSeen').querySelector('.ib-vsw-n')).toBeNull();
+    expect(rowIds()).toEqual([]);
+    expect($('[data-list-filter-empty]')).not.toBeNull();
+  });
+});

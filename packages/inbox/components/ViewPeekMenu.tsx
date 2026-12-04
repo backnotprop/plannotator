@@ -1,106 +1,63 @@
 /**
- * DESIGN VARIANT a/c (listViewSwitch.ts): rest the pointer on the funnel and a short list of the list's views opens
- * under it: All threads, Recent activity, Not seen (its count), Last sent, then "More filters…", which opens the whole
- * Filter menu. One click on a view switches to it and closes the list. A pointer that only passes over the funnel opens
- * nothing (it must rest `PEEK_OPEN_MS`); leaving the funnel and the list closes it after `PEEK_CLOSE_MS`. A click or
- * tap on the funnel, Enter or Space, still opens the whole Filter menu, whose view rows switch the same way: the
- * keyboard's and a touch screen's path. Opened by the pointer, it takes no focus.
+ * The funnel's hover list (approval "inbox-list-view-switch", 2026-12-04; listViewSwitch.ts): the pointer resting on
+ * the funnel (useViewPeek.ts) opens a short list under it: All threads, Recent activity, Not seen (its count, as the
+ * filter menu's row counts it), Last sent, then "More filters…", which opens the whole Filter menu. One click switches
+ * and closes the list. A click on the funnel, or Enter on it, still opens the whole menu, whose view rows switch the
+ * same way: the keyboard's and a touch screen's path. Opened by the pointer, the list takes no focus and gives none
+ * back; Escape closes it.
  */
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
-import { rowNotSeen } from '../listFilter';
-import { LIST_VIEWS, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { formatCount } from '../format';
+import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
 import { FilterGlyph, type ListFilterSource } from './ListFilter';
+import type { ViewPeek } from './useViewPeek';
 
-export const PEEK_OPEN_MS = 220;
-export const PEEK_CLOSE_MS = 280;
-
-/** The funnel's hover intent: handlers for the funnel and the list, and whether the list shows. */
-export function useViewPeek(enabled: boolean, fullOpen: boolean) {
-  const [open, setOpen] = useState(false);
-  const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const clear = () => {
-    clearTimeout(openTimer.current);
-    clearTimeout(closeTimer.current);
-  };
-  useEffect(() => clear, []);
-  useEffect(() => {
-    if (fullOpen) {
-      clear();
-      setOpen(false);
-    }
-  }, [fullOpen]);
-  const leave = () => {
-    clearTimeout(openTimer.current);
-    clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(() => setOpen(false), PEEK_CLOSE_MS);
-  };
-  const stay = () => clearTimeout(closeTimer.current);
-  return {
-    open: enabled && open,
-    close: () => (clear(), setOpen(false)),
-    funnel: enabled
-      ? {
-          onPointerEnter: (event: React.PointerEvent) => {
-            if (event.pointerType !== 'mouse' || fullOpen) return;
-            stay();
-            clearTimeout(openTimer.current);
-            openTimer.current = setTimeout(() => setOpen(true), PEEK_OPEN_MS);
-          },
-          onPointerLeave: leave,
-          // A press is the whole menu's, as today.
-          onPointerDown: () => (clear(), setOpen(false)),
-        }
-      : {},
-    popup: { onPointerEnter: stay, onPointerLeave: leave },
-  };
-}
+// `initialFocus` is absent from Base UI's public types (MenuPopup still passes it on), as ListFilter.tsx's menu notes.
+const NO_FOCUS_IN = { initialFocus: false } as Record<string, unknown>;
+const tick = (on: boolean) => <span className="ib-pc-tick">{on && <Icon name="check" />}</span>;
 
 export function ViewPeekMenu({
   source,
   anchor,
   portal,
   peek,
+  unseen,
   onMore,
 }: {
   source: ListFilterSource;
   anchor: RefObject<HTMLElement | null>;
   portal: HTMLElement | null;
-  peek: ReturnType<typeof useViewPeek>;
+  peek: ViewPeek;
+  /** Not seen's count, the filter menu's. */
+  unseen: number;
   onMore: () => void;
 }) {
   const on = useViewsOn(source);
-  const none = !on.recent && !on.notSeen && !on.sent;
-  const unseen = source.rows.filter(rowNotSeen).length;
-  const pick = (key: ListViewKey | null) => {
+  const pick = (key: ListViewKey | null) => () => {
     peek.close();
-    if (key === null) switchListView(null, source, on);
-    else if (!(on[key] && LIST_VIEWS.every((v) => v.key === key || !on[v.key]))) switchListView(key, source, on);
+    switchListView(key, source, on);
   };
-  // `initialFocus` / `finalFocus` false: opened by resting the pointer, the list takes no focus and gives none back.
-  const noFocus = { initialFocus: false, finalFocus: false } as Record<string, unknown>;
   return (
     <Menu.Root open={peek.open} onOpenChange={(next) => !next && peek.close()} modal={false}>
       <Menu.Portal container={portal ?? undefined}>
         <Menu.Positioner className="ib-pm-pos" anchor={anchor} side="bottom" align="end" sideOffset={6}>
-          <Menu.Popup className="ib-pm ib-pc-menu ib-vpeek" aria-label="Views" data-view-peek="" {...noFocus} {...peek.popup}>
-            <Menu.RadioGroup value={none ? 'all' : (LIST_VIEWS.find((v) => on[v.key])?.key ?? 'all')}>
-              <Menu.RadioItem className="ib-pmi" value="all" closeOnClick onClick={() => pick(null)} data-view-peek-to="all">
-                <Icon name="inbox" />
-                <span className="ib-pmi-l">All threads</span>
-                <span className="ib-pc-tick">{none && <Icon name="check" />}</span>
-              </Menu.RadioItem>
-              {LIST_VIEWS.map((v) => (
-                <Menu.RadioItem key={v.key} className="ib-pmi" value={v.key} closeOnClick onClick={() => pick(v.key)} data-view-peek-to={v.key}>
-                  <Icon name={v.icon} />
-                  <span className="ib-pmi-l">{v.label}</span>
-                  {v.key === 'notSeen' && <span className="ib-pmi-n">{unseen}</span>}
-                  <span className="ib-pc-tick">{on[v.key] && <Icon name="check" />}</span>
-                </Menu.RadioItem>
-              ))}
-            </Menu.RadioGroup>
+          {/* No focus in and none back: opened by a resting pointer, focus stays where the person left it. */}
+          <Menu.Popup className="ib-pm ib-pc-menu ib-vpeek" aria-label="Filter" {...NO_FOCUS_IN} finalFocus={false} data-view-peek="" {...peek.popup}>
+            <Menu.CheckboxItem className="ib-pmi" checked={!anyViewOn(on)} onCheckedChange={pick(null)} closeOnClick data-view-peek-to="all">
+              <Icon name="inbox" />
+              <span className="ib-pmi-l">All threads</span>
+              {tick(!anyViewOn(on))}
+            </Menu.CheckboxItem>
+            {LIST_VIEWS.map((v) => (
+              <Menu.CheckboxItem key={v.key} className="ib-pmi" checked={on[v.key]} onCheckedChange={pick(v.key)} closeOnClick data-view-peek-to={v.key}>
+                <Icon name={v.icon} />
+                <span className="ib-pmi-l">{v.label}</span>
+                {v.key === 'notSeen' && <span className="ib-pmi-n">{formatCount(unseen)}</span>}
+                {tick(on[v.key])}
+              </Menu.CheckboxItem>
+            ))}
             <Menu.Separator className="ib-pm-sep" />
             <Menu.Item
               className="ib-pmi"
