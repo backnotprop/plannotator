@@ -49,7 +49,7 @@ async function answered(run: () => Promise<Response | null>): Promise<Response> 
 }
 
 /** One Inbox: its door and coordinator behind a loopback listener (its window port), and the `tailscale` calls it made. */
-function inbox(name: string) {
+function inbox(name: string, addressCheckEnv: Record<string, string | undefined> = RELEASED) {
   const dataDir = join(root, name);
   let port = 0;
   let machines: InboxMachines | null = null;
@@ -80,7 +80,7 @@ function inbox(name: string) {
     serverSession: SESSION,
     computerName: () => name,
     door: devices.machineDoor,
-    addressCheckEnv: RELEASED,
+    addressCheckEnv,
     windowPort: () => port,
     readBody,
     json: (body, status = 200) => Response.json(body, { status }),
@@ -190,6 +190,26 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     expect(laptop.machines.machinesView().find((m) => !m.self)!.address).toBe(`localhost:${studio.port}`);
     expect([...studio.tailscaleCalls, ...laptop.tailscaleCalls]).toEqual([]);
     expect(laptop.machines.hasTailnetLinks()).toBe(false);
+  });
+
+  test("in a test sandbox loopback stands in for a tailnet machine; PLANNOTATOR_TEST_SAME_COMPUTER=1 reads it as a release does", async () => {
+    const sandbox = { PLANNOTATOR_TEST_SANDBOX: "1" };
+    const studio = inbox("Studio", sandbox);
+    const laptop = inbox("Laptop", sandbox);
+    const offered = await studio.post("/api/inbox/control/machines/offer", {});
+    // As before: the way back is this Inbox's tailnet door, which Tailscale did not publish here.
+    const refused = await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${studio.port}`, code: offered.body.code });
+    expect(refused.body.code).toBe("no_way_back");
+    expect(laptop.tailscaleCalls.length).toBeGreaterThan(0);
+
+    const knob = { PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_TEST_SAME_COMPUTER: "1" };
+    const desk = inbox("Desk", knob);
+    const den = inbox("Den", knob);
+    const code = (await desk.post("/api/inbox/control/machines/offer", {})).body.code;
+    const linked = await den.post("/api/inbox/control/machines/link", { address: `localhost:${desk.port}`, code });
+    expect(linked).toMatchObject({ status: 201, body: { machine: { id: desk.machines.selfId, both_ways: true } } });
+    expect(desk.machines.machinesView().find((m) => !m.self)!.address).toBe(`localhost:${den.port}`);
+    expect([...desk.tailscaleCalls, ...den.tailscaleCalls]).toEqual([]);
   });
 
   test("the window's link takes a typed loopback address only from this page's own press on this computer's port", async () => {

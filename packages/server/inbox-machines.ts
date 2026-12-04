@@ -555,8 +555,12 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const peers = new Map<string, PeerLink>();
   const machinePulls = createMachinePulls({ peers: () => peers.values() });
   const addressEnv = context.addressCheckEnv ?? process.env;
-  /** A link to an Inbox on this computer (loopback). In a test sandbox loopback stands in for another machine, so never. */
-  const sameComputer = (url: string): boolean => !addressEnv.PLANNOTATOR_TEST_SANDBOX && isSameComputerAddress(url);
+  /**
+   * A link to an Inbox on this computer (loopback). In a test sandbox loopback stands in for another machine, so
+   * never, unless PLANNOTATOR_TEST_SAME_COMPUTER=1 asks for a release's reading (e2e and pictures).
+   */
+  const sameComputer = (url: string): boolean =>
+    (!addressEnv.PLANNOTATOR_TEST_SANDBOX || addressEnv.PLANNOTATOR_TEST_SAME_COMPUTER === "1") && isSameComputerAddress(url);
   // A linked machine's thread's reply draft (mark `reply-drafts`): kept there, held here while it is away. Every window
   // hears a change as it hears this Inbox's own (`event: drafts`).
   // The machines block says how many are held for each (`drafts_held`, for Unlink); it is sent only when that moved.
