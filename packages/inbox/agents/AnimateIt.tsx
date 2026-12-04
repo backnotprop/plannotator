@@ -18,9 +18,10 @@ export const ANIMATE_WORDS = {
   failed: 'Couldn’t reach the Inbox. Nothing was sent; try again.',
 } as const;
 
-/** A project whose icon is animated: its id and name, and how a face is kept as its icon ("Use the original"). */
+/** A project whose icon is animated: its id, folder and name, and how a face is kept as its icon ("Use the original"). */
 export interface AnimateProject {
   id: string;
+  root?: string | null;
   name: string;
   keep: (face: AgentFace) => unknown;
 }
@@ -125,7 +126,9 @@ export function AnimateIt({ agent, project, face, onDone, beforeStart, compact =
       if (typeof answer.request !== 'string') throw new Error('no request');
       const file = new File([picture], `${project ? 'project' : 'agent'}-icon.${EXT[picture.type] ?? 'png'}`, { type: picture.type });
       onDone();
-      openComposer({ subject: project ? ANIMATE_PROJECT_THREAD_NAME : ANIMATE_THREAD_NAME, body: animatePrompt(answer.request, project?.name), files: [file], to: 'pick' });
+      // A project's message is that project's (To's order, the no-agent line), whatever thread is open.
+      const about = project ? { project: { id: project.id, root: project.root ?? null, name: project.name } } : {};
+      openComposer({ subject: project ? ANIMATE_PROJECT_THREAD_NAME : ANIMATE_THREAD_NAME, body: animatePrompt(answer.request, project?.name), files: [file], to: 'pick', ...about });
     } catch {
       setFailed(true);
       setBusy(false);
