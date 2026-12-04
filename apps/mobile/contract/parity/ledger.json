@@ -25883,6 +25883,20 @@
       }
     },
     {
+      "id": "undecided-enum-inboxlaunchagent-mistral-vibe",
+      "title": "enum:InboxLaunchAgent.mistral-vibe",
+      "surface": [
+        "enum:InboxLaunchAgent.mistral-vibe"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
       "id": "undecided-enum-inboxmessagewire-coordinator-note-kind-start",
       "title": "enum:InboxMessageWire.coordinator_note.kind.start",
       "surface": [

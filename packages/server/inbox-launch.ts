@@ -108,6 +108,7 @@ import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
+import { createVibeLaunchHost } from "./inbox-launch-vibe";
 import { createT3LaunchHost, t3LaunchWriterOf, t3TitleOf } from "./inbox-launch-t3";
 import { createOrcaLaunchHost } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
@@ -618,6 +619,7 @@ export function createInboxLaunch(options: {
     createPiLaunchHost(context),
     createCodexLaunchHost(context),
     createOpenCodeLaunchHost(context),
+    createVibeLaunchHost(context),
   ];
   /**
    * Start in T3 Code (Settings → Agents' "Start new agents in" T3 Code): it runs a launch that asked for T3 Code, as a

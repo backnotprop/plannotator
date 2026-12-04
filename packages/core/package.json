@@ -87,6 +87,7 @@
     "./inbox-run-line": "./inbox-run-line.ts",
     "./inbox-scheduled": "./inbox-scheduled.ts",
     "./inbox-scheduled-types": "./inbox-scheduled-types.ts",
+    "./inbox-scheduled-words": "./inbox-scheduled-words.ts",
     "./inbox-launch-choice": "./inbox-launch-choice.ts",
     "./inbox-start-place": "./inbox-start-place.ts",
     "./inbox-launch-ready": "./inbox-launch-ready.ts",

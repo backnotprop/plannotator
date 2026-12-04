@@ -123,6 +123,8 @@ public enum Words {
   public static let hostCline = "Cline"
   /// host.muse: packages/core/inbox-types.ts INBOX_HOST_NAMES muse
   public static let hostMuse = "Muse Code"
+  /// host.mistral-vibe: packages/core/inbox-types.ts INBOX_HOST_NAMES mistral-vibe
+  public static let hostMistralVibe = "Vibe"
   /// host.openclaw: packages/core/inbox-types.ts INBOX_HOST_NAMES openclaw
   public static let hostOpenclaw = "OpenClaw"
   /// host.hermes: packages/core/inbox-types.ts INBOX_HOST_NAMES hermes
@@ -191,6 +193,7 @@ public enum Words {
     "antigravity": hostAntigravity,
     "cline": hostCline,
     "muse": hostMuse,
+    "mistral-vibe": hostMistralVibe,
     "openclaw": hostOpenclaw,
     "hermes": hostHermes,
     "orca": hostOrca,
