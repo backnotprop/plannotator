@@ -529,16 +529,6 @@ export async function startReviewServer(
     getFallbackDir: () => workspace?.root ?? options.agentCwd ?? process.cwd(),
     writesEnabled: () => resolveGuideHistory(loadConfig()),
   });
-  // `--guide <id>`: a wrong id stops the start before anything listens, and
-  // gives back what the caller prepared (a PR's temp worktree).
-  if (options.guide !== undefined) {
-    try {
-      await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
-    } catch (error) {
-      try { await options.onCleanup?.(); } catch { /* best effort */ }
-      throw error;
-    }
-  }
 
   /** Job fields the store persists for export provenance (engine/model already on the job). */
   const guideSaveJob = (job: AgentJobInfo) => ({
@@ -586,6 +576,18 @@ export async function startReviewServer(
   let originalPRGitRef = options.gitRef;
   let originalPRError = options.error;
   let currentPRDiffScope: PRDiffScope = "layer";
+  // `--guide <id>`: a wrong id stops the start before anything listens, and
+  // gives back what the caller prepared (a PR's temp worktree). It runs after
+  // the diff state above: the store's key getters read currentDiffType, so the
+  // lookup uses the same shelf the running review lists.
+  if (options.guide !== undefined) {
+    try {
+      await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+    } catch (error) {
+      try { await options.onCleanup?.(); } catch { /* best effort */ }
+      throw error;
+    }
+  }
   // Draft keys for the displayed snapshot (#1590). PR and local Git reviews
   // have stable targets; local identity is captured with the snapshot so a
   // subsequent checkout cannot silently redirect draft writes.
