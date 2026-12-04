@@ -32,11 +32,16 @@ describe("parse", () => {
     expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
     expect(call(["tell", "msg_01QUILL", "PR", "#212", "merged."])).toEqual({ verb: "tell", thread: "msg_01QUILL", text: "PR #212 merged." });
     expect(call(["tell", "msg_01QUILL", "-"])).toEqual({ verb: "tell", thread: "msg_01QUILL", stdin: true });
-    for (const verb of ["adopt", "release", "done"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
+    for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
+    expect(call(["restart", "msg_01LEDGER"])).toEqual({ verb: "restart", thread: "msg_01LEDGER" });
+    expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
+    expect(call(["restart", "msg_01LEDGER", "-"])).toEqual({ verb: "restart", thread: "msg_01LEDGER", stdin: true });
+    expect(call(["pass", "start"])).toEqual({ verb: "pass", pass: "start" });
+    expect(call(["pass", "done", "--json"])).toEqual({ verb: "pass", pass: "done", json: true });
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop", "msg_1"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });

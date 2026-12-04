@@ -31,6 +31,8 @@ const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof 
   woke: 'bell',
   summary: 'doc',
   note: 'comment',
+  stopped: 'stop',
+  restarted: 'restart',
 };
 
 function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {

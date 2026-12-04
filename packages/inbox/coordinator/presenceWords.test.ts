@@ -23,6 +23,10 @@ test('the state: checking only while a fresh pass runs; up to date with the age 
   expect(presenceStateWords(coordinatorPassState(running, t0 + 30_000)!, t0 + 30_000)).toBe('checking 13 threads');
   expect(presenceStateWords(coordinatorPassState({ ...running, threads: 1 }, t0)!, t0)).toBe('checking 1 thread');
   expect(coordinatorPassState(running, t0 + COORDINATOR_PASS_STALE_MS)).toBeNull();
+  // A pass that never ended, after one that did: once stale it reads as the last look that ended, never as checking.
+  const died = { ...running, last_ended_at: new Date(t0 - 60 * 60_000).toISOString() };
+  expect(presenceStateWords(coordinatorPassState(died, t0 + 60_000)!, t0 + 60_000)).toBe('checking 13 threads');
+  expect(presenceStateWords(coordinatorPassState(died, t0 + COORDINATOR_PASS_STALE_MS)!, t0 + COORDINATOR_PASS_STALE_MS)).toBe('up to date 1.5 h ago');
   const ended = { ...running, ended_at: new Date(t0 + 60_000).toISOString() };
   expect(presenceStateWords(coordinatorPassState(ended, t0)!, t0 + 60_000 + 4 * 60_000)).toBe('up to date 4 min ago');
   expect(presenceStateWords(coordinatorPassState(ended, t0)!, t0 + 60_000 + 20_000)).toBe('up to date just now');

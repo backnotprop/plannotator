@@ -6189,6 +6189,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
+      // stop, restart (inbox-coordinator-stop.ts): the run line's own Stop and Try again.
+      launches: { run: (threadId) => launch.threadRun(threadId), stop: (threadId) => launch.stopThread(threadId), retry: (threadId) => launch.retryThread(threadId) },
       now: () => Date.now(),
     }),
   });

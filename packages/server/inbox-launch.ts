@@ -184,6 +184,8 @@ interface Memo {
   startedAt: number;
   again: boolean;
   stoppedAt: number | null;
+  /** The latest Stop was a coordinator's (`stopThread`), not the person's: the line never says "You stopped". */
+  stoppedByCoordinator?: boolean;
   waitingSince: number | null;
   /** The session's state was known here at least once (a host read had it). */
   known?: boolean;
@@ -980,7 +982,7 @@ export function createInboxLaunch(options: {
       respawnFailed: respawnFailedOf(memo),
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
-      stoppedByPersonAt: memo.stoppedAt,
+      stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
       connector: host.connector,
       restartable: !isAppOwned(launch),
@@ -1852,7 +1854,7 @@ ${result.text}`);
   };
 
   /** Stop: the host's stop (or Cancel during a clone). The line it leaves. */
-  const stopLaunch = async (root: InboxMessage, host: LaunchHost): Promise<InboxRun | null> => {
+  const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" = "person"): Promise<InboxRun | null> => {
     const launch = root.launch!;
     const state = stateOf(host);
     // T3 Code runs it: nothing to stop from here, and the line stays as it is.
@@ -1896,6 +1898,7 @@ ${result.text}`);
     }
     startLog(launch.id, `stop ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
     memo.stoppedAt = now();
+    memo.stoppedByCoordinator = by === "coordinator";
     memo.startedAt = Math.min(memo.startedAt, now() - INBOX_RUN_START_GRACE_MS);
     // Nothing waits on a stopped session's prompt: its questions are withdrawn at once.
     state.permissions.withdrawAll(root);
@@ -2282,22 +2285,8 @@ ${result.text}`);
           deleting.delete(launch.id);
         }
       }
-      case "retry": {
-        if (starting.has(launch.id) || respawning.has(launch.id) || trusting.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
-        // A clone that failed or was cancelled (or cut off by a restart): clone again, then start.
-        if (launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled" || (launch.clone.state === "cloning" && !clones.has(launch.id)))) {
-          cloneAgain(root, host);
-          return json({ run: runOfRoot(store.message(root.id)!) });
-        }
-        if (!isFolder(launch.folder)) throw new InboxError("folder_missing", `${options.displayFolder(launch.folder)} isn't there any more.`);
-        // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
-        await refuseIfRexHeld(launch);
-        if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
-        // A saved reply's Resume a move or a take-back dropped meanwhile: nothing to try again.
-        if (store.message(root.id)?.launch?.id !== launch.id) return json({ run: null });
-        tryAgain(root, host);
-        return json({ run: runOfRoot(store.message(root.id)!) });
-      }
+      case "retry":
+        return json({ run: await retryLaunch(root, host) });
       case "trust": {
         if (!door?.window && !isWindowRequest(req, body, options.serverSession)) return json(INBOX_WINDOW_ONLY_BODY, 403);
         // A click under way (a double click): the same answer, once it is done.
@@ -2366,6 +2355,25 @@ ${result.text}`);
     const launch = root.launch;
     if (!launch || launch.deleted_at || starting.has(launch.id) || respawning.has(launch.id)) return false;
     return runOfRoot(root)?.untrusted === true;
+  };
+
+  /** Try again (the run line's, and a coordinator's `restart` of a failed start): the line it leaves. */
+  const retryLaunch = async (root: InboxMessage, host: LaunchHost): Promise<InboxRun | null> => {
+    const launch = root.launch!;
+    if (starting.has(launch.id) || respawning.has(launch.id) || trusting.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
+    // A clone that failed or was cancelled (or cut off by a restart): clone again, then start.
+    if (launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled" || (launch.clone.state === "cloning" && !clones.has(launch.id)))) {
+      cloneAgain(root, host);
+      return runOfRoot(store.message(root.id)!);
+    }
+    if (!isFolder(launch.folder)) throw new InboxError("folder_missing", `${options.displayFolder(launch.folder)} isn't there any more.`);
+    // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
+    await refuseIfRexHeld(launch);
+    if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
+    // A saved reply's Resume a move or a take-back dropped meanwhile: nothing to try again.
+    if (store.message(root.id)?.launch?.id !== launch.id) return null;
+    tryAgain(root, host);
+    return runOfRoot(store.message(root.id)!);
   };
 
   /** Try again, for a launch that failed. */
@@ -3034,6 +3042,30 @@ ${result.text}`);
       const host = message?.launch ? hostOf(message.launch) : null;
       if (!message?.launch || !host || message.launch.deleted_at || (!message.launch.session_ref && !message.launch.clone)) return;
       await stopLaunch(message, host);
+    },
+
+    /**
+     * A coordinator's reach into a thread's launch (inbox-coordinator-stop.ts): the thread's newest launch, as its run
+     * line reads it (`run` null: its agent is live and idle); the person's own Stop, read on the line as not theirs; and
+     * their Try again. Null: no launch here.
+     */
+    threadRun(threadId: string): { run: InboxRun | null } | null {
+      const root = threadLaunch(threadId);
+      return root?.launch && !root.launch.deleted_at && hostOf(root.launch) ? { run: runOfRoot(root) } : null;
+    },
+    async stopThread(threadId: string): Promise<InboxRun | null> {
+      const root = threadLaunch(threadId);
+      const host = root?.launch && !root.launch.deleted_at ? hostOf(root.launch) : null;
+      if (!root || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot stop it.");
+      // An app runs it (T3 Code, Orca): the Inbox cannot stop it, and saying "stopped" would be false.
+      if (isAppOwned(root.launch!)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(root.launch!) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
+      return stopLaunch(root, host, "coordinator");
+    },
+    async retryThread(threadId: string): Promise<InboxRun | null> {
+      const root = threadLaunch(threadId);
+      const host = root?.launch && !root.launch.deleted_at ? hostOf(root.launch) : null;
+      if (!root || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot start it again.");
+      return retryLaunch(root, host);
     },
 
     /** Whether a launch of this Inbox (not deleted) owns `session` of `agent`, so its host can take an item. */

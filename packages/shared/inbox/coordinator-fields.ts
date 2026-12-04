@@ -51,7 +51,7 @@ export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.fre
   looks_after: "all",
 }) as InboxCoordinatorSettings;
 
-export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note"];
+export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted"];
 
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
 // C0 and C1 controls but tab and line feed, line/paragraph separators, and the bidirectional embeddings, overrides and isolates.
@@ -115,22 +115,29 @@ export function passOf(value: unknown, now = Date.now()): Pass | null {
   const ended = isIso(v.ended_at) ? v.ended_at : null;
   if (ended !== null && Date.parse(ended) < started) return null;
   const threads = typeof v.threads === "number" && Number.isInteger(v.threads) ? Math.min(Math.max(v.threads, 0), COORDINATOR_PASS_THREADS_MAX) : 0;
-  return { started_at: v.started_at, threads, ended_at: ended };
+  // The pass before this one: it ended no later than this one began.
+  const last = isIso(v.last_ended_at) && Date.parse(v.last_ended_at) <= started ? v.last_ended_at : null;
+  return { started_at: v.started_at, threads, ended_at: ended, ...(last ? { last_ended_at: last } : {}) };
+}
+
+/** A pass still running: begun under `COORDINATOR_PASS_STALE_MS` ago and not ended. */
+export function passRunning(pass: Pass | null, now: number): boolean {
+  if (!pass || pass.ended_at) return false;
+  const started = Date.parse(pass.started_at);
+  return Number.isFinite(started) && now - started < COORDINATOR_PASS_STALE_MS;
 }
 
 /**
- * What the screen says of its last pass: checking while one runs (begun under `COORDINATOR_PASS_STALE_MS` ago, not
- * ended); checked, with when, once one ended; nothing before any pass, or for one that never ended.
+ * What the screen says of its last pass: checking while one runs (`passRunning`); checked, with when, once one ended.
+ * A pass that never ended reads, once stale, as the last one that did (`last_ended_at`); with none, as nothing.
  */
 export function coordinatorPassState(raw: InboxCoordinator["pass"], now: number): { kind: "checking"; threads: number } | { kind: "checked"; at: number } | null {
   const pass = passOf(raw, now);
   if (!pass) return null;
-  if (pass.ended_at) {
-    const at = Date.parse(pass.ended_at);
-    return Number.isFinite(at) ? { kind: "checked", at } : null;
-  }
-  const started = Date.parse(pass.started_at);
-  return Number.isFinite(started) && now - started < COORDINATOR_PASS_STALE_MS ? { kind: "checking", threads: pass.threads } : null;
+  if (passRunning(pass, now)) return { kind: "checking", threads: pass.threads };
+  const ended = pass.ended_at ?? pass.last_ended_at ?? null;
+  const at = ended === null ? Number.NaN : Date.parse(ended);
+  return Number.isFinite(at) ? { kind: "checked", at } : null;
 }
 
 /** A settings refusal: the field and its words. */
