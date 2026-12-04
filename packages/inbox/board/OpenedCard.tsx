@@ -78,7 +78,7 @@ export function OpenedCard({
     return () => {
       alive = false;
     };
-  }, [card.id, card.heard_at]);
+  }, [card.id, card.heard_at, card.priority_at]);
   const refKey = (card.refs ?? []).map((r) => r.url).join(' ') || card.prs.map((p) => p.url).join(' ');
   useEffect(() => {
     let alive = true;
