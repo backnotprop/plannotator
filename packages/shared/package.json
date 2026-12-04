@@ -179,6 +179,7 @@
     "./inbox/decision-export-html": "./inbox/decision-export-html.ts",
     "./inbox/decision-export-md": "./inbox/decision-export-md.ts",
     "./inbox/decision-post": "./inbox/decision-post.ts",
+    "./inbox/thread-pane": "./inbox/thread-pane.ts",
     "./inbox/store": "./inbox/store.ts",
     "./inbox/swarm": "./inbox/swarm.ts",
     "./inbox/swarm-start": "./inbox/swarm-start.ts",
