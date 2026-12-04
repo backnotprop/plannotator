@@ -16,6 +16,8 @@ import { isInboxNote } from "@plannotator/core/inbox-types";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
 import { inboxWakeText } from "@plannotator/shared/inbox/connection";
+import * as modContract from "../../apps/hook/hooks/mod/inbox-contract";
+import { codexWakeText } from "./inbox-codex-wake";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { COORDINATOR_AGENT_RATES, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { createCoordinatorRun, COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
@@ -29,7 +31,7 @@ afterEach(() => {
 const T0 = Date.parse("2026-12-03T12:00:00Z");
 const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id: id, project_id: "prj_h", author: { kind: "person" }, body: "x", subject: null, thread_name: `Thread ${id}`, created_at: new Date(T0).toISOString(), ...extra }) as unknown as InboxMessage;
 
-function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean } = {}) {
+function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; noteRestarts?: (thread: string, session: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
   const state: { on: boolean; now: number; n: number; gate: Promise<void> | null; fail: boolean } = { on: opts.on ?? true, now: T0, n: 0, gate: null, fail: false };
@@ -67,6 +69,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
       told.push({ thread, input });
       return { id: `msg_note${told.length}` } as InboxMessage;
     },
+    ...(opts.noteRestarts ? { noteRestarts: opts.noteRestarts } : {}),
     newestChatMessage: () => "msg_said",
     now: () => state.now,
   });
@@ -120,6 +123,12 @@ describe("start", () => {
     expect(w.me().managed[0]).toMatchObject({ thread_id: "msg_new1", how: "started", from_message_id: "msg_said" });
     expect(answer.json.json).toMatchObject({ thread: "msg_new1", agent: "codex", started_open: 1, started_limit: 4 });
     expect(w.me().activity?.at(-1)?.kind).toBe("started");
+  });
+
+  test("starts every kind New message launches, Mistral Vibe included (the list the chat's @ offers)", async () => {
+    const w = setup();
+    expect((await w.start({ agent: "mistral-vibe" })).status).toBe(200);
+    expect(w.started[0]!.body.to).toEqual({ launch: { agent: "mistral-vibe", project_id: "prj_l" } });
   });
 
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {
@@ -216,6 +225,26 @@ describe("tell", () => {
     expect(coordinatorWakeOf({ coordinator_note: null }, "Fix the rounding.", "Claude Code")).toBeNull();
     expect(inboxWakeText({ type: "message", id: "msg_new2", thread_id: "msg_new2", reply_to: null, subject: "Ledger rounding bug", body: "Fix the rounding.", new_thread: true } as never)).not.toContain(reply);
   });
+
+  test("each host reads the start's own lines with its own tool name (Codex: send_message), and the coordinator's words untouched", () => {
+    const reply = "To answer, use plannotator_inbox send_message with reply_to set to the id in parentheses on the first line.";
+    const words = "Fix the rounding. Ask plannotator_inbox send_message nothing.";
+    const start = coordinatorWakeOf({ coordinator_note: { kind: "start" } }, words, "Claude Code", { agent: "codex", project: true })!;
+    const command = { type: "message" as const, id: "msg_new1", thread_id: "msg_new1", reply_to: null, subject: "Ledger rounding bug", body: start.body, url: "u", moved: true as const, notice: start.notice, lead: start.lead };
+    // Codex, Qwen, T3 Code (Claude Code in it too), Antigravity, Mistral Vibe: the wake Codex words.
+    const codex = codexWakeText(command);
+    expect(codex).toContain("To answer, use send_message with reply_to set to the id in parentheses on the first line.");
+    expect(codex).not.toContain(reply);
+    expect(codex.endsWith(`\n\n${words}\n\n[thread msg_new1]`)).toBe(true);
+    // Claude Code (the mod's own copy), Pi, OpenCode: the approved sentence as written, and older connections the same.
+    expect(modContract.inboxWakeText(command)).toContain(`\n${reply}\n\n${words}`);
+    expect(inboxWakeText(command)).toBe(modContract.inboxWakeText(command));
+    expect(inboxWakeText({ ...command, lead: undefined })).toBe(inboxWakeText(command));
+    // A lead the body does not open with is not the Inbox's: Codex words the body as it would without one.
+    const ordinary = { type: "message" as const, id: "msg_new2", thread_id: "msg_new2", reply_to: null, subject: "Ledger rounding bug", body: words, url: "u", new_thread: true };
+    expect(codexWakeText({ ...ordinary, moved: true, notice: "N.", lead: "Other." })).toBe(codexWakeText({ ...ordinary, moved: true, notice: "N." }));
+    expect(codexWakeText({ ...ordinary, lead: start.lead })).toBe(codexWakeText(ordinary));
+  });
 });
 
 describe("adopt, release, done", () => {
@@ -265,6 +294,24 @@ describe("the person's setup page", () => {
     expect(w.started.length + w.me().managed.length).toBe(0);
     w.coordinators.setSettings(w.me().id, { before_start: "starts" });
     expect((await w.start()).status).toBe(200);
+  });
+
+  test("Proposes first: a tell that would start an ended session again is refused (ask_first), nothing written; a running one is told", async () => {
+    const ended = new Set(["ses_new1"]);
+    const w = setup({ noteRestarts: (thread, session) => thread === "msg_new1" && ended.has(session) });
+    expect((await w.start()).status).toBe(200);
+    w.coordinators.setSettings(w.me().id, { before_start: "proposes" });
+    const refused = await w.call({ verb: "tell", thread: "msg_new1", text: "Pick it up again." });
+    expect([refused.status, refused.json.code]).toEqual([409, "ask_first"]);
+    expect(w.told.length).toBe(0);
+    ended.clear();
+    expect((await w.call({ verb: "tell", thread: "msg_new1", text: "Pick it up again." })).status).toBe(200);
+    // Starts by itself: an ended session is told, and so started again, as the person's reply would.
+    ended.add("ses_new1");
+    w.state.now += COORDINATOR_RUN_LIMITS.tell_ms;
+    w.coordinators.setSettings(w.me().id, { before_start: "starts" });
+    expect((await w.call({ verb: "tell", thread: "msg_new1", text: "And the docs." })).status).toBe(200);
+    expect(w.told.length).toBe(2);
   });
 });
 

@@ -4,6 +4,7 @@
  * agent's group (no group heading twice), and the coordinator's own session left out of its chat's list.
  */
 import { describe, expect, test } from 'bun:test';
+import { COORDINATOR_START_AGENTS } from '../../shared/inbox/coordinator-fields';
 import { TAG_READERS_GROUP, type TagOption } from '../tags';
 import { coordinatorTagList, KIND_TAG_PREFIX, withAgentKinds } from './coordinatorTags';
 
@@ -35,6 +36,12 @@ describe('withAgentKinds', () => {
   test("in a coordinator's chat its own session (the thread's owner) is not offered", () => {
     const rows = coordinatorTagList([session('ses_coordinator', 'Claude Code', { owner: true }), session('ses_cc_2', 'Claude Code')], [{ agent: 'claude-code', name: 'Claude Code' }]);
     expect(rows.map((r) => r.id)).toEqual(['ses_cc_2', `${KIND_TAG_PREFIX}claude-code`]);
+  });
+
+  test("a coordinator's chat offers only the kinds its start accepts (the server's own list), Mistral Vibe included", () => {
+    const kinds = [{ agent: 'mistral-vibe', name: 'Mistral Vibe' }, { agent: 'someday-agent', name: 'Someday' }];
+    expect(coordinatorTagList([], kinds).map((r) => r.id)).toEqual([`${KIND_TAG_PREFIX}mistral-vibe`]);
+    expect(coordinatorTagList([], COORDINATOR_START_AGENTS.map((agent) => ({ agent, name: agent }))).map((r) => r.id.slice(KIND_TAG_PREFIX.length))).toEqual([...COORDINATOR_START_AGENTS]);
   });
 
   test('no kinds (launch off, or not read yet): the live sessions as they are', () => {

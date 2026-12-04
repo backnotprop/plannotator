@@ -5217,7 +5217,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // instruction (INBOX_MOVED_WAKE_INSTRUCTION). An older connection words it as a reply. Ship's note to the shipping
       // agent is the same kind of notice with its own first line (`notice`, SHIP_NOTE_WAKE_INSTRUCTION): it is about the
       // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`).
-      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice } : inboxNoticeOf(reply)),
+      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice, ...(fromCoordinator.lead ? { lead: fromCoordinator.lead } : {}) } : inboxNoticeOf(reply)),
       // The person's Re-ask (approval "inbox-reask"): the wake takes INBOX_REASK_INSTRUCTION.
       ...((reply.reask?.length ?? 0) > 0 ? { reask: true } : {}),
       // What the note lists (#2059): the wake names action items only when it lists some.
@@ -6188,6 +6188,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
+      noteRestarts: (threadId, session) => launch.noteRestarts(threadId, session),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
       now: () => Date.now(),
     }),

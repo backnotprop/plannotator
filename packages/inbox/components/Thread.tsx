@@ -3191,9 +3191,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       // Every tag of this Send (the words', the pill's other recipients' and every carried comment's), once each, on the last reply.
       const sendTags = sendTagsByTarget(
         parts.map((p) => ({ id: p.key, owner: p.wordsTo ? p.wordsTo.session : p.target.message.author.kind === 'agent' ? (p.target.message.author.session ?? null) : null })),
-        tagSeam ? [] : [...taggedIds, ...pillExtra], // a coordinator's chat: a tag names the agent to use, and goes to no one
+        [...taggedIds, ...pillExtra],
         new Map(parts.map((p) => [p.key, p.own.flatMap((r) => commentTags(r))])),
-        tagOpts,
+        tagSeam ? null : tagOpts, // a coordinator's chat: a tag (words' or a comment's) names the agent to use, and goes to no one
         sendMode,
       );
       // The line under the sent reply names the pill's recipients as the pill does ("Claude Code (plannotator)").

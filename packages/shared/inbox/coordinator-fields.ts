@@ -7,7 +7,17 @@
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
  * coordinator writes (status lines, summary, flags, activity) is cut at its cap.
  */
+import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
+
+/**
+ * The agents a coordinator's `start` may start, and so the kinds its chat's `@` offers: every kind New message can
+ * launch (`start` goes through the same launch engine). A launch kind added to core and not here fails to typecheck.
+ */
+export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "mistral-vibe"] as const satisfies readonly InboxLaunchAgent[];
+const everyLaunchKind: [Exclude<InboxLaunchAgent, (typeof COORDINATOR_START_AGENTS)[number]>] extends [never] ? true : never = true;
+void everyLaunchKind;
+export const isCoordinatorStartAgent = (agent: string): agent is (typeof COORDINATOR_START_AGENTS)[number] => (COORDINATOR_START_AGENTS as readonly string[]).includes(agent);
 
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */

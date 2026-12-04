@@ -34,13 +34,15 @@ export const coordinatorTellNotice = (host: string) =>
  * The wake's fields for a message a coordinator wrote: a notice (`moved` with its own first line, which every connection
  * already words), and for its first message where the person reads (the launched line's second sentence; the first,
  * that the person started the session, is not true here), the launched project line for its agent (`launched`,
- * core `inboxLaunchedWakeOf`) and the line above, before its words. Null: not one.
+ * core `inboxLaunchedWakeOf`) and the line above, before its words. Those lines are the Inbox's own, so they are also
+ * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
+ * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string } | null {
+export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
   if (kind === "start") {
-    const lines = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE];
-    return { moved: true, notice: coordinatorStartNotice(host), body: `${lines.join("\n")}\n\n${body}` };
+    const lead = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE].join("\n");
+    return { moved: true, notice: coordinatorStartNotice(host), body: `${lead}\n\n${body}`, lead };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
   return null;

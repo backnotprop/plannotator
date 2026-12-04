@@ -9,6 +9,7 @@
  * In the window's main bundle, tiny; no read and no state for a pane that is not a coordinator's chat.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { isCoordinatorStartAgent } from '../../shared/inbox/coordinator-fields';
 import { inboxApi } from '../api';
 import { TAG_READERS_GROUP, type TagOption } from '../tags';
 
@@ -34,11 +35,14 @@ export function withAgentKinds(options: readonly TagOption[], kinds: readonly Ag
   return out;
 }
 
-/** The list in a coordinator's chat: its own session left out (it cannot be named to itself), the kinds added. */
+/**
+ * The list in a coordinator's chat: its own session left out (it cannot be named to itself), the kinds added: only
+ * the ones its `start` accepts (COORDINATOR_START_AGENTS, the list the server checks).
+ */
 export const coordinatorTagList = (options: readonly TagOption[], kinds: readonly AgentKind[]): TagOption[] =>
   withAgentKinds(
     options.filter((o) => !o.owner),
-    kinds,
+    kinds.filter((k) => isCoordinatorStartAgent(k.agent)),
   );
 
 /** The pane's `tagSeam` for a coordinator's chat (`on`), else null. Reads the kinds once per chat opened. */
