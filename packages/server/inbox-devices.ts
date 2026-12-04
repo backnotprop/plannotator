@@ -67,6 +67,7 @@ import { INBOX_DEVICE_MARKUP_MAX_BYTES } from "@plannotator/shared/inbox/markups
 import { inboxDiskFullError, INBOX_UPLOAD_MAX_BYTES } from "@plannotator/shared/inbox/uploads";
 import { describeTailscaleFailure, runTailscale, serveStatusProxy, TAILSCALE_CLI_TIMEOUT_MS, TAILSCALE_SERVE_TIMEOUT_MS, type TailscaleRunner, type TailscaleRunResult } from "@plannotator/shared/tailscale";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
+import { cameFromThisComputer } from "./inbox-same-computer";
 import { INBOX_SENT_FROM_HEADER, inboxSentFromPlaceOf, type InboxSentFromPlace } from "@plannotator/core/inbox-types";
 import { formatInboxAppHeader } from "@plannotator/core/inbox-door-version";
 import { APP_HEADER, APP_UPGRADE, appBelowFloor, parseAppHeader, type DoorDeviceApp } from "./inbox-door-version";
@@ -781,12 +782,18 @@ export interface InboxDoorCaller {
 
 /** What the door hands to inbox-machines.ts. */
 export interface InboxDoorMachines {
-  /** The other machine handed this Inbox a code for its own door: link back (both ways). */
-  linkBack: (deviceId: string, body: Record<string, unknown>) => Promise<Response>;
+  /**
+   * The other machine handed this Inbox a code for its own door: link back (both ways). `sameComputer`: this request
+   * and the pairing of its device both reached the window's own port from this computer (inbox-same-computer.ts), the
+   * only way a code's loopback address is taken outside a test sandbox.
+   */
+  linkBack: (deviceId: string, body: Record<string, unknown>, fromThisComputer: boolean) => Promise<Response>;
   /** The other machine unlinked this one: forget it here too. */
   unlinkedBy: (deviceId: string) => Response;
   /** A machine is linked: publish the tailnet door at start even with Phones off. */
   hasLinks: () => boolean;
+  /** A machine is linked over the tailnet (not only Inboxes on this computer): what the door's publishing goes by. Absent: `hasLinks`. */
+  hasTailnetLinks?: () => boolean;
   /** The linked machine a door device belongs to, or null. */
   machineOfDevice?: (deviceId: string) => { machine: string; name: string } | null;
   /** Linking through a third (inbox-link-through.ts): one of its three door routes, with the machine's window mark. */
@@ -1000,6 +1007,16 @@ export function createInboxDevices(context: InboxDevicesContext) {
   /** Machine offers (inbox-machines.ts), newest last, with the device each was redeemed for. */
   const machineOffers: (Offer & { deviceId: string | null; for?: string; by?: string })[] = [];
   /**
+   * Machine devices paired on the window's own port from this computer (inbox-same-computer.ts), this run only: their
+   * `link-back` may name a loopback address. Lost at a restart, which only refuses: a link-back follows its pairing at once.
+   */
+  const pairedHere = new Set<string>();
+  /** A machine is linked over the tailnet: the door's publishing goes by this, never by links to Inboxes on this computer. */
+  const tailnetLinked = (): boolean => {
+    const machines = context.machines?.();
+    return !!machines && (machines.hasTailnetLinks ?? machines.hasLinks)();
+  };
+  /**
    * Introductions' offers (inbox-link-through.ts), newest last, apart from `machineOffers`: each carries the computer it
    * is for and the one that introduced it (`for`, `by`), and no six digits (`code` empty).
    */
@@ -1104,7 +1121,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   };
 
   /** A machine redeems a machine offer: the same limits as a phone's (10 minutes, 5 wrong codes), its own slots. */
-  const redeemMachine = (name: string, secret: string | null, code: string | null): Response => {
+  const redeemMachine = (name: string, secret: string | null, code: string | null, here: boolean): Response => {
     // Six digits never reach an introduction's offer: it has none.
     const open = openMachineOffers().filter((o) => secret !== null || o.code !== "");
     const match = open.find((o) => (secret ? sameSecret(secret, o.secret) : code === o.code));
@@ -1123,6 +1140,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // A machine is never a phone: no relay carriage, no pushes.
     devices.setCarriage(device.id, false, at);
     match.deviceId = device.id;
+    // An introduction's device never takes a loopback way back, so it is never counted as paired here.
+    if (here && !introduced) pairedHere.add(device.id);
     if (introduced) {
       const timer = setTimeout(() => expireIntroduced(device.id), INTRODUCED_DEVICE_MS + 50);
       (timer as { unref?: () => void }).unref?.();
@@ -1163,7 +1182,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * Wi-Fi can publish) would let a listener in the middle relay the person's
    * own six digits. So the LAN takes the QR secret only (contract section 3).
    */
-  const redeem = async (req: Request, via: PairingVia): Promise<Response> => {
+  const redeem = async (req: Request, via: PairingVia, here: boolean): Promise<Response> => {
     const secretOnly = via === "wifi";
     const body = await context.readBody(req);
     const byName = checkInboxThreadName(body.name);
@@ -1176,7 +1195,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       // Machines link over the tailnet only: never by a code, or at all, over the Wi-Fi.
       if (via === "wifi") return refuse(403, "machine_not_accepted_here", "Machines link over the tailnet, not the Wi-Fi.");
       if (!secret && !code) throw new InboxError("validation_error", "secret or code: one is required.", { field: "secret" });
-      return redeemMachine(byName.name, secret, code);
+      return redeemMachine(byName.name, secret, code, here);
     }
     if (secretOnly && !secret && code) {
       attempt(openOffer() ?? lastOffer, { via, result: "code_over_wifi" });
@@ -1417,7 +1436,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   };
 
   /** A linked machine's own routes (`DOOR_OWN_ROUTES`), each answered only when `hasOwn` says so. */
-  const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice) => Promise<Response>> = {
+  const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice, here: boolean) => Promise<Response>> = {
     // Only this Inbox's own read, so it never passes on a third machine's. Of the query, only Refresh's `fresh`.
     "GET accounts": (req, url, device) => toWindow(req, device, "/api/inbox/accounts", url.searchParams.get("fresh") === "1" ? "?fresh=1" : "", null, req.signal),
     // read_thread's read of one of this Inbox's threads, and a file it lists: reads only, as a guest's.
@@ -1432,7 +1451,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),
     "POST swarm": async (req, _url, device) => (context.farTags?.swarm ? await farTagWrite(device, () => context.readBody(req), context.farTags.swarm) : routeNotFound(device)),
-    "POST link-back": async (req, _url, device) => context.machines?.()?.linkBack(device.id, await context.readBody(req)) ?? routeNotFound(device),
+    // Loopback is taken only when this request and its device's pairing both came from this computer (inbox-same-computer.ts).
+    "POST link-back": async (req, _url, device, here) => context.machines?.()?.linkBack(device.id, await context.readBody(req), here && pairedHere.has(device.id)) ?? routeNotFound(device),
     "POST unlink": async (_req, _url, device) => context.machines?.()?.unlinkedBy(device.id) ?? routeNotFound(device),
     // Who asks is its token's linked computer only; a press in its window, its `X-Plannotator-Window` (a machine's word).
     "POST link-through-ask": (req, _url, device) => linkThroughOwn(req, device, "link-through-ask"),
@@ -1446,8 +1466,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
   /** `health.door` for a caller's platform, as this Inbox answers now. */
   const doorReach = (platform: string) => doorReachOf(platform, hasOwn);
 
-  /** One request from a known, live device: its own revoke, or an allowlisted route handed to the window. */
-  const serve = async (req: Request, url: URL, route: string, device: InboxDevice): Promise<Response> => {
+  /**
+   * One request from a known, live device: its own revoke, or an allowlisted route handed to the window. `here`: it
+   * reached the window's own port from this computer (inbox-same-computer.ts); never for a command up the relay.
+   */
+  const serve = async (req: Request, url: URL, route: string, device: InboxDevice, here: boolean): Promise<Response> => {
     const at = now().toISOString();
     devices.touch(device.id, at);
     // The app names itself (section 14); the header is never handed to the window. Below the floor: 426, but it
@@ -1470,7 +1493,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         if (!INTRODUCED_ROUTES.has(name)) return refuse(403, "introduction_pending", "This link is not complete yet.");
       }
       const own = DOOR_OWN_ROUTES.find((row) => row.grant === "machine" && `${row.method} ${row.route}` === name);
-      if (own && (!("needs" in own) || hasOwn(own.needs))) return await machineOwn[name as MachineOwnName](req, url, device);
+      if (own && (!("needs" in own) || hasOwn(own.needs))) return await machineOwn[name as MachineOwnName](req, url, device, here);
     }
     const door = doorRouteOf(req.method, route, device.platform === MACHINE_PLATFORM);
     if (door) {
@@ -1505,16 +1528,19 @@ export function createInboxDevices(context: InboxDevicesContext) {
     return token !== null && (via === "tailnet" || devices.list().some((d) => d.platform === MACHINE_PLATFORM));
   };
 
-  /** `via`: the listener the request reached (the window's own port when the caller says nothing). */
-  /** Null: Phones are off and this is no machine's request (the caller answers its unknown-route 404). */
-  const door = async (req: Request, url: URL, via: PairingVia = "local"): Promise<Response | null> => {
+  /**
+   * `via`, required: the listener the request reached ("local" is the window's own port). Null: Phones are off and
+   * this is no machine's request (the caller answers its unknown-route 404).
+   */
+  const door = async (req: Request, url: URL, via: PairingVia): Promise<Response | null> => {
     try {
       const route = url.pathname.startsWith(DOOR_PREFIX) ? url.pathname.slice(DOOR_PREFIX.length) : "";
       const token = bearer(req);
       const device = token ? devices.byToken(token) : null;
       if (!phonesOn && !answersWithPhonesOff(req, route, via, token, device)) return null;
       if (req.headers.get("origin") !== null) return refuse(403, "origin_not_allowed", "Browser requests are not accepted here.");
-      if (route === "pair" && req.method === "POST") return await redeem(req, via);
+      const here = via === "local" && cameFromThisComputer(req, context.port());
+      if (route === "pair" && req.method === "POST") return await redeem(req, via, here);
       if (!token) return refuse(401, "device_token_missing", "This request needs the phone's token.");
       if (!device) return refuse(401, "device_token_invalid", "This token does not belong to a paired phone.");
       if (device.revoked_at !== null) {
@@ -1525,7 +1551,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       if (device.platform === AGENT_PLATFORM) return refuse(403, "agent_not_accepted_here", "A cloud agent's pairing opens the agent door only.");
       // A machine reaches this door over the tailnet only, never the Wi-Fi's listener.
       if (device.platform === MACHINE_PLATFORM && via === "wifi") return refuse(403, "machine_not_accepted_here", "Machines reach this Inbox over the tailnet, not the Wi-Fi.");
-      return await serve(req, url, route, device);
+      return await serve(req, url, route, device, here);
     } catch (error) {
       return caught(error);
     }
@@ -1580,7 +1606,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         headers,
         body: input.method === "POST" ? JSON.stringify(input.body ?? {}) : undefined,
       });
-      return await serve(req, url, route, device);
+      return await serve(req, url, route, device, false);
     } catch (error) {
       return caught(error);
     }
@@ -1871,7 +1897,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * so nothing changes.
    */
   const closeTailnetIfUnused = () => {
-    if (phonesOn || openMachineOffers().length > 0 || context.machines?.()?.hasLinks() || owesRefusal()) return;
+    if (phonesOn || openMachineOffers().length > 0 || tailnetLinked() || owesRefusal()) return;
     if (tailnet.address === null && !doorServer && !context.registry().tailnet) return;
     const result = unpublish();
     if (result === "failed") return;
@@ -1919,7 +1945,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // Switched off while Tailscale was not running: the take-down still owed, by a look that never blocks.
     if (!kept) return afterDoorAttempt("soon");
     // Phones off: the door is published only for linked machines, and for one unlinked while it could not be told.
-    if (!phonesOn && !context.machines?.()?.hasLinks() && !owesRefusal()) {
+    if (!phonesOn && !tailnetLinked() && !owesRefusal()) {
       settleLapsedRefusals(kept);
       return;
     }
@@ -1947,7 +1973,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   let doorStopped = true;
   let doorLooking = false;
   /** The door should be up: the switch on, and Phones on, a machine linked, or a refusal owed. */
-  const doorWanted = () => !doorStopped && tailnet.on && (phonesOn || !!context.machines?.()?.hasLinks() || owesRefusal());
+  const doorWanted = () => !doorStopped && tailnet.on && (phonesOn || tailnetLinked() || owesRefusal());
   /**
    * A take-down still owed: the switch is off (saved), yet the record says a mapping of this Inbox's may exist (it was
    * switched off while Tailscale was not running). Looked at on the same waits until Tailscale runs, then taken down.
@@ -2252,6 +2278,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     tailnetStatus: () => readTailscale(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS),
     /** Why the door is not published, while it should be (a port held, Tailscale stopped), in the window's words. */
     tailnetError: () => tailnet.error,
+    owesRefusal,
     publishTailnet: (): { ok: true; address: string } | { ok: false; message: string } => {
       if (tailnet.address) return { ok: true, address: tailnet.address };
       const result = publish();
