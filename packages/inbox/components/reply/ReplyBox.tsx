@@ -9,7 +9,7 @@ import { ReplyBox as SharedReplyBox } from '@plannotator/ui/components/inbox-thr
 import type { ComposeFile, useFileDrop } from '../../compose/ComposeFiles';
 import type { ReplyTextField } from '../../parts/ReplyTextField';
 import type { TakeBackNote } from '../../parts/TakeBackLines';
-import { useInboxTextSize } from '../../textSize';
+import { useInboxTypeKey } from '../../inboxFont';
 import type { useReplyQuote } from '../../useReplyQuote';
 import type { DraftConflict } from '../DraftLabel';
 import type { JumpTarget } from '../ReplacedQuestion';
@@ -109,6 +109,6 @@ export interface ReplyBoxProps {
 }
 
 export function ReplyBox(props: ReplyBoxProps) {
-  const textSize = useInboxTextSize();
+  const textSize = useInboxTypeKey();
   return <SharedReplyBox<ThreadMentions> {...props} parts={INBOX_REPLY_BOX_PARTS} textSize={textSize} />;
 }

@@ -22,7 +22,7 @@ import { useSyncExternalStore } from 'react';
 import { normalizeInboxFont } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { documentFontStack } from '@plannotator/ui/utils/documentFont';
-import { adoptSavedTextSize } from './textSize';
+import { adoptSavedTextSize, useInboxTextSize } from './textSize';
 import { post } from './api';
 import { inboxUrl } from './inboxUrl';
 
@@ -34,6 +34,32 @@ let current = readCookie();
 let adopted = false;
 let chosenHere = false;
 const listeners = new Set<() => void>();
+/** Counts the fonts that have applied since load (`settle`), so a fit keyed on the font measures again then. */
+let applied = 0;
+let settling = 0;
+let fontKey = `${current}|${applied}`;
+
+function notify(): void {
+  fontKey = `${current}|${applied}`;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * A new font is measured again once it has applied: after `document.fonts.ready` and a frame drawn in it (a font on
+ * this computer applies at once, so the first measure, on the pick's own render, may still read the old one).
+ */
+function settle(): void {
+  const mine = ++settling;
+  const bump = () => {
+    if (mine !== settling) return;
+    applied++;
+    notify();
+  };
+  const frame = () => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(bump) : setTimeout(bump, 0));
+  const ready = typeof document !== 'undefined' ? document.fonts?.ready : undefined;
+  if (ready) ready.then(frame, frame);
+  else frame();
+}
 
 function readCookie(): string {
   try {
@@ -44,6 +70,7 @@ function readCookie(): string {
 }
 
 function apply(font: string): void {
+  const changed = font !== current;
   current = font;
   const stack = documentFontStack(font);
   if (typeof document !== 'undefined') {
@@ -62,7 +89,8 @@ function apply(font: string): void {
   } catch {
     // A page with no cookies still shows the font; it is only not remembered here.
   }
-  for (const listener of listeners) listener();
+  notify();
+  if (changed) settle();
 }
 
 /** The cookie's font on the document, before the first render. */
@@ -94,15 +122,22 @@ export function chooseFont(font: string): Promise<void> {
   );
 }
 
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export function useInboxFont(): string {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => current,
-    () => '',
-  );
+  return useSyncExternalStore(subscribe, () => current, () => '');
+}
+
+/**
+ * What a layout that measures words keys its fit on: the text size and the font, changing again once a new font has
+ * applied. Every such fit keys on this rather than the size alone, so a font pick measures it again without a reload.
+ */
+export function useInboxTypeKey(): string {
+  const size = useInboxTextSize();
+  return `${size}|${useSyncExternalStore(subscribe, () => fontKey, () => '')}`;
 }
 
 /** Tests only: a fresh page, in the theme's font, that has not read its settings. */

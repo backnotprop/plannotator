@@ -16,9 +16,7 @@ export function FontSetting() {
   return (
     <div className="ib-prow ib-font-row" data-settings-font={font}>
       <span className="ib-txt">
-        <span className="ib-l" id="ib-font-label">
-          Font
-        </span>
+        <span className="ib-l">Font</span>
         <span className="ib-desc">Applies to the whole Inbox; code keeps its own font.</span>
       </span>
       <span className="ib-ctl ib-rs ib-font-ctl">

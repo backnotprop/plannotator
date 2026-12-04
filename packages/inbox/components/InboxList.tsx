@@ -41,7 +41,7 @@ import type { PinnedAction } from './PinnedRow';
 import { useListGroups } from '../listGroups';
 import type { ListEdge, UnseenRow } from '../showLight';
 import { ListNewPill } from './ListNewPill';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { RowSlot } from './RowSlot';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
@@ -859,11 +859,11 @@ export function InboxList(props: InboxListProps) {
     return [...keys].sort().join(' ');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pinColumn, settled, sections, closedKey, asList]);
-  const textSize = useInboxTextSize();
+  const typeKey = useInboxTypeKey();
   // ThemeProvider puts the palette's classes on <html> while it renders, before this list's layout effects run.
   const { colorTheme, resolvedMode } = useTheme();
   const zoom = useDevicePixelRatio();
-  const fitKey = `${pinColumn}|${fullWords}|${noProject}|${listLookClasses(look)}|${textSize}|${colorTheme}|${resolvedMode}|${zoom}|${countsKey}`;
+  const fitKey = `${pinColumn}|${fullWords}|${noProject}|${listLookClasses(look)}|${typeKey}|${colorTheme}|${resolvedMode}|${zoom}|${countsKey}`;
   const fitted = useRef<string | null>(null);
   const pinColumnRef = useRef(pinColumn);
   pinColumnRef.current = pinColumn;
