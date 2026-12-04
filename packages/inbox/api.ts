@@ -1925,14 +1925,14 @@ export const inboxApi = {
   /** This machine's one-time link code for another machine; `tailscale` publishes this Inbox's door on the tailnet first. */
   offerMachine: () => post<MachineOffer>(inboxUrl('/machines/offer'), { tailscale: true }),
   /** Link the machine whose code this is (a pasted link, or its address and six digits), both ways. */
-  linkMachine: (input: { link: string } | { address: string; code: string }) => post<{ machine: MachineView }>(inboxUrl('/machines/link'), { ...input }),
+  linkMachine: (input: { link: string; address?: string } | { address: string; code: string }) => post<{ machine: MachineView }>(inboxUrl('/machines/link'), { ...input }),
   /** Read and start an update on a linked machine. Its body carries no version: that machine installs its own answer. */
   machineUpdate: (id: string) => get<MachineUpdateDetails>(inboxUrl(`/machines/${encodeURIComponent(id)}/update`)),
   startMachineUpdate: (id: string) => post<{ ok: true; outcome: string }>(inboxUrl(`/machines/${encodeURIComponent(id)}/update`), {}),
   /** An agent on that (older) machine was just asked to update it: its row says so, then Restarting and Updated. */
   machineUpdateAsked: (id: string, threadId: string | null, agent: string) =>
     post<{ ok: true; update: MachineUpdateView | null }>(inboxUrl(`/machines/${encodeURIComponent(id)}/update/asked`), { thread_id: threadId, agent }),
-  unlinkMachine: (id: string) => post<{ unlinked: { id: string; name: string }; told: boolean }>(inboxUrl(`/machines/${encodeURIComponent(id)}/unlink`), {}),
+  unlinkMachine: (id: string) => post<{ unlinked: { id: string; name: string }; told: boolean; door_kept?: boolean }>(inboxUrl(`/machines/${encodeURIComponent(id)}/unlink`), {}),
   /** Writes held for other machines, and notices about ones that did not land. */
   outbox: () => get<{ waiting: OutboxView[]; notices: OutboxView[] }>(inboxUrl('/outbox')),
   dismissOutbox: (key: string) => post<{ entry: OutboxView }>(inboxUrl(`/outbox/${encodeURIComponent(key)}/dismiss`), {}),
