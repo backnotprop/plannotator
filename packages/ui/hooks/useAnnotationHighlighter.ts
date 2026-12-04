@@ -1116,6 +1116,11 @@ export function useAnnotationHighlighter({
   useHighlightCopy(
     toolbarState?.selectionText
       || (commentPopover && onHostDraft === undefined ? commentPopover.selectedText : null),
+    // The pending highlight's marks: the copy shimmer plays over them.
+    () => {
+      const id = (toolbarState?.source ?? commentPopover?.source)?.id;
+      return id ? (highlighterRef.current?.getDoms(id) as Element[] | undefined) : null;
+    },
   );
 
   // Keep refs in sync

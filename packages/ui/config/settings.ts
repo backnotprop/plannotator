@@ -422,6 +422,22 @@ export const SETTINGS = {
   },
 
   /**
+   * Settings → Display → Copy shimmer (code review: General; the Inbox:
+   * General → Appearance): the band of light that crosses a selection's
+   * highlight when it is copied (`utils/copyShimmer`). Default ON. Off, the
+   * shimmer has no listener and draws nothing. Only where the host turned the
+   * shimmer on (`configurePlannotatorUI({ copyShimmer })`). Cookie-only, so one
+   * cookie covers plan review, annotate, code review and the Inbox in a
+   * browser, whatever their ports.
+   */
+  copyShimmer: {
+    defaultValue: true as boolean,
+    fromCookie: () => parseBooleanCookie('plannotator-copy-shimmer'),
+    toCookie: (value: boolean) => storage.setItem('plannotator-copy-shimmer', String(value)),
+    serverKey: undefined, fromServer: undefined, toServer: undefined,
+  },
+
+  /**
    * Enter saves a comment and Shift+Enter adds a new line (#1934). Default
    * OFF: comments save with Cmd/Ctrl+Enter only, as they always have, and
    * Cmd/Ctrl+Enter keeps saving with it on. Read by every comment composer

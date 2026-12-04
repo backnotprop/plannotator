@@ -3,6 +3,7 @@
  * first render. Imported by App.tsx for this alone.
  */
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
@@ -43,6 +44,8 @@ configurePlannotatorUI({
   pageMarks: true,
   // The selection toolbar's Copy copies rich text, in messages and attached files (#1972).
   richCopy: true,
+  // Copying selected text plays a light across its highlight once (utils/copyShimmer).
+  copyShimmer: true,
   // The comment box is the small card by the words (approval "inbox-comment-box", round 3; apps/inbox/index.css
   // imports its sheet). Docked, it spans the pane the words are in and never covers the pane's reply bar or box.
   commentCard: { pane: '.ib-fullview, [data-attachment-pane], section.ib-pane', foot: '.ib-pfoot, .ib-fcomp, [data-file-foot]' },
@@ -85,6 +88,9 @@ configurePlannotatorUI({
     },
   },
 });
+
+// The copy shimmer follows Settings → General → Appearance → Copy shimmer (the same cookie plan review's Display sets).
+followCopyShimmerSetting();
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).
 if (typeof window !== 'undefined') installLinearCards();

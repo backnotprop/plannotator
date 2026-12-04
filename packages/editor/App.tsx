@@ -391,13 +391,17 @@ import { scrollableEditSurface } from './editScroll';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 
 // Plannotator's own plan review and annotate: the selection toolbar's Copy
 // copies rich text, and on a touch screen the toolbar sits below the selection
 // (clear of iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true });
+// Copying selected text plays a light across its highlight once (utils/copyShimmer),
+// unless Settings → Display → Copy shimmer is off.
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true, copyShimmer: true });
+followCopyShimmerSetting();
 
 type NoteAutoSaveResults = {
   obsidian?: boolean;

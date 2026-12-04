@@ -20,6 +20,7 @@ import type { ServerSyncFn } from './config/configStore';
 import type { ExternalAnnotationEvent, VaultNode } from './types';
 import { setComponentTooltips } from './components/HostTitle';
 import { setRichCopyEnabled } from './utils/richCopyPolicy';
+import { setCopyShimmer } from './utils/copyShimmer';
 import { setCommentCardEnabled, setVisibleCommentDrafts, type CommentCardLayout } from './utils/commentCardPolicy';
 import { setTouchSelectionToolbar } from './utils/touchToolbarPlacement';
 import { setPageMarks } from './utils/pageMarks';
@@ -174,6 +175,16 @@ export interface PlannotatorUIConfig {
    * and Inbox pass true (#1972, `utils/richCopyPolicy`).
    */
   richCopy?: boolean;
+  /**
+   * When the person copies selected text (Ctrl/Cmd+C, the browser's Copy), a
+   * soft band of light crosses the selection's highlight once: a pale tint of
+   * `--primary` in a dark theme, the highlight deepening in a light one, one
+   * even brighten with reduced motion (`utils/copyShimmer`). The copy itself
+   * is untouched and Copy buttons are not affected. Default: false, nothing
+   * new on copy. Plannotator's plan review, annotate, code review and Inbox
+   * pass true.
+   */
+  copyShimmer?: boolean;
   /**
    * Draw `CommentPopover` as the small comment card (no header line, no
    * blurred page behind, a chevron that closes and keeps the words, a solid
@@ -344,6 +355,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.digitHexIssueRefs !== undefined) setDigitHexIssueRefs(config.digitHexIssueRefs);
   if (config.crossRepoRefsWithoutRepo !== undefined) setCrossRepoRefsWithoutRepo(config.crossRepoRefsWithoutRepo);
   if (config.richCopy !== undefined) setRichCopyEnabled(config.richCopy);
+  if (config.copyShimmer !== undefined) setCopyShimmer(config.copyShimmer);
   if (config.commentCard !== undefined) setCommentCardEnabled(config.commentCard);
   if (config.visibleCommentDrafts !== undefined) setVisibleCommentDrafts(config.visibleCommentDrafts);
   if (config.commentDraftStore !== undefined) setCommentDraftStore(config.commentDraftStore);
