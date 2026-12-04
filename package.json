@@ -57,8 +57,8 @@
     "test:parity:inbox-thread": "bun scripts/inbox-thread-parity.ts"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.303",
-    "@opencode-ai/sdk": "1.19.3",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.332",
+    "@opencode-ai/sdk": "1.19.6",
     "@pierre/diffs": "1.7.2",
     "diff": "^8.0.4",
     "dockview-react": "^5.2.0",
@@ -69,11 +69,11 @@
   "devDependencies": {
     "@pierre/diffs-sem": "file:vendor/pierre-diffs/pierre-diffs-1.7.2-sem.12.tgz",
     "@agentclientprotocol/sdk": "1.9.0",
-    "@modelcontextprotocol/client": "2.3.1",
-    "@playwright/test": "1.64.1",
-    "@types/node": "^26.6.5",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@playwright/test": "1.65.1",
+    "@types/node": "^26.6.11",
     "@types/turndown": "^5.0.6",
-    "bun-types": "^1.4.3",
+    "bun-types": "^1.4.5",
     "typescript": "7.0.2"
   },
   "overrides": {
