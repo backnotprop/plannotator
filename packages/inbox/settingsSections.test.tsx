@@ -876,8 +876,8 @@ test.skipIf(!hasDom)('on a phone: #settings is the list of sections; a section o
   expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities']);
   expect([...groups[1]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['activity', 'archived', 'storage', 'about']);
   const capabilitiesRow = groups[0]!.querySelector<HTMLAnchorElement>('[data-settings-link="capabilities"]')!;
-  // Decision mode is on unless turned off: the only capability on here.
-  expect(capabilitiesRow.querySelector('.ib-v')?.textContent).toBe('Decision mode');
+  // The Checklist and Decision mode are on unless turned off: the only capabilities on here.
+  expect(capabilitiesRow.querySelector('.ib-v')?.textContent).toBe('2 on');
   act(() => capabilitiesRow.click());
   await until(() => heading(el) === 'Capabilities', 'Capabilities on a phone');
   expect(window.location.hash).toBe('#settings/capabilities');

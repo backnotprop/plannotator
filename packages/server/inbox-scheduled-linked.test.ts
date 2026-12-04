@@ -67,8 +67,7 @@ describe("routines and capability switches across linked computers", () => {
   const dataDir = (name: string) => {
     const dir = join(root, name);
     mkdirSync(dir, { recursive: true });
-    // The Checklist hidden here, so an agent's `capability checklist on` below turns it (it is on unless turned off).
-    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, inboxSteps: false }));
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
     return dir;
   };
   /**
@@ -168,6 +167,9 @@ describe("routines and capability switches across linked computers", () => {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ by: { session: "ses_ada", host: "claude-code", name: "Claude Code" }, project_path: folder, capability: "checklist", on: true, ...extra }),
         });
+      // The person hid the Checklist in Settings (it is on unless turned off), so the agent's turn below turns it.
+      const hidden = await fetch(`${at(a.port)}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: { on: false } }) });
+      expect(hidden.ok).toBe(true);
       expect((await agentAsk({ computer: bName })).status).toBe(422);
       expect((await get(a.port, "/api/inbox/settings")).steps.on).toBe(false);
       const agentTurn = await agentAsk({});

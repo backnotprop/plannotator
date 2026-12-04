@@ -104,11 +104,15 @@ describe("the guide against what it describes", () => {
         }
         // And the reverse: every served argument is named, filled for the agent, or explained in the tool's lines.
         const text = guide.lines.join("\n");
+        // The tool's section as the guide prints it: a field that comes with a capability (send_message's `steps`) is
+        // added there, not in TOOL_GUIDE's fixed lines.
+        const section = help.slice(help.indexOf(`\n### ${tool.name}\n`) + 1).split("\n### ")[0]!;
         for (const property of properties) {
           const covered =
             guide.args.includes(property) ||
             (INBOX_FILLED_ARGUMENTS as readonly string[]).includes(property) ||
-            text.includes(`\`${property}\``);
+            text.includes(`\`${property}\``) ||
+            section.includes(`\`${property}\``);
           expect(covered, `${tool.name}'s argument ${property} is not in the guide`).toBe(true);
         }
       }

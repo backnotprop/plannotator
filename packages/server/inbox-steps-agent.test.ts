@@ -130,9 +130,11 @@ function hostTexts(served: ReturnType<typeof parseInboxToolList>) {
 
 describe("every agent, whatever the person's Checklist switch says", () => {
   test("never touched, or turned off: the bundled default list with steps, and every host's text the same with the approved words", async () => {
-    const never = await world();
-    const hidden = await world(HIDDEN);
-    for (const w of [never, hidden]) {
+    // One at a time: every Inbox in this process reads the config.json of the latest world (PLANNOTATOR_DATA_DIR).
+    for (const config of [{}, HIDDEN]) {
+      const w = await world(config);
+      // The switch decides only the window: on for one who never touched it, off for one who turned it off.
+      expect((await w.windowSteps()).on).toBe(config !== HIDDEN);
       const served = await w.tools();
       expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
       expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
@@ -141,9 +143,6 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       const init = (await w.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).result;
       expect(init.instructions).toBe(INBOX_MCP_INSTRUCTIONS);
     }
-    // The switch decides only the window: on for one who never touched it, off for one who turned it off.
-    expect((await never.windowSteps()).on).toBe(true);
-    expect((await hidden.windowSteps()).on).toBe(false);
   });
 
   test("hidden in the window: the action and the field still write the list, and the wake, compaction and read_thread lines still come", async () => {
