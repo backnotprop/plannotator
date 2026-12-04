@@ -50,7 +50,7 @@ import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
 import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
-import { useViewPeek } from './useViewPeek';
+import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
 export { ListViewSaid } from './ListViewSaid';
 export { ViewSwitchBar } from './ViewSwitchBar';
@@ -97,15 +97,6 @@ export interface ListFilterSource {
   /** Which list this is (the sidebar's view): Filter by typing's close puts back the scroll of this list only. */
   place?: string;
 }
-
-/** The funnel's tooltip on a desktop: from the keyboard only (ListFilterButton). */
-const focusVisible = (trigger: Element) => {
-  try {
-    return trigger.matches(':focus-visible');
-  } catch {
-    return false;
-  }
-};
 
 /** The same source, field by field: App hands a new object on every draw of the window. */
 const sameSource = (a: ListFilterSource, b: ListFilterSource) => a.rows === b.rows && a.scoped === b.scoped && a.names === b.names && a.filter === b.filter && a.onChange === b.onChange && a.place === b.place;

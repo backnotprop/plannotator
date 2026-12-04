@@ -6,7 +6,8 @@
  *
  * What this catches: two views on at once, from any of the three places; picking the view that is on not going back to
  * the whole list; a pointer only passing over the funnel opening the hover list, a touch opening it, or the list taking
- * focus; Escape or "More filters…" not doing their part; the bar missing while a view is on (Not seen read back from
+ * focus, a click on its rows moving focus (to a focused message's first button) or blurring a reply; the list showing
+ * with the funnel's tooltip, or again after the phone layout with no new rest; Escape or "More filters…" not doing their part; the bar missing while a view is on (Not seen read back from
  * the cookie included: it is the way out), its buttons not pressed as the view is, Done not giving back every thread
  * and focus to the funnel; Not seen not remembered across a reload, or Recent activity and Last sent remembered; the
  * bar's full names kept beside a thread; nothing said to a screen reader as Not seen turns on, or something said for a
@@ -30,7 +31,7 @@ const { useListShown } = (hasDom ? await import('./app/useListView') : {}) as ty
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ListFilterEmpty, RecentViewEmpty, clearedFrom } = (hasDom ? await import('./components/ListFilter') : {}) as typeof import('./components/ListFilter');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { PEEK_OPEN_MS, PEEK_CLOSE_MS } = await import('./components/useViewPeek');
+const { PEEK_OPEN_MS, PEEK_CLOSE_MS, useViewPeek } = await import('./components/useViewPeek');
 const { listGroups } = await import('./held');
 const { LIST_FILTER_COOKIE, resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
@@ -210,6 +211,22 @@ async function click(target: HTMLElement) {
   await act(async () => target.click());
   await settle();
 }
+/**
+ * A mouse click as a browser runs it, focus included (happy-dom moves none on a press): the press, unless its default is
+ * prevented, focuses the nearest focusable element under it, blurring the one focused before.
+ */
+async function mouseClick(target: HTMLElement) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    target.dispatchEvent(down);
+    if (!down.defaultPrevented) target.closest<HTMLElement>('[tabindex], button, a[href], input, textarea')?.focus();
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+    target.click();
+  });
+  await settle();
+}
 /** The pointer comes onto `target` (React reads enter from `pointerover`), or leaves it for the page. */
 const pointerOver = (target: HTMLElement, pointerType = 'mouse') =>
   act(async () => void target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType, relatedTarget: document.body })));
@@ -279,10 +296,9 @@ describe.skipIf(!hasDom)("the funnel's hover list", () => {
     await settle();
     expect(peek()).toBeNull();
     expectFocusOn(field, 'the field, the list closed');
-    // A click on a row (its press takes focus, as a browser's does) gives focus back to the field.
+    // A click on a row never moves focus: it stays in the field.
     await rest();
-    await act(async () => peekRow('recent').focus());
-    await click(peekRow('recent'));
+    await mouseClick(peekRow('recent'));
     expect(peek()).toBeNull();
     expect(pressed()).toEqual(['recent']);
     expectFocusOn(field, 'the field, after a click on a row');
@@ -309,6 +325,93 @@ describe.skipIf(!hasDom)("the funnel's hover list", () => {
     }
     // With none, the same rest opens it.
     await rest();
+  });
+
+  test('a click on any of its rows keeps focus where it was: on a message (tabIndex -1, a button inside), in a reply box with no blur, its words and caret kept', async () => {
+    draw();
+    // A message keyboard navigation focused: focus never goes to its first button.
+    const message = document.createElement('article');
+    message.tabIndex = -1;
+    message.innerHTML = '<p>The draft is ready.</p><button type="button">Copy</button>';
+    document.body.append(message);
+    message.focus();
+    expectFocusOn(message, 'the message, focused');    for (const to of ['recent', 'notSeen', 'sent', 'all']) {
+      await rest();
+      await mouseClick(peekRow(to));
+      expect(peek()).toBeNull();
+      expectFocusOn(message, `the message, after a click on ${to}`);
+    }
+    // A reply being typed: never blurred (its blur saves the draft), its words and caret where they were.
+    const reply = document.createElement('textarea');
+    document.body.append(reply);
+    reply.value = 'Ship the copy today';
+    reply.focus();
+    reply.setSelectionRange(5, 5);
+    let blurs = 0;
+    reply.addEventListener('blur', () => void (blurs += 1));
+    for (const to of ['sent', 'notSeen', 'all']) {
+      await rest();
+      await mouseClick(peekRow(to));
+      expectFocusOn(reply, `the reply box, after a click on ${to}`);
+    }
+    expect([blurs, pressed(), reply.value, reply.selectionStart, reply.selectionEnd]).toEqual([0, [], 'Ship the copy today', 5, 5]);
+    // "More filters…" still opens the whole Filter menu (which takes focus itself, as any open of it does).
+    await rest();
+    await mouseClick($('[data-view-peek-more]')!);
+    expect(peek()).toBeNull();
+    expect(menu()).not.toBeNull();
+  });
+
+  test("never with the funnel's tooltip: a rest on a funnel the keyboard focused opens nothing; keyboard focus coming to it closes it", async () => {
+    draw();
+    // happy-dom counts any focus as the keyboard's (`:focus-visible`), as Tab to the funnel is: its tooltip shows.
+    await act(async () => funnel().focus());
+    await pointerOver(funnel());
+    await wait(PEEK_OPEN_MS + 40);
+    await settle();
+    expect(peek()).toBeNull();
+    await pointerOut(funnel());
+    await act(async () => funnel().blur());
+    // Open, then Tab brings focus to the funnel: the list closes as the tooltip shows.
+    await rest();
+    await act(async () => funnel().focus());
+    await settle();
+    expect(peek()).toBeNull();
+  });
+
+  test('switched off (the phone layout) it closes and forgets a rest begun: back on, it shows only after a new rest', async () => {
+    const probeHost = document.createElement('div');
+    document.body.append(probeHost);
+    const probe = createRoot(probeHost);
+    function Probe({ enabled }: { enabled: boolean }) {
+      const p = useViewPeek(enabled, false);
+      return (
+        <button type="button" data-probe="" {...p.funnel}>
+          {p.open ? 'open' : 'shut'}
+        </button>
+      );
+    }
+    const button = () => $('[data-probe]')!;
+    const show = (enabled: boolean) => act(() => probe.render(<Probe enabled={enabled} />));
+    show(true);
+    // Open, then the phone layout, then back: shut.
+    await pointerOver(button());
+    await wait(PEEK_OPEN_MS + 40);
+    expect(button().textContent).toBe('open');
+    show(false);
+    expect(button().textContent).toBe('shut');
+    show(true);
+    await wait(PEEK_OPEN_MS + 40);
+    expect(button().textContent).toBe('shut');
+    // A rest begun, then the phone layout before it ends, then back: shut.
+    await pointerOver(button());
+    await wait(PEEK_OPEN_MS / 2);
+    show(false);
+    await wait(PEEK_OPEN_MS + 40);
+    show(true);
+    expect(button().textContent).toBe('shut');
+    act(() => probe.unmount());
+    probeHost.remove();
   });
 
   test('one click switches and closes it: one view at a time; the one on again, or All threads, gives back every thread', async () => {
@@ -385,7 +488,9 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expectFocusOn(funnel(), 'the filter funnel');
     expect(funnel().getAttribute('aria-label')).toBe('Filter');
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
-    // Done, from Not seen.
+    // Done, from Not seen (the funnel blurred first: happy-dom counts any focus as the keyboard's, whose tooltip keeps
+    // the list shut; a browser does not, after a click).
+    await act(async () => funnel().blur());
     await rest();
     await click(peekRow('notSeen'));
     expect($('[data-view-switch-done]')!.getAttribute('aria-label')).toBe('Done, leave Not seen');

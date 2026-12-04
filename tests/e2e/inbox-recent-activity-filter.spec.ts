@@ -20,9 +20,12 @@
  *    look's list read, and a thread acted in meanwhile (a film played in another window) is not drawn yet; closing
  *    the thread settles the list, both now at the top, the view still on;
  *  - Escape, one layer at a time: with a thread open it closes the thread and the view stays; the next leaves the
- *    view; Done leaves it too: the Smart groups back as they were, every thread in the list's own order, no badge.
+ *    view; Done leaves it too: the Smart groups back as they were, every thread in the list's own order, no badge;
+ *  - a reply being typed, then the mouse resting on the funnel and a click on the short list's Recent activity: the
+ *    view switches and the reply box keeps focus, its words and caret, never blurred.
  *
- * What this catches: an open by the person that the server never records (the opening look without `opened`), a 👍
+ * What this catches: the funnel's short list taking focus from a reply on a click (a blur, a caret lost, focus left on
+ * the page), an open by the person that the server never records (the opening look without `opened`), a 👍
  * that does not count, a star that does, the view sorting by the newest message instead of the person's own act, a
  * view counted as a filter (a badge or a count), one that survives a reload or leaving the list, one that a
  * thread's open or close ends, an Escape that leaves it before the open thread closes or does not leave it after, the
@@ -497,6 +500,47 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   const order = await listOrder(page);
   expect(order.indexOf(threads.charlie)).toBeLessThan(order.indexOf(threads.bob));
   await shot(page, '03-filter-off.png');
+  expect(world.errors).toEqual([]);
+});
+
+test("the funnel's hover list leaves a reply being typed alone: a click on its row switches the view, the box keeps focus, words and caret, never blurred", async () => {
+  const { page, threads } = world;
+  const pane = page.locator('section.ib-pane');
+  await rowButton(page, threads.untouched).click();
+  await expect(pane.locator('[aria-label="Close the thread"]')).toBeVisible();
+  await pane.locator('[data-reply-button]').click();
+  const reply = pane.locator('.ib-rbox textarea');
+  await reply.click();
+  await page.keyboard.type('Ship the copy today');
+  // The caret after "Ship the copy", before " today".
+  for (let i = 0; i < ' today'.length; i += 1) await page.keyboard.press('ArrowLeft');
+  // Its blurs, counted (a blur saves the draft and fires the box's own handlers).
+  await reply.evaluate((el) => {
+    const counted = window as unknown as { replyBlurs: number };
+    counted.replyBlurs = 0;
+    el.addEventListener('blur', () => void (counted.replyBlurs += 1));
+  });
+  const box = () => reply.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd, (window as unknown as { replyBlurs: number }).replyBlurs]);
+  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
+  // The mouse rests on the funnel: the short list opens; a click on Recent activity switches the view and closes it.
+  await listFilter(page).hover();
+  const peekList = page.locator('[data-view-peek]');
+  await expect(peekList).toBeVisible();
+  await peekList.locator('[data-view-peek-to="recent"]').click();
+  await expect(peekList).toHaveCount(0);
+  await expect(recentBar(page)).toBeVisible();
+  // The same box still has focus, its words and caret as they were, and it was never blurred.
+  await expect(reply).toBeFocused();
+  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
+  // Typing goes on at the caret.
+  await page.keyboard.type(' now');
+  await expect(reply).toHaveValue('Ship the copy now today');
+  // Left as found: the view off, the box empty, the thread closed.
+  await doneButton(page).click();
+  await expect(recentBar(page)).toHaveCount(0);
+  await reply.fill('');
+  await pane.locator('[aria-label="Close the thread"]').click();
+  await expect(pane.locator('[aria-label="Close the thread"]')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
