@@ -504,7 +504,7 @@ function CapabilitiesSection({
                     Checklist
                   </span>
                   <span className="ib-desc">
-                    Your agents' plan for the work in a thread as a checklist, one step per line, under a button at the thread's foot. Off, agents are not offered a checklist and none shows; every checklist is kept. Agents pick this up in their next session.
+                    Your agents' plan for the work in a thread as a checklist, one step per line, under a button at the thread's foot. Off, no checklist shows; agents still keep theirs.
                   </span>
                 </span>
                 <span className="ib-ctl">

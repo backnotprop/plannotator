@@ -806,6 +806,7 @@ export interface PlannotatorConfig {
     /** The welcome to the code review Inbox (reveals.ts `review_welcome`): claimed once, as the Board's. */
     review_welcome?: { shownAt?: string; key?: string };
     board?: { shownAt?: string; key?: string };
+    /** The Checklist's dialog, retired (the checklist is on for everybody, 2026-12-04): kept as written, read by nothing. */
     steps?: { shownAt?: string; key?: string };
     agent_rules?: { shownAt?: string; key?: string };
     /** The personal agents dialog (core/inbox-personal-agents.ts): claimed once, as the Board's; nothing to turn on. */

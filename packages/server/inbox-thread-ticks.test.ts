@@ -118,7 +118,8 @@ test("a change reaches every window's stream as `event: capabilities` naming thr
   expect((await save({ thread_ticks: { on: false } })).status).toBe(200);
   await until(() => frames.length >= 1);
   expect(frames[0]!.thread_ticks).toEqual({ on: false });
-  expect((await save({ steps: { on: true } })).status).toBe(200);
+  // A change (the Checklist is on unless turned off), so the windows are told.
+  expect((await save({ steps: { on: false } })).status).toBe(200);
   await until(() => frames.length >= 2);
   expect("thread_ticks" in frames[1]!).toBe(false);
   controller.abort();
