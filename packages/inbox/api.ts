@@ -161,7 +161,6 @@ export interface NotificationSettings {
   allowed_origin: string | null;
 }
 
-
 /** The project menu's batches (POST /api/inbox/projects/:id/read and /resolve): the threads each took. */
 export interface ProjectBatchAnswer<B> {
   project: ProjectFolder | null;
@@ -174,7 +173,6 @@ export interface ProjectBatchAnswer<B> {
 
 /** A draft's file as a save names it: an upload id, or the id with where a long paste goes back. */
 export type DraftFileInput = string | { upload_id: string; pasted?: InboxDraftPasted };
-
 
 
 /** What the dialog reads from that machine (`GET /api/inbox/machines/:id/update`). The log comes as `~/…`, so no username crosses. */
@@ -1284,11 +1282,13 @@ export const inboxApi = {
   /**
    * A thread's steps, each session's list with its presence now (approval "inbox-thread-steps"), read on the thread's
    * own machine. A linked machine without `linked-reads` is not asked, and an Inbox older than steps answers 404: off.
+   * `signal` and THREAD_PULLS_READ_MS end it as `threadPulls` is ended: a stalled read never holds a connection open.
    */
-  threadSteps: async (threadId: string): Promise<{ on: boolean; steps: InboxStepsWire[] }> => {
+  threadSteps: async (threadId: string, signal?: AbortSignal): Promise<{ on: boolean; steps: InboxStepsWire[] }> => {
     if (!readsServedFor(threadId)) return { on: false, steps: [] };
+    const within = signalWithin(THREAD_PULLS_READ_MS, signal);
     try {
-      const answer = await farRead(threadId, () => get<{ on?: unknown; steps?: unknown }>(threadUrl(threadId, '/steps')));
+      const answer = await farRead(threadId, () => get<{ on?: unknown; steps?: unknown }>(threadUrl(threadId, '/steps'), within.signal)).finally(within.done);
       return { on: answer.on === true, steps: Array.isArray(answer.steps) ? (answer.steps as InboxStepsWire[]) : [] };
     } catch (cause) {
       if (cause instanceof InboxApiError && cause.status === 404) return { on: false, steps: [] };
