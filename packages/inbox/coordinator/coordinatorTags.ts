@@ -10,20 +10,36 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { inboxApi } from '../api';
-import type { TagOption } from '../tags';
+import { TAG_READERS_GROUP, type TagOption } from '../tags';
 
 export type AgentKind = { agent: string; name: string };
 
 /** The id of a kind's row: never a session id, so nothing could send it as one. */
 export const KIND_TAG_PREFIX = 'kind:';
 
-/** The options with the kinds of agent added (one row each, after the live sessions; none twice). */
+/**
+ * The options with the kinds of agent added, none twice: each the last row of its agent's group, or, with no session of
+ * that agent running, its own group after the live agents' (before the readers', which stay last).
+ */
 export function withAgentKinds(options: readonly TagOption[], kinds: readonly AgentKind[]): TagOption[] {
-  const rows: TagOption[] = kinds
+  const out = [...options];
+  kinds
     .filter((kind, i) => kinds.findIndex((k) => k.agent === kind.agent) === i)
-    .map((kind) => ({ id: `${KIND_TAG_PREFIX}${kind.agent}`, host: kind.agent, label: kind.name, agent: kind.name, detail: `New ${kind.name} session`, group: kind.name, owner: false, wakes: false, taggable: true, project: null }));
-  return [...options, ...rows];
+    .forEach((kind) => {
+      const row: TagOption = { id: `${KIND_TAG_PREFIX}${kind.agent}`, host: kind.agent, label: kind.name, agent: kind.name, detail: `New ${kind.name} session`, group: kind.name, owner: false, wakes: false, taggable: true, project: null };
+      const last = out.reduce((at, o, i) => (o.group === kind.name ? i : at), -1);
+      const readers = out.findIndex((o) => o.group === TAG_READERS_GROUP);
+      out.splice(last >= 0 ? last + 1 : readers >= 0 ? readers : out.length, 0, row);
+    });
+  return out;
 }
+
+/** The list in a coordinator's chat: its own session left out (it cannot be named to itself), the kinds added. */
+export const coordinatorTagList = (options: readonly TagOption[], kinds: readonly AgentKind[]): TagOption[] =>
+  withAgentKinds(
+    options.filter((o) => !o.owner),
+    kinds,
+  );
 
 /** The pane's `tagSeam` for a coordinator's chat (`on`), else null. Reads the kinds once per chat opened. */
 export function useCoordinatorTags(on: boolean): ((options: TagOption[]) => TagOption[]) | null {
@@ -39,5 +55,5 @@ export function useCoordinatorTags(on: boolean): ((options: TagOption[]) => TagO
       live = false;
     };
   }, [on]);
-  return useMemo(() => (on ? (options: TagOption[]) => withAgentKinds(options, kinds) : null), [on, kinds]);
+  return useMemo(() => (on ? (options: TagOption[]) => coordinatorTagList(options, kinds) : null), [on, kinds]);
 }
