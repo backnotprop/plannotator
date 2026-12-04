@@ -500,8 +500,10 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prst-range-end { display: inline-flex; gap: 8px; margin-left: auto; }
 .ib-prs-btn[data-primary] { background: var(--primary); color: var(--primary-foreground); }
 .ib-prs-btn[data-primary]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
-.ib-prst-row[data-picked],
-.ib-prst-row[data-picked]:hover { background: var(--ib-cur-bg); }
+/* Picked layers take the list's selected-row fill (picks.css), never the sidebar's current-page card: under Soft that
+   card is the page's own surface, so a picked layer read as unpicked in dark. */
+.ib-prst-row[data-picked] { background: var(--ib-sel); }
+.ib-prst-row[data-picked]:hover { background: var(--ib-sel-hover); }
 .ib-prst-list[data-picking] .ib-prst-row[data-lands]:not([data-picked]) { background: none; }
 .ib-prst-list[data-picking] .ib-prst-row[aria-disabled] { cursor: default; }
 .ib-prst-list[data-picking] .ib-prst-row[aria-disabled]:hover { background: none; }

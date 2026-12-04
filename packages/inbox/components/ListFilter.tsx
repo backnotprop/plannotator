@@ -4,14 +4,15 @@
  * rule is listFilter.ts).
  *
  * - The header holds the filter icon (three lines narrowing) alone, at every width. With picks it takes the accent
- *   colour and a small count in its corner (`CountBadge`, the PRs button's size): one per ticked pick (Recent activity's
- *   view: the colour alone). No tokens, no line over the list: what is picked is read in the menu.
+ *   colour and a small count in its corner (`CountBadge`, the PRs button's size): one per ticked pick (one of the list's
+ *   views on, Not seen included: the colour alone). No tokens, no line over the list: what is picked is read in the menu.
+ * - Resting the mouse on it opens a short list of the list's views (ViewPeekMenu.tsx); a click opens the menu.
  * - The menu (Base UI's: arrows, Home/End, type-ahead, Escape and Tab close, focus back to the funnel): first, alone,
  *   the row that opens Filter by typing (`TITLE_FILTER_LABEL`, the search mark, no count; it closes the menu and the
- *   field under the header takes focus: TitleFilter.tsx), then Not seen (one
- *   row: only the rows drawn bold) and Recent activity (one row, the cursor mark, not Updated's clock; no count: it
- *   closes the menu and turns on a view of the list, not a filter: listRecentView.ts; ticked while that view is on,
- *   when a pick leaves it as the bar's Done does; the funnel takes the accent colour then, with no count), Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
+ *   field under the header takes focus: TitleFilter.tsx), then the list's three views, one choice (listViewSwitch.ts):
+ *   Not seen (only the rows drawn bold; its count), Recent activity (the cursor mark, not Updated's clock; no count) and
+ *   Last sent (no count); each ticked while on, a pick closes the menu and switches, the one on goes back to every
+ *   thread; then Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
  *   with two agents or more), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
  *   is in the list), Pull request (Open, Draft, Merged, Closed, Has a PR, No PR, several; only once a thread in the list has a PR), Tag (several, each
  *   with the `#` mark; only once a tag holds a thread in the list, never on a tag's own list), then Project last, since the
@@ -40,27 +41,31 @@ import { CountBadge } from './CountBadge';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
 import { useRoutineThreads } from '../listFilterRoutines';
-import { showRecentView, useRecentView } from '../listRecentView';
-import { leaveRecentViewToFunnel } from './RecentViewBar';
-import { leaveSentView, showSentView, useSentViewShown } from '../listSentView';
+import { useSentViewShown } from '../listSentView';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
+import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { ViewPeekMenu } from './ViewPeekMenu';
+import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
-export { RecentViewBar, RecentViewSaid } from './RecentViewBar';
+export { ListViewSaid } from './ListViewSaid';
+export { ViewSwitchBar } from './ViewSwitchBar';
 import {
   NO_LIST_FILTER,
   PULL_OPTIONS,
   ROUTINE_OPTIONS,
   UPDATED_OPTIONS,
+  rowNotSeen,
   rowPullStates,
   type PullPick,
   type RoutinePick,
   agentHost,
   appliedFilter,
+  countWhere,
   localDay,
   pickCount,
   rowAgentNames,
@@ -169,9 +174,18 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // being drawn again.
   const [handle] = useState(() => Menu.createHandle());
   const portal = usePortal(trigger);
-  const count = pickCount(filter);
-  // Recent activity's view on in this list: its row ticked and the funnel in the accent colour (no count: not a pick).
-  const recentOn = useRecentView(source.place ?? '');
+  // The badge's count: the picks, Not seen aside. Not seen is one of the list's views (listViewSwitch.ts), shown by the
+  // bar above the list; a view on gives the funnel the accent colour alone. Clear filters still clears it (`picked`).
+  const picked = pickCount(filter);
+  const count = picked - (filter.notSeen ? 1 : 0);
+  const views = useViewsOn(source);
+  // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
+  const peek = useViewPeek(!phone, open || rangeOpen);
+  const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
+  // Not seen's count, drawn by the menu's row and by the hover list: the menu's one pass while the menu is open; while
+  // only the hover list is open (the menu closed, so no pass), counted for it alone.
+  const peekUnseen = useMemo(() => (peek.open && !fresh ? countWhere(counted, filter, Date.now(), 'notSeen', rowNotSeen, tagsOf, routineTest) : null), [peek.open, fresh, counted, filter, tagsOf, routineTest]);
+  const unseen = fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0;
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {
@@ -197,7 +211,10 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showProjects = !scoped && projects.length > 1;
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
-  const name = count > 0 ? `Filter, ${count} active` : 'Filter';
+  // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
+  const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
+  const name = ['Filter', ...said].join(', ');
 
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
@@ -217,13 +234,13 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     {
       id: 'notSeen',
       title: null,
+      // The list's three views, one choice (listViewSwitch.ts): ticked while on; a pick closes the menu and turns that
+      // one on and the others off, or, on the one already on, goes back to the whole list. Recent activity and Last
+      // sent have no count (a view, not a pick: listRecentView.ts, listSentView.ts).
       rows: [
-        { key: 'notSeen', label: 'Not seen', on: filter.notSeen, count: counts?.notSeen ?? 0, onToggle: () => set({ notSeen: !source.filter.notSeen }), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
-        // Recent activity: a view, not a pick (listRecentView.ts): no count. Ticked while the view is on; a pick closes
-        // the menu and turns it on (leaving Show last sent's), or leaves it as the bar's Done does (focus to the funnel).
-        { key: 'recent', label: 'Recent activity', on: recentOn, count: null, closes: true, onToggle: () => (recentOn ? leaveRecentViewToFunnel(trigger.current?.closest('.ib-listcol')) : (leaveSentView(), showRecentView(source.place ?? ''))), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
-        // Show last sent: Recent activity's sibling, a view the same way (listSentView.ts); turning one on leaves the other.
-        { key: 'sent', label: 'Show last sent', on: false, count: null, onToggle: () => { setOpen(false); showSentView(source.place ?? ''); }, mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' }, opens: 'Show last sent' },
+        { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: unseen, closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
+        { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
+        { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
       ],
     },
     {
@@ -344,18 +361,21 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     .join(' ');
   const [longIds, setLongIds] = useState(longNow);
   if (!open && longIds !== longNow) setLongIds(longNow);
-  const clear = count > 0 ? () => onChange(clearedFrom(source.filter, scoped, tagScoped)) : null;
+  const clear = picked > 0 ? () => onChange(clearedFrom(source.filter, scoped, tagScoped)) : null;
 
   return (
     <>
-      <Tip content={count > 0 ? `Filter · ${count} active` : 'Filter'}>
-        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || recentOn ? '' : undefined} data-list-filter="">
+      {/* On a desktop a resting mouse opens the hover list, which names what a click opens ("More filters…"), so the
+          tooltip is the keyboard's only: the two never show together. */}
+      <Tip content={['Filter', ...said].join(' · ')} when={phone ? undefined : focusVisible}>
+        <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || anyViewOn(views) ? '' : undefined} data-list-filter="" {...peek.funnel}>
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
             {count > 0 && <CountBadge count={count} data={{ 'data-list-filter-count': '' }} />}
           </span>
         </Menu.Trigger>
       </Tip>
+      {!phone && <ViewPeekMenu source={source} anchor={trigger} portal={portal} peek={peek} unseen={unseen} onMore={() => setOpen(true)} />}
       <FilterMenu handle={handle} open={open} onOpenChange={setOpen} phone={phone} portal={portal} longIds={longIds} sections={sections} onClear={clear} finalFocus={finalFocus} />
       <RangePanel key={rangeOpen ? 'open' : 'shut'} open={rangeOpen} onOpenChange={setRangeOpen} anchor={trigger} portal={portal} phone={phone} start={custom} onApply={(range) => set({ updated: range })} />
     </>
@@ -525,7 +545,7 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
   );
 }
 
-/** Recent activity's view (listRecentView.ts) or Show last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
+/** Recent activity's view (listRecentView.ts) or Last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
 export function RecentViewEmpty() {
   const sent = useSentViewShown();
   return sent ? (

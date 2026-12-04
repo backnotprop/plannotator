@@ -296,6 +296,16 @@ describe.skipIf(!hasDom)('a press on a touch screen shows the hover look, and ne
         }
       });
 
+      test("the funnel's hover list (mouse only: its hover look is (hover: hover), and it never opens on touch) presses as any menu row of its kind", () => {
+        // Its rows are the menu rows' press selectors' too: what recentView.css adds must not make a press there differ.
+        for (const checked of ['', ' data-checked']) {
+          const peek = looks(inbox(menu('ib-pc-menu ib-vpeek', `<div class="ib-pmi" role="menuitemradio"${checked} data-k>Recent activity</div>`)));
+          const plain = looks(inbox(menu('ib-pc-menu', `<div class="ib-pmi" role="menuitemradio"${checked} data-k>Recent activity</div>`)));
+          expect(peek.press[0]).toEqual(plain.press[0]);
+          expect(peek.rest[0]).toEqual(plain.rest[0]);
+        }
+      });
+
       test('icon buttons, whose hovers differ, keep their own look when pressed', () => {
         for (const cls of ['ib-iconbtn ib-inid-del', 'ib-iconbtn ib-artbar-back', 'ib-iconbtn']) {
           const { rest, press } = looks(inbox(`<button class="${cls}" data-k></button>`));
