@@ -6019,7 +6019,7 @@ function Inbox() {
             onForward={forwardTour}
             nudge={tourNudge}
             onSkip={() => dispatchTour({ type: 'next' }, { focusCoach: true })}
-            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
+            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'appearance' })}
             settingsReady={settings !== null || settingsReadFailed}
           />
         </div>
