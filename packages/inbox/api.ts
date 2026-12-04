@@ -14,7 +14,7 @@ import type { SystemSetup, SystemSetupAnswer, SystemSetupInput } from '@plannota
 import type { SystemDrawingAnswer, SystemProjectsAnswer, SystemPullsAnswer } from '@plannotator/core/inbox-system';
 import type { SystemModel } from '@plannotator/system';
 import type { InboxArtifactPin, InboxArtifactsPage, InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
-import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
+import type { CloudflareAccessSettings, InboxCookieHost, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
 import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
@@ -302,20 +302,13 @@ export interface WhatsNewReleasesModel {
   fetched_at: string | null;
 }
 
-export type { CloudflareAccessSettings, TailscaleSettings };
+export type { CloudflareAccessSettings, InboxCookieHost, TailscaleSettings };
 
 /** Split (old beside new) or Unified (one column): the diff layout code review and guided reviews share. */
 export type InboxDiffStyle = 'split' | 'unified';
 
 export type { InboxDiffOptions } from './diffOptionTypes';
 import type { InboxDiffOptions } from './diffOptionTypes';
-
-/** Settings → General's cookie switch (SettingsModel.cookie_host). */
-export interface InboxCookieHost {
-  on: boolean;
-  env: string | null;
-  url_host: string | null;
-}
 
 export interface SettingsModel {
   serverSession: string;
@@ -406,6 +399,8 @@ export interface SettingsModel {
   mark_read_warning?: { on: boolean };
   /** Code review (config.json `inboxCodeReview`, approval "inbox-code-review-direction"): off unless the person turned it on. Absent from an older Inbox (off then). */
   code_review?: { on: boolean };
+  /** "Repos you forked: only mine" (config.json `inboxUpstreamOnlyMine`, Settings → Reviews): off unless turned on. Absent from an older Inbox (no row then). */
+  upstream_only_mine?: { on: boolean };
   /**
    * System (config.json `inboxSystem`, approval "system-inbox"): its switch, present only while Code review is on (the
    * Settings row shows only then). Whether System shows is `systemShown()` (system/gate.ts).

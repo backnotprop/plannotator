@@ -42,6 +42,8 @@ export interface InboxPull {
   requested: boolean;
   /** The person is one of its assignees (GitHub `assignee:@me`, GitLab `assignedMergeRequests`); absent from an older Inbox. */
   assigned?: boolean;
+  /** The person reviewed it (GitHub `reviewed-by:@me`, or a latest review of theirs in its details); absent otherwise. */
+  reviewed?: true;
   state: InboxPullState;
   /** The branch it merges into. */
   base: string;
@@ -207,6 +209,12 @@ export interface InboxPullsAnswer {
    * The window's only; absent from an older Inbox and from a linked machine's read.
    */
   docket?: Record<string, InboxPullDocketEntry>;
+  /**
+   * A linked machine's read only (`upstreams=1`): its projects' repositories that the person forked
+   * (`inboxPullRepoKey`), so a merged board with "Repos you forked: only mine" on leaves out their PRs that are not the
+   * person's own. Absent from an older Inbox.
+   */
+  upstreams?: string[];
 }
 
 /** A PR in the person's docket: when it was put in, ISO. */
