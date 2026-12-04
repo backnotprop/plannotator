@@ -105,7 +105,8 @@ class InboxAudio {
   /** Make the context if it is not made yet, and resume it: call from a click or key press. */
   arm(): void {
     const ctx = this.ensure();
-    if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    // Not only 'suspended': WebKit also has 'interrupted' (a call, another app's audio), which a gesture resumes too.
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
   }
 
   unlock(): boolean {
@@ -318,7 +319,9 @@ export function useInboxSound(options: {
   if (audio.current === null) audio.current = new InboxAudio();
   const [armed, setArmed] = useState(() => typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === true);
   const armedRef = useRef(armed);
-  armedRef.current = armed;
+  // Never back to false: the gesture sets the ref at once and `armed` only in a transition, so an urgent render before
+  // that transition commits still reads `armed` false, and a ring in that window must still play.
+  armedRef.current = armedRef.current || armed;
   const [playing, setPlaying] = useState(false);
   const playingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gate = useRef<RingGate>(QUIET_GATE);

@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxSoundSettings } from '@plannotator/core/inbox-types';
 import type { InboxSound } from './sound';
@@ -327,6 +328,69 @@ describe.if(hasDom)('useInboxSound', () => {
       window.requestIdleCallback = real.ric;
       window.cancelIdleCallback = real.cic;
     }
+  });
+
+  test("WebKit's 'interrupted' context (a call, another app's audio) is resumed by the first click too, and the next ring plays", () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    let made: { state: string } | null = null;
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      constructor() {
+        super();
+        this.state = 'interrupted';
+        made = this;
+      }
+    };
+    try {
+      mount(<Probe />);
+      act(() => idle.forEach((fn) => fn()));
+      expect(made!.state).toBe('interrupted');
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(recorder.contexts).toBe(1);
+      expect(made!.state).toBe('running');
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test("a ring between the first click and the commit of that click's transition plays, even after an urgent render in between", async () => {
+    // As in a browser, resume() settles later: until then the context reads 'suspended', so only the armed ref lets the ring through.
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      resume() {
+        return Promise.resolve().then(() => {
+          this.state = 'running';
+        });
+      }
+    };
+    const el = mount(<Probe />);
+    front = { visible: false, focused: false };
+    // Outside act (as a browser runs it, so React's act warnings are off here): the click arms at once and leaves
+    // `armed` to a transition that has not committed yet.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const wasActEnv = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      window.dispatchEvent(new Event('pointerdown'));
+      // An urgent render lands first (a frame, a keystroke): it still reads `armed` false.
+      flushSync(() => root!.render(<Probe />));
+      expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('no');
+      api.arrived(QUESTION);
+      expect(rings()).toBe(1);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = wasActEnv;
+    }
+    await act(async () => {});
+    expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('yes');
   });
 
   test('with the sound off nothing is made at idle; turned on later, it is made at the next idle moment and the first ring after a click plays', () => {

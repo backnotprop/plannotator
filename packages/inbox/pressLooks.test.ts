@@ -228,6 +228,8 @@ describe.skipIf(!hasDom)('a press on a touch screen shows the hover look, and ne
       test('a disabled menu row does not change when pressed', () => {
         const { rest, press } = looks(menu('', '<div class="ib-pmi" data-disabled aria-disabled="true" data-k>Archived</div>'));
         expect(press).toEqual(rest);
+        const checked = looks(menu('ib-pc-menu', '<div class="ib-pmi" data-checked data-disabled aria-disabled="true" data-k>harbor</div>'));
+        expect(checked.press).toEqual(checked.rest);
       });
 
       test('a coloured tag row presses to its deeper tint; a plain one to the sidebar hover; a selected one keeps its look', () => {
@@ -285,6 +287,8 @@ describe.skipIf(!hasDom)('a press on a touch screen shows the hover look, and ne
           [inbox('<div class="ib-lhead"><button class="ib-tidytrig" data-open data-k></button></div>'), 'pointer'],
           [menu('', '<div class="ib-pmi ib-rvpick-danger" data-k>Discard</div>'), 'highlighted'],
           [menu('ib-pc-menu', '<div class="ib-pmi ib-pmi-sub" data-checked data-k>harbor/api</div>'), 'highlighted'],
+          [menu('ib-bflt-menu', '<div class="ib-pmi ib-bflt-act" data-k>New tag…</div>'), 'highlighted'],
+          [inbox(menu('ib-bflt-menu', '<div class="ib-pmi ib-bflt-act" data-k>Edit tags…</div>')), 'highlighted'],
         ];
         for (const [html, hover] of cases) {
           const look = looks(html, hover);
