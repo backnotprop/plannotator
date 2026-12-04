@@ -459,6 +459,29 @@ describe.skipIf(!hasDom)("the funnel's hover list", () => {
     expect(peek()).toBeNull();
     expect(menu()).not.toBeNull();
   });
+
+  test("its Not seen count is the list's now, with the whole menu closed: never blank, never the count the menu last showed", async () => {
+    draw();
+    // The menu counts only while open; the hover list, opened with it closed, counts for itself.
+    await rest();
+    expect(peekRow('notSeen').querySelector('.ib-pmi-n')?.textContent).toBe('2');
+    await pointerOut(peek()!);
+    await pointerOut(funnel());
+    await wait(PEEK_CLOSE_MS + 40);
+    await press(funnel());
+    expect(menu()!.querySelector('[data-list-filter-not-seen] .ib-pmi-n')?.textContent).toBe('2');
+    await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    await settle();
+    expect(menu()).toBeNull();
+    // Escape gave the funnel keyboard focus (its tooltip, so no hover list): the person clicks elsewhere first.
+    await act(async () => void funnel().blur());
+    await pointerOut(funnel());
+    // Everything read since: the hover list says 0, not the 2 the closed menu last counted.
+    latest = ALL_SEEN;
+    draw();
+    await rest();
+    expect(peekRow('notSeen').querySelector('.ib-pmi-n')?.textContent).toBe('0');
+  });
 });
 
 describe.skipIf(!hasDom)('the bar above the list', () => {

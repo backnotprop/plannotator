@@ -198,6 +198,7 @@ packages/inbox/threadPickerField.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
 packages/inbox/soundSettings.test.tsx
+packages/inbox/pressLooks.test.ts
 packages/inbox/notifyHook.test.tsx
 packages/inbox/notificationStates.test.tsx
 packages/inbox/attachmentStepping.test.tsx

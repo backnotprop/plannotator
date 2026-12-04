@@ -60,7 +60,6 @@ import {
   ROUTINE_OPTIONS,
   UPDATED_OPTIONS,
   rowNotSeen,
-  rowPullMatches,
   rowPullStates,
   type PullPick,
   type RoutinePick,
@@ -71,10 +70,9 @@ import {
   pickCount,
   rowAgentNames,
   toggled,
-  updatedSpan,
   type ListFilter,
-  type UpdatedPick,
 } from '../listFilter';
+import { menuCounts, type MenuCounts } from '../listFilterCounts';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
 export function FilterGlyph({ size }: { size: number }) {
@@ -136,11 +134,20 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // Routines: off, the Routine picks step aside; not read yet, they still count in the badge; the group shows once read.
   const routineThreads = useRoutineThreads();
   const isRoutine = routineThreads.state === 'ready' ? routineThreads.test : null;
-  const filter = withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routineThreads.state !== 'off'), host?.tags ?? null);
+  const routinesOn = routineThreads.state !== 'off';
+  const liveTags = host?.tags ?? null;
+  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, liveTags]);
   // A row's tags as the Tag group reads them: its own and its project's (projectTags.ts).
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const routineTest = isRoutine ?? undefined;
-  const countOf = (group: Parameters<typeof countWhere>[3], test: (row: InboxListRow) => boolean) => countWhere(counted, filter, now, group, test, tagsOf, routineTest);
+  const custom = filter.updated !== null && typeof filter.updated !== 'string' ? filter.updated : null;
+  // The menu's counts (listFilterCounts.ts): one pass over the rows, and only while the menu is open (its rows are
+  // drawn only then). Each open counts afresh, so Today and the last N days read the clock of that open.
+  const fresh = useMemo(() => (open ? menuCounts(counted, filter, Date.now(), custom, tagsOf, routineTest) : null), [open, counted, filter, custom, tagsOf, routineTest]);
+  // Closing, the menu still draws while it leaves: with the counts it had.
+  const kept = useRef<MenuCounts | null>(null);
+  if (fresh) kept.current = fresh;
+  const counts = fresh ?? kept.current;
   const [rangeOpen, setRangeOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   // Filter by typing's row: the menu closes and the field takes focus. Drawn and focused inside the click, so a phone
@@ -167,7 +174,6 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // being drawn again.
   const [handle] = useState(() => Menu.createHandle());
   const portal = usePortal(trigger);
-  const now = Date.now();
   // The badge's count: the picks, Not seen aside. Not seen is one of the list's views (listViewSwitch.ts), shown by the
   // bar above the list; a view on gives the funnel the accent colour alone. Clear filters still clears it (`picked`).
   const picked = pickCount(filter);
@@ -176,7 +182,10 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
-  const unseen = countOf('notSeen', rowNotSeen);
+  // Not seen's count, drawn by the menu's row and by the hover list: the menu's one pass while the menu is open; while
+  // only the hover list is open (the menu closed, so no pass), counted for it alone.
+  const peekUnseen = useMemo(() => (peek.open && !fresh ? countWhere(counted, filter, Date.now(), 'notSeen', rowNotSeen, tagsOf, routineTest) : null), [peek.open, fresh, counted, filter, tagsOf, routineTest]);
+  const unseen = fresh?.notSeen ?? peekUnseen ?? counts?.notSeen ?? 0;
 
   // The projects offered: those in the list, then any picked one it no longer holds (so it can be unticked).
   const projects = useMemo(() => {
@@ -202,7 +211,6 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showProjects = !scoped && projects.length > 1;
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
-  const custom = filter.updated !== null && typeof filter.updated !== 'string' ? filter.updated : null;
   // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
   const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
   const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
@@ -243,7 +251,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
           key: o.value,
           label: o.label,
           on: filter.updated === o.value,
-          count: countOf('updated', inSpan(o.value, now)),
+          count: counts?.updated.get(o.value) ?? 0,
           onToggle: () => set({ updated: filter.updated === o.value ? null : o.value }),
           mark: <Icon name="clock" />,
           data: { 'data-list-filter-updated': o.value },
@@ -252,7 +260,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
           key: 'range',
           label: custom ? rangeWords(custom) : 'Custom range…',
           on: custom !== null,
-          count: custom ? countOf('updated', inSpan(custom, now)) : null,
+          count: custom ? (counts?.updated.get('range') ?? 0) : null,
           onToggle: () => {
             setOpen(false);
             requestAnimationFrame(() => setRangeOpen(true));
@@ -272,7 +280,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             key: a.name,
             label: a.name,
             on: filter.agents.includes(a.name),
-            count: countOf('agents', (row) => rowAgentNames(row).includes(a.name)),
+            count: counts?.agents.get(a.name) ?? 0,
             onToggle: () => set({ agents: toggled(source.filter.agents, a.name) }),
             mark: (
               <span className="ib-lflt-host" aria-hidden="true">
@@ -291,7 +299,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             key: o.value,
             label: o.label,
             on: filter.routines.includes(o.value),
-            count: countOf('routines', (row) => !!isRoutine?.(row) === (o.value === 'routine')),
+            count: counts?.routines[o.value] ?? 0,
             onToggle: () => set({ routines: toggled(source.filter.routines, o.value) as RoutinePick[] }),
             mark: <Icon name={o.value === 'routine' ? 'scheduled' : 'minus'} />,
             data: { 'data-list-filter-routine': o.value },
@@ -306,7 +314,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             key: o.value,
             label: o.label,
             on: filter.pulls.includes(o.value),
-            count: countOf('pulls', (row) => rowPullMatches(row, o.value)),
+            count: counts?.pulls.get(o.value) ?? 0,
             onToggle: () => set({ pulls: toggled(source.filter.pulls, o.value) as PullPick[] }),
             mark: o.value === 'none' ? <Icon name="minus" /> : <RefMarkIcon kind="pr" state={o.value === 'any' ? 'unknown' : o.value} size={16} />,
             data: { 'data-list-filter-pull': o.value },
@@ -321,7 +329,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
         key: tag.id,
         label: tag.name,
         on: filter.tags.includes(tag.id),
-        count: countOf('tags', (row) => (tagsOf ? tagsOf(row) : (row.tags ?? [])).includes(tag.id)),
+        count: counts?.tags.get(tag.id) ?? 0,
         onToggle: () => set({ tags: toggledTagPick(source.filter.tags, tag, host?.tags ?? []) }),
         mark: <TagIcon className="ib-ic" />,
         data: { 'data-list-filter-tag': tag.id },
@@ -336,7 +344,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             key: p.id,
             label: p.name,
             on: filter.projects.includes(p.id),
-            count: countOf('projects', (row) => row.project.id === p.id),
+            count: counts?.projects.get(p.id) ?? 0,
             onToggle: () => set({ projects: toggled(source.filter.projects, p.id) }),
             mark: <Icon name="folder" />,
             data: { 'data-list-filter-project': p.id },
@@ -444,14 +452,6 @@ function FilterMenu({
     </Menu.Root>
   );
 }
-
-const inSpan = (pick: UpdatedPick, now: number) => {
-  const [from, to] = updatedSpan(pick, now);
-  return (row: InboxListRow) => {
-    const at = Date.parse(row.last_at);
-    return at >= from && at < to;
-  };
-};
 
 /**
  * Clear filters: every pick that applies here. On a project's page that is all but the Project picks, on a tag's
