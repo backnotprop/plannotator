@@ -64,7 +64,7 @@ export function AppearanceSection({ settings }: { settings: SettingsModel }) {
   const splitView = splitViewSetting(settings);
   const phone = usePhone();
   return (
-    <section className="ib-sgroup" data-settings-theme={mode} aria-label="Appearance">
+    <section className="ib-sgroup ib-sgroup-first" data-settings-theme={mode} aria-label="Appearance">
       <div className="ib-card">
         <div className="ib-prow">
           <span className="ib-txt">
