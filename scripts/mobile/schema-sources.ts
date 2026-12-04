@@ -51,6 +51,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-thread-pulls.ts',
   'packages/core/inbox-tidy.ts',
   'packages/core/inbox-types.ts',
+  'packages/core/inbox-vibe.ts',
   'packages/core/inbox-wire-models.ts',
   'packages/core/inbox-words-target.ts',
   'packages/core/inline-markdown.ts',
