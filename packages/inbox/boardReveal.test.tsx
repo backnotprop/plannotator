@@ -370,6 +370,21 @@ describe.skipIf(!hasDom)('the calm moment', () => {
     });
   }
 
+  test('the list changing during the settling wait starts the wait again: no claim until it holds still', async () => {
+    const set = mount({ ...BASE });
+    await wait(TIMES.pageAgeMs + 20);
+    set({ thread: 'msg_a' });
+    await wait(TIMES.readMs + 20);
+    set({ thread: null });
+    // News keeps landing (a row turns unseen and back) faster than the wait: never settled.
+    for (let i = 0; i < 8; i++) {
+      await wait(15);
+      set({ rows: ROWS.map((r, j) => (j === 1 ? { ...r, unseen: i % 2 === 0 ? 1 : 0 } : r)) });
+    }
+    expect(claims()).toHaveLength(0);
+    await until(() => claims().length === 1);
+  });
+
   test('a claim the Inbox refuses (no longer next): nothing drawn, the Board left as it was', async () => {
     grants = false;
     await leave();

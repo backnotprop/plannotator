@@ -286,6 +286,49 @@ describe.if(hasDom)('useInboxSound', () => {
     expect(rings()).toBe(1);
   });
 
+  test('the context is made while the page is idle, before any press, suspended; the first click only resumes it, and the next ring plays', () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    let made: { state: string } | null = null;
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      constructor() {
+        super();
+        made = this;
+      }
+    };
+    try {
+      const el = mount(<Probe />);
+      expect(recorder.contexts).toBe(0);
+      act(() => idle.forEach((fn) => fn()));
+      // Made at idle, before any gesture: suspended, as a browser keeps it until one.
+      expect(recorder.contexts).toBe(1);
+      expect(made!.state).toBe('suspended');
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(0);
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      // The press resumed the one context (the browsers' unlock), made no other, and armed the sound.
+      expect(recorder.contexts).toBe(1);
+      expect(made!.state).toBe('running');
+      expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('yes');
+      front = { visible: true, focused: true };
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
   test('a key press the browser does not count as an activation (Escape) does not arm; the next click that does, arms', () => {
     const activation = { isActive: false, hasBeenActive: false };
     const before = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
