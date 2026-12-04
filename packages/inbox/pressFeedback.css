@@ -1,0 +1,17 @@
+/*
+ * Press feedback on a touch screen: the press shows on the next frame, before the app has done what it starts. Without
+ * it a tap on a menu row, a button or a sidebar row showed nothing until the work behind it was drawn (on a phone that
+ * is often 150 to 300 ms), which reads as a late press. Each press takes the look the control already has: a menu row
+ * its highlighted background, the header's icon buttons their hover background, the sidebar its sheet's press colour,
+ * a button a small press-in. Touch only: a mouse keeps its hover, as before.
+ */
+@media (hover: none) and (pointer: coarse) {
+  .pn-inbox .ib-pmi:active:not([data-disabled]),
+  .ib-pm .ib-pmi:active:not([data-disabled]) { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
+  .pn-inbox :is(.ib-lflt, .ib-tidytrig, .ib-iconbtn):active { background: var(--ib-hb-hover-s, var(--muted)); }
+  .pn-inbox :is(.ib-proj, .ib-nav):active:not(:disabled) { background: var(--ib-side-hover, color-mix(in oklch, var(--muted) 80%, transparent)); }
+  .pn-inbox .ib-btn:active:not(:disabled) { filter: brightness(0.94); }
+}
+@media (hover: none) and (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-btn:active:not(:disabled) { transform: scale(0.97); }
+}
