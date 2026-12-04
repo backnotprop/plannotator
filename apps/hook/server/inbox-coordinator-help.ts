@@ -60,15 +60,16 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
 - \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
-- \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
+- \`release <thread>\`: stop looking after it. The thread and its agent stay as they are.
   \`plannotator inbox coordinator release msg_01HARBOR\`
 - \`done <thread>\`: its work is finished; it leaves your open list. Archiving stays the person's.
   \`plannotator inbox coordinator done msg_01QUILL\`
-- \`stop <thread>\` and \`restart <thread> [<text>]\`: only for a thread you started. Stop when the person asks, or when the agent is plainly running away; say so in the chat. The thread stays. Restart works only after a stop or a failed start: the same thread and session go on, never a new one. Words you add go to its agent as a \`tell\` does; add them when it should do something differently.
+- \`stop <thread>\`: ends its agent's process, mid-turn too. Only for a thread you started, and only when the person asks, or when its agent is doing what no one asked for and cannot be undone (deleting work, pushing, publishing). Then say so in your chat at once, with why. The thread stays.
   \`plannotator inbox coordinator stop msg_01LEDGER\`
+- \`restart <thread> [<text>]\`: after your stop, the same session goes on; your words, if any, reach it as a \`tell\` does. After a failed start it is tried again as it was: your words are not sent.
   \`plannotator inbox coordinator restart msg_01LEDGER "Fix only the rounding in totals.ts. Leave the parser alone."\`
 - An agent the person stopped stays stopped: \`tell\` and \`restart\` are refused for it until they start it again. Ask them in the chat.
-- Not in the trial: handing a thread to another agent, interrupting a turn, answering an agent's terminal prompt. When one is needed, tell the person.
+- Not in the trial: handing a thread to another agent, answering an agent's terminal prompt.
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 

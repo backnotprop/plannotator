@@ -5849,6 +5849,8 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
   public var primaryAgent: String?
   public var adoptedSession: String?
   public var error: InboxLaunchError?
+  public var stoppedByPersonAt: String?
+  public var heldReply: String?
   public var deletedAt: String?
   public var from: InboxLaunchFrom?
   public var rex: InboxLaunchRex?
@@ -5857,9 +5859,9 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "agent", "session_ref", "session", "folder", "scratch", "scratch_inode", "made_folder", "made_inode", "clone", "started_at", "full_permissions", "own_mode", "bypass_available", "model", "effort", "inner", "primary_agent", "adopted_session", "error", "deleted_at", "from", "rex", "t3", "orca"]
+  static let knownKeys: Set<String> = ["id", "agent", "session_ref", "session", "folder", "scratch", "scratch_inode", "made_folder", "made_inode", "clone", "started_at", "full_permissions", "own_mode", "bypass_available", "model", "effort", "inner", "primary_agent", "adopted_session", "error", "stopped_by_person_at", "held_reply", "deleted_at", "from", "rex", "t3", "orca"]
 
-  public init(id: String, agent: InboxLaunchAgent, sessionRef: String? = nil, session: String? = nil, folder: String, scratch: Bool, scratchInode: String? = nil, madeFolder: Bool? = nil, madeInode: String? = nil, clone: InboxLaunchClone? = nil, startedAt: String, fullPermissions: Bool? = nil, ownMode: Bool? = nil, bypassAvailable: Bool? = nil, model: String? = nil, effort: String? = nil, inner: InboxLaunchInner? = nil, primaryAgent: String? = nil, adoptedSession: String? = nil, error: InboxLaunchError? = nil, deletedAt: String? = nil, from: InboxLaunchFrom? = nil, rex: InboxLaunchRex? = nil, t3: InboxLaunchT3? = nil, orca: InboxLaunchOrca? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(id: String, agent: InboxLaunchAgent, sessionRef: String? = nil, session: String? = nil, folder: String, scratch: Bool, scratchInode: String? = nil, madeFolder: Bool? = nil, madeInode: String? = nil, clone: InboxLaunchClone? = nil, startedAt: String, fullPermissions: Bool? = nil, ownMode: Bool? = nil, bypassAvailable: Bool? = nil, model: String? = nil, effort: String? = nil, inner: InboxLaunchInner? = nil, primaryAgent: String? = nil, adoptedSession: String? = nil, error: InboxLaunchError? = nil, stoppedByPersonAt: String? = nil, heldReply: String? = nil, deletedAt: String? = nil, from: InboxLaunchFrom? = nil, rex: InboxLaunchRex? = nil, t3: InboxLaunchT3? = nil, orca: InboxLaunchOrca? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.id = id
     self.agent = agent
     self.sessionRef = sessionRef
@@ -5880,6 +5882,8 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     self.primaryAgent = primaryAgent
     self.adoptedSession = adoptedSession
     self.error = error
+    self.stoppedByPersonAt = stoppedByPersonAt
+    self.heldReply = heldReply
     self.deletedAt = deletedAt
     self.from = from
     self.rex = rex
@@ -5910,6 +5914,8 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     self.primaryAgent = try c.decodeIfPresent(String.self, forKey: WireKey("primary_agent"))
     self.adoptedSession = try c.decodeIfPresent(String.self, forKey: WireKey("adopted_session"))
     self.error = try c.decodeIfPresent(InboxLaunchError.self, forKey: WireKey("error"))
+    self.stoppedByPersonAt = try c.decodeIfPresent(String.self, forKey: WireKey("stopped_by_person_at"))
+    self.heldReply = try c.decodeIfPresent(String.self, forKey: WireKey("held_reply"))
     self.deletedAt = try c.decodeIfPresent(String.self, forKey: WireKey("deleted_at"))
     self.from = try c.decodeIfPresent(InboxLaunchFrom.self, forKey: WireKey("from"))
     self.rex = try c.decodeIfPresent(InboxLaunchRex.self, forKey: WireKey("rex"))
@@ -5940,6 +5946,8 @@ public struct InboxLaunchRecord: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.primaryAgent, forKey: WireKey("primary_agent"))
     try c.encodeIfPresent(self.adoptedSession, forKey: WireKey("adopted_session"))
     try c.encodeIfPresent(self.error, forKey: WireKey("error"))
+    try c.encodeIfPresent(self.stoppedByPersonAt, forKey: WireKey("stopped_by_person_at"))
+    try c.encodeIfPresent(self.heldReply, forKey: WireKey("held_reply"))
     try c.encodeIfPresent(self.deletedAt, forKey: WireKey("deleted_at"))
     try c.encodeIfPresent(self.from, forKey: WireKey("from"))
     try c.encodeIfPresent(self.rex, forKey: WireKey("rex"))

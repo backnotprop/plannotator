@@ -36,6 +36,8 @@ function setup() {
   coordinators.add(other.id, { thread_id: "msg_fern", how: "started", from_message_id: null });
   // What each thread's launch line reads now; absent: no launch the Inbox runs there.
   const runs: Record<string, { run: InboxRun | null }> = { msg_ledger: { run: runOf("working") }, msg_harbor: { run: runOf("working") }, msg_fern: { run: runOf("working") } };
+  // The thread root's own launch, when it differs from the newest (a session the person started later in the thread).
+  const roots: Record<string, { run: InboxRun | null }> = {};
   const asked: { stop: string[]; retry: string[] } = { stop: [], retry: [] };
   const told: { thread: string; input: Record<string, any> }[] = [];
   const names: Record<string, string> = { msg_ledger: "Ledger rounding bug", msg_harbor: "Migration dry run" };
@@ -56,6 +58,7 @@ function setup() {
     newestChatMessage: () => null,
     launches: {
       run: (id) => runs[id] ?? null,
+      root: (id) => roots[id] ?? runs[id] ?? null,
       stop: async (id) => {
         asked.stop.push(id);
         runs[id] = { run: runOf("stopped") };
@@ -86,7 +89,7 @@ function setup() {
     return { status: res!.status, json: (await res!.json()) as Record<string, any> };
   };
   const activity = () => (coordinators.get(c.id)!.activity ?? []).map((a) => [a.kind, a.thread_id, a.text]);
-  return { state, coordinators, id: c.id, runs, asked, told, call, activity };
+  return { state, coordinators, id: c.id, runs, roots, asked, told, call, activity };
 }
 
 test("stop: only a thread it started and holds; the engine's own Stop; logged; an agent not running is left as it is", async () => {
@@ -111,16 +114,26 @@ test("restart of a stopped agent goes on in the same thread and session, by its 
   const w = setup();
   // Running, or live and idle: refused, nothing written.
   expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code: "still_running" } });
+  // Nothing on its line (live and idle, or its CLI gone with nothing waiting): not stopped, and never called running.
   w.runs.msg_ledger = { run: null };
-  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code: "still_running" } });
+  const idle = await w.call({ verb: "restart", thread: "msg_ledger" });
+  expect(idle).toMatchObject({ status: 409, json: { code: "not_stopped" } });
+  expect(idle.json.error).not.toContain("running");
+  w.runs.msg_ledger = { run: runOf("working") };
   await w.call({ verb: "stop", thread: "msg_ledger" });
   const again = await w.call({ verb: "restart", thread: "msg_ledger" });
   expect(again).toMatchObject({ status: 200, json: { json: { thread: "msg_ledger", restarted: true, how: "note", words_sent: true } } });
   // The coordinator's note to the thread's own session (what starts it again, as the person's reply does), never a start.
   expect(w.told).toEqual([{ thread: "msg_ledger", input: { body: RESTART_WORDS, to: { host: "codex", session: "ses_msg_ledger" }, coordinator_note: { coordinator: w.id, name: "Release week", host: "claude-code", kind: "tell" } } }]);
   expect(w.asked.retry).toEqual([]);
-  // Its own words, cleaned.
+  // The restart's note is a tell: logged as told, and the next note to that thread waits out the minute.
+  expect(w.activity().filter((a) => a[0] === "told")).toEqual([["told", "msg_ledger", RESTART_WORDS]]);
   w.runs.msg_ledger = { run: runOf("stopped") };
+  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
+  expect(await w.call({ verb: "tell", thread: "msg_ledger", text: "Go on." })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
+  expect(w.told.length).toBe(1);
+  w.state.now += 61_000;
+  // Its own words, cleaned.
   await w.call({ verb: "restart", thread: "msg_ledger", text: "  Fix only the rounding.‮ " });
   expect(w.told[1]!.input.body).toBe("Fix only the rounding.");
   expect(w.activity().filter((a) => a[0] === "restarted")).toEqual([["restarted", "msg_ledger", "Started Ledger rounding bug again"], ["restarted", "msg_ledger", "Started Ledger rounding bug again"]]);
@@ -132,6 +145,22 @@ test("restart of a failed start is Try again; one the person must trust, one gon
   expect(await w.call({ verb: "restart", thread: "msg_ledger", text: "Go on." })).toMatchObject({ status: 200, json: { json: { how: "try_again", run: "starting", words_sent: false } } });
   expect(w.asked.retry).toEqual(["msg_ledger"]);
   expect(w.told).toEqual([]);
+  // A clone it stopped (or that failed) clones again, then starts: the restart its stop promised. A turn that ended in
+  // an error sends that message once more. Neither sends the words.
+  for (const [run, how] of [
+    [runOf("clone_cancelled"), "clone_again"],
+    [runOf("clone_failed"), "clone_again"],
+    [runOf("failed", { turn_error: true }), "send_again"],
+  ] as const) {
+    w.runs.msg_ledger = { run };
+    const answer = await w.call({ verb: "restart", thread: "msg_ledger", text: "Go on." });
+    expect(answer).toMatchObject({ status: 200, json: { json: { how, words_sent: false } } });
+    expect(answer.json.text).toContain("Your words were not sent");
+  }
+  expect(w.asked.retry).toEqual(["msg_ledger", "msg_ledger", "msg_ledger", "msg_ledger"]);
+  expect(w.told).toEqual([]);
+  // Past the route's restarts a minute.
+  w.state.now += 61_000;
   for (const [run, code] of [
     [runOf("failed", { untrusted: true }), "folder_untrusted"],
     [runOf("missing"), "agent_unavailable"],
@@ -140,7 +169,18 @@ test("restart of a failed start is Try again; one the person must trust, one gon
     w.runs.msg_ledger = { run };
     expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code } });
   }
-  expect(w.asked.retry).toEqual(["msg_ledger"]);
+  expect(w.asked.retry.length).toBe(4);
+});
+
+test("stop and restart read the thread root's own launch, never a later one the person started in the thread", async () => {
+  const w = setup();
+  // The person replied in the thread to a new session of their own, which works now; the coordinator's own has stopped.
+  w.runs.msg_ledger = { run: runOf("working") };
+  w.roots.msg_ledger = { run: runOf("stopped") };
+  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { stopped: false, run: "stopped" } } });
+  expect(w.asked.stop).toEqual([]);
+  // Its restart is of that stopped root session.
+  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { how: "note" } } });
 });
 
 test("an agent the person stopped stays stopped: no restart, no tell; after their own reply starts it, a tell goes", async () => {

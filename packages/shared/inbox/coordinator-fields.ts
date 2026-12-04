@@ -134,7 +134,10 @@ export function passRunning(pass: Pass | null, now: number): boolean {
 export function coordinatorPassState(raw: InboxCoordinator["pass"], now: number): { kind: "checking"; threads: number } | { kind: "checked"; at: number } | null {
   const pass = passOf(raw, now);
   if (!pass) return null;
-  if (passRunning(pass, now)) return { kind: "checking", threads: pass.threads };
+  // A look over no threads is never "checking 0 threads": the screen reads as before it began, then up to date.
+  if (passRunning(pass, now)) {
+    if (pass.threads > 0) return { kind: "checking", threads: pass.threads };
+  }
   const ended = pass.ended_at ?? pass.last_ended_at ?? null;
   const at = ended === null ? Number.NaN : Date.parse(ended);
   return Number.isFinite(at) ? { kind: "checked", at } : null;

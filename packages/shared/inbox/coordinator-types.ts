@@ -91,6 +91,11 @@ export interface InboxCoordinator {
    * this one ended (kept when a new one begins), so a pass that never ends reads as the last look that did.
    */
   pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
+   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   */
+  stopped_threads?: string[];
 }
 
 /** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */

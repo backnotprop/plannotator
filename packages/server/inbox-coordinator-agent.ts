@@ -57,6 +57,8 @@ export interface CoordinatorAgentDeps {
   list: () => { rows: InboxListRow[]; agents: InboxAgent[] };
   /** A thread's latest checklist. */
   steps: (threadId: string) => InboxSteps | null;
+  /** Its agent was stopped and has not started again (the launch engine's run line). Absent: never read as stopped. */
+  stopped?: (threadId: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
@@ -94,6 +96,8 @@ const STATUS: Record<string, number> = {
   not_started_by_you: 409,
   stopped_by_person: 409,
   still_running: 409,
+  not_stopped: 409,
+  still_starting: 409,
   cannot_restart: 409,
   launch_not_found: 404,
   launch_in_t3: 409,
@@ -187,7 +191,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
     const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
     const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
-    return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id) };
+    return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
   };
 
   const answer = (ask: Ask, c: InboxCoordinator): Record<string, unknown> => {
@@ -264,6 +268,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (ask.pass === "start") {
         const saved = deps.coordinators.setPass(c.id, { threads: live.length }, new Date(t));
         const n = `${live.length} thread${live.length === 1 ? "" : "s"}`;
+        if (live.length === 0) return { text: `Pass begun over no threads; the person sees no "checking". Run pass done when you have looked.`, json: { pass: saved.pass ?? null } };
         return { text: `Pass begun over ${n}. The person sees "checking ${n}" until you run pass done (at most ${COORDINATOR_PASS_STALE_MS / 60_000} min).`, json: { pass: saved.pass ?? null } };
       }
       const pass = passOf(c.pass, t);

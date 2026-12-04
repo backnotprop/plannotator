@@ -8809,11 +8809,20 @@ export class InboxStore {
       | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
-      | { clone: InboxLaunchClone; made_inode?: string | null },
+      | { clone: InboxLaunchClone; made_inode?: string | null }
+      | { stopped_by_person: { at: string; held_reply: string | null } | null },
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message?.launch) throw new InboxError("message_not_found", `No launched thread ${messageId}.`);
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
+    // The person's Stop, kept over a restart (or cleared once the session starts again).
+    if ("stopped_by_person" in outcome) {
+      const { stopped_by_person_at: _at, held_reply: _held, ...rest } = message.launch;
+      const stop = outcome.stopped_by_person;
+      const next: InboxMessage = { ...message, launch: stop ? { ...rest, stopped_by_person_at: stop.at, ...(stop.held_reply ? { held_reply: stop.held_reply } : {}) } : rest };
+      this.appendMessage(next, this.stamp());
+      return next;
+    }
     // A clone's folder: a new identity when the Inbox made it again, or none (`null`) once it is gone or no longer
     // the Inbox's, so a later Cancel never removes a folder made at that path since.
     const { made_folder: _madeFolder, made_inode: _madeInode, ...unmade } = message.launch;

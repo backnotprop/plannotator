@@ -1504,6 +1504,14 @@ export interface InboxLaunchRecord {
    */
   adopted_session?: string;
   error?: InboxLaunchError | null;
+  /**
+   * The person pressed Stop (never a coordinator's stop): when. Kept so that after an Inbox restart the line still
+   * reads "You stopped" and nothing but the person's own reply starts it again. Cleared once the session starts again.
+   * Absent on an older record: read as not stopped by the person.
+   */
+  stopped_by_person_at?: string;
+  /** With `stopped_by_person_at`: the reply that waited when the person stopped it, held for their next reply. */
+  held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
   deleted_at?: string;
   /** Started from a linked machine's window (remote launch): which one. Where the click came from, never a credential. Absent: this computer. */

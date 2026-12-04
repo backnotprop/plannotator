@@ -179,13 +179,18 @@ function trustOfTarget(value: Record<string, unknown>): { trust?: InboxLaunchTru
 /** How many `-N` names a scratch folder tries before it gives up. */
 const SCRATCH_TRIES = 999;
 
-/** What the Inbox remembers about a launch while it runs (never stored: a restart forgets it, and the line still reads right). */
+/**
+ * What the Inbox remembers about a launch while it runs (never stored: a restart forgets it, and the line still reads
+ * right). Except the person's Stop and the reply it held: the record keeps those (`stopped_by_person_at`, `held_reply`).
+ */
 interface Memo {
   startedAt: number;
   again: boolean;
   stoppedAt: number | null;
   /** The latest Stop was a coordinator's (`stopThread`), not the person's: the line never says "You stopped". */
   stoppedByCoordinator?: boolean;
+  /** `stoppedAt` came from the record (the person's Stop before a restart), and the session's polls were not seen since. */
+  stopKept?: boolean;
   waitingSince: number | null;
   /** The session's state was known here at least once (a host read had it). */
   known?: boolean;
@@ -681,6 +686,11 @@ export function createInboxLaunch(options: {
   };
   /** The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root. */
   const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).at(-1) ?? store.message(threadId) ?? undefined;
+  /** The thread's root, when it was launched (not deleted) by a host of this Inbox. */
+  const rootLaunchOf = (threadId: string): InboxMessage | undefined => {
+    const root = store.message(threadId);
+    return root?.thread_id === threadId && root.launch && !root.launch.deleted_at && hostOf(root.launch) ? root : undefined;
+  };
   const states = new Map<LaunchHost, HostState>();
   const stateOf = (host: LaunchHost): HostState => states.get(host)!;
   /** The host's last word on a session (its cached `sessions`), or null when not read. */
@@ -750,10 +760,29 @@ export function createInboxLaunch(options: {
   const memoOf = (launch: InboxLaunchRecord): Memo => {
     let memo = memos.get(launch.id);
     if (!memo) {
-      memo = { startedAt: Date.parse(launch.started_at), again: false, stoppedAt: null, waitingSince: null, quietPolls: null, respawn: null, busySeen: false, heldReply: null };
+      // The person's Stop outlives a restart (the record keeps it, with the reply it held): until the session polls
+      // anew past what it was first seen at here (`stopKept`), it reads stopped by them.
+      const stopped = launch.stopped_by_person_at ? Date.parse(launch.stopped_by_person_at) || null : null;
+      memo = {
+        startedAt: Date.parse(launch.started_at),
+        again: false,
+        stoppedAt: stopped,
+        ...(stopped !== null ? { stopKept: true } : {}),
+        waitingSince: null,
+        quietPolls: null,
+        respawn: null,
+        busySeen: false,
+        heldReply: stopped !== null ? (launch.held_reply ?? null) : null,
+      };
       memos.set(launch.id, memo);
     }
     return memo;
+  };
+
+  /** The session starts again: the person's kept Stop, and the reply it held, are no longer so. */
+  const forgetPersonStop = (rootId: string) => {
+    const launch = store.message(rootId)?.launch;
+    if (launch?.stopped_by_person_at || launch?.held_reply) store.settleLaunch(rootId, { stopped_by_person: null });
   };
 
   /** The host's live state of a launched root's session, with Stop counted at once. */
@@ -761,11 +790,20 @@ export function createInboxLaunch(options: {
     const session = root.to?.session;
     if (!session || session.startsWith("launch:")) return null;
     const state = host.live(session);
+    // A Stop the record kept over a restart: the polls seen first here are its old ones; only a poll past them is anew.
+    if (state && memo.stopKept && memo.quietPolls === null) {
+      memo.stopKept = false;
+      memo.quietPolls = state.polls;
+      return null;
+    }
     if (state && memo.quietPolls !== null) {
       if (state.polls <= memo.quietPolls) return null;
       // It polled since: started again (a respawn, or by hand in a terminal).
       memo.quietPolls = null;
       memo.stoppedAt = null;
+      memo.stoppedByCoordinator = false;
+      // Read while a line is drawn: the record is written after it.
+      queueMicrotask(() => forgetPersonStop(root.id));
     }
     if (state && memo.respawn) memo.respawn.connected = true;
     if (state) memo.seenLive = true;
@@ -1281,6 +1319,9 @@ export function createInboxLaunch(options: {
     memo.startedAt = now();
     memo.again = again;
     memo.stoppedAt = null;
+    memo.stoppedByCoordinator = false;
+    memo.stopKept = false;
+    forgetPersonStop(root.id);
     memo.respawn = null;
     memo.busySeen = false;
     memo.heldReply = null;
@@ -1563,6 +1604,9 @@ ${result.text}`);
     memo.startedAt = now();
     memo.again = true;
     memo.stoppedAt = null;
+    memo.stoppedByCoordinator = false;
+    memo.stopKept = false;
+    forgetPersonStop(root.id);
     memo.quietPolls = host.live(root.to!.session)?.polls ?? memo.quietPolls;
     memo.respawn = { for: forReply, connected: false, failed: null };
     memo.busySeen = false;
@@ -1897,8 +1941,12 @@ ${result.text}`);
       stopping.delete(launch.id);
     }
     startLog(launch.id, `stop ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
+    // A coordinator's stop never relabels the person's: theirs stands while the session stays stopped.
+    if (by === "person") memo.stoppedByCoordinator = false;
+    else if (memo.stoppedAt === null) memo.stoppedByCoordinator = true;
     memo.stoppedAt = now();
-    memo.stoppedByCoordinator = by === "coordinator";
+    // Kept on the record, so an Inbox restart still reads it as theirs and holds the same reply.
+    if (!memo.stoppedByCoordinator) store.settleLaunch(root.id, { stopped_by_person: { at: new Date(memo.stoppedAt).toISOString(), held_reply: memo.heldReply } });
     memo.startedAt = Math.min(memo.startedAt, now() - INBOX_RUN_START_GRACE_MS);
     // Nothing waits on a stopped session's prompt: its questions are withdrawn at once.
     state.permissions.withdrawAll(root);
@@ -3053,17 +3101,26 @@ ${result.text}`);
       const root = threadLaunch(threadId);
       return root?.launch && !root.launch.deleted_at && hostOf(root.launch) ? { run: runOfRoot(root) } : null;
     },
+    /**
+     * The launch of the thread's root itself (the message whose id is the thread's): the one a coordinator started.
+     * Never a later launch in the thread, such as a session the person started there with a reply.
+     */
+    rootRun(threadId: string): { run: InboxRun | null } | null {
+      const root = rootLaunchOf(threadId);
+      return root ? { run: runOfRoot(root) } : null;
+    },
     async stopThread(threadId: string): Promise<InboxRun | null> {
-      const root = threadLaunch(threadId);
-      const host = root?.launch && !root.launch.deleted_at ? hostOf(root.launch) : null;
+      const root = rootLaunchOf(threadId);
+      const host = root ? hostOf(root.launch!) : null;
       if (!root || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot stop it.");
       // An app runs it (T3 Code, Orca): the Inbox cannot stop it, and saying "stopped" would be false.
       if (isAppOwned(root.launch!)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(root.launch!) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
+      if (!root.launch!.session_ref && !root.launch!.clone && starting.has(root.launch!.id)) throw new InboxError("still_starting", "It is still starting; try again in a moment.");
       return stopLaunch(root, host, "coordinator");
     },
     async retryThread(threadId: string): Promise<InboxRun | null> {
-      const root = threadLaunch(threadId);
-      const host = root?.launch && !root.launch.deleted_at ? hostOf(root.launch) : null;
+      const root = rootLaunchOf(threadId);
+      const host = root ? hostOf(root.launch!) : null;
       if (!root || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot start it again.");
       return retryLaunch(root, host);
     },

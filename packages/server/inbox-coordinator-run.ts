@@ -199,18 +199,23 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} of ${after.limit} started threads open.`, json };
   };
 
-  const tell = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
-    const threadId = ask.thread!;
-    ownLive(c, threadId);
-    const body = cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);
-    if (!body) throw bad("text", "your words for the thread.");
-    const t = deps.now();
+  /** One note to a thread's agent a minute (a `tell`, or a restart's words): else refused, with when it works again. */
+  const tellGate = (c: InboxCoordinator, threadId: string, t: number) => {
     const last = (c.activity ?? []).filter((a) => a.kind === "told" && a.thread_id === threadId).at(-1);
     const since = last ? t - Date.parse(last.at) : Number.POSITIVE_INFINITY;
     if (since < COORDINATOR_RUN_LIMITS.tell_ms) {
       const wait = COORDINATOR_RUN_LIMITS.tell_ms - since;
       throw new InboxError("rate_limited", `One tell per thread a minute. It works again in ${inWords(wait)}.`, { retry_after_s: Math.ceil(wait / 1000) });
     }
+  };
+
+  const tell = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
+    const threadId = ask.thread!;
+    ownLive(c, threadId);
+    const body = cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);
+    if (!body) throw bad("text", "your words for the thread.");
+    const t = deps.now();
+    tellGate(c, threadId, t);
     // A note starts a stopped agent again: never one the person stopped.
     const stopped = personStoppedRefusal(deps.launches?.run(threadId) ?? null);
     if (stopped) throw stopped;
@@ -250,7 +255,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     else deps.coordinators.done(c.id, threadId, at);
     deps.coordinators.log(c.id, { kind: verb === "release" ? "released" : "done", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId }, at);
     const json = { thread: threadId, state: verb === "release" ? "released" : "done", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, deps.now()).open };
-    return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
+    return { text: verb === "release" ? `Released ${threadId}. You no longer look after it; it and its agent stay as they are.` :`Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
   };
 
   const stops = deps.launches
@@ -258,9 +263,14 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
         launches: deps.launches,
         ownLive,
         name: (threadId) => deps.root(threadId)?.thread_name ?? threadId,
+        // A restart's note is a tell: it counts toward one a minute, and is logged as told.
         note: (c, threadId, body) => {
+          const t = deps.now();
+          tellGate(c, threadId, t);
           const owner = deps.threadOwner(threadId);
-          return deps.tell(threadId, { body, to: owner?.host ? { host: owner.host, session: owner.session } : null, coordinator_note: noteOf(c, "tell") });
+          const note = deps.tell(threadId, { body, to: owner?.host ? { host: owner.host, session: owner.session } : null, coordinator_note: noteOf(c, "tell") });
+          if (note) deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));
+          return note;
         },
         log: (c, kind, threadId, text) => void deps.coordinators.log(c.id, { kind, thread_id: threadId, text }, new Date(deps.now())),
       })

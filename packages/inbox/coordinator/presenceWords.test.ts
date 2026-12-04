@@ -30,4 +30,9 @@ test('the state: checking only while a fresh pass runs; up to date with the age 
   const ended = { ...running, ended_at: new Date(t0 + 60_000).toISOString() };
   expect(presenceStateWords(coordinatorPassState(ended, t0)!, t0 + 60_000 + 4 * 60_000)).toBe('up to date 4 min ago');
   expect(presenceStateWords(coordinatorPassState(ended, t0)!, t0 + 60_000 + 20_000)).toBe('up to date just now');
+  // A look over no threads never reads "checking 0 threads": as before it began, then up to date once done.
+  const none = { ...running, threads: 0 };
+  expect(coordinatorPassState(none, t0 + 30_000)).toBeNull();
+  expect(presenceStateWords(coordinatorPassState({ ...none, last_ended_at: died.last_ended_at }, t0)!, t0)).toBe('up to date 1 h ago');
+  expect(presenceStateWords(coordinatorPassState({ ...none, ended_at: new Date(t0 + 60_000).toISOString() }, t0)!, t0 + 120_000)).toBe('up to date 1 min ago');
 });
