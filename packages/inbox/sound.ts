@@ -17,8 +17,9 @@
  * only while it holds a short lock (a Web Lock, or localStorage without one).
  *
  * Chrome lets a page play sound only after a click or key press in that tab,
- * so the AudioContext is made while the page is idle after load (suspended until then) and resumed on the first
- * gesture ("armed"); a gesture before that idle moment makes it there, as it always did.
+ * so with the sound on the AudioContext is made while the page is idle after load (suspended until then) and resumed
+ * on the first gesture ("armed"); with it off, or a gesture before that idle moment, the gesture makes it, as it
+ * always did.
  */
 
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
@@ -346,8 +347,12 @@ export function useInboxSound(options: {
     };
   }, [armed]);
 
-  // The context is made once the page is idle after load (`prepare`), so the first press only resumes it.
+  // With the sound on (as read from the Inbox, not the default before it answers), the context is made once the page
+  // is idle after load (`prepare`), so the first press only resumes it. With it off, nothing is made ahead: the first
+  // gesture makes it, as before, and turning the sound on later prepares it at the next idle moment.
+  const prepareAhead = options.settings != null && options.settings.enabled;
   useEffect(() => {
+    if (!prepareAhead || armedRef.current) return;
     const prepare = () => audio.current?.prepare();
     if (typeof window.requestIdleCallback === 'function') {
       const handle = window.requestIdleCallback(prepare, { timeout: SOUND_PREPARE_LATEST_MS });
@@ -356,7 +361,7 @@ export function useInboxSound(options: {
     }
     const timer = setTimeout(prepare, SOUND_PREPARE_FALLBACK_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [prepareAhead]);
 
   // The tabs tell each other who is in front and who rang.
   useEffect(() => {

@@ -329,6 +329,63 @@ describe.if(hasDom)('useInboxSound', () => {
     }
   });
 
+  test('with the sound off nothing is made at idle; turned on later, it is made at the next idle moment and the first ring after a click plays', () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    const runIdle = () => act(() => idle.splice(0).forEach((fn) => fn()));
+    try {
+      probeSettings = { enabled: false, volume: 60, dialog_shown_for: null };
+      mount(<Probe />);
+      runIdle();
+      expect(recorder.contexts).toBe(0);
+      // Turned on (in Settings, or another window), with no press yet in this tab: made at the next idle moment.
+      probeSettings = { enabled: true, volume: 60, dialog_shown_for: null };
+      act(() => root!.render(<Probe />));
+      expect(recorder.contexts).toBe(0);
+      runIdle();
+      expect(recorder.contexts).toBe(1);
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(recorder.contexts).toBe(1);
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test('with the sound off, the first click still makes the context (as before); switched on after, the first ring plays', () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    try {
+      probeSettings = { enabled: false, volume: 60, dialog_shown_for: null };
+      mount(<Probe />);
+      act(() => idle.splice(0).forEach((fn) => fn()));
+      expect(recorder.contexts).toBe(0);
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(recorder.contexts).toBe(1);
+      probeSettings = { enabled: true, volume: 60, dialog_shown_for: null };
+      act(() => root!.render(<Probe />));
+      act(() => idle.splice(0).forEach((fn) => fn()));
+      expect(recorder.contexts).toBe(1);
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
   test('a key press the browser does not count as an activation (Escape) does not arm; the next click that does, arms', () => {
     const activation = { isActive: false, hasBeenActive: false };
     const before = Object.getOwnPropertyDescriptor(navigator, 'userActivation');

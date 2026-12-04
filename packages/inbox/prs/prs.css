@@ -193,7 +193,7 @@
 .ib-prpop-x { margin-left: 4px; }
 /* A phone: a bottom sheet over a scrim, 44 px targets. */
 .ib-prpop-scrim { position: fixed; inset: 0; z-index: 59; background: color-mix(in oklch, oklch(0 0 0) 28%, transparent); }
-.ib-prpop[data-phone] { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; padding: 14px 16px calc(16px + var(--pn-safe-bottom, 0px)); border-radius: 12px 12px 0 0; animation: ib-prpop-up 200ms var(--ib-prs-ease); }
+.ib-prpop[data-phone] { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; padding: 14px 16px calc(16px + var(--pn-safe-bottom, 0px)); border-radius: 12px 12px 0 0; animation: ib-prpop-up 120ms var(--ib-prs-ease); }
 @keyframes ib-prpop-up { from { transform: translateY(16px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ib-prpop[data-phone] { animation: none; } }
 .ib-prpop[data-phone] .ib-prpop-btn,

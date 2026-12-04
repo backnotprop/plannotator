@@ -1,20 +1,35 @@
 /*
- * Press feedback on a touch screen: the press shows on the next frame, before the app has done what it starts. Without
- * it a tap on a menu row, a header icon or a sidebar row showed nothing until the work behind it was drawn (on a phone
- * that is often 150 to 300 ms), which reads as a late press. Each press takes the exact look the control already has
- * on hover (each rule copies that hover rule's values): a menu row its highlighted background, the header's icon buttons
- * their hover background, a sidebar row its hover background (never the selected row's own look). Touch only: a mouse
- * keeps its hover, as before. Buttons (.ib-btn) are left out: their variants each have their own hover colours.
+ * Press feedback on a touch screen: a press shows while the finger is down, before the app has done what it starts.
+ * Without it a tap on a menu row, the funnel or a sidebar row showed nothing until the work behind it was drawn (on a
+ * phone often 150 to 300 ms), which reads as a late press. Each rule here is one hover rule of these controls with
+ * :hover (or a menu row's [data-highlighted]) read as :active: the same selector otherwise, so the same specificity,
+ * and the same declarations. Coming after the sheets they copy, a press can only differ from hover where a rule of
+ * equal specificity sits between; pressLooks.test.ts runs the cascade over the shipped sheets to hold press equal to
+ * hover, and a selected, current, on or disabled control unchanged. Touch only: a mouse keeps its hover. Left out:
+ * buttons (.ib-btn) and icon buttons (.ib-iconbtn), whose variants each have hovers of their own, and an agent's
+ * sidebar row, which has no hover look.
  */
 @media (hover: none) and (pointer: coarse) {
-  .pn-inbox .ib-pmi:active:not([data-disabled]),
-  .ib-pm .ib-pmi:active:not([data-disabled]) { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
-  .pn-inbox :is(.ib-lflt, .ib-tidytrig):active { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
-  .pn-inbox .ib-iconbtn:active { background: var(--ib-hb-hover-s, var(--muted)); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
-  .pn-inbox .ib-proj:active:not(.ib-on) { background: var(--ib-side-hover); }
-  .pn-inbox .ib-nav:active:not(.ib-on):not(:disabled) { background: var(--ib-side-hover-h, transparent); }
+  /* Menu rows (inbox.css .ib-pmi[data-highlighted] and its variants; threadTags.css .ib-tagm-quiet). */
+  .ib-pmi:active:where(:not([data-disabled])) { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
+  .ib-pc-menu .ib-pmi[data-checked]:active { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
+  .ib-lflt-menu[data-list-filter-typing] .ib-pmi:active { background: none; }
+  .ib-pc-menu.ib-lflt-menu[data-list-filter-typing] .ib-pmi[data-checked]:active { background: var(--ib-cur-bg); }
+  .ib-pmi.ib-tagm-quiet:active:where(:not([data-disabled])) { color: var(--foreground); }
+
+  /* The funnel and Tidy's trigger (inbox.css). */
+  .pn-inbox .ib-tidytrig:active { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
+  .pn-inbox .ib-lflt:active { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
+  .pn-inbox .ib-lflt[data-set]:active { color: var(--primary); }
+
+  /* Sidebar rows: a project's (its row's hover), a tag's (threadTags.css: a coloured one its deeper tint), a nav row. */
+  /* (A row whose menu is open keeps that look: inbox.css sets it after the hover, at the same specificity.) */
+  .ib-projrow:active:where(:not([data-menu])) .ib-proj:not(.ib-on) { background: var(--ib-side-hover); }
+  .pn-inbox .ib-tags .ib-proj:not(.ib-on):active { background: var(--ib-side-hover); }
+  .pn-inbox .ib-tags .ib-proj[data-tint]:not(.ib-on):active { --ib-tint-fill: var(--ib-tint-1); background: var(--ib-tint-fill); }
+  .ib-nav:active:not(.ib-on):not(:disabled) { background: var(--ib-side-hover-h, transparent); }
 }
-/* A phone's funnel has no hover look (inbox.css: background none there), so its press has none either. */
-@media (hover: none) and (pointer: coarse) and (max-width: 767px), (hover: none) and (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+/* The phone layout's funnel has no hover look (inbox.css: background none there), so its press has none either. */
+@media (hover: none) and (pointer: coarse) and (max-width: 767px), (hover: none) and (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .pn-inbox .ib-lflt:active { background: none; }
 }

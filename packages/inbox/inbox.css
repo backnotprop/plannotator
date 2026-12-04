@@ -775,7 +775,7 @@ button.ib-mut { border-radius: 6px; }
   .ib-star-p:active { transform: none; }
 }
 /* The menu: the Inbox's dropdown (the search chips' .ib-sp-menu), on Base UI Menu / ContextMenu. It opens at once, with
-   no fade or scale (the owner, 2026-12-04: menus should feel instant); a phone's sheet keeps its short rise (below). */
+   no fade or scale, so its rows are there on the frame after the press; a phone's sheet keeps a short rise (below). */
 .ib-pm-pos { z-index: 80; outline: none; }
 .ib-pm { min-width: 184px; padding: 4px; border-radius: var(--ib-rl-lg-s, 8px); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); transform-origin: var(--transform-origin, top left); outline: none; font-size: var(--ib-fs-13, 13px); }
 @keyframes ib-pm-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }
@@ -6756,7 +6756,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* A phone: a sheet from the bottom edge, over a scrim, with 44 px targets (56 px rows). */
 .ib-oq-scrim { position: fixed; inset: 0; z-index: 79; background: rgb(0 0 0 / 0.4); }
 .ib-oq-pos[data-phone] { position: fixed !important; left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; transform: none !important; width: auto !important; }
-.ib-oq-pos[data-phone] .ib-oq { width: auto; max-height: 75vh; padding: 4px 8px calc(12px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; animation: ib-oq-up 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-oq-pos[data-phone] .ib-oq { width: auto; max-height: 75vh; padding: 4px 8px calc(12px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; animation: ib-oq-up 120ms cubic-bezier(0.23, 1, 0.32, 1); }
 @keyframes ib-oq-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ib-oq-pos[data-phone] .ib-oq { animation: none; } }
 .ib-oq-pos[data-phone] .ib-oq-head { padding: 0 0 2px; }
@@ -8793,7 +8793,7 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
   .ib-lhead :is(.ib-lhead-search, .ib-lhead-compose) ~ .ib-lhead-more { margin-left: 0; }
   .ib-lhead .ib-lhead-more { margin-right: 0; }
   .ib-tidy-pos[data-phone] { position: fixed !important; left: 8px !important; right: 8px !important; top: auto !important; bottom: calc(8px + env(safe-area-inset-bottom)) !important; transform: none !important; width: auto !important; }
-  .ib-tidy-pos[data-phone] .ib-tidy { width: auto; max-width: none; padding: 8px; border-radius: var(--ib-sheet-corner, 12px); font-size: var(--ib-fs-15, 15px); animation: ib-pm-up 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .ib-tidy-pos[data-phone] .ib-tidy { width: auto; max-width: none; padding: 8px; border-radius: var(--ib-sheet-corner, 12px); font-size: var(--ib-fs-15, 15px); animation: ib-pm-up 120ms cubic-bezier(0.23, 1, 0.32, 1); }
   @media (prefers-reduced-motion: reduce) { .ib-tidy-pos[data-phone] .ib-tidy { animation: none; } }
   .ib-tidy-pos[data-phone] .ib-tidy-ag { height: 48px; grid-template-columns: 20px 20px minmax(0, 1fr) auto; }
   .ib-tidy-pos[data-phone] .ib-tidy-ag input { width: 18px; height: 18px; }
@@ -9981,7 +9981,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* The line's sheet: what goes with this reply, each with its one action. */
 .ib-fsheet-layer { position: fixed; inset: 0; z-index: 60; }
 .ib-fsheet-scrim { position: absolute; inset: 0; background: rgb(0 0 0 / 0.2); }
-.ib-fsheet { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--ib-vvh, 100%)); background: var(--popover); color: var(--foreground); border: 1px solid var(--border); border-bottom: 0; border-radius: var(--ib-sheet-corner, 12px) var(--ib-sheet-corner, 12px) 0 0; max-height: calc(var(--ib-vvh, 100%) * 0.72); overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(8px + env(safe-area-inset-bottom)); box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.28); animation: ib-pm-up 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-fsheet { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--ib-vvh, 100%)); background: var(--popover); color: var(--foreground); border: 1px solid var(--border); border-bottom: 0; border-radius: var(--ib-sheet-corner, 12px) var(--ib-sheet-corner, 12px) 0 0; max-height: calc(var(--ib-vvh, 100%) * 0.72); overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(8px + env(safe-area-inset-bottom)); box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.28); animation: ib-pm-up 120ms cubic-bezier(0.23, 1, 0.32, 1); }
 @media (prefers-reduced-motion: reduce) { .ib-fsheet { animation: none; } }
 .ib-fsheet:focus { outline: none; }
 .ib-fsheet-h { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 4px 0 16px; border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent); font-size: var(--ib-fs-15, 15px); }
