@@ -193,6 +193,12 @@ export interface InboxMachinesContext {
    * a link to one takes its way back as a link over the tailnet does.
    */
   windowPort?: () => number;
+  /**
+   * The hostname of this Inbox's own window address (inbox-canonical.ts `inboxCanonicalBaseUrl`): `localhost`, or the
+   * configured `*.localhost` name the window is moved to. That one name counts as this computer's for a typed address;
+   * no other `*.localhost` and no PLANNOTATOR_ALLOWED_HOSTS name does. Absent, only the plain loopback names.
+   */
+  windowHost?: () => string | null;
   /** The test sandbox's stand-in for the way back's port (PLANNOTATOR_TEST_WAY_BACK_PORT); `windowPort` otherwise. */
   wayBackPort?: () => number;
 }
@@ -1630,9 +1636,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (unlinkMatch) return json(await unlink(unlinkMatch[1]!));
       if (path === "/api/inbox/machines/offer") return json(offer({ tailscale: body.tailscale === true }), 201);
       // Typed here only by this page's own press on this computer's own port; the owner's window over the tailnet, or
-      // any other caller, gives an address as from elsewhere (never loopback). The Host must be a loopback name with this
-      // port: no name PLANNOTATOR_ALLOWED_HOSTS adds counts.
-      const typedHere = via === "local" && isLoopbackHostHeader(req.headers.get("host"), context.windowPort?.()) && isWindowRequest(req, body, context.serverSession);
+      // any other caller, gives an address as from elsewhere (never loopback). The Host must be a loopback name, or the
+      // configured name the window is moved to (`windowHost`), with this port: no name PLANNOTATOR_ALLOWED_HOSTS adds counts.
+      const typedHere =
+        via === "local" && isLoopbackHostHeader(req.headers.get("host"), context.windowPort?.(), context.windowHost?.()) && isWindowRequest(req, body, context.serverSession);
       return json(await link(body, { address: typedHere ? "typed_here" : "elsewhere" }), 201);
     }
     return null;

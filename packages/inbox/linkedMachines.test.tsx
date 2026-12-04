@@ -632,12 +632,22 @@ test.skipIf(!hasDom)('"Show link code" where Tailscale failed: its card says so 
   }
 });
 
-test.skipIf(!hasDom)("this computer's address is the page's own loopback port, and none for a page opened over the tailnet", async () => {
-  const { hereAddress } = await import('./components/Machines');
+test.skipIf(!hasDom)("this computer's address is the page's own loopback port, or the configured *.localhost name's, and none for any other name", async () => {
+  const { hereAddress, configuredLocalName } = await import('./components/Machines');
   expect(hereAddress({ hostname: '127.0.0.1', port: '59813' })).toBe('localhost:59813');
   expect(hereAddress({ hostname: 'localhost', port: '4100' })).toBe('localhost:4100');
-  expect(hereAddress({ hostname: 'plannotator.localhost', port: '4100' })).toBe('localhost:4100');
   expect(hereAddress({ hostname: 'studio.tail1234.ts.net', port: '' })).toBeNull();
+  // "Open Plannotator at plannotator.localhost" on: that name is this computer; another *.localhost (a proxy's) is not.
+  const on = configuredLocalName({ on: true, env: null, url_host: null });
+  expect(hereAddress({ hostname: 'plannotator.localhost', port: '4100' }, on)).toBe('localhost:4100');
+  expect(hereAddress({ hostname: 'plannotator.localhost', port: '4100' })).toBeNull();
+  expect(hereAddress({ hostname: 'harbor.localhost', port: '4100' }, on)).toBeNull();
+  // The name as the server resolves it: PLANNOTATOR_URL_HOST first, then config.json's urlHost; never a non-localhost name.
+  expect(configuredLocalName({ on: true, env: 'Dev.Localhost', url_host: null })).toBe('dev.localhost');
+  expect(configuredLocalName({ on: false, env: '', url_host: null })).toBeNull();
+  expect(configuredLocalName({ on: false, env: null, url_host: 'fern.localhost' })).toBe('fern.localhost');
+  expect(configuredLocalName({ on: false, env: null, url_host: 'studio.tail1234.ts.net' })).toBeNull();
+  expect(configuredLocalName({ on: false, env: null, url_host: null })).toBeNull();
 });
 
 test.skipIf(!hasDom)("the owner's page links and unlinks as on the computer", () => {

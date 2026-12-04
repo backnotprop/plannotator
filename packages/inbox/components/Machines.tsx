@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { InboxApiError, inboxApi, type MachineOffer, type MachineView, type OutboxView } from '../api';
+import { InboxApiError, inboxApi, type InboxCookieHost, type MachineOffer, type MachineView, type OutboxView } from '../api';
 import { shortTime } from '../format';
 import { Icon } from '../icons';
 import { machineNotice, machineStatus } from '../machines';
@@ -33,12 +33,25 @@ export function linkErrorText(error: unknown, onThisComputer = hereAddress() !==
 
 /**
  * How another Inbox on this computer reaches this one: `localhost:<this page's port>`, when this page is open on this
- * computer's loopback (a `*.localhost` name too); null otherwise (a page opened over the tailnet names no address here).
+ * computer's loopback, or on `localName`, the `*.localhost` name the Inbox is configured to open at ("Open Plannotator
+ * at plannotator.localhost"); null otherwise. No other name counts, as on the server (a page opened over the tailnet, or
+ * at a name a proxy serves, names no address here).
  */
-export function hereAddress(location: Pick<Location, 'hostname' | 'port'> = window.location): string | null {
+export function hereAddress(location: Pick<Location, 'hostname' | 'port'> = window.location, localName: string | null = null): string | null {
   const host = location.hostname.toLowerCase();
-  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  const loopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1' || (localName !== null && host === localName.toLowerCase());
   return loopback && location.port ? `localhost:${location.port}` : null;
+}
+
+/**
+ * The `*.localhost` name this Inbox is configured to open at (Settings' cookie switch, SettingsModel.cookie_host), as
+ * the server reads it (shared config.ts `resolveLocalUrlHostname`): PLANNOTATOR_URL_HOST when set, else config.json's
+ * `urlHost`; null for none, `localhost`, or any name that is not a `*.localhost` one.
+ */
+export function configuredLocalName(cookieHost: InboxCookieHost | null | undefined): string | null {
+  if (!cookieHost) return null;
+  const name = cookieHost.env !== null ? cookieHost.env : cookieHost.url_host !== null ? cookieHost.url_host : cookieHost.on ? 'plannotator.localhost' : null;
+  return name && /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+localhost$/i.test(name.trim()) ? name.trim().toLowerCase() : null;
 }
 
 /** Whether a pasted link code carries its machine's address. A code made without Tailscale does not: its address is typed. */
@@ -70,6 +83,8 @@ export interface MachinesSectionProps {
   onChanged: () => void;
   /** Open a machine's update dialog. Absent on a page that offers no updates. */
   onMachineUpdate?: (machineId: string) => void;
+  /** Settings' cookie switch: the `*.localhost` name this Inbox opens at counts as this computer (`configuredLocalName`). */
+  cookieHost?: InboxCookieHost | null;
 }
 
 /**
@@ -79,7 +94,7 @@ export interface MachinesSectionProps {
  * (asked twice), then the row that starts a link. The owner links from this
  * computer or from any of their own devices over the tailnet.
  */
-export function MachinesSection({ machines, onChanged, onMachineUpdate }: MachinesSectionProps) {
+export function MachinesSection({ machines, onChanged, onMachineUpdate, cookieHost }: MachinesSectionProps) {
   const linked = machines.filter((machine) => !machine.self);
   // Why this Inbox's own door is not on the tailnet (its port held by another mapping): linked machines cannot reach it until that is fixed.
   const doorError = machines.find((machine) => machine.self)?.reason ?? null;
@@ -92,7 +107,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
   // After an Unlink the other machine could not hear (asleep): it drops the link at its next contact, said here.
   const [unlinkedNote, setUnlinkedNote] = useState<string | null>(null);
   const linkButton = useRef<HTMLButtonElement>(null);
-  const here = hereAddress();
+  const here = hereAddress(window.location, configuredLocalName(cookieHost));
   // A code someone used is spent: once a new machine shows up, the code goes away.
   const linkedCount = useRef(linked.length);
   useEffect(() => {
@@ -162,6 +177,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
         <LinkThroughRows view={machines.find((machine) => machine.self)?.link_through} onChanged={onChanged} />
         {linking ? (
           <LinkForm
+            onThisComputer={here !== null}
             onCancel={() => {
               setLinking(false);
               linkButton.current?.focus();
@@ -335,7 +351,7 @@ function unsentWhat(route: string): string {
 }
 
 /** Link a machine: paste its link code, or type its address and six digits. Only the Link button sends. */
-function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (name: string, bothWays: boolean) => void }) {
+function LinkForm({ onCancel, onLinked, onThisComputer }: { onCancel: () => void; onLinked: (name: string, bothWays: boolean) => void; onThisComputer: boolean }) {
   const [link, setLink] = useState('');
   const [address, setAddress] = useState('');
   const [code, setCode] = useState('');
@@ -360,7 +376,7 @@ function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (nam
       );
       onLinked(answer.machine.name, answer.machine.both_ways !== false);
     } catch (cause) {
-      setError(linkErrorText(cause));
+      setError(linkErrorText(cause, onThisComputer));
       setBusy(false);
     }
   };

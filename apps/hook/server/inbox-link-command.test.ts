@@ -87,3 +87,24 @@ describe("inbox unlink of a machine that could not be told", () => {
     expect(here.err).not.toContain("tailnet");
   });
 });
+
+describe("inbox link answered one way though not asked", () => {
+  const SAID = "could not reach this Inbox's port";
+  const linking = (address: string): (() => Promise<InboxRegistryEntry>) => {
+    inbox = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ machine: { id: "ibx_x", name: "Laptop", both_ways: false, address } }, { status: 201 }) });
+    const port = inbox.port as number;
+    return async () => ({ v: 1, pid: process.pid, port, url: "", version: "dev", token: "t".repeat(64), serverSession: "s", startedAt: "" });
+  };
+  const code = "plannotator://link?v=1&id=ibx_x&name=Laptop&secret=s&code=123456";
+
+  test("says the way back was not reached only for an Inbox on this computer linked with no --back", async () => {
+    expect((await run(["link", code, "--address", "localhost:59813"], linking("localhost:59813"))).err).toContain(SAID);
+    inbox?.stop(true);
+    // Over the tailnet, with a way back the person gave, or asked one way: not that fallback, so not said.
+    expect((await run(["link", code], linking("mini.tail1234.ts.net:8443"))).err).not.toContain(SAID);
+    inbox?.stop(true);
+    expect((await run(["link", code, "--address", "localhost:59813", "--back", "localhost:59814"], linking("localhost:59813"))).err).not.toContain(SAID);
+    inbox?.stop(true);
+    expect((await run(["link", code, "--address", "localhost:59813", "--one-way"], linking("localhost:59813"))).err).not.toContain(SAID);
+  });
+});

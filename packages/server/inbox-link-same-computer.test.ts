@@ -49,7 +49,7 @@ async function answered(run: () => Promise<Response | null>): Promise<Response> 
 }
 
 /** One Inbox: its door and coordinator behind a loopback listener (its window port), and the `tailscale` calls it made. */
-function inbox(name: string, addressCheckEnv: Record<string, string | undefined> = RELEASED, options: { backPort?: () => number } = {}) {
+function inbox(name: string, addressCheckEnv: Record<string, string | undefined> = RELEASED, options: { backPort?: () => number; windowHost?: string } = {}) {
   const dataDir = join(root, name);
   let port = 0;
   let machines: InboxMachines | null = null;
@@ -83,6 +83,8 @@ function inbox(name: string, addressCheckEnv: Record<string, string | undefined>
     addressCheckEnv,
     // `backPort`: the port this Inbox hands out as its way back, where the other one may not reach it (WSL to Windows).
     windowPort: options.backPort ?? (() => port),
+    // The window's own address' hostname, as inbox.ts hands it (its canonical base URL's): `localhost` unless configured.
+    windowHost: () => options.windowHost ?? "localhost",
     readBody,
     json: (body, status = 200) => Response.json(body, { status }),
     holds: () => false,
@@ -289,6 +291,29 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     expect(pressed.status).toBe(201);
   });
 
+  test("with \"Open Plannotator at plannotator.localhost\" on, the page's press at that name counts; another *.localhost or an allowed host does not", async () => {
+    const studio = inbox("Studio");
+    const laptop = inbox("Laptop", RELEASED, { windowHost: "plannotator.localhost" });
+    const url = new URL(`http://plannotator.localhost:${laptop.port}/api/inbox/machines/link`);
+    const press = (host: string, code: string) =>
+      new Request(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: `http://${host}`, Host: host },
+        body: JSON.stringify({ address: `localhost:${studio.port}`, code, serverSession: SESSION }),
+      });
+    const code = async () => (await studio.post("/api/inbox/control/machines/offer", {})).body.code as string;
+    // An unconfigured *.localhost name (a local proxy's), and a name PLANNOTATOR_ALLOWED_HOSTS would let in: from elsewhere.
+    for (const host of [`harbor.localhost:${laptop.port}`, `laptop.example.test:${laptop.port}`]) {
+      const refused = await answered(() => laptop.machines.route(press(host, "000000"), url, "local"));
+      expect(refused.status).toBe(422);
+      expect(((await refused.json()) as Json).error).toStartWith("address:");
+    }
+    // The configured name with this port: typed here, linked.
+    const pressed = await answered(async () => laptop.machines.route(press(`plannotator.localhost:${laptop.port}`, await code()), url, "local"));
+    expect(pressed.status).toBe(201);
+    expect(laptop.machines.machinesView().find((m) => !m.self)!.id).toBe(studio.machines.selfId);
+  });
+
   test("a pasted code's loopback address is from elsewhere: refused, and its machine never reached", async () => {
     const laptop = inbox("Laptop");
     const far = standIn(LAPTOP);
@@ -390,6 +415,48 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     expect(kept).not.toMatch(/"refusal_owed_until":"/);
     expect(laptop.tailscaleCalls).toEqual([]);
     expect(laptop.devices.machineDoor.tailnetAddress()).toBeNull();
+  });
+
+  test("after unlinking an Inbox on this computer that is not running, its old token is refused at this door as revoked", async () => {
+    const studio = inbox("Studio");
+    const laptop = inbox("Laptop");
+    const code = (await studio.post("/api/inbox/control/machines/offer", {})).body.code;
+    expect((await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${studio.port}`, code })).status).toBe(201);
+    // The token Studio holds for Laptop's door (its side of the link back).
+    const token = InboxLinks.open(join(root, "Studio")).get(laptop.machines.selfId)!.token;
+    const ask = () => fetch(`http://127.0.0.1:${laptop.port}/api/inbox/device/health`, { headers: { Authorization: `Bearer ${token}` } });
+    expect((await ask()).status).toBe(200);
+    studio.stop();
+    expect((await laptop.post("/api/inbox/control/machines/unlink", { machine: studio.machines.selfId })).body.told).toBe(false);
+    const refused = await ask();
+    expect(refused.status).toBe(401);
+    expect(((await refused.json()) as Json).code).toBe("device_revoked");
+  });
+
+  test("a link over the tailnet whose far side cannot reach the way back fails whole: never kept one way, the far side told to forget it", async () => {
+    // In a test sandbox loopback stands in for a tailnet machine: not an Inbox on this computer.
+    const laptop = inbox("Laptop", { PLANNOTATOR_TEST_SANDBOX: "1" });
+    const seen: string[] = [];
+    const far = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
+        seen.push(route);
+        if (route === "pair") return Response.json({ device: { id: "dev_far" }, token: `tok_${LAPTOP}`, computer: { name: "Mini" } }, { status: 201 });
+        if (route === "health") return Response.json({ ok: true, inbox_id: LAPTOP, machine_links: MACHINE_LINKS_PROTOCOL, version: "0.28.90" });
+        if (route === "link-back") return Response.json({ code: "machine_unreachable", error: "Could not reach the way back." }, { status: 409 });
+        if (route === "unlink") return Response.json({ ok: true });
+        return Response.json({ code: "device_route_not_found" }, { status: 404 });
+      },
+    });
+    cleanups.push(() => far.stop(true));
+    const refused = await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${far.port}`, code: "123456", back: `localhost:${laptop.port}` });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("machine_unreachable");
+    expect(seen).toContain("link-back");
+    expect(seen.at(-1)).toBe("unlink");
+    expect(laptop.machines.machinesView().filter((m) => !m.self)).toEqual([]);
   });
 
   test("a link only to an Inbox on this computer leaves no \"not on your tailnet\" reason, and asks for no tailnet door", async () => {

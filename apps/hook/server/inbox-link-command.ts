@@ -16,8 +16,19 @@
  */
 
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
+import { isLoopbackHostname } from "@plannotator/shared/loopback-host";
 
 type Json = Record<string, any>;
+
+/** Whether a linked machine's `address` (`host:port`, as `--list` shows it) is an Inbox on this computer (loopback). */
+function onThisComputer(address: unknown): boolean {
+  if (typeof address !== "string") return false;
+  try {
+    return isLoopbackHostname(new URL(`http://${address}`).hostname);
+  } catch {
+    return false;
+  }
+}
 
 export const INBOX_LINK_USAGE = [
   "  plannotator inbox link --offer [--tailscale]",
@@ -139,8 +150,9 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
     if (answer.status !== 201) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
     const machine = answer.body.machine as Json;
     process.stdout.write(`Linked ${machine.name} (${machine.id})${machine.both_ways ? ", both ways" : ", one way"}.\n`);
-    // One way though not asked: the other Inbox on this computer could not reach this one's port (WSL to Windows).
-    if (!machine.both_ways && !oneWay) process.stderr.write(`${machine.name} could not reach this Inbox's port, so only this Inbox shows both machines' threads.\n`);
+    // One way though not asked, to an Inbox on this computer with no --back: the way back to this one's port was not
+    // reached (WSL to Windows), the only case the Inbox keeps a link one way by itself. Nothing is said otherwise.
+    if (!machine.both_ways && !oneWay && !back && onThisComputer(machine.address)) process.stderr.write(`${machine.name} could not reach this Inbox's port, so only this Inbox shows both machines' threads.\n`);
     return 0;
   } catch (error) {
     return fail(`Could not reach the running Inbox: ${error instanceof Error ? error.message : String(error)}`);
