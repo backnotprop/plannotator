@@ -18,6 +18,7 @@
  * from anywhere, as before.
  */
 
+import { directFetchInit } from "@plannotator/shared/loopback-proxy";
 import type { InboxDoorRequest, InboxPeerTransport, InboxTransportSpec } from "./inbox-transport";
 
 const DOOR = "/api/inbox/device/";
@@ -70,12 +71,14 @@ export function isSameComputerAddress(origin: string): boolean {
 export function tailnetTransport(spec: Extract<InboxTransportSpec, { kind: "tailnet" }>): InboxPeerTransport {
   const origin = spec.url;
   const url = (route: string, search: string) => `${origin}${DOOR}${route}${search}`;
+  // An Inbox on this computer is reached directly, never through a proxy the shell exports (loopback-proxy.ts).
+  const direct = isSameComputerAddress(origin) ? directFetchInit : <T extends object>(init: T) => init;
   return {
     spec,
     request: (route: string, search: string, init: InboxDoorRequest) =>
-      fetch(url(route, search), { method: init.method, headers: init.headers, body: init.body ?? undefined, signal: init.signal, redirect: "error" }),
+      fetch(url(route, search), direct({ method: init.method, headers: init.headers, body: init.body ?? undefined, signal: init.signal, redirect: "error" as const })),
     events: (headers: Record<string, string>, search: string, signal: AbortSignal) =>
-      fetch(url("events", search), { method: "GET", headers: { Accept: "text/event-stream", ...headers }, signal, redirect: "error" }),
+      fetch(url("events", search), direct({ method: "GET", headers: { Accept: "text/event-stream", ...headers }, signal, redirect: "error" as const })),
     describe: () => new URL(origin).host,
   };
 }

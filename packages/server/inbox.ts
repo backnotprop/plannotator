@@ -6895,7 +6895,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Off, the door's paths fall through to the unknown-route 404 below.
     if (path === "/api/inbox/device" || path.startsWith(DOOR_PREFIX)) {
       if (via === "tailnet") return localOnly();
-      const answer = phones ? await phones.door(req, url) : null;
+      const answer = phones ? await phones.door(req, url, "local") : null;
       if (answer) return answer;
     }
 

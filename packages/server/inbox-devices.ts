@@ -787,7 +787,7 @@ export interface InboxDoorMachines {
    * and the pairing of its device both reached the window's own port from this computer (inbox-same-computer.ts), the
    * only way a code's loopback address is taken outside a test sandbox.
    */
-  linkBack: (deviceId: string, body: Record<string, unknown>, sameComputer: boolean) => Promise<Response>;
+  linkBack: (deviceId: string, body: Record<string, unknown>, fromThisComputer: boolean) => Promise<Response>;
   /** The other machine unlinked this one: forget it here too. */
   unlinkedBy: (deviceId: string) => Response;
   /** A machine is linked: publish the tailnet door at start even with Phones off. */
@@ -1140,7 +1140,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // A machine is never a phone: no relay carriage, no pushes.
     devices.setCarriage(device.id, false, at);
     match.deviceId = device.id;
-    if (here) pairedHere.add(device.id);
+    // An introduction's device never takes a loopback way back, so it is never counted as paired here.
+    if (here && !introduced) pairedHere.add(device.id);
     if (introduced) {
       const timer = setTimeout(() => expireIntroduced(device.id), INTRODUCED_DEVICE_MS + 50);
       (timer as { unref?: () => void }).unref?.();
@@ -1527,9 +1528,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
     return token !== null && (via === "tailnet" || devices.list().some((d) => d.platform === MACHINE_PLATFORM));
   };
 
-  /** `via`: the listener the request reached (the window's own port when the caller says nothing). */
-  /** Null: Phones are off and this is no machine's request (the caller answers its unknown-route 404). */
-  const door = async (req: Request, url: URL, via: PairingVia = "local"): Promise<Response | null> => {
+  /**
+   * `via`, required: the listener the request reached ("local" is the window's own port). Null: Phones are off and
+   * this is no machine's request (the caller answers its unknown-route 404).
+   */
+  const door = async (req: Request, url: URL, via: PairingVia): Promise<Response | null> => {
     try {
       const route = url.pathname.startsWith(DOOR_PREFIX) ? url.pathname.slice(DOOR_PREFIX.length) : "";
       const token = bearer(req);

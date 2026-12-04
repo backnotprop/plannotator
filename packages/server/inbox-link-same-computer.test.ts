@@ -10,7 +10,7 @@
  * the "not on your tailnet" callout; a saved loopback link lost at a restart.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -19,7 +19,7 @@ import { buildLinkOffer, InboxLinks } from "./inbox-links";
 import { createInboxMachines, type InboxMachines } from "./inbox-machines";
 import { MACHINE_LINKS_PROTOCOL } from "./inbox-peer-link";
 import { cameFromThisComputer } from "./inbox-same-computer";
-import { checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { checkTailnetAddress, tailnetTransport, type AddressSource } from "./inbox-transport-tailnet";
 
 const SESSION = "srv_session";
 const RELEASED = {};
@@ -49,7 +49,7 @@ async function answered(run: () => Promise<Response | null>): Promise<Response> 
 }
 
 /** One Inbox: its door and coordinator behind a loopback listener (its window port), and the `tailscale` calls it made. */
-function inbox(name: string, addressCheckEnv: Record<string, string | undefined> = RELEASED) {
+function inbox(name: string, addressCheckEnv: Record<string, string | undefined> = RELEASED, options: { backPort?: () => number } = {}) {
   const dataDir = join(root, name);
   let port = 0;
   let machines: InboxMachines | null = null;
@@ -81,7 +81,8 @@ function inbox(name: string, addressCheckEnv: Record<string, string | undefined>
     computerName: () => name,
     door: devices.machineDoor,
     addressCheckEnv,
-    windowPort: () => port,
+    // `backPort`: the port this Inbox hands out as its way back, where the other one may not reach it (WSL to Windows).
+    windowPort: options.backPort ?? (() => port),
     readBody,
     json: (body, status = 200) => Response.json(body, { status }),
     holds: () => false,
@@ -100,15 +101,27 @@ function inbox(name: string, addressCheckEnv: Record<string, string | undefined>
     },
   });
   port = server.port as number;
-  cleanups.push(() => {
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
     m.stop();
     server.stop(true);
-  });
+  };
+  cleanups.push(stop);
   const post = async (path: string, body: Json) => {
     const answer = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     return { status: answer.status, body: (await answer.json().catch(() => ({}))) as Json };
   };
-  return { name, port, devices, machines: m, tailscaleCalls, post };
+  return { name, port, devices, machines: m, tailscaleCalls, post, stop };
+}
+
+/** A loopback port where nothing listens now. */
+function closedPort(): number {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = server.port as number;
+  server.stop(true);
+  return port;
 }
 
 /** A stand-in Inbox's door that answers a pairing and its health as `id`, and what reached it. */
@@ -170,8 +183,46 @@ describe("a request from this computer", () => {
     expect(cameFromThisComputer(at({ Host: "localhost:4101" }), 4100)).toBe(false);
     expect(cameFromThisComputer(at({ Host: "studio.tail1234.ts.net:8443" }), 4100)).toBe(false);
     expect(cameFromThisComputer(at({}), 4100)).toBe(false);
-    for (const carried of [{ "X-Forwarded-For": "127.0.0.1" }, { "X-Forwarded-For": "100.101.102.103" }, { Forwarded: "for=127.0.0.1" }, { "X-Real-IP": "127.0.0.1" }, { "Tailscale-User-Login": "ada@example.com" }, { "Tailscale-Headers-Info": "x" }, { "Cf-Ray": "abc" }]) {
+    // A name PLANNOTATOR_ALLOWED_HOSTS could add is not a loopback Host.
+    expect(cameFromThisComputer(at({ Host: "plannotator.localhost:4100" }), 4100)).toBe(false);
+    for (const carried of [
+      { "X-Forwarded-For": "127.0.0.1" },
+      { "X-Forwarded-For": "100.101.102.103" },
+      { "X-Forwarded-Host": "localhost:4100" },
+      { "X-Forwarded-Port": "4100" },
+      { "X-Forwarded-Proto": "http" },
+      { "X-Forwarded-Server": "proxy" },
+      { Forwarded: "for=127.0.0.1" },
+      { Via: "1.1 proxy" },
+      { "X-Real-IP": "127.0.0.1" },
+      { "Tailscale-User-Login": "ada@example.com" },
+      { "Tailscale-Headers-Info": "x" },
+      { "Cf-Ray": "abc" },
+    ]) {
       expect([carried, cameFromThisComputer(at({ Host: "localhost:4100", ...carried }), 4100)]).toEqual([carried, false]);
+    }
+  });
+});
+
+describe("the transport to an Inbox on this computer", () => {
+  test("never goes through a proxy the shell exports", async () => {
+    const far = standIn(LAPTOP);
+    const keys = ["HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"] as const;
+    const saved = keys.map((key) => [key, process.env[key]] as const);
+    const proxy = `http://127.0.0.1:${closedPort()}`;
+    try {
+      process.env.HTTP_PROXY = proxy;
+      process.env.http_proxy = proxy;
+      process.env.NO_PROXY = "";
+      process.env.no_proxy = "";
+      const answer = await tailnetTransport({ kind: "tailnet", url: far.url }).request("health", "", { method: "GET", headers: {}, signal: AbortSignal.timeout(5000) });
+      expect(answer.status).toBe(200);
+      expect(far.seen).toEqual(["health"]);
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   });
 });
@@ -186,7 +237,8 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     const linked = await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${studio.port}`, code: offered.body.code });
     expect(linked).toMatchObject({ status: 201, body: { machine: { id: studio.machines.selfId, both_ways: true } } });
     const there = studio.machines.machinesView().find((m) => !m.self)!;
-    expect(there).toMatchObject({ id: laptop.machines.selfId, both_ways: true, address: `localhost:${laptop.port}` });
+    // Its way back is the address the Inbox listens on (127.0.0.1 only).
+    expect(there).toMatchObject({ id: laptop.machines.selfId, both_ways: true, address: `127.0.0.1:${laptop.port}` });
     expect(laptop.machines.machinesView().find((m) => !m.self)!.address).toBe(`localhost:${studio.port}`);
     expect([...studio.tailscaleCalls, ...laptop.tailscaleCalls]).toEqual([]);
     expect(laptop.machines.hasTailnetLinks()).toBe(false);
@@ -208,7 +260,7 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     const code = (await desk.post("/api/inbox/control/machines/offer", {})).body.code;
     const linked = await den.post("/api/inbox/control/machines/link", { address: `localhost:${desk.port}`, code });
     expect(linked).toMatchObject({ status: 201, body: { machine: { id: desk.machines.selfId, both_ways: true } } });
-    expect(desk.machines.machinesView().find((m) => !m.self)!.address).toBe(`localhost:${den.port}`);
+    expect(desk.machines.machinesView().find((m) => !m.self)!.address).toBe(`127.0.0.1:${den.port}`);
     expect([...desk.tailscaleCalls, ...den.tailscaleCalls]).toEqual([]);
   });
 
@@ -227,6 +279,11 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     expect(((await bare.json()) as Json).error).toStartWith("address:");
     const overTailnet = await answered(() => laptop.machines.route(press({ Origin: "https://laptop.tail1234.ts.net", Host: "laptop.tail1234.ts.net" }, body), url, "tailnet"));
     expect(overTailnet.status).toBe(422);
+    // The page's press on another name for this port (one PLANNOTATOR_ALLOWED_HOSTS lets in): not a loopback Host.
+    const named = { Origin: `http://plannotator.localhost:${laptop.port}`, Host: `plannotator.localhost:${laptop.port}` };
+    expect((await answered(() => laptop.machines.route(press(named, body), url, "local"))).status).toBe(422);
+    // This page's headers, but through the tailnet's listener: as from elsewhere.
+    expect((await answered(() => laptop.machines.route(press(page, body), url, "tailnet"))).status).toBe(422);
     // This page's own press here: linked.
     const pressed = await answered(() => laptop.machines.route(press(page, body), url, "local"));
     expect(pressed.status).toBe(201);
@@ -272,6 +329,67 @@ describe("two Inboxes on one computer, outside a test sandbox", () => {
     const linked = await linkBack(local, "local", here);
     expect(linked.status).toBe(201);
     expect(linked.reached).toEqual(["pair", "health"]);
+  });
+
+  test("an introduction's device never takes a loopback way back, even paired and asked over this computer's window port", async () => {
+    const studio = inbox("Studio");
+    const door = (path: string) => new URL(`http://127.0.0.1:${studio.port}/api/inbox/device/${path}`);
+    const here = { Host: `localhost:${studio.port}` };
+    const { secret } = studio.devices.machineDoor.openIntroductionOffer(LAPTOP, "ibx_01K0000000000000000000000B");
+    const pairedAnswer = await studio.devices.door(new Request(door("pair"), { method: "POST", headers: here, body: JSON.stringify({ name: "Laptop", platform: "machine", secret }) }), door("pair"), "local");
+    const paired = (await pairedAnswer!.json()) as Json;
+    expect(studio.devices.machineDoor.introduction(paired.device.id)).toMatchObject({ for: LAPTOP });
+    const far = standIn(LAPTOP);
+    const body = { link: buildLinkOffer({ id: LAPTOP, name: "Laptop", tailnet: far.url, secret: "s".repeat(43), code: null }) };
+    // Through the door, over this computer's window port with a loopback Host: refused, nothing reached.
+    const answer = await studio.devices.door(new Request(door("link-back"), { method: "POST", headers: { ...here, Authorization: `Bearer ${paired.token}` }, body: JSON.stringify(body) }), door("link-back"), "local");
+    expect(answer!.status).toBe(422);
+    // And the coordinator's own check, even if the door said this computer: an introduction is from elsewhere.
+    expect((await studio.machines.linkBack(paired.device.id, body, true)).status).toBe(422);
+    expect(far.seen).toEqual([]);
+    expect(studio.machines.machinesView().filter((m) => !m.self)).toEqual([]);
+  });
+
+  test("an Inbox on this computer that cannot reach this one's port (WSL to Windows) is linked one way, nothing half-made", async () => {
+    // Windows (`win`) types WSL's address; WSL reaches nothing at the way back Windows hands it.
+    const wsl = inbox("Wsl");
+    const unreachable = closedPort();
+    const win = inbox("Win", RELEASED, { backPort: () => unreachable });
+    const code = (await wsl.post("/api/inbox/control/machines/offer", {})).body.code;
+    const linked = await win.post("/api/inbox/control/machines/link", { address: `localhost:${wsl.port}`, code });
+    expect(linked).toMatchObject({ status: 201, body: { machine: { id: wsl.machines.selfId, both_ways: false } } });
+    // Windows keeps it one way, as --one-way does: no device of WSL's on its door, and its own way-back offer closed.
+    const kept = InboxLinks.open(join(root, "Win")).get(wsl.machines.selfId)!;
+    expect(kept).toMatchObject({ device_id: null, transport: { url: `http://localhost:${wsl.port}` } });
+    // WSL saved nothing; the device Windows' pairing made there stays, as for any one-way link.
+    expect(wsl.machines.machinesView().filter((m) => !m.self)).toEqual([]);
+    expect([...win.tailscaleCalls, ...wsl.tailscaleCalls]).toEqual([]);
+    // Windows reads WSL's door with its token.
+    const health = await fetch(`http://127.0.0.1:${wsl.port}/api/inbox/device/health`, { headers: { Authorization: `Bearer ${kept.token}`, Host: `localhost:${wsl.port}` } });
+    expect(health.status).toBe(200);
+
+    // Any other refusal of the way back still fails the whole link, as before.
+    const other = inbox("Other", RELEASED, { backPort: () => wsl.port });
+    const code2 = (await wsl.post("/api/inbox/control/machines/offer", {})).body.code;
+    const refused = await other.post("/api/inbox/control/machines/link", { address: `localhost:${wsl.port}`, code: code2 });
+    expect(refused.status).not.toBe(201);
+    expect(other.machines.machinesView().filter((m) => !m.self)).toEqual([]);
+  });
+
+  test("unlinking an Inbox on this computer that is not running keeps no tailnet door for it, and says none", async () => {
+    const studio = inbox("Studio");
+    const laptop = inbox("Laptop");
+    const code = (await studio.post("/api/inbox/control/machines/offer", {})).body.code;
+    expect((await laptop.post("/api/inbox/control/machines/link", { address: `localhost:${studio.port}`, code })).status).toBe(201);
+    studio.stop();
+    const unlinked = await laptop.post("/api/inbox/control/machines/unlink", { machine: studio.machines.selfId });
+    expect(unlinked).toMatchObject({ status: 200, body: { told: false, door_kept: false } });
+    // No refusal is owed over the tailnet (nothing written that a restart would publish the door for), and no door now.
+    const kept = readFileSync(join(root, "Laptop", "inbox", "devices.jsonl"), "utf8");
+    expect(kept).toContain("revoked_at");
+    expect(kept).not.toMatch(/"refusal_owed_until":"/);
+    expect(laptop.tailscaleCalls).toEqual([]);
+    expect(laptop.devices.machineDoor.tailnetAddress()).toBeNull();
   });
 
   test("a link only to an Inbox on this computer leaves no \"not on your tailnet\" reason, and asks for no tailnet door", async () => {

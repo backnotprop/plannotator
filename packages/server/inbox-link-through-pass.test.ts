@@ -332,6 +332,11 @@ describe("an introduction, only between this person's own computers on this tail
     expect(beside).toMatchObject({ status: 409, body: { code: "validation_error" } });
     expect(laptop.seen).toEqual([]);
     expect(InboxLinks.open(m.dataDir).get(LAPTOP)).toBeNull();
+    // A tailnet address that passes, with the broker's loopback way back: the way back is from elsewhere, refused.
+    const backOnly = await introduceTo(m, laptopCode("https://laptop.tail1234.ts.net:8443"));
+    expect(backOnly).toMatchObject({ status: 409, body: { code: "validation_error" } });
+    expect(String(backOnly.body.error)).toStartWith("back:");
+    expect(InboxLinks.open(m.dataDir).get(LAPTOP)).toBeNull();
   });
 
   test("Tailscale's own words decide: exact 64-bit owners, a name in any case, a tagged machine not refused, the test sandbox skipped", async () => {

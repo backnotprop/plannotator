@@ -55,6 +55,7 @@ import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, 
 import { installCommandFor, isNewerStableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
 import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { isLoopbackHostHeader } from "@plannotator/shared/loopback-host";
 import { sameTailnetRefusal } from "./inbox-same-tailnet";
 import type { TailscaleRunResult } from "@plannotator/shared/tailscale";
 import type { FarArchived } from "./inbox-archived-merged";
@@ -822,7 +823,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machineShips.forget(id);
     launchReads.forget(id);
     const link = links.remove(id);
-    if (link?.device_id) context.door.revokeDevice(link.device_id, { oweRefusal: closeDoor === "after_refusal" });
+    // An Inbox on this computer never comes over the tailnet: no door is kept up for its refusal.
+    if (link?.device_id) context.door.revokeDevice(link.device_id, { oweRefusal: closeDoor === "after_refusal" && !sameComputer(link.transport.url) });
     // What it introduced and is not complete yet goes with it: its open codes here, the devices they made, the introductions it sent.
     context.door.dropIntroductions(id);
     linkThrough.forgetBroker(id);
@@ -874,7 +876,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         signal: AbortSignal.timeout(PAIR_MS),
       });
     } catch (error) {
-      const ask = sameComputer(spec.url) ?"Is its Inbox running?" : "Is its Inbox running, and is this computer on the same tailnet?";
+      const ask = sameComputer(spec.url) ? "Is its Inbox running?" : "Is its Inbox running, and is this computer on the same tailnet?";
       throw new InboxError("machine_unreachable", `Could not reach ${transport.describe()}: ${error instanceof Error ? error.message : String(error)}. ${ask}`);
     }
     // With Phones off, a door with no machine offer open is the unknown route: the code was used, expired or replaced.
@@ -951,9 +953,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (givenBack && !checkTailnetAddress(givenBack, how.address, addressEnv)) {
       throw new InboxError("validation_error", "back: this machine's address on your tailnet, like laptop.tail1234.ts.net:8443.", { field: "back" });
     }
-    // An Inbox on this computer reaches this one on its own window port: nothing to publish (inbox-same-computer.ts).
+    // An Inbox on this computer reaches this one on its own window port (it listens on 127.0.0.1 only): nothing to
+    // publish (inbox-same-computer.ts). When it cannot reach that port (WSL 2's default networking cannot reach
+    // Windows' loopback), the link is kept one way: see the link-back below.
     const windowPort = context.windowPort?.();
-    const localBack = !oneWay && !givenBack && sameComputer(url) && windowPort ? `http://localhost:${windowPort}` : null;
+    const localBack = !oneWay && !givenBack && sameComputer(url) && windowPort ? `http://127.0.0.1:${windowPort}` : null;
     let backRaw = oneWay ? null : (givenBack ?? localBack ?? context.door.tailnetAddress());
     if (!backRaw && !oneWay) {
       const published = context.door.publishTailnet();
@@ -981,6 +985,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (back) {
         const backOffer = context.door.openMachineOffer();
         const backLink = buildLinkOffer({ id: links.selfId, name: context.computerName(), tailnet: back, secret: backOffer.secret, code: backOffer.code });
+        let keptOneWay = false;
         try {
           await doorAnswer(
             await target.transport.request("link-back", "", {
@@ -995,11 +1000,16 @@ export function createInboxMachines(context: InboxMachinesContext) {
           // Nothing half-made: the device this pairing made over there goes, and so does any the other side made here.
           const orphan = context.door.closeMachineOffer(backOffer.secret);
           if (orphan) context.door.revokeDevice(orphan);
-          await tellUnlink(target.transport, target.token);
-          throw error;
+          // An Inbox on this computer that cannot reach this one's port: linked one way, as `--one-way` does (this
+          // Inbox shows its threads; its device over there stays, nothing is saved there).
+          keptOneWay = localBack !== null && backRaw === localBack && error instanceof InboxError && error.code === "machine_unreachable";
+          if (!keptOneWay) {
+            await tellUnlink(target.transport, target.token);
+            throw error;
+          }
         }
-        deviceId = context.door.offerDevice(backOffer.secret);
-        if (!deviceId) {
+        deviceId = keptOneWay ? null : context.door.offerDevice(backOffer.secret);
+        if (!deviceId && !keptOneWay) {
           // Its way back was taken, but the offer that names the device it made is gone: a link saved without it could
           // not revoke that device at Unlink. Nothing half-made: the other machine forgets its side.
           await tellUnlink(target.transport, target.token);
@@ -1051,23 +1061,24 @@ export function createInboxMachines(context: InboxMachinesContext) {
     peers.get(id)?.stop();
     const told = await tellUnlink(openTransport(record.transport), record.token);
     forget(id, told ? "now" : "after_refusal");
-    return { unlinked: { id, name: record.name }, told };
+    // `door_kept`: this door stays on the tailnet until that machine hears (never for an Inbox on this computer).
+    return { unlinked: { id, name: record.name }, told, door_kept: !told && !sameComputer(record.transport.url) };
   };
 
   // ── The two door routes only a machine may call (inbox-devices.ts hands them here) ──
 
   /**
-   * The other machine's half of a both-way link: it handed this Inbox a code for its door. `sameComputer`: this
+   * The other machine's half of a both-way link: it handed this Inbox a code for its door. `fromThisComputer`: this
    * request and its device's pairing both came from this computer (inbox-same-computer.ts), the only way the code's
    * address may be loopback outside a test sandbox. An introduction's device never takes one.
    */
-  const linkBack = async (deviceId: string, body: Record<string, unknown>, sameComputer: boolean): Promise<Response> => {
+  const linkBack = async (deviceId: string, body: Record<string, unknown>, fromThisComputer: boolean): Promise<Response> => {
     const parsed = typeof body.link === "string" ? parseLinkOffer(body.link) : null;
     if (!parsed?.secret || !parsed.tailnet || !parsed.id) return json({ error: "link: a plannotator://link code with an address.", code: "validation_error" }, 422);
     // A device an introduction's code made (inbox-link-through.ts) is completed only by the computer it was made for,
     // however many link-backs came before; it stays bound until its link is saved.
     const introduced = context.door.introduction(deviceId);
-    const url = checkTailnetAddress(parsed.tailnet, sameComputer && !introduced ? "this_computer" : "elsewhere", addressEnv);
+    const url = checkTailnetAddress(parsed.tailnet, fromThisComputer && !introduced ? "this_computer" : "elsewhere", addressEnv);
     if (!url) return json({ error: "link: its address is not usable.", code: "validation_error" }, 422);
     if (introduced && introduced.for !== parsed.id) {
       context.door.revokeDevice(deviceId);
@@ -1612,8 +1623,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (unlinkMatch) return json(await unlink(unlinkMatch[1]!));
       if (path === "/api/inbox/machines/offer") return json(offer({ tailscale: body.tailscale === true }), 201);
       // Typed here only by this page's own press on this computer's own port; the owner's window over the tailnet, or
-      // any other caller, gives an address as from elsewhere (never loopback).
-      return json(await link(body, { address: via === "local" && isWindowRequest(req, body, context.serverSession) ? "typed_here" : "elsewhere" }), 201);
+      // any other caller, gives an address as from elsewhere (never loopback). The Host must be a loopback name with this
+      // port: no name PLANNOTATOR_ALLOWED_HOSTS adds counts.
+      const typedHere = via === "local" && isLoopbackHostHeader(req.headers.get("host"), context.windowPort?.()) && isWindowRequest(req, body, context.serverSession);
+      return json(await link(body, { address: typedHere ? "typed_here" : "elsewhere" }), 201);
     }
     return null;
   };

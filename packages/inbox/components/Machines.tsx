@@ -15,11 +15,15 @@ import { forgetPullMachines } from '../pulls/pullMachines';
  * name CLI flags (`--back`, `--address`), so the codes the person can act on
  * are said here; anything else shows the server's own sentence.
  */
-export function linkErrorText(error: unknown): string {
+export function linkErrorText(error: unknown, onThisComputer = hereAddress() !== null): string {
   // A fetch that never reached the Inbox (a phone on a dropped link) says so in plain words, never the browser's own.
   if (!(error instanceof InboxApiError)) return errorText(error, 'The link did not go through.');
   if (error.code === 'validation_error') {
-    if (error.message.startsWith('address:')) return "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443, or localhost:59813 on this computer.";
+    // A page not on this computer (a phone, the tailnet) never gets a loopback address through: it is not suggested there.
+    if (error.message.startsWith('address:'))
+      return onThisComputer
+        ? "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443, or localhost:59813 on this computer."
+        : "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443.";
     if (error.message.startsWith('link:')) return 'That is not a link code. A link code starts with plannotator://link.';
     return "Paste the other machine's link code, or type its address and six digits.";
   }
@@ -29,11 +33,11 @@ export function linkErrorText(error: unknown): string {
 
 /**
  * How another Inbox on this computer reaches this one: `localhost:<this page's port>`, when this page is open on this
- * computer's loopback; null otherwise (a page opened over the tailnet names no address here).
+ * computer's loopback (a `*.localhost` name too); null otherwise (a page opened over the tailnet names no address here).
  */
 export function hereAddress(location: Pick<Location, 'hostname' | 'port'> = window.location): string | null {
   const host = location.hostname.toLowerCase();
-  const loopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]' || host === '::1';
   return loopback && location.port ? `localhost:${location.port}` : null;
 }
 
@@ -83,7 +87,8 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
   const [offer, setOffer] = useState<MachineOffer | null>(null);
   const [offering, setOffering] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [justLinked, setJustLinked] = useState<string | null>(null);
+  // `bothWays` false: the other Inbox could not reach this one (WSL and Windows, say), so the link is one way.
+  const [justLinked, setJustLinked] = useState<{ name: string; bothWays: boolean } | null>(null);
   // After an Unlink the other machine could not hear (asleep): it drops the link at its next contact, said here.
   const [unlinkedNote, setUnlinkedNote] = useState<string | null>(null);
   const linkButton = useRef<HTMLButtonElement>(null);
@@ -140,7 +145,11 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
                     const answer = await inboxApi.unlinkMachine(machine.id);
                     // Its PRs this window remembered (a page open on one, a reload) are read here from now on.
                     forgetPullMachines(machine.id);
-                    if (!answer.told) setUnlinkedNote(`Unlinked here. ${machine.name} could not be reached, so it drops the link the next time it is in touch. This computer stays reachable on your tailnet for it for up to 7 days, until it hears.`);
+                    // An Inbox on this computer is owed nothing over the tailnet (`door_kept` false): no tailnet sentence for it.
+                    if (!answer.told)
+                      setUnlinkedNote(
+                        `Unlinked here. ${machine.name} could not be reached, so it drops the link the next time it is in touch.${answer.door_kept === false ? '' : ' This computer stays reachable on your tailnet for it for up to 7 days, until it hears.'}`,
+                      );
                   } catch (cause) {
                     setError(linkErrorText(cause));
                   }
@@ -157,9 +166,9 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
               setLinking(false);
               linkButton.current?.focus();
             }}
-            onLinked={(name) => {
+            onLinked={(name, bothWays) => {
               setLinking(false);
-              setJustLinked(name);
+              setJustLinked({ name, bothWays });
               onChanged();
             }}
           />
@@ -175,7 +184,10 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
               )}
               {justLinked && (
                 <span className="ib-desc ib-paired" data-machine-linked="" role="status">
-                  <Icon name="check" size={13} /> Linked with {justLinked}.
+                  <Icon name="check" size={13} />{' '}
+                  {justLinked.bothWays
+                    ? `Linked with ${justLinked.name}.`
+                    : `Linked with ${justLinked.name}, one way: ${justLinked.name} cannot reach this machine, so it does not show this machine's threads.`}
                 </span>
               )}
             </span>
@@ -323,7 +335,7 @@ function unsentWhat(route: string): string {
 }
 
 /** Link a machine: paste its link code, or type its address and six digits. Only the Link button sends. */
-function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (name: string) => void }) {
+function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (name: string, bothWays: boolean) => void }) {
   const [link, setLink] = useState('');
   const [address, setAddress] = useState('');
   const [code, setCode] = useState('');
@@ -346,7 +358,7 @@ function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (nam
       const answer = await inboxApi.linkMachine(
         pasted ? { link: pasted, ...(!addressLocked && address.trim() ? { address: address.trim() } : {}) } : { address: address.trim(), code: code.trim() },
       );
-      onLinked(answer.machine.name);
+      onLinked(answer.machine.name, answer.machine.both_ways !== false);
     } catch (cause) {
       setError(linkErrorText(cause));
       setBusy(false);

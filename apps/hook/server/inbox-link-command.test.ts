@@ -71,3 +71,19 @@ describe("inbox link --offer with no tailnet address", () => {
     expect(err).toContain(`--address localhost:${port}`);
   });
 });
+
+describe("inbox unlink of a machine that could not be told", () => {
+  const unlinking = (doorKept: boolean): (() => Promise<InboxRegistryEntry>) => {
+    inbox = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ unlinked: { id: "ibx_x", name: "Laptop" }, told: false, door_kept: doorKept }) });
+    const port = inbox.port as number;
+    return async () => ({ v: 1, pid: process.pid, port, url: "", version: "dev", token: "t".repeat(64), serverSession: "s", startedAt: "" });
+  };
+
+  test("says this computer stays on the tailnet for it only when its door is kept (never for an Inbox on this computer)", async () => {
+    expect((await run(["unlink", "Laptop"], unlinking(true))).err).toContain("stays reachable on your tailnet");
+    inbox?.stop(true);
+    const here = await run(["unlink", "Laptop"], unlinking(false));
+    expect(here.err).toContain("Laptop could not be reached");
+    expect(here.err).not.toContain("tailnet");
+  });
+});
