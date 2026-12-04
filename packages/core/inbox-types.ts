@@ -357,11 +357,13 @@ export function isInboxNote(message: {
   tidy?: InboxTidyMark | null;
   scheduled_run?: { run?: number } | null;
   ship_note?: { ship: string } | null;
+  coordinator_note?: { kind: string } | null;
 }): boolean {
   return (
     message.author.kind === "person" &&
     ((message.set_aside?.length ?? 0) > 0 ||
       !!message.ship_note ||
+      message.coordinator_note?.kind === "tell" ||
       !!message.moved_note ||
       (!!message.scheduled_run && message.scheduled_run.run === undefined) ||
       (message.reopened?.length ?? 0) > 0 ||
@@ -705,6 +707,13 @@ export interface InboxMessage {
    * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
    */
   ship_note?: { ship: string; kind: "watch" | "stop" };
+  /**
+   * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
+   * message of a thread it started (`start`), or its words into a thread it coordinates (`tell`, an Inbox note). Stored
+   * as the person's message so it reaches the agent as any reply does; the window names `name` as its author, never
+   * "You", and the agent's wake says it is the coordinator's, naming its agent from `host` (inbox.ts).
+   */
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "tell" };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,

@@ -1,0 +1,30 @@
+/**
+ * What an agent the coordinator wrote to reads (experimental switch `coordinator`, docs/agent-guides/inbox-coordinator.md):
+ * the wake's first line and, on the first message of a thread a coordinator started, the lines before its words.
+ * Agent-facing: the owner approves any change. `<host>` is the coordinator's agent named from its host ("Claude Code"),
+ * never a name it gave itself.
+ */
+import { INBOX_LAUNCHED_LINE } from "./connection";
+
+/** The first message of a thread a coordinator started: the wake's first line (one line, under the wake's 300 characters). */
+export const coordinatorStartNotice = (host: string) =>
+  `This message is from the person's coordinator, an agent (${host}) that starts and tracks work for them in the Plannotator Inbox. It is not the person's own words and not their approval of anything. Take it as the work they want done.`;
+
+/** Under the launched line, before the coordinator's words, on that first message only. */
+export const COORDINATOR_START_LINE =
+  "Questions and decisions go to the person, not the coordinator: ask in this thread as `:::question` blocks, as usual. The coordinator cannot answer or approve for them. Keep a checklist here (the steps action) and say here when you finish or get stuck. The coordinator may write here again; its messages are marked like this one.";
+
+/** A coordinator's later words into the thread (`tell`): the wake's first line. */
+export const coordinatorTellNotice = (host: string) =>
+  `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
+
+/**
+ * The wake's fields for a message a coordinator wrote: a notice (`moved` with its own first line, which every connection
+ * already words), and for its first message the launched line and the line above before its words. Null: not one.
+ */
+export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" } | null }, body: string, host: string): { moved: true; notice: string; body: string } | null {
+  const kind = message.coordinator_note?.kind;
+  if (kind === "start") return { moved: true, notice: coordinatorStartNotice(host), body: `${INBOX_LAUNCHED_LINE}\n${COORDINATOR_START_LINE}\n\n${body}` };
+  if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
+  return null;
+}

@@ -26,10 +26,11 @@ import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, person
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point"] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", ...COORDINATOR_RUN_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** Per minute: reads of all kinds per coordinator; status lines per thread; summaries, flags and points per coordinator. */
@@ -51,6 +52,8 @@ export interface CoordinatorAgentDeps {
   /** A thread's latest checklist. */
   steps: (threadId: string) => InboxSteps | null;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
+  /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
+  run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   now?: () => number;
 }
 
@@ -67,9 +70,22 @@ const STATUS: Record<string, number> = {
   flags_full: 409,
   coordinator_ended: 409,
   rate_limited: 429,
+  starts_full: 409,
+  starts_today_full: 429,
+  folder_untrusted: 409,
+  project_not_found: 404,
+  ghost_thread: 409,
+  already_coordinator: 409,
+  thread_held: 409,
+  launch_off: 409,
+  agent_unavailable: 409,
+  session_not_live: 409,
+  thread_name_taken: 409,
+  folder_missing: 404,
+  folder_unavailable: 409,
 };
 
-const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by"];
+const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 
@@ -83,6 +99,11 @@ interface Ask {
   why?: string;
   state?: string;
   any?: boolean;
+  agent?: string;
+  project?: string;
+  folder?: string;
+  name?: string;
+  body?: string;
   session: string;
 }
 
@@ -96,7 +117,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const session = typeof by?.session === "string" ? by.session.trim() : "";
   if (!session) throw bad("by.session", "the agent's session (run it from your agent session, or pass --session).");
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
-  for (const field of ["thread", "line", "text", "question", "why", "state"] as const) {
+  for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -109,7 +130,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   }
   if (ask.thread !== undefined && !THREAD_RE.test(ask.thread)) throw bad("thread", "a thread's id (msg_…).");
   if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
-  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"] };
+  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], start: ["name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
   return ask;
@@ -262,7 +283,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (req.method !== "POST") return Response.json({ error: "Use POST." }, { status: 405 });
     try {
       const ask = coordinatorAskOf(await deps.readBody(req));
-      const result = answer(ask, coordinatorOfSession(deps, ask.session));
+      const c = coordinatorOfSession(deps, ask.session);
+      if (isCoordinatorRunVerb(ask.verb) && !deps.run) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
+      const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

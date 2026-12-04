@@ -412,6 +412,9 @@ import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
+import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
+import { createCoordinatorRun } from "./inbox-coordinator-run";
+import { coordinatorOfChat } from "@plannotator/shared/inbox/coordinator";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
 import { createPullRisk, type PullRiskOptions } from "./inbox-pull-risk";
@@ -3706,6 +3709,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   store.setSwarmSwitch(swarmOn);
   /** `coordinator` (docs/agent-guides/inbox-coordinator.md), off by default, this computer's own: never a capability shared with a linked computer. */
   const coordinatorOn = () => resolveExperimental(loadConfig(), "coordinator");
+  /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
+  const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinatorOfChat(coordinators.list(), store.message(messageId)?.thread_id ?? "") !== null;
   /**
    * The Board (approval "inbox-board", 2026-10-26): on only when the person
    * turned it on (config.json `inboxBoard`), and only in a build that has the
@@ -5180,13 +5185,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // seen nothing of it (the person moved them there): read the thread first.
     const continues = store.continuesThread(reply);
     const launchedWake = inboxLaunchedWakeOf(reply);
+    const forAgent = inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
+    // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
+    const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"));
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject,
-      body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
+      body: fromCoordinator?.body ?? forAgent,
       url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
@@ -5206,7 +5214,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // instruction (INBOX_MOVED_WAKE_INSTRUCTION). An older connection words it as a reply. Ship's note to the shipping
       // agent is the same kind of notice with its own first line (`notice`, SHIP_NOTE_WAKE_INSTRUCTION): it is about the
       // PR the agent ships, to act on, and asks for no answer (core `inboxNoticeOf`).
-      ...inboxNoticeOf(reply),
+      ...(fromCoordinator ? { moved: true as const, notice: fromCoordinator.notice } : inboxNoticeOf(reply)),
       // The person's Re-ask (approval "inbox-reask"): the wake takes INBOX_REASK_INSTRUCTION.
       ...((reply.reask?.length ?? 0) > 0 ? { reask: true } : {}),
       // What the note lists (#2059): the wake names action items only when it lists some.
@@ -6148,6 +6156,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     steps: (threadId) => store.threadSteps(threadId)[0] ?? null,
     readBody: (req) => readBody(req),
+    // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
+    run: createCoordinatorRun({
+      coordinators,
+      root: (threadId) => store.message(threadId),
+      threadOwner: (threadId) => store.threadOwner(threadId),
+      projects: () => store.listProjects(),
+      trusts: (agent, folder) => launch.trustsFolder(agent, folder),
+      home: homedir(),
+      start: (body, note) => compose.startForCoordinator(body, note),
+      tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
+      newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
+      nameOf: (c) => c.name ?? store.message(c.thread_id)?.thread_name ?? store.message(c.thread_id)?.subject ?? "Coordinator",
+      now: () => Date.now(),
+    }),
   });
   const shipRoutes = createInboxShipRoutes({
     ships,
@@ -9340,7 +9362,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // with a connection that understands tags, or an MCP agent the Inbox knows; any other
             // is refused before anything is written. A replay answers what it wrote, as it was.
             const tagKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
-            const tagsNew = !(body.tags === undefined || body.tags === null || (tagKey && store.replyByKey(messageId, tagKey)));
+            // A coordinator's chat (experimental `coordinator`): a tag names the agent to use and goes to no one, so none
+            // is read or kept: the words keep the name, and only the coordinator gets the reply (the window sends none).
+            const tagsNew = !(body.tags === undefined || body.tags === null || (tagKey && store.replyByKey(messageId, tagKey)) || inCoordinatorChat(messageId));
             // A far session its computer's agents do not list (that computer restarted since `@` opened) is read there
             // once more: before the check below, so an agent's message written while it is read is not missed.
             if (tagsNew) await farTags.prepare(body.tags);
