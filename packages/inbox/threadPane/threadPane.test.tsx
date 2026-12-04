@@ -8,7 +8,14 @@
  * - Escape not closing it, closing it while a field or a menu has the key, or reaching the thread's close as well;
  * - an item not taking the person to its card (scrolled to, focused, ringed);
  * - a phone getting a side pane instead of its sheet; the pane leaving its thread's slot in a split view;
- * - Working on offered while Settings → Checklist hides checklists.
+ * - Working on offered while Settings → Checklist hides checklists;
+ * - Escape taken from a layer over the thread, or the pane left open under Artifacts or a guided review;
+ * - the pane opening again by itself, or taking focus from a reply, after the thread stopped offering it;
+ * - keys pressed in the pane over the thread acting on the thread under it;
+ * - a draft pick counted (the counts must be the foot's less its permission prompts);
+ * - the slot crossing the beside/over line: focus lost or taken, the thread under it reachable, a reply covered;
+ * - focus not landing on the tab a way in opened, or dropped to the page on × and Escape;
+ * - a phone's foot sheets carrying the way in.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
@@ -147,13 +154,16 @@ async function settle(times = 4) {
   }
 }
 
-function paneProps(thread: InboxThread, options: { checklist?: boolean; phone?: boolean }) {
+type Options = { checklist?: boolean; phone?: boolean; covered?: boolean };
+
+function paneProps(thread: InboxThread, options: Options) {
   return {
     thread,
     threadSteps: { on: options.checklist ?? true, subscribe: createStepsBus().subscribe, boardCard: null },
     sent: null,
     lookSeq: 4,
     phone: options.phone === true,
+    covered: options.covered === true,
     onQuestions: () => {},
     onChanged: async () => {},
     onClose: () => {},
@@ -163,7 +173,7 @@ function paneProps(thread: InboxThread, options: { checklist?: boolean; phone?: 
   };
 }
 
-async function render(thread: InboxThread = THREAD, options: { checklist?: boolean; phone?: boolean } = {}) {
+async function render(thread: InboxThread = THREAD, options: Options = {}) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -171,6 +181,11 @@ async function render(thread: InboxThread = THREAD, options: { checklist?: boole
     root = createRoot(host!);
     root.render(<ThreadPane {...paneProps(thread, options)} />);
   });
+  await settle();
+}
+
+async function rerender(thread: InboxThread, options: Options = {}) {
+  act(() => root!.render(<ThreadPane {...paneProps(thread, options)} />));
   await settle();
 }
 
@@ -354,13 +369,21 @@ test.skipIf(!hasDom)('it stays in its own thread\'s slot: beside the thread when
   expect(pane()!.hasAttribute('data-thread-pane-covers')).toBe(true);
 });
 
-test.skipIf(!hasDom)('the file pane and this pane are never open together', async () => {
+test.skipIf(!hasDom)('the file pane, the other pane beside the thread and this pane are never open together', async () => {
   let closedFile = 0;
   let setFile: (open: boolean) => void = () => {};
+  let setOther: (open: boolean) => void = () => {};
+  let otherOpen = false;
   function Harness() {
     const [fileOpen, setFileOpen] = useState(false);
     setFile = setFileOpen;
+    const [other, setOtherOpen] = useState(false);
+    setOther = setOtherOpen;
+    otherOpen = other;
     const side = useThreadSidePane({
+      covered: false,
+      other: { open: other, close: () => setOtherOpen(false) },
+      body: { current: null },
       threadId: ROOT,
       messages: THREAD.messages,
       open: { questions: [], actions: [] },
@@ -398,4 +421,166 @@ test.skipIf(!hasDom)('the file pane and this pane are never open together', asyn
   await press(paneButton());
   expect(closedFile).toBe(1);
   expect(pane()).not.toBeNull();
+  // The other pane opening closes this one; this one opening closes the other.
+  act(() => setOther(true));
+  await settle();
+  expect(pane()).toBeNull();
+  await press(paneButton());
+  expect(pane()).not.toBeNull();
+  expect(otherOpen).toBe(false);
+});
+
+/** The thread's section measured `width` px across (happy-dom measures nothing: 0, a slot too narrow for both). */
+function slotWidth(width: () => number): () => void {
+  const saved = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const w = width();
+    return w > 0 && this.matches('section.ib-pane') ? ({ x: 0, y: 0, top: 0, left: 0, right: w, bottom: 800, width: w, height: 800, toJSON: () => ({}) } as DOMRect) : saved.call(this);
+  };
+  return () => {
+    HTMLElement.prototype.getBoundingClientRect = saved;
+  };
+}
+async function resize() {
+  act(() => window.dispatchEvent(new Event('resize')));
+  await settle();
+}
+function field(): HTMLTextAreaElement {
+  const el = document.createElement('textarea');
+  q('section.ib-pane')!.appendChild(el);
+  act(() => el.focus());
+  return el;
+}
+
+test.skipIf(!hasDom)('Escape in a layer over the thread (the Ask AI window, a guided review) is that layer\'s; anything covering the thread closes the pane for good', async () => {
+  await render(THREAD);
+  await press(paneButton());
+  for (const mark of ['data-chat-window', 'data-review-pane']) {
+    const layer = document.createElement('div');
+    layer.setAttribute(mark, '');
+    const inside = document.createElement('button');
+    layer.appendChild(inside);
+    document.body.appendChild(layer);
+    expect(escape(inside).usedFirst).toBe(false);
+    expect(pane()).not.toBeNull();
+    layer.remove();
+  }
+  // A guided review (or Artifacts) over the thread: the pane closes, and the thread uncovered does not bring it back.
+  await rerender(THREAD, { covered: true });
+  expect(pane()).toBeNull();
+  await rerender(THREAD);
+  expect(pane()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a thread that stops offering the pane closes it: a new ask later never opens it again or takes focus from a reply', async () => {
+  await render(THREAD);
+  await press(paneButton());
+  expect(pane()).not.toBeNull();
+  await rerender(QUIET, { checklist: false });
+  expect(paneButton()).toBeNull();
+  expect(pane()).toBeNull();
+  const reply = field();
+  await rerender(THREAD);
+  expect(paneButton()).not.toBeNull();
+  expect(pane()).toBeNull();
+  expectFocusOn(reply, 'the reply being typed');
+});
+
+test.skipIf(!hasDom)('keys pressed in the pane over the thread are not the thread\'s: R opens no reply box under it', async () => {
+  const key = (on: Element, k: string) =>
+    act(() => {
+      on.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: `Key${k.toUpperCase()}`, bubbles: true, cancelable: true }));
+    });
+  await render(THREAD);
+  await press(paneButton());
+  expect(pane()!.hasAttribute('data-thread-pane-covers')).toBe(true);
+  key(q('[data-thread-pane-tab][aria-selected="true"]')!, 'r');
+  await settle();
+  expect(q('.ib-rbox')).toBeNull();
+  // The same key in the thread itself opens the box.
+  await press(q('[data-thread-pane-back]'));
+  key(q('section.ib-pane')!, 'r');
+  await settle();
+  expect(q('.ib-rbox')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a question picked in the draft stays listed as Draft but is not counted: the counts are the foot\'s less its permission prompts', async () => {
+  const asks = [':::question', 'Where should the conflict test fixtures live?', '', '- [ ] tests/fixtures', '- [ ] packages/sync', ':::', '', ':::question', 'Keep the old queue file?', '', '- [ ] Keep it', '- [ ] Drop it', ':::'].join('\n');
+  const draft = (q: InboxQuestion): InboxQuestion => (q.prompt.startsWith('Keep') ? { ...q, state: 'picked', revision: 1, picked_at: '2026-12-03T13:20:00.000Z', answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['Keep it'] } } : q);
+  const thread = { ...THREAD, messages: [THREAD.messages[0]!, THREAD.messages[1]!, message(3, CODEX, asks, draft), THREAD.messages[3]!] } as InboxThread;
+  await render(thread);
+  const foot = q('section.ib-pane [data-open-questions]')!;
+  // The foot: Codex's open question and the permission prompt; the draft pick is the draft's.
+  expect(Number(foot.getAttribute('data-oq-n')) + Number(foot.getAttribute('data-oq-actions'))).toBe(2);
+  expect(paneButton()!.querySelector('[data-thread-pane-count]')?.textContent).toBe('1');
+  await press(paneButton());
+  expect(q('[data-thread-pane-tab="waiting"] .ib-tp-n')?.textContent).toBe('1');
+  const rows = [...document.querySelectorAll('[data-thread-pane-list="waiting"] [data-thread-pane-item]')].map((el) => el.textContent ?? '');
+  expect(rows).toHaveLength(2);
+  expect(rows.filter((row) => row.includes('Draft'))).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('the slot crossing the line: the pane moves over the thread keeping focus in it and the thread under it inert; with a reply in progress it closes instead', async () => {
+  let width = 1200;
+  const restore = slotWidth(() => width);
+  try {
+    await render(THREAD);
+    await press(paneButton());
+    expect(pane()!.hasAttribute('data-thread-pane-covers')).toBe(false);
+    expectFocusOn(q('[data-thread-pane-tab="waiting"]'), 'the tab the button opened');
+    width = 0;
+    await resize();
+    expect(pane()!.hasAttribute('data-thread-pane-covers')).toBe(true);
+    expectFocusOn(q('[data-thread-pane-tab="waiting"]'), 'the same tab, the pane drawn over the thread');
+    const section = q('section.ib-pane')!;
+    const under = [...section.children].filter((el) => el !== pane());
+    expect(under.length).toBeGreaterThan(0);
+    expect(under.every((el) => el.hasAttribute('inert'))).toBe(true);
+    // Beside again: the thread is back in reach.
+    width = 1200;
+    await resize();
+    expect(pane()!.hasAttribute('data-thread-pane-covers')).toBe(false);
+    expect(under.some((el) => el.hasAttribute('inert'))).toBe(false);
+    // A reply in progress: narrowing closes the pane instead of covering the reply, and focus stays in the reply.
+    const reply = field();
+    width = 0;
+    await resize();
+    expect(pane()).toBeNull();
+    expectFocusOn(reply, 'the reply being typed');
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('focus: a way in while open lands on its tab; × and Escape from inside put it back on the header button', async () => {
+  const restore = slotWidth(() => 1200);
+  try {
+    await render(THREAD);
+    await press(paneButton());
+    expectFocusOn(q('[data-thread-pane-tab="waiting"]'), 'Waiting on you, opened by the button');
+    await press(q('section.ib-pane [data-steps-button]'));
+    await press(q('[data-steps-pane]'));
+    expectFocusOn(q('[data-thread-pane-tab="working"]'), 'Working on, from the checklist with the pane open');
+    await press(q('[data-thread-pane-close]'));
+    expect(pane()).toBeNull();
+    expectFocusOn(paneButton(), 'the header button after ×');
+    await press(paneButton());
+    escape(q('[data-thread-pane-tab][aria-selected="true"]')!);
+    await settle();
+    expect(pane()).toBeNull();
+    expectFocusOn(paneButton(), 'the header button after Escape');
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('a phone: the foot\'s sheets leave the way in out (the header button is it), and the thread under the sheet is inert', async () => {
+  await render(THREAD, { phone: true });
+  await press(q('section.ib-pane [data-open-questions]'));
+  expect(q('[data-open-questions-pane]')).toBeNull();
+  await press(q('[data-open-questions-close]'));
+  await press(paneButton());
+  expect(q('section.ib-pane')!.hasAttribute('inert')).toBe(true);
+  await press(q('[data-thread-pane-back]'));
+  expect(q('section.ib-pane')!.hasAttribute('inert')).toBe(false);
 });

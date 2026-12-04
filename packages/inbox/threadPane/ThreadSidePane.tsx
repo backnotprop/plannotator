@@ -1,51 +1,91 @@
 /**
  * The thread pane, "Work and decisions" (docs/agent-guides/inbox-window.md, "The thread pane"): beside its thread, in
  * the thread's own slot, the way a file opens beside it; it takes its room from the thread, never from the list. Where
- * the slot is too narrow for both it covers the thread (inside the slot), and on a phone it is a full-height sheet.
- * One slim head (its name and ×, or on a phone and over the thread "‹ Thread" first), then the three tabs (`.ib-seg`)
- * and the chosen tab's timeline. Escape closes it (after whatever inside the thread is open had its turn), as do × and
- * "‹ Thread". No shortcut of its own.
+ * the slot is too narrow for both it covers the thread (inside the slot), and on a phone it is a full-height sheet;
+ * either way the thread under it is inert. One slim head (its name and ×, or on a phone and over the thread "‹ Thread"
+ * first), then the three tabs (`.ib-seg`) and the chosen tab's timeline. Escape closes it (after whatever inside the
+ * thread is open had its turn), as do × and "‹ Thread". No shortcut of its own.
  */
-import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
-import type { ThreadPaneTab } from '@plannotator/shared/inbox/thread-pane';
+import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { threadPaneWaitingCount, type ThreadPaneTab } from '@plannotator/shared/inbox/thread-pane';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
+import { selectionToolbarShowing } from '../selectionToolbar';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import type { ThreadSidePaneShown } from './useThreadSidePane';
 import { DecidedTab, TAB_LABEL, WaitingTab, WorkingTab, tabCount, tabName } from './PaneTabs';
 
-export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host }: { shown: ThreadSidePaneShown; tab: ThreadPaneTab; onTab: (tab: ThreadPaneTab) => void; onClose: () => void; covers: boolean; phone: boolean; host: RefObject<HTMLElement | null> }) {
+/**
+ * Where focus goes, kept by the hook across the pane being drawn again: `ask` counts the person's ways in, `taken` the
+ * last one the pane answered by focusing its tab, `carried` whether focus was inside the pane when it was last removed.
+ */
+export interface PaneFocus {
+  ask: number;
+  taken: number;
+  carried: boolean;
+}
+
+/** Whether a tab's panel holds nothing that takes focus, so the panel itself takes it (a screen reader reaches it). */
+function panelEmptyOfButtons(tab: ThreadPaneTab, shown: ThreadSidePaneShown): boolean {
+  if (tab === 'waiting') return shown.waiting.length === 0;
+  if (tab === 'decided') return shown.decided.length === 0;
+  return !shown.working.lists.some((list) => list.steps.some((s) => s.status === 'done' || s.status === 'dropped'));
+}
+
+export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host, focus }: { shown: ThreadSidePaneShown; tab: ThreadPaneTab; onTab: (tab: ThreadPaneTab) => void; onClose: () => void; covers: boolean; phone: boolean; host: RefObject<HTMLElement | null>; focus: PaneFocus }) {
   const uid = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const tabRefs = useRef(new Map<ThreadPaneTab, HTMLButtonElement>());
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
-  // Focus comes into the pane as it opens, on its tab (the way in, a button or a popover's item, is behind).
+  // Drawn again (beside the thread ↔ over it): focus that was inside stays inside, on the tab; never taken from elsewhere.
+  useLayoutEffect(() => {
+    if (focus.carried) tabRefs.current.get(tabRef.current)?.focus({ preventScroll: true });
+    focus.carried = false;
+    const section = sectionRef.current;
+    return () => {
+      focus.carried = !!section && section.contains(document.activeElement);
+    };
+  }, [focus]);
+  // The person's own way in (the header button, a popover's item): focus comes onto the tab it opened, once.
   useEffect(() => {
-    tabRefs.current.get(tab)?.focus({ preventScroll: true });
-    // Only as it opens: a tab chosen later takes focus by its own press.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (focus.ask === focus.taken) return;
+    focus.taken = focus.ask;
+    tabRefs.current.get(tabRef.current)?.focus({ preventScroll: true });
+  });
 
-  // Escape: one rung above closing the thread (App's window listener, which skips a used Escape). Whatever owns the
-  // key first keeps it: a field, a menu or popover, a dialog, an Escape something already used.
+  // Over the thread or as a phone's sheet, the thread under it is out of reach (Tab, a screen reader) until it closes.
+  useLayoutEffect(() => {
+    const thread = host.current;
+    if (!thread || !(covers || phone)) return;
+    const under = (phone ? [thread] : [...thread.children].filter((el) => el !== sectionRef.current)).filter((el) => !el.hasAttribute('inert'));
+    for (const el of under) el.setAttribute('inert', '');
+    return () => {
+      for (const el of under) el.removeAttribute('inert');
+    };
+  }, [covers, phone, host]);
+
+  // Escape: one rung above closing the thread (App's window listener, which skips a used Escape). Only an Escape from
+  // the page itself, this thread or this pane (as ReferencedFilePane takes it): one in a review, the Ask AI window or
+  // another pane is theirs. Whatever owns the key first keeps it: a field, a menu or popover, a dialog, words selected
+  // in a message (their toolbar), an Escape something already used.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isComposingKey(event) || modalOpen()) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isComposingKey(event) || modalOpen() || selectionToolbarShowing()) return;
       const from = keyTarget(event);
-      if (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[role="menu"], [role="listbox"], [role="dialog"]'))) return;
-      // In a split view, an Escape in another pane's thread (or its pane) is that pane's.
-      const other = from?.closest('section.ib-pane, .ib-tpane');
-      if (other && !other.contains(sectionRef.current) && !sectionRef.current?.contains(other) && other !== host.current) return;
+      const ours = !from || from === document.body || !!host.current?.contains(from) || !!sectionRef.current?.contains(from);
+      if (!ours || (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[role="menu"], [role="listbox"], [role="dialog"], [data-chat-window]')))) return;
       event.preventDefault();
       closeRef.current();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  }, [host]);
 
-  const counts: Record<ThreadPaneTab, number> = { working: shown.working.count, waiting: shown.waiting.length, decided: shown.decided.length };
+  const counts: Record<ThreadPaneTab, number> = { working: shown.working.count, waiting: threadPaneWaitingCount(shown.waiting), decided: shown.decided.length };
   const onTabKey = (event: ReactKeyboardEvent) => {
     const at = shown.tabs.indexOf(tab);
     const next = event.key === 'ArrowRight' ? at + 1 : event.key === 'ArrowLeft' ? at - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? shown.tabs.length - 1 : null;
@@ -109,7 +149,14 @@ export function ThreadSidePane({ shown, tab, onTab, onClose, covers, phone, host
           );
         })}
       </div>
-      <div className="ib-tp-body" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${tab}`} data-thread-pane-panel={tab}>
+      <div
+        className="ib-tp-body"
+        role="tabpanel"
+        id={`${uid}-panel`}
+        aria-labelledby={`${uid}-${tab}`}
+        tabIndex={panelEmptyOfButtons(tab, shown) ? 0 : undefined}
+        data-thread-pane-panel={tab}
+      >
         {tab === 'working' && <WorkingTab lists={shown.working.lists} />}
         {tab === 'waiting' && <WaitingTab items={shown.waiting} onJump={shown.jump} />}
         {tab === 'decided' && <DecidedTab items={shown.decided} onJump={shown.jump} />}

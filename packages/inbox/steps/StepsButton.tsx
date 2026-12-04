@@ -130,11 +130,11 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
                       </Tip>
                     )}
                     {onPane && (
-                      <Tip content="Open in Work and decisions">
+                      <Tip content="Work and decisions">
                         <button
                           type="button"
                           className="ib-st-card"
-                          aria-label="Open in Work and decisions"
+                          aria-label="Work and decisions"
                           data-steps-pane=""
                           onClick={() => {
                             // Focus goes into the pane, not back to this button.

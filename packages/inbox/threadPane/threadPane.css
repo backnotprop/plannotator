@@ -6,7 +6,7 @@
 .ib-view.ib-tpane { display: flex; flex-direction: column; flex: none; width: 400px; min-width: 0; background: var(--card); outline: none; }
 /* Over the thread, inside its slot (drawn into the thread's section). */
 .ib-view.ib-tpane.ib-tp-covers { position: absolute; inset: 0; z-index: 30; width: auto; border-radius: inherit; }
-.ib-view.ib-tpane.ib-phone { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); width: auto; }
+.ib-view.ib-tpane.ib-phone { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); width: auto; }
 
 /* One slim head: the name and ×, or "‹ Thread" then the name. */
 .ib-tp-head { flex: none; display: flex; align-items: center; gap: 6px; height: 46px; min-width: 0; padding: 0 10px 0 18px; border-bottom: 1px solid var(--ib-hair); }
@@ -22,7 +22,8 @@
 .ib-tp-n { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--muted-foreground); }
 .ib-tpane.ib-phone .ib-tp-tabs .ib-seg-o { height: 40px; font-size: var(--ib-fs-15, 15px); }
 
-.ib-tp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 28px; }
+.ib-tp-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 28px; outline: none; }
+.ib-tp-body:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-tp-empty { margin: 14px 8px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
 
 /* ── The timeline: a thin rail down the marks' column ── */

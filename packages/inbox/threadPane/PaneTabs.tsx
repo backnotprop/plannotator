@@ -7,6 +7,7 @@ import { useState } from 'react';
 import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPaneChecklist, ThreadPaneDecision, ThreadPaneWaitingItem } from '@plannotator/shared/inbox/thread-pane';
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
+import { Tip } from '../components/Tip';
 import { stepsListLabels } from '../steps/model';
 import { StepGlyph } from '../steps/StepsMarks';
 
@@ -24,9 +25,11 @@ function Who({ agent }: { agent: ThreadPaneAgent | null }) {
 
 function When({ at, words = whenTime(at) }: { at: string; words?: string }) {
   return words ? (
-    <time className="ib-tp-when" dateTime={at} title={fullTime(at)}>
-      {words}
-    </time>
+    <Tip content={fullTime(at)}>
+      <time className="ib-tp-when" dateTime={at}>
+        {words}
+      </time>
+    </Tip>
   ) : null;
 }
 
@@ -131,16 +134,20 @@ export function WaitingTab({ items, onJump }: { items: readonly ThreadPaneWaitin
               </span>
               <span className="ib-tp-meta">
                 {item.stopped !== null && (
-                  <span className="ib-tp-stop" title={item.stopped || undefined}>
-                    <Icon name="stop" size={11} />
-                    Stopped
-                  </span>
+                  <Tip content={item.stopped} when={() => !!item.stopped}>
+                    <span className="ib-tp-stop">
+                      <Icon name="stop" size={11} />
+                      Stopped
+                    </span>
+                  </Tip>
                 )}
                 {item.stopped === null && item.holdsUp.length > 0 && (
-                  <span className="ib-tp-hold" title={item.holdsUp.join(', ')}>
-                    <Icon name="pause" size={11} />
-                    Holds up
-                  </span>
+                  <Tip content={item.holdsUp.join(', ')}>
+                    <span className="ib-tp-hold">
+                      <Icon name="pause" size={11} />
+                      Holds up
+                    </span>
+                  </Tip>
                 )}
                 {item.draft && <span className="ib-tp-draft">Draft</span>}
                 <Who agent={item.askedBy} />
