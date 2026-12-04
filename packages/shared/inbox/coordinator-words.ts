@@ -4,7 +4,13 @@
  * Agent-facing: the owner approves any change. `<host>` is the coordinator's agent named from its host ("Claude Code"),
  * never a name it gave itself.
  */
-import { INBOX_LAUNCHED_LINE } from "./connection";
+import { INBOX_LAUNCHED_LINE, inboxLaunchedLines } from "./connection";
+
+/**
+ * The launched line without its first sentence ("they started this session from it"), which is not true of a session
+ * a coordinator started: where the person reads and asks, in the launched line's own words.
+ */
+const LAUNCHED_READS_LINE = INBOX_LAUNCHED_LINE.slice(INBOX_LAUNCHED_LINE.indexOf("They read the Inbox"));
 
 /** The first message of a thread a coordinator started: the wake's first line (one line, under the wake's 300 characters). */
 export const coordinatorStartNotice = (host: string) =>
@@ -20,11 +26,16 @@ export const coordinatorTellNotice = (host: string) =>
 
 /**
  * The wake's fields for a message a coordinator wrote: a notice (`moved` with its own first line, which every connection
- * already words), and for its first message the launched line and the line above before its words. Null: not one.
+ * already words), and for its first message where the person reads (the launched line's second sentence; the first,
+ * that the person started the session, is not true here), the launched project line for its agent (`launched`,
+ * core `inboxLaunchedWakeOf`) and the line above, before its words. Null: not one.
  */
-export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" } | null }, body: string, host: string): { moved: true; notice: string; body: string } | null {
+export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string } | null {
   const kind = message.coordinator_note?.kind;
-  if (kind === "start") return { moved: true, notice: coordinatorStartNotice(host), body: `${INBOX_LAUNCHED_LINE}\n${COORDINATOR_START_LINE}\n\n${body}` };
+  if (kind === "start") {
+    const lines = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE];
+    return { moved: true, notice: coordinatorStartNotice(host), body: `${lines.join("\n")}\n\n${body}` };
+  }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
   return null;
 }

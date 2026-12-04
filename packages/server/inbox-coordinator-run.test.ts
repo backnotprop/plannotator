@@ -8,14 +8,16 @@
  * not on its own live list; any of it answering while off, through a device door or to a session not the chat's owner.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { isInboxNote } from "@plannotator/core/inbox-types";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
+import { COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
 import { inboxWakeText } from "@plannotator/shared/inbox/connection";
-import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import { COORDINATOR_AGENT_RATES, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { createCoordinatorRun, COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
@@ -27,10 +29,10 @@ afterEach(() => {
 const T0 = Date.parse("2026-12-03T12:00:00Z");
 const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id: id, project_id: "prj_h", author: { kind: "person" }, body: "x", subject: null, thread_name: `Thread ${id}`, created_at: new Date(T0).toISOString(), ...extra }) as unknown as InboxMessage;
 
-function setup(opts: { on?: boolean; untrusted?: boolean } = {}) {
+function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
-  const state = { on: opts.on ?? true, now: T0, n: 0 };
+  const state: { on: boolean; now: number; n: number; gate: Promise<void> | null; fail: boolean } = { on: opts.on ?? true, now: T0, n: 0, gate: null, fail: false };
   const coordinators = createInboxCoordinators(dir);
   const mine = coordinators.make({ thread_id: "msg_chat", name: "Release week" });
   const other = coordinators.make({ thread_id: "msg_chat2", name: null });
@@ -50,9 +52,11 @@ function setup(opts: { on?: boolean; untrusted?: boolean } = {}) {
     root: (id) => roots[id] ?? null,
     threadOwner: (id) => owners[id] ?? null,
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
-    trusts: () => !opts.untrusted,
+    trusts: opts.trusts ?? (() => !opts.untrusted),
     home: "/home/charlie",
     start: async (body, note) => {
+      if (state.gate) await state.gate;
+      if (state.fail) throw new InboxError("launch_off", "Starting agents from the Inbox is off.");
       started.push({ body, note });
       const id = `msg_new${++state.n}`;
       roots[id] = root(id);
@@ -64,7 +68,6 @@ function setup(opts: { on?: boolean; untrusted?: boolean } = {}) {
       return { id: `msg_note${told.length}` } as InboxMessage;
     },
     newestChatMessage: () => "msg_said",
-    nameOf: (c) => c.name ?? "Coordinator",
     now: () => state.now,
   });
   const route = createCoordinatorAgentRoute({
@@ -86,7 +89,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean } = {}) {
   };
   const start = (extra: Record<string, unknown> = {}) => call({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Refunds come out one cent off. Done means a PR with green checks.", ...extra });
   const me = () => coordinators.get(mine.id)!;
-  return { state, coordinators, call, start, started, told, me };
+  return { state, coordinators, call, start, started, told, me, roots, other, dir };
 }
 
 describe("off, the door, and who may call", () => {
@@ -143,7 +146,7 @@ describe("start", () => {
     expect((await w.start({ name: "Third" })).status).toBe(200);
     w.coordinators.setSettings(w.me().id, { max_open: 12 });
     for (let i = 3; i < COORDINATOR_RUN_LIMITS.starts_per_day; i++) {
-      w.state.now += 1000;
+      w.state.now += 20_000; // under the route's starts a minute
       w.coordinators.done(w.me().id, `msg_new${i}`);
       expect((await w.start({ name: `Start ${i + 1}` })).status).toBe(200);
     }
@@ -175,9 +178,16 @@ describe("tell", () => {
     const text = inboxWakeText({ type: "reply", id: "msg_note1", thread_id: "msg_flaky", reply_to: "msg_a", subject: "Flaky checkout tests", body: tell.body, moved: true, notice: tell.notice } as never);
     expect(text).toContain("from the person's coordinator (Claude Code), not the person");
     expect(text).toContain("Stop retrying.");
-    const start = coordinatorWakeOf({ coordinator_note: { kind: "start" } }, "Fix the rounding.", "Claude Code")!;
+    const start = coordinatorWakeOf({ coordinator_note: { kind: "start" } }, "Fix the rounding.", "Claude Code", { agent: "claude-code", project: true })!;
     expect(start.notice.length).toBeLessThanOrEqual(300);
-    expect(start.body).toMatch(/^You joined the person's Plannotator Inbox[\s\S]*Questions and decisions go to the person[\s\S]*\n\nFix the rounding\.$/);
+    const started = inboxWakeText({ type: "message", id: "msg_new1", thread_id: "msg_new1", reply_to: null, subject: "Ledger rounding bug", body: start.body, moved: true, notice: start.notice } as never);
+    // Whose words they are, first; never that the person started this session (the coordinator did).
+    expect(started.split("\n")[1]).toContain("This message is from the person's coordinator, an agent (Claude Code)");
+    expect(started).not.toMatch(/they started this session/i);
+    expect(started).not.toContain("The person started a new thread");
+    // Where the person reads and asks, the project line a launched agent gets, then the coordinator's words.
+    expect(start.body).toMatch(/^They read the Inbox, not this chat[\s\S]*Other agents may be working in this folder[\s\S]*Questions and decisions go to the person[\s\S]*\n\nFix the rounding\.$/);
+    expect(coordinatorWakeOf({ coordinator_note: { kind: "start" } }, "x", "Claude Code", null)!.body).not.toContain("Other agents may be working");
     expect(coordinatorWakeOf({}, "x", "Claude Code")).toBeNull();
     // A tell is an Inbox note (not the person's reply or look); the first message of a started thread stays its root's message.
     expect(isInboxNote({ author: { kind: "person" }, coordinator_note: { kind: "tell" } })).toBe(true);
@@ -206,5 +216,120 @@ describe("adopt, release, done", () => {
     expect(w.me().managed[0]!.released_at).toBeTruthy();
     expect((await w.call({ verb: "done", thread: "msg_flaky" })).json.code).toBe("thread_not_managed");
     expect(w.told.length + w.started.length).toBe(0);
+  });
+});
+
+describe("the person's setup page", () => {
+  test("Looks after one project: a start or an adopt outside it is refused, with nothing started or held; inside it works", async () => {
+    const w = setup();
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });
+    const project = await w.start({ project: "ledger" });
+    expect([project.status, project.json.code]).toEqual([409, "not_looked_after"]);
+    expect(project.json.error).toContain("harbor");
+    expect((await w.start({ project: undefined, folder: "/work/ledger/src" })).json.code).toBe("not_looked_after");
+    w.roots.msg_l = root("msg_l", { project_id: "prj_l" });
+    expect((await w.call({ verb: "adopt", thread: "msg_l" })).json.code).toBe("not_looked_after");
+    expect([w.started.length, w.me().managed.length]).toEqual([0, 0]);
+    expect((await w.start({ project: "harbor" })).status).toBe(200);
+    expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
+  });
+
+  test("Before starting a thread: Proposes first refuses a start (ask_first), with nothing started; Starts by itself starts", async () => {
+    const w = setup();
+    w.coordinators.setSettings(w.me().id, { before_start: "proposes" });
+    const refused = await w.start();
+    expect([refused.status, refused.json.code]).toEqual([409, "ask_first"]);
+    expect(w.started.length + w.me().managed.length).toBe(0);
+    w.coordinators.setSettings(w.me().id, { before_start: "starts" });
+    expect((await w.start()).status).toBe(200);
+  });
+});
+
+describe("whose name its messages carry", () => {
+  test("only the name the person gave it; its chat's thread name (which its agent sets) never, nor a name that reads as the person", async () => {
+    const w = setup();
+    // The agent renames its chat: what its messages are attributed to does not move.
+    w.roots.msg_chat = root("msg_chat", { thread_name: "You" });
+    await w.start();
+    expect((w.started[0]!.note as { name: string }).name).toBe("Release week");
+    // No name from the person: the fixed word, whatever the chat is called.
+    for (const thread_name of ["You", "Bob Tully"]) {
+      w.roots.msg_chat2 = root("msg_chat2", { thread_name });
+      await w.call({ verb: "start", agent: "codex", project: "ledger", name: `By ${thread_name}`, body: "b" }, { session: "ses_coord2" });
+      expect((w.started.at(-1)!.note as { name: string }).name).toBe("Coordinator");
+    }
+    // A name that reads as the person, or nothing visible, is not used either.
+    for (const name of [" y O u ", "​"]) {
+      const t = setup();
+      t.coordinators.make({ thread_id: "msg_flaky", name });
+      await t.call({ verb: "start", agent: "codex", project: "ledger", name: "n", body: "b" }, { session: "ses_flaky" });
+      expect((t.started[0]!.note as { name: string }).name).toBe("Coordinator");
+    }
+  });
+});
+
+describe("caps and races", () => {
+  test("adopt and release go through the route's caps a minute", async () => {
+    const w = setup();
+    for (let i = 0; i < COORDINATOR_AGENT_RATES.adopt; i++) {
+      expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
+      expect((await w.call({ verb: "release", thread: "msg_flaky" })).status).toBe(200);
+    }
+    const adopt = await w.call({ verb: "adopt", thread: "msg_flaky" });
+    expect([adopt.status, adopt.json.code]).toEqual([429, "rate_limited"]);
+    w.state.now += 60_000;
+    expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
+  });
+
+  test("two starts at once cannot both pass the open cap; a start that fails gives its place back", async () => {
+    const w = setup();
+    w.coordinators.setSettings(w.me().id, { max_open: 1 });
+    let open!: () => void;
+    w.state.gate = new Promise<void>((resolve) => (open = resolve));
+    const first = w.start();
+    const second = await w.start({ name: "Second" });
+    expect([second.status, second.json.code]).toEqual([409, "starts_full"]);
+    open();
+    expect((await first).status).toBe(200);
+    expect(w.started.length).toBe(1);
+    w.state.gate = null;
+    await w.call({ verb: "done", thread: "msg_new1" });
+    w.state.fail = true;
+    expect((await w.start({ name: "Fails" })).json.code).toBe("launch_off");
+    w.state.fail = false;
+    expect((await w.start({ name: "After" })).status).toBe(200);
+  });
+
+  test("the record does not grow without bound through adopt and release; a start of the last day is kept for the day's cap", async () => {
+    const w = setup();
+    const id = w.me().id;
+    let at = T0;
+    w.coordinators.add(id, { thread_id: "msg_started", how: "started", from_message_id: null }, new Date(at));
+    w.coordinators.release(id, "msg_started", new Date(at));
+    for (let i = 0; i < COORDINATOR_CAPS.released + 50; i++) {
+      at += 1000;
+      w.coordinators.add(id, { thread_id: "msg_flaky", how: "adopted", from_message_id: null }, new Date(at));
+      w.coordinators.release(id, "msg_flaky", new Date(at));
+    }
+    const managed = w.me().managed;
+    expect(managed.length).toBeLessThanOrEqual(COORDINATOR_CAPS.released + 1);
+    expect(managed.some((m) => m.thread_id === "msg_started")).toBe(true);
+  });
+});
+
+describe("trust is asked of the folder the launch gets", () => {
+  test("a link to a folder its agent does not trust is refused; a trusted link launches its real folder", async () => {
+    const base = mkdtempSync(join(tmpdir(), "plannotator-coordinator-link-"));
+    dirs.push(base);
+    mkdirSync(join(base, "quill-docs"));
+    symlinkSync(join(base, "quill-docs"), join(base, "trusted-name"));
+    const realFolder = realpathSync(join(base, "quill-docs"));
+    const w = setup({ trusts: (_agent, folder) => folder !== realFolder });
+    const refused = await w.start({ project: undefined, folder: join(base, "trusted-name") });
+    expect([refused.status, refused.json.code]).toEqual([409, "folder_untrusted"]);
+    expect(w.started.length).toBe(0);
+    const trusting = setup({ trusts: () => true });
+    expect((await trusting.start({ project: undefined, folder: join(base, "trusted-name") })).status).toBe(200);
+    expect(trusting.started[0]!.body.to).toEqual({ launch: { agent: "codex", folder: realFolder } });
   });
 });

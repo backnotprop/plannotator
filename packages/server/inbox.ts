@@ -5187,7 +5187,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const launchedWake = inboxLaunchedWakeOf(reply);
     const forAgent = inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
-    const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"));
+    const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
@@ -6167,7 +6167,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
-      nameOf: (c) => c.name ?? store.message(c.thread_id)?.thread_name ?? store.message(c.thread_id)?.subject ?? "Coordinator",
       now: () => Date.now(),
     }),
   });

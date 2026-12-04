@@ -36,6 +36,11 @@ export const COORDINATOR_CAPS = {
   project: 200,
   /** Characters in `starts_with`. */
   agent: 40,
+  /**
+   * Threads it let go of (released or done) kept per coordinator: past it the ones let go longest ago fall off (adopt
+   * and release over and over never grows the file), except a start of the last 24 hours, which the day's cap counts.
+   */
+  released: 100,
 } as const;
 
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({

@@ -33,8 +33,11 @@ export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", ...COORDINATOR_RUN_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
-/** Per minute: reads of all kinds per coordinator; status lines per thread; summaries, flags and points per coordinator. */
-export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10 } as const;
+/**
+ * Per minute: reads of all kinds per coordinator; status lines per thread; summaries, flags and points per coordinator;
+ * starts, adopts, releases and dones per coordinator (a tell has its own one per thread a minute).
+ */
+export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10, start: 6, adopt: 10, release: 10, done: 10 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -83,6 +86,8 @@ const STATUS: Record<string, number> = {
   thread_name_taken: 409,
   folder_missing: 404,
   folder_unavailable: 409,
+  not_looked_after: 409,
+  ask_first: 409,
 };
 
 const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body"];
@@ -285,6 +290,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const ask = coordinatorAskOf(await deps.readBody(req));
       const c = coordinatorOfSession(deps, ask.session);
       if (isCoordinatorRunVerb(ask.verb) && !deps.run) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
+      if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
       const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : answer(ask, c);
       return Response.json(result);
     } catch (error) {
