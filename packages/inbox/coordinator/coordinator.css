@@ -287,3 +287,34 @@
   .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px; overflow: visible; }
   .ib-co-pagehead .ib-co-meta { display: none; }
 }
+
+/* A Threads row's peek (CoordinatorPeek.tsx; the owner's pick "One quiet fill": "fill is fine only when open"). Only
+   an open row and its peek take a fill, the selected row's (`--ib-sel`), one shape with the row's corners; a closed
+   row has none. One left edge per level: the row's mark at 16 and its name at 40 (inside the pane); the peek's marks
+   at 40 and its words at 62. Every peek line 20 px; the hairline only between two parts that are both there. */
+.ib-co-li { position: relative; border-radius: 6px; }
+.ib-co-li[data-co-open] { background: var(--ib-sel); }
+.ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
+/* The count drawn as its own button on the count's column: its text ends on the same right edge. */
+.pn-inbox .ib-co-count {
+  position: absolute; top: 5px; right: 4px; height: 22px; min-width: 30px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: flex-end;
+  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.pn-inbox .ib-co-count[aria-expanded="true"] { color: var(--foreground); font-weight: 600; }
+.pn-inbox .ib-co-count:hover { color: var(--foreground); background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+.pn-inbox .ib-co-count:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-peek { padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-co-peek ul { list-style: none; margin: 0; padding: 0; }
+.ib-co-pk { display: flex; align-items: center; gap: 8px; height: 20px; min-width: 0; line-height: 20px; }
+.ib-co-pk-gl { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
+.ib-co-pk-gl .ib-mk { transform: scale(0.8); }
+.ib-co-pk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-pk-n { flex: none; margin-left: -2px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
+.ib-co-pk-ev { font-size: var(--ib-fs-12, 12px); }
+.ib-co-pk-ev .ib-co-pk-t { color: var(--muted-foreground); }
+.ib-co-pk-ev time { flex: none; color: var(--muted-foreground); opacity: 0.86; font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-co-pk-steps + .ib-co-pk-evs { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+/* Opening: the reveal a message uses when it opens (inbox.css `ib-reveal`); closing is instant, and so is all of it under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
