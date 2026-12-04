@@ -31,6 +31,7 @@ import { openSidebarCustomizer } from '../sidebarLayout';
 import { PaletteRow } from './Palettes';
 import { DEFAULT_COLOR_THEME } from '@plannotator/ui/utils/themeRegistry';
 import { chooseTextSize, useInboxTextSize } from '../textSize';
+import { FontSetting } from './FontSetting';
 import { chooseFavicon, useInboxFavicon } from '../faviconChoice';
 import { useSplitViewSwitch } from '../data/actions/settings';
 import { splitViewSetting } from '../panes/beside';
@@ -378,6 +379,7 @@ function GeneralSection({
               </span>
             </span>
           </div>
+          <FontSetting />
           {/* The sidebar's layout (approval "inbox-sidebar-customize"): the keyboard's way to the Customize panel, and the phone's. */}
           <div className="ib-prow" data-settings-sidebar="">
             <span className="ib-txt">

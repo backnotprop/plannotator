@@ -20047,6 +20047,7 @@
       "surface": [
         "setting:theme",
         "setting:text_size",
+        "setting:font",
         "setting:notifications",
         "setting:sound",
         "setting:mark_read_warning",
