@@ -348,6 +348,34 @@ Without a boundary, an error thrown while React draws unmounts the whole root: a
 - The notice brings its own look (a small sheet it adds to the page, `pn-rf-*`): an app's root fails before its ThemeProvider sets the theme class on `<html>`, so the notice reads the theme's tokens where they are set and falls back to the default palette, light or dark as the system is. At 480 px wide or less the buttons are tighter, and a closable part leaves out Reload, so its three buttons fit one row at 360 px (`region-failure-proof.spec.ts` checks both).
 - A new region: wrap the smallest part that can fail alone, not every component, and keep `LazyBlockBoundary` for chunks that cannot load.
 
+## Skill catalog
+
+The skill pickers list what `discoverSkills` (`packages/server/review-skill-loader.ts`) finds: the Inbox composer's `/` and `$` picker, the plan and annotate comment pickers, and the custom-review picker. Both runtimes use it, Pi through `apps/pi-extension/vendor.sh`. Discovery reads files fresh on each request and never runs a harness CLI or plugin code.
+
+A name clash goes to the first source seen, so a person's own skill hides a plugin skill of the same plain name. The global folders come first (`resolveGlobalSkillRoots`): `$CLAUDE_CONFIG_DIR/skills` (default `~/.claude/skills`), `$CODEX_HOME/skills`, OpenCode's `<config>/skills` and `<config>/skill`, `~/.agents/skills` and `$XDG_CONFIG_HOME/agents/skills`. A global skill's name is its folder name.
+
+Plugin skills follow (`discoverPluginSkills`, `packages/server/plugin-skills*.ts`). Each one's `root` is its harness, and its `name` is spelled the way that harness invokes it.
+
+| Harness | Root | Read from | Name |
+|---------|------|-----------|------|
+| Claude Code | `claude` | `plugins/installed_plugins.json`: `user` and `managed` installs that `enabledPlugins` turns on, with managed settings over the user's | `plugin:skill` |
+| Codex | `codex` | the active version under `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/`, unless `config.toml` disables the plugin | `plugin:skill` |
+| Gemini CLI | `gemini` | `~/.gemini/extensions/<name>/skills` (a linked extension's from the `source` in its `.gemini-extension-install.json`), with `extension-enablement.json` judged against the home folder | `skill` |
+| Qwen Code | `qwen` | `$QWEN_HOME/extensions/<name>` (a linked extension's from the `source` in its `.qwen-extension-install.json`), with Gemini's enablement rules | `extension:skill` |
+| Pi | `pi` | the `packages` in `$PI_CODING_AGENT_DIR/settings.json` (npm, git and local), through `pi.skills` or `skills/`, narrowed by an entry's `skills` patterns and `autoload: false` as Pi narrows them | `skill` |
+| OpenCode | `opencode` | absolute and `~/` entries of the `skills` array in `opencode.json` or `opencode.jsonc` | `skill` |
+
+Left out:
+
+- Project-scoped installs. A cloned repository could otherwise put instructions into a reply.
+- Claude's legacy plugin `commands/*.md`. A command has no `SKILL.md`, which the catalog, the `humanOnly` flag and the content route all read.
+- Skills that OpenCode, Amp and Hermes plugins register by running their own code. No file lists them.
+- Copilot CLI, Kiro, Factory Droid, Cursor and OpenClaw. Their plugin folders, enabled state or skill names are undocumented.
+
+The UI labels each root (`SkillRootId` in `packages/core/skill-references-render.ts`, labels in `packages/ui/components/SkillReferenceMenu.tsx`). An unknown root shows as "Agents" (`universal`), so an older linked machine or window still lists a newer machine's skills. The reply parser (`packages/ui/utils/skillReferences.ts`) accepts `:` inside a name and drops trailing `.` and `:`, so "try /review:" names `review`.
+
+Tests: `packages/server/plugin-skills*.test.ts`, `packages/server/review-skill-loader.test.ts`.
+
 ## Keyboard Shortcuts
 
 **Location:** `packages/ui/shortcuts/` (engine + scope data), `packages/editor/shortcuts.ts` and `packages/review-editor/shortcuts.ts` (per-app surfaces).
