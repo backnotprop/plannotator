@@ -516,7 +516,8 @@ diffs-container {
 .call-flow-view-switch button:focus-visible,
 .call-flow-info:focus-visible,
 .call-flow-languages-trigger:focus-visible,
-.call-flow-raw button:focus-visible {
+.call-flow-raw button:focus-visible,
+.call-tree-filter:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 2px;
 }

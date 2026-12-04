@@ -4,6 +4,8 @@
  *
  * The stylesheet is read as shipped and both states are painted over the panel (`--background`) in every shipped
  * palette, both halves, comparing OKLab lightness: the on state must stand apart from the off state everywhere.
+ * Also off while hovered: after a click turns it off the pointer is still on it (and hover sticks on touch), so a
+ * hover fill close to on's made it still read as on.
  */
 import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -13,12 +15,18 @@ import { parseSheet } from '../../../ui/scripts/build-inbox-thread-css';
 const sheet = parseSheet(readFileSync(resolve(import.meta.dir, 'callTree.css'), 'utf8'));
 const THEMES = resolve(import.meta.dir, '../../../ui/themes');
 
-function backgroundOf(selector: string): string {
+/** The last background any rule naming one of `selectors` sets (media rules included), in source order. */
+function lastBackground(selectors: string[]): string | undefined {
   let value: string | undefined;
   sheet.walkRules((rule) => {
-    if (!rule.selectors.map((s) => s.trim().replace(/"/g, "'")).includes(selector)) return;
+    if (!rule.selectors.some((s) => selectors.includes(s.trim().replace(/"/g, "'")))) return;
     rule.walkDecls(/^background(-color)?$/, (decl) => { value = decl.value.trim(); });
   });
+  return value;
+}
+
+function backgroundOf(selector: string): string {
+  const value = lastBackground([selector]);
   if (value === undefined) throw new Error(`no background for ${selector}`);
   return value;
 }
@@ -78,9 +86,7 @@ function paint(value: string, vars: Map<string, string>): number | null {
   throw new Error(`the test cannot paint ${value}: teach it this form`);
 }
 
-test('Changes only on stands apart from off in every shipped palette', () => {
-  const off = backgroundOf('.call-tree-filter');
-  const on = backgroundOf(".call-tree-filter[aria-pressed='true']");
+function expectApart(off: string, on: string) {
   const all = palettes();
   const painted = all
     .map(({ name, vars }) => ({ name, off: paint(off, vars), on: paint(on, vars) }))
@@ -90,4 +96,17 @@ test('Changes only on stands apart from off in every shipped palette', () => {
 
   const tooClose = painted.filter((p) => Math.abs(p.on - p.off) < 0.03).map((p) => `${p.name}: ${Math.abs(p.on - p.off).toFixed(3)}`);
   expect(tooClose).toEqual([]);
+}
+
+const ON = ".call-tree-filter[aria-pressed='true']";
+
+test('Changes only on stands apart from off in every shipped palette', () => {
+  expectApart(backgroundOf('.call-tree-filter'), backgroundOf(ON));
+});
+
+test('Changes only on stands apart from off while the pointer is still on it', () => {
+  // Off and hovered paints whatever an off hover rule sets, else the plain off background.
+  const offHover = lastBackground(['.call-tree-filter:hover', ".call-tree-filter:not([aria-pressed='true']):hover"])
+    ?? backgroundOf('.call-tree-filter');
+  expectApart(offHover, backgroundOf(ON));
 });
