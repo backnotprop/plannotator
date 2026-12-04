@@ -28,7 +28,7 @@ import { useSheetEscape } from '../shortcuts/useSheetEscape';
 import { onPageReturn, registerReloadFlush } from '../stalePage';
 import type { ReviewBoxComments } from '../compose/reviewBox';
 import { RailFilesHead } from './RailFilesHead';
-import { RailWidthHandle, useRailWidth } from './RailWidthHandle';
+import { ReviewRail, useReviewRail } from './ReviewRail';
 import { reviewFiles } from './reviewFiles';
 import { readLocalDiff } from './localWork';
 import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
@@ -126,8 +126,8 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   // Beside the list the page can be narrow: under RAIL_BELOW its rail folds away and the files read one after another.
   const [splitRef, railFolded] = useNarrowerThan<HTMLDivElement>(RAIL_BELOW, true, !!diff);
   const railFold = phone || railFolded;
-  // The rail's width, dragged by its handle and kept: the same width a PR's review page uses (RailWidthHandle.tsx).
-  const [railWidth, dragRail] = useRailWidth();
+  // The file rail's kept width (ReviewRail.tsx, a PR's review page's too).
+  const railSize = useReviewRail();
   const [sheet, setSheet] = useState(false);
   useEffect(() => setSheet(false), [folded]);
   const sheetId = useId();
@@ -224,7 +224,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
     <section
       ref={paneRef}
       className={`ib-pane ib-viewer ib-wlayer ib-review ib-prreview ib-local-review${folded ? ' ib-fold' : ''}${folded && sheet ? ' ib-panel-open' : ''}${!folded && !sheet ? ' ib-prr-panel-shut' : ''}${railFold ? ' ib-railfold' : ''}${phone ? '' : ' ib-prr-wide'}`}
-      style={{ '--ib-rail-w': `${railWidth}px` } as React.CSSProperties}
+      style={railSize.style}
       aria-label={`Review ${label}`}
       data-local-page={work.changes}
     >
@@ -258,12 +258,11 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
         )}
       </div>
       <div ref={splitRef} className="ib-rsplit">
-        <nav className="ib-rrail" aria-label="Changed files">
+        <ReviewRail rail={railSize} resizable={!railFold}>
           <PanePart loading={<div className="ib-prp-files" />}>
             <PullChangesTreePart.Part files={files} viewed={NO_VIEWED} showViewed={false} comments={comments} activePath={reveal?.path ?? null} head={<RailFilesHead files={files} viewed={NO_VIEWED} />} onSelect={(path) => setReveal((was) => ({ path, token: (was?.token ?? 0) + 1 }))} />
           </PanePart>
-        </nav>
-        {!railFold && <RailWidthHandle width={railWidth} onWidth={dragRail} />}
+        </ReviewRail>
         <div className="ib-gbody">
           {phone && diff && (
             <p className="ib-pr-meta ib-lr-facts" data-local-facts="">

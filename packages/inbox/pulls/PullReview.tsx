@@ -67,7 +67,7 @@ import { FileTreeMark } from './fileTreeMark';
 import { TooltipEscapePassesThrough } from '@plannotator/ui/components/Tooltip';
 import { RailStack } from './RailStack';
 import { RailFilesHead } from './RailFilesHead';
-import { RailWidthHandle, useRailWidth } from './RailWidthHandle';
+import { ReviewRail, useReviewRail } from './ReviewRail';
 import type { PullChangesTreeHandle } from '../guide/pullRepoTypes';
 import { DetailsButton, DetailsTitle, PullDetails, usePullDetails } from './PullDetails';
 import { FILE_BAND_HEIGHT, FILE_BAND_HEIGHT_PHONE, FileThread, fileThreadOpen, LineThread, ThreadMemory } from './LineThreads';
@@ -531,7 +531,8 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
   const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   // A phone's Power Up face (GuideReader's PowerUpMark), in the row under the bar beside Files and the gear.
   const [powerUpHost, setPowerUpHost] = useState<HTMLSpanElement | null>(null);
-  const [railWidth, dragRail] = useRailWidth();
+  // The file rail's kept width (ReviewRail.tsx, the local review page's too).
+  const railSize = useReviewRail();
   // The bar's Collapse all (DiffControls): every file's diff, this view only.
   const [collapseAll, setCollapseAll] = useState<CollapseAllState | null>(null);
   // The comments panel, open or not, at every width: closed at first, as in the review app; from REVIEW_FOLD_PANEL_BELOW
@@ -988,7 +989,7 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
     <section
       ref={paneRef}
       className={`ib-viewer ib-wlayer ib-review ib-prreview${folded ? ' ib-fold' : ''}${folded && sheet ? ' ib-panel-open' : ''}${!folded && !sheet ? ' ib-prr-panel-shut' : ''}${phone ? '' : ' ib-prr-wide'}${phone ? ' ib-railfold' : ''}${filesSheet ? ' ib-files-open' : ''}`}
-      style={{ '--ib-rail-w': `${railWidth}px` } as React.CSSProperties}
+      style={railSize.style}
       aria-label={`Review ${label}`}
       data-pull-review={layer.key}
       data-pull-scope={scope}
@@ -1128,10 +1129,9 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
             ) : undefined}
           />
         )}
-        <nav className="ib-rrail" id={filesSheetId} ref={railRef} aria-label="Changed files" {...sheetKeys}>
+        <ReviewRail rail={railSize}resizable={!phone} id={filesSheetId} navRef={railRef} {...sheetKeys}>
           {rail}
-        </nav>
-        {!phone && <RailWidthHandle width={railWidth} onWidth={dragRail} />}
+        </ReviewRail>
         <div className="ib-gbody" data-repo-open={repoOpen && repoSha ? '' : undefined}>
           {unreadNote}
           {repoOpen && repoSha && (

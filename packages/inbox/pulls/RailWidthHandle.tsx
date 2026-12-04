@@ -1,7 +1,7 @@
 /**
- * The review page's file rail width (a PR's review and this computer's work alike): dragged by its handle between
+ * ReviewRail's width (ReviewRail.tsx: a PR's review and this computer's work alike): dragged by its handle between
  * 180 and 480 px, arrowed 16 px at a time, a double click back to 280, and kept in one place for both pages, so the
- * rail is as wide on either as the person last left it.
+ * rail is as wide on either as the person last left it. Pages use ReviewRail, not this file.
  */
 import { useState } from 'react';
 
