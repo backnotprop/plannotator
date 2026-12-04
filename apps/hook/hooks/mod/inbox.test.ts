@@ -542,22 +542,27 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(plainSent.attachments.map((a) => [a.name, a.kind])).toEqual([['minutes.md', 'markdown']])
     w.proof(`project_path "../refund-service" from ${notes} landed in ${w.project}; without it, also in ${w.project} (the session's folder), with notes/minutes.md attached`)
 
-    // The working folder itself is taken without the check.
-    const checks: string[] = []
-    session.host.onRun = (argv) => {
-      if (!argv.some((arg) => arg.includes('plannotator-inbox-project'))) return
-      checks.push(argv.join(' '))
-      throw new Error('spawn failed')
+    // Claude Code's guard (early-run.ts) refuses any process whose argv repeats a text of a call that has not run.
+    // A project_path is such a text. The mod checks it with `$.fs.stat` and doesn't start a process for it.
+    for (const given of ['../refund-service', w.project, '.']) {
+      session.host.onRun = (argv) => {
+        if (argv.includes(given)) throw new Error('plannotator: $.process.run: this repeats a Bash call that is not allowed; serve an allowed call at tool.run')
+      }
+      const guarded = await session.callInbox({ action: 'send_message', body: `Filed as ${given}.`, project_path: given }, given === '.' ? w.project : notes)
+      if ('deny' in guarded) throw new Error(guarded.deny)
+      const guardedSent = JSON.parse(guarded.text.slice(guarded.text.indexOf('{'))) as { thread_id: string }
+      expect((await thread(w, guardedSent.thread_id)).project.root, given).toBe(w.project)
     }
-    for (const given of [`${w.project}/`, '.']) {
-      const forwarded = await session.callInbox({ action: 'send_message', body: `Filed as ${given}.`, project_path: given }, w.project)
-      if ('deny' in forwarded) throw new Error(forwarded.deny)
-      const forwardedSent = JSON.parse(forwarded.text.slice(forwarded.text.indexOf('{'))) as { thread_id: string }
-      expect((await thread(w, forwardedSent.thread_id)).project.root, given).toBe(w.project)
-    }
-    expect(checks).toEqual([])
     session.host.onRun = () => undefined
-    w.proof(`project_path equal to the working folder ran no check and landed in ${w.project}`)
+    w.proof(`behind the guard, project_path "../refund-service", "${w.project}" and "." all landed in ${w.project}`)
+
+    // An engine that will not look is reported as that, never as a missing folder.
+    session.host.onStat = () => {
+      throw new Error('plannotator: $.fs.stat: not allowed failed: DENIED')
+    }
+    const unchecked = await session.callInbox({ action: 'send_message', body: 'x', project_path: '../refund-service' }, notes)
+    expect('deny' in unchecked && unchecked.deny).toContain('could not check project_path ../refund-service')
+    session.host.onStat = () => undefined
 
     expect(await killInbox(w)).toBe(first.pid)
     for (const bad of ['../missing', join(w.project, 'replay.sh'), 'two\nlines']) {

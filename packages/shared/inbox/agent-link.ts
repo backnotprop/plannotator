@@ -209,16 +209,10 @@ export async function discoverInboxTools(
   return tools.length > 0 ? tools : null;
 }
 
-/**
- * An agent's `project_path` as an existing folder's realpath (relative to
- * `cwd` unless absolute), or null. The working folder itself (`.`, or `cwd`
- * with or without a trailing separator) is taken as it is, without reading the disk.
- */
-export function inboxProjectDir(cwd: string, given: string, realpath: (path: string) => string = realpathSync): string | null {
-  const trim = (path: string) => (path.length > 1 ? path.replace(/[\\/]+$/, "") : path);
-  if ([".", trim(cwd)].includes(trim(given))) return cwd;
+/** An agent's `project_path` as an existing folder's realpath (relative to `cwd` unless absolute), or null. */
+export function inboxProjectDir(cwd: string, given: string): string | null {
   try {
-    const real = realpath(isAbsolute(given) ? given : resolve(cwd, given));
+    const real = realpathSync(isAbsolute(given) ? given : resolve(cwd, given));
     return statSync(real).isDirectory() ? real : null;
   } catch {
     return null;

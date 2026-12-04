@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   inboxClaimArgv,
-  inboxProjectDirArgv,
   inboxReleaseArgv,
   TRANSCRIPT_CONTINUED_IN_SCRIPT,
   TRANSCRIPT_FORKED_FROM_SCRIPT,
@@ -368,27 +367,18 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     expect(run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [join(scratch(), 'missing'), '4096', '50']))).toMatchObject({ code: 0, out: '' })
   })
 
-  test('the project folder: absolute, relative or missing, as a path Windows opens', () => {
-    ps()
-    const dir = scratch()
-    mkdirSync(join(dir, 'sub'))
-    expect(run(inboxProjectDirArgv(tmpdir(), dir))).toMatchObject({ code: 0, out: `${dir}\n` })
-    expect(run(inboxProjectDirArgv(dir, 'sub'))).toMatchObject({ code: 0, out: `${join(dir, 'sub')}\n` })
-    expect(run(inboxProjectDirArgv(dir, 'missing')).code).toBe(3)
-  })
-
   // PowerShell reads ‘ ’ ‚ ‛ as single quotes too, so an argument holding one
   // could end a quoted string and run what follows.
   test('an argument with any kind of quote is data, never code', () => {
     ps()
     const dir = scratch()
     for (const quote of ["'", '‘', '’', '‚', '‛']) {
-      const attack = `x${quote}) ; Write-Line PWNED ; $z = @(${quote}y`
-      expect(run(inboxProjectDirArgv(dir, attack))).toMatchObject({ code: 3, out: '' })
+      const attack = join(dir, `x${quote}) ; Write-Line PWNED ; $z = @(${quote}y`)
+      expect(run(privateDirArgv(attack)).out).not.toContain('PWNED')
+      expect(existsSync(attack)).toBe(true)
     }
     const named = join(dir, 'Max’s notes')
     expect(run(privateDirArgv(named)).code).toBe(0)
     expect(existsSync(named)).toBe(true)
-    expect(run(inboxProjectDirArgv(dir, 'Max’s notes'))).toMatchObject({ code: 0, out: `${named}\n` })
   })
 })

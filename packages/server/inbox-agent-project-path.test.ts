@@ -3,14 +3,13 @@
  * project_path, against a real Inbox in this process: the thread lands in the
  * named project and relative attachments resolve against it; a path that is
  * not an existing folder is refused before the Inbox is reached (with the
- * Inbox stopped, its start command never runs). The working folder is taken
- * without reading the disk.
+ * Inbox stopped, its start command never runs).
  */
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverInboxTools, InboxAgentConnection, inboxProjectDir } from "@plannotator/shared/inbox/agent-link";
+import { discoverInboxTools, InboxAgentConnection } from "@plannotator/shared/inbox/agent-link";
 import { startInboxServer, type InboxServer } from "./inbox";
 
 const roots: string[] = [];
@@ -84,26 +83,3 @@ test("a project_path that is not an existing folder is refused before the Inbox 
   await connection.callTool({ action: "send_message", body: "x", project_path: "../api" }, at);
   expect(existsSync(w.marker)).toBe(true);
 });
-
-test("project_path naming the working folder (\".\", or cwd with a trailing slash) files there without looking at the disk", async () => {
-  const w = world();
-  const server = await startInboxServer({ dataDir: w.dataDir });
-  servers.push(server);
-  const tools = (await discoverInboxTools(w.dataDir))!;
-  const connection = new InboxAgentConnection({ dataDir: w.dataDir, host: "pi", agentName: "Pi", tools, command: w.command });
-  const at = { sessionId: "ses_notes", cwd: w.notes };
-  for (const given of [".", `${w.notes}/`, w.notes]) {
-    const sent = await connection.callTool({ action: "send_message", body: `From ${given}.` , project_path: given }, at);
-    expect(sent.isError, given).toBe(false);
-    expect(await threadRoot(server, JSON.parse(sent.text.slice(sent.text.indexOf("{"))).thread_id)).toBe(w.notes);
-  }
-
-  const looked: string[] = [];
-  const look = (path: string) => {
-    looked.push(path);
-    return path;
-  };
-  for (const given of [".", "./", w.notes, `${w.notes}/`]) expect(inboxProjectDir(w.notes, given, look), given).toBe(w.notes);
-  expect(looked).toEqual([]);
-});
-

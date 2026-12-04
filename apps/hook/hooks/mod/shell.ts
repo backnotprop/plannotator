@@ -26,7 +26,6 @@ export type ShellScriptId =
   | 'transcript-continued-in'
   | 'inbox-claim'
   | 'inbox-release'
-  | 'inbox-project'
   | 'probe'
   | 'host-pid'
 
