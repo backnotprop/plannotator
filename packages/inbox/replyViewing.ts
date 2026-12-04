@@ -4,7 +4,7 @@
  * file's name and message from the thread, and the agent's read words it (`inboxViewingLine`); the window draws nothing.
  */
 import type { InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { whenTime } from './format';
+import { agentWhenTime } from './format';
 
 export interface ReplyViewing {
   attachment_id: string;
@@ -17,8 +17,8 @@ export function replyViewingOf(
   attachment: Pick<InboxAttachmentState, 'id' | 'message_id' | 'kind' | 'changed_since_sent' | 'unavailable'>,
   open: { version: 'current' | 'sent'; linked?: string | null },
   messages: readonly Pick<InboxMessageWire, 'id' | 'created_at'>[],
-  // en-US whatever the person's locale: the agent reads it, and the store keeps only that shape (INBOX_VIEWING_TIME).
-  time: (iso: string) => string = (iso) => whenTime(iso, new Date(), 'en-US'),
+  // The agent reads it, and the store keeps only the en-US shape (INBOX_VIEWING_TIME).
+  time: (iso: string) => string = agentWhenTime,
 ): ReplyViewing {
   const sentAt = messages.find((message) => message.id === attachment.message_id)?.created_at;
   // Only an HTML page opens linked pages. On any other file `linked=` is just words in an address an agent can write, and

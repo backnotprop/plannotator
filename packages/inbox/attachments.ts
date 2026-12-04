@@ -25,7 +25,7 @@ import {
 import type { FitAxis } from '@plannotator/ui/components/imageZoom';
 import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type ImageAttachment } from '@plannotator/ui/types';
 import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
-import { whenTime } from './format';
+import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
 
@@ -631,10 +631,9 @@ export function exportFileLabel(
   const whose = mine ? 'my' : 'your';
   // A sound or video the text plays: "(video in your … message)", "(sound in …)"; a picture keeps "image".
   const noun = inlineNoun(attachment.kind);
-  // en-US whatever the person's locale: these words go to the agent ("in your 8:47 PM message"), as the seconds below.
-  const agentTime = (iso: string) => whenTime(iso, new Date(), 'en-US');
-  const minute = agentTime(attachment.sent_at);
-  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && agentTime(o.sent_at) === minute);
+  // The agent reads these words ("in your 8:47 PM message"): its fixed en-US form, as the seconds below.
+  const minute = agentWhenTime(attachment.sent_at);
+  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && agentWhenTime(o.sent_at) === minute);
   if (sameRef.length === 0) return `${label} (${noun} in ${whose} ${minute ? `${minute} ` : ''}message)`;
   const secondsOf = (iso: string) => {
     const date = new Date(iso);
@@ -799,8 +798,11 @@ function messageDiagramLocation(annotation: Annotation): string | null {
   return cutText(diagramAnchorLocationLine(anchor).replace(/\s+/g, ' ').trim().replace(/`+/g, "'"), 600);
 }
 
-/** A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own time zone. */
-export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>, time: (iso: string) => string = whenTime): string {
+/**
+ * A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own
+ * time zone and the agent's fixed en-US form (the agent reads it).
+ */
+export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>, time: (iso: string) => string = agentWhenTime): string {
   const at = record.message ? time(record.message.at) : '';
   return `Feedback on your message${at ? ` from ${at}` : ''} (${record.message_id})`;
 }
@@ -858,7 +860,7 @@ function compareInMessage(a: Annotation, b: Annotation): number {
  */
 export function messageFeedback(
   records: readonly InboxAnnotationRecord[],
-  time: (iso: string) => string = whenTime,
+  time: (iso: string) => string = agentWhenTime,
   options: {
     /** The person's own messages: their notes go in a section of their own (approval "inbox-annotate-own-and-questions"). */
     personMessageIds?: ReadonlySet<string>;
@@ -976,7 +978,7 @@ export function attachmentFeedback(
   } = {},
 ): string {
   if (records.length === 0) return '';
-  const messages = messageFeedback(records, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
+  const messages = messageFeedback(records, agentWhenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
   for (const record of records) {
