@@ -6188,7 +6188,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
-      noteRestarts: (threadId, session) => launch.noteRestarts(threadId, session),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
       now: () => Date.now(),
     }),

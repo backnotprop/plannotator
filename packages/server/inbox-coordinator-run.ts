@@ -7,9 +7,8 @@
  * - `start` is New message's own Send with a new session in To (inbox-compose.ts `startForCoordinator`, then the
  *   launch engine's `prepare` and `begin`): where it starts and its permission mode are the person's settings, never a
  *   field. Refused for a folder its agent does not trust (`folder_untrusted`, asked of the real folder the launch
- *   gets, symlinks followed): only the person trusts a folder. Refused while the person's "Before starting a thread"
- *   says Proposes first (`ask_first`). Its first message is marked `coordinator_note` (the wake and the window say it
- *   is the coordinator's, under the name the person gave it).
+ *   gets, symlinks followed): only the person trusts a folder. Its first message is marked
+ *   `coordinator_note` (the wake and the window say it is the coordinator's, under the name the person gave it).
  * - `start` and `adopt` stay inside the person's "Looks after" (`not_looked_after`).
  * - `tell` is an Inbox note to the thread's agent (store `tellAsCoordinator`), never the person's words.
  * - Limits (`COORDINATOR_RUN_LIMITS`): open threads it started, at most the person's "At most open at once"
@@ -69,8 +68,6 @@ export interface CoordinatorRunDeps {
   /** New message's Send with a new session in To, marked as the coordinator's. */
   start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; launch?: { state: string } }>;
   tell: (threadId: string, input: { body: string; to: { host: string; session: string } | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
-  /** Whether a note to the thread's session now would start it again (the launch engine's `noteRestarts`). Absent: never. */
-  noteRestarts?: (threadId: string, session: string) => boolean;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
   /** A folder's real path (symlinks followed), or null when it is not there. Defaults to the file system's. */
@@ -135,9 +132,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   };
   const looksAfterError = (names: string, what: string) => new InboxError("not_looked_after", `The person asked you to look after ${names} only; ${what} is not in it.`);
 
-  const askFirst = () => new InboxError("ask_first", "The person asked to be asked before you start a thread. Propose it to them in your chat instead.");
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
-    if (coordinatorSettings(c).before_start === "proposes") throw askFirst();
     const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? undefined;
     if (!agent) throw bad("agent", `which agent to start: ${COORDINATOR_START_AGENTS.join(", ")}.`);
     if (!isCoordinatorStartAgent(agent)) throw bad("agent", `one of ${COORDINATOR_START_AGENTS.join(", ")}.`);
@@ -212,9 +207,6 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       throw new InboxError("rate_limited", `One tell per thread a minute. It works again in ${inWords(wait)}.`, { retry_after_s: Math.ceil(wait / 1000) });
     }
     const owner = deps.threadOwner(threadId);
-    // A note to a launched session that ended starts it again, as the person's reply does: while the person says
-    // Proposes first, that is a start like any other, so it is refused the same way and nothing is written.
-    if (owner && coordinatorSettings(c).before_start === "proposes" && deps.noteRestarts?.(threadId, owner.session)) throw askFirst();
     const note = deps.tell(threadId, { body, to: owner?.host ? { host: owner.host, session: owner.session } : null, coordinator_note: noteOf(c, "tell") });
     if (!note) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer.`);
     deps.coordinators.log(c.id, { kind: "told", thread_id: threadId, text: body }, new Date(t));

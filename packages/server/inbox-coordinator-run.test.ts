@@ -31,7 +31,7 @@ afterEach(() => {
 const T0 = Date.parse("2026-12-03T12:00:00Z");
 const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id: id, project_id: "prj_h", author: { kind: "person" }, body: "x", subject: null, thread_name: `Thread ${id}`, created_at: new Date(T0).toISOString(), ...extra }) as unknown as InboxMessage;
 
-function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; noteRestarts?: (thread: string, session: string) => boolean } = {}) {
+function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
   const state: { on: boolean; now: number; n: number; gate: Promise<void> | null; fail: boolean } = { on: opts.on ?? true, now: T0, n: 0, gate: null, fail: false };
@@ -69,7 +69,6 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
       told.push({ thread, input });
       return { id: `msg_note${told.length}` } as InboxMessage;
     },
-    ...(opts.noteRestarts ? { noteRestarts: opts.noteRestarts } : {}),
     newestChatMessage: () => "msg_said",
     now: () => state.now,
   });
@@ -286,32 +285,12 @@ describe("the person's setup page", () => {
     expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
   });
 
-  test("Before starting a thread: Proposes first refuses a start (ask_first), with nothing started; Starts by itself starts", async () => {
+  test("a record that still carries a retired setting (before_start) never refuses a start or a tell", async () => {
     const w = setup();
-    w.coordinators.setSettings(w.me().id, { before_start: "proposes" });
-    const refused = await w.start();
-    expect([refused.status, refused.json.code]).toEqual([409, "ask_first"]);
-    expect(w.started.length + w.me().managed.length).toBe(0);
-    w.coordinators.setSettings(w.me().id, { before_start: "starts" });
+    w.coordinators.setSettings(w.me().id, { before_start: "proposes" } as never);
     expect((await w.start()).status).toBe(200);
-  });
-
-  test("Proposes first: a tell that would start an ended session again is refused (ask_first), nothing written; a running one is told", async () => {
-    const ended = new Set(["ses_new1"]);
-    const w = setup({ noteRestarts: (thread, session) => thread === "msg_new1" && ended.has(session) });
-    expect((await w.start()).status).toBe(200);
-    w.coordinators.setSettings(w.me().id, { before_start: "proposes" });
-    const refused = await w.call({ verb: "tell", thread: "msg_new1", text: "Pick it up again." });
-    expect([refused.status, refused.json.code]).toEqual([409, "ask_first"]);
-    expect(w.told.length).toBe(0);
-    ended.clear();
     expect((await w.call({ verb: "tell", thread: "msg_new1", text: "Pick it up again." })).status).toBe(200);
-    // Starts by itself: an ended session is told, and so started again, as the person's reply would.
-    ended.add("ses_new1");
-    w.state.now += COORDINATOR_RUN_LIMITS.tell_ms;
-    w.coordinators.setSettings(w.me().id, { before_start: "starts" });
-    expect((await w.call({ verb: "tell", thread: "msg_new1", text: "And the docs." })).status).toBe(200);
-    expect(w.told.length).toBe(2);
+    expect([w.started.length, w.told.length]).toEqual([1, 1]);
   });
 });
 

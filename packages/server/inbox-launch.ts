@@ -3100,23 +3100,6 @@ ${result.text}`);
       return state !== "missing" && state !== "failed";
     },
 
-    /**
-     * Whether a note to this session now would start it again (`maybeRespawn`'s own checks): this thread's launch, one
-     * the Inbox restarts, that connected once (or whose process ended), not running and past its start's grace; or
-     * one whose clone failed or was cancelled (a note clones again). A coordinator's `tell` asks it first.
-     */
-    noteRestarts(threadId: string, session: string | null | undefined): boolean {
-      const root = launchedRootOf(threadId, session);
-      const launch = root?.launch;
-      const host = launch ? hostOf(launch) : null;
-      if (!root?.to || !launch || !host || launch.deleted_at) return false;
-      if (launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled")) return true;
-      if (launch.error || !launch.session_ref || isAppOwned(launch)) return false;
-      const memo = memoOf(launch);
-      if (!root.delivery && (inboxLaunchInRex(launch) ? memo.stoppedAt === null : host.processEnded?.(launch.session_ref) !== true)) return false;
-      return !liveOf(host, root, memo) && !(now() - memo.startedAt < INBOX_RUN_START_GRACE_MS && !memo.paneClosed);
-    },
-
     /** Whether the session this thread's launch started is gone (the line's "missing"), however recently it was heard from. */
     gone(threadId: string, session: string | null | undefined): boolean {
       const root = launchedRootOf(threadId, session);

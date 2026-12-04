@@ -87,7 +87,6 @@ const STATUS: Record<string, number> = {
   folder_missing: 404,
   folder_unavailable: 409,
   not_looked_after: 409,
-  ask_first: 409,
 };
 
 const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body"];

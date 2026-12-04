@@ -1,8 +1,10 @@
 /**
  * `plannotator inbox coordinator --help` (docs/agent-guides/inbox-coordinator.md): agent-facing words, behind the
  * experimental switch `coordinator`. Only the commands that exist are named; a later piece adds its own part when it
- * lands. Any change here is a change to words an agent acts on: the owner approves it.
+ * lands. Any change here is a change to words an agent acts on: the owner approves it. The kinds `start --agent`
+ * takes come from `COORDINATOR_START_AGENTS`, the list the server checks and the page offers.
  */
+import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
@@ -27,7 +29,7 @@ Project, computer, PR number and times show only when they point at a line.
 
 ## How the person acts
 
-- They write in your chat. That wakes you.
+- They write in your chat. That wakes you. When the person tags an agent in your chat (\`@Codex\`), they are naming the agent to use; no one else gets the message.
 - They answer a question on its card or in its thread.
 - They keep or dismiss a question you flagged.
 - They can open any thread and write to its agent directly. Those words go to that agent.
@@ -55,13 +57,15 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person. One per thread per minute.
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
-- \`adopt <thread>\`: look after a thread that already exists, only when the person asks.
+- \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
   \`plannotator inbox coordinator release msg_01HARBOR\`
 - \`done <thread>\`: its work is finished; it leaves your open list. Archiving stays the person's.
   \`plannotator inbox coordinator done msg_01QUILL\`
 - Not in the trial: handing a thread to another agent, interrupting a turn, answering an agent's terminal prompt. When one is needed, tell the person.
+
+When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
 Limits: as many threads you started open at a time as the person allows (4 unless they change it), 30 starts a day. A refusal says when it will work. \`done\` or \`release\` frees a place.
 
@@ -85,6 +89,7 @@ You know everything that happened. The person knows only what they opened and wh
 - what they were last told about it, where, and in which words;
 - each of their questions: open and how old, answered and whether anything happened after the answer, replaced, or flagged by you;
 - \`would_wonder\`: plain sentences the Inbox worked out, such as "Merged #212 5 h ago. They were never told." or "Asked 2 d ago. The work moved on: 2 steps done. Does the question still matter?"
+- \`cleared\`: summary lines they cleared. The Inbox hides a line with the same words if you write it again; write it again only when something new happened.
 
 Run it before you write the summary, and before you answer "where are we?". Then ask of each thread:
 
@@ -102,7 +107,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator start --agent <claude-code|codex|opencode|pi> (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start --agent <${COORDINATOR_START_AGENTS.join("|")}> (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->
 plannotator inbox coordinator adopt | release | done <thread>
 plannotator inbox coordinator status <thread> <line>
