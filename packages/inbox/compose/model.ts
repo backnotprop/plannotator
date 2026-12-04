@@ -54,6 +54,15 @@ const isCurrent = (project: InboxComposeProject['project'], current: { id: strin
   !!current && ((current.id !== null && project.id === current.id) || (current.root !== null && project.root === current.root));
 
 /**
+ * A message about one project (a project icon's "Animate it", agents/AnimateIt.tsx): compose takes that project as the
+ * current one (To's order, where a new session starts, the line that says no agent is running), whatever the list or the
+ * open thread shows.
+ */
+export interface ComposeProjectRequest {
+  project?: { id: string; root: string | null; name: string } | null;
+}
+
+/**
  * The picker's groups: the session the person last sent to first (while it
  * is live; its project leads, with that session first in it), then the
  * current project, then the others in the server's order. `last` only orders
