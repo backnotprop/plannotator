@@ -9,6 +9,7 @@ import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '.
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
+import { CoordinatorNav, useCoordinatorChatOpen } from '../coordinator/CoordinatorNav';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { starPopping } from '../starPop';
@@ -25,6 +26,7 @@ import { shownProjects, type ProjectAction } from '../projectMenu';
 import { projectSortControl, setProjectSort, sortProjects, useProjectSort, type ProjectSort } from '../projectSort';
 import { selfMachineId } from '../inboxUrl';
 import { ProjectRow } from './ProjectRow';
+import type { ProjectIconPick } from '../projectPictures';
 import { newSessionTip } from '../compose/model';
 import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
@@ -76,7 +78,7 @@ export interface SidebarProps {
   /** The agent the list shows (an agent's filter, its row in Agents, `#agent=<id>`) and its row's name, or null. */
   agentFilter?: { id: string; name: string } | null;
   /**
-   * Linked machines (machines.ts): in the Agents section above Projects, each machine's agents under its name, this
+   * Linked machines (machines.ts): in the Agents section above Tags and Projects, each machine's agents under its name, this
    * machine first; a machine's name is a filter of the list as a project is.
    */
   machines?: MachinesModel;
@@ -95,7 +97,7 @@ export interface SidebarProps {
    */
   agentRows?: readonly InboxListRow[];
   /**
-   * The Tags section (approval "inbox-thread-tags", TagsSection.tsx), under Starred: drawn while `shown` (a tag holds
+   * The Tags section (approval "inbox-thread-tags", TagsSection.tsx), under Agents: drawn while `shown` (a tag holds
    * a thread, or the person made one). Absent (an Inbox that keeps no tags, the tour): no section.
    */
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
@@ -130,8 +132,11 @@ export interface SidebarProps {
    * machine's projects only (names stay per machine). Resolves true once the list shows the new name.
    */
   onProjectRename?: (projectId: string, name: string | null) => Promise<boolean>;
-  /** The project menu's Set picture… (letter marks): an image as a data: URL, or null to take it away. This machine's projects only. */
-  onProjectPicture?: (projectId: string, file: File | null) => Promise<boolean>;
+  /**
+   * The project menu's Set icon… (letter marks): a picture file, null to take it away, or `{ look }`, an icon picked in
+   * its dialog. This machine's projects only.
+   */
+  onProjectPicture?: (projectId: string, pick: ProjectIconPick) => Promise<boolean>;
   /** One step of combining: `from` into `into`. Resolves true once the list shows it. */
   onProjectCombine?: (pair: { from: string; into: string; intoName: string }) => Promise<boolean>;
   /** "+" on a project row (approval "launch-create-clone", F1-F7): New message with a new session there. Absent: no "+". */
@@ -151,7 +156,7 @@ export interface SidebarProps {
   /** The update control's model (packages/server/inbox-updates.ts): the Update button above Settings. */
   update: InboxHealth['update'];
   restarting: boolean;
-  /** This run started on a newer version: "What's new in X" above Settings. */
+  /** This run started on a newer version: "What's new in X" above Settings until its notes were looked at, and the Help menu's dots. */
   updated: string | null;
   /**
    * Checking for updates has failed for hours (and no Update button shows):
@@ -273,8 +278,8 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
-  // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots. The "What's new in X"
-  // notice stays for the run, a plain link. A newer release is not looked at yet, so the dots come back with it.
+  // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
+  // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
   const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
   // Another machine's project keeps what that machine gives it: only this machine's are renamed or combined.
   const local = (project: ProjectFolder) => !project.machine || project.machine === selfMachineId();
@@ -341,6 +346,9 @@ export function Sidebar(props: SidebarProps) {
     next?.focus({ preventScroll: true });
   });
   const inboxRef = useRef<HTMLButtonElement>(null);
+  // A coordinator's chat open: its own entry is the current one, as another destination would be.
+  const coordinatorChatOpen = useCoordinatorChatOpen(props.openThreadId);
+  const inboxOn = props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId && !coordinatorChatOpen;
   const inboxRefreshes = props.refreshes === true && props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId;
   const spinOf = (scope: string | null) => (props.refreshSpin && props.refreshSpin.scope === scope ? props.refreshSpin.key : null);
   const refreshHintId = useId();
@@ -386,7 +394,7 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const target = event.target instanceof Element && asideRef.current?.contains(event.target) ? event.target : null;
-      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('.ib-projs') ? 'projects' : null;
+      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
     };
     document.addEventListener('focusin', track);
     return () => document.removeEventListener('focusin', track);
@@ -521,9 +529,9 @@ export function Sidebar(props: SidebarProps) {
         <button
           ref={inboxRef}
           type="button"
-          className={`ib-nav ib-nav-inbox${props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId ? ' ib-on' : ''}`}
+          className={`ib-nav ib-nav-inbox${inboxOn ? ' ib-on' : ''}`}
           onClick={pick(props.onInbox)}
-          aria-current={props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId ? 'page' : undefined}
+          aria-current={inboxOn ? 'page' : undefined}
           aria-describedby={inboxRefreshes ? refreshHintId : undefined}
           data-refreshes={inboxRefreshes ? '' : undefined}
           data-refreshing={spinOf(null) != null ? '' : undefined}
@@ -540,6 +548,8 @@ export function Sidebar(props: SidebarProps) {
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
+      {/* The `coordinator` switch's chats (coordinator/CoordinatorNav.tsx): nothing while it is off. */}
+      <CoordinatorNav wrap={pick} />
           </>
         );
       case 'board':
@@ -645,6 +655,8 @@ export function Sidebar(props: SidebarProps) {
                 onShortcuts={props.onShortcuts}
                 onTour={props.onTour ? pick(props.onTour) : undefined}
                 onFeedback={(tab) => pick(() => props.onFeedback?.(tab))()}
+                // The foot's pill turns itself off a day after the first agent wrote; the Help menu keeps it, phone too.
+                connect={props.connectPrompt !== false && !props.reviewOnly ? { mcpCommand: props.mcpCommand ?? null } : undefined}
               />
             )}
             {themeShown && <ThemeToggle />}
@@ -712,6 +724,8 @@ export function Sidebar(props: SidebarProps) {
         <div className="ib-sidescroll-top" data-scroll-top="" aria-hidden="true" />
         {/* A phone's sheet has one scroll: the places scroll with the sections. */}
         {phone && stack(layout.top)}
+        {/* Two or more coordinators (the `coordinator` switch): their group, first under the places. Nothing while it is off. */}
+        <CoordinatorNav wrap={pick} place="group" />
         {starredShown && pins.length > 0 && !starredAbove && sheetSection('pinned',
           <>
             {sheetHeading(
@@ -754,39 +768,7 @@ export function Sidebar(props: SidebarProps) {
             </section>
           </>,
         )}
-        {tagsShown && props.tags && sheetSection('tags',
-          <TagsSection
-            tags={props.tags.tags}
-            waiting={props.tags.waiting}
-            tagId={props.page === 'inbox' ? props.tags.tagId : null}
-            closed={tagsClosed}
-            onToggle={() => fold('tags')}
-            labelId={tagsLabelId}
-            bodyId={tagsBodyId}
-            header={
-              <SectionHeader
-                section="tags"
-                id={tagsLabelId}
-                controls={tagsBodyId}
-                label="Tags"
-                iconNode={<TagIcon className="ib-ic" />}
-                open={!tagsClosed}
-                count={0}
-                total={phone ? props.tags.tags.length : undefined}
-                onToggle={() => fold('tags')}
-              />
-            }
-            phone={phone}
-            pick={pick}
-            onOpen={props.tags.onOpen}
-            onCreate={props.tags.onCreate}
-            onRename={props.tags.onRename}
-            onDelete={props.tags.onDelete}
-            colours={props.tags.colours}
-            activity={props.tags.activity}
-            announce={props.announce}
-          />,
-        )}
+        {/* Agents above Tags (the owner, 2026-12-01): Starred, Agents, Tags, Projects, on a computer and a phone alike. */}
         {agentsShown && (
           <AgentsSection
             machines={props.machines ?? NO_MACHINES}
@@ -826,6 +808,39 @@ export function Sidebar(props: SidebarProps) {
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
           />
+        )}
+        {tagsShown && props.tags && sheetSection('tags',
+          <TagsSection
+            tags={props.tags.tags}
+            waiting={props.tags.waiting}
+            tagId={props.page === 'inbox' ? props.tags.tagId : null}
+            closed={tagsClosed}
+            onToggle={() => fold('tags')}
+            labelId={tagsLabelId}
+            bodyId={tagsBodyId}
+            header={
+              <SectionHeader
+                section="tags"
+                id={tagsLabelId}
+                controls={tagsBodyId}
+                label="Tags"
+                iconNode={<TagIcon className="ib-ic" />}
+                open={!tagsClosed}
+                count={0}
+                total={phone ? props.tags.tags.length : undefined}
+                onToggle={() => fold('tags')}
+              />
+            }
+            phone={phone}
+            pick={pick}
+            onOpen={props.tags.onOpen}
+            onCreate={props.tags.onCreate}
+            onRename={props.tags.onRename}
+            onDelete={props.tags.onDelete}
+            colours={props.tags.colours}
+            activity={props.tags.activity}
+            announce={props.announce}
+          />,
         )}
         {projectsShown && sheetSection('projects',
         <>
@@ -900,7 +915,7 @@ export function Sidebar(props: SidebarProps) {
                       : undefined
                   }
                   // A picture is kept by the Inbox that has the project: this machine's projects only.
-                  onPicture={props.onProjectPicture && local(project) ? (file) => props.onProjectPicture!(project.id, file) : undefined}
+                  onPicture={props.onProjectPicture && local(project) ? (pick) => props.onProjectPicture!(project.id, pick) : undefined}
                   newSession={
                     props.onProjectNewSession
                       ? (() => {
@@ -948,7 +963,7 @@ export function Sidebar(props: SidebarProps) {
         <UpdateButton
           update={props.update}
           restarting={props.restarting}
-          updated={props.updated}
+          updated={unseenUpdate}
           onPress={pick(props.onUpdate)}
           onWhatsNew={(version) => pick(() => props.onWhatsNew(version))()}
         />

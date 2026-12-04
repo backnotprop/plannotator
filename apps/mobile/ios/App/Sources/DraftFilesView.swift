@@ -288,7 +288,7 @@ struct QuoteLine: View {
   var body: some View {
     let message = thread.messages.first { $0.id == quote.of }
     let who = message.map { $0.author.kind == .person ? PhoneWords.you : Names.agent($0.author) } ?? ""
-    let text = quote.words.map { "“\($0)”" } ?? (message?.body ?? "")
+    let text = quote.words.map(ReplyQuoteRules.shownWords) ?? (message?.body ?? "")
     HStack(spacing: Space.close) {
       Image(systemName: "arrowshape.turn.up.left").font(TextRole.meta).foregroundStyle(Token.mutedForeground).accessibilityHidden(true)
       if let message, message.author.kind == .agent { AgentMark(author: message.author, size: 16).accessibilityHidden(true) }
@@ -321,7 +321,7 @@ struct SentQuoteLine: View {
   var body: some View {
     if let message = thread.messages.first(where: { $0.id.rawValue == quote.of }) {
       let who = message.author.kind == .person ? PhoneWords.you : Names.agent(message.author)
-      let text = quote.words.map { "“\($0)”" } ?? ReplyQuoteRules.withoutLead(message.body)
+      let text = quote.words.map(ReplyQuoteRules.shownWords) ?? ReplyQuoteRules.withoutLead(message.body)
       Button { go(message.id) } label: {
         HStack(spacing: Space.close) {
           Image(systemName: "arrowshape.turn.up.left").font(TextRole.meta).foregroundStyle(Token.mutedForeground)

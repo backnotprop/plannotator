@@ -156,7 +156,8 @@ describe('shortcuts', () => {
   });
 
   // Guided review chapters step on J / K, shared only with the file tree's next / previous file: App draws the file
-  // tree only while the guide is closed and the guide only while open, so the two never listen at once.
+  // tree only while the guide is closed and the guide only while it is open, so the two never listen at once. A third
+  // claimant would double-fire (no cross-scope arbitration).
   it('binds next / previous chapter to J and K, shared only with the file tree', () => {
     expect(getShortcut(reviewSettingsShortcutRegistry, 'review-guide', 'nextChapter')?.bindings).toEqual(['J']);
     expect(getShortcut(reviewSettingsShortcutRegistry, 'review-guide', 'prevChapter')?.bindings).toEqual(['K']);

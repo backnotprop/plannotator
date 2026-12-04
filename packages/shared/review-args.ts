@@ -3,7 +3,6 @@ import type { DiffType } from "./review-core";
 import { readdirSync, statSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { isAbsoluteUserPath, resolveUserPath, stripWrappingQuotes } from "./resolve-file";
-import { isValidGuideId } from "./guide-store";
 
 /**
  * The flat git diff ids `review --diff-type` accepts — exactly GIT_DIFF_TYPES
@@ -42,8 +41,6 @@ export interface ParsedReviewArgs {
   base?: string;
   /** Diff mode the session opens in (`--diff-type <id>`). */
   diffType?: DiffType;
-  /** Saved guide the page opens on (`--guide <id>`): the review server adds `?guide=<id>` to the URL it opens. */
-  guide?: string;
   /**
    * `false` when the invocation carried `--no-git-remote-check` (issue #1553):
    * this session must make no `git ls-remote` call at all. Undefined means
@@ -52,6 +49,8 @@ export interface ParsedReviewArgs {
    * precedence in one place.
    */
   gitRemoteCheck?: boolean;
+  /** Saved guide id the page opens on (`--guide <id>`); the review server checks it at start. */
+  guide?: string;
   /**
    * `true` when the invocation carried `--gate` (#1907): the caller waits for
    * the reviewer's sign-off, so a bare Approve must reach it. The review page
@@ -173,6 +172,9 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
         break;
       }
       case "--guide": {
+        // Any word: whether it names a guide saved for this review is the
+        // review server's check at start (review-guide-open.ts), one message
+        // for a typo, a file name and another repository's guide alike.
         const value = tokens[i + 1];
         if (value === undefined || value.startsWith("-")) {
           errors.push("Missing value for --guide");
@@ -181,10 +183,6 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
         i++;
         if (guide !== undefined) {
           errors.push("--guide may only be specified once");
-          break;
-        }
-        if (!isValidGuideId(value)) {
-          errors.push(`Invalid guide id: ${value}`);
           break;
         }
         guide = value;

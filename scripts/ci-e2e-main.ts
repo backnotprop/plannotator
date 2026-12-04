@@ -319,7 +319,7 @@ function realProbe(dir: string): (sha: string, specs: string[]) => ProbeResult {
         ['bun', 'install', '--frozen-lockfile'],
         ['bun', 'run', 'build:review'],
         ['bun', 'run', 'build:hook'],
-        ['bun', 'build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-bunfig', '--define', '__CLI_VERSION__="0.0.0-dev"', '--outfile', '.local/plannotator'],
+        ['bun', 'build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', '--no-compile-autoload-tsconfig', '--no-compile-autoload-package-json', '--define', '__CLI_VERSION__="0.0.0-dev"', '--outfile', '.local/plannotator'],
       ];
       for (const cmd of build) if (!step(cmd)) return { error: `${cmd.slice(0, 3).join(' ')} failed` };
       const out = join(dir, '.local/e2e-blame', `report-${count}-${sha.slice(0, 9)}.json`);

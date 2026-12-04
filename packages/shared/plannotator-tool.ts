@@ -82,7 +82,7 @@ export interface PlannotatorToolInput {
    */
   target?: string | string[]
   gate?: boolean
-  /** guide (review only): a saved guide's id; the page opens on that guide (`review --guide <id>`). */
+  /** guide (review only): a saved guide's id, the CLI's `review --guide <id>`. */
   options?: { base?: string; markdown?: boolean; guide?: string }
   /**
    * annotate, review, last: serve the page over the user's tailnet (the CLI's
@@ -97,7 +97,7 @@ export interface PlannotatorToolInput {
 export const PLANNOTATOR_TOOL_DESCRIPTION = [
   'Open Plannotator, the browser review UI, for the user, and return at once. Also lists and closes the reviews opened in this conversation (by this tool or the user\'s /plannotator-* commands).',
   '- action "annotate": annotate a file (markdown, text, config, HTML), a folder, or a URL; `target` is required. Pass a list as `target` to review several files together, in the order you want them read. `gate: true` adds an Approve button for an explicit sign-off. `options.markdown: true` converts HTML or a URL to markdown first.',
-  '- action "review": review code changes; `target` is an optional repository directory or a GitHub/GitLab/Bitbucket/Forgejo pull request URL (default: the current repository). `options.base` sets the compare branch or ref (git only). `options.guide` opens the page on a saved guided review (its id). `gate: true` when you wait for the sign-off: a bare Approve reaches you too.',
+  '- action "review": review code changes; `target` is an optional repository directory or a GitHub/GitLab/Bitbucket/Forgejo pull request URL (default: the current repository). `options.base` sets the compare branch or ref (git only). `gate: true` when you wait for the sign-off: a bare Approve reaches you too.',
   '- action "last": annotate your own last assistant message; no target.',
   '- action "list": the reviews opened in this conversation that are still open, one line each: session id, what it shows, url, age, state, and how many comments the reviewer has not sent yet.',
   '- action "close": close a review opened in this conversation that is no longer needed; `session` is its id (pn-...) or "all". Nothing is sent to you, and the reviewer\'s unsent comments stay saved as a draft. Plan reviews are not closed this way: they end with the reviewer\'s decision.',
@@ -128,7 +128,7 @@ export const PLANNOTATOR_TOOL_INPUT_SCHEMA = {
       properties: {
         base: { type: 'string', description: 'review only: the branch or ref to compare against (git).' },
         markdown: { type: 'boolean', description: 'annotate only: convert an HTML file or URL to markdown before annotating.' },
-        guide: { type: 'string', description: 'review only: the id of a saved guided review of these changes (its file name in ~/.plannotator/guides/<repo>/ without .json); the page opens on that guide.' },
+        guide: { type: 'string', description: 'review only: open the page on this saved guide (the id `plannotator guide import` printed).' },
       },
       additionalProperties: false,
     },
@@ -362,10 +362,11 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
       if (options.markdown) parsed.markdown = true
     }
     if (options.guide !== undefined) {
+      // Whether it names a guide saved for this review is the CLI's check at start.
       if (action !== 'review') return fail('options.guide is for action "review" only')
-      // The id rule of guide-store.ts isValidGuideId, repeated: this file imports nothing.
-      if (typeof options.guide !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(options.guide.trim())) return fail('options.guide must be a saved guide id (letters, digits, ".", "_", "-")')
-      parsed.guide = options.guide.trim()
+      const problem = checkWord('options.guide', options.guide)
+      if (problem) return fail(problem)
+      parsed.guide = (options.guide as string).trim()
     }
     if (Object.keys(parsed).length > 0) input.options = parsed
   }
@@ -914,7 +915,7 @@ const COMMAND_ACTIONS: Record<string, PlannotatorToolAction> = {
  * represents: annotate `<target>` (or several targets that all read as file
  * paths, `looksLikeFilePath`, which become `target: [...]`, a review of
  * several files) plus `--gate` and `--markdown`; review `[target]` plus
- * `--base <ref>` and `--gate`; last with no arguments. `--json` is accepted
+ * `--base <ref>`, `--guide <id>` and `--gate`; last with no arguments. `--json` is accepted
  * and dropped (the decision arrives as a message, not on stdout). With
  * `{ tailscale: true }` (a host that publishes over the tailnet) `--tailscale`
  * on annotate, review and last becomes `tailscale: true`. The result passes
@@ -962,6 +963,11 @@ export function plannotatorCommandToToolInput(
       const value = rest[index + 1]
       if (value === undefined || value.startsWith('-')) return null
       options.base = value
+      index += 1
+    } else if (word === '--guide' && action === 'review') {
+      const value = rest[index + 1]
+      if (value === undefined || value.startsWith('-')) return null
+      options.guide = value
       index += 1
     } else return null
   }

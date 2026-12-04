@@ -106,6 +106,8 @@ export interface FakeRex {
   setPerformAnswer(answer: Record<string, unknown> | null): void;
   /** Answer every `method` request with this error (Rex's own "no": an option it does not take, Remote Control off); null: as usual. */
   setRefusal(method: string, error: { code: string; message: string; status: number } | null): void;
+  /** Answer every `method` request that succeeds with this payload instead (a shape a real Rex might give); null: as usual. */
+  setAnswer(method: string, payload: Record<string, unknown> | null): void;
   /** Rename a session or a window (labels are read at show time). */
   rename(id: string, label: string): void;
   /** A block's program status records, as programs reported them (replaces them all; [] clears). */
@@ -133,6 +135,7 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
   let delay = 0;
   const delays = new Map<string, number>();
   const refusals = new Map<string, { code: string; message: string; status: number }>();
+  const answers = new Map<string, Record<string, unknown>>();
   let performAnswer: Record<string, unknown> | null = null;
   const appTransport = options.appTransport ?? "unix";
   const appUid = options.appUid ?? process.getuid?.() ?? 501;
@@ -324,7 +327,9 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
         const reply = () => {
           try {
             const refusal = refusals.get(message.method as string);
-            ws.send(JSON.stringify({ type: "response", id: message.id, ...(refusal ? { error: refusal } : answer(ws, message.method as string, payload)) }));
+            const answered = refusal ? { error: refusal } : answer(ws, message.method as string, payload);
+            const instead = answers.get(message.method as string);
+            ws.send(JSON.stringify({ type: "response", id: message.id, ...(instead && !("error" in answered) ? { payload: instead } : answered) }));
           } catch {}
         };
         const wait = delays.get(message.method) ?? delay;
@@ -360,6 +365,10 @@ export function startFakeRex(options: FakeRexOptions = {}): FakeRex {
     setRefusal: (method, error) => {
       if (error) refusals.set(method, error);
       else refusals.delete(method);
+    },
+    setAnswer: (method, payload) => {
+      if (payload) answers.set(method, payload);
+      else answers.delete(method);
     },
     rename(id, label) {
       for (const s of sessions) {

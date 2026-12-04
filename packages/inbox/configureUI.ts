@@ -3,6 +3,10 @@
  * first render. Imported by App.tsx for this alone.
  */
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
+import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
+import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
+import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
 import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
@@ -84,3 +88,15 @@ configurePlannotatorUI({
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).
 if (typeof window !== 'undefined') installLinearCards();
+// Hover cards for links to a person or an organisation on GitHub or GitLab (only once the forge answered), and for
+// X profile links (from the link alone, nothing fetched).
+if (typeof window !== 'undefined') {
+  registerRefCardProvider(profileLinkCardProvider);
+  registerRefCardProvider(xProfileCardProvider);
+}
+// An attached `.excalidraw` file opens as its drawing in the diagram viewer, with Excalidraw loaded only then
+// (excalidrawDrawing.ts); its drawing fonts come from the Inbox's own pack, as the canvas's do (lazyParts.tsx).
+setExcalidrawDrawing(() => {
+  (window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = '/assets/excalidraw/';
+  return import('./excalidrawDrawing').then((mod) => mod.drawExcalidraw);
+});

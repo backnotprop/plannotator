@@ -22,7 +22,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInboxPulls, INBOX_PULLS_FRESH_MS, INBOX_PULLS_REFRESH_MS, InboxPullsError } from "./inbox-pulls";
+import { createInboxPulls as createReader, INBOX_PULLS_FRESH_MS, INBOX_PULLS_REFRESH_MS, InboxPullsError } from "./inbox-pulls";
 import { createDepartedPulls, INBOX_PULLS_DEPARTED_MAX, INBOX_PULLS_DEPARTED_MS } from "./inbox-pull-departed";
 import type { InboxPull } from "@plannotator/core/inbox-types";
 import { saysNotFound } from "./inbox-pull-forge";
@@ -30,6 +30,17 @@ import { pullMissingAnswer, pullToAct, pullToActNow } from "./inbox-pull-missing
 import { REF_RATE_LIMIT_MS } from "./ref-cards";
 import { INBOX_PULLS_SIGNED_KEEP_MS } from "./inbox-pull-signed-keep";
 import type { RefRunner } from "./ref-cards";
+
+/**
+ * The reader, its lists waiting for a due read: these tests are of what the forge answers now (a list with an answer
+ * to show otherwise serves it at once and its read lands later: inbox-pulls-reads.test.ts).
+ */
+function createInboxPulls(...args: Parameters<typeof createReader>) {
+  const pulls = createReader(...args);
+  const list = pulls.list.bind(pulls);
+  pulls.list = (repos, options) => list(repos, { ...options, wait: true });
+  return pulls;
+}
 
 const REPO = "northwind/billing-svc";
 const repos = [{ host: "github.com", repo: REPO, project_id: "prj_1" }];

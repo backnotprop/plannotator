@@ -35,6 +35,7 @@ const mods = (hasDom
       ...(await import('../components/Thread')),
       ...(await import('../app/route')),
       ...(await import('../replyDraft')),
+      ...(await import('../threadMentions')),
     }
   : {}) as typeof import('./useReplyFloaters') &
   typeof import('./model') &
@@ -45,7 +46,8 @@ const mods = (hasDom
   typeof import('@base-ui/react/menu') &
   typeof import('../components/Thread') &
   typeof import('../app/route') &
-  typeof import('../replyDraft');
+  typeof import('../replyDraft') &
+  typeof import('../threadMentions');
 
 const PROJECT = { id: 'prj_1', name: 'billing' };
 const T0 = '2026-11-07T10:00:00.000Z';
@@ -686,6 +688,71 @@ test('Undo after Discard brings back the words and the files; a refused Undo say
   fake.refuseSaves = true;
   act(() => undo());
   await until(() => toasts.some((t) => t.icon === 'warn' && t.lead === 'The reply could not be restored.'), 'the refused toast');
+});
+
+/** A thread mention standing in a floating draft's words, as a typed `[[` pick leaves it. */
+const RATE_ID = 'msg_01JD5RATE00000000000000000';
+const RATE_TITLE = 'Rate limit for the public API';
+function mentionIn(threadId: string, words: string) {
+  act(() => mods.addReplyMentions(threadId, words, [mods.mentionAt({ id: RATE_ID, title: RATE_TITLE, project: null }, RATE_TITLE, words.indexOf(RATE_TITLE))]));
+}
+
+test("a floating draft's Send carries its thread mentions to the agent, as the thread's own Send does", async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  await until(() => document.querySelector('[data-rf-box="thr_b"] [data-rf-peek]') !== null, 'the thread read');
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => fake.posts.some((p) => p.path.endsWith('/reply')), 'the reply');
+  const sent = String(fake.posts.find((p) => p.path.endsWith('/reply'))!.body.words);
+  expect(sent).toContain(RATE_ID);
+  expect(sent).not.toBe(words);
+});
+
+test("a retry after a lost answer keeps the reply's key when only a space before its words changed, mention and all", async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  await until(() => document.querySelector('[data-rf-box="thr_b"] [data-rf-peek]') !== null, 'the thread read');
+  // The first reply reaches the Inbox, but its answer is lost on the way back.
+  const answered = globalThis.fetch;
+  let lose = 1;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await answered(input, init);
+    if (lose > 0 && new URL(String(input), 'http://inbox.test').pathname.endsWith('/reply')) {
+      lose -= 1;
+      throw new TypeError('Failed to fetch');
+    }
+    return response;
+  }) as typeof fetch;
+  const replies = () => fake.posts.filter((p) => p.path.endsWith('/reply'));
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => document.querySelector('[data-rf-box="thr_b"] .ib-rf-err') !== null, 'the failed Send');
+  // A space typed before the words: the mention moves with them, and the reply is the same one.
+  typeInto(field('thr_b')!, ` ${words}`);
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-send]')!.click());
+  await until(() => replies().length === 2, 'the retry');
+  const [first, retry] = replies();
+  expect(String(retry!.body.words)).toContain(RATE_ID);
+  expect(retry!.body.words).toBe(first!.body.words);
+  expect(retry!.body.idempotency_key).toBe(first!.body.idempotency_key);
+});
+
+test('Undo after Discard brings the thread mentions back with the words', async () => {
+  if (!hasDom) return;
+  const words = `Same limit as ${RATE_TITLE}`;
+  await openFloating('thr_b', words);
+  mentionIn('thr_b', words);
+  act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-discard]')!.click());
+  await until(() => toasts.some((t) => t.lead === 'Reply discarded'), 'the discard toast');
+  const before = fake.posts.length;
+  act(() => toasts.find((t) => t.lead === 'Reply discarded')!.onUndo!());
+  await until(() => fake.posts.slice(before).some((p) => p.path.endsWith('/threads/thr_b/draft')), 'the restore');
+  const restore = fake.posts.slice(before).find((p) => p.path.endsWith('/threads/thr_b/draft'))!;
+  expect(restore.body.body).toBe(words);
+  expect((restore.body.mentions as { thread_id: string }[]).map((m) => m.thread_id)).toEqual([RATE_ID]);
 });
 
 test('the bin is off while a Send is on its way', async () => {

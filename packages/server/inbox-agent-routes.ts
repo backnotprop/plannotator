@@ -1,6 +1,6 @@
 /**
  * The window routes a paired cloud agent's commands reach through the agent door (`route`, inbox-agent-door.ts), so
- * `plannotator inbox rows`, `inbox projects`, `inbox icon`, `inbox capability`, `inbox canvas` and `inbox export-decisions` work over a pairing exactly as
+ * `plannotator inbox rows`, `inbox projects`, `inbox icon`, `inbox capability`, `inbox canvas`, `inbox swarm` and `inbox export-decisions` work over a pairing exactly as
  * they do on the person's computer: each command is a thin client over these same routes on the local listener, and
  * through the door its request is answered by the Inbox's own handler, in this process. Only the routes those commands
  * use are carried; a rows change is said to be the pairing's agent's, as a local agent's names its own session.
@@ -28,7 +28,22 @@ export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "GET", path: /^\/api\/inbox\/capability$/ },
   // `plannotator inbox canvas` (inbox-canvas-agent.ts): a read, a picture or a change.
   { method: "POST", path: /^\/api\/inbox\/canvas\/agent$/ },
+  // `plannotator inbox swarm` (inbox-swarm-route.ts): one route for every subcommand.
+  { method: "POST", path: /^\/api\/inbox\/swarm$/ },
 ];
+
+const SWARM_ROUTE = "/api/inbox/swarm";
+
+/** The commands whose requests the door carries, as its refusal names them; `swarm` only while Swarm (hidden) is on. */
+const COMMANDS = ["rows", "projects", "icon", "capability", "canvas", "swarm", "export-decisions"];
+
+function commandsWords(swarm: boolean): string {
+  const shown = swarm ? COMMANDS : COMMANDS.filter((command) => command !== "swarm");
+  return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`;
+}
+
+/** What a swarm command sends: who runs it is the door's to say. */
+const SWARM_FIELDS = ["action", "thread", "as", "for", "text", "to"];
 
 /** The settings a rows command sends: the look, and its undo. Who made it is the door's to say. */
 const ROWS_FIELDS = ["rows", "rows_undo"];
@@ -38,19 +53,22 @@ const refuse = (message: string) => new InboxError("validation_error", message);
 /**
  * `route` at the agent door, or null for any other action: the Inbox's answer to one of the commands' requests, as
  * `{ status, content_type, body }` (the body as text). `by`: the agent, named on a rows change and a canvas change.
+ * `swarm`: the experimental switch; while it is off the swarm route is refused like any other and never named.
  */
 export async function inboxAgentRouteAction(
   handle: ((req: Request) => Promise<Response>) | undefined,
   by: { host: string; session: string; name?: string },
   tool: string,
   args: Record<string, unknown>,
+  swarm = false,
 ): Promise<ToolResult | null> {
   if (tool !== INBOX_AGENT_ROUTE) return null;
   const extra = Object.keys(args).find((field) => !FIELDS.includes(field));
   if (extra) throw refuse(`${extra}: not taken. ${tool} takes: ${FIELDS.join(", ")}.`);
   const { method, path } = args;
-  if (typeof method !== "string" || typeof path !== "string" || !ROUTES.some((route) => route.method === method && route.path.test(path))) {
-    throw refuse("method, path: one of the requests plannotator inbox rows, projects, icon, capability, canvas and export-decisions make.");
+  const carried = (route: (typeof ROUTES)[number]) => swarm || !route.path.test(SWARM_ROUTE);
+  if (typeof method !== "string" || typeof path !== "string" || !ROUTES.some((route) => carried(route) && route.method === method && route.path.test(path))) {
+    throw refuse(`method, path: one of the requests plannotator inbox ${commandsWords(swarm)} make.`);
   }
   if (!handle) throw new InboxError("internal_error", "This Inbox cannot answer that here.");
   let body: Record<string, unknown> | undefined;
@@ -67,6 +85,11 @@ export async function inboxAgentRouteAction(
       if (other) throw refuse(`body: ${other}: not taken here; only ${CANVAS_AGENT_FIELDS.join(", ")}.`);
       // `away`: this agent runs on another computer, so a picture's path on this one is no use to it (inbox-canvas.ts).
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}), away: true };
+    }
+    if (path === SWARM_ROUTE) {
+      const other = Object.keys(body).find((field) => !SWARM_FIELDS.includes(field));
+      if (other) throw refuse(`body: ${other}: not taken here; only ${SWARM_FIELDS.join(", ")}.`);
+      body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}) };
     }
   }
   // As the command's own request on this computer: loopback, no browser origin, an agent's (agent-pairing.ts).

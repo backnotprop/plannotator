@@ -145,7 +145,7 @@ export function unmarkProjectRead(store: InboxStore, projectId: string, threadId
   if (!store.project(projectId)) throw new InboxError("project_not_found", `No project ${projectId}.`);
   const out: ProjectUndoResult = { done: [], skipped: [] };
   each(store, projectId, threadIds, (id) => store.markRead(id, false), out);
-  each(store, projectId, looked, (id) => store.markUnread(id), out);
+  each(store, projectId, looked, (id) => store.takeLookBack(id), out);
   return out;
 }
 

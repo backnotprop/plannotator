@@ -37,7 +37,6 @@ export interface ThreadPaneProps {
   sent: { at: string; checked_at: string | null; read_by?: string; recipients?: InboxSentRecipient[] } | null;
   onQuestions: (messageId: string, questions: InboxQuestion[], stateKept?: boolean) => void;
   onSentRead?: (model: ThreadModel) => Promise<boolean>;
-  readPending?: boolean;
   onPickSaves?: (ids: ReadonlySet<string>, paneClosed?: boolean) => void;
   onChanged: () => Promise<void>;
   onTakenBack?: (draft: InboxDraft) => void;
@@ -89,6 +88,10 @@ export interface ThreadPaneProps {
   /** The reply box's + → Canvas (null: no canvas here), and the thread header's canvas button (canvas/useThreadCanvas.tsx). */
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
+  /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */
+  sketchHeaderKey?: string;
+  /** A name for an agent session's messages, ahead of every other (a coordinator's chat: its agent's sessions read as the coordinator). */
+  speakerNames?: ReadonlyMap<string, string> | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;

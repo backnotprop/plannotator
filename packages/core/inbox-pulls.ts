@@ -155,8 +155,11 @@ export interface InboxPullHost {
    * The reads found more open PRs than they take: `shown`, the host's open PRs in this list; `total`, how many there
    * are. Null `total`: not known (the person's own searches were not limited to the projects' repositories, or Others
    * searched only the most active ones). `of: "others"`: only Others left PRs out; the person's own lists are whole.
+   * `url`: the forge's own page of the search (or repository) that stopped at its ceiling; absent from an older Inbox.
+   * `partly`: the forge refused one of the person's own searches (a renamed or deleted repository): its rows are the
+   * last read, so not every PR was read (`total` null); with `of: "others"` instead, only Others' search was refused.
    */
-  capped?: { shown: number; total: number | null; of?: "others" };
+  capped?: { shown: number; total: number | null; of?: "others"; url?: string; partly?: true };
 }
 
 /** A CLI as the Inbox found it: not installed, installed and signed in to no host, or signed in to at least one. */
@@ -194,6 +197,30 @@ export interface InboxPullsAnswer {
   hidden?: InboxPullHidden[];
   /** The repositories hidden (every PR in them left out): Hidden lists them too. Absent from an older Inbox. */
   hidden_repos?: InboxRepoHidden[];
+  /**
+   * The PRs the person marked reviewed on this machine (server's inbox-pull-reviewed.ts), by key: the window's only.
+   * Absent from an older Inbox and from a linked machine's read.
+   */
+  marked_reviewed?: Record<string, InboxPullReviewedMark>;
+  /**
+   * The person's docket on this machine (server's inbox-pull-docket.ts): the PRs they put in it, by key, with when.
+   * The window's only; absent from an older Inbox and from a linked machine's read.
+   */
+  docket?: Record<string, InboxPullDocketEntry>;
+}
+
+/** A PR in the person's docket: when it was put in, ISO. */
+export interface InboxPullDocketEntry {
+  at: string;
+}
+
+/**
+ * The person's Reviewed mark on a PR (not a review on the forge, not a review thread): when, ISO, and the head commit
+ * it was made at (null when unknown). A PR whose head is another now has new commits since.
+ */
+export interface InboxPullReviewedMark {
+  at: string;
+  sha: string | null;
 }
 
 /** A PR the person hid from their lists: nothing is done on the forge. `at`: when, ISO. */

@@ -36,7 +36,7 @@ describe('plannotator tool: arguments', () => {
     expect(args({ action: 'review' })).toEqual([])
     expect(args({ action: 'review', target: 'https://github.com/o/r/pull/7' })).toEqual(['https://github.com/o/r/pull/7'])
     expect(args({ action: 'review', target: '../wt', options: { base: 'feature/part-1' } })).toEqual(['--base', 'feature/part-1', '../wt'])
-    expect(args({ action: 'review', target: '../wt', options: { guide: '1796127932478-star-2334-brief' } })).toEqual(['--guide', '1796127932478-star-2334-brief', '../wt'])
+    expect(args({ action: 'review', target: 'https://github.com/o/r/pull/7', options: { guide: '1796127932478-harbor' } })).toEqual(['--guide', '1796127932478-harbor', 'https://github.com/o/r/pull/7'])
     expect(args({ action: 'last' })).toEqual([])
   })
 
@@ -70,8 +70,8 @@ describe('plannotator tool: strict validation', () => {
     expect(error({ action: 'review', options: { base: 'a b' } })).toContain('spaces')
     expect(error({ action: 'review', options: { markdown: true } })).toContain('options.markdown')
     expect(error({ action: 'annotate', target: 'a.md', options: { guide: 'g1' } })).toContain('options.guide')
-    expect(error({ action: 'review', options: { guide: '../g1' } })).toContain('options.guide')
     expect(error({ action: 'review', options: { guide: 7 } })).toContain('options.guide')
+    expect(error({ action: 'review', options: { guide: '--json' } })).toContain('"-"')
     expect(error({ action: 'review', json: true })).toContain('unknown field')
     expect(error({ action: 'review', options: { diffType: 'staged' } })).toContain('unknown option')
     expect(error({ action: 'annotate', target: 'a.md', gate: 'yes' })).toContain('gate')
