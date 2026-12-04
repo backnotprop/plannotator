@@ -171,12 +171,23 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
   const seedEveryDefaultRoot = (at: string) => {
     writeSkill(join(at, ".claude", "skills"), "in-claude");
     writeSkill(join(at, ".codex", "skills"), "in-codex");
+    writeSkill(join(at, ".config", "opencode", "skills"), "in-opencode");
+    writeSkill(join(at, ".config", "opencode", "skill"), "in-opencode-singular");
     writeSkill(join(at, ".agents", "skills"), "in-agents");
     writeSkill(join(at, ".config", "agents", "skills"), "in-config");
+    const installPath = join(at, ".claude", "plugins", "cache", "market", "seed", "v1");
+    writeSkill(join(installPath, "skills"), "in-plugin");
+    writeFileSync(
+      join(at, ".claude", "plugins", "installed_plugins.json"),
+      JSON.stringify({ plugins: { "seed@market": [{ scope: "user", installPath }] } }),
+    );
+    writeFileSync(join(at, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "seed@market": true } }));
   };
   const everyDefaultRoot = (at: string) => [
     { dir: join(at, ".claude", "skills"), root: "claude" },
     { dir: join(at, ".codex", "skills"), root: "codex" },
+    { dir: join(at, ".config", "opencode", "skills"), root: "opencode" },
+    { dir: join(at, ".config", "opencode", "skill"), root: "opencode" },
     { dir: join(at, ".agents", "skills"), root: "universal" },
     { dir: join(at, ".config", "agents", "skills"), root: "universal" },
   ];
@@ -184,7 +195,10 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     setEnv("HOME", at);
     setEnv("CLAUDE_CONFIG_DIR", undefined);
     setEnv("CODEX_HOME", undefined);
+    setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
+    setEnv("QWEN_HOME", undefined);
+    setEnv("PI_CODING_AGENT_DIR", undefined);
   };
 
   beforeEach(() => {
@@ -196,21 +210,24 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
   });
 
   for (const [label, value] of [["unset", undefined], ["empty", ""]] as const) {
-    test(`sandbox ${label}: the same four folders as ever, scratch or not`, () => {
+    test(`sandbox ${label}: every default folder, scratch or not`, () => {
       setEnv("PLANNOTATOR_TEST_SANDBOX", value);
       seedEveryDefaultRoot(outside);
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(outside));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-agents", "in-config"]);
+      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "seed:in-plugin"]);
 
       // The env overrides, too. Folders that do not exist yet are still listed.
       setEnv("CLAUDE_CONFIG_DIR", join(outside, "c"));
       setEnv("CODEX_HOME", join(outside, "x"));
       setEnv("XDG_CONFIG_HOME", join(outside, "g"));
+      setEnv("OPENCODE_CONFIG_DIR", join(outside, "o"));
       expect(resolveGlobalSkillRoots()).toEqual([
         { dir: join(outside, "c", "skills"), root: "claude" },
         { dir: join(outside, "x", "skills"), root: "codex" },
+        { dir: join(outside, "o", "skills"), root: "opencode" },
+        { dir: join(outside, "o", "skill"), root: "opencode" },
         { dir: join(outside, ".agents", "skills"), root: "universal" },
         { dir: join(outside, "g", "agents", "skills"), root: "universal" },
       ]);
@@ -235,7 +252,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(home);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(home));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-agents", "in-config"]);
+      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "seed:in-plugin"]);
     });
 
     test(`sandbox ${value}: judged folder by folder, as for a runner's HOME with scratch overrides`, () => {
@@ -942,5 +959,60 @@ describe("readReferenceSkillContent — human-only skill injection source", () =
     writeFileSync(join(dir, "SKILL.md"), "---\nname: unterminated\n# not closed");
     const result = readReferenceSkillContent("unterminated")!;
     expect(result.content).toBe("---\nname: unterminated\n# not closed");
+  });
+});
+
+describe("plugin skills in the catalog", () => {
+  function installClaudePlugin(plugin: string, skills: Array<{ name: string; humanOnly?: boolean }>) {
+    const claude = join(home, ".claude");
+    const installPath = join(claude, "plugins", "cache", "market", plugin, "v1");
+    for (const skill of skills) {
+      const dir = join(installPath, "skills", skill.name);
+      mkdirSync(dir, { recursive: true });
+      const fm = skill.humanOnly ? "disable-model-invocation: true\n" : "";
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${skill.name}\n${fm}---\n${plugin} ${skill.name} body\n`);
+    }
+    mkdirSync(join(claude, "plugins"), { recursive: true });
+    writeFileSync(
+      join(claude, "plugins", "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { [`${plugin}@market`]: [{ scope: "user", installPath }] } }),
+    );
+    writeFileSync(join(claude, "settings.json"), JSON.stringify({ enabledPlugins: { [`${plugin}@market`]: true } }));
+  }
+
+  test("listReferenceSkills includes a Claude plugin skill under its namespaced name", () => {
+    installClaudePlugin("writing", [{ name: "writing" }]);
+    writeSkill(join(home, ".claude", "skills"), "writing");
+    const skills = listReferenceSkills();
+    expect(skills.map((s) => [s.name, s.root])).toEqual([
+      ["writing", "claude"],
+      ["writing:writing", "claude"],
+    ]);
+  });
+
+  test("a user skill hides a Gemini extension skill of the same name", () => {
+    writeSkill(join(home, ".agents", "skills"), "shared", "user copy");
+    const ext = join(home, ".gemini", "extensions", "ext", "skills", "shared");
+    mkdirSync(ext, { recursive: true });
+    writeFileSync(join(ext, "SKILL.md"), "extension copy");
+    const shared = discoverSkills().filter((s) => s.name === "shared");
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({ root: "universal" });
+  });
+
+  test("readReferenceSkillContent reads a plugin skill and its humanOnly flag", () => {
+    installClaudePlugin("plug", [{ name: "human-only", humanOnly: true }]);
+    expect(readReferenceSkillContent("plug:human-only")).toMatchObject({
+      name: "plug:human-only",
+      content: "plug human-only body",
+      humanOnly: true,
+    });
+  });
+
+  test("listAllSkills lists a plugin skill for the add-a-review picker", () => {
+    installClaudePlugin("plug", [{ name: "audit" }]);
+    expect(listAllSkills()).toContainEqual(
+      expect.objectContaining({ name: "plug:audit", root: "claude", enabled: false }),
+    );
   });
 });
