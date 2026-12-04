@@ -24,7 +24,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "start", "tell", "adopt", "release", "done"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -38,14 +38,20 @@ export interface CoordinatorCall {
   why?: string;
   state?: string;
   any?: boolean;
+  agent?: string;
+  project?: string;
+  folder?: string;
+  name?: string;
+  body?: string;
 }
 
-export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: boolean } | { ok: false; error: string };
+/** `stdin`: the field `-` stands for (summary's `text`, start's `body`, tell's `text`), read from stdin. */
+export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: false | "text" | "body" } | { ok: false; error: string };
 
-const VALUE_FLAGS = ["--state", "--why", "--session"];
+const VALUE_FLAGS = ["--state", "--why", "--session", "--agent", "--project", "--folder", "--name", "--body"];
 const BOOL_FLAGS = ["--json", "--any", "--clear"];
 /** Which flags each verb takes (besides --json and --session). */
-const TAKES: Record<Verb, string[]> = { list: ["--state"], show: ["--any"], person: [], agent: [], status: [], summary: ["--clear"], flag: ["--why"], unflag: [], point: [] };
+const TAKES: Record<Verb, string[]> = { list: ["--state"], show: ["--any"], person: [], agent: [], status: [], summary: ["--clear"], flag: ["--why"], unflag: [], point: [], start: ["--agent", "--project", "--folder", "--name", "--body"], tell: [], adopt: [], release: [], done: [] };
 
 export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
   const positional: string[] = [];
@@ -66,7 +72,8 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
   const wrong = [...flags.keys()].find((flag) => flag !== "--json" && flag !== "--session" && !TAKES[verb].includes(flag));
   if (wrong) return { ok: false, error: `${wrong} is not taken by coordinator ${verb}.` };
   const session = typeof flags.get("--session") === "string" ? (flags.get("--session") as string) : null;
-  const done = (call: Omit<CoordinatorCall, "verb">, stdin = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...call }, session, json: flags.has("--json"), stdin });
+  const done = (call: Omit<CoordinatorCall, "verb">, stdin: false | "text" | "body" = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...call }, session, json: flags.has("--json"), stdin });
+  const value = (flag: string) => (typeof flags.get(flag) === "string" ? (flags.get(flag) as string) : undefined);
   const one = (what: string) => (rest.length === 1 && rest[0]!.trim() ? null : `coordinator ${verb} takes ${what}.`);
   switch (verb) {
     case "list": {
@@ -78,8 +85,25 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
     case "person":
       if (rest.length > 1) return { ok: false, error: "coordinator person takes at most a thread's id." };
       return done(rest[0] ? { thread: rest[0] } : {});
+    case "start": {
+      if (rest.length) return { ok: false, error: "coordinator start takes its words as --body; put the goal in quotes, or --body - to read it from stdin." };
+      const [agent, project, folder, name, body] = ["--agent", "--project", "--folder", "--name", "--body"].map(value);
+      if (!project === !folder) return { ok: false, error: "coordinator start takes --project <name> or --folder <path>, one of them." };
+      if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator start takes --name <short name> and --body <the goal and what done means>." };
+      const call = { ...(agent ? { agent } : {}), ...(project ? { project } : { folder }), name };
+      return body === "-" ? done(call, "body") : done({ ...call, body });
+    }
+    case "tell": {
+      const [thread, ...words] = rest;
+      const text = words.join(" ").trim();
+      if (!thread || !text) return { ok: false, error: "coordinator tell takes a thread's id and your words, in quotes, or - to read them from stdin." };
+      return text === "-" ? done({ thread }, "text") : done({ thread, text });
+    }
     case "show":
     case "agent":
+    case "adopt":
+    case "release":
+    case "done":
     case "point": {
       const error = one("a thread's id");
       if (error) return { ok: false, error };
@@ -93,7 +117,7 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
     }
     case "summary": {
       if (flags.has("--clear")) return rest.length ? { ok: false, error: "coordinator summary --clear takes no words." } : done({ clear: true });
-      if (rest.length === 1 && rest[0] === "-") return done({}, true);
+      if (rest.length === 1 && rest[0] === "-") return done({}, "text");
       const text = rest.join("\n").trim();
       if (!text) return { ok: false, error: "coordinator summary takes its lines, - to read them from stdin, or --clear." };
       return done({ text });
@@ -181,10 +205,10 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (parsed.stdin) {
     const text = (await (deps.readStdin ?? (() => Bun.stdin.text()))()).trim();
     if (!text) {
-      err("usage: coordinator summary - read nothing from stdin.\n");
+      err(`usage: coordinator ${parsed.call.verb} - read nothing from stdin.\n`);
       return 2;
     }
-    body.text = text;
+    body[parsed.stdin] = text;
   }
   let route: InboxRouteFetch;
   if (deps.fetchRoute) route = deps.fetchRoute;

@@ -259,7 +259,7 @@
 .ib-co-editbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .ib-co-fail { color: var(--co-red); font-size: var(--ib-fs-12-5, 12.5px); }
 /* "How it runs": a hairline above each row (as the chat's header line), labels on the heading's left edge, values on
-   one right edge (a choice's chevron and the segmented control's edge both end there). */
+   one right edge (each choice's chevron ends there). */
 .ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
 .pn-inbox .ib-co-pick {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
@@ -269,9 +269,6 @@
 .pn-inbox .ib-co-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
 .ib-co-pick > .ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-co-pick > .ib-mk { transform: scale(0.82); }
-.pn-inbox .ib-co-seg .ib-seg-o { height: 24px; padding: 0 10px; border: 0; background: none; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); }
-.pn-inbox .ib-co-seg .ib-seg-o[data-on] { background: var(--card); }
-.pn-inbox .ib-co-seg .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
 .pn-inbox .ib-co-stopbtn { padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 600; cursor: pointer; }
 .pn-inbox .ib-co-stopbtn:hover { color: var(--co-red); }

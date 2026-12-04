@@ -3006,6 +3006,11 @@ ${result.text}`);
       return Object.hasOwn(hosts, agent) ? available(hosts[agent]!) : null;
     },
 
+    /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host. */
+    trustsFolder(agent: string, folder: string): boolean | null {
+      return Object.hasOwn(hosts, agent) ? hosts[agent]!.trusts(folder) : null;
+    },
+
     /** A folder a routine runs in, by a typed folder's rules (home, `/` and hidden folders refused): its real path. */
     async startFolder(typed: string): Promise<string> {
       const read = await resolveFolderAnywhere(typed);
