@@ -20,6 +20,12 @@ export const coordinatorStartNotice = (host: string) =>
 export const COORDINATOR_START_LINE =
   "Questions and decisions go to the person, not the coordinator: ask in this thread as `:::question` blocks, as usual. The coordinator cannot answer or approve for them. Keep a checklist here (the steps action) and say here when you finish or get stuck. The coordinator may write here again; its messages are marked like this one.";
 
+/**
+ * Its own line after the one above (approved 2026-12-04): how to answer, since this wake goes the notice way and has no
+ * reply instruction. "The first line" is the wake's `Plannotator Inbox: <title> (<message id>)`.
+ */
+export const COORDINATOR_START_REPLY_LINE = "To answer, use plannotator_inbox send_message with reply_to set to the id in parentheses on the first line.";
+
 /** A coordinator's later words into the thread (`tell`): the wake's first line. */
 export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
@@ -33,7 +39,7 @@ export const coordinatorTellNotice = (host: string) =>
 export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "tell" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string } | null {
   const kind = message.coordinator_note?.kind;
   if (kind === "start") {
-    const lines = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE];
+    const lines = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE];
     return { moved: true, notice: coordinatorStartNotice(host), body: `${lines.join("\n")}\n\n${body}` };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };

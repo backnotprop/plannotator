@@ -193,6 +193,29 @@ describe("tell", () => {
     expect(isInboxNote({ author: { kind: "person" }, coordinator_note: { kind: "tell" } })).toBe(true);
     expect(isInboxNote({ author: { kind: "person" }, coordinator_note: { kind: "start" } })).toBe(false);
   });
+
+  test("a start says how to answer, once, on its own line before the coordinator's words, with the id it names on the first line; a tell and an ordinary new thread do not", () => {
+    const reply = "To answer, use plannotator_inbox send_message with reply_to set to the id in parentheses on the first line.";
+    const start = coordinatorWakeOf({ coordinator_note: { kind: "start" } }, "Fix the rounding.", "Claude Code", { agent: "claude-code", project: true })!;
+    const started = inboxWakeText({ type: "message", id: "msg_new1", thread_id: "msg_new1", reply_to: null, subject: "Ledger rounding bug", body: start.body, moved: true, notice: start.notice } as never);
+    const lines = started.split("\n");
+    // "The first line" holds the id to answer.
+    expect(lines[0]).toBe("Plannotator Inbox: Ledger rounding bug (msg_new1)");
+    // The capped notice is still the second line, whole (not replaced by the moved fallback).
+    expect(lines[1]).toBe(start.notice);
+    expect(start.notice).not.toContain("reply_to");
+    expect(start.notice.length).toBeLessThanOrEqual(300);
+    // Once, right after the line ending "marked like this one.", then a blank line and the coordinator's words.
+    expect(started.split(reply).length).toBe(2);
+    const at = lines.indexOf(reply);
+    expect(lines[at - 1]).toMatch(/its messages are marked like this one\.$/);
+    expect(lines.slice(at + 1, at + 3)).toEqual(["", "Fix the rounding."]);
+    const tell = coordinatorWakeOf({ coordinator_note: { kind: "tell" } }, "Stop retrying.", "Claude Code")!;
+    expect(inboxWakeText({ type: "reply", id: "msg_note1", thread_id: "msg_flaky", reply_to: "msg_a", subject: "Flaky checkout tests", body: tell.body, moved: true, notice: tell.notice } as never)).not.toContain(reply);
+    // An ordinary thread the person started: no coordinator wake, and its wake does not carry the line.
+    expect(coordinatorWakeOf({ coordinator_note: null }, "Fix the rounding.", "Claude Code")).toBeNull();
+    expect(inboxWakeText({ type: "message", id: "msg_new2", thread_id: "msg_new2", reply_to: null, subject: "Ledger rounding bug", body: "Fix the rounding.", new_thread: true } as never)).not.toContain(reply);
+  });
 });
 
 describe("adopt, release, done", () => {
