@@ -417,7 +417,7 @@ import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
-import { ownStopped } from "./inbox-coordinator-stop";
+import { agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -6194,7 +6194,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     heldStoppedTimer = setTimeout(() => {
       heldStoppedTimer = null;
       const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
-      const key = held.filter((id) => ownStopped(launch.rootRun(id))).sort().join(",");
+      const key = held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",");
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -6206,8 +6206,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     root: (threadId) => store.message(threadId),
     knownAgent: (host) => (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
     projectExists: (id) => store.project(id) !== null,
-    // The agent it started there stopped, and the person did not take the thread over: as stop and restart read it.
-    stopped: (threadId) => ownStopped(launch.rootRun(threadId)),
+    // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
+    stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
     json,
@@ -6225,7 +6225,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return { rows: model.sections.flatMap((section) => section.threads), agents: model.agents.flatMap((group) => group.agents) };
     },
     steps: (threadId) => store.threadSteps(threadId)[0] ?? null,
-    stopped: (threadId) => ownStopped(launch.rootRun(threadId)),
+    stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
     readBody: (req) => readBody(req),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({

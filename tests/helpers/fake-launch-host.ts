@@ -101,14 +101,22 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
   };
   /**
    * The session polls: live, busy or idle; each poll shows new life. An idle spell begins at the first idle poll after a
-   * busy one. A session this host never started or resumed (one started by hand, say, after an Inbox restart) is known
-   * from its first poll, counted from one.
+   * busy one. Only a session this host started or resumed: a name it does not know throws (`pollNew` is the other).
    */
   const poll = (session: string, busy: boolean, at: number) => {
-    if (!sessions.has(session)) sessions.set(session, { ref: session.replace(/^session-/, ""), live: null, state: "running" });
-    const s = sessions.get(session)!;
+    const s = sessions.get(session);
+    if (!s) throw new Error(`fake host: no session ${session} (a session it never started is pollNew's)`);
     const idleSince = busy ? null : s.live?.busy === false ? (s.live.idleSince ?? at) : at;
     s.live = { busy, busySince: busy ? (s.live?.busySince ?? at) : null, polls: (s.live?.polls ?? 0) + 1, idleSince };
+  };
+  /**
+   * The first poll of a session this host never started or resumed (one the person started by hand, say, after an
+   * Inbox restart): known from here, counted from one. A name it already knows throws (that is `poll`).
+   */
+  const pollNew = (session: string, busy: boolean, at: number) => {
+    if (sessions.has(session)) throw new Error(`fake host: ${session} is known already; poll it`);
+    sessions.set(session, { ref: session.replace(/^session-/, ""), live: null, state: "running" });
+    poll(session, busy, at);
   };
   /** The session takes an item as a turn (its connection's `delivered`), without saying busy. */
   const took = (session: string) => {
@@ -124,5 +132,5 @@ export function fakeLaunchHost(options: { adopts?: boolean; agent?: InboxLaunchA
   const ended = (session: string) => {
     sessions.get(session)!.live = null;
   };
-  return { host, calls, poll, took, ask, faults, ended };
+  return { host, calls, poll, pollNew, took, ask, faults, ended };
 }

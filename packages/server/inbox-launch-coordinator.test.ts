@@ -7,7 +7,8 @@
  * relabels it, and it outlives an Inbox restart with the reply it held; a coordinator reaches only the thread root's own
  * launch; a live, idle agent reads as a launch with no line (not "no launch"); Try again refuses a launch that did not fail.
  * Through the coordinator's verbs: a restart's note goes to the root's own session, and once the person took the thread
- * over with a session of their own, restart and stop are refused and nothing is resumed. A kept Stop (the person's or a
+ * over with a session of their own, restart and stop are refused and nothing is resumed, yet the list and `agent` read the thread stopped once the person's
+ * own agent there is (a stopped agent never reads working). A kept Stop (the person's or a
  * coordinator's) is cleared by a poll of the session started again, the first one after an Inbox restart too; a
  * coordinator's Stop outlives a restart as not the person's, so the reply that waited does not start it by itself.
  */
@@ -18,7 +19,9 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
-import { ownStopped, personStoppedRefusal } from "./inbox-coordinator-stop";
+import { doingOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
+import { agentStopped, personStoppedRefusal } from "./inbox-coordinator-stop";
+import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxLaunch } from "./inbox-launch";
 
@@ -57,7 +60,7 @@ async function started(hostOptions: Parameters<typeof fakeLaunchHost>[0] = {}) {
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "ledger", root: folder });
   const fake = fakeLaunchHost(hostOptions);
-  const engine =(host: ReturnType<typeof fakeLaunchHost>) => {
+  const engine = (host: ReturnType<typeof fakeLaunchHost>) => {
     const made = createInboxLaunch({
       store,
       live: { runStateOf: () => null },
@@ -122,7 +125,7 @@ function coordinatorOver(w: Awaited<ReturnType<typeof started>>, engine = w.laun
     now: () => w.clock.now,
   });
   const verb = (name: "stop" | "restart") => run({ verb: name, thread: w.thread.id }, coordinators.get(c.id)!, "ses_coord");
-  return { verb };
+  return { verb, coordinators, c };
 }
 
 /** What the host was asked to start or resume. */
@@ -241,9 +244,51 @@ test("after the person takes the thread over with a session of their own and sto
   await Bun.sleep(150);
   launch.threadRun(thread.id);
   expect(startsOf(fake.calls)).toEqual(["start Ledger rounding bug", "start Ledger rounding bug"]);
-  // The coordinator list reads it as the verbs do: its own agent there is stopped, but the thread is not its stopped one.
   expect(launch.rootRun(thread.id)).toMatchObject({ taken_over: true, run: { state: "stopped" } });
-  expect(ownStopped(launch.rootRun(thread.id))).toBe(false);
+});
+
+test("a thread the person took over reads stopped once their agent is: in the coordinator's list and its agent view, while restart is refused", async () => {
+  const w = await started();
+  const { store, clock, fake, launch, thread, project } = w;
+  // The coordinator's agent (f1) runs on; the person replies in the thread to a new session of their own (f2).
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const mine = await launch.prepare(target, { name: "Ledger rounding bug", body: "Mine.", resolveProject: async () => project });
+  clock.now += 1_000;
+  const { reply } = store.sendReply(thread.id, { words: "Mine.", idempotency_key: "reply-own", to: mine.to, launch: mine.launch, took_over: true });
+  launch.begin(reply);
+  await until(() => store.message(reply.id)!.launch!.session_ref === "f2");
+  fake.poll("session-f2", true, clock.now);
+  const { verb, coordinators, c } = coordinatorOver(w);
+  // What `agent <thread>` reads (inbox-coordinator-agent.ts), with `stopped` as inbox.ts wires it.
+  const doing = () => {
+    const entry = coordinators.get(c.id)!.managed.find((m) => m.thread_id === thread.id)!;
+    const t: CoordinatorThreadIn = { entry, thread: null, row: null, owner: null, agent: null, agentHere: false, steps: null, stopped: agentStopped(launch.threadRun(thread.id)) };
+    return doingOf(t).doing;
+  };
+  expect(doing()).not.toBe("stopped");
+  // The person presses Stop on f2.
+  await w.personStop(launch, mine.launch.id);
+
+  // The list (`stopped_threads`, as inbox.ts wires it) and `agent` read the thread stopped, never working.
+  const routes = createInboxCoordinatorRoutes({
+    on: () => true,
+    coordinators,
+    root: () => null,
+    knownAgent: () => true,
+    projectExists: () => true,
+    stopped: (id) => agentStopped(launch.threadRun(id)),
+    fromDeviceDoor: () => false,
+    readBody: async () => ({}),
+    json: (body, status = 200) => Response.json(body, { status }),
+    serverSession: "srv",
+  });
+  const listed = await routes(new Request("http://127.0.0.1/api/inbox/coordinators", { headers: { "Sec-Fetch-Site": "same-origin" } }), "/api/inbox/coordinators");
+  const wire = (await listed!.json()) as { coordinators: { id: string; stopped_threads?: string[] }[] };
+  expect(wire.coordinators.find((one) => one.id === c.id)!.stopped_threads).toEqual([thread.id]);
+  expect(doing()).toBe("stopped");
+
+  // Its restart still refuses the thread: the person's now.
+  await expect(verb("restart")).rejects.toMatchObject({ code: "person_took_over" });
 });
 
 test("a person's Stop is cleared by a poll from the session started again by hand, with no Inbox restart", async () => {
@@ -266,7 +311,7 @@ test("after an Inbox restart, the first poll of the session started again by han
   // Not polled since the restart: still the person's Stop.
   expect(after.launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
   // The person starts the session by hand: its first poll here, busy.
-  after.host.poll("session-f1", true, clock.now);
+  after.host.pollNew("session-f1", true, clock.now);
   expect(after.launch.threadRun(thread.id)!.run?.state).not.toBe("stopped");
   await until(() => store.message(thread.id)!.launch!.stopped_by_person_at === undefined);
   expect(personStoppedRefusal(after.launch.rootRun(thread.id))).toBeNull();
@@ -291,7 +336,7 @@ test("a coordinator's Stop outlives an Inbox restart, as not the person's: the r
   const after = fresh();
   expect(after.launch.threadRun(thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: false });
   expect(personStoppedRefusal(after.launch.rootRun(thread.id))).toBeNull();
-  expect(ownStopped(after.launch.rootRun(thread.id))).toBe(true);
+  expect(agentStopped(after.launch.threadRun(thread.id))).toBe(true);
   await Bun.sleep(150);
   after.launch.threadRun(thread.id);
   expect(startsOf(after.host.calls)).toEqual([]);

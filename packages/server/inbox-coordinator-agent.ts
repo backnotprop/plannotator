@@ -57,7 +57,10 @@ export interface CoordinatorAgentDeps {
   list: () => { rows: InboxListRow[]; agents: InboxAgent[] };
   /** A thread's latest checklist. */
   steps: (threadId: string) => InboxSteps | null;
-  /** Its agent was stopped and has not started again (the launch engine's run line). Absent: never read as stopped. */
+  /**
+   * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
+   * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
+   */
   stopped?: (threadId: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */

@@ -48,11 +48,12 @@ export function personStoppedRefusal(launch: { run: InboxRun | null } | null): I
 }
 
 /**
- * The agent the coordinator started in the thread is stopped now, and the thread is still its (the person did not take
- * it over with a session of their own): what the coordinator list reads as its stopped thread, and what restart acts on.
+ * The thread's agent is stopped now: its newest launch, whoever started it and whoever stopped it. What the
+ * coordinator's list (`stopped_threads`) and `agent` read, so a stopped agent never reads as working. Only stop and
+ * restart read the root's own launch, and refuse a thread the person took over (`person_took_over`).
  */
-export function ownStopped(root: ReturnType<CoordinatorLaunches["root"]>): boolean {
-  return !!root && !root.taken_over && root.run?.state === "stopped";
+export function agentStopped(newest: ReturnType<CoordinatorLaunches["run"]>): boolean {
+  return newest?.run?.state === "stopped";
 }
 
 export interface CoordinatorStopDeps {
@@ -102,8 +103,8 @@ export function createCoordinatorStop(deps: CoordinatorStopDeps) {
 
   const restart = async (c: InboxCoordinator, threadId: string, words: string | null) => {
     const launch = started(c, threadId);
-    // The person's Stop, of the root's own session or of the thread's newest.
-    const refusal = personStoppedRefusal(launch) ?? personStoppedRefusal(deps.launches.run(threadId));
+    // The person's Stop. Not taken over (`started`), the root's own launch is the thread's newest: one read is both.
+    const refusal = personStoppedRefusal(launch);
     if (refusal) throw refusal;
     const run = launch.run;
     if (!run) throw new InboxError("not_stopped", `The agent of ${threadId} is not stopped, so there is nothing to restart. \`agent ${threadId}\` says what it is doing; a tell gives it words.`);
