@@ -284,7 +284,8 @@ import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
-import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
+import { inboxTabCount, setAppBadge, useOpenThreadName, useTabCount } from './tabCount';
+import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
@@ -299,7 +300,7 @@ import { setSessionLabels } from './sessionLabels';
 import { setSessionTitles } from './sessionTitles';
 import { setReviewSkillsDiagrams } from './skills';
 import { SIDEBAR_OPEN_COOKIE, HIDE_AWAY_MACHINES_COOKIE, COMPOSE_LAST_COOKIE, DRAFTS_REFRESH_MS, EMPTY_SET, REFRESH_SPIN_MS, RECONNECT_SAY_GAP_MS, AGENTS_SESSIONS_REFRESH_MS, SEEN_RETRIES, SEEN_RETRY_MS, LOOK_RECORD_WAIT_MS, RECORD_PAUSE_MS, WHATS_NEW_RETRIES, WHATS_NEW_RETRY_MS, WHATS_NEW_RELEASES_RETRIES, WHATS_NEW_RELEASES_RETRY_MS, UNSENT_TOAST_MS } from './app/constants';
-import { layerClosed, readRoute, routeOf, type Route } from './app/route';
+import { guideRoute, layerClosed, pictureRoute, readRoute, routeOf, type Route } from './app/route';
 import { hashOf, writeRoute } from './app/writeRoute';
 import { useCombinedHead } from './app/useCombinedHead';
 import { useCookieSwitch } from './app/useCookieSwitch';
@@ -423,7 +424,7 @@ function Inbox() {
   const faviconBadgeHref = useInboxFaviconBadgeHref();
   const faviconInUse = useInboxFavicon();
   const tabCount = useMemo(() => (latest ? inboxTabCount(latest.sections) : 0), [latest]);
-  useTabCount(tabCount, faviconHref, faviconBadgeHref);
+  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(route.thread ?? null));
   // The installed app's badge is shared by every window: only a window that has read a list writes it.
   useEffect(() => {
     if (latest) setAppBadge(tabCount);
@@ -2359,11 +2360,10 @@ function Inbox() {
   // A window too narrow for two panes (an iPad in portrait, a narrow desktop window): the pane on top covers the one under it (stack.ts).
   // The docked sidebar folded on screen for room, the person's choice unchanged (‹ Inbox from a file, leaving full screen, Open to the side): panes/sidebarHold.ts.
   const { held: sidebarHeld, setHeld: setSidebarHeld, holdIfTight: holdSidebarIfTight } = useSidebarHold(rootRef, routeRef, route, windowPanes.columns, sidebarOpen);
-  // The thread in full screen (a click on the list column's edge, or Enter on it): the sidebar and the list hide, without
-  // writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a
-  // notification, a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts
-  // as full screen (`full` below), so widening it again returns to full screen.
-  const [threadFull, setThreadFull] = useState(false);
+  // The thread in full screen (a click on the list column's edge, or Enter on it; a thread's own tab opens in it, threadTab.ts): the sidebar and the
+  // list hide, without writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a notification,
+  // a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts as full screen (`full` below), so widening it returns to it.
+  const [threadFull, setThreadFull] = useThreadTabFull(route.thread ?? null);
   useEffect(() => {
     if (!route.thread) setThreadFull(false);
   }, [route.thread]);
@@ -4873,7 +4873,7 @@ function Inbox() {
       }}
       onOpenCard={boardEnabled ? (cardId) => go({ page: 'board', project: null, thread: null, board: 'lanes', card: cardId }) : undefined}
       onNewReview={(pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener)} onReviewLocal={(review, opener) => openCompose({ review }, opener)}
-      onOpenGuide={(id, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, guide: messageId })} onOpenPicture={(id, attachmentId, messageId) => go({ page: 'inbox', reviews: { project, view }, project: null, thread: id, ...(attachmentId ? { file: { id: attachmentId, version: 'current', focus: null, view: 'side' } } : { msg: messageId }) })}
+      onOpenGuide={(id, messageId) => go(guideRoute({ project, view }, id, messageId))} onOpenPicture={(id, attachmentId, messageId) => go(pictureRoute({ project, view }, id, attachmentId, messageId))}
       prsSummary={sheetHead}
       onToast={showToast}
       onPullRequests={() => go({ page: 'prs', project, view, thread: null })}
@@ -5168,10 +5168,10 @@ function Inbox() {
     const stack = stacks.find((s) => s.id === route.stack || s.layers.some((l) => l.key === route.stack)) ?? null;
     main = (
       <StackPage
-        stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack}
-        loading={!sheetPulls.model} board={sheetPulls.model}
+        stack={stack && stack.layers.some(inboxPullIsOpen) ? stack : null} id={route.stack} loading={!sheetPulls.model} board={sheetPulls.model} phone={phone}
         repoLabel={stack ? (repoLabels(stacks).get(`${stack.host}/${stack.repo}`.toLowerCase()) ?? stack.repo) : null}
-        phone={phone}
+        review={{ onNewReview: (pick, opener, ask) => openCompose({ review: ask ? { pick, ask } : { pick } }, opener), onOpenThread: sheetShared.onOpenThread, onAsked: sheetPulls.reload, reviews: pulls.reviews,
+          onOpenGuide: (id, guide) => go(guideRoute(reviewsScope(), id, guide)), onOpenPicture: (id, file, msg) => go(pictureRoute(reviewsScope(), id, file, msg)) }}
         onBack={() => close(prsHome(route))}
         onOpenLayer={(pull, scope) => go({ ...route, layer: pull.key, scope: scope ?? 'layer', prsFrom: 'stack' })}
       />

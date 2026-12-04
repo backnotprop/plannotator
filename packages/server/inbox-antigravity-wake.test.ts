@@ -20,7 +20,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createInboxAntigravityWake, unwrapWindowsAgentApiShim, type InboxAntigravityWake } from "./inbox-antigravity-wake";
 import { INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT, INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT, antigravityHandsOver, replyNextStepText } from "./inbox-mcp";
-import { createFakeAgy, type FakeAgy } from "../../tests/helpers/fake-agy";
+import { createFakeAgy, createFakeAgyConversationServer, type FakeAgy } from "../../tests/helpers/fake-agy";
 
 const CONVERSATION = "6640fa39-c263-49df-b314-312ed85b242f";
 const CLI_CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
@@ -465,5 +465,72 @@ describe("Windows agentapi shim unwrapping", () => {
     await wake.sweep();
     expect(calls.some((argv) => argv[0] === nativeShim && argv[1] === "send-message")).toBe(true);
     expect(store.message(reply2.id)!.delivery).toMatchObject({ host: "antigravity", session: CONVERSATION });
+  });
+});
+
+describe("its title (issue #4349)", () => {
+  test("asked of the server the lookup found, with that server's token; each conversation its own; the found hook fires", async () => {
+    const w = world();
+    const standIn = createFakeAgyConversationServer(APP_TOKEN);
+    try {
+      w.fake.server(standIn.address, { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION, CLI_CONVERSATION] });
+      w.fake.hub("app", standIn.port, APP_TOKEN);
+      standIn.set(CONVERSATION, { title: "Add jitter to fern-api retries", summary: "Retry Jitter For Fern API" });
+      standIn.set(CLI_CONVERSATION, { summary: "Write retry docs" });
+      const found: string[] = [];
+      const wake = createInboxAntigravityWake({
+        store: w.store,
+        environment: createAgentEnvironmentFor({ platform: "linux", homeDir: w.fake.home, env: { PATH: "/usr/bin:/bin", HOME: w.fake.home } }),
+        commandOf,
+        appClients: [],
+        waitCheckMs: 50,
+        onFound: (session) => found.push(session),
+      });
+      wakes.push(wake);
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(true);
+      expect(await wake.wakes("antigravity", CLI_CONVERSATION, meta(CLI_CONVERSATION, "antigravity"))).toBe(true);
+      expect(found).toContain(CONVERSATION);
+      expect(await wake.title(CONVERSATION)).toEqual({ label: "Add jitter to fern-api retries", title: "Retry Jitter For Fern API" });
+      expect(await wake.title(CLI_CONVERSATION)).toEqual({ title: "Write retry docs" });
+      const asked = standIn.requests();
+      expect(asked.every((r) => r.tokenOk && r.path === "/product.v1.ConversationService/GetConversation")).toBe(true);
+      expect(asked.map((r) => r.conversation)).toEqual([CONVERSATION, CLI_CONVERSATION]);
+      expect(w.logs.join("\n")).not.toContain(APP_TOKEN);
+    } finally {
+      standIn.stop();
+    }
+  });
+
+  test("a lookup that no longer finds its server forgets that server: its old port and token are never asked", async () => {
+    const w = world();
+    const standIn = createFakeAgyConversationServer(APP_TOKEN);
+    try {
+      w.fake.server(standIn.address, { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
+      w.fake.hub("app", standIn.port, APP_TOKEN);
+      standIn.set(CONVERSATION, { summary: "Write retry docs" });
+      const wake = w.start();
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(true);
+      expect(await wake.title(CONVERSATION)).toEqual({ title: "Write retry docs" });
+      // The App restarts on another port with another token; its old server no longer answers for it.
+      w.fake.server(standIn.address, { up: false, token: APP_TOKEN, product: "app", conversations: [] });
+      w.fake.server("localhost:57931", { up: true, token: "new-token-0123456789abcdef", product: "app", conversations: [] });
+      w.fake.hub("app", 57931, "new-token-0123456789abcdef");
+      expect(await wake.wakes("antigravity", CONVERSATION, meta(CONVERSATION, "antigravity"))).toBe(false);
+      const asked = standIn.requests().length;
+      // The old server is not asked (the name it gave a moment ago stands, inbox-antigravity-title.ts).
+      expect(await wake.title(CONVERSATION)).toEqual({ title: "Write retry docs" });
+      expect(standIn.requests()).toHaveLength(asked);
+    } finally {
+      standIn.stop();
+    }
+  });
+
+  test("no server found and no files: no title, at once", async () => {
+    const w = world();
+    const wake = w.start();
+    const started = Date.now();
+    expect(await wake.title(CONVERSATION)).toBeNull();
+    expect(await wake.title("not-a-conversation")).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

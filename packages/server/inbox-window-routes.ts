@@ -50,6 +50,8 @@ export const ROUTE_FILES = [
   'packages/server/inbox-combine.ts',
   'packages/server/inbox-comment-drafts.ts',
   'packages/server/inbox-compose.ts',
+  'packages/server/inbox-coordinator-routes.ts',
+  'packages/server/inbox-coordinator-agent.ts',
   'packages/server/inbox-decision-export.ts',
   'packages/server/inbox-decision-post.ts',
   'packages/server/inbox-devices.ts',

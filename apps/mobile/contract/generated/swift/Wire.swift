@@ -5496,17 +5496,19 @@ public enum InboxInlineImageCaptured: Codable, Hashable, Sendable, RawRepresenta
 public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
   case claudeCode
   case codex
+  case mistralVibe
   case opencode
   case pi
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxLaunchAgent] = [.claudeCode, .codex, .opencode, .pi]
+  public static let known: [InboxLaunchAgent] = [.claudeCode, .codex, .mistralVibe, .opencode, .pi]
 
   public init(rawValue: String) {
     switch rawValue {
     case "claude-code": self = .claudeCode
     case "codex": self = .codex
+    case "mistral-vibe": self = .mistralVibe
     case "opencode": self = .opencode
     case "pi": self = .pi
     default: self = .unknown(rawValue)
@@ -5517,6 +5519,7 @@ public enum InboxLaunchAgent: Codable, Hashable, Sendable, RawRepresentable {
     switch self {
     case .claudeCode: return "claude-code"
     case .codex: return "codex"
+    case .mistralVibe: return "mistral-vibe"
     case .opencode: return "opencode"
     case .pi: return "pi"
     case .unknown(let value): return value
@@ -12818,6 +12821,7 @@ public struct ProjectFolder: Codable, Hashable, Sendable {
   public var machine: String?
   public var combined: [ProjectFolderCombinedItem]?
   public var picture: Double?
+  public var look: ProjectFolderLook?
   public var repoHost: String?
   public var repoForge: ProjectFolderRepoForge?
   public var tags: [String]?
@@ -12832,9 +12836,9 @@ public struct ProjectFolder: Codable, Hashable, Sendable {
   /// Fields this app does not know: kept, and written back when encoded.
   public var unknownFields: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["threads", "unread", "listed", "archived", "machine", "combined", "picture", "repo_host", "repo_forge", "tags", "id", "key", "name", "root", "created_at", "display_name", "merged_into", "separated_from"]
+  static let knownKeys: Set<String> = ["threads", "unread", "listed", "archived", "machine", "combined", "picture", "look", "repo_host", "repo_forge", "tags", "id", "key", "name", "root", "created_at", "display_name", "merged_into", "separated_from"]
 
-  public init(threads: Double, unread: Double, listed: Double? = nil, archived: Double? = nil, machine: String? = nil, combined: [ProjectFolderCombinedItem]? = nil, picture: Double? = nil, repoHost: String? = nil, repoForge: ProjectFolderRepoForge? = nil, tags: [String]? = nil, id: ProjectID, key: String, name: String, root: String, createdAt: String, displayName: String? = nil, mergedInto: String? = nil, separatedFrom: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+  public init(threads: Double, unread: Double, listed: Double? = nil, archived: Double? = nil, machine: String? = nil, combined: [ProjectFolderCombinedItem]? = nil, picture: Double? = nil, look: ProjectFolderLook? = nil, repoHost: String? = nil, repoForge: ProjectFolderRepoForge? = nil, tags: [String]? = nil, id: ProjectID, key: String, name: String, root: String, createdAt: String, displayName: String? = nil, mergedInto: String? = nil, separatedFrom: String? = nil, unknownFields: [String: JSONValue] = [:]) {
     self.threads = threads
     self.unread = unread
     self.listed = listed
@@ -12842,6 +12846,7 @@ public struct ProjectFolder: Codable, Hashable, Sendable {
     self.machine = machine
     self.combined = combined
     self.picture = picture
+    self.look = look
     self.repoHost = repoHost
     self.repoForge = repoForge
     self.tags = tags
@@ -12865,6 +12870,7 @@ public struct ProjectFolder: Codable, Hashable, Sendable {
     self.machine = try c.decodeIfPresent(String.self, forKey: WireKey("machine"))
     self.combined = try c.decodeIfPresent([ProjectFolderCombinedItem].self, forKey: WireKey("combined"))
     self.picture = try c.decodeIfPresent(Double.self, forKey: WireKey("picture"))
+    self.look = try c.decodeIfPresent(ProjectFolderLook.self, forKey: WireKey("look"))
     self.repoHost = try c.decodeIfPresent(String.self, forKey: WireKey("repo_host"))
     self.repoForge = try c.decodeIfPresent(ProjectFolderRepoForge.self, forKey: WireKey("repo_forge"))
     self.tags = try c.decodeIfPresent([String].self, forKey: WireKey("tags"))
@@ -12888,6 +12894,7 @@ public struct ProjectFolder: Codable, Hashable, Sendable {
     try c.encodeIfPresent(self.machine, forKey: WireKey("machine"))
     try c.encodeIfPresent(self.combined, forKey: WireKey("combined"))
     try c.encodeIfPresent(self.picture, forKey: WireKey("picture"))
+    try c.encodeIfPresent(self.look, forKey: WireKey("look"))
     try c.encodeIfPresent(self.repoHost, forKey: WireKey("repo_host"))
     try c.encodeIfPresent(self.repoForge, forKey: WireKey("repo_forge"))
     try c.encodeIfPresent(self.tags, forKey: WireKey("tags"))
@@ -12932,6 +12939,39 @@ public struct ProjectFolderCombinedItem: Codable, Hashable, Sendable {
     try c.encode(self.id, forKey: WireKey("id"))
     try c.encode(self.name, forKey: WireKey("name"))
     try c.encode(self.root, forKey: WireKey("root"))
+    try WireKey.write(unknownFields, to: &c)
+  }
+}
+
+public struct ProjectFolderLook: Codable, Hashable, Sendable {
+  public var hue: Double
+  public var glyph: String?
+  public var face: String?
+  /// Fields this app does not know: kept, and written back when encoded.
+  public var unknownFields: [String: JSONValue] = [:]
+
+  static let knownKeys: Set<String> = ["hue", "glyph", "face"]
+
+  public init(hue: Double, glyph: String? = nil, face: String? = nil, unknownFields: [String: JSONValue] = [:]) {
+    self.hue = hue
+    self.glyph = glyph
+    self.face = face
+    self.unknownFields = unknownFields
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: WireKey.self)
+    self.hue = try c.decode(Double.self, forKey: WireKey("hue"))
+    self.glyph = try c.decodeIfPresent(String.self, forKey: WireKey("glyph"))
+    self.face = try c.decodeIfPresent(String.self, forKey: WireKey("face"))
+    self.unknownFields = try WireKey.rest(of: c, known: Self.knownKeys)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: WireKey.self)
+    try c.encode(self.hue, forKey: WireKey("hue"))
+    try c.encodeIfPresent(self.glyph, forKey: WireKey("glyph"))
+    try c.encodeIfPresent(self.face, forKey: WireKey("face"))
     try WireKey.write(unknownFields, to: &c)
   }
 }

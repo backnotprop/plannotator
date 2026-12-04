@@ -816,6 +816,112 @@ describe("hide (Reviews' and the board's Hide; inbox-pull-hidden.ts)", () => {
     expect((await threadRows(w.base)).some((row) => row.thread_id === handed)).toBe(true);
   });
 
+  /** The forge calls from `from` on that name the repository: a search scoped to it, or a read of one of its PRs. */
+  const naming = (w: { forge: Forge }, from = 0) => w.forge.calls.slice(from).filter((c) => c.args.some((a) => a.includes("repo:northwind/billing-svc") || a.includes("repos/northwind/billing-svc/")));
+  const untilRead = async (w: { pulls: (query?: string) => Promise<Response> }, query: string) => {
+    let answer = await listed(w, query);
+    for (let i = 0; i < 100 && answer.hosts.some((h) => h.others_pending); i++) {
+      await Bun.sleep(10);
+      answer = await listed(w, query);
+    }
+    return answer;
+  };
+
+  /** Its PRs' node ids (a details read goes by them, never by repository). */
+  const detailsOf = (w: { forge: Forge }, from = 0) => w.forge.calls.slice(from).flatMap((c) => [...(c.args.find((a) => a.startsWith("query=query InboxPullsDetails")) ?? "").matchAll(/"(PR_billing_\d+)"/g)].map((m) => m[1]!));
+  const withIds = () => {
+    const answer = everywhere();
+    for (const search of Object.values(answer.data)) {
+      for (const node of (search as { nodes?: Record<string, unknown>[] }).nodes ?? []) {
+        if ((node.repository as { nameWithOwner: string }).nameWithOwner === "northwind/billing-svc") node.id = `PR_billing_${node.number}`;
+      }
+    }
+    return answer;
+  };
+
+  test("a hidden repository is not read: the board's, the list's and Reviews' reads name it nowhere, read none of its PRs' details and judge none of them; Show again reads it again", async () => {
+    const runs: RiskRun[] = [];
+    const w = await world({
+      codeReview: true,
+      answer: withIds(),
+      config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
+      pullRisk: { run: async (run) => (runs.push(run), { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
+    });
+    await w.send("Starting on the billing service.", "first");
+    const REPO = "github.com/northwind/billing-svc";
+    expect((await call(w.base, { hide_repos: [{ key: REPO, label: "billing-svc" }] })).status).toBe(200);
+    const board = await untilRead(w, "?everywhere=1");
+    await untilRead(w, "");
+    const rows = await reviews(w.base);
+    await Bun.sleep(100);
+    expect(naming(w)).toEqual([]);
+    expect(detailsOf(w)).toEqual([]);
+    expect(runs).toEqual([]);
+    expect(board.pulls.some((p) => p.key.startsWith(`${REPO}#`))).toBe(false);
+    expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith(`${REPO}#`)))).toBe(false);
+    expect(rows.hidden_repos?.map((r) => r.key)).toEqual([REPO]);
+
+    expect((await call(w.base, { show_repos: [REPO] })).status).toBe(200);
+    const back = w.forge.calls.length;
+    const again = await untilRead(w, "?everywhere=1");
+    expect(naming(w, back).length).toBeGreaterThan(0);
+    expect(again.pulls.some((p) => p.key === KEY)).toBe(true);
+    // The same reads, shown again: its PRs' details are read and its PRs judged (what the empty answers above rule out).
+    expect(detailsOf(w, back)).toContain("PR_billing_412");
+    for (let i = 0; i < 100 && runs.length === 0; i++) await Bun.sleep(20);
+    expect(runs.length).toBeGreaterThan(0);
+  });
+
+  /** A world whose risk judgments of the billing repository run until `release`. */
+  const heldRisk = async () => {
+    let release!: () => void;
+    const held = new Promise<void>((done) => (release = done));
+    const runs: RiskRun[] = [];
+    const w = await world({
+      codeReview: true,
+      answer: everywhere(),
+      config: { inboxPullRisk: { rules: "Anything in billing.", provider: "pi-sdk", model: "a/claude-sonnet-5" } },
+      pullRisk: { run: async (run) => (runs.push(run), await held, { text: '{"risk":"high","why":"It changes the retry schedule."}' }), agents: () => [{ id: "pi-sdk", label: "Pi" }], listModels: async () => [] },
+    });
+    await w.send("Starting on the billing service.", "first");
+    await w.pulls();
+    for (let i = 0; i < 100 && runs.length === 0; i++) await Bun.sleep(20);
+    expect(runs.length).toBeGreaterThan(0);
+    const risk = async () => (await (await fetch(`${w.base}/api/inbox/pulls/risk`)).json()) as InboxPullRiskAnswer;
+    const settled = async () => {
+      release();
+      let answer = await risk();
+      for (let i = 0; i < 100 && answer.pending > 0; i++) answer = (await Bun.sleep(20), await risk());
+      return answer;
+    };
+    return { w, settled };
+  };
+
+  test("a hide write that changes no repository's state forgets nothing: a judgment running across it is kept", async () => {
+    const { w, settled } = await heldRisk();
+    // Show again of a repository not hidden (a second window's stale list, an Undo of nothing).
+    expect((await call(w.base, { show_repos: ["github.com/northwind/billing-svc"] })).status).toBe(200);
+    expect((await settled()).judgments[KEY]?.level).toBe("high");
+  });
+
+  test("a repository really hidden and shown again: a judgment running across it is kept nowhere (the head it read may be stale)", async () => {
+    const { w, settled } = await heldRisk();
+    const REPO = "github.com/northwind/billing-svc";
+    expect((await call(w.base, { hide_repos: [{ key: REPO, label: "billing-svc" }] })).status).toBe(200);
+    expect((await call(w.base, { show_repos: [REPO] })).status).toBe(200);
+    expect((await settled()).judgments[KEY]).toBeUndefined();
+  });
+
+  test("a PR hidden on its own: its repository is still read", async () => {
+    const w = await world({ codeReview: true, answer: everywhere() });
+    await w.send("Starting on the billing service.", "first");
+    expect((await call(w.base, { hide: [{ key: KEY, title: "PR 412", url: "https://github.com/northwind/billing-svc/pull/412" }] })).status).toBe(200);
+    const rows = await reviews(w.base);
+    expect(naming(w).length).toBeGreaterThan(0);
+    expect(rows.rows.some((row) => row.pull_keys.some((k) => k.startsWith("github.com/northwind/billing-svc#") && k !== KEY))).toBe(true);
+    expect(rows.rows.some((row) => row.pull_keys.includes(KEY))).toBe(false);
+  });
+
   test("the Inbox list: a pinned thread is never left out", async () => {
     const { w, handed } = await handedAndHidden();
     const pin = await fetch(`${w.base}/api/inbox/threads/${handed}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pinned: true }) });
@@ -2534,6 +2640,13 @@ describe("Mine, To review and Others (the list's filters)", () => {
 describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the end)", () => {
   const PR412 = "github.com/northwind/billing-svc#412";
   const SHA412 = "412".padStart(40, "a");
+  /** What the forge says of the PR now (an approval asks it first, as Merge does): open, at `sha`. */
+  const forgeHead = (w: { forge: Forge }, sha: string, endpoint = "repos/northwind/billing-svc/pulls/412") => {
+    w.forge.rest = (cli, args) =>
+      args.length === 4 && args[0] === "api" && args[3] === endpoint
+        ? { stdout: JSON.stringify(cli === "glab" ? { state: "opened", sha } : { state: "open", head: { sha } }), stderr: "", exitCode: 0 }
+        : null;
+  };
 
   test("GitHub: one review on the PR, pinned to the commit read, as the review app's provider posts it", async () => {
     const w = await world({ codeReview: true });
@@ -2557,6 +2670,7 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     await w.send("Ready.", "posting");
     await w.pulls();
     const review = { key: PR412, head_sha: SHA412, action: "approve", body: "Ship it." };
+    forgeHead(w, SHA412);
     expect((await w.review(review)).status).toBe(200);
     const again = await w.review(review);
     expect(again.status).toBe(409);
@@ -2572,11 +2686,33 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
     await w.pulls();
     expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "One question." })).status).toBe(200);
     expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
+    forgeHead(w, SHA412);
     expect((await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" })).status).toBe(200);
     const marks = ((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed!;
     expect(Object.keys(marks)).toEqual([PR412]);
     expect(marks[PR412]!.sha).toBe(SHA412);
     expect(((await (await fetch(`${w.base}/api/inbox/reviews`)).json()) as InboxReviewsAnswer).marked_reviewed).toEqual(marks);
+  });
+
+  test("approve asks the forge first, as Merge does: a push since (even at the list's head), an older commit still on the PR, or a forge that can't say approves nothing and marks nothing", async () => {
+    const w = await world({ codeReview: true });
+    await w.send("Ready.", "posting");
+    await w.pulls();
+    const pushed = "b".repeat(40);
+    forgeHead(w, pushed);
+    const moved = await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" });
+    expect(moved.status).toBe(409);
+    expect(await moved.json()).toMatchObject({ code: "pull_moved", error: "This pull request has new commits since you read it." });
+    expect(w.forge.calls.some((c) => c.args.length === 4 && c.args[3] === "repos/northwind/billing-svc/pulls/412")).toBe(true);
+    // An older commit GitHub would still take a review at: a comment posts there, an approval does not.
+    w.forge.prCommits = [SHA412, pushed];
+    expect((await w.review({ key: PR412, head_sha: SHA412, action: "comment", body: "On what I read." })).status).toBe(200);
+    expect(w.post.calls).toHaveLength(1);
+    w.forge.rest = undefined;
+    const unread = await w.review({ key: PR412, head_sha: SHA412, action: "approve", body: "" });
+    expect(((await unread.json()) as { code: string }).code).toBe("pull_head_unknown");
+    expect(w.post.calls).toHaveLength(1);
+    expect(((await (await w.pulls()).json()) as InboxPullsAnswer).marked_reviewed).toEqual({});
   });
 
   test("Mark reviewed and Mark not reviewed (POST /pulls/reviewed): stamped with the commit the window showed over a newer list head, the list's head when it sent none, kept in the file, gone when taken off", async () => {
@@ -2682,6 +2818,7 @@ describe("Post to GitHub/GitLab (the owner's answer C: the person chooses at the
       cmd === "glab" && args[1] === "projects/northwind%2Fdata%2Fledger/merge_requests/61" && args.length === 2
         ? { stdout: JSON.stringify({ diff_refs: { base_sha: "c".repeat(40), start_sha: "d".repeat(40), head_sha: sha } }), stderr: "", exitCode: 0 }
         : { stdout: "{}", stderr: "", exitCode: 0 };
+    forgeHead(w, sha, "projects/northwind%2Fdata%2Fledger/merge_requests/61");
     const res = await w.review({ key, head_sha: sha, action: "approve", body: "Looks right.", fileComments: [{ path: "ledger.py", line: 4, side: "RIGHT", body: "Nit." }] });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { submission: { status: string } }).submission.status).toBe("complete");

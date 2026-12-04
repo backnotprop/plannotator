@@ -23,7 +23,6 @@ import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { inboxApi } from '../api';
-import { InboxApiError } from '../apiError';
 import { forgeName, hostName } from '../pulls/labels';
 import { pullsEmptyWords, pullsNotices } from '../pulls/notices';
 import { pullFilterEmptyWords } from '../pulls/model';
@@ -41,6 +40,9 @@ import { cantMergeLine, confirmWords, farMergeLine, mergeHint, mergePlan, notMer
 import { CLOSE_UNDO_MS, closedToast, doneLine, reopenRefusedForGood, runningWords, toastLead, type BulkVerb, type RunOutcome } from './bulkClose';
 import { dropEnded, keepClosed, putBackClosed, takeClosed } from './closedUndo';
 import { ClosedLines } from './ClosedLines';
+import { approveConfirmWords, approvePlan } from './bulkApprove';
+import { approveOne, marksBeforeClose, mergeOne, restoreClosedMarks, runEach as runInTurn, useBulkRun, useDeliberateConfirm } from './bulkActions';
+import { BulkConfirmList } from './BulkConfirmList';
 import { useBarFit } from './useBarFit';
 import { ALREADY_HEADING, ALREADY_LEAD, alreadyPart, groupPart, notStartedLine, reviewPlan, startButtonWords, startedHeading, startedLead, startedToast, startingWords, stoppedToast, untiedLine, type ReviewReport } from './bulkReview';
 import { retryTies, startReview } from './startReviews';
@@ -450,12 +452,18 @@ export function SheetPage(props: SheetPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, chosenKey, order.join('\n')]);
   const plan = useMemo(() => mergePlan(pickedPulls, (key) => stackOf.get(key) ?? null), [pickedPulls, stackOf]);
+  // Approve N (bulkApprove.ts): the same picks, approved one at a time as the PR page approves one.
+  const approving = useMemo(() => approvePlan(pickedPulls, props.model?.machines), [pickedPulls, props.model?.machines]);
   // A refresh can replace a selected PR's head or change where the merge will run.
-  const mergeTargets = JSON.stringify(plan.merge.map(({ key, head_sha, base, machine }) => [key, head_sha, base, machine]));
+  const targetsOf = (list: readonly InboxPull[]) => JSON.stringify(list.map(({ key, head_sha, base, machine }) => [key, head_sha, base, machine]));
+  const mergeTargets = targetsOf(plan.merge);
   const picksChanged = (bulk.at === 'confirm' || bulk.at === 'report' || bulk.at === 'reviewed') && bulk.keys !== chosenKey;
-  const targetsChanged = bulk.at === 'confirm' && bulk.targets !== mergeTargets;
-  const live: BulkPhase = picksChanged || targetsChanged ? { at: 'idle' } : bulk;
-  const busy = live.at === 'running';
+  const targetsChanged = bulk.at === 'confirm' && bulk.targets !== (bulk.verb === 'approve' ? targetsOf(approving.approve) : mergeTargets);
+  // A phone's sheet has no Approve (its one row keeps main's set): an Approve armed on a wider window drops with it.
+  const approveGone = phone && bulk.at === 'confirm' && bulk.verb === 'approve';
+  const live: BulkPhase = picksChanged || targetsChanged || approveGone ? { at: 'idle' } : bulk;
+  const run = useBulkRun();
+  const busy = live.at === 'running' || run !== null;
   useEffect(() => {
     if (bulk.at === 'confirm' && live.at === 'idle') setBulk({ at: 'idle' });
   }, [bulk.at, live.at]);
@@ -470,22 +478,9 @@ export function SheetPage(props: SheetPageProps) {
     waiting.current += 1;
     runs.current = waiting.current === 1 ? start() : runs.current.then(start, start);
   };
-  /** Each PR in turn; a refusal keeps its words and is never sent again by itself. */
-  const runEach = async (verb: BulkVerb, list: readonly InboxPull[], send: (pull: InboxPull) => Promise<unknown>, went: (pull: InboxPull) => void): Promise<RunOutcome[]> => {
-    const outcomes: RunOutcome[] = [];
-    for (let i = 0; i < list.length; i++) {
-      const pull = list[i]!;
-      setBulk({ at: 'running', verb, done: i + 1, total: list.length });
-      try {
-        await send(pull);
-        outcomes.push({ pull, ok: true });
-        went(pull);
-      } catch (cause) {
-        outcomes.push({ pull, ok: false, why: cause instanceof Error && cause.message ? cause.message : verb === 'merge' ? 'The merge didn’t go.' : 'It didn’t go.', code: cause instanceof InboxApiError ? cause.code : undefined });
-      }
-    }
-    return outcomes;
-  };
+  /** Each PR in turn, after any run in the window before it (bulkActions.ts); a refusal keeps its words and is never sent again by itself. */
+  const runEach = (verb: BulkVerb, list: readonly InboxPull[], send: (pull: InboxPull) => Promise<unknown>, went: (pull: InboxPull) => void): Promise<RunOutcome[]> =>
+    runInTurn(verb, list, send, went, (done, total) => setBulk({ at: 'running', verb, done, total }));
   /** After a run: what went leaves the picks (or, for Undo, is picked again), the report says each, the list is read again. */
   const report = (verb: BulkVerb, outcomes: RunOutcome[], skipped: MergePlan['skip'], picks: ReadonlySet<string>) => {
     setPicked(picks);
@@ -496,9 +491,16 @@ export function SheetPage(props: SheetPageProps) {
   /** Merge: one at a time through the popover's own route, which asks the forge again and pins the head the person saw. */
   const runMerge = (list: InboxPull[], skipped: MergePlan['skip']) =>
     queue(async () => {
-      const outcomes = await runEach('merge', list, (pull) => inboxApi.pullMerge(pull.key, pull.head_sha!, pull.machine ?? null), (pull) => setMergedHere((was) => new Map(was).set(pull.key, new Date().toISOString())));
+      const outcomes = await runEach('merge', list, mergeOne, (pull) => setMergedHere((was) => new Map(was).set(pull.key, new Date().toISOString())));
       const merged = new Set(outcomes.filter((o) => o.ok).map((o) => o.pull.key));
       report('merge', outcomes, skipped, new Set([...chosen].filter((key) => !merged.has(key))));
+    });
+  /** Approve: one at a time through the PR page's own approval, at the head the person saw; it marks each reviewed. */
+  const runApprove = (list: InboxPull[], skipped: MergePlan['skip']) =>
+    queue(async () => {
+      const outcomes = await runEach('approve', list, approveOne, () => {});
+      const approved = new Set(outcomes.filter((o) => o.ok).map((o) => o.pull.key));
+      report('approve', outcomes, skipped, new Set([...chosen].filter((key) => !approved.has(key))));
     });
   /**
    * Close (no confirm: the count with Undo is the pause, the owner's pick): each pick in turn, the host asked first. What
@@ -507,6 +509,8 @@ export function SheetPage(props: SheetPageProps) {
    */
   const runClose = (list: InboxPull[]) =>
     queue(async () => {
+      // Their docket places and Reviewed marks, before the server forgets them: Undo puts them back.
+      const marks = marksBeforeClose(list);
       let firstAt = 0;
       const outcomes = await runEach('close', list, (pull) => inboxApi.pullClose(pull.key, pull.machine ?? null), (pull) => {
         firstAt ||= Date.now();
@@ -517,7 +521,7 @@ export function SheetPage(props: SheetPageProps) {
       report('close', outcomes, [], new Set([...chosen].filter((key) => !closed.some((p) => p.key === key))));
       if (closed.length === 0) return;
       const repos = Object.fromEntries(closed.map((p) => inboxPullRepoKey(p.host, p.repo)).map((key) => [key, labelOf(key)]));
-      const batch = keepClosed(closed, firstAt, repos);
+      const batch = keepClosed(closed, firstAt, repos, marks);
       props.onToast?.({ icon: 'check', ...closedToast(closed, (key) => repos[key] ?? key), onUndo: () => undoClose(batch.id), noKey: true }, CLOSE_UNDO_MS);
       // Close went from under the focus: it goes to this Close's Undo on its line.
       setTimeout(() => document.querySelector<HTMLElement>(`[data-pr-closed-undo="${batch.id}"]`)?.focus());
@@ -539,6 +543,8 @@ export function SheetPage(props: SheetPageProps) {
       });
       putBackClosed(batch, outcomes.flatMap((o) => (!o.ok && !reopenRefusedForGood(o.code) ? [o.pull] : [])));
       const reopened = outcomes.filter((o) => o.ok).map((o) => o.pull.key);
+      // What the Close took (the docket, the Reviewed marks) comes back with the PRs, before the list is read again.
+      if (reopened.length > 0) await restoreClosedMarks(batch.marks, new Set(reopened));
       const pickedNow = now$.current.chosen;
       report('reopen', outcomes, [], pickedNow.size > 0 ? pickedNow : new Set(reopened));
       if (reopened.length > 0) props.onToast?.({ icon: 'check', lead: toastLead('reopen', reopened.length) }, CLOSE_UNDO_MS);
@@ -580,15 +586,29 @@ export function SheetPage(props: SheetPageProps) {
         props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
       }
     });
-  const pressMerge = () => {
-    if (live.at === 'confirm') runMerge(plan.merge, plan.skip);
-    else if (live.at !== 'running' && plan.merge.length > 0) setBulk({ at: 'confirm', keys: chosenKey, targets: mergeTargets });
+  // The confirming press must be its own (bulkActions.ts): a double-click or a held key arms and nothing more.
+  const deliberate = useDeliberateConfirm();
+  const pressMerge = (event: { detail: number }) => {
+    if (live.at === 'confirm' && live.verb === 'merge') {
+      if (deliberate.confirms(event)) runMerge(plan.merge, plan.skip);
+    } else if (!busy && plan.merge.length > 0) {
+      deliberate.arm();
+      setBulk({ at: 'confirm', keys: chosenKey, targets: mergeTargets, verb: 'merge' });
+    }
   };
-  // A click anywhere but Confirm merge drops the confirm.
+  const pressApprove = (event: { detail: number }) => {
+    if (live.at === 'confirm' && live.verb === 'approve') {
+      if (deliberate.confirms(event)) runApprove(approving.approve, approving.skip);
+    } else if (!busy && approving.approve.length > 0) {
+      deliberate.arm();
+      setBulk({ at: 'confirm', keys: chosenKey, targets: targetsOf(approving.approve), verb: 'approve' });
+    }
+  };
+  // A click anywhere but Confirm drops the confirm.
   useEffect(() => {
     if (live.at !== 'confirm') return;
     const onDown = (event: PointerEvent) => {
-      if ((event.target as Element | null)?.closest?.('[data-pr-merge]')) return;
+      if ((event.target as Element | null)?.closest?.('[data-pr-merge], [data-pr-approve]')) return;
       setBulk({ at: 'idle' });
     };
     document.addEventListener('pointerdown', onDown, true);
@@ -824,38 +844,49 @@ export function SheetPage(props: SheetPageProps) {
     </span>
   );
   // A phone's sheet keeps one row, so its second tap says "Confirm"; the note under it says what merges.
+  // A run from Reviews' picks says how far it is here too, and nothing else starts meanwhile (bulkActions.ts).
+  const going = live.at === 'running' ? live : run;
+  const confirmOf = (verb: 'merge' | 'approve') => live.at === 'confirm' && live.verb === verb;
   const mergeControl =
-    live.at === 'running' ? (
-      <span className="ib-prs-merging" role="status" data-pr-merging="" data-pr-running={live.verb}>
-        {live.verb === 'review' ? startingWords(live.done, live.total) : runningWords(live.verb, live.done, live.total)}
+    going ? (
+      <span className="ib-prs-merging" role="status" data-pr-merging="" data-pr-running={going.verb}>
+        {going.verb === 'review' ? startingWords(going.done, going.total) : runningWords(going.verb, going.done, going.total)}
       </span>
     ) : plan.merge.length > 0 ? (
       <button
         type="button"
         className="ib-prs-btn"
-        data-merge={live.at === 'confirm' ? 'confirm' : undefined}
-        aria-describedby={live.at === 'confirm' ? confirmId : undefined}
+        data-merge={confirmOf('merge') ? 'confirm' : undefined}
+        aria-describedby={confirmOf('merge') ? confirmId : undefined}
         onClick={pressMerge}
-        data-pr-merge={live.at === 'confirm' ? 'confirm' : 'merge'}
+        onKeyDown={deliberate.onKeyDown}
+        data-pr-merge={confirmOf('merge') ? 'confirm' : 'merge'}
       >
-        {live.at === 'confirm' ? (phone ? 'Confirm' : 'Confirm merge') : `Merge ${plan.merge.length}`}
+        {confirmOf('merge') ? (phone ? 'Confirm' : 'Confirm merge') : `Merge ${plan.merge.length}`}
       </button>
     ) : null;
+  // Approve N, after Merge N: the same two clicks (the green Confirm), as the PR page approves one. The desktop bar only:
+  // a phone's one-row sheet has no room for it (Close must stay short of the corner).
+  const approveControl = !busy && approving.approve.length > 0 && (
+    <button type="button" className="ib-prs-btn" data-merge={confirmOf('approve') ? 'confirm' : undefined} aria-describedby={confirmOf('approve') ? confirmId : undefined} onClick={pressApprove} onKeyDown={deliberate.onKeyDown} data-pr-approve={confirmOf('approve') ? 'confirm' : 'approve'}>
+      {confirmOf('approve') ? 'Confirm' : `Approve ${approving.approve.length}`}
+    </button>
+  );
   // Close: every pick is open; the host refuses one that isn't any more, in its words.
-  const closeControl = live.at !== 'running' && pickedPulls.length > 0 && (
+  const closeControl = !busy && pickedPulls.length > 0 && (
     <button type="button" className="ib-prs-btn" data-danger="" onClick={() => runClose(pickedPulls)} data-pr-close="">
       Close {pickedPulls.length}
     </button>
   );
   // A narrow bar (and a phone's sheet) says "Review"; the full words stay its title.
-  const reviewControl = live.at !== 'running' && pickedPulls.length > 0 && (
+  const reviewControl = !busy && pickedPulls.length > 0 && (
     <button type="button" className="ib-prs-btn" onClick={runReviews} title={startButtonWords(reviews.groups.length)} data-pr-review="">
       <span className="ib-prs-long">{startButtonWords(reviews.groups.length)}</span>
       <span className="ib-prs-short">Review</span>
     </button>
   );
   // Hide (hiddenPulls.ts): every pick leaves the board and Reviews at once, and select mode ends; nothing changes on the forge. The toast's Undo shows them again.
-  const hideControl = live.at !== 'running' && pickedPulls.length > 0 && (
+  const hideControl = !busy && pickedPulls.length > 0 && (
     <button
       type="button"
       className="ib-prs-btn"
@@ -894,8 +925,8 @@ export function SheetPage(props: SheetPageProps) {
             {end}
           </li>
         );
-  const far = live.at === 'confirm' ? farMergeLine(plan.merge, props.model?.machines) : null;
-  const hint = live.at === 'confirm' ? `${confirmWords(plan.merge.length, phone)}${far ? ` ${far}` : ''}` : live.at === 'idle' ? mergeHint(plan) : null;
+  const far = confirmOf('merge') ? farMergeLine(plan.merge, props.model?.machines) : null;
+  const hint = confirmOf('approve') ? approveConfirmWords(approving.approve.length, phone) : live.at === 'confirm' ? `${confirmWords(plan.merge.length, phone)}${far ? ` ${far}` : ''}` : live.at === 'idle' ? mergeHint(plan) : null;
   const mergeNote = hint && (
     <span className="ib-prs-mnote" id={live.at === 'confirm' ? confirmId : undefined} data-pr-merge-hint="">
       {hint}
@@ -903,22 +934,11 @@ export function SheetPage(props: SheetPageProps) {
   );
   const mergeList =
     live.at === 'confirm' ? (
-      <ul className="ib-prs-mlist" data-pr-merge-list="">
-        {plan.merge.map((pull) => (
-          <li key={pull.key} data-pr-merge-row="merge">
-            <Icon name="check" size={13} />
-            <span className="ib-prs-mn">{inboxPullLabel(pull)}</span>
-            <span className="ib-prs-mt" dir="auto">
-              {pull.title}
-            </span>
-          </li>
-        ))}
-        {plan.skip.map(({ pull, why }) => (
-          <li key={pull.key} data-pr-merge-row="skip">
-            <span className="ib-prs-mskip">{cantMergeLine(pull, why)}</span>
-          </li>
-        ))}
-      </ul>
+      live.verb === 'approve' ? (
+        <BulkConfirmList go={approving.approve} stay={approving.skip.map(({ pull, why }) => ({ key: pull.key, line: refusedLine(pull, why) }))} />
+      ) : (
+        <BulkConfirmList go={plan.merge} stay={plan.skip.map(({ pull, why }) => ({ key: pull.key, line: cantMergeLine(pull, why) }))} />
+      )
     ) : live.at === 'reviewed' ? (
       <ul className="ib-prs-mlist" role="status" data-pr-review-report={phone ? 'rows' : ''}>
         {live.report.started.length > 0 &&
@@ -951,7 +971,7 @@ export function SheetPage(props: SheetPageProps) {
       </ul>
     ) : live.at === 'report' && (live.verb !== 'close' || live.outcomes.some((o) => !o.ok)) ? (
       <ul className="ib-prs-mlist" role="status" data-pr-merge-report={live.verb}>
-        {live.verb !== 'close' && doneLine(live.verb, okPulls(live.outcomes)) && <li data-pr-merge-row={live.verb === 'merge' ? 'merged' : 'reopened'}>{doneLine(live.verb, okPulls(live.outcomes))}</li>}
+        {live.verb !== 'close' && doneLine(live.verb, okPulls(live.outcomes)) && <li data-pr-merge-row={live.verb === 'merge' ? 'merged' : live.verb === 'approve' ? 'approved' : 'reopened'}>{doneLine(live.verb, okPulls(live.outcomes))}</li>}
         {live.outcomes.map((o) =>
           o.ok ? null : (
             <li key={o.pull.key} className="ib-prs-mbad" data-pr-merge-row="refused">
@@ -961,7 +981,7 @@ export function SheetPage(props: SheetPageProps) {
         )}
         {live.skipped.map(({ pull, why }) => (
           <li key={pull.key} data-pr-merge-row="skipped">
-            {notMergedLine(pull, why)}
+            {live.verb === 'approve' ? refusedLine(pull, why) : notMergedLine(pull, why)}
           </li>
         ))}
       </ul>
@@ -1041,6 +1061,7 @@ export function SheetPage(props: SheetPageProps) {
             <div className="ib-prs-acts">
               {pickedWords}
               {mergeControl}
+              {approveControl}
               {reviewControl}
               {hideControl}
               {closeControl}
@@ -1155,7 +1176,7 @@ const MERGE_WORDS = ['Merge', 'Confirm merge', 'Merging…', 'Merged'] as const;
 /** The bar's actions: idle, Merge's confirm (for the picks it was asked for), one PR after another, then the report. */
 type BulkPhase =
   | { at: 'idle' }
-  | { at: 'confirm'; keys: string; targets: string }
+  | { at: 'confirm'; keys: string; targets: string; verb: 'merge' | 'approve' }
   | { at: 'running'; verb: BulkVerb | 'review'; done: number; total: number }
   | { at: 'report'; verb: BulkVerb; keys: string; outcomes: RunOutcome[]; skipped: MergePlan['skip'] }
   | { at: 'reviewed'; keys: string; report: ReviewReport };

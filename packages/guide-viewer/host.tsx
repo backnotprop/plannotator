@@ -12,10 +12,25 @@ import type { DiffFile } from './types';
  * Decision record: adr/decisions/007-portable-guided-reviews-20260815.md (D2).
  */
 
+/** The lines a guide `code:` link names (`#L24`, `#L24-L40`), 1-based on the file's new side; `end` equals `start` for one line. */
+export interface GuideRevealLines {
+  start: number;
+  end: number;
+}
+
 /** A "reveal this file" navigation event. `token` bumps per event so re-revealing the same path re-fires. */
 export interface GuideRevealTarget {
   path: string;
   token: number;
+  /** Scroll the file's diff to these lines and highlight them. Absent: the file's top. */
+  lines?: GuideRevealLines;
+}
+
+/** A reveal as the guide chain hands it to one file's renderer. */
+export interface GuideFileScrollTarget {
+  filePath: string;
+  token: number;
+  lines?: GuideRevealLines;
 }
 
 /** The host's active global-search match, if it has a search. */
@@ -32,7 +47,7 @@ export interface GuideActiveSearchMatch {
  */
 export interface GuideDiffRendererProps {
   files: DiffFile[];
-  fileScrollTarget: { filePath: string; token: number } | null;
+  fileScrollTarget: GuideFileScrollTarget | null;
   fileOrder: 'list';
   mountCollapsed: boolean;
   initialScrollPosition: number;
@@ -94,7 +109,8 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   getDiffRendererProps: (context: GuideDiffRendererContext) => P;
   /** Host-owned reveal channel (sidebar/outline jumps). Optional — the chain falls back to a local channel. */
   revealFile?: GuideRevealTarget | null;
-  onRevealFile?: (path: string) => void;
+  /** `lines`: a guide `code:` link with a line; the host passes them back on `revealFile`. */
+  onRevealFile?: (path: string, lines?: GuideRevealLines) => void;
   /** Host-owned global search: the active match is routed to its chapter so an offscreen file mounts first. */
   activeSearchMatch?: GuideActiveSearchMatch | null;
   /**

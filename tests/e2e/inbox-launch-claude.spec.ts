@@ -42,6 +42,9 @@
  *     header; the next New message starts on them; Default sends neither.
  * 10. Phone: the To picker (01), the To sentence (02), the working line (06),
  *     the permission prompt without Open in Terminal (08), no Delete in ⋯.
+ * 11. Vibe (the fake `vibe-acp`, tests/helpers/fake-vibe-launch.ts): no row
+ *     until it is on the PATH, then "New Vibe session"; a Send makes the
+ *     session with the Inbox MCP server for it, and its approval is the card.
  *
  * Pictures: LAUNCH_SHOTS_DIR (default .local/proof/launch-pr1), wide light at
  * 2x, plus 02, 06 and 16 dark, and 01, 02, 06 and 08 on a phone. Build the binary first (see
@@ -56,6 +59,7 @@ import { markTourDecided } from '../helpers/tour-decided';
 import { FAKE_LOGIN_CLAUDE_VALUE, installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { installFakeCodexLaunch } from '../helpers/fake-codex-launch';
 import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
+import { installFakeVibeLaunch } from '../helpers/fake-vibe-launch';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { nextPostAnswer } from './page-answer';
 
@@ -138,6 +142,8 @@ async function shot(page: Page, name: string, options: { scheme?: 'light' | 'dar
 
 const dialog = (page: Page) => page.locator('dialog[data-compose]');
 const pane = (page: Page) => page.locator('section.ib-pane');
+/** The waiting permission card (an answered one is a one-line record). */
+const card = (page: Page) => pane(page).locator('section.pc-card[data-permission]').last();
 
 async function openCompose(page: Page): Promise<void> {
   await page.locator('.ib-side [data-open-compose]').click();
@@ -206,7 +212,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   writeConfig({ inboxLaunch: { enabled: false } });
   const env: Record<string, string> = {
     // Only the fakes and the system's own tools: never the agents installed on the machine running the spec.
-    PATH: `${bin}:${join(root, 'codex', 'bin')}:${join(root, 'opencode', 'bin')}:/usr/bin:/bin`,
+    PATH: `${bin}:${join(root, 'codex', 'bin')}:${join(root, 'opencode', 'bin')}:${join(root, 'vibe', 'bin')}:/usr/bin:/bin`,
     HOME: home,
     SHELL: fake.shell,
     PLANNOTATOR_DATA_DIR: dataDir,
@@ -985,5 +991,60 @@ test('OpenCode: the picked model and variant go on the new session, its plugin t
   } finally {
     rmSync(join(world.home, '.config', 'opencode'), { recursive: true, force: true });
     for (const start of opencode.starts()) if (opencode.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake opencode2)
+  }
+});
+
+test('Vibe: New message offers New Vibe session only once vibe-acp is there; a Send starts it with the Inbox MCP server for that session, and its approval comes to the permission card', async () => {
+  const { page } = world;
+  // No vibe-acp on the PATH yet: the other agents' start rows show, Vibe's does not.
+  await page.goto(world.url);
+  await openCompose(page);
+  let d = dialog(page);
+  await d.locator('[data-compose-to]').click();
+  await expect(d.locator('[data-compose-start="claude-code"]').first()).toBeVisible({ timeout: 20_000 });
+  await expect(d.locator('[data-compose-start="mistral-vibe"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeHidden();
+
+  const vibe = installFakeVibeLaunch(join(world.root, 'vibe'));
+  try {
+    // Installed: the row comes once the Inbox checks again (at most every 30 s), named as the window names Vibe.
+    await page.goto(world.url);
+    await openCompose(page);
+    d = dialog(page);
+    await d.locator('[data-compose-to]').click();
+    const row = d.locator('[data-compose-start="mistral-vibe"]').first();
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    await expect(row).toHaveAttribute('aria-label', /^New Vibe session in /);
+    await row.click();
+    await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Vibe session');
+    await d.getByRole('textbox', { name: 'Message' }).fill('Please APPROVE the touch.');
+    const answer = await nextPostAnswer<{ thread_id: string; launch?: { id: string } }>(page, '/api/inbox/messages');
+    await d.locator('[data-compose-send]').click();
+    const { thread_id, launch } = await answer();
+    expect(launch?.id).toMatch(/^lch_/);
+
+    // The session is made with the Inbox's own MCP server, named for the Inbox's id of that session (never a write
+    // to the person's Vibe config); the model list's throwaway session/new has no MCP server.
+    const made = await waitFor('session/new with the Inbox MCP server', () => vibe.rpc('session/new').find((c) => Array.isArray(c.params.mcpServers) && c.params.mcpServers.length > 0));
+    const server = made.params.mcpServers[0] as { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+    expect(server.name).toBe('plannotator-inbox');
+    expect(server.args.slice(-2)).toEqual(['inbox', 'mcp']);
+    expect(server.env.find((e) => e.name === 'PLANNOTATOR_VIBE_SESSION')?.value).toMatch(/^[0-9a-f-]{36}$/);
+
+    // The root goes in as the first turn; the fake's bash call asks first, and that question is the thread's card.
+    await openThread(page, thread_id);
+    await expect(card(page)).toBeVisible({ timeout: 20_000 });
+    await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    // Vibe's session-only choice is offered; its permanent "Always allow" never is.
+    await expect(card(page).locator('[data-perm="session"]')).toHaveCount(1);
+    await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });
+    await card(page).locator('[data-perm="once"]').click();
+    const answered = await waitFor('the approval answer', () => vibe.calls().find((c) => c.event === 'answer' && c.method === 'session/request_permission'));
+    expect(answered.event === 'answer' && answered.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    expect(vibe.promptTexts().filter((text) => text.includes('Please APPROVE the touch.'))).toHaveLength(1);
+  } finally {
+    for (const start of vibe.starts()) if (vibe.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake vibe-acp)
   }
 });

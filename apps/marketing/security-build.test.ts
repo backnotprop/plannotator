@@ -4,7 +4,6 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ossMenu, readOssStars } from './src/lib/oss-stars';
-import { PLAN_CARDS, YEARLY_PERCENT_OFF } from './src/lib/spaces-pricing';
 
 const marketingRoot = fileURLToPath(new URL('.', import.meta.url));
 const hostileWaitlistUrl =
@@ -176,12 +175,13 @@ describe('the Spaces header on the built pages', () => {
 
   // The front page carries its own header (src/components/spaces/r8/front.html): the name,
   // Open source (a drop-down; the button's star count and label are filled from the snapshot),
-  // Pricing and Book a call.
-  test('workspaces/index.html: home, Open source, Pricing and Book a call, at their addresses', async () => {
+  // and Book a call. No Pricing: the pricing page is gone.
+  test('workspaces/index.html: home, Open source and Book a call, at their addresses, and no Pricing', async () => {
     const { links } = await header('workspaces/index.html');
     const to = (text: string) => links.filter((link) => link.text === text).map((link) => link.href);
     expect(links.find((link) => link.attrs.includes('class="home"'))?.href).toBe('/workspaces/');
-    expect(to('Pricing')).toEqual(['/workspaces/pricing/']);
+    expect(to('Pricing')).toEqual([]);
+    expect(links.some((link) => link.href.includes('pricing'))).toBe(false);
     expect(to('Book a call')).toEqual([BOOK_CALL]);
     // The repositories are the drop-down's, once each, opening in a new tab.
     const repos = links.filter((link) => link.href.startsWith('https://github.com/'));
@@ -195,10 +195,9 @@ describe('the Spaces header on the built pages', () => {
   });
 
   // The owner noticed the redesign had lost the drop-down: "Open source" is again a button that
-  // opens the pricing page's menu, the same rows in the same order with the same links.
-  test('workspaces/index.html: Open source opens the same drop-down as the pricing page', async () => {
+  // opens the menu of repositories, one row per repository.
+  test('workspaces/index.html: Open source opens the drop-down of repositories', async () => {
     const front = await ossDropDown('workspaces/index.html');
-    const pricing = await ossDropDown('workspaces/pricing/index.html');
     expect(front.trigger).toContain('type="button"');
     expect(front.trigger).toContain('aria-expanded="false"');
     expect(front.trigger).toContain('aria-controls="spaces-oss"');
@@ -207,7 +206,6 @@ describe('the Spaces header on the built pages', () => {
     expect(front.panel).toContain('id="spaces-oss"');
     expect(front.panel).toContain('data-state="closed"');
     expect(front.rows.length).toBe(REPOS.length);
-    expect(front.rows).toEqual(pricing.rows);
     for (const row of front.rows) expect(row.attrs).toContain('data-menu-item');
   });
 
@@ -224,7 +222,7 @@ describe('the Spaces header on the built pages', () => {
   });
 
   // Without scripts/spaces/header.js on the page the button would open nothing.
-  test('workspaces/index.html: the script that opens the pricing page\'s drop-down is on the page', async () => {
+  test('workspaces/index.html: the script that opens the Open source drop-down is on the page', async () => {
     const { html } = await header('workspaces/index.html');
     // The page's scripts and the chunks they import (Vite moves code both pages share into one).
     const pending = [...html.matchAll(/<script\b[^>]*\bsrc="(\/_astro\/[^"]+)"/g)].map(([, src]) => src);
@@ -246,19 +244,14 @@ describe('the Spaces header on the built pages', () => {
     expect(html).not.toContain('/auth/login');
   });
 
-  // front.css hides the header links under 900px; r8-front.css brings Pricing back on phones,
-  // or a phone visitor's header has no way to Pricing.
-  // The Open source drop-down stays off phones, as the rest of the header's words do.
-  test('workspaces/index.html: on phones the header still shows Pricing', async () => {
+  // front-r11.css shows the header links again under 900px; r8-front.css hides them and the
+  // header's Book a call on phones, so the Open source drop-down stays off phones.
+  test('workspaces/index.html: on phones the header hides its links', async () => {
     const { html } = await header('workspaces/index.html');
     // r8-front.css is inlined while it is small and linked from /_astro/ once it is not.
     const sheets = [...html.matchAll(/<link rel="stylesheet" href="(\/_astro\/[^"]+\.css)"/g)].map(([, href]) => href);
     const css = [html, ...(await Promise.all(sheets.map((href) => readFile(join(outputRoot, href), 'utf8'))))].join('\n');
-    const phone = /@media \(width<=899px\)\{(div\.sfd-r8 \.nav \.links\{[^}]*\}[^@]*)\}/.exec(css);
-    expect(phone, 'phone header rule').not.toBeNull();
-    expect(phone![1]).toMatch(/div\.sfd-r8 \.nav \.links\{[^}]*display:flex/);
-    expect(phone![1]).toContain('div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),div.sfd-r8 .nav .acts{display:none}');
-    expect(phone![1]).toContain('div.sfd-r8 .nav .links .lk-dd{display:none}');
+    expect(css).toContain('@media (width<=899px){div.sfd-r8 .nav .links,div.sfd-r8 .nav .acts{display:none}}');
   });
 
   test('workspaces/index.html: both Join the waitlist controls are buttons that open the waitlist dialog', async () => {
@@ -274,51 +267,24 @@ describe('the Spaces header on the built pages', () => {
     }
   });
 
-  for (const page of ['workspaces/pricing/index.html']) {
-    test(`${page}: home, Pricing, Book a call and the repositories, at their addresses`, async () => {
-      const { links } = await header(page);
-      const to = (text: string) => links.filter((link) => link.text === text).map((link) => link.href);
-      expect(links.find((link) => link.attrs.includes('class="act home"'))?.href).toBe('/workspaces/');
-      expect(to('Pricing')).toEqual(['/workspaces/pricing/', '/workspaces/pricing/']);
-      expect(to('Book a call')).toEqual([BOOK_CALL, BOOK_CALL]);
-      // Each repository is in the drop-down and again in the phone menu, opening in a new tab.
-      const repos = links.filter((link) => link.href.startsWith('https://github.com/'));
-      expect(repos.map((link) => link.href)).toEqual([...REPOS, ...REPOS]);
-      for (const link of repos) {
-        expect(link.attrs).toContain('target="_blank"');
-        expect(link.attrs).toContain('rel="noreferrer"');
-      }
-    });
+});
 
-    test(`${page}: no Sign in`, async () => {
-      const { markup } = await header(page);
-      expect(markup).not.toMatch(/sign in/i);
-      expect(markup).not.toContain('/auth/login');
-    });
-
-    test(`${page}: the star count is the committed snapshot's`, async () => {
-      const { markup } = await header(page);
-      const menu = ossMenu(readOssStars(await readFile(join(marketingRoot, 'src/data/oss-stars.json'), 'utf8')));
-      expect(menu.count).not.toBeNull();
-      expect(markup).toContain(`<span class="lk-c">${menu.count}</span>`);
-      expect(markup).toContain(`aria-label="${menu.label}"`);
-    });
-  }
-
-  test('only the pricing page marks Pricing as the current page', async () => {
-    const pricing = await header('workspaces/pricing/index.html');
-    const front = await header('workspaces/index.html');
-    const current = (links: { attrs: string; text: string }[]) =>
-      links.filter((link) => link.attrs.includes('aria-current="page"')).map((link) => link.text);
-    expect(current(pricing.links)).toEqual(['Pricing', 'Pricing']);
-    expect(current(front.links)).toEqual([]);
+// The owner took pricing off the Workspaces pages: no pricing page, no link to one, no price words.
+describe('no pricing on the Workspaces pages as built', () => {
+  test('the build emits no pricing page and the sitemap does not list one', async () => {
+    const files = await listFiles(outputRoot);
+    expect(files.filter((file) => /pricing/i.test(file))).toEqual([]);
+    const sitemap = await readFile(join(outputRoot, 'sitemap-0.xml'), 'utf8');
+    expect(sitemap).not.toContain('/workspaces/pricing');
   });
 
-  test('the pricing page, now linked from the header, is indexable and in the sitemap', async () => {
-    const sitemap = await readFile(join(outputRoot, 'sitemap-0.xml'), 'utf8');
-    const { html } = await header('workspaces/pricing/index.html');
-    expect(sitemap).toContain('<loc>https://plannotator.ai/workspaces/pricing/</loc>');
-    expect(html).toContain('<meta name="robots" content="index, follow">');
+  test('no built Workspaces page links to pricing or talks about price', async () => {
+    const pages = (await listFiles(outputRoot)).filter((file) => file.startsWith('workspaces/') && file.endsWith('.html'));
+    expect(pages.length).toBeGreaterThan(0);
+    for (const page of pages) {
+      const html = await readFile(join(outputRoot, page), 'utf8');
+      expect(html, page).not.toMatch(/\/workspaces\/pricing|pricing|priced per|per seat|\/month/i);
+    }
   });
 });
 
@@ -403,39 +369,5 @@ describe("the plan's cycling name as built", () => {
       expect(names.map(([, on]) => Boolean(on))).toEqual(names.map((_, index) => index === 0));
       expect(names[0][2]).toBe(label);
     }
-  });
-});
-
-describe('the Spaces pricing page as built', () => {
-  test('every card carries both prices for the switch and shows the monthly one first', async () => {
-    const html = await readFile(join(outputRoot, 'workspaces/pricing/index.html'), 'utf8');
-    const cards = [...html.matchAll(/<article class="pp-card"([^>]*)>([\s\S]*?)<\/article>/g)];
-    expect(cards.map(([, attrs]) => /data-plan="([^"]*)"/.exec(attrs)?.[1])).toEqual(PLAN_CARDS.map((card) => card.id));
-    for (const [index, [, attrs, inner]] of cards.entries()) {
-      const plan = PLAN_CARDS[index]!;
-      const month = plan.price('month');
-      const year = plan.price('year');
-      expect(attrs).toContain(`data-month-amount="${month.amount}"`);
-      expect(attrs).toContain(`data-year-amount="${year.amount}"`);
-      if (year.per !== null) expect(attrs).toContain(`data-year-per="${year.per}"`);
-      expect(inner).toContain(`<b aria-hidden="true">${month.amount}</b>`);
-    }
-  });
-
-  test('Monthly is the checked choice, Yearly carries its saving, and without scripts the switch is not shown', async () => {
-    const html = await readFile(join(outputRoot, 'workspaces/pricing/index.html'), 'utf8');
-    const group = /<div class="pp-sw" role="radiogroup"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
-    const radios = [...group.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map(([, attrs, inner]) => ({
-      text: inner.replace(/<[^>]*>/g, ''),
-      name: /aria-label="([^"]*)"/.exec(attrs)?.[1] ?? null,
-      checked: /aria-checked="true"/.test(attrs),
-    }));
-    expect(radios).toEqual([
-      { text: 'Monthly', name: null, checked: true },
-      { text: `Yearly ${YEARLY_PERCENT_OFF}`, name: `Yearly, ${YEARLY_PERCENT_OFF}`, checked: false },
-    ]);
-    expect(html).not.toContain('class="pp-saving"');
-    const noscript = [...html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/g)].map(([, inner]) => inner).join('');
-    expect(noscript).toMatch(/\.pp-pick\{display:none\}/);
   });
 });

@@ -60,8 +60,8 @@ export function lazyPart<P extends object>(load: () => Promise<Loaded<P>>) {
   return { Part, preload, retry, isLoaded: () => loaded !== null };
 }
 
-/** Runs `run` once the failure is on screen. */
-function Failed({ run }: { run: () => void }) {
+/** Runs `run` once the failure is on screen (also Set icon…'s dialog, ProjectRow.tsx). */
+export function Failed({ run }: { run: () => void }) {
   useEffect(run, [run]);
   return null;
 }

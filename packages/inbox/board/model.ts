@@ -17,6 +17,8 @@
  *   The store decides what is allowed; these say what the menu offers.
  */
 
+import { projectMachineLabels } from '../projectLabels';
+import { monthDay } from '@plannotator/core/inbox-format';
 import {
   INBOX_CARD_COLUMN_LABELS,
   INBOX_CARD_LIVE_COLUMNS,
@@ -300,11 +302,14 @@ export function boardLookOf(card: Pick<InboxCardWire, 'machine'>, visitLook: num
 
 /**
  * The Board's one name per project (`projectNames`), told apart within each machine: a linked machine's project
- * carries that machine's name the way a list row does ("web · Mac-mini"). `machineNames`: the linked machines only.
+ * carries that machine's name the way a list row does ("web · Mac-mini"); with `short` (Settings → Rows "Computer
+ * names on projects" off) only while another project reads the same name (`projectMachineLabels`).
+ * `machineNames`: the linked machines only.
  */
 export function boardProjectNames(
   projects: readonly (Parameters<typeof projectNames>[0][number] & { machine?: string })[],
   machineNames: ReadonlyMap<string, string>,
+  short = false,
 ): Map<string, string> {
   if (machineNames.size === 0) return projectNames(projects);
   const groups = new Map<string, (typeof projects)[number][]>();
@@ -312,12 +317,10 @@ export function boardProjectNames(
     const owner = project.machine && machineNames.has(project.machine) ? project.machine : '';
     groups.set(owner, [...(groups.get(owner) ?? []), project]);
   }
-  const out = new Map<string, string>();
-  for (const [owner, group] of groups) {
-    const machine = machineNames.get(owner);
-    for (const [id, name] of projectNames(group)) out.set(id, machine ? `${name} · ${machine}` : name);
-  }
-  return out;
+  return projectMachineLabels([...groups].map(([owner, group]) => ({
+    names: projectNames(group),
+    machine: machineNames.get(owner),
+  })), short);
 }
 
 /** A move the person makes on a card (the window's route `POST /api/inbox/cards/:id`). */
@@ -567,7 +570,7 @@ export function refState(data: Pick<ForgeRefCardData, 'state' | 'kind' | 'closed
 
 function dayOfMonth(iso: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return Number.isNaN(date.getTime()) ? '' : monthDay(date);
 }
 
 /**

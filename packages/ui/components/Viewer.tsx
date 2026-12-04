@@ -45,6 +45,8 @@ import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
  */
 const MermaidBlock = lazy(async () => ({ default: (await import('./MermaidBlock')).MermaidBlock }));
 const GraphvizBlock = lazy(async () => ({ default: (await import('./GraphvizBlock')).GraphvizBlock }));
+/** A whole `.excalidraw` file, drawn only where a host registered its drawing (`utils/excalidraw`). */
+const ExcalidrawBlock = lazy(async () => ({ default: (await import('./ExcalidrawBlock')).ExcalidrawBlock }));
 /** ```html and ```svg fences drawn, for a host that opts in (`htmlEmbeds`); loaded only then. */
 const HtmlEmbedBlock = lazy(async () => ({ default: (await import('./html-embed/HtmlEmbedBlock')).HtmlEmbedBlock }));
 const SvgFenceBlock = lazy(async () => ({ default: (await import('./html-embed/SvgFenceBlock')).SvgFenceBlock }));
@@ -87,8 +89,10 @@ import type { DiagramReopenRequest } from './diagram/reopen';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { NativeDiagramBlockContext } from './diagram/nativeDiagramEnabled';
 import type { NativeDiagramFileReference } from './diagram/nativeDiagramDrawing';
+import type { NativeDiagramBlockPartAction } from './diagram/NativeDiagramBlock';
 import { nativeDiagramSpecId, type NativeDiagramFence } from './diagram/nativeDiagramSpecId';
-import { isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { isExcalidrawLanguage, isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { excalidrawDrawingsOn } from '../utils/excalidraw';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
 import { getIdentity } from '../utils/identity';
@@ -229,6 +233,18 @@ export interface ViewerProps {
   onOpenCodeFile?: (path: string) => void;
   /** A host with a diagram-specific question action, such as an Inbox thread's Side. */
   onAskDiagramAI?: CommentAskAIHandler;
+  /**
+   * Opt-in: a host's own actions on a native diagram's part, in its card after Comment (an Inbox thread's Reply that
+   * quotes the part). With them the document's Ask AI is not offered on the diagram; `onAskDiagramAI` still is.
+   */
+  diagramPartActions?: readonly NativeDiagramBlockPartAction[];
+  /**
+   * Opt-in: a native diagram on the page is a poster, one clean picture that opens the drawing large on a press,
+   * where all of its work happens (`NativeDiagramBlock`'s `poster`). Absent: the interactive frame, as before.
+   */
+  nativeDiagramPoster?: boolean;
+  /** Opt-in: a native diagram part's card is a small popover (`NativeDiagramBlock`'s `compactCard`). Absent: as before. */
+  nativeDiagramCompactCard?: boolean;
   /** Opt-out: `false` keeps the page still when a Mermaid or Graphviz diagram's comment is selected (`DiagramBlock`'s `scrollOnSelect`). Absent: it scrolls into view, as before. */
   diagramScrollOnSelect?: boolean;
   /** Opens a diagram's repository-relative source reference in this document's host. */
@@ -1026,7 +1042,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   maxWidth,
   onOpenLinkedDoc,
   onOpenCodeFile,
-  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramScrollOnSelect,
+  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, nativeDiagramPoster, nativeDiagramCompactCard, diagramScrollOnSelect,
   nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
   onNativeDiagramHostDraft,
   resolveLocalLink,
@@ -2298,7 +2314,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
                   onHostDraft={nativeHostDraft}
-                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn && !diagramPartActions ? onAskAI : undefined)} partActions={diagramPartActions}
+                  poster={nativeDiagramPoster} compactCard={nativeDiagramCompactCard}
+                  sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
                   match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
                   onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
                   renderExpandedAside={renderNativeDiagramAside && ((close) => renderNativeDiagramAside({
@@ -2310,6 +2328,25 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="mermaid" notice={notice} />}>
               <Suspense fallback={<DiagramBlockPending block={group.block} kind="mermaid" />}>
                 <MermaidBlock
+                  block={group.block}
+                  annotations={annotations}
+                  reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
+                  onComposerAnchor={onDiagramComposer}
+                  scrollOnSelect={diagramScrollOnSelect}
+                  selectedAnnotationId={selectedAnnotationId}
+                  onSelectAnnotation={onSelectAnnotation}
+                  onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
+                  readOnly={!selectionCommentsOn}
+                  onRestoreReport={onRestoreReport}
+                  onAskAI={selectionCommentsOn ? onAskAI : undefined}
+                  askAISourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                />
+              </Suspense>
+            </LazyBlockBoundary>
+          ) : group.block.type === 'code' && isExcalidrawLanguage(group.block.language) && group.block.diagramSourceLineOffset === 0 && excalidrawDrawingsOn() ? (
+            <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="excalidraw" notice={notice} />}>
+              <Suspense fallback={<DiagramBlockPending block={group.block} kind="excalidraw" />}>
+                <ExcalidrawBlock
                   block={group.block}
                   annotations={annotations}
                   reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}

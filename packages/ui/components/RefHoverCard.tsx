@@ -52,6 +52,7 @@ import {
   type ForgeRefPerson,
 } from '@plannotator/core/forge-ref-card';
 import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { monthDayYear } from '@plannotator/core/inbox-format';
 import { cardProblem, refUnsupportedLine } from '@plannotator/core/problem-words';
 import { loadRefCard, peekRefCard, refCardKnownMissing, refCardTarget } from '../utils/refCard';
 import { refCardActionFor, useRefCardActionVersion, type RefCardActionLink } from '../utils/refCardAction';
@@ -92,7 +93,7 @@ function timeAgo(iso: string, now = Date.now()): string {
   if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
   if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`;
-  return new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return monthDayYear(t);
 }
 
 const fmt = (n: number) => n.toLocaleString();
@@ -401,6 +402,11 @@ export interface RefCardViewProps {
   tight?: boolean;
   /** The host's own link, left of "Open on GitHub" (`utils/refCardAction`). */
   action?: RefCardActionLink | null;
+  /**
+   * A recap above the host's own row of actions (the Inbox thread's PR card): a PR's comment count joins its
+   * numbers ("+148 −37 · 6 files · 3 comments", none said at zero) and the card draws no footer.
+   */
+  recap?: boolean;
 }
 
 /** The comment count, longest first: with "· pinned", without it, then the icon and the number (the words said, unseen). */
@@ -534,7 +540,7 @@ function SheetRow({ children }: { children: (closeIcon: boolean) => React.ReactN
   );
 }
 
-export function RefCardView({ target, href, result, pinned, onClose, sheet, tight, action }: RefCardViewProps) {
+export function RefCardView({ target, href, result, pinned, onClose, sheet, tight, action, recap }: RefCardViewProps) {
   // A provider's own card (utils/refCardProviders.ts).
   const Provided = providedRefCardView(target);
   if (Provided) return <Provided target={target} href={href} result={result} pinned={pinned} onClose={onClose} sheet={sheet} tight={tight} />;
@@ -586,7 +592,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
   );
   // The sheet: the comment count on its own line, the buttons in one row under it. Elsewhere: one row.
   const footer = (words?: { key: string; node: React.ReactNode }[]) =>
-    sheet ? (
+    recap ? null : sheet ? (
       <div className="flex flex-none flex-col gap-1.5 border-t border-border px-3.5 py-2 text-[11.5px] text-muted-foreground max-[379px]:px-3" data-ref-card-foot="">
         {words ? <FootWords forms={words} line /> : null}
         <SheetRow>{buttons}</SheetRow>
@@ -698,6 +704,12 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
                   <span className="text-muted-foreground">
                     {' '}
                     · {fmt(p.files)} file{p.files === 1 ? '' : 's'}
+                    {recap && d.comments > 0 ? (
+                      <span data-ref-card-comments="">
+                        {' '}
+                        · {fmt(d.comments)} comment{d.comments === 1 ? '' : 's'}
+                      </span>
+                    ) : null}
                   </span>
                 </span>
                 {p.checks ? <ChecksLine checks={p.checks} platform={d.platform} /> : null}

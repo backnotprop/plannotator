@@ -28,6 +28,8 @@ function inbox(answer: (body: Record<string, unknown> | null) => { status: numbe
     },
     out: async (text: string) => void out.push(text),
     err: (text: string) => void err.push(text),
+    // On, as this computer's config says; the Inbox's own answer is the stand-in's.
+    swarmOn: () => true,
     fetchRoute: async (path: string, init?: { method?: string; body?: string }) => {
       const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : null;
       asked.push({ method: init?.method ?? "GET", path, body });
@@ -86,6 +88,18 @@ test("Swarm off (the default): every subcommand is refused with the Inbox's own 
   for (const argv of [["join", "msg_1"], ["propose", "- Codex: Prices"], ["doing", "x"], ["status"], ["say", "x"], ["leave"]]) {
     const off = inbox(() => ({ status: 409, json: { code: "swarm_off", error: SWARM_WORDS.off } }));
     expect([argv, await runInboxSwarmCommand(argv, off.deps), off.out, off.err.join("")]).toEqual([argv, 1, [], `swarm_off: ${SWARM_WORDS.off}\n`]);
+  }
+});
+
+test("Swarm off: the usage, bad usage and the task list print only the off words, start no Inbox and exit 1; on, the usage as before", async () => {
+  for (const argv of [[], ["--help"], ["-h"], ["join", "--help"], ["join"], ["nonsense"], ["take", "Price endpoint"]]) {
+    const off = inbox(() => ({ status: 200, json: { text: "x" } }));
+    off.deps.swarmOn = () => false;
+    expect([argv, await runInboxSwarmCommand(argv, off.deps), off.out, off.err.join(""), off.started(), off.asked]).toEqual([argv, 1, [], `swarm_off: ${SWARM_WORDS.off}\n`, 0, []]);
+  }
+  for (const [argv, exit] of [[["--help"], 0], [[], 2]] as const) {
+    const on = inbox(() => ({ status: 200, json: { text: "x" } }));
+    expect([argv, await runInboxSwarmCommand(argv, on.deps), on.out.join(""), on.started()]).toEqual([argv, exit, `${INBOX_SWARM_USAGE}\n`, 0]);
   }
 });
 

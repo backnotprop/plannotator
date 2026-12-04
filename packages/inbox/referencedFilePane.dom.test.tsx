@@ -1,7 +1,8 @@
 /**
  * The pane a file an agent's message names opens in (ReferencedFilePane.tsx, approval "inbox-file-refs-open-viewer"),
  * drawn from the view route's answer (fetch is stubbed; no Inbox). A log file opens in the code view with its own lines
- * and their numbers, as an attached log does; a markdown file opens as a document whose copy control says "Copy file".
+ * and their numbers, as an attached log does; a markdown file opens as a document whose copy control says "Copy file";
+ * a `.excalidraw` file opens (never "does not show here").
  */
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
@@ -22,7 +23,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-async function open(path: string, answer: Record<string, unknown> | (() => Promise<Response>), onAttached: (id: string) => void = () => {}) {
+async function open(path: string, answer: Record<string, unknown> | (() => Promise<Response>), onAttached: (id: string) => void = () => {}, line?: number) {
   const asked: string[] = [];
   globalThis.fetch = ((input: RequestInfo | URL) => {
     asked.push(String(input));
@@ -33,7 +34,7 @@ async function open(path: string, answer: Record<string, unknown> | (() => Promi
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(<ReferencedFilePane threadId="msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ" fileRef={{ path, messageId: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ' }} phone={false} full={false} onOpen={() => {}} onClose={() => {}} onAttached={(id) => onAttached(id)} />);
+    root.render(<ReferencedFilePane threadId="msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ" fileRef={{ path, messageId: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', ...(line ? { line } : {}) }} phone={false} full={false} onOpen={() => {}} onClose={() => {}} onAttached={(id) => onAttached(id)} />);
   });
   for (let i = 0; i < 50 && !host.querySelector('[data-code-view], .ib-docscroll, [data-ref-missing], [data-ref-failed]'); i++) await act(async () => new Promise((r) => setTimeout(r, 10)));
   return asked;
@@ -119,6 +120,29 @@ test.skipIf(!hasDom)('a view that could not be read (a network or server error) 
   expect(host!.querySelector('[data-ref-missing]')).toBeNull();
   // A server's refusal says what the server said.
   expect(host!.querySelector('[data-ref-failed]')!.textContent).toBe('The Inbox is busy.');
+});
+
+const DRAWING = JSON.stringify({ type: 'excalidraw', version: 2, elements: [{ id: 'box-build', type: 'rectangle', x: 0, y: 0, width: 120, height: 60 }], appState: {}, files: {} }, null, 2);
+
+test.skipIf(!hasDom)('a .excalidraw reference opens: a drawing as its drawing, at a line or with nothing to draw in the code view', async () => {
+  const again = () => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+  };
+  const answer = (contents: string) => ({ found: true, name: 'release.excalidraw', path: 'docs/release.excalidraw', kind: 'code', contents });
+  await open('docs/release.excalidraw', answer(DRAWING));
+  expect(host!.querySelector('[data-ref-missing]')).toBeNull();
+  expect(host!.querySelector('.ib-docscroll')).not.toBeNull();
+  expect(host!.querySelector('[data-code-view]')).toBeNull();
+  again();
+  await open('docs/release.excalidraw', answer(DRAWING), undefined, 5);
+  expect(host!.querySelector('[data-ref-missing]')).toBeNull();
+  expect(host!.querySelector('[data-code-view]')).not.toBeNull();
+  again();
+  await open('docs/release.excalidraw', answer('{ "type": "excalidraw", "elements": ['));
+  expect(host!.querySelector('[data-ref-missing]')).toBeNull();
+  expect(host!.querySelector('[data-code-view]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('a link the thread holds as an attachment (the view answers its id) opens that attachment', async () => {

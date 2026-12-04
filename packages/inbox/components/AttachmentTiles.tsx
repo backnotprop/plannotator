@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { imageFitsWithin, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
+import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
 import { useInboxFileSource } from '../fileSource';
 import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
@@ -14,6 +14,7 @@ import { ReuseButton } from '../reuse';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
+  if (inboxViewKind(attachment.kind, attachment.name) === 'excalidraw') return 'diagram';
   switch (readInboxAttachmentKind(attachment.kind)) {
     case 'html':
     case 'code':
@@ -44,7 +45,9 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
     return { words: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta(attachment)].filter(Boolean).join(' · '), size: ` · ${size}` };
   }
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
-  return { words: inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), size: `, ${size}` };
+  // A drawing (`inboxViewKind`) is named as a diagram is.
+  const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
+  return { words: inboxAttachmentKindLabel(drawing ? 'plannotator-diagram' : attachment.kind, attachment.name, attachment.media_type), size: `, ${size}` };
 }
 
 /**
