@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
+import { setCoordinatorSwitch } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
 let reader: (() => unknown) | null = null;
@@ -25,6 +26,9 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   const on = settings?.experimental?.grid?.on === true;
   setSidebarUnsaved('grid', !on);
   isOn = on;
+  // The `coordinator` switch (coordinator/coordinatorStore.ts), from the same settings: off, its record is never asked for.
+  const coordinatorOn = settings?.experimental?.coordinator?.on === true;
+  useEffect(() => setCoordinatorSwitch(coordinatorOn), [coordinatorOn]);
   useEffect(() => {
     const read = () => refreshList(false);
     reader = read;
@@ -42,9 +46,20 @@ export function gridShown(on: boolean): void {
   askGrid();
 }
 
-/** The list reads ask for Grid's fields only while it is on and shows; when they start to, the list is read again. */
+/**
+ * The `coordinator` switch's screen is on screen (counted, as `gridShown`): its list reads threads as Grid does
+ * (coordinator/useCoordinatorLines.ts), steps included, so the reads ask for Grid's fields while it shows. The server
+ * answers them only while that switch is on, for this computer's own window.
+ */
+let coordinatorShown = 0;
+export function gridAskedByCoordinator(on: boolean): void {
+  coordinatorShown = Math.max(0, coordinatorShown + (on ? 1 : -1));
+  askGrid();
+}
+
+/** The list reads ask for Grid's fields only while it is on and shows (or the coordinator's list shows); when they start to, the list is read again. */
 function askGrid(): void {
-  const ask = isOn && shown > 0;
+  const ask = (isOn && shown > 0) || coordinatorShown > 0;
   if (ask === listGridAsked()) return;
   setListGrid(ask);
   if (ask) listAgain();

@@ -3137,6 +3137,10 @@ export const INBOX_ROWS_OPTIONS = [
   // list, threads and pickers. A face picked for one agent stays. Agent icons is one three-way choice: each agent's
   // own (neither), from the project name (this), or hidden (`hideAgents`, which wins).
   "agentProjectIcons",
+  // "Computer names on projects" off (the owner, 2026-12-01: a setting, on by default), off by default, so a look saved
+  // before it keeps every linked computer's name on its projects: a project on another computer reads bare unless
+  // another project reads the same name (`projectMachineLabels`). No rival.
+  "hideMachineNames",
 ] as const;
 export type InboxRowsOption = (typeof INBOX_ROWS_OPTIONS)[number];
 

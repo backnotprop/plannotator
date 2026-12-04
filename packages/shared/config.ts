@@ -519,9 +519,10 @@ export interface PlannotatorConfig {
    * `{ experimental: { grid } }`. `grid`: the Inbox's Grid page
    * (approval "inbox-agent-grid"). `decisionMode`: the old place of Decision
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
-   * (`inboxDecisionModeOn`), never written.
+   * (`inboxDecisionModeOn`), never written. `coordinator`: this computer's
+   * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -898,6 +899,19 @@ export interface PlannotatorConfig {
    * a tagged machine, which has no owner. Config only. Default: none.
    */
   inboxTailscaleAllow?: string[];
+  /**
+   * The address the person opens the Plannotator Inbox at when it is not this
+   * computer's localhost (a reverse proxy, a tunnel, another device), e.g.
+   * `https://inbox.example.com/`. The base of every link the Inbox hands to
+   * agents (MCP tool results, the replies the bridge delivers), so a link an
+   * agent pastes opens from where the person reads it. Without it, those links
+   * use the Inbox's tailnet address while "Over your tailnet" serves it, else
+   * localhost. The registry, the startup line and the window keep the local
+   * address. An http(s) URL with an optional path; no query, fragment or
+   * credentials. PLANNOTATOR_INBOX_PUBLIC_URL wins over this key. Read once
+   * when the Inbox starts. Default: unset.
+   */
+  inboxPublicUrl?: string;
   inboxCloudflareAccess?: {
     on?: boolean;
     host?: string;
@@ -2786,6 +2800,55 @@ export function resolveInboxPhones(
   return coerceConfigBoolean(config.inboxPhones, false);
 }
 
+const warnedInvalidInboxPublicUrls = new Set<string>();
+
+/**
+ * Resolve the address the person set for the links the Plannotator Inbox
+ * hands to agents (`inboxAgentBaseUrl` in packages/server/inbox-agent-links.ts
+ * puts it first).
+ *
+ * Priority (highest wins):
+ *   PLANNOTATOR_INBOX_PUBLIC_URL env var  →  config.inboxPublicUrl  →  undefined
+ *
+ * An empty env var turns a config value off. The result always ends in one
+ * slash so `#thread=<id>` appends to it. A value that is not an http(s) URL,
+ * or carries a query, fragment or credentials, warns once on stderr and
+ * resolves to undefined: agents then get the next address in the order.
+ */
+export function resolveInboxPublicUrl(
+  config: PlannotatorConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const envVal = env.PLANNOTATOR_INBOX_PUBLIC_URL;
+  const raw = envVal !== undefined ? envVal : config.inboxPublicUrl;
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
+  if (text === "") return undefined;
+  const parsed = text.length <= INBOX_PUBLIC_URL_MAX && URL.canParse(text) ? new URL(text) : null;
+  if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.search && !parsed.hash && !parsed.username && !parsed.password) {
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}/`;
+  }
+  if (!warnedInvalidInboxPublicUrls.has(text)) {
+    warnedInvalidInboxPublicUrls.add(text);
+    process.stderr.write(
+      `[plannotator] Warning: invalid Inbox public URL ${JSON.stringify(inboxPublicUrlForLog(text))}: expected an http(s) URL of at most ${INBOX_PUBLIC_URL_MAX} characters with no query, fragment or credentials; agents get the Inbox's own address\n`,
+    );
+  }
+  return undefined;
+}
+
+/** The longest address `resolveInboxPublicUrl` takes. */
+export const INBOX_PUBLIC_URL_MAX = 2048;
+
+/**
+ * A refused address as the warning shows it: never its credentials (`user:password@` becomes `***@`, parsed or not),
+ * and at most 200 characters.
+ */
+export function inboxPublicUrlForLog(text: string): string {
+  const redacted = text.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#]*@/i, "$1***@");
+  return redacted.length > 200 ? `${redacted.slice(0, 200)}…` : redacted;
+}
+
 /**
  * The experimental features this build knows: the name PLANNOTATOR_EXPERIMENTAL
  * lists (kebab case) and the key it is saved under in config.json
@@ -2795,6 +2858,7 @@ export function resolveInboxPhones(
 export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
   swarm: "swarm",
+  coordinator: "coordinator",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

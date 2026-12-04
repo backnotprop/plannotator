@@ -10,19 +10,21 @@
  * - The thread's button (`ThreadPullsButton`), left of the artifacts icon:
  *   the same icon and count, at the shapes icon's size. Hover or a click
  *   opens the card; a click keeps it open.
- * - The card (`PullsCard`): one PR is the existing hover card (RefCardView);
- *   several are a list in the same surface, each stack base first and joined
- *   ("Stack of 3"), then the others under a divider with no heading, in the
- *   order they were added, each with its live state.
- *   The person adds a PR (its ref or link) and removes one there; a removal
+ * - The card (`PullsCard`): one PR is the existing hover card (RefCardView) as a
+ *   recap, its comment count in its numbers; several are a list in the same
+ *   surface, each stack base first and joined ("Stack of 3"), then the others
+ *   under a divider with no heading, in the order they were added, each with
+ *   its live state. Under it ONE row of actions (PullActions.tsx): the person
+ *   adds a PR there (the row becomes the Add field) and removes one; a removal
  *   says so with Undo. On a phone (phone.ts) it opens as a bottom sheet, the
  *   width of the screen at its bottom edge; a tablet gets the card, as its
  *   ⋯ menus do.
- * - With Code review on, the thread's card gives each open or draft PR that
- *   Reviews lists a line under it, "Open review thread": its review thread,
- *   or with none yet its page in Reviews (`pullReviewLinks`); in its own review
- *   thread, "Open in Reviews", its page there. The row itself
- *   still goes to the forge.
+ * - With Code review on, each open or draft PR that Reviews lists gets a
+ *   review button (`pullReviewLinks`, its words `reviewLinkWords`): "Open
+ *   review thread" to its review thread; with none yet, "Start a review", its
+ *   page in Reviews where a review is started; in its own review thread, "Open
+ *   in Reviews", its page there. One PR: the row's first action; several: a
+ *   line under each PR's row. The row itself still goes to the forge.
  *
  * Nothing here has a keyboard shortcut.
  */
@@ -40,13 +42,14 @@ import { inboxApi, InboxHeldError } from '../api';
 import { useHeldWrite } from '../components/heldWrite';
 import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
-import { OPEN_IN_REVIEWS } from '../pulls/refCardReviews';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
 import { isPhone } from '../phone';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { heardPullCard, useShownWithLive } from './liveState';
+import { OnePullActions, PullsActions, reviewLinkWords } from './PullActions';
+import { Tip } from '../components/Tip';
 
 const WIDTH = 400;
 const EDGE = 12;
@@ -241,10 +244,13 @@ function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { 
       cancelAnimationFrame(frame);
     };
   }, [anchor, sheet]);
-  // Escape closes (focus back on the anchor), and so do a press outside, a scroll outside and a resize.
+  // Escape closes (focus back on the anchor), and so do a press outside, a scroll outside and a resize. A part of the
+  // card that answers Escape itself (a menu of its row, the Add field opened from the row) keeps it: it closes only
+  // that part.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || isImeCompositionKey(e)) return;
+      if (e.target instanceof Element && e.target.closest('[data-pr-popover-part]')) return;
       e.preventDefault();
       e.stopPropagation();
       onClose(true);
@@ -320,7 +326,7 @@ function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { 
  * One PR: the full hover card when the forge answers (its loading state meanwhile); else (no gh or glab, signed
  * out, a phone) the list's row from what the Inbox knows, never a card that makes up a description or comments.
  */
-function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet, review }: { pull: InboxThreadPullWire; sheet: boolean; onClose: () => void; onRetry?: () => void; retrying?: boolean; /** Thumb-sized problem actions (a phone's sheet), even where the card itself draws as on a computer. */ touch?: boolean; review?: PullReviewLinks }) {
+function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet }: { pull: InboxThreadPullWire; sheet: boolean; onClose: () => void; onRetry?: () => void; retrying?: boolean; /** Thumb-sized problem actions (a phone's sheet), even where the card itself draws as on a computer. */ touch?: boolean }) {
   const target = parseForgeRefUrl(pull.url);
   const [result, setResult] = useState<ForgeRefCardResult | null | undefined>(undefined);
   const problemCode = pull.problem?.code ?? null;
@@ -344,24 +350,15 @@ function OnePull({ pull, sheet, onClose, onRetry, retrying, touch = sheet, revie
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pull.url, problemCode]);
   // The full card once the forge answers. While it loads, its skeleton, unless the Inbox already knows why the PR
-  // can't be read: then what is known and why show at once, never a skeleton that turns into a failure.
+  // can't be read: then what is known and why show at once, never a skeleton that turns into a failure. A recap: its
+  // actions (Open review thread, Open on GitHub, …) are the card's row under it.
   if (target && (result?.ok || (result === undefined && !pull.problem))) {
-    const link = review?.linkOf(pull) ?? null;
-    return (
-      <>
-        <RefCardView target={target} href={pull.url} result={result} sheet={sheet} onClose={onClose} />
-        {link && review && (
-          <div className="ib-prpop-row" data-rv="">
-            <ReviewLine link={link} onOpen={review.onOpen} />
-          </div>
-        )}
-      </>
-    );
+    return <RefCardView target={target} href={pull.url} result={result} sheet={sheet} onClose={onClose} recap />;
   }
   const problem = pull.problem ?? (target ? cardProblem(result, target) : null);
   return (
     <>
-      <PullsList answer={{ pulls: [pull], groups: [{ kind: 'related', pulls: [pull.pull] }], removed: [] }} review={review} />
+      <PullsList answer={{ pulls: [pull], groups: [{ kind: 'related', pulls: [pull.pull] }], removed: [] }} />
       <PullProblems problems={problem ? [{ problem, pull }] : []} onRetry={onRetry} retrying={retrying} touch={touch} linked={pull.url} />
     </>
   );
@@ -398,9 +395,10 @@ export interface ThreadPullReview {
 }
 
 /**
- * A PR's line under its row: "Open review thread", then the review thread's agent when there is one; "Open in Reviews"
- * in the PR's own review thread (its page in Reviews, where its diff opens). The row's own
- * link still goes to the forge; this one stays in the Inbox.
+ * A PR's line under its row (`reviewLinkWords`): "Open review thread", then the review thread's agent when there is
+ * one; "Start a review" with no review thread yet (its page in Reviews, no agent); "Open in Reviews" in the PR's own
+ * review thread (its page in Reviews, where its diff opens). The row's own link still goes to the forge; this one
+ * stays in the Inbox.
  */
 function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link: PullReviewLink) => void; of?: string }) {
   // The icon of a review card's "In Reviews" link: this line goes to Reviews, not to a thread.
@@ -410,35 +408,19 @@ function ReviewLine({ link, onOpen, of }: { link: PullReviewLink; onOpen: (link:
       <span className="ib-prpop-rv-ic" aria-hidden="true">
         <Icon name={inReviews ? 'reviews' : 'questionBubble'} size={14} />
       </span>
-      <span className="ib-prpop-rv-w">{inReviews ? OPEN_IN_REVIEWS : 'Open review thread'}</span>
+      <span className="ib-prpop-rv-w">{reviewLinkWords(link)}</span>
       {link.kind === 'thread' && link.agent && (
         <span className="ib-prpop-rv-with">
           {' · with'}
-          <HostMark host={link.agent.host} /> <span className="ib-prpop-rv-n">{link.agent.name}</span>
+          <HostMark host={link.agent.host} agent={link.agent.session} /> <span className="ib-prpop-rv-n">{link.agent.name}</span>
         </span>
       )}
     </button>
   );
 }
 
-/**
- * Post decisions on one PR: a quiet link-style action with a small icon, as "Open review thread" draws (the owner,
- * 2026-12-01: the filled button "takes up way too much absurd space"). The toast says how it went.
- */
-function PostDecisionsAction({ pull, onPost, className }: { pull: InboxThreadPullWire; onPost: (ref: string) => void; className: string }) {
-  return (
-    <button type="button" className={`ib-prpop-postact ${className}`} aria-label={`Post decisions on ${pull.ref}`} data-pr-post={pull.ref} onClick={() => onPost(pull.ref)}>
-      <span className="ib-prpop-rv-ic" aria-hidden="true">
-        <Icon name="send" size={14} />
-      </span>
-      <span className="ib-prpop-rv-w">Post decisions</span>
-    </button>
-  );
-}
-
-function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pull: InboxThreadPullWire; oneRepo: boolean; onRemove?: (pull: InboxThreadPullWire) => void; onPost?: (ref: string) => void; review?: PullReviewLinks }) {
+function PullRow({ pull, oneRepo, onRemove, review }: { pull: InboxThreadPullWire; oneRepo: boolean; onRemove?: (pull: InboxThreadPullWire) => void; review?: PullReviewLinks }) {
   const extras = pullExtras(pull);
-  const onPost = canPostDecisionsOn(pull) ? offeredPost : undefined;
   const link = review?.linkOf(pull) ?? null;
   const titleId = useId();
   const removeButton = onRemove && (
@@ -448,9 +430,8 @@ function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pul
       </svg>
     </button>
   );
-  const reviewLine = link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />;
   return (
-    <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined} data-acts={onPost ? '' : undefined}>
+    <li className="ib-prpop-row" data-pr-row={pull.ref} data-state={pull.state} data-rv={link ? '' : undefined}>
       <a className="ib-prpop-link" href={pull.url} target="_blank" rel="noopener noreferrer">
         <span className="ib-prpop-ic">
           <RefMarkIcon kind="pr" state={pull.state} size={16} />
@@ -471,22 +452,8 @@ function PullRow({ pull, oneRepo, onRemove, onPost: offeredPost, review }: { pul
           </span>
         </span>
       </a>
-      {onPost ? (
-        // The row's last line: Open review thread (when there is one), then Post decisions; the title keeps line 1 up
-        // to the ×. The × comes last for Tab and stays at line 1's end (CSS `order`).
-        <>
-          <div className="ib-prpop-lastline">
-            {reviewLine}
-            <PostDecisionsAction pull={pull} onPost={onPost} className="ib-prpop-post" />
-          </div>
-          {removeButton}
-        </>
-      ) : (
-        <>
-          {removeButton}
-          {reviewLine}
-        </>
-      )}
+      {removeButton}
+      {link && review && <ReviewLine link={link} onOpen={review.onOpen} of={titleId} />}
     </li>
   );
 }
@@ -498,7 +465,7 @@ function forgeNames(forges: readonly InboxThreadPullWire['platform'][]): string 
 }
 
 /** Several PRs: each stack base first and joined, then the others (no heading) in the order they were added. */
-function PullsList({ answer, onRemove, onPost, review }: { answer: InboxThreadPullsAnswer; onRemove?: (pull: InboxThreadPullWire) => void; onPost?: (ref: string) => void; review?: PullReviewLinks }) {
+function PullsList({ answer, onRemove, review }: { answer: InboxThreadPullsAnswer; onRemove?: (pull: InboxThreadPullWire) => void; review?: PullReviewLinks }) {
   const head = pullsHead(answer);
   const byKey = new Map(answer.pulls.map((pull) => [pull.pull, pull]));
   const only = answer.groups.length === 1;
@@ -516,7 +483,7 @@ function PullsList({ answer, onRemove, onPost, review }: { answer: InboxThreadPu
           {!only && group.kind === 'stack' && <div className="ib-prpop-gh">Stack of {group.pulls.length}</div>}
           <ol className={`ib-prpop-rows${group.kind === 'stack' ? ' ib-prpop-stack' : ''}`}>
             {group.pulls.flatMap((key) => byKey.get(key) ?? []).map((pull) => (
-              <PullRow key={pull.pull} pull={pull} oneRepo={head.oneRepo} onRemove={onRemove} onPost={onPost} review={review} />
+              <PullRow key={pull.pull} pull={pull} oneRepo={head.oneRepo} onRemove={onRemove} review={review} />
             ))}
           </ol>
         </section>
@@ -527,10 +494,39 @@ function PullsList({ answer, onRemove, onPost, review }: { answer: InboxThreadPu
 }
 
 /**
- * The card's body: the PRs (one: the hover card; several: the list), then the person's edit, an Add field and,
- * after a removal, its Undo. `onPost` (a thread with question cards): Post decisions on each PR's last line. `postOnAdd`
- * (Export decisions › Post on a pull request › Add a pull request…): the first PR added gets the post, and the card
- * closes for its toast. `review`: each open PR's "Open review thread" (the thread header's list only).
+ * The one PR's description fades at its foot while there is more of it to scroll (`data-more`, as the sidebar's
+ * projects do), so its last line is never cut through the middle. The card comes after its read: watched for.
+ */
+function useDescriptionFade(box: React.RefObject<HTMLDivElement | null>, on: boolean) {
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return;
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => update());
+    const update = () => {
+      const body = el.querySelector<HTMLElement>('[data-ref-card-body]');
+      if (!body) return;
+      resized?.observe(body);
+      body.toggleAttribute('data-more', body.scrollTop + body.clientHeight < body.scrollHeight - 1);
+    };
+    update();
+    el.addEventListener('scroll', update, true);
+    const changed = new MutationObserver(update);
+    changed.observe(el, { childList: true, subtree: true });
+    return () => {
+      el.removeEventListener('scroll', update, true);
+      resized?.disconnect();
+      changed.disconnect();
+    };
+  }, [box, on]);
+}
+
+/**
+ * The card's body: the PRs (one: the hover card as a recap; several: the list), then the row of actions
+ * (PullActions.tsx) or, with no PR or once Add a PR is chosen, the Add field in its place (its × or Escape puts the row
+ * back, focus on the row's ⋯ or Add a PR), and after a removal its Undo. `onPost` (a thread with question cards): Post
+ * decisions in the row. `postOnAdd` (Export decisions › Post on a pull request › Add a pull request…): the first PR
+ * added gets the post, and the card closes for its toast. `review`: each open PR's "Open review thread" (the thread
+ * header's card only).
  */
 export function PullsCard({
   threadId,
@@ -566,9 +562,26 @@ export function PullsCard({
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<InboxThreadPullWire | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const undo = useRef<HTMLButtonElement>(null);
+  // The Add field in the row's place: `fromRow` when the row's Add a PR opened it (Escape then puts the row back);
+  // the thread's ⋯ menu opens it with the card (Escape closes the card, as before).
+  const [field, setField] = useState<{ fromRow: boolean } | null>(adding ? { fromRow: false } : null);
   useEffect(() => {
-    if (adding) input.current?.focus({ preventScroll: true });
+    if (adding) setField({ fromRow: false });
   }, [adding]);
+  const fieldOpen = !!field;
+  useEffect(() => {
+    if (fieldOpen) input.current?.focus({ preventScroll: true });
+  }, [fieldOpen]);
+  // Focus that has somewhere to go once the row draws again: back on the row (⋯, or Add a PR with several PRs), or on
+  // the Undo of a removal chosen from ⋯.
+  const focusNext = useRef<'row' | 'undo' | null>(null);
+  const closeField = () => {
+    focusNext.current = 'row';
+    setField(null);
+    setError((line) => (held.isHeld(line) ? line : null));
+  };
   // While a change is on its way to the linked computer the buttons stay busy: a second press would send it again.
   const locked = busy || held.waiting;
   // What the card is open for now: an Add that lands late posts only if it is still open for that post.
@@ -576,9 +589,12 @@ export function PullsCard({
   live.current = { postOnAdd, onPost, onClose };
   const opened = useRef(0);
   useEffect(() => void (opened.current += 1), [adding, postOnAdd]);
-  /** One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it). */
-  const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}) => {
-    if (locked) return;
+  /**
+   * One change; `then`: what follows it, with the list it answered (at once, or once the linked computer took it).
+   * True when it landed at once.
+   */
+  const change = async (body: { add?: string[]; remove?: string[] }, then: (next: InboxThreadPullsAnswer) => void = () => {}): Promise<boolean> => {
+    if (locked) return false;
     setBusy(true);
     setError(null);
     const landed = (next: InboxThreadPullsAnswer) => {
@@ -587,11 +603,13 @@ export function PullsCard({
     };
     try {
       landed(await inboxApi.changeThreadPulls(threadId, body));
+      return true;
     } catch (cause) {
       // Held for the linked computer: a status where the error goes; once it took it, its answer is the list (seen
       // only through a whole outbox read, no answer: the list is read again, the one shown stays meanwhile).
       if (cause instanceof InboxHeldError) held.say(cause, '', { delivered: (answer) => void (answer == null ? inboxApi.threadPulls(threadId).then(landed, () => {}) : landed(threadPullsOf(answer))) });
       else setError(cause instanceof Error ? cause.message.replace(/^validation_error:\s*/, '') : 'That did not save. Try again.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -609,6 +627,9 @@ export function PullsCard({
       // Words typed since (a change that landed late) stay.
       setText((now) => (now === typed ? '' : now));
       setRemoved(null);
+      // Added: the row comes back (focus on it, when it was in the field).
+      if (body.current?.querySelector('form')?.contains(document.activeElement)) focusNext.current = 'row';
+      setField(null);
       // Added to post on it: the post goes on the first PR that is new here (or the one named, already on the thread).
       const target = next.pulls.find((pull) => !before.has(pull.pull)) ?? next.pulls.find((pull) => refs.includes(pull.ref));
       if (pressed === opened.current && now.postOnAdd && now.onPost && target) {
@@ -618,15 +639,32 @@ export function PullsCard({
     });
   };
   const pulls = answer?.pulls ?? [];
+  const oneBox = useRef<HTMLDivElement>(null);
+  useDescriptionFade(oneBox, pulls.length === 1);
+  const showField = !!field || pulls.length === 0;
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    if (next === 'row' && !showField) {
+      focusNext.current = null;
+      body.current?.querySelector<HTMLElement>('[data-pr-act-add], [data-pr-more]')?.focus({ preventScroll: true });
+    } else if (next === 'undo' && removed) {
+      focusNext.current = null;
+      undo.current?.focus({ preventScroll: true });
+    }
+  }, [showField, removed]);
+  const one = pulls.length === 1 ? pulls[0]! : null;
+  const oneLink = one ? (review?.linkOf(one) ?? null) : null;
   return (
-    <div className="ib-prpop-body flex min-h-0 flex-1 flex-col" data-pr-card="">
-      {pulls.length === 1 ? (
-        <div className="ib-prpop-one min-h-0 overflow-y-auto" data-pr-one="">
-          <OnePull pull={pulls[0]!} sheet={false} touch={sheet} onClose={onClose} onRetry={onRetry} retrying={retrying} review={review} />
+    <div ref={body} className="ib-prpop-body flex min-h-0 flex-1 flex-col" data-pr-card="">
+      {one ? (
+        // A column, so the hover card's description is what gives way when the card meets its height: as a block, the
+        // card kept its full height and this box scrolled, cutting off the row under it.
+        <div ref={oneBox} className="ib-prpop-one flex min-h-0 flex-col overflow-y-auto" data-pr-one="">
+          <OnePull pull={one} sheet={false} touch={sheet} onClose={onClose} onRetry={onRetry} retrying={retrying} />
         </div>
       ) : pulls.length > 1 ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <PullsList answer={answer!} onRemove={(pull) => void remove(pull)} onPost={onPost} review={review} />
+          <PullsList answer={answer!} onRemove={(pull) => void remove(pull)} review={review} />
           <PullProblems problems={pullProblems(pulls)} onRetry={onRetry} retrying={retrying} touch={sheet} />
         </div>
       ) : answer ? (
@@ -642,11 +680,11 @@ export function PullsCard({
         </div>
       )}
       <div className="ib-prpop-edit" data-pr-edit="">
-        {pulls.length === 1 && onPost && canPostDecisionsOn(pulls[0]!) && <PostDecisionsAction pull={pulls[0]!} onPost={onPost} className="ib-prpop-post1" />}
         {removed && (
           <div className="ib-prpop-undo" role="status" data-pr-removed={removed.ref}>
             <span className="min-w-0 flex-1 truncate">Removed {shortOf(removed)}</span>
             <button
+              ref={undo}
               type="button"
               className="ib-prpop-tbtn"
               disabled={locked}
@@ -657,43 +695,78 @@ export function PullsCard({
             </button>
           </div>
         )}
-        <form
-          className="ib-prpop-add"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void add();
-          }}
-        >
-          <input
-            ref={input}
-            className="ib-prpop-input"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setError((line) => (held.isHeld(line) ? line : null));
+        {!showField && one ? (
+          <OnePullActions
+            pull={one}
+            link={oneLink}
+            onOpenReview={review?.onOpen}
+            onPost={onPost && canPostDecisionsOn(one) ? onPost : undefined}
+            sheet={sheet}
+            locked={locked}
+            onAdd={() => setField({ fromRow: true })}
+            onRemove={() => {
+              focusNext.current = 'undo';
+              void remove(one).then((landed) => {
+                if (landed) return;
+                // Not removed (refused, or held for the linked computer): no Undo to go to, now or once it lands; focus
+                // back on ⋯, never left on the page.
+                focusNext.current = null;
+                if (!body.current?.contains(document.activeElement)) body.current?.querySelector<HTMLElement>('[data-pr-more]')?.focus({ preventScroll: true });
+              });
             }}
-            placeholder="Add a PR: owner/repo#123 or its link"
-            aria-label="Add a pull request to this thread"
-            aria-invalid={error && !held.isHeld(error) ? true : undefined}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            data-pr-add-input=""
           />
-          <button type="submit" className="ib-prpop-tbtn" disabled={locked || text.trim() === ''} data-pr-add="">
-            Add
-          </button>
-        </form>
+        ) : !showField ? (
+          <PullsActions postable={pulls.filter(canPostDecisionsOn)} onPost={onPost} sheet={sheet} onAdd={() => setField({ fromRow: true })} />
+        ) : (
+          <form
+            className="ib-prpop-add"
+            // Opened from the row, Escape puts the row back (the card's own Escape leaves it to this form).
+            data-pr-popover-part={field?.fromRow ? '' : undefined}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || !field?.fromRow || isImeCompositionKey(e.nativeEvent)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              closeField();
+            }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void add();
+            }}
+          >
+            <input
+              ref={input}
+              className="ib-prpop-input"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setError((line) => (held.isHeld(line) ? line : null));
+              }}
+              placeholder="Add a PR: owner/repo#123 or its link"
+              aria-label="Add a pull request to this thread"
+              aria-invalid={error && !held.isHeld(error) ? true : undefined}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              data-pr-add-input=""
+            />
+            <button type="submit" className="ib-prpop-tbtn" disabled={locked || text.trim() === ''} data-pr-add="">
+              Add
+            </button>
+            {pulls.length > 0 && (
+              // Back to the row (there is one to go back to).
+              <Tip content="Close">
+                <button type="button" className="ib-prpa-ibtn" aria-label="Close" onClick={closeField} data-pr-add-close="">
+                  <Icon name="x" size={15} />
+                </button>
+              </Tip>
+            )}
+          </form>
+        )}
         {held.view(error, (text) => (
           <div className="ib-prpop-err" role="alert" data-pr-error="">
             {text}
           </div>
         ))}
-        {pulls.length === 1 && (
-          <button type="button" className="ib-prpop-tbtn ib-prpop-rm1" disabled={locked} onClick={() => void remove(pulls[0]!)} data-pr-remove={pulls[0]!.ref}>
-            Remove {shortOf(pulls[0]!)} from this thread
-          </button>
-        )}
         {sheet && (
           <button type="button" className="ib-prpop-close" onClick={onClose}>
             Close

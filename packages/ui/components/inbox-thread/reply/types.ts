@@ -12,7 +12,7 @@
  * never mixes its parts with another engine's or host's values. The mentions pair is also checked: `Scope` ties them.
  * Keep a parts or engines object's identity stable for the box's life: a hook part is called on every render.
  */
-import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
+import type { ClipboardEvent, ComponentType, DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import type { DraftFileUploader, ReplyDraftFileRef, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
 import type { InboxActionOutcome, InboxAuthor, InboxDraftFile, InboxMessageWire, InboxReplyDraft, InboxReplyMention, InboxReplyQuote, InboxUpload } from '@plannotator/core/inbox-types';
 import type { ComposerMirrorPaint } from '../../ComposerTokenTextarea';
@@ -341,6 +341,12 @@ export interface FieldMentionsHost<Scope extends ReplyMentionsScope = ReplyMenti
   voiceLive: boolean;
   /** A field that takes no mentions: nothing runs. */
   off?: boolean;
+  /**
+   * Which mentions a field with a thread takes (the field's `mentionReach`). `all` (absent): the thread's own reply box,
+   * where mentions from outside the words land too (the Inbox's row menu, a dropped row). `typed`: only those typed
+   * or pasted into the words (the Inbox's floating drafts).
+   */
+  reach?: 'all' | 'typed';
   /** The box's scope, from the drafts engine's `create`. Absent: the part's own default. */
   scope?: Scope;
 }
@@ -430,6 +436,37 @@ export interface FieldParts<Scope extends ReplyMentionsScope = ReplyMentionsScop
   useThreadMentions?: (host: FieldMentionsHost<Scope>) => FieldThreadMentions;
   /** The skill list row's icon (the Inbox's Plannotator mark on its built-ins). */
   skillRowIcon?(entry: SkillCatalogEntry): ReactNode;
+  /** A thread picker on a typed trigger (the Inbox's `[[`, issue #4102). Absent: no such picker, the field as before. */
+  threadPicker?: FieldThreadPickerPart;
+}
+
+/** What the field hands the thread-picker part: its words, its textarea, the thread it answers, its thread mentions. */
+export interface FieldThreadPickerHost {
+  text: string;
+  fieldRef: RefObject<HTMLTextAreaElement | null>;
+  /** The thread the reply answers (the field's `mentionThread`); absent: the part runs nothing. */
+  replyThread: string | undefined;
+  /** The field's thread-mentions part's answer: a pick goes in through it (the part's own, so it knows its shape). */
+  threadMentions: FieldThreadMentions;
+}
+
+/** The thread picker's state for the field: its list (null: closed) and the keys and caret reads it takes. */
+export interface FieldThreadPicker {
+  /** Open, with the row arrowed onto (`activeIndex`, its option id `<listbox id>-option-<index>`) or none. Null: closed. */
+  menu: { activeIndex: number | null } | null;
+  /** True: the key was the picker's (an arrow, Enter or Tab on a row, Escape). */
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** The caret may have moved: read it. */
+  onSelect: () => void;
+}
+
+/**
+ * A thread picker (Inbox `useThreadPicker.ts` and `components/ThreadPickerMenu.tsx`). `use` is a hook, called on every
+ * render while the part is given; `Menu` draws the list inside the field's floating box, the skill list's frame.
+ */
+export interface FieldThreadPickerPart {
+  use: (host: FieldThreadPickerHost) => FieldThreadPicker;
+  Menu: ComponentType<{ id: string; picker: FieldThreadPicker; boundary?: () => { top: number; bottom: number } | null; prefer?: 'above' | 'below'; maxListHeight?: number }>;
 }
 
 // ── The box's parts ───────────────────────────────────────────────────────────────────────────────────────────────

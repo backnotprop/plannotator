@@ -9222,6 +9222,24 @@
         "picture": {
           "type": "number"
         },
+        "look": {
+          "type": "object",
+          "properties": {
+            "hue": {
+              "type": "number"
+            },
+            "glyph": {
+              "type": "string"
+            },
+            "face": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "hue"
+          ],
+          "additionalProperties": true
+        },
         "repo_host": {
           "anyOf": [
             {
