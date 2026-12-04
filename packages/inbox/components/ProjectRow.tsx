@@ -256,6 +256,7 @@ export function ProjectRow(props: ProjectRowProps) {
     <Suspense fallback={null}>
     <IconDialogPart.Part
       projectId={project.id}
+      root={project.root}
       name={project.name}
       picture={hasSetPicture(project.id) ? projectPictureUrl(project.id, marks) : null}
       onLook={(look) => onPicture({ look })}
