@@ -100,6 +100,7 @@ export interface SettingsPageProps {
   /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
   onToggleDecisionMode?: (next: boolean) => void;
   /** Settings → General: "Open Plannotator at plannotator.localhost" (#2184). Absent: no row. */
+  onToggleStartAtLogin?: (next: boolean) => void;
   onToggleCookieHost?: (next: boolean) => void;
   /** `#settings/experimental` (an old link): Capabilities scrolls to its Experimental group and focuses its heading. */
   landOnExperimental?: boolean;
@@ -273,11 +274,13 @@ function GeneralSection({
   notifyReach,
   onTestNotification,
   sound,
+  onToggleStartAtLogin,
   onToggleCookieHost,
   onTakeTour,
   updateRow,
   onToggleMarkReadWarning,
 }: {
+  onToggleStartAtLogin?: (next: boolean) => void;
   onToggleCookieHost?: (next: boolean) => void;
   /** The Mark read warning's switch (absent from an Inbox without it: no row). */
   onToggleMarkReadWarning?: (next: boolean) => void;
@@ -310,6 +313,22 @@ function GeneralSection({
   return (
     <>
       {updateRow}
+      {onToggleStartAtLogin && settings.scheduled_threads?.start_at_login !== undefined && (
+        <section className="ib-sgroup" aria-labelledby="ib-g-startup">
+          <h2 id="ib-g-startup">Startup</h2>
+          <div className="ib-card">
+            <div className="ib-prow">
+              <span className="ib-txt">
+                <span className="ib-l" id="ib-login-label">Start at login</span>
+                <span className="ib-desc">{settings.scheduled_threads.login === 'unavailable' ? 'Could not enable login startup on this computer.' : 'Start the Inbox in the background when you log in to this computer.'}</span>
+              </span>
+              <span className="ib-ctl">
+                <Switch on={settings.scheduled_threads.start_at_login} labelledBy="ib-login-label" onClick={() => onToggleStartAtLogin(!settings.scheduled_threads?.start_at_login)} />
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
       {onTakeTour && (
         <section className="ib-sgroup" data-settings-tour="" aria-labelledby="ib-g-start">
           <h2 id="ib-g-start">Getting started</h2>
@@ -1213,6 +1232,7 @@ export function SettingsPage(props: SettingsPageProps) {
             notifyReach={notifyReach}
             onTestNotification={onTestNotification}
             sound={sound}
+            onToggleStartAtLogin={props.onToggleStartAtLogin}
             onToggleCookieHost={props.onToggleCookieHost}
             onTakeTour={props.onTakeTour}
             updateRow={props.updateRow}

@@ -20,7 +20,9 @@ const creating = new WeakMap<InboxScheduled, Map<string, Promise<unknown>>>();
 export function scheduledSwitch(deps: {
   platform: NodeJS.Platform;
   saved: () => boolean | undefined;
-  save: (on: boolean) => void;
+  savedLogin: () => boolean | undefined;
+  save: (routines: boolean | undefined, startAtLogin: boolean) => void;
+  loginChanged?: () => void;
   login: InboxLoginItem;
   /** The clock and every window follow (the capabilities frame). */
   changed: (on: boolean) => void;
@@ -28,20 +30,18 @@ export function scheduledSwitch(deps: {
 }) {
   const supported = deps.platform !== "win32";
   const on = () => supported && deps.saved() === true;
+  // Older configs only recorded Routines. Preserve that login preference on the first independent write.
+  const startAtLogin = () => supported && (deps.savedLogin() ?? on());
   let login: "added" | "unavailable" | null = null;
-  const parse = (input: unknown): boolean => {
+  const parse = (field: "scheduled_threads" | "start_at_login", input: unknown): boolean => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
-      throw new InboxError("validation_error", "scheduled_threads: { on: boolean }.", { field: "scheduled_threads" });
+      throw new InboxError("validation_error", `${field}: { on: boolean }.`, { field });
     }
     return (input as { on: boolean }).on;
   };
-  const wire = (): { scheduled_threads?: { on: boolean; login?: "added" | "unavailable" } } =>
-    supported ? { scheduled_threads: { on: on(), ...(on() && login ? { login } : {}) } } : {};
-  /**
-   * The login item follows the switch: added while on, removed when it goes off. One at a time, each reading the switch
-   * when it starts, so two turns close together (a linked computer's flip taken as the person turns it here) end as the
-   * switch is: an add that finishes late never leaves a login item behind a remove.
-   */
+  const wire = (): { scheduled_threads?: { on: boolean; start_at_login: boolean; login?: "added" | "unavailable" } } =>
+    supported ? { scheduled_threads: { on: on(), start_at_login: startAtLogin(), ...(startAtLogin() && login ? { login } : {}) } } : {};
+  // Apply overlapping changes in order, reading the current login preference when each starts.
   let syncing: Promise<void> = Promise.resolve();
   const syncLogin = (): Promise<void> => {
     const run = syncing.then(syncLoginNow);
@@ -50,36 +50,43 @@ export function scheduledSwitch(deps: {
   };
   const syncLoginNow = async (): Promise<void> => {
     try {
-      if (on()) login = await deps.login.add();
+      if (startAtLogin()) login = await deps.login.add();
       else {
         await deps.login.remove();
         login = null;
       }
     } catch (error) {
       deps.log?.(`Inbox routines: the login item failed (${(error as { code?: unknown })?.code ?? "error"})`);
-      login = on() ? "unavailable" : null;
+      login = startAtLogin() ? "unavailable" : null;
     }
   };
   return {
     on,
     wire,
     syncLogin,
-    /** At an Inbox's start: the login item is written only while this data dir's own routines are on, never for the start alone. */
-    syncLoginAtStart: (): Promise<void> => (on() ? syncLogin() : Promise.resolve()),
-    check(body: { scheduled_threads?: unknown }): void {
-      if (body.scheduled_threads === undefined) return;
-      if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });
-      parse(body.scheduled_threads);
+    /** At an Inbox's start: the login item is written only while this data dir starts at login, never for the start alone. */
+    syncLoginAtStart: (): Promise<void> => (startAtLogin() ? syncLogin() : Promise.resolve()),
+    check(body: { scheduled_threads?: unknown; start_at_login?: unknown }): void {
+      for (const field of ["scheduled_threads", "start_at_login"] as const) {
+        if (body[field] === undefined) continue;
+        if (!supported) throw new InboxError("validation_error", "This setting is not offered on this computer.", { field });
+        parse(field, body[field]);
+      }
     },
-    async answer(body: { scheduled_threads?: unknown }): Promise<ReturnType<typeof wire>> {
-      if (body.scheduled_threads === undefined) return wire();
-      const next = parse(body.scheduled_threads);
+    async answer(body: { scheduled_threads?: unknown; start_at_login?: unknown }): Promise<ReturnType<typeof wire>> {
+      if (body.scheduled_threads === undefined && body.start_at_login === undefined) return wire();
       const was = on();
-      deps.save(next);
-      if ((deps.saved() === true) !== next) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
-      if (was !== on()) {
+      const wasLogin = startAtLogin();
+      const next = body.scheduled_threads === undefined ? undefined : parse("scheduled_threads", body.scheduled_threads);
+      const nextLogin = body.start_at_login === undefined ? wasLogin : parse("start_at_login", body.start_at_login);
+      deps.save(next, nextLogin);
+      if ((next !== undefined && on() !== next) || deps.savedLogin() !== nextLogin) {
+        throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+      }
+      if (was !== on()) deps.changed(on());
+      if (wasLogin !== nextLogin || (nextLogin && login === "unavailable" && body.start_at_login !== undefined)) {
         await syncLogin();
-        deps.changed(on());
+        deps.loginChanged?.();
       }
       return wire();
     },

@@ -582,6 +582,8 @@ export interface PlannotatorConfig {
   inboxBoard?: boolean;
   /** Routines (packages/server/inbox-scheduled.ts): off unless the person turned them on. Not offered on Windows. */
   inboxScheduledThreads?: boolean;
+  /** Start this Inbox at login. Older configs inherit the previously coupled Routines setting. */
+  inboxStartAtLogin?: boolean;
   /**
    * Thread steps (approval "inbox-thread-steps", 2026-11-03): something the
    * person turns on, off by default. On: the thread's steps button, the

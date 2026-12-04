@@ -1,8 +1,7 @@
 /**
  * Routines on a real Inbox (temp data dir, the fake agent, a stand-in login item): the switch and what it
  * hides, the window's routes, and the agents' `routine` tool. What each test guards: off, agents get no tool
- * and a call writes nothing, the routes answer the plain off answer; on, the login item is added and removed with the
- * switch; an agent's routine arrives off and only the person turns it on the first time; a refused schedule
+ * and a call writes nothing, the routes answer the plain off answer; login startup can be changed independently; an agent's routine arrives off and only the person turns it on the first time; a refused schedule
  * writes nothing; an agent's edit says old and new in its thread, and a folder move turns it off again; the person's
  * own /create-routine Send turns on the one routine the agent it went to then makes in that thread: from the window
  * (reply, New message, a new thread), a paired phone, or a linked machine with the window's mark. A bare call to any
@@ -39,7 +38,7 @@ function setEnv(name: string, value: string | undefined) {
 
 type ToolResult = { isError?: boolean; content: { type: string; text: string }[]; structuredContent?: Record<string, any> };
 
-async function world(options: { phones?: boolean } = {}) {
+async function world(options: { phones?: boolean; legacyRoutines?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-scheduled-server-")));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -48,7 +47,7 @@ async function world(options: { phones?: boolean } = {}) {
   const folder = join(home, "acme-api");
   const other = join(home, "acme-web");
   for (const dir of [dataDir, folder, other]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, inboxScheduledThreads: options.legacyRoutines }));
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", dataDir);
   setEnv("HOME", home);
@@ -100,15 +99,26 @@ describe("the switch", () => {
     expect((await w.window("/api/inbox/scheduled", { name: "x", prompt: "y", schedule: null, folder: { scratch: true }, agent: FAKE })).status).toBe(404);
     expect(w.server.store.scheduledThreads()).toEqual([]);
     expect(w.login.calls).toEqual([]);
-    expect((await (await fetch(`${w.base}/api/inbox/settings`)).json()).scheduled_threads).toEqual({ on: false });
+    expect((await (await fetch(`${w.base}/api/inbox/settings`)).json()).scheduled_threads).toEqual({ on: false, start_at_login: false });
   });
 
-  test("on adds the login item and the tool; off removes both", async () => {
-    const w = await world();
-    expect((await w.setOn(true)).scheduled_threads).toEqual({ on: true, login: "added" });
-    expect(await w.tools()).toContain("routine");
+  test("an upgrade keeps an existing login item when Routines are first turned off", async () => {
+    const w = await world({ legacyRoutines: true });
+    expect((await w.setOn(false)).scheduled_threads).toMatchObject({ on: false, start_at_login: true });
     expect(w.login.calls).toEqual(["add"]);
-    expect((await w.setOn(false)).scheduled_threads).toEqual({ on: false });
+    expect(JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8")).inboxStartAtLogin).toBe(true);
+  });
+
+  test("Routines and login startup can be enabled and disabled independently", async () => {
+    const w = await world();
+    expect((await w.setOn(true)).scheduled_threads).toEqual({ on: true, start_at_login: false });
+    expect(await w.tools()).toContain("routine");
+    expect(w.login.calls).toEqual([]);
+    const login = (on: boolean) => w.window("/api/inbox/settings", { start_at_login: { on } });
+    expect((await login(true)).status).toBe(200);
+    expect((await w.setOn(false)).scheduled_threads).toEqual({ on: false, start_at_login: true, login: "added" });
+    expect(w.login.calls).toEqual(["add"]);
+    expect((await login(false)).status).toBe(200);
     expect(w.login.calls).toEqual(["add", "remove"]);
     expect(await w.tools()).not.toContain("routine");
   });

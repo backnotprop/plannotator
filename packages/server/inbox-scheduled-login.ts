@@ -1,5 +1,5 @@
 /**
- * Start at login while routines are on (the owner, 2026-11-15): one login item that starts the Inbox in
+ * Start at login: one login item that starts the Inbox in
  * the background with no window, removed when the switch goes off and by `plannotator uninstall`.
  *
  * macOS: `~/Library/LaunchAgents/ai.plannotator.inbox.plist`, loaded by launchd at the next login (writing it starts
@@ -12,7 +12,7 @@
  * names that data dir, names none (a fresh or unreadable file), names one that no longer exists (a moved data dir),
  * names one where no Inbox runs or is starting (its registry and start lock say so: a person who moved to their own
  * `PLANNOTATOR_DATA_DIR` and left the old folder behind). The default data dir has no other right: while another data
- * dir's Inbox runs, no data dir points the login item at itself. A data dir writes it only while its own routines are
+ * dir's Inbox runs, no data dir points the login item at itself. A data dir writes it only while its own start-at-login setting is
  * on (`syncLoginAtStart`, the Settings switch), never for a start alone. A data dir removes the file only when it names
  * that data dir, none, or one that no longer exists: none deletes another existing one's. `plannotator uninstall` reads
  * no entries, so it always removes it.
