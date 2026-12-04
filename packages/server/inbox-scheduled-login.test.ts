@@ -58,7 +58,7 @@ const naming = (dir: string): LoginRunner => async () => ({ code: 0, stdout: JSO
 /** Routines' switch for one data dir, as its Inbox builds it, on a real login item under the temp home. */
 function switchFor(w: ReturnType<typeof world>, dataDir: string, routinesOn: boolean, named: string) {
   const login = inboxLoginItem({ platform: "darwin", home: w.home, argv: ["plannotator"], dataDir, run: naming(named) });
-  const cap = scheduledSwitch({ platform: "darwin", saved: () => routinesOn, save: () => {}, login, changed: () => {} });
+  const cap = scheduledSwitch({ platform: "darwin", saved: () => routinesOn, savedLogin: () => undefined, save: () => {}, login, changed: () => {} });
   return { login, cap };
 }
 
@@ -113,7 +113,7 @@ test("macOS: the default data dir has no special right: while a custom data dir'
   const release = acquireInboxStartLock(custom)!;
   await usual.cap.syncLoginAtStart();
   expect(readFileSync(usual.login.path!, "utf8")).toBe(before);
-  expect(usual.cap.wire()).toEqual({ scheduled_threads: { on: true, login: "unavailable" } });
+  expect(usual.cap.wire()).toEqual({ scheduled_threads: { on: true, start_at_login: true, login: "unavailable" } });
   release();
 });
 
@@ -128,12 +128,12 @@ test("macOS: with the custom data dir's Inbox stopped, a default Inbox's start t
   const before = readFileSync(off.login.path!, "utf8");
   await off.cap.syncLoginAtStart();
   expect(readFileSync(off.login.path!, "utf8")).toBe(before);
-  expect(off.cap.wire()).toEqual({ scheduled_threads: { on: false } });
+  expect(off.cap.wire()).toEqual({ scheduled_threads: { on: false, start_at_login: false } });
   // Routines on there: nothing runs in the custom data dir, so the start takes it, as any data dir's would.
   const on = switchFor(w, defaultDir, true, custom);
   await on.cap.syncLoginAtStart();
   expect(readFileSync(on.login.path!, "utf8")).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${defaultDir}</string>`);
-  expect(on.cap.wire()).toEqual({ scheduled_threads: { on: true, login: "added" } });
+  expect(on.cap.wire()).toEqual({ scheduled_threads: { on: true, start_at_login: true, login: "added" } });
 });
 
 test("macOS: a person who moved to their own data dir takes the login item from the old default folder when no Inbox runs there", async () => {

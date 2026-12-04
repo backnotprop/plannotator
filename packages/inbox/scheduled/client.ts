@@ -7,14 +7,14 @@
  * the write on it until that computer takes or refuses it. Run once now is the exception: at the press, or not at all.
  */
 import type { InboxScheduledFolder, InboxScheduledIfMissed, InboxScheduledPreview, InboxScheduledRow, InboxScheduledRunSummary, InboxScheduledSchedule } from '@plannotator/core/inbox-scheduled-types';
-import { apiGet, apiPost, InboxApiError, InboxHeldError } from '../api';
+import { apiGet, apiPost, InboxApiError, InboxHeldError, type SettingsModel } from '../api';
 import { inboxUrl, linkedMachineFacts, machineOf, rememberMachine } from '../inboxUrl';
 import { newUuid } from '../uuid';
 
 declare module '../api' {
   interface SettingsModel {
     /** Settings → Capabilities → Routines. Absent where launch is not supported (Windows): no row. */
-    scheduled_threads?: { on: boolean; login?: 'added' | 'unavailable' };
+    scheduled_threads?: { on: boolean; start_at_login?: boolean; login?: 'added' | 'unavailable' };
   }
 }
 
@@ -144,5 +144,6 @@ export const scheduledApi = {
   /** The schedule's words and next run, from the computer the routine runs on (`machine`; null: this one). */
   preview: (schedule: InboxScheduledSchedule, machine: string | null = null) => apiPost<InboxScheduledPreview>(`${base(machine)}/preview`, { schedule }),
   /** The capability switch (`POST /api/inbox/settings`). */
-  saveSwitch: (on: boolean) => apiPost<{ scheduled_threads: { on: boolean; login?: 'added' | 'unavailable' } }>(inboxUrl('/settings'), { scheduled_threads: { on } }),
+  saveLogin: (on: boolean) => apiPost<Pick<SettingsModel, 'scheduled_threads'>>(inboxUrl('/settings'), { start_at_login: { on } }),
+  saveSwitch: (on: boolean) => apiPost<{ scheduled_threads: { on: boolean; start_at_login?: boolean; login?: 'added' | 'unavailable' } }>(inboxUrl('/settings'), { scheduled_threads: { on } }),
 };

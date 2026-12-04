@@ -451,6 +451,15 @@ test.skipIf(!hasDom)('#settings/capabilities opens Capabilities; the Board switc
   }
 });
 
+test.skipIf(!hasDom || process.platform === 'win32')('General: Start at login persists without turning on Routines', async () => {
+  const el = await renderApp('#settings/general');
+  await until(() => switchNamed(el, 'Start at login') !== null, 'Start at login');
+  act(() => switchNamed(el, 'Start at login')!.click());
+  await until(() => JSON.parse(readFileSync(join(current!.dataDir, 'config.json'), 'utf8')).inboxStartAtLogin === true, 'login setting saved');
+  const config = JSON.parse(readFileSync(join(current!.dataDir, 'config.json'), 'utf8'));
+  expect(config.inboxScheduledThreads).not.toBe(true);
+});
+
 /** Routines has its row everywhere but Windows. */
 const SCHEDULED_ROW = process.platform === 'win32' ? [] : ['Routines'];
 

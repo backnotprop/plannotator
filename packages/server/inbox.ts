@@ -6005,12 +6005,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     polled: (host) => live.hostPolled(host),
     versionEnvironment: ownAgentEnvironment ? () => launch.environment() : () => agentEnvironment,
   };
-  // Routines (inbox-scheduled.ts): a run is a launch. The clock and the login item follow the switch.
+  // Routines (inbox-scheduled.ts): a run is a launch. Only the clock follows the Routines switch.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
   const scheduledCap = scheduledSwitch({
     platform: process.platform,
     saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
-    save: (on) => saveConfig({ inboxScheduledThreads: on }),
+    savedLogin: () => loadConfig().inboxStartAtLogin,
+    save: (on, startAtLogin) => saveConfig({ ...(on === undefined ? {} : { inboxScheduledThreads: on }), inboxStartAtLogin: startAtLogin }),
+    loginChanged: () => { for (const listener of capabilityListeners) listener("scheduled_threads"); },
     // An Inbox under a test (the sandbox, or bun test's NODE_ENV) writes its login item under its own home and runs nothing.
     login:
       options.scheduledLogin ??
@@ -8262,6 +8264,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.full_inbox === undefined &&
           body.system === undefined &&
           body.scheduled_threads === undefined &&
+          body.start_at_login === undefined &&
           body.chapter_diagrams === undefined &&
           body.canvas === undefined &&
           !namesInboxCapability(capabilities, body) &&
@@ -8270,7 +8273,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, start_at_login, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
