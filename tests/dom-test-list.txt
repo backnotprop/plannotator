@@ -290,6 +290,7 @@ packages/inbox/pasteFiles.test.tsx
 packages/inbox/pasteText.test.tsx
 packages/inbox/pasteDraft.test.tsx
 packages/inbox/questionCardPhone.test.tsx
+packages/inbox/mobileTableWidth.test.tsx
 packages/inbox/markRead.test.tsx
 packages/inbox/markUnread.test.tsx
 packages/inbox/markReadWarning.test.tsx

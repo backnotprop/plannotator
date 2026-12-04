@@ -4667,6 +4667,8 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
   /* A table in a message keeps whole words in its cells and scrolls sideways (TableBlock) rather than standing
      one letter per line: the phone's "break anywhere" stops at the table. */
   .ib-body :is(th, td), .ib-body :is(th, td) :not(pre) > code { overflow-wrap: break-word; word-break: normal; }
+  /* Keep Markdown table cells at least 6em wide on a phone so a long cell in one column cannot squeeze another (e.g. CJK) to 1-2 characters. */
+  .ib-body table:not([data-question-scenarios-table]) :is(th, td) { min-width: 6em; }
   /* "↓ N new" is laid over the middle of the foot's row (Thread.tsx): never over a sender's row, and the foot keeps its height. */
   .ib-pfoot .ib-acts:has(> .ib-npill-wrap) { position: relative; }
   .ib-pfoot .ib-acts > .ib-npill-wrap { position: absolute; left: 50%; top: 50%; bottom: auto; height: auto; transform: translate(-50%, -50%); }
