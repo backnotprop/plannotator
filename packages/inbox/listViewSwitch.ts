@@ -35,8 +35,8 @@ export function useViewsOn(source: ListFilterSource): ViewsOn {
 export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent;
 
 /**
- * How many times Not seen has been switched on on this page: its live region speaks once per turn (RecentViewBar.tsx
- * `RecentViewSaid`), never for a Not seen read back from the cookie as the page loads.
+ * How many times Not seen has been switched on on this page: its live region speaks once per turn
+ * (components/ListViewSaid.tsx), never for a Not seen read back from the cookie as the page loads.
  */
 let notSeenTurns = 0;
 const listeners = new Set<() => void>();

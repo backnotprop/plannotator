@@ -45,7 +45,7 @@ export function showRecentView(place: string): void {
   emit();
 }
 
-/** This turn of the view (RecentViewBar.tsx: announced once per turn). */
+/** This turn of the view (components/ListViewSaid.tsx: announced once per turn). */
 export function recentViewTurn(): number {
   return turns;
 }

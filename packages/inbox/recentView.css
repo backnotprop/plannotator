@@ -11,9 +11,13 @@
   .ib-rview { animation: ib-rview-in 200ms cubic-bezier(0.32, 0.72, 0, 1); }
   @keyframes ib-rview-in { from { grid-template-rows: 0fr; } }
 }
-/* Too narrow for the three (the narrowest list, a long count): they scroll sideways under Done, never wrap or run under
-   it. The padding, taken back by the margin, keeps a button's focus ring and current-page shadow unclipped. */
-.ib-vsw-set { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px; }
+/* The funnel's hover list (components/ViewPeekMenu.tsx) highlights a row under the mouse without focusing it (Base UI's
+   hover highlight is off there: it would take focus from a reply being typed). */
+@media (hover: hover) { .ib-vpeek .ib-pmi:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); } }
+/* Too narrow for the three (the narrowest list, a long count): they scroll sideways, stopping short of Done, never wrap
+   or run under it. The padding, taken back by the margin on all but the side toward Done, keeps a button's focus ring
+   and current-page shadow unclipped. */
+.ib-vsw-set { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px 0 -4px -4px; }
 .ib-vsw-set::-webkit-scrollbar { display: none; }
 .ib-vsw-b { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--ib-rl-sm-s, 7px); background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; }
 @media (hover: hover) {
@@ -43,8 +47,9 @@
   .ib-vsw-b { height: 44px; padding: 0 10px; gap: 6px; font-size: var(--ib-fs-15, 15px); border-radius: 10px; }
   .ib-vsw-b > svg.ib-ic { width: 17px; height: 17px; }
 }
-/* The narrowest phones (320 px): the names alone, a little tighter. */
-@media (max-width: 359px) {
+/* Phones up to 419 px (measured: at 390 the three with their icons need 5 px more with a one-digit count, 21 px with
+   "99+"; at 375, 20 and 36): the names alone, a little tighter. From 420 they fit with icons; at 320 "99+" scrolls. */
+@media (max-width: 419px) {
   .ib-rview-row { gap: 2px; }
   .ib-vsw-b { padding: 0 8px; gap: 5px; }
   .ib-vsw-b > svg.ib-ic { display: none; }

@@ -18,17 +18,21 @@ filter set once. Each switch went through the Filter menu and cost several click
   In the full menu their rows are ticked while on and picking one closes the menu.
 - "Show last sent" is renamed "Last sent".
 - Not seen is still remembered across reloads; Recent activity and Last sent still end at a reload.
+- For the three views, this record replaces the earlier rules "the badge counts one per pick", "no line or chip bar
+  over the list" and "the Recent activity bar is for that view only".
 
 ## Decided while building (2026-12-04)
 - The bar's buttons keep room for their bold name, so a button turning on moves none of the others.
 - On a desktop the filter icon's "Filter" tooltip shows from the keyboard only; a resting mouse gets the short list
   instead, so the two never show together.
-- The short list never opens on a touch screen or the phone layout, nor while the full menu is open. Escape closes it.
+- The short list never opens on a touch screen or the phone layout, nor while the full menu or another menu or dialog
+  is open. Escape closes it. It never takes focus, a hover included, so typing a reply under the pointer goes on; a
+  click on a row gives focus back to where it was.
 - Keyboard: Tab to the icon and Enter opens the full menu as before; the bar's buttons are ordinary buttons in the tab
   order with a pressed state. No new keyboard shortcut.
 - A screen reader hears the view's name as one turns on, Not seen included (never for a Not seen restored on load).
 - Not seen no longer adds to the filter icon's number: a view on gives the icon its accent colour alone, and the bar
-  shows which view is on. Clear filters still clears it.
+  shows which view is on; the icon's name says it ("Filter, Not seen on"). Clear filters still clears it.
 - Not seen with nothing unseen is still selectable; the list shows the filter's "No threads match" with Clear filters.
 - A Not seen restored from the cookie on load shows the bar: it is the way out.
 - The same on every list that has the filter (Inbox, a project, machine, agent or tag in the sidebar), with other

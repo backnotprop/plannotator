@@ -1,6 +1,6 @@
 /**
  * "Recent activity" (approval "inbox-recent-activity-filter"; since 2026-11-26 a view of the list, not a filter:
- * listRecentView.ts, the bar RecentViewBar.tsx) in a real Chromium against the compiled binary, agents writing
+ * listRecentView.ts, the views' bar ViewSwitchBar.tsx) in a real Chromium against the compiled binary, agents writing
  * through `plannotator inbox mcp` (scripts/inbox-sim.ts):
  *
  *  - before anything else, three threads seeded with the person's replies minutes apart (Ada Novak's 4 min ago, Bob
@@ -497,5 +497,38 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   const order = await listOrder(page);
   expect(order.indexOf(threads.charlie)).toBeLessThan(order.indexOf(threads.bob));
   await shot(page, '03-filter-off.png');
+  expect(world.errors).toEqual([]);
+});
+
+// Last: it writes a hundred threads the person has not seen.
+test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its end, no button under Done', async () => {
+  const { page, claude, billing } = world;
+  for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await listFilter(page).click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-not-seen]').click();
+  const notSeen = page.locator('.ib-listcol [data-view-switch-to="notSeen"]');
+  await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
+  await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
+  await noOverflow(page);
+  // Scrolled fully toward Done: each button showing is itself at its right edge, and ends before Done begins.
+  const ends = await page.evaluate(() => {
+    const set = document.querySelector<HTMLElement>('.ib-listcol .ib-vsw-set')!;
+    set.scrollLeft = set.scrollWidth;
+    const done = document.querySelector('.ib-listcol [data-view-switch-done]')!.getBoundingClientRect();
+    const shownFrom = set.getBoundingClientRect().left;
+    return [...set.querySelectorAll<HTMLElement>('[data-view-switch-to]')]
+      .map((button) => ({ button, box: button.getBoundingClientRect() }))
+      .filter(({ box }) => box.right - 1 > shownFrom)
+      .map(({ button, box }) => ({
+        key: button.getAttribute('data-view-switch-to'),
+        hit: button.contains(document.elementFromPoint(box.right - 1, box.top + box.height / 2)),
+        beforeDone: box.right <= done.left,
+      }));
+  });
+  expect(ends.map((end) => end.key)).toContain('sent');
+  for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
+  await doneButton(page).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

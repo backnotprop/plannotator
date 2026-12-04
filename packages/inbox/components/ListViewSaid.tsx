@@ -22,7 +22,7 @@ let saidNotSeenTurn = 0;
  * A live region always on the page, filled once the view is on (one filled as it mounts may go unsaid). Drawn after
  * Filter by typing's field, so nothing comes between the header and that field.
  */
-export function RecentViewSaid({ source }: { source: ListFilterSource }) {
+export function ListViewSaid({ source }: { source: ListFilterSource }) {
   const on = useViewsOn(source);
   const notSeenTurn = useNotSeenTurn();
   const [said, setSaid] = useState('');

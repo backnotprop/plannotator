@@ -5,7 +5,7 @@
  * list (a 44 px target on a phone). Picking the one on goes back to the whole list too, and focus then goes to the
  * funnel, as Done's does. Beside a thread and on a phone the buttons take their short names (Recent, Not seen, Sent).
  * One row, never wrapping; each name keeps room for its bold, so a button turning on moves none of the others. Hidden
- * while picking rows, whose bar takes the header's place. Its words reach a screen reader through `RecentViewSaid`.
+ * while picking rows, whose bar takes the header's place. Its words reach a screen reader through ListViewSaid.tsx.
  */
 import { Icon } from '../icons';
 import { formatCount } from '../format';
@@ -45,7 +45,7 @@ function Bar({ source, on }: { source: ListFilterSource; on: ReturnType<typeof u
                 type="button"
                 className="ib-vsw-b"
                 aria-pressed={on[v.key]}
-                aria-label={v.key === 'notSeen' && unseen > 0 ? `${v.label} ${formatCount(unseen)}` : v.label}
+                aria-label={v.key === 'notSeen' && unseen > 0 ? `${v.label}, ${formatCount(unseen)}` : v.label}
                 onClick={(event) => go(v.key, event.currentTarget)}
                 data-view-switch-to={v.key}
               >

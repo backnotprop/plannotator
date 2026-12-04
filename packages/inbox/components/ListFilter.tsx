@@ -48,11 +48,11 @@ import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
-export { RecentViewSaid } from './RecentViewBar';
+export { ListViewSaid } from './ListViewSaid';
 export { ViewSwitchBar } from './ViewSwitchBar';
 import {
   NO_LIST_FILTER,
@@ -212,7 +212,10 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
   const custom = filter.updated !== null && typeof filter.updated !== 'string' ? filter.updated : null;
-  const name = count > 0 ? `Filter, ${count} active` : 'Filter';
+  // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
+  const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
+  const name = ['Filter', ...said].join(', ');
 
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
@@ -365,7 +368,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     <>
       {/* On a desktop a resting mouse opens the hover list, which names what a click opens ("More filters…"), so the
           tooltip is the keyboard's only: the two never show together. */}
-      <Tip content={count > 0 ? `Filter · ${count} active` : 'Filter'} when={phone ? undefined : focusVisible}>
+      <Tip content={['Filter', ...said].join(' · ')} when={phone ? undefined : focusVisible}>
         <Menu.Trigger handle={handle} ref={trigger} className="ib-lflt" aria-label={name} data-set={count > 0 || anyViewOn(views) ? '' : undefined} data-list-filter="" {...peek.funnel}>
           <span className="ib-lflt-g ib-cnt-host">
             <FilterGlyph size={phone ? 20 : 16} />
@@ -551,7 +554,7 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
   );
 }
 
-/** Recent activity's view (listRecentView.ts) or Show last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
+/** Recent activity's view (listRecentView.ts) or Last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
 export function RecentViewEmpty() {
   const sent = useSentViewShown();
   return sent ? (

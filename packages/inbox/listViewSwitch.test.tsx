@@ -255,18 +255,60 @@ describe.skipIf(!hasDom)("the funnel's hover list", () => {
     expectFocusOn(field, 'the field focus was in');
     const rows = [...peek()!.querySelectorAll('.ib-pmi')].map((n) => [n.querySelector('.ib-pmi-l')?.textContent, n.querySelector('.ib-pmi-n')?.textContent].filter(Boolean).join(' '));
     expect(rows).toEqual(['All threads', 'Recent activity', 'Not seen 2', 'Last sent', 'More filters…']);
-    expect(peekRow('all').getAttribute('aria-checked')).toBe('true');
-    // Leaving it closes it, after a moment for the pointer to cross the gap.
+    // One of four: radio rows, All threads the one on.
+    expect(['all', 'recent', 'notSeen', 'sent'].map((to) => [peekRow(to).getAttribute('role'), peekRow(to).getAttribute('aria-checked')])).toEqual([
+      ['menuitemradio', 'true'],
+      ['menuitemradio', 'false'],
+      ['menuitemradio', 'false'],
+      ['menuitemradio', 'false'],
+    ]);
+    // The mouse moving over its rows takes no focus from the field (Base UI ignores a move with no movement).
+    for (const to of ['recent', 'notSeen']) {
+      await pointerOver(peekRow(to));
+      await act(async () => {
+        peekRow(to).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementX: 3, movementY: 2 }));
+        peekRow(to).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 3, movementY: 2 }));
+      });
+      await settle();
+      expectFocusOn(field, 'the field, the mouse over a row');
+    }
+    // Leaving it closes it, after a moment for the pointer to cross the gap; focus is still in the field.
+    await pointerOut(peek()!);
     await pointerOut(funnel());
     await wait(PEEK_CLOSE_MS + 40);
     await settle();
     expect(peek()).toBeNull();
+    expectFocusOn(field, 'the field, the list closed');
+    // A click on a row (its press takes focus, as a browser's does) gives focus back to the field.
+    await rest();
+    await act(async () => peekRow('recent').focus());
+    await click(peekRow('recent'));
+    expect(peek()).toBeNull();
+    expect(pressed()).toEqual(['recent']);
+    expectFocusOn(field, 'the field, after a click on a row');
     // The press on the funnel opens the whole menu, as today; resting over it then opens nothing.
     await press(funnel());
     expect(menu()).not.toBeNull();
     await pointerOver(funnel());
     await wait(PEEK_OPEN_MS + 40);
     expect(peek()).toBeNull();
+  });
+
+  test('never over another layer showing: another menu open (the ⋮ menu), a dialog', async () => {
+    draw();
+    for (const html of ['<div role="menu" aria-label="List options"></div>', '<div role="dialog" aria-label="Settings"></div>']) {
+      const layer = document.createElement('div');
+      layer.innerHTML = html;
+      document.body.append(layer);
+      await pointerOver(funnel());
+      await wait(PEEK_OPEN_MS + 40);
+      await settle();
+      expect(peek()).toBeNull();
+      await pointerOut(funnel());
+      layer.remove();
+    }
+    // With none, the same rest opens it.
+    await rest();
   });
 
   test('one click switches and closes it: one view at a time; the one on again, or All threads, gives back every thread', async () => {
@@ -324,12 +366,15 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     const buttons = [...bar()!.querySelectorAll<HTMLButtonElement>('[data-view-switch-to]')];
     expect(buttons.map((b) => [b.getAttribute('aria-label'), b.type, b.tabIndex])).toEqual([
       ['Recent activity', 'button', 0],
-      ['Not seen 2', 'button', 0],
+      ['Not seen, 2', 'button', 0],
       ['Last sent', 'button', 0],
     ]);
+    expect(funnel().getAttribute('aria-label')).toBe('Filter, Recent activity on');
     await click(barButton('notSeen'));
     expect(pressed()).toEqual(['notSeen']);
     expect(cookieNotSeen()).toBe(true);
+    // The funnel's name says which view is on (its accent colour shows it), with no count for it.
+    expect(funnel().getAttribute('aria-label')).toBe('Filter, Not seen on');
     await click(barButton('sent'));
     expect(pressed()).toEqual(['sent']);
     expect(cookieNotSeen()).toBe(false);
@@ -338,6 +383,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     await click(barButton('recent'));
     expect(bar()).toBeNull();
     expectFocusOn(funnel(), 'the filter funnel');
+    expect(funnel().getAttribute('aria-label')).toBe('Filter');
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
     // Done, from Not seen.
     await rest();
@@ -418,7 +464,7 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     await rest();
     await click(peekRow('recent'));
     expect(barButton('notSeen').querySelector('.ib-vsw-n')?.textContent).toBe('99+');
-    expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen 120');
+    expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen, 120');
   });
 
   test("Not seen with nothing unseen: still a pick, no count on its button, the filter's own words in the list", async () => {

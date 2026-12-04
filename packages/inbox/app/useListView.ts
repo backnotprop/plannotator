@@ -141,7 +141,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useRecentViewLeaves(viewPlace);
   const recentView = useRecentView(viewPlace);
   const recent = useRecentActivity(recentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
-  // "Show last sent", Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
+  // Last sent, Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
   // in, one list, newest send first, within the filter's picks. The two never show together.
   useSentViewLeaves(viewPlace);
   const sentView = useSentView(viewPlace);
@@ -236,19 +236,21 @@ function layerShows(layer: Element): boolean {
   return getComputedStyle(layer).visibility !== 'hidden';
 }
 
+/** A modal, or a layer (a dialog, a menu, a listbox…) showing anywhere: the funnel's hover list waits (useViewPeek.ts). */
+export const aLayerShows = (): boolean => modalOpen() || [...document.querySelectorAll(LAYERS)].some(layerShows);
+
 /**
  * Something else may own this Escape: a field, a layer showing anywhere (some listen on the window after App, so they
  * never get to mark the key used first), or a popup open from where focus is (a tooltip).
  */
 export function escapeOwnedElsewhere(from: Element | null): boolean {
-  if (modalOpen()) return true;
   if (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[aria-expanded="true"], [data-popup-open]'))) return true;
-  return [...document.querySelectorAll(LAYERS)].some(layerShows);
+  return aLayerShows();
 }
 
 /**
  * Escape's last rung on the Inbox list (App's ladder, after an open thread closes; no shortcut of its own): Recent
- * activity's view goes, or Show last sent's. Not while something else may own the key or used it already, and not on a
+ * activity's view goes, or Last sent's. Not while something else may own the key or used it already, and not on a
  * held key's repeats (the press that closed a thread runs on no further). Focus that the swap back to the groups would
  * drop goes to the same thread's row where they draw it, else to the filter button.
  */
