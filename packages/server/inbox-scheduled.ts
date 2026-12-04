@@ -261,7 +261,7 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      if (typeof input.agent !== "string" || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode or pi.", { field: "agent" });
+      if (typeof input.agent !== "string" || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi or mistral-vibe.", { field: "agent" });
       out.agent = input.agent;
     }
     if (input.model !== undefined) out.model = optionalToken(input.model, "model");

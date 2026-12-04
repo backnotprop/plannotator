@@ -318,10 +318,13 @@ describe("runRoutineCommand", () => {
   });
 
   test("the agent refusal (a shell that names no session, a create without --agent) says to ask the person, under the server's words", async () => {
-    const stand = standIn(() => ({ isError: true, content: [{ type: "text", text: "validation_error: agent: claude-code, codex, opencode or pi." }] }));
+    const stand = standIn(() => ({ isError: true, content: [{ type: "text", text: "validation_error: agent: claude-code, codex, opencode, pi or mistral-vibe." }] }));
     const refused = await run(["create", "--name", "Dependency check", "--cron", "0 9 * * 1-5", "--prompt", "Check deps."], stand);
-    expect(refused).toMatchObject({ exit: 1, out: "", err: `validation_error: agent: claude-code, codex, opencode or pi.\n${ROUTINE_AGENT_HINT}\n` });
+    expect(refused).toMatchObject({ exit: 1, out: "", err: `validation_error: agent: claude-code, codex, opencode, pi or mistral-vibe.\n${ROUTINE_AGENT_HINT}\n` });
     expect(ROUTINE_AGENT_HINT).toContain("--agent");
     expect(ROUTINE_AGENT_HINT).toContain("Ask the person");
+    expect(ROUTINE_AGENT_HINT).toContain("mistral-vibe");
+    expect(ROUTINE_OP_USAGE.create).toContain("mistral-vibe");
+    expect(CREATE_ROUTINE_SKILL.body).toContain("mistral-vibe");
   });
 });

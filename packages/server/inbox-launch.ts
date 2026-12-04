@@ -2669,7 +2669,11 @@ ${result.text}`);
       const lists = host.choices ? launchChoicesReadable(await withinLaunchWait(host.choices())) : null;
       if (target.choice && !host.choices) throw new InboxError("validation_error", `${host.name} takes no model or effort from the Inbox. Nothing was sent.`, { field: "to.launch.model" });
       if (target.choice?.effort && lists && !lists.efforts.includes(target.choice.effort)) {
-        throw new InboxError("validation_error", `${host.name} takes ${lists.effort_word.toLowerCase()} ${lists.efforts.join(", ")}. Nothing was sent.`, { field: "to.launch.effort" });
+        const message =
+          lists.efforts.length === 0
+            ? `${host.name} takes no ${lists.effort_word.toLowerCase()} from the Inbox. Nothing was sent.`
+            : `${host.name} takes ${lists.effort_word.toLowerCase()} ${lists.efforts.join(", ")}. Nothing was sent.`;
+        throw new InboxError("validation_error", message, { field: "to.launch.effort" });
       }
       const modelEfforts = target.choice?.model ? lists?.model_efforts?.[target.choice.model] : undefined;
       if (target.choice?.effort && modelEfforts && !modelEfforts.includes(target.choice.effort)) {
