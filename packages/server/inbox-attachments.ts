@@ -35,7 +35,7 @@ import { lstat, open, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, relative as relativeTo, resolve as resolvePath, sep } from "node:path";
 import { htmlAssetPathRefused, isWithinDirectory } from "@plannotator/shared/html-assets-node";
 import { HTML_ASSET_DOCUMENT_CSP, htmlAssetDocumentHeaders, htmlAssetHeaders, MAX_HTML_ASSET_DOCUMENT_BYTES, refusesHiddenHtmlAssetPath } from "@plannotator/shared/html-assets";
-import { INBOX_ANNOTATION_CURRENT, isInboxTextKind, readInboxAttachmentKind, type InboxAttachment } from "@plannotator/core/inbox-types";
+import { INBOX_ANNOTATION_CURRENT, isInboxTextKind, readInboxAttachmentKind, type InboxAttachmentDecision, type InboxAttachment } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import {
   checkCurrentAsync,
@@ -305,6 +305,24 @@ function annotationFromBody(body: Record<string, unknown>): unknown {
   return pin;
 }
 
+/** Validate against bytes read on the machine that owns this message. Never substitute a newer digest. */
+export async function checkedAttachmentApproval(store: InboxStore, messageId: string, raw: unknown): Promise<InboxAttachmentDecision> {
+  if (!raw || typeof raw !== "object") throw new InboxError("validation_error", "Expected a Markdown attachment approval.");
+  const { attachment_id, content_sha256, version, decision } = raw as Partial<InboxAttachmentDecision>;
+  const message = store.message(messageId);
+  const file = message?.attachments?.find((a) => a.id === attachment_id);
+  if (message?.author.kind !== "agent" || file?.kind !== "markdown" || decision !== "approved" ||
+      (version !== "current" && version !== "sent") || typeof content_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(content_sha256)) {
+    throw new InboxError("validation_error", "Choose a version of a Markdown attachment on this agent message.");
+  }
+  const read = await readInboxAttachmentText(store.dir, file, version);
+  if (!read.ok) throw new InboxError(read.code, read.message);
+  if (content_sha256 !== read.sha256) {
+    throw new InboxError("attachment_version_changed", "The file changed. Read the new version before approving it.");
+  }
+  return { attachment_id: file.id, content_sha256, version, decision };
+}
+
 export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContext) {
   const { store, serverSession } = context;
   const htmlAssets = createInboxHtmlAssets();
@@ -377,11 +395,14 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const { attachment, message } = attachmentOf(view[1]!);
       if (!isInboxTextKind(attachment.kind)) throw notText(attachment);
       const version = versionOf(url);
-      const text = (await readVersion(store, attachment, version)).toString("utf8");
+      const read = await readInboxAttachmentText(store.dir, attachment, version);
+      if (!read.ok) throw new InboxError(read.code, read.message);
+      const text = read.bytes.toString("utf8");
       return json({
         serverSession,
         attachment: await inboxAttachmentState(attachment, message.id),
         version: version === "sent" ? attachment.sent_sha256 : INBOX_ANNOTATION_CURRENT,
+        ...(attachment.kind === "markdown" ? { content_sha256: read.sha256 } : {}),
         text,
         // The page as annotate serves it: a <base href> at its own folder's asset route.
         html: attachment.kind === "html" ? htmlAssets.rewriteHtml(text, attachment.path, isInboxCloudAuthor(message.author)) : null,

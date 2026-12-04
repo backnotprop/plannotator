@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
+import { MarkdownApproval } from './MarkdownApproval';
 import { ExpandedDiagramEdition } from './InlineDiagrams';
 import { diagramFileReader } from './DiagramFileReader';
 import { commentsEmptyHint } from './commentsEmptyHint';
@@ -158,6 +159,8 @@ export interface AttachmentPaneProps {
   pin?: { threadId: string; key: string } | null;
   /** The file is in the person's own message (an image their reply shows): the header and the changed line say "You", not the agent. */
   fromPerson?: boolean;
+  /** Approvals for this attachment in the open Inbox thread, keyed by content digest. */
+  approvedHashes?: readonly string[];
   /** Every attachment of the thread, for the panel's files and the strip. */
   attachments: readonly InboxAttachmentState[];
   /** The thread's annotations waiting for a Send. */
@@ -2763,6 +2766,14 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               data-contents-gutter={railGutter ? '' : undefined}
               ref={setScrollViewport}
             >
+              {props.approvedHashes && !linkedRequest && kind === 'markdown' &&
+                view.attachment.id === attachment.id && view.content_sha256 &&
+                view.version === (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current') && (
+                  <MarkdownApproval key={`${attachment.id}:${view.version}:${view.content_sha256}`}
+                    messageId={attachment.message_id}
+                    decision={{ decision: 'approved', attachment_id: attachment.id, content_sha256: view.content_sha256, version: effectiveVersion }}
+                    readOnly={props.readOnly} approved={props.approvedHashes.includes(view.content_sha256)} />
+                )}
               <ScrollViewportProvider viewport={scrollViewport}>
               <ImageResolverContext.Provider value={resolveImage}>
               <Viewer

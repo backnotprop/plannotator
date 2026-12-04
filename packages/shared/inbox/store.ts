@@ -499,6 +499,7 @@ export interface InboxReplyInput {
    * how many of the review's comments the reply carries.
    */
   review_verdict?: unknown;
+  attachment_decision?: InboxMessage["attachment_decision"];
 }
 
 /** The person's Re-ask (approval "inbox-reask"): ask the agent for its open questions again, in one message. */
@@ -5899,7 +5900,11 @@ export class InboxStore {
     }
     const entries = input.questions ?? [];
     if (!Array.isArray(entries)) throw new InboxError("validation_error", "questions: must be a list.", { field: "questions" });
-    const words = typeof input.words === "string" ? input.words : "";
+    const note = typeof input.words === "string" ? input.words : "";
+    const decision = input.attachment_decision;
+    const words = decision
+      ? [`Approved Markdown attachment ${message.attachments?.find((file) => file.id === decision.attachment_id)?.name ?? decision.attachment_id} at SHA-256 ${decision.content_sha256}.`, note.trim()].filter(Boolean).join("\n\n")
+      : note;
     const skillReaction = planSkillReaction(input.skill_reaction);
     const nudge = planGridNudge(input.nudge);
     // One Send to one session is one reply: the answers may be on any of the
@@ -6074,6 +6079,7 @@ export class InboxStore {
         ? { handoff: { from: handoff.from ? { host: handoff.from.host, session: handoff.from.session } : null, ...(handoff.label ? { label: handoff.label } : {}), at } }
         : {}),
       ...(verdict ? { review_verdict: verdict } : {}),
+      ...(decision ? { attachment_decision: decision } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),

@@ -166,6 +166,7 @@ export interface AgentMessage {
   board_cards?: { id: string; title: string }[];
   /** `inboxViewingLine`, on a reply sent from full screen's floating box. `body` stays the person's words. */
   viewing?: string;
+  attachment_decision?: InboxMessageWire["attachment_decision"];
   /** `inboxSentFromLine`, on a message the person wrote away from this computer. `body` stays the person's words. */
   sent_from?: string;
   /** `inboxSketchBlock`, on a reply sent from the thread's canvas. */
@@ -220,6 +221,7 @@ export interface AgentMessageLine {
   tagged?: AgentTagged[];
   board_request?: true;
   viewing?: string;
+  attachment_decision?: InboxMessageWire["attachment_decision"];
   sent_from?: string;
   /** `inboxSketchBlock`, on a reply sent from the thread's canvas. */
   sketch?: string;
@@ -527,6 +529,7 @@ export function agentMessage(message: InboxMessageWire, form: AgentMessageForm =
     ...(message.board_request === true ? { board_request: true as const } : {}),
     ...(message.decision_ask === true ? { decision_ask: true as const } : {}),
     ...(message.rows_ask === true ? { rows_ask: true as const } : {}),
+    ...(message.attachment_decision ? { attachment_decision: message.attachment_decision } : {}),
     ...(inboxViewingLine(message) ? { viewing: inboxViewingLine(message) } : {}),
     ...(inboxSentFromLine(message) ? { sent_from: inboxSentFromLine(message) } : {}),
     ...(inboxSketchBlock(message) ? { sketch: inboxSketchBlock(message) } : {}),
@@ -580,6 +583,7 @@ export function agentMessageLine(message: InboxMessageWire, caller: string | nul
     ...(message.to ? { to: addressee(message, caller, names) } : {}),
     ...(taggedOf(message, caller) ? { tagged: taggedOf(message, caller, names) } : {}),
     ...(message.board_request === true ? { board_request: true as const } : {}),
+    ...(message.attachment_decision ? { attachment_decision: message.attachment_decision } : {}),
     ...(inboxViewingLine(message) ? { viewing: inboxViewingLine(message) } : {}),
     ...(inboxSentFromLine(message) ? { sent_from: inboxSentFromLine(message) } : {}),
     ...(inboxSketchBlock(message) ? { sketch: inboxSketchBlock(message) } : {}),

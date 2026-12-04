@@ -36,7 +36,7 @@ async function world(files: string[] = ["a-labels.png", "b-labels.png"], body = 
   roots.push(root);
   const project = join(root, "shop");
   mkdirSync(project, { recursive: true });
-  for (const name of files) writeFileSync(join(project, name), PNG);
+  for (const name of files) writeFileSync(join(project, name), name.endsWith(".md") ? "# Original" : PNG);
   const server = await startInboxServer({ dataDir: join(root, "data") });
   servers.push(server);
   const client = new Client({ name: "inbox-reply-viewing-test", version: "1.0.0" });
@@ -264,4 +264,48 @@ test("a stored field of another shape reads as no line: the session's poll and r
   expect(read.structuredContent.thread.messages.at(-1)).not.toHaveProperty("viewing");
   const full = await tool(reader, "read_thread", { thread_id: sent.thread_id, agent_session: "ses-a", format: "full" });
   expect(full.thread.messages.at(-1).body).toBe(WORDS);
+});
+
+test("a Markdown approval identifies the bytes read, including after a file changes and a Send is retried", async () => {
+  const { server, project, sent, client, ids } = await world(["spec.md", "other.png"]);
+  const file = ids["spec.md"]!;
+  const path = join(project, "spec.md");
+  const view = async (version: string) => (await (await fetch(`${base(server)}/api/inbox/attachments/${file}/view?version=${version}`)).json()) as { text: string; content_sha256: string };
+  const submit = (version: string, digest: string, key: string, attachment = file) =>
+    fetch(`${base(server)}/api/inbox/messages/${sent.message_id}/reply`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: base(server), "Sec-Fetch-Site": "same-origin" },
+      body: JSON.stringify({ serverSession: server.serverSession, words: "Ship the reviewed spec.", questions: [], idempotency_key: key,
+        attachment_decision: { attachment_id: attachment, version, content_sha256: digest, decision: "approved" } }),
+    });
+  const a = await view("current");
+  const outsideWindow = await fetch(`${base(server)}/api/inbox/messages/${sent.message_id}/reply`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idempotency_key: "outside-window", questions: [], words: "",
+      attachment_decision: { attachment_id: file, version: "current", content_sha256: a.content_sha256, decision: "approved" } }),
+  });
+  expect(outsideWindow.status).toBe(403);
+  writeFileSync(path, "# Changed");
+  const b = await view("current");
+  expect(b.content_sha256).not.toBe(a.content_sha256);
+  expect((await submit("current", a.content_sha256, "stale")).status).toBe(409);
+  expect((await submit("sent", b.content_sha256, "wrong-sent")).status).toBe(409);
+  expect((await submit("sent", a.content_sha256, "wrong-kind", ids["other.png"])).status).toBe(422);
+  expect(await poll(server, "ses-a", project)).toHaveLength(0);
+  const read = async () => (await tool(client, "read_thread", { thread_id: sent.thread_id, format: "full" })).thread.messages;
+  expect(await read()).toHaveLength(1);
+
+  const asSent = await submit("sent", a.content_sha256, "old");
+  expect(asSent.status).toBe(200);
+  expect((await asSent.json()).reply.attachment_decision.content_sha256).toBe(a.content_sha256);
+  const current = await submit("current", b.content_sha256, "new");
+  expect(current.status).toBe(200);
+  const first = (await current.json()).reply;
+  writeFileSync(path, "# Changed again");
+  const replay = await submit("current", b.content_sha256, "new");
+  expect(await replay.json()).toMatchObject({ replayed: true, reply: { id: first.id } });
+  const messages = await read();
+  expect(messages).toHaveLength(3);
+  expect(messages.at(-1)).toMatchObject({ attachment_decision: { attachment_id: file, content_sha256: b.content_sha256, decision: "approved" } });
+  expect(messages.at(-1).body).toContain("Ship the reviewed spec.");
+  expect((await poll(server, "ses-a", project)).some(command => command.body.includes(b.content_sha256))).toBe(true);
 });
