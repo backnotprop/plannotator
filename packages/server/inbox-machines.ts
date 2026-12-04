@@ -191,6 +191,8 @@ export interface InboxMachinesContext {
    * a link to one takes its way back as a link over the tailnet does.
    */
   windowPort?: () => number;
+  /** The test sandbox's stand-in for the way back's port (PLANNOTATOR_TEST_WAY_BACK_PORT); `windowPort` otherwise. */
+  wayBackPort?: () => number;
 }
 
 /** Who gave a link's address (`link`): the person on this computer, or anything else; see `AddressSource`. */
@@ -956,7 +958,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // An Inbox on this computer reaches this one on its own window port (it listens on 127.0.0.1 only): nothing to
     // publish (inbox-same-computer.ts). When it cannot reach that port (WSL 2's default networking cannot reach
     // Windows' loopback), the link is kept one way: see the link-back below.
-    const windowPort = context.windowPort?.();
+    const windowPort = (context.wayBackPort ?? context.windowPort)?.();
     const localBack = !oneWay && !givenBack && sameComputer(url) && windowPort ? `http://127.0.0.1:${windowPort}` : null;
     let backRaw = oneWay ? null : (givenBack ?? localBack ?? context.door.tailnetAddress());
     if (!backRaw && !oneWay) {

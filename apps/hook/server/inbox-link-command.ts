@@ -33,7 +33,9 @@ export const INBOX_LINK_USAGE = [
   "                                  machine reaches this one (default: this Inbox's",
   "                                  tailnet door, published now when it is not yet, or",
   "                                  this Inbox's own port for one on this computer);",
-  "                                  --one-way links this side only.",
+  "                                  --one-way links this side only. WSL 2 cannot reach",
+  "                                  Windows' localhost: link from Windows to the Inbox",
+  "                                  in WSL; it is one way (Windows shows both).",
   "  plannotator inbox link --list   The linked machines and their state.",
   "  plannotator inbox unlink <machine>",
   "                                  Remove the link on both machines (by name or id).",
@@ -137,6 +139,8 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
     if (answer.status !== 201) return fail(answer.body.error ?? `The Inbox answered ${answer.status}.`);
     const machine = answer.body.machine as Json;
     process.stdout.write(`Linked ${machine.name} (${machine.id})${machine.both_ways ? ", both ways" : ", one way"}.\n`);
+    // One way though not asked: the other Inbox on this computer could not reach this one's port (WSL to Windows).
+    if (!machine.both_ways && !oneWay) process.stderr.write(`${machine.name} could not reach this Inbox's port, so only this Inbox shows both machines' threads.\n`);
     return 0;
   } catch (error) {
     return fail(`Could not reach the running Inbox: ${error instanceof Error ? error.message : String(error)}`);
