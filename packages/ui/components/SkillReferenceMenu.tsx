@@ -5,6 +5,10 @@ import type { SkillCatalogEntry } from '../utils/skillReferences';
 const ROOT_LABELS: Record<SkillCatalogEntry['root'], string> = {
   claude: 'Claude',
   codex: 'Codex',
+  opencode: 'OpenCode',
+  gemini: 'Gemini',
+  qwen: 'Qwen',
+  pi: 'Pi',
   universal: 'Agents',
   plannotator: 'Plannotator',
 };
