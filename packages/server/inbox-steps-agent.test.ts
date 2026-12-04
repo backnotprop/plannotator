@@ -35,6 +35,7 @@ import {
 import { inboxAgentTool as modAgentTool } from "../../apps/hook/hooks/mod/inbox-contract";
 import { INBOX_DEFAULT_TOOLS } from "../../apps/hook/hooks/mod/inbox-default-tools";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { INBOX_MCP_INSTRUCTIONS } from "./inbox-mcp";
 
 /** The approved agent text, exact (approval "inbox-thread-steps", item 7, amended 2026-11-07 and 2026-11-09). Pinned on purpose. */
 const APPROVED =
@@ -42,6 +43,9 @@ const APPROVED =
 /** The action's line in the agent tool (the owner, 2026-11-07), so the description stays under Claude Code's 2,048. */
 const ACTION_LINE = "steps: person's checklist for multi-step work you're aligned on (see the steps field).";
 const APPROVED_WAKE = "Your checklist here: 2 of 5 done; doing: Replay the failures in staging. If you're still working on this, keep it current.";
+
+/** The word as an agent would read it: `steps` alone, not inside `diff_steps`. */
+const STEPS_WORD = /(?<![A-Za-z_])steps(?![A-Za-z_])/i;
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -133,6 +137,9 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
       expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
       expect(hostTexts(served)).toEqual(hostTexts(INBOX_DEFAULT_TOOLS));
+      // A raw MCP client (Codex, Cursor, any stdio client): the server's instructions are the same whatever the switch says.
+      const init = (await w.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).result;
+      expect(init.instructions).toBe(INBOX_MCP_INSTRUCTIONS);
     }
     // The switch decides only the window: on for one who never touched it, off for one who turned it off.
     expect((await never.windowSteps()).on).toBe(true);
@@ -170,6 +177,41 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: PLAN });
     expect(sent.isError).toBeFalsy();
     expect(w.server.store.threadSteps(w.thread)).toEqual([]);
+  });
+
+  test("code review only: an answer adds no line to start a list, and a list already in the store adds no wake, compaction or read_thread line", async () => {
+    const w = await world(REVIEW_ONLY);
+    // The wake for the person's latest message in the thread (found by id, whatever else the poll still holds).
+    const newest = async () => {
+      const latest = [...w.server.store.threadMessageIds(w.thread)].reverse().find((id) => w.server.store.message(id)?.author.kind === "person")!;
+      const command = (await w.poll()).find((one) => one.id === latest);
+      expect(command).toBeDefined();
+      return command!;
+    };
+    const asked = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, idempotency_key: "k-ask", body: "The cursor fix is in.\n\n:::question\nHow far back should the backfill go?\n\n- [ ] Last 7 days\n- [ ] Since the October release\n:::" });
+    const askedId = asked.structuredContent!.message_id as string;
+    const q = w.server.store.questionsOf(askedId)[0]!;
+    const answered = await fetch(`${w.base}/api/inbox/messages/${askedId}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: w.server.serverSession, idempotency_key: "k-answer", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Last 7 days"] } }] }),
+    });
+    expect(answered.status).toBe(200);
+    const answerWake = await newest();
+    expect(answerWake.steps_start).toBeUndefined();
+    expect(inboxWakeText(answerWake)).not.toContain(INBOX_STEPS_START_WAKE_LINE);
+
+    w.server.store.setThreadSteps({ thread_id: w.thread, agent: w.author, steps: PLAN });
+    expect((await w.personReplies("Go ahead.")).status).toBe(200);
+    const command = await newest();
+    expect(command.steps).toBeUndefined();
+    expect(STEPS_WORD.test(inboxWakeText(command))).toBe(false);
+    const listed = await w.list();
+    expect(STEPS_WORD.test(inboxSessionThreadsText(listed) ?? "")).toBe(false);
+    expect(STEPS_WORD.test(JSON.stringify(listed))).toBe(false);
+    const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
+    expect(STEPS_WORD.test(read.content[0]!.text)).toBe(false);
+    expect(read.structuredContent!.steps).toBeUndefined();
   });
 });
 

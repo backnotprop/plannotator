@@ -291,10 +291,8 @@ export function openThreadAsks(rows: readonly InboxListRow[], thread: string | n
   return !!row && !row.snoozed && row.questions.open > 0;
 }
 
-/** What a dialog's moment may read about a thread the person had open: who wrote how much. */
+/** What a dialog's moment may read about a thread the person had open. */
 export interface RevealThreadFacts {
-  /** The most messages one agent session wrote in it. */
-  mostFromOneAgent: number;
   /** Words in its last agent message. */
   lastAgentWords: number;
   /** Question blocks the person answered in it: an answer sent at its latest revision, not a skip. */
@@ -305,18 +303,15 @@ const threadFacts = new Map<string, RevealThreadFacts>();
 
 /** A thread as the window loaded it: its facts are kept for the moment its leave makes (App calls this). */
 export function noteRevealThread(thread: InboxThread): void {
-  const counts = new Map<string, number>();
   let lastAgentWords = 0;
   let answered = 0;
   for (const message of thread.messages) {
     if (message.author.kind !== 'agent') continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
-    const who = `${message.author.host ?? ''}\0${message.author.session ?? message.author.name ?? ''}`;
-    counts.set(who, (counts.get(who) ?? 0) + 1);
     const body = message.body.trim();
     lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
   }
-  threadFacts.set(thread.thread_id, { mostFromOneAgent: Math.max(0, ...counts.values()), lastAgentWords, answered });
+  threadFacts.set(thread.thread_id, { lastAgentWords, answered });
 }
 
 /**

@@ -1002,6 +1002,9 @@ export function inboxAgentTool(
   for (const tool of tools) {
     for (const [name, schema] of Object.entries(propertiesOf(tool))) {
       if ((isFilled(name) && name !== INBOX_AGENT_PROJECT_PATH) || name === 'action') continue
+      // No steps here (code review only): send_message's field goes with the action, as the Inbox's own list leaves it out
+      // (a host falling back to its bundled list, which carries it, would offer it otherwise).
+      if (name === 'steps' && !words.action('steps')) continue
       const users = usedBy.get(name)
       if (users) {
         users.push(tool.name)

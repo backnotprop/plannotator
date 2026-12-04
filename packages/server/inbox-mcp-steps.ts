@@ -38,7 +38,21 @@ import { guarded, okComplete } from "./inbox-mcp-result";
 
 /** What a `steps` call gets while agents have no steps (code review only): nothing is written. */
 export const INBOX_STEPS_OFF_TEXT =
-  "steps_off: The person's thread steps are off, so nothing was written. They turn them on in the Plannotator Inbox's Settings → Capabilities; agents get the steps action in their next session.";
+  "steps_off: This Inbox is set to code review only, so it keeps no checklists and nothing was written.";
+
+/**
+ * A send_message carrying `steps` while this Inbox keeps none (code review only): the message still goes, without the
+ * list, instead of failing on a field the schema no longer has. A session that listed the field before code review
+ * only began sends it (the `/mcp` route), and so does a linked computer's agent whose own Inbox keeps steps
+ * (inbox-far-send.ts). Null when the JSON-RPC body needs no change.
+ */
+export function withoutOffSteps(body: unknown, stepsOn: boolean): unknown | null {
+  if (stepsOn || !body || typeof body !== "object" || Array.isArray(body)) return null;
+  const call = body as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
+  if (call.method !== "tools/call" || call.params?.name !== "send_message" || !call.params.arguments || !("steps" in call.params.arguments)) return null;
+  const { steps: _dropped, ...rest } = call.params.arguments;
+  return { ...call, params: { ...call.params, arguments: rest } };
+}
 
 /** One step as an agent sends it: the schema advertises the limits, the store words the refusals. */
 const STEP_ITEM = z

@@ -90,7 +90,9 @@ describe("the agent tool's description", () => {
       expect(only.description).not.toContain("proactiv");
       // The mode's only other difference: no Board line (the Board has no place in it).
       expect(only.description.slice(lead(only.description).length)).toBe(full.description.slice(lead(full.description).length).replace(`\n${INBOX_TOOL_BOARD_OFF_NOTE}`, ""));
-      expect(only.inputSchema).toEqual(full.inputSchema);
+      // And no `steps` field: send_message's goes with the action (the list still carries it).
+      const { steps: _steps, ...fullWithoutSteps } = full.inputSchema.properties as Record<string, unknown>;
+      expect(only.inputSchema).toEqual({ ...full.inputSchema, properties: fullWithoutSteps });
     }
     // OpenCode 1 (no wake) too.
     expect(lead(inboxAgentTool(tools, { wakes: false, words: ONLY })!.description)).toBe(lead(inboxAgentTool(tools, { words: ONLY })!.description));
@@ -105,6 +107,16 @@ describe("the agent tool's description", () => {
     expect(actions(only)).not.toContain("steps");
     expect(only.description).not.toMatch(/^- (card|steps):/m);
     expect(only.description).not.toContain(INBOX_TOOL_BOARD_OFF_NOTE);
+  });
+
+  // A Claude Code session that falls back to the bundled list (no Inbox ran here yet, or its list could not be read)
+  // while config.json says code review only: send_message must not offer a field the Inbox would refuse.
+  test("code review only, from the bundled list: send_message offers no `steps` field, as the Inbox's own list", () => {
+    for (const build of [inboxAgentTool, modAgentTool]) {
+      const fields = (words: typeof FULL) => Object.keys(build(INBOX_DEFAULT_TOOLS, { words })!.inputSchema.properties as Record<string, unknown>);
+      expect(fields(FULL)).toContain("steps");
+      expect(fields(ONLY)).not.toContain("steps");
+    }
   });
 });
 

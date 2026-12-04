@@ -221,6 +221,7 @@ import { isAddressInUseError } from "./remote";
 import { createRequestHostGuard } from "./request-host-guard";
 import { markPlannotatorResponse, withPlannotatorServerHeader } from "./plannotator-server-marker";
 import { createInboxMcpServer, INBOX_BOARD_OFF_TEXT, INBOX_STEPS_OFF_TEXT, inboxMcpInitializeClient, resolveInboxMcpReminder, type InboxMcpClient, type InboxMcpContext } from "./inbox-mcp";
+import { withoutOffSteps } from "./inbox-mcp-steps";
 import { guideReviewOf, guidePullKey, inboxGuideFileContents, inboxGuideRoute } from "./inbox-guides";
 import { guideReviewImage, pullReviewImage, reviewImageHttp } from "./inbox-review-image";
 import { guideReviewMarkdownImage, pullReviewMarkdownImage } from "./inbox-review-markdown-image";
@@ -5396,20 +5397,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return text ? json({ jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }], isError: true } }) : null;
   };
 
-  /**
-   * A send_message carrying `steps` while agents have no steps (code review
-   * only, from a session that listed the field before): the message still
-   * goes, without the list, instead of failing on a field the schema no longer
-   * has. Null when the body needs no change.
-   */
-  const withoutOffSteps = (body: unknown): unknown | null => {
-    if (agentStepsOn() || !body || typeof body !== "object" || Array.isArray(body)) return null;
-    const call = body as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
-    if (call.method !== "tools/call" || call.params?.name !== "send_message" || !call.params.arguments || !("steps" in call.params.arguments)) return null;
-    const { steps: _dropped, ...rest } = call.params.arguments;
-    return { ...call, params: { ...call.params, arguments: rest } };
-  };
-
   /** The agent sessions a `/mcp` POST's tool calls name (a batch included), as MCP presence. */
   const noteMcpPresence = async (body: unknown): Promise<void> => {
     try {
@@ -6937,7 +6924,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const refused = refusedToolCall(body);
         if (refused) return refused;
         // Oh My Pi's sessions write as "Oh My Pi" (inbox-runtime-name.ts); a call carrying steps while they are off goes without them.
-        const stripped = withoutOffSteps(body);
+        const stripped = withoutOffSteps(body, agentStepsOn());
         const named = withRuntimeAgentName(stripped ?? body, live.runtimeOfSession);
         if (stripped || named) {
           const headers = new Headers(req.headers);
