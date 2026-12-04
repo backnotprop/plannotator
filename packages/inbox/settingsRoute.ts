@@ -12,6 +12,8 @@
  * Reviews, after Rows (spec "sem-diffs" §A, the owner's "Everything about
  * reading a review" on one page), is code review's own Settings → Reviews,
  * shown while Code review is on.
+ * Appearance (2026-12-04), right after General, is how the Inbox looks: the
+ * rows General held under that heading (components/AppearanceSettings.tsx).
  * Activity (the owner, 2026-11-07; named so on 2026-11-08, since the sidebar's
  * Usage is Claude account limits) is the Inbox's threads hour by hour, first of
  * "your data" (components/ActivityChart.tsx). Since 2026-11-08 (approval
@@ -20,11 +22,12 @@
  * Activity and becomes `#settings/activity` in place.
  */
 
-export const SETTINGS_SECTIONS = ['general', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about'] as const;
+export const SETTINGS_SECTIONS = ['general', 'appearance', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SETTINGS_SECTION_LABEL: Record<SettingsSection, string> = {
   general: 'General',
+  appearance: 'Appearance',
   rows: 'Rows',
   reviews: 'Reviews',
   agents: 'Agents',

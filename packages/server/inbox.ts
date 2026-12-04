@@ -95,6 +95,7 @@ import {
   INBOX_SOUND_WHEN,
   isInboxTextSize,
   type InboxTextSize,
+  normalizeInboxFont,
   isInboxReactionEmoji,
   parseInboxReaction,
   parseInboxSavedReactions,
@@ -3258,6 +3259,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
+   * The window's font (config.json `inboxFont`): '' (the theme's, the window as
+   * it has always been drawn) while unset or unreadable, a generic stack's name
+   * or an installed family's name (core `normalizeInboxFont`).
+   */
+  const fontState = (): string => normalizeInboxFont(loadConfig().inboxFont) ?? '';
+
+  const saveFont = (input: unknown, validateOnly = false): string => {
+    const font = normalizeInboxFont(input);
+    if (font === null) throw new InboxError("validation_error", "font: a font's name, or '' for the theme's.", { field: "font" });
+    if (validateOnly) return fontState();
+    saveConfig({ inboxFont: font });
+    if (fontState() !== font) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+    return font;
+  };
+
+  /**
    * The reaction tray's saved emoji (config.json `inboxReactions`, approval
    * "inbox-reaction-tray"): up to INBOX_SAVED_REACTIONS_MAX emoji, each with
    * the person's name for it (optional), in the order saved. Lenient on read
@@ -4633,6 +4650,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     display_name: displayNameState(),
     /** The window's text size in px (config.json `inboxTextSize`), 14 unless chosen. */
     text_size: textSizeState(),
+    /** The window's font (config.json `inboxFont`): '' (the theme's) unless chosen. */
+    font: fontState(),
     /** The favicon (config.json `favicon`), shared with plan review, code review and annotate: glass unless chosen. */
     favicon: faviconState(),
     /** The reaction tray's saved emoji (config.json `inboxReactions`): up to 5, in the order saved; [] until one is saved. `reactions_rev` counts the saves. */
@@ -8258,6 +8277,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.tailscale === undefined &&
           body.theme === undefined &&
           body.text_size === undefined &&
+          body.font === undefined &&
           body.favicon === undefined &&
           body.reactions === undefined &&
           body.reaction_change === undefined &&
@@ -8291,7 +8311,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, favicon, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, bro, agent_status, float_drafts, mark_read_warning, split_view, thread_ticks, code_review, full_inbox, plans, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -8325,6 +8345,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (updateSwitches) saveUpdateSwitches(body, true);
         if (body.theme !== undefined) saveTheme(body.theme, true);
         if (body.text_size !== undefined) saveTextSize(body.text_size, true);
+        if (body.font !== undefined) saveFont(body.font, true);
         if (body.favicon !== undefined) saveFavicon(body.favicon, true);
         const reactionsChange = body.reactions !== undefined || body.reaction_change !== undefined;
         if (reactionsChange) saveReactions(body, true);
@@ -8361,6 +8382,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (updateSwitches) updates.refresh();
         const theme = body.theme === undefined ? themeState() : saveTheme(body.theme);
         const textSize = body.text_size === undefined ? textSizeState() : saveTextSize(body.text_size);
+        const font = body.font === undefined ? fontState() : saveFont(body.font);
         const favicon = body.favicon === undefined ? faviconState() : saveFavicon(body.favicon);
         const reactions = reactionsWire(reactionsChange ? saveReactions(body) : reactionsState());
         // `rows_by`: an agent's command says who it is (`plannotator inbox rows set`). `rows_undo`: the look before the last
@@ -8403,7 +8425,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, favicon, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, bro, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {

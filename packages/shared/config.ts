@@ -435,6 +435,13 @@ export interface PlannotatorConfig {
    */
   inboxTextSize?: number;
   /**
+   * The Plannotator Inbox window's font: '' (unset) the theme's, `serif`,
+   * `sans-serif`, `monospace`, or an installed family's name. Written by the
+   * Inbox's Settings → General → Appearance through POST /api/inbox/settings
+   * `{ font }`.
+   */
+  inboxFont?: string;
+  /**
    * The Inbox reaction tray's saved emoji (approval "inbox-reaction-tray"):
    * up to 5, each with the person's name for it (optional), in the order
    * saved, each with its skill (optional: a skill name, approval

@@ -156,7 +156,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   {
     id: 'theme',
     answer: 'Choose light or dark, the text size and the colors',
-    action: { kind: 'settings-general', label: 'Open Settings → General' },
+    action: { kind: 'settings-appearance', label: 'Open Settings → Appearance' },
     feature: 'Settings, Appearance',
     match: {
       phrases: [
