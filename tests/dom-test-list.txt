@@ -845,6 +845,7 @@ packages/inbox/guideMarkdownPreview.test.tsx
 packages/inbox/guideCollapseAllAfterSwitch.test.tsx
 packages/inbox/guideScrollsWithPage.test.tsx
 packages/inbox/pulls/pullReview.test.tsx
+packages/inbox/pulls/localReviewRailWidth.test.tsx
 packages/inbox/pulls/pullAllFiles.test.tsx
 packages/inbox/pulls/face.test.tsx
 packages/inbox/pulls/lineThreads.test.tsx
@@ -1059,6 +1060,7 @@ packages/inbox/compose/pictureItBox.test.tsx
 packages/inbox/projectTagMenu.test.tsx
 packages/inbox/projectIcons.test.tsx
 packages/inbox/projectIconSets.test.tsx
+packages/inbox/animateProjectIconProject.test.tsx
 packages/inbox/projectTagsFilter.test.tsx
 packages/inbox/tagWritesPending.test.tsx
 packages/inbox/runCardLive.test.tsx

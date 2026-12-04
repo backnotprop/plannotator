@@ -52,6 +52,7 @@ import {
   type ForgeRefPerson,
 } from '@plannotator/core/forge-ref-card';
 import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { monthDayYear } from '@plannotator/core/inbox-format';
 import { cardProblem, refUnsupportedLine } from '@plannotator/core/problem-words';
 import { loadRefCard, peekRefCard, refCardKnownMissing, refCardTarget } from '../utils/refCard';
 import { refCardActionFor, useRefCardActionVersion, type RefCardActionLink } from '../utils/refCardAction';
@@ -92,7 +93,7 @@ function timeAgo(iso: string, now = Date.now()): string {
   if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
   if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`;
-  return new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return monthDayYear(t);
 }
 
 const fmt = (n: number) => n.toLocaleString();

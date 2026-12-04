@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { InboxToastModel } from '../components/Toast';
 import type { CoordinatorLines } from './useCoordinatorLines';
@@ -98,7 +99,7 @@ test.skipIf(!hasDom)('each line has a real × button named "Clear this line", re
     expect(x.tabIndex).toBe(0);
   }
   xs[2]!.focus();
-  expect(document.activeElement).toBe(xs[2]!);
+  expectFocusOn(xs[2]!, 'the third line\'s clear button');
   // "Clear" is after the last line, inside the lines' block.
   const all = host.querySelector<HTMLButtonElement>('button.ib-co-clearall');
   expect(all?.textContent).toBe('Clear');
@@ -119,7 +120,7 @@ test.skipIf(!hasDom)('×: the line goes at once, before the route answers; the r
   await act(async () => third.click());
   expect(shownLines(host)).toEqual([SUMMARY[0], SUMMARY[1], SUMMARY[3], SUMMARY[4]]);
   expect(sent.map((s) => [s.path, s.lines])).toEqual([[`/api/inbox/coordinators/${ID}/clear`, [SUMMARY[2]]]]);
-  expect(document.activeElement).toBe(host.querySelectorAll('button.ib-co-x')[2]!);
+  expectFocusOn(host.querySelectorAll('button.ib-co-x')[2]!, 'the next line\'s clear button');
   expect(document.activeElement?.closest('.ib-co-since-l')?.textContent).toContain(SUMMARY[3]!);
   await act(async () => sent[0]!.answer(true));
   await settle();
@@ -186,7 +187,7 @@ test.skipIf(!hasDom)('"Clear": every line goes; the block is the face, the name 
   expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Release week');
   expect(host.querySelector('.ib-co-face')).not.toBeNull();
   // Focus stays in the block, not dropped to the page.
-  expect(document.activeElement).toBe(host.querySelector('[data-co-presence]'));
+  expectFocusOn(host.querySelector('[data-co-presence]'), 'the presence block');
 });
 
 test.skipIf(!hasDom)('stays cleared: the coordinator writes the same words again (another case and spacing) and the line is not drawn; new words are', async () => {
