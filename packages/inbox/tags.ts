@@ -11,6 +11,7 @@
  * "Claude Code (plannotator)" in another one, and a number after those when
  * two would still read the same.
  */
+import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
@@ -353,7 +354,7 @@ export function threadParticipants(thread: InboxThread): InboxParticipant[] {
   const out: InboxParticipant[] = [];
   const removed = inboxRemovedNow(thread.messages);
   const add = (host: string | null, session: string | null | undefined, name?: string | null) => {
-    if (!session || removed.has(session) || out.some((p) => p.session === session)) return;
+    if (!session || isInboxPermissionSession(session) || removed.has(session) || out.some((p) => p.session === session)) return;
     out.push({ host, session, ...(name ? { name } : {}) });
   };
   for (const message of thread.messages) {
