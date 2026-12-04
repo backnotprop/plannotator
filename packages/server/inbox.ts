@@ -9842,6 +9842,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       follows,
       computerName: devices.machineDoor.computerName,
       door: devices.machineDoor,
+      windowPort: () => port,
       readBody,
       json,
       holds: (kind, id) =>

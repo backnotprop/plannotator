@@ -63,4 +63,11 @@ describe("inbox link --offer with no tailnet address", () => {
     expect(code).toBe(0);
     expect(err).toContain("run this again with --tailscale");
   });
+
+  test("it names this Inbox's own port, the address another Inbox on this computer links with", async () => {
+    const entry = offerWithoutAddress(null);
+    const port = (await entry()).port;
+    const { err } = await run(["link", "--offer"], entry);
+    expect(err).toContain(`--address localhost:${port}`);
+  });
 });

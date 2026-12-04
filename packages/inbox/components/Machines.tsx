@@ -19,12 +19,31 @@ export function linkErrorText(error: unknown): string {
   // A fetch that never reached the Inbox (a phone on a dropped link) says so in plain words, never the browser's own.
   if (!(error instanceof InboxApiError)) return errorText(error, 'The link did not go through.');
   if (error.code === 'validation_error') {
-    if (error.message.startsWith('address:')) return "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443.";
+    if (error.message.startsWith('address:')) return "Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443, or localhost:59813 on this computer.";
     if (error.message.startsWith('link:')) return 'That is not a link code. A link code starts with plannotator://link.';
     return "Paste the other machine's link code, or type its address and six digits.";
   }
   if (error.code === 'no_way_back') return 'The other machine needs a way back to this one, and Tailscale could not publish this machine. Check Tailscale here, then link again.';
   return error.message;
+}
+
+/**
+ * How another Inbox on this computer reaches this one: `localhost:<this page's port>`, when this page is open on this
+ * computer's loopback; null otherwise (a page opened over the tailnet names no address here).
+ */
+export function hereAddress(location: Pick<Location, 'hostname' | 'port'> = window.location): string | null {
+  const host = location.hostname.toLowerCase();
+  const loopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  return loopback && location.port ? `localhost:${location.port}` : null;
+}
+
+/** Whether a pasted link code carries its machine's address. A code made without Tailscale does not: its address is typed. */
+export function codeCarriesAddress(text: string): boolean {
+  try {
+    return !!new URL(text.trim()).searchParams.get('tailnet');
+  } catch {
+    return false;
+  }
 }
 
 /** "2 waiting to send": what the outbox holds for a machine, said the same way in its line and in Unlink. */
@@ -68,6 +87,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
   // After an Unlink the other machine could not hear (asleep): it drops the link at its next contact, said here.
   const [unlinkedNote, setUnlinkedNote] = useState<string | null>(null);
   const linkButton = useRef<HTMLButtonElement>(null);
+  const here = hereAddress();
   // A code someone used is spent: once a new machine shows up, the code goes away.
   const linkedCount = useRef(linked.length);
   useEffect(() => {
@@ -90,7 +110,7 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
   return (
     <section className="ib-sgroup" data-settings-machines="" aria-labelledby="ib-g-machines">
       <h2 id="ib-g-machines">Linked machines</h2>
-      <p>A link works both ways, over your tailnet. Unlink removes it on both machines.</p>
+      <p>A link works both ways, over your tailnet or on this computer. Unlink removes it on both machines.</p>
       {doorError && (
         <div className="ib-callout ib-warn" role="alert" data-machines-door-error="">
           <Icon name="warn" />
@@ -203,10 +223,17 @@ export function MachinesSection({ machines, onChanged, onMachineUpdate }: Machin
               </div>
             )}
             <CodeBox text={offer.link} />
-            {offer.tailnet && (
+            {offer.tailnet ? (
               <p className="ib-cnote">
                 Or type this machine&apos;s address, <code>{offer.tailnet}</code>, and <code className="ib-mcode-digits">{offer.code}</code>.
               </p>
+            ) : (
+              // Not on the tailnet: another Inbox on this computer still links with this page's own port and the digits.
+              here && (
+                <p className="ib-cnote" data-machine-offer-here="">
+                  Or, on this computer, type <code>{here}</code> and <code className="ib-mcode-digits">{offer.code}</code>.
+                </p>
+              )
             )}
           </div>
         )}
@@ -306,6 +333,8 @@ function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (nam
   useEffect(() => first.current?.focus(), []);
 
   const pasted = link.trim();
+  // A pasted code that carries its address leaves nothing to type; one made without Tailscale still takes its address.
+  const addressLocked = pasted !== '' && codeCarriesAddress(pasted);
   const typed = address.trim() && /^\d{6}$/.test(code.trim());
   const ready = !busy && (pasted !== '' || !!typed);
 
@@ -314,7 +343,9 @@ function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (nam
     setBusy(true);
     setError(null);
     try {
-      const answer = await inboxApi.linkMachine(pasted ? { link: pasted } : { address: address.trim(), code: code.trim() });
+      const answer = await inboxApi.linkMachine(
+        pasted ? { link: pasted, ...(!addressLocked && address.trim() ? { address: address.trim() } : {}) } : { address: address.trim(), code: code.trim() },
+      );
       onLinked(answer.machine.name);
     } catch (cause) {
       setError(linkErrorText(cause));
@@ -351,11 +382,11 @@ function LinkForm({ onCancel, onLinked }: { onCancel: () => void; onLinked: (nam
           <input
             type="text"
             className="ib-fbk-contact"
-            placeholder="Its address, like mini.tail1234.ts.net:8443"
+            placeholder="Its address, like mini.tail1234.ts.net:8443, or localhost:59813 on this computer"
             spellCheck={false}
             autoComplete="off"
             value={address}
-            readOnly={busy || pasted !== ''}
+            readOnly={busy || addressLocked}
             onChange={(event) => setAddress(event.target.value)}
             onKeyDown={noEnter}
             data-machine-link-address=""

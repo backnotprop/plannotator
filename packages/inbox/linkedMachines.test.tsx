@@ -512,6 +512,61 @@ test.skipIf(!hasDom)('linking: a pasted link, or an address and six digits; only
   expect(document.querySelector('[data-machine-linked]')!.textContent).toContain('Linked with MacBook');
 });
 
+test.skipIf(!hasDom)('a pasted code that carries no address (made without Tailscale) keeps the address field open, and both go', async () => {
+  mount(<MachinesSection machines={[machine(SELF, 'Studio', 'online')]} onChanged={noop} />);
+  act(() => document.querySelector<HTMLButtonElement>('[data-machine-link]')!.click());
+  const form = document.querySelector('[data-machine-link-form]')!;
+  const type = (selector: string, value: string) => {
+    const input = form.querySelector<HTMLInputElement>(selector)!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const address = () => form.querySelector<HTMLInputElement>('[data-machine-link-address]')!;
+  // A code with its address: nothing to type.
+  type('[data-machine-link-code]', `plannotator://link?v=1&id=${MAC}&name=Laptop&tailnet=laptop.tail1234.ts.net%3A8443&secret=s&code=123456`);
+  expect(address().readOnly).toBe(true);
+  // A code without one: its address is typed beside it, and sent with it.
+  type('[data-machine-link-code]', `plannotator://link?v=1&id=${MAC}&name=Laptop&secret=s&code=123456`);
+  expect(address().readOnly).toBe(false);
+  expect(form.querySelector<HTMLInputElement>('[data-machine-link-digits]')!.readOnly).toBe(true);
+  type('[data-machine-link-address]', 'localhost:59813');
+  act(() => form.querySelector<HTMLButtonElement>('[data-machine-link-submit]')!.click());
+  await settle();
+  expect(posted.at(-1)).toEqual({ url: '/api/inbox/machines/link', body: expect.objectContaining({ link: expect.stringContaining('secret=s'), address: 'localhost:59813' }) });
+});
+
+test.skipIf(!hasDom)('"Show link code" without the tailnet still shows its six digits, with this page\'s own address on this computer', async () => {
+  const stub = globalThis.fetch;
+  const before = window.location.href;
+  const happy = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/machines/offer')
+      ? new Response(JSON.stringify({ link: `plannotator://link?v=1&id=${SELF}&name=Studio&secret=s&code=482913`, code: '482913', expires_at: '2026-12-04T10:00:00.000Z', machine: { id: SELF, name: 'Studio' }, tailnet: null, tailnet_error: null }), { status: 201 })
+      : stub(input, init)) as typeof fetch;
+  try {
+    happy.setURL('http://localhost:59813/');
+    mount(<MachinesSection machines={[machine(SELF, 'Studio', 'online')]} onChanged={noop} />);
+    act(() => document.querySelector<HTMLButtonElement>('[data-machine-offer-start]')!.click());
+    await settle();
+    const here = document.querySelector('[data-machine-offer-here]')!;
+    expect([...here.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['localhost:59813', '482913']);
+    expect(document.querySelector('[data-machine-offer-tailnet]')).toBeNull();
+  } finally {
+    globalThis.fetch = stub;
+    happy.setURL(before);
+  }
+});
+
+test.skipIf(!hasDom)("this computer's address is the page's own loopback port, and none for a page opened over the tailnet", async () => {
+  const { hereAddress } = await import('./components/Machines');
+  expect(hereAddress({ hostname: '127.0.0.1', port: '59813' })).toBe('localhost:59813');
+  expect(hereAddress({ hostname: 'localhost', port: '4100' })).toBe('localhost:4100');
+  expect(hereAddress({ hostname: 'studio.tail1234.ts.net', port: '' })).toBeNull();
+});
+
 test.skipIf(!hasDom)("the owner's page links and unlinks as on the computer", () => {
   const machines = [machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')];
   mount(<MachinesSection machines={machines} onChanged={noop} />);

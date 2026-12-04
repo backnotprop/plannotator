@@ -28,9 +28,11 @@ export const INBOX_LINK_USAGE = [
   "  plannotator inbox link <code> [--address <host:port>] [--back <host:port>] [--one-way]",
   "                                  Link with the machine that printed <code>: each",
   "                                  Inbox then shows both machines' threads. --address",
-  "                                  overrides the code's address; --back is how that",
+  "                                  overrides the code's address (another Inbox on this",
+  "                                  computer: localhost:<its port>); --back is how that",
   "                                  machine reaches this one (default: this Inbox's",
-  "                                  tailnet door, published now when it is not yet);",
+  "                                  tailnet door, published now when it is not yet, or",
+  "                                  this Inbox's own port for one on this computer);",
   "                                  --one-way links this side only.",
   "  plannotator inbox link --list   The linked machines and their state.",
   "  plannotator inbox unlink <machine>",
@@ -120,6 +122,7 @@ export async function runInboxLinkCommand(args: readonly string[], ensureRunning
             ? "This code carries no tailnet address: this Inbox could not publish its door on your tailnet (the reason is above). Fix that and run this again.\n"
             : "This code carries no tailnet address: run this again with --tailscale to publish this Inbox's door on your tailnet.\n",
         );
+        process.stderr.write(`An Inbox on this computer can link without it: add --address localhost:${entry.port} on that side.\n`);
       }
       process.stderr.write(`On the other machine, within 10 minutes, run:\n  plannotator inbox link '<the code below>'\nSix digits, for typing it in Settings: ${answer.body.code}\n`);
       process.stdout.write(`${answer.body.link}\n`);
