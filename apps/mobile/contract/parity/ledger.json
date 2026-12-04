@@ -25937,6 +25937,34 @@
       "ios": {
         "state": "not-started"
       }
+    },
+    {
+      "id": "undecided-settings-appearance",
+      "title": "settings:appearance",
+      "surface": [
+        "settings:appearance"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
+    },
+    {
+      "id": "undecided-setting-font",
+      "title": "setting:font",
+      "surface": [
+        "setting:font"
+      ],
+      "flows": [],
+      "mobile": "undecided",
+      "why": "",
+      "since": "2026-12-04",
+      "ios": {
+        "state": "not-started"
+      }
     }
   ]
 }

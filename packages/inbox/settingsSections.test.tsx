@@ -207,9 +207,10 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
   await until(() => navLink(el, 'machines') !== null, 'the Machines row');
   const links = [...el.querySelectorAll<HTMLAnchorElement>('.ib-snav a')];
   // Machines right after Devices, then Capabilities (the owner, 2026-10-27), with Voice between them (inbox-voice); Experimental is a group inside it, not a row of its own.
-  expect(links.map((a) => a.textContent?.trim())).toEqual(['General', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
+  expect(links.map((a) => a.textContent?.trim())).toEqual(['General', 'Appearance', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
   expect(links.map((a) => a.getAttribute('href'))).toEqual([
     '#settings/general',
+    '#settings/appearance',
     '#settings/rows',
     '#settings/agents',
     '#settings/prompts',
@@ -225,7 +226,7 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
   ]);
   // No line in the nav any more: nothing sits apart.
   expect(el.querySelectorAll('.ib-snav li[class]').length).toBe(0);
-  for (const section of ['agents', 'prompts', 'devices', 'capabilities', 'archived', 'storage', 'about', 'general'] as const) {
+  for (const section of ['appearance', 'agents', 'prompts', 'devices', 'capabilities', 'archived', 'storage', 'about', 'general'] as const) {
     act(() => navLink(el, section).click());
     await until(() => window.location.hash === `#settings/${section}`, `#settings/${section}`);
     await until(() => navLink(el, section).getAttribute('aria-current') === 'page', `${section} marked current`);
@@ -299,8 +300,9 @@ test.skipIf(!hasDom)('the Inbox sidebar closes while Settings is open and comes 
 test.skipIf(!hasDom)('every control lands in the section the design puts it in', async () => {
   const el = await renderApp('#settings/general');
   await until(() => el.querySelector('[data-settings-notifications]') !== null, 'General');
-  expect([...el.querySelectorAll<HTMLInputElement>('[data-settings-theme] input[name="ib-theme"]')].map((r) => r.value)).toEqual(['light', 'dark', 'system']);
-  expect([...el.querySelectorAll<HTMLInputElement>('[data-settings-text-size] input[type="radio"]')].map((r) => r.value)).toEqual(['12', '13', '14', '15']);
+  // How the Inbox looks has its own page, Appearance: none of its rows stay on General.
+  for (const row of ['[data-settings-theme]', '[data-settings-text-size]', '[data-settings-font]', '[data-settings-sidebar]', '[data-settings-palettes]', '[data-settings-agent-status]'])
+    expect(el.querySelector(`[data-settings-section="general"] ${row}`)).toBeNull();
   expect(switchNamed(el, 'Desktop notifications')).not.toBeNull();
   expect(switchNamed(el, 'Play a sound')).not.toBeNull();
   expect(el.querySelector('[data-settings-sound] input[type="range"]')).not.toBeNull();
@@ -310,6 +312,15 @@ test.skipIf(!hasDom)('every control lands in the section the design puts it in',
   expect(switchNamed(el, 'Decision mode')).toBeNull();
   expect(el.querySelector('[data-settings-board]')).toBeNull();
   expect(switchNamed(el, 'Board')).toBeNull();
+
+  act(() => navLink(el, 'appearance').click());
+  await until(() => el.querySelector('[data-settings-section="appearance"] [data-settings-theme]') !== null, 'Appearance');
+  expect([...el.querySelectorAll<HTMLInputElement>('[data-settings-theme] input[name="ib-theme"]')].map((r) => r.value)).toEqual(['light', 'dark', 'system']);
+  expect([...el.querySelectorAll<HTMLInputElement>('[data-settings-text-size] input[type="radio"]')].map((r) => r.value)).toEqual(['12', '13', '14', '15']);
+  for (const row of ['[data-settings-font]', '[data-settings-sidebar]', '[data-settings-palettes]', '[data-settings-agent-status]'])
+    expect(el.querySelector(`[data-settings-section="appearance"] ${row}`)).not.toBeNull();
+  // What the Inbox does stays in General.
+  expect(switchNamed(el, 'Desktop notifications')).toBeNull();
 
   act(() => navLink(el, 'agents').click());
   // Settings → Agents (components/AgentsSettings.tsx; agentsSettings.test.tsx covers its rows).
@@ -869,11 +880,14 @@ test.skipIf(!hasDom)('on a phone: #settings is the list of sections; a section o
   await until(() => el.querySelector('[data-settings-list] [data-settings-link="capabilities"]') !== null, 'the Capabilities row');
   await until(() => el.querySelector('[data-settings-list] [data-settings-link="machines"]') !== null, 'the Machines row');
   const links = [...el.querySelectorAll<HTMLAnchorElement>('[data-settings-list] a')];
-  expect(links.map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about']);
+  expect(links.map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about']);
   // Capabilities is the last row of the first group, above Activity, Archived, Storage and About; no Experimental row or group.
   const groups = [...el.querySelectorAll<HTMLUListElement>('[data-settings-list] ul')];
   expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['Settings', 'Your data and Plannotator']);
-  expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities']);
+  expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities']);
+  // Appearance's row names the theme, as General's did before it had a page of its own.
+  expect(groups[0]!.querySelector('[data-settings-link="appearance"] .ib-v')?.textContent).toMatch(/^(Light|Dark|Match system)( · .+)?$/);
+  expect(groups[0]!.querySelector('[data-settings-link="general"] .ib-v')?.textContent).toBe('');
   expect([...groups[1]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['activity', 'archived', 'storage', 'about']);
   const capabilitiesRow = groups[0]!.querySelector<HTMLAnchorElement>('[data-settings-link="capabilities"]')!;
   // The Checklist and Decision mode are on unless turned off: the only capabilities on here.

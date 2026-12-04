@@ -228,7 +228,7 @@ import { ListColumnEdge } from './shell/ListColumnEdge';
 import { backTo, settleLanding } from './history';
 import { adoptSavedTheme, useInboxThemePick } from './theme';
 import { adoptSavedReviewSettings } from './reviewAnalysis';
-import { adoptSavedTextSize } from './textSize';
+import { adoptSavedType } from './inboxFont';
 import { adoptSavedFavicon, chooseFavicon, useInboxFavicon, useInboxFaviconBadgeHref, useInboxFaviconHref } from './faviconChoice';
 import { adoptSavedReactions, hearReactionsEvent, onSavedReactionsFailed, reactionsReadMark } from './reactions';
 import type { SettingsSection } from './settingsRoute';
@@ -1113,7 +1113,7 @@ function Inbox() {
       const sidebarMark = sidebarLayoutReadMark();
       const next = await (takeSettingsAtLoad() ?? inboxApi.settings());
       adoptSavedTheme(next.theme);
-      adoptSavedTextSize(next.text_size);
+      adoptSavedType(next);
       adoptSavedFavicon(next.favicon);
       adoptSavedReactions(next.reactions, next.reactions_rev, reactionsMark);
       adoptSavedRows(next.rows, next.rows_rev, mark);
@@ -5995,7 +5995,7 @@ function Inbox() {
             onForward={forwardTour}
             nudge={tourNudge}
             onSkip={() => dispatchTour({ type: 'next' }, { focusCoach: true })}
-            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
+            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'appearance' })}
             settingsReady={settings !== null || settingsReadFailed}
           />
         </div>
