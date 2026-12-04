@@ -2952,6 +2952,24 @@ export function isInboxTextSize(value: unknown): value is InboxTextSize {
 }
 
 /**
+ * The Inbox window's font (config.json `inboxFont`, through GET and POST
+ * /api/inbox/settings `font`): `''` is the theme's font (the window as it has
+ * always been drawn), `serif`, `sans-serif` or `monospace` a generic stack, any
+ * other value the family name of a font installed on the computer showing the
+ * window. Only a name, never a URL or a stack: nothing is fetched for it.
+ */
+export const INBOX_FONT_MAX_LENGTH = 200;
+
+/** A font as the Inbox keeps it (control characters dropped, trimmed, capped), or null when it is not a string. */
+export function normalizeInboxFont(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.replace(INBOX_FONT_CONTROL_CHARS, "").trim().slice(0, INBOX_FONT_MAX_LENGTH).trim();
+}
+
+/** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators (U+2028, U+2029). */
+const INBOX_FONT_CONTROL_CHARS = new RegExp(`[\\x00-\\x1f\\x7f-\\x9f${String.fromCharCode(0x2028, 0x2029)}]`, "g");
+
+/**
  * The person's reaction tray (approval "inbox-reaction-tray"): an emoji and
  * the name they gave it (optional). An ack's `reaction`, and each of the
  * saved emoji (config.json `inboxReactions`, through GET and POST
