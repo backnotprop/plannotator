@@ -3829,6 +3829,11 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* the list: a compact header, sticky section bands, mail rows */
   .ib-lhead { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(4px, var(--ib-controls-left, 0px)); gap: 4px; border-bottom: 1px solid var(--ib-hair); }
   .ib-lhead h1 { font-size: var(--ib-fs-22, 22px); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* iOS 27 blurs the top of a home-screen web app unless an opaque sticky or fixed box meets the top edge
+     (WebKit's fixed container edges), so every screen's top bar is one. */
+  :is(.ib-lhead, .ib-phead, .ib-vhead, .ib-dh, .ib-shead, .ib-plist-h, .ib-sphead, .ib-bhead, .ib-pr-bar, .ib-crdp-top, .ib-sysfull-top) { position: sticky; top: 0; z-index: 3; background-color: var(--card); }
+  .ib-sframe .ib-plist-h { margin-inline: -16px; padding-inline: 16px; }
+  .ib-sframe .ib-sphead { margin-inline: -16px; padding-inline: 10px; }
   .pn-inbox .ib-sb-trigger { width: 44px; height: 44px; }
   .ib-listcol:not(.st-list, .ib-prlist) > .ib-lhead > .ib-sb-trigger:first-child { margin-left: 0; }
   .ib-sb-trigger-dot { top: 11px; right: 11px; }
