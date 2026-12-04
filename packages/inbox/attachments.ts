@@ -631,8 +631,10 @@ export function exportFileLabel(
   const whose = mine ? 'my' : 'your';
   // A sound or video the text plays: "(video in your … message)", "(sound in …)"; a picture keeps "image".
   const noun = inlineNoun(attachment.kind);
-  const minute = whenTime(attachment.sent_at);
-  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && whenTime(o.sent_at) === minute);
+  // en-US whatever the person's locale: these words go to the agent ("in your 8:47 PM message"), as the seconds below.
+  const agentTime = (iso: string) => whenTime(iso, new Date(), 'en-US');
+  const minute = agentTime(attachment.sent_at);
+  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && agentTime(o.sent_at) === minute);
   if (sameRef.length === 0) return `${label} (${noun} in ${whose} ${minute ? `${minute} ` : ''}message)`;
   const secondsOf = (iso: string) => {
     const date = new Date(iso);

@@ -17,7 +17,8 @@ export function replyViewingOf(
   attachment: Pick<InboxAttachmentState, 'id' | 'message_id' | 'kind' | 'changed_since_sent' | 'unavailable'>,
   open: { version: 'current' | 'sent'; linked?: string | null },
   messages: readonly Pick<InboxMessageWire, 'id' | 'created_at'>[],
-  time: (iso: string) => string = whenTime,
+  // en-US whatever the person's locale: the agent reads it, and the store keeps only that shape (INBOX_VIEWING_TIME).
+  time: (iso: string) => string = (iso) => whenTime(iso, new Date(), 'en-US'),
 ): ReplyViewing {
   const sentAt = messages.find((message) => message.id === attachment.message_id)?.created_at;
   // Only an HTML page opens linked pages. On any other file `linked=` is just words in an address an agent can write, and
