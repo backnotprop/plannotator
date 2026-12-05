@@ -196,12 +196,17 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       lastStep = performance.now();
       const each = (lastStep - t0) / rows;
       if (Number.isFinite(each) && each > 0) perRow = (perRow + each) / 2;
-      if (pinned) {
-        root.scrollTop = root.scrollHeight - root.clientHeight;
-        lastTop = root.scrollTop; // The list's own scroll.
-      }
     }
-    if (pinned && (now.paused || !undrawn())) pinned = false;
+    if (pinned && now.paused) pinned = false;
+    if (pinned) {
+      // Kept at the end; once every row is drawn, until the end stays put (rows coming into view take their own height).
+      const end = root.scrollHeight - root.clientHeight;
+      if (rows > 0 || root.scrollTop < end - 1) {
+        root.scrollTop = end;
+        lastTop = root.scrollTop; // The list's own scroll.
+        schedule();
+      } else if (!undrawn()) pinned = false;
+    }
     // A target is met once every run draws what it wants (the runs' counts are this step's, written as it committed).
     const met = targets.filter((target) => [...runs.values()].every((run) => run.n >= Math.min(run.ids.length, wantOf(run.ids, target.ids))));
     if (met.length > 0) {
@@ -249,7 +254,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
         // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
         // project) or a jump that stops short of the end (a row brought into view).
         const moved = lastTop === null ? 0 : root.scrollTop - lastTop;
-        if (moved < 0) pinned = false;
+        if (moved < -1) pinned = false; // Up (not a fraction of a pixel the browser rounded).
         const atEnd = root.scrollTop >= root.scrollHeight - 2 * root.clientHeight;
         if (moved > URGENT * root.clientHeight && atEnd) {
           jump = Math.max(jump, moved);
