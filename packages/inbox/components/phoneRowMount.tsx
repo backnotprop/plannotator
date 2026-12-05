@@ -7,11 +7,16 @@
  *   `FIRST_ROWS` (about two screens) and holds how many it draws, so a step renders the run and its new rows only:
  *   not the list, and no row already drawn (their elements are kept).
  * - One driver keeps each run's last drawn row `AHEAD` screens past the view's foot, a step at a time (about
- *   `STEP_MS` of rows, measured as it goes), at most one a frame, each in its own task after a frame: after the first
- *   paint, after every commit of the list, on a resize and when the page shows again. A scroll that brings the end
- *   within `URGENT` screens draws a step in the scroll event itself, before the frame paints. A scroll that jumps further
- *   than that at once (the scroll indicator dragged) is drawn ahead by its jump too, so each such drag about doubles the
- *   rows drawn. It never draws the whole list by itself: fewer rows keep opening a thread and Back fast.
+ *   `STEP_MS` of render, measured as it goes), at most one a frame, each in its
+ *   own task after a frame: after the first paint, after every commit of the list, on a resize and when the page shows
+ *   again. A scroll that brings the end within `URGENT` screens draws a step in the scroll event itself, before the
+ *   frame paints. A scroll down further than that at once to the drawn end (the scroll indicator dragged) is drawn ahead
+ *   by its jump too, so each such drag about doubles the rows drawn; the list's own scroll (to its top on another
+ *   project) is no jump. It never draws the whole list by itself: fewer rows keep opening a thread and Back fast.
+ * - A step that adds rows to a run ending above the view (a fling went past it into the next group) holds a row in the
+ *   view where it is, as a phone's list has no scroll anchoring.
+ * - Groups and Simple list (or a sort) switched: the new view's runs draw at once, in order, as many rows as were drawn,
+ *   so the list keeps its place.
  * - What must reach a row draws up to it first, in the same steps: the open thread's row and `AROUND` past it (a link,
  *   a notification, the sidebar, J), and `revealListRows` (Show's rows, ↓ and J past the last drawn row, End).
  * - Rows drawn stay drawn while the list shows the same project: by id when rows arrive above them, every row when a
@@ -86,6 +91,18 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   let lastTop: number | null = null;
 
   const lastRow = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`.ib-group > [data-thread-id="${CSS.escape(id)}"]`);
+  /** A row in the middle of the view and its top, when a run about to grow ends above it (its new rows would push it down). */
+  const holdRow = (root: HTMLElement, view: DOMRect, grow: readonly [RunNow, number][]) => {
+    // The middle of the view: a group's band sticks at the top and does not move with the rows.
+    const el = document.elementFromPoint?.(view.left + view.width / 2, view.top + view.height / 2)?.closest<HTMLElement>('.ib-group > [data-thread-id]');
+    if (!el || !root.contains(el)) return null;
+    const top = el.getBoundingClientRect().top;
+    const above = grow.some(([run]) => {
+      const end = lastRow(root, run.ids[run.n - 1]!)?.getBoundingClientRect();
+      return !!end && end.height > 0 && end.bottom <= top;
+    });
+    return above ? { el, top } : null;
+  };
   const wantOf = (ids: readonly string[], set: ReadonlySet<string> | null) => {
     if (set === null) return ids.length;
     let last = -1;
@@ -122,7 +139,19 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     }
     if (rows > 0) {
       const t0 = performance.now();
+      // Rows added above what the person sees (a run that ends above the view) would push it down: a phone's list has
+      // no scroll anchoring (inbox.css turns it off, Safari has none). A row in the view is held where it is.
+      const hold = view && view.height > 0 ? holdRow(root, view, grow) : null;
       flushSync(() => grow.forEach(([run, to]) => run.grow(to)));
+      // Not timed across a forced layout: in WebKit that made each step cost about 0.1 ms per row already drawn, so steps
+      // fell to their least and a drag to the bottom took three times as long, with more long frames, not fewer.
+      if (hold) {
+        const moved = hold.el.getBoundingClientRect().top - hold.top;
+        if (moved !== 0) {
+          root.scrollTop += moved;
+          lastTop = root.scrollTop; // The list's own scroll: no jump of the person's.
+        }
+      }
       lastStep = performance.now();
       const each = (lastStep - t0) / rows;
       if (Number.isFinite(each) && each > 0) perRow = (perRow + each) / 2;
@@ -156,13 +185,21 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     set(next: typeof now) {
       now = next;
     },
+    /** Another project or view: the list's own scroll there is no person's jump. */
+    forget() {
+      jump = 0;
+      lastTop = null;
+    },
     schedule,
     /** A scroll: a step before this frame paints when a run's end is near, and a look after it. */
     onScroll() {
       const root = body.current;
       if (root) {
-        const moved = lastTop === null ? 0 : Math.abs(root.scrollTop - lastTop);
-        if (moved > URGENT * root.clientHeight) jump = Math.max(jump, moved);
+        // Down, far, to the drawn end at once: the scroll indicator dragged. Not the list sent to its top (another
+        // project) or a jump that stops short of the end (a row brought into view).
+        const moved = lastTop === null ? 0 : root.scrollTop - lastTop;
+        const atEnd = root.scrollTop >= root.scrollHeight - 2 * root.clientHeight;
+        if (moved > URGENT * root.clientHeight && atEnd) jump = Math.max(jump, moved);
         lastTop = root.scrollTop;
       }
       if (performance.now() - lastStep >= FRAME_MS) step(URGENT);
@@ -181,16 +218,19 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       if (timer) clearTimeout(timer);
       frame = 0;
       timer = 0;
+      // The list no longer grows (a wider window draws every row): what waited on rows (End, Show) goes on now.
+      const waiting = targets;
       targets = [];
+      if (waiting.some((target) => target.done)) setTimeout(() => waiting.forEach((target) => target.done?.()), 0);
     },
   };
 }
 type Driver = ReturnType<typeof makeDriver>;
 
 /** One run of rows on a phone: its first rows, more as the driver asks; the elements of rows drawn are kept, so a step renders only the new ones. */
-function Run({ driver, name, items, idOf, draw, seed }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean }) {
+function Run({ driver, name, items, idOf, draw, seed, carry }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number }) {
   const ids = items.map(idOf);
-  const [mark, setMark] = useState<Mark>(() => markOf(seed ? ids.length : Math.min(ids.length, Math.max(FIRST_ROWS, driver.kept.get(name) ?? 0)), ids));
+  const [mark, setMark] = useState<Mark>(() => markOf(seed ? ids.length : Math.min(ids.length, Math.max(FIRST_ROWS, driver.kept.get(name) ?? 0, carry)), ids));
   const n = capOf(mark, ids);
   const drawn = useRef<{ items: readonly unknown[]; draw: (item: unknown) => ReactNode; els: ReactNode[] } | null>(null);
   if (drawn.current?.items !== items || drawn.current.draw !== draw) drawn.current = { items, draw, els: [] };
@@ -201,7 +241,7 @@ function Run({ driver, name, items, idOf, draw, seed }: { driver: Driver; name: 
     driver.runs.set(name, { ids, n, grow: (to) => setMark((was) => (to > capOf(was, ids) ? markOf(Math.min(to, ids.length), ids) : was)) });
   });
   useLayoutEffect(() => () => void driver.runs.delete(name), [driver, name]);
-  return els.length === n ? els : els.slice(0, n);
+  return els;
 }
 
 export interface PhoneRowMount {
@@ -211,7 +251,7 @@ export interface PhoneRowMount {
   fold(key: string): void;
 }
 
-export function usePhoneRowMount({ body, on, open, paused, scope }: {
+export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
   body: RefObject<HTMLElement | null>;
   /** A phone's list. Off: every row is drawn. */
   on: boolean;
@@ -221,16 +261,25 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
   paused: boolean;
   /** The project or tag shown: another one starts every run again (the list opens at its top). */
   scope: string | null;
+  /** Groups or Simple list (a sort draws Simple list): a switch keeps the list's place. */
+  view: 'groups' | 'list';
 }): PhoneRowMount {
   const [driver] = useState(() => makeDriver(body));
   // A list that drew every row turns into a phone's (a window narrowed): its runs start with every row.
   const wasOn = useRef(on);
   const seed = on && !wasOn.current;
   const shownScope = useRef(scope);
-  if (shownScope.current !== scope) driver.kept.clear();
+  const shownView = useRef(view);
+  const newScope = shownScope.current !== scope;
+  if (newScope) driver.kept.clear();
+  // Groups and Simple list draw the same rows in another order: the runs of the view switched to draw, in order, as
+  // many rows as were drawn, so the list keeps its place (its scroll is not cut short).
+  let carry = !newScope && shownView.current !== view ? [...driver.runs.values()].reduce((sum, run) => sum + run.n, 0) : 0;
   useLayoutEffect(() => {
     wasOn.current = on;
+    if (shownScope.current !== scope || shownView.current !== view) driver.forget();
     shownScope.current = scope;
+    shownView.current = view;
     driver.set({ on, open, paused });
   });
   // After every commit of the list: a look for what it needs now (a project switch, the list showing again, rows that moved).
@@ -256,7 +305,10 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
   return {
     rows(key, items, idOf, draw) {
       if (!on) return items.map(draw);
-      return <Run key={`${scope ?? ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} />;
+      // Runs are asked for in the order they are drawn: each takes what the runs above it leave of `carry`.
+      const share = Math.min(items.length, carry);
+      carry -= share;
+      return <Run key={`${scope ?? ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} />;
     },
     fold(key) {
       driver.kept.delete(key);

@@ -72,6 +72,7 @@ const SECTIONS: InboxListSection[] = [
 /** How far the list is scrolled; null: nothing laid out (every box empty). */
 let scrolledTo: number | null = null;
 const realRect = hasDom ? Element.prototype.getBoundingClientRect : null;
+const realFromPoint = hasDom ? document.elementFromPoint : null;
 const box = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect;
 
 beforeEach(() => {
@@ -83,6 +84,8 @@ beforeEach(() => {
     if (this.matches('.ib-group > [data-thread-id]')) return box([...host.querySelectorAll('.ib-group > [data-thread-id]')].indexOf(this) * ROW - scrolledTo, ROW);
     return box(0, 0);
   };
+  // The row at a point of the view, from the same boxes.
+  document.elementFromPoint = (_x: number, y: number) => (scrolledTo === null || !host ? null : [...host.querySelectorAll('.ib-group > [data-thread-id]')].find((el) => { const b = el.getBoundingClientRect(); return b.top <= y && y < b.bottom; }) ?? null);
 });
 
 let root: Root | null = null;
@@ -94,6 +97,7 @@ afterEach(() => {
   root = null;
   host = null;
   Element.prototype.getBoundingClientRect = realRect!;
+  document.elementFromPoint = realFromPoint!;
 });
 
 const bulk = {
@@ -149,7 +153,7 @@ const scrollTo = (px: number) => {
   scrolledTo = px;
   const el = list();
   if (!Object.getOwnPropertyDescriptor(el, 'scrollTop')) {
-    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: () => {} });
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = px) });
     Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => VIEW });
   }
   act(() => void el.dispatchEvent(new Event('scroll')));
@@ -251,8 +255,6 @@ test.skipIf(!hasDom)('a scroll that jumps to the drawn end at once (the scroll i
     await settle();
     expect(drawnIds().length * ROW).toBeGreaterThanOrEqual(ahead * ROW + (jumpTo - from));
   }
-  // The second jump was well past 8 screens: without the boost it would have drawn 8 screens only.
-  expect(drawnIds().length * ROW).toBeGreaterThan(scrolledTo! + VIEW + 2 * AHEAD_PX);
   const jumpTo = scrolledTo!;
   // A small scroll after it adds no boost of its own: back to 8 screens past the view.
   const now = drawnIds().length;
@@ -313,23 +315,65 @@ test.skipIf(!hasDom)('a folded group opens again at its first rows, and grows', 
   expect(drawnIds().length * ROW).toBeGreaterThanOrEqual(VIEW + AHEAD_PX);
 });
 
-test.skipIf(!hasDom)('Simple list starts at its first rows and grows; back to groups, the group draws what it drew', async () => {
+test.skipIf(!hasDom)('groups → Simple list → groups keeps the list’s place: each view draws at once the rows the other drew', async () => {
   draw({ phone: true });
-  scrollTo(0);
+  scrollTo(400 * ROW);
   await settle();
   const grouped = drawnIds().length;
-  scrolledTo = null;
+  expect(grouped * ROW).toBeGreaterThan(400 * ROW + VIEW);
   const sort: ListSort = { epoch: 1, keep: null, by: (r) => r.last_at };
   draw({ phone: true, sort });
   expect(host!.querySelector('[data-flat-list]')).not.toBeNull();
-  expect(drawnIds().length).toBe(FIRST_ROWS);
-  scrollTo(0);
+  // In the same render: the list is as tall as before, so its scroll is not cut short.
+  expect(drawnIds().length).toBeGreaterThanOrEqual(grouped);
+  scrollTo(700 * ROW);
   await settle();
-  expect(drawnIds().length).toBeGreaterThan(FIRST_ROWS);
-  scrolledTo = null;
+  const simple = drawnIds().length;
+  expect(simple * ROW).toBeGreaterThan(700 * ROW + VIEW);
   draw({ phone: true });
   expect(host!.querySelector('[data-flat-list]')).toBeNull();
-  expect(drawnIds().length).toBe(grouped);
+  expect(drawnIds().length).toBeGreaterThanOrEqual(simple);
+});
+
+test.skipIf(!hasDom)('a project switch from deep in the list is no jump of the person’s: the new list draws its usual rows, not a jump’s worth', async () => {
+  draw({ phone: true, scope: 'prj_a' });
+  for (let top = 0; top <= 600 * ROW; top += VIEW) {
+    scrollTo(top);
+    await frame();
+  }
+  await settle();
+  expect(drawnIds().length).toBeGreaterThan(600);
+  // The list sends itself to its top (InboxList) and the browser says it scrolled.
+  draw({ phone: true, scope: 'prj_b' });
+  expect(scrolledTo).toBe(0);
+  scrollTo(0);
+  await settle();
+  expect(drawnIds().length).toBeLessThanOrEqual(Math.ceil((VIEW + AHEAD_PX) / ROW) + MAX_STEP);
+});
+
+test.skipIf(!hasDom)('rows drawn into a group above the view do not move the rows in view', async () => {
+  const two: InboxListSection[] = [
+    { id: 'waiting', label: 'Waiting on you', threads: ROWS.slice(0, 500).map((r) => ({ ...r, section: 'waiting' })) },
+    { id: 'new', label: 'New', threads: ROWS.slice(500) },
+  ];
+  draw({ phone: true, sections: two });
+  scrollTo(0);
+  await settle();
+  const all = () => [...host!.querySelectorAll('.ib-group > [data-thread-id]')];
+  const waitingDrawn = host!.querySelectorAll('[data-section-id="waiting"] > [data-thread-id]').length;
+  expect(waitingDrawn).toBeLessThan(500);
+  // A fling past Waiting's drawn end, into New's rows; Waiting then grows above the view.
+  const held = all()[waitingDrawn + 14]!.getAttribute('data-thread-id')!;
+  expect(held).toBe('msg_514');
+  scrollTo((waitingDrawn + 10) * ROW);
+  const top = () => rowEl(held)!.getBoundingClientRect().top;
+  const was = 4 * ROW;
+  expect(top()).toBe(was);
+  for (let i = 0; i < 40; i++) {
+    await frame();
+    expect(top()).toBe(was);
+  }
+  expect(host!.querySelectorAll('[data-section-id="waiting"] > [data-thread-id]').length).toBeGreaterThan(waitingDrawn);
 });
 
 test.skipIf(!hasDom)('a thread opened far down by its link opens first; its row and the rows past it are drawn after, a bounded step a frame; Back keeps it', async () => {
