@@ -152,7 +152,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
-import { useSwarmOn } from './swarm/swarmOn';
+import { useExperimentalSwitches } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -288,7 +288,7 @@ import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
-import { askArrivalFocus, listOrder as drawnOrder, threadStep } from './threadStep';
+import { askArrivalFocus, listStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
 import { useInboxAsk } from './ask/useInboxAsk';
@@ -3248,7 +3248,7 @@ function Inbox() {
       }
       // The open thread's row may have left the list (E moved it to folded Quiet): step from the slot it had.
       const slot = openSlot.current?.thread === now.thread ? openSlot.current.order : [];
-      const step = threadStep(drawnOrder(body), now.thread, dir, slot);
+      const step = listStep(body, now.thread, dir, slot); // By the list's whole order: a phone's draws the row first.
       if (!step) return say('This thread is not in the list on screen.');
       if ('end' in step) return say(step.end === 'last' ? 'Last thread' : 'First thread');
       const fromList = !!keyTarget(event)?.closest('.ib-main .ib-lbody');
@@ -3523,7 +3523,7 @@ function Inbox() {
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
   const plansOn = usePlansOn(settings, showToast);
   const gridOn = useGridOn(settings, refreshList);
-  useSwarmOn(settings);
+  useExperimentalSwitches(settings);
 
   const projects = latest?.projects ?? [];
   /**

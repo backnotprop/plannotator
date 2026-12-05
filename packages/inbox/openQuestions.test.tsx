@@ -25,6 +25,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 import { openActionState, openItemsHeading, openItemsLabel, openQuestionsShown, openQuestionState, placeOf, reaskItemLabel, skipAllCandidates, skipSelection, skipToggledAnswer, threadOpenActions, threadOpenQuestions } from './openQuestions';
+import { adoptThreadPaneOn } from './threadPane/threadPaneOn';
 import { footFitCandidates, footFitCandidatesWithSteps, footRowOpenQuestionsForm, footRowTokens, onOneLine, onOneRow, openQuestionsFormText, pillHitsButtons } from './footFit';
 
 const hasDom = typeof document !== 'undefined';
@@ -322,6 +323,8 @@ let savedFetch: typeof fetch;
 
 beforeEach(() => {
   if (!hasDom) return;
+  // Work and decisions (experimental, off by default) on: its way in is the list's last item (switched off: threadPane/threadPane.test.tsx).
+  adoptThreadPaneOn(true);
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
@@ -339,6 +342,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  adoptThreadPaneOn(false);
 });
 
 async function settle() {
@@ -447,13 +451,14 @@ test.skipIf(!hasDom)('the button sits after Reply (no Re-ask in the foot), count
   expect(all.indexOf(actionRows()[0]!)).toBe(4);
   expect(actionRows()[0]!.querySelector('.ib-oq-n.ib-oq-act svg')).not.toBeNull();
   expect(actionRows()[0]!.getAttribute('aria-label')).toMatch(/^Approve the 2FA prompt\. Action item\. /);
-  // Re-ask on the list's last row, a menu item after the rows, then "Skip…" (approval "oq-skip-select").
+  // Re-ask on the list's last row, a menu item after the rows, then "Skip…" (approval "oq-skip-select"), then the quiet
+  // way into Work and decisions.
   const item = reaskItem()!;
   expect(item.getAttribute('role')).toBe('menuitem');
   expect(item.textContent?.trim()).toBe('Re-ask in one new message');
-  const lastTwo = [...list()!.querySelectorAll('[role="menuitem"]')].slice(-2);
+  const lastThree = [...list()!.querySelectorAll('[role="menuitem"]')].slice(-3);
   // Identity as booleans: a failing DOM-node diff is slow to print.
-  expect(lastTwo[0] === item && lastTwo[1]!.hasAttribute('data-open-questions-skip-mode')).toBe(true);
+  expect(lastThree[0] === item && lastThree[1]!.hasAttribute('data-open-questions-skip-mode') && lastThree[2]!.hasAttribute('data-open-questions-pane')).toBe(true);
   expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toMatch(/^Ask Claude Code to ask the 3 open questions and 1 action item again, together in one message.* Your 1 pick is sent too\.$/);
   // No native tooltips anywhere in the list.
   expect(list()!.querySelector('[title]')).toBeNull();
@@ -1051,12 +1056,12 @@ test.skipIf(!hasDom)('at rest: no Skip on any row; the last row is Re-ask and "S
   await renderLive({ initial: withM2Skipped(sample()) });
   await openList();
   expect(list()!.querySelector('[data-open-question-skip], .ib-oq-skip')).toBeNull();
-  // Every menu item: the four question rows, the action item's row, then Re-ask and "Skip…" on one last row.
+  // Every menu item: the four question rows, the action item's row, then Re-ask, "Skip…" and Work and decisions on one last row.
   const items = [...list()!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   const kindOf = (n: HTMLElement) =>
-    n.hasAttribute('data-skip-toggle') ? 'skip them' : n.hasAttribute('data-reask') ? 'reask' : n.hasAttribute('data-open-questions-skip-mode') ? 'skip…' : n.hasAttribute('data-open-action') ? 'action' : 'row';
+    n.hasAttribute('data-skip-toggle') ? 'skip them' : n.hasAttribute('data-reask') ? 'reask' : n.hasAttribute('data-open-questions-skip-mode') ? 'skip…' : n.hasAttribute('data-open-questions-pane') ? 'pane' : n.hasAttribute('data-open-action') ? 'action' : 'row';
   // First the skip row this Send's toggle (approval "reply-bar-pairs"), when picks wait and a question is unanswered.
-  expect(items.map(kindOf)).toEqual(['skip them', 'row', 'row', 'row', 'row', 'action', 'reask', 'skip…']);
+  expect(items.map(kindOf)).toEqual(['skip them', 'row', 'row', 'row', 'row', 'action', 'reask', 'skip…', 'pane']);
   expect(skipMode()!.textContent).toBe('Skip…');
   expect(skipMode()!.closest('.ib-oq-last') === reaskItem()!.closest('.ib-oq-last')).toBe(true);
   expect(document.getElementById(skipMode()!.getAttribute('aria-describedby')!)?.textContent).toBe('Choose questions to skip. Skips ride your next Send.');
@@ -1126,6 +1131,41 @@ test.skipIf(!hasDom)('"Skip…" enters select mode; ticks save nothing; "Skip 2"
   // A saved skip is an answer in the draft: the button counts only the question still unanswered (approval
   // "reply-bar-pairs"); the skipped rows stay listed, quiet.
   expect(button()!.textContent?.trim()).toBe('1 question, 1 action item');
+});
+
+test.skipIf(!hasDom)('back at rest after "Skip N", the place Apply had holds "Skip…", not Work and decisions: a second press there never opens the pane; the list opened again has it', async () => {
+  await renderLive();
+  await openList();
+  const lastItem = () => [...(list()?.querySelectorAll<HTMLElement>('.ib-oq-last [role="menuitem"]') ?? [])].at(-1) ?? null;
+  const paneItem = () => list()?.querySelector<HTMLElement>('[data-open-questions-pane]') ?? null;
+  expect(lastItem() === paneItem() && paneItem() !== null).toBe(true);
+  await press(skipMode()!);
+  await until(selecting, 'select mode');
+  await press(rowOf(M6)!);
+  await until(() => applyButton()!.textContent === 'Skip 1', 'the tick');
+  // Apply is the bar's last item, at the row's end.
+  expect([...list()!.querySelectorAll<HTMLElement>('.ib-oq-selbar [role="menuitem"]')].at(-1) === applyButton()).toBe(true);
+  await press(applyButton()!);
+  await until(() => !selecting() && !!skipMode(), 'back at rest');
+  await settle();
+  // The row's end is "Skip…" again, focused and the menu's one highlighted item; no way into the pane on this row.
+  expect(paneItem()).toBeNull();
+  expect(lastItem() === skipMode()).toBe(true);
+  expectFocusOn(skipMode(), '"Skip…" after Skip 1');
+  const highlighted = [...list()!.querySelectorAll('[data-highlighted]')];
+  expect(highlighted.length === 1 && highlighted[0] === skipMode()).toBe(true);
+  // The second press of a double click lands on what is there now: select mode again, never the pane.
+  await press(lastItem()!);
+  await until(selecting, 'select mode again');
+  expect(document.querySelector('[data-thread-pane]')).toBeNull();
+  await keyOn('Escape');
+  await until(() => !selecting() && !!skipMode(), 'back at rest after Escape');
+  expect(paneItem()).toBeNull();
+  await keyOn('Escape');
+  await until(() => !list(), 'the list closed');
+  // Opened again at rest: Work and decisions is back at the row's end.
+  await openList();
+  expect(lastItem() === paneItem() && paneItem() !== null).toBe(true);
 });
 
 test.skipIf(!hasDom)('Cancel and Escape drop the ticks; Escape leaves select mode before it closes the list', async () => {

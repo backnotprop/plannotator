@@ -115,13 +115,21 @@ describe("the switch (Settings → Capabilities, on unless turned off)", () => {
     expect(first.experimental.grid).toEqual({ on: false, env: null });
     const on = await post(server, "/api/inbox/settings", { experimental: { grid: true } });
     expect(on.status).toBe(200);
-    expect(((await on.json()) as { experimental: unknown }).experimental).toEqual({ decision_mode: { on: true, env: null }, grid: { on: true, env: null }, swarm: { on: false, env: null } });
+    expect(((await on.json()) as { experimental: unknown }).experimental).toEqual({ decision_mode: { on: true, env: null }, grid: { on: true, env: null }, swarm: { on: false, env: null }, thread_pane: { on: false, env: null } });
     expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).experimental).toEqual({ decisionMode: true, grid: true });
     // Swarm's switch saves on its own too, beside Grid, and keeps it.
     const swarm = await post(server, "/api/inbox/settings", { experimental: { swarm: true } });
-    expect(((await swarm.json()) as { experimental: unknown }).experimental).toEqual({ decision_mode: { on: true, env: null }, grid: { on: true, env: null }, swarm: { on: true, env: null } });
+    expect(((await swarm.json()) as { experimental: unknown }).experimental).toEqual({ decision_mode: { on: true, env: null }, grid: { on: true, env: null }, swarm: { on: true, env: null }, thread_pane: { on: false, env: null } });
+    // So does Work and decisions' (the thread pane), under config.json `experimental.threadPane`.
+    const pane = await post(server, "/api/inbox/settings", { experimental: { thread_pane: true } });
+    expect(((await pane.json()) as { experimental: { thread_pane: unknown } }).experimental.thread_pane).toEqual({ on: true, env: null });
+    expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).experimental).toEqual({ decisionMode: true, grid: true, swarm: true, threadPane: true });
     process.env.PLANNOTATOR_EXPERIMENTAL = "-grid";
     expect((await post(server, "/api/inbox/settings", { experimental: { grid: true } })).status).toBe(409);
+    process.env.PLANNOTATOR_EXPERIMENTAL = "-thread-pane";
+    expect((await post(server, "/api/inbox/settings", { experimental: { thread_pane: true } })).status).toBe(409);
+    const locked = (await (await fetch(`${base(server)}/api/inbox/settings`)).json()) as { experimental: { thread_pane: unknown } };
+    expect(locked.experimental.thread_pane).toEqual({ on: false, env: false });
     delete process.env.PLANNOTATOR_EXPERIMENTAL;
   });
 

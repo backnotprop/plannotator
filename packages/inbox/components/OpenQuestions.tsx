@@ -23,6 +23,7 @@ import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { Tip } from './Tip';
 import { pickWords } from './ReplacedQuestion';
 import { decideThreadLabel } from '../decisions/entry';
+import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
 
 /** A row's Stopped or Holds up, as its name says it. */
@@ -67,6 +68,8 @@ export interface OpenQuestionsButtonProps {
   reask?: OpenQuestionsReask | null;
   /** "Decide these N" (decision mode), when it is offered: the list's first row. */
   decide?: OpenQuestionsDecide | null;
+  /** Opens the thread pane on Waiting on you (threadPane/), when the thread offers it: a quiet item in the last row. */
+  onPane?: (() => void) | null;
   /** The button itself, for whoever puts focus back on it (the Re-ask route choice's Cancel). */
   triggerRef?: Ref<HTMLButtonElement>;
   /** A phone: the button reads "5 open" at most, the list is a bottom sheet with 44 px targets. */
@@ -134,7 +137,7 @@ export function skipRowWords(skip: OpenQuestionsSkip): string {
  * usual spacing and then a tighter one; a phone tries the long form first too.
  * The name always holds the whole count.
  */
-export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null }: OpenQuestionsButtonProps) {
+export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, onPane = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null }: OpenQuestionsButtonProps) {
   const [open, setOpen] = useState(false);
   /** Select mode (approval "oq-skip-select"): rows are checkboxes; ticks save nothing until the bar's button. */
   const [selecting, setSelecting] = useState(false);
@@ -146,6 +149,12 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   const [skipAllIds, setSkipAllIds] = useState<ReadonlySet<string>>(new Set());
   /** After entering or leaving select mode, where focus goes: the first row, or "Skip…". */
   const focusAfter = useRef<'row' | 'skip' | null>(null);
+  /**
+   * Back at rest from select mode, until the list next opens: no "Work and decisions". At rest it sits where the bar's
+   * Apply was, so a second press there (a double click on "Skip N") would open the pane; without it the last row is
+   * as it was before the pane came, "Skip…" in that place.
+   */
+  const [fromSelect, setFromSelect] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const [places, setPlaces] = useState<ReadonlyMap<string, OpenQuestionPlace>>(new Map());
   const trigger = useRef<HTMLButtonElement>(null);
@@ -288,12 +297,14 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
     setTickedIds(new Set());
     setSkipAllIds(new Set());
     focusAfter.current = 'skip';
+    setFromSelect(true);
     setSelecting(false);
   };
   /** The list closes and starts at rest next time: no select mode, no ticks, no focus to move. */
   const resetSelect = () => {
     setSaid('');
     setSelecting(false);
+    setFromSelect(false);
     setTickedIds(new Set());
     setSkipAllIds(new Set());
     focusAfter.current = null;
@@ -672,7 +683,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 </div>
               </>
             ) : (
-              (reask || canSkip) && (
+              (reask || canSkip || onPane) && (
                 <>
                   {questions.length + actions.length > 0 && <Menu.Separator className="ib-oq-sep" />}
                   {/* The list's last row (approval "oq-skip-select"): Re-ask on the left, a quiet "Skip…" on the right. */}
@@ -710,6 +721,24 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                           Skip…
                         </Menu.Item>
                       </Tip>
+                    )}
+                    {/* The thread pane's way in (its Waiting on you tab): quiet, at the row's end; not back from
+                        select mode (`fromSelect`). */}
+                    {onPane && !fromSelect && (
+                      <Menu.Item
+                        className="ib-oq-skipmode ib-oq-pane"
+                        data-open-questions-pane=""
+                        label="Work and decisions"
+                        onClick={() => {
+                          // Focus goes into the pane, not back to the button.
+                          picked.current = true;
+                          close();
+                          onPane();
+                        }}
+                      >
+                        <ListCheckGlyph size={phone ? 16 : 14} />
+                        Work and decisions
+                      </Menu.Item>
                     )}
                   </div>
                   {/* The tooltips tag nothing for a screen reader: the same words as the items' descriptions. */}

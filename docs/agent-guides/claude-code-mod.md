@@ -514,7 +514,9 @@ in it, and T3 Code stops each thread's scope
 the wrapper runs in some unit other than a login session (an agent host's
 scope, a user service, a desktop app's or terminal's scope), it starts the CLI
 and its exit waiter in a scope of their own with
-`systemd-run --user --scope`. It reads that from `/proc/self/cgroup`: a
+`systemd-run --user --scope`, and in a session of their own (`setsid`, when
+installed), because T3 Code also kills its Claude's whole process group
+(`kill -KILL 0`) when it stops the thread. It reads that from `/proc/self/cgroup`: a
 `0::` or `name=systemd` line ending in `session-*.scope` (SSH, a console, and
 screen or tmux started there), a file that cannot be read, or no systemd-run
 keeps the plain launch exactly as before. The reason: a server in a login
@@ -527,7 +529,17 @@ a CLI that already started from being launched a second time. The launch
 directory and the CLI's words reach the scope in `PLANNOTATOR_SCOPE_ARG_<n>`
 variables, never on systemd-run's command line, because systemd-run 254 and
 later expands `$NAME`, `${NAME}` and `$$` there. macOS, Git Bash and
-PowerShell never take this path. Tests: `launch-systemd.test.ts`. They do not
+PowerShell never take this path. The plain launch (macOS, Linux without
+systemd, a login session, a systemd-run that failed) also starts the CLI and
+its exit waiter in a session of their own (`PLAIN_WORKER`), so a killed agent
+process group (T3 Code on a Mac) does not take the review along:
+`setsid --wait` when `setsid --wait true` works, else perl's `POSIX::setsid`
+(every macOS has `/usr/bin/perl`; the probe adds about 8 ms, inside the
+background subshell), else exactly as before. Either replaces the wrapper's
+subshell in place, so the pid file, the `exit` file and the stop script work
+as before; the words go through `"$@"` and perl's `exec { $ARGV[0] } @ARGV`,
+never a shell. Git Bash (`uname` `MINGW*`/`MSYS*`/`CYGWIN*`) keeps the old
+launch. Tests: `launch-systemd.test.ts`. They do not
 outlive the session for long: every lease
 write names the Claude Code process (`pid`, asked once per instance through
 the `host-pid` script, `$PPID` / the PowerShell parent; recorded only when two
