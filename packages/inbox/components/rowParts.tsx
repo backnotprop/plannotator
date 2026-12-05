@@ -429,6 +429,7 @@ export function RowWithAction({
   onSendNow,
   onUnarchive,
   picking = false,
+  tint,
   children,
 }: {
   row: InboxListRow;
@@ -437,6 +438,8 @@ export function RowWithAction({
   menu: boolean;
   /** Picking rows (rowPicks.ts): a click picks, so the row draws no actions. */
   picking?: boolean;
+  /** A wide or three-line row's tag colour (threadTags.css): the actions' ground is its fill. */
+  tint?: string;
   onMarkRead?: (row: InboxListRow) => void;
   onMarkUnread?: (row: InboxListRow) => void;
   onSendNow?: (row: InboxListRow) => void;
@@ -539,6 +542,7 @@ export function RowWithAction({
           label={rowLabel(row, titleOf(row))}
           recipient={rowRecipient(row)}
           primary={primary}
+          tint={tint}
           onPrimary={() => {
             if (primary === 'unarchive') onUnarchive?.(row);
             else if (primary === 'send') onSendNow?.(row);

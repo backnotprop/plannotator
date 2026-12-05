@@ -74,7 +74,7 @@ function mount(node: ReactNode): HTMLElement {
   return host;
 }
 
-function drawList(sections: InboxListSection[], opts: { phone?: boolean; selected?: string } = {}): { el: HTMLElement; calls: Calls } {
+function drawList(sections: InboxListSection[], opts: { phone?: boolean; selected?: string; tinted?: string } = {}): { el: HTMLElement; calls: Calls } {
   const calls: Calls = { read: [], unread: [], sendNow: [], menu: [], snoozed: [] };
   const el = mount(
     <SidebarProvider>
@@ -86,6 +86,7 @@ function drawList(sections: InboxListSection[], opts: { phone?: boolean; selecte
         narrow={false}
         phone={opts.phone}
         selectedThreadId={opts.selected ?? null}
+        tagColours={opts.tinted ? { show: true, tintOf: (row) => (row.thread_id === opts.tinted ? { colour: 'green', name: 'release', also: [] } : null) } : undefined}
         notice={null}
         onShowNew={() => {}}
         onOpen={() => {}}
@@ -242,6 +243,17 @@ describe.if(hasDom)("a list row's hover actions", () => {
     });
     act(() => row.focus());
     expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+  });
+
+  test("on a tag-coloured row the buttons' ground carries the row's tint, so it is the row's own fill", () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()), { tinted: ids.read });
+    hover(rowButton(el, ids.read));
+    expect(rowButton(el, ids.read).getAttribute('data-tint')).toBe('green');
+    expect(wrapper(el, ids.read).querySelector('.ib-racts')!.getAttribute('data-tint')).toBe('green');
+    unhover(wrapper(el, ids.read));
+    hover(rowButton(el, ids.asked));
+    expect(wrapper(el, ids.asked).querySelector('.ib-racts')!.hasAttribute('data-tint')).toBe(false);
   });
 
   test("a phone's rows draw no hover actions", () => {

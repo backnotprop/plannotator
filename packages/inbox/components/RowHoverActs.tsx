@@ -16,6 +16,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
+import { tintProps } from '../parts/RowTint';
 import { RowTip } from './RowTip';
 import { RowActsContext } from './rowActs';
 
@@ -56,13 +57,14 @@ function ActButton({ tip, label, data, onClick, children }: { tip: ReactNode; la
   );
 }
 
-export function RowHoverActs({ row, label, recipient, primary, onPrimary }: { row: InboxListRow; label: string; recipient: string; primary: RowPrimary | null; onPrimary: () => void }) {
+export function RowHoverActs({ row, label, recipient, primary, tint, onPrimary }: { row: InboxListRow; label: string; recipient: string; primary: RowPrimary | null; tint?: string; onPrimary: () => void }) {
   const acts = useContext(RowActsContext);
   const offers = acts && primary !== 'unarchive' ? acts.offers(row) : { archive: false, snooze: false };
   if (!primary && !offers.archive && !offers.snooze) return null;
   const p = primary ? PRIMARY[primary] : null;
   return (
-    <div className="ib-ract ib-racts" data-row-actions="">
+    // A tag-coloured row's tint (its fills are the `data-tint` element's own): the ground matches the row's fill.
+    <div className="ib-ract ib-racts" data-row-actions="" {...tintProps(tint)}>
       {offers.archive && (
         <ActButton tip={withShortcut('Archive', { scope: inboxThreadShortcuts, action: 'archive' })} label={`Archive: ${label}`} data="data-row-archive" onClick={() => acts!.archive(row)}>
           <Icon name="archive" size={16} className="ib-racts-ic" />
