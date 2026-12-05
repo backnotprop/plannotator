@@ -14,7 +14,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { parseSheet } from '../ui/scripts/build-inbox-thread-css';
 
-const IOS_ONLY = /\(\s*-webkit-touch-callout\s*:\s*none\s*\)/;
+/** Exactly the iOS condition: not `not (…)`, nor the condition combined with `or`/`and`. */
+const IOS_ONLY = /^\s*\(\s*-webkit-touch-callout\s*:\s*none\s*\)\s*$/;
 
 function cssFiles(dir: string): string[] {
   const out: string[] = [];
@@ -93,6 +94,11 @@ test('a new row rule that turns the skip on is caught until the iOS rule covers 
   expect(uncovered(coveredAbove).uncovered).toEqual(['.ib-lbody>.ib-group>.ib-newrow']);
   const covered = `${added}@supports (-webkit-touch-callout: none) { .ib-lbody > .ib-group > .ib-newrow { content-visibility: visible; } }\n`;
   expect(uncovered(covered).uncovered).toEqual([]);
+  // A cover that applies off iOS too, or everywhere but iOS, does not count.
+  const coveredNot = `${added}@supports not (-webkit-touch-callout: none) { .ib-lbody > .ib-group > .ib-newrow { content-visibility: visible; } }\n`;
+  expect(uncovered(coveredNot).uncovered).toEqual(['.ib-lbody>.ib-group>.ib-newrow']);
+  const coveredOr = `${added}@supports (-webkit-touch-callout: none) or (display: grid) { .ib-lbody > .ib-group > .ib-newrow { content-visibility: visible; } }\n`;
+  expect(uncovered(coveredOr).uncovered).toEqual(['.ib-lbody>.ib-group>.ib-newrow']);
   // A frame that switches the skip off for its own rows needs no iOS rule.
   const frame = `${inbox}\n.ib-somecard .ib-lbody > .ib-group > .ib-rw { content-visibility: visible; }\n`;
   expect(uncovered(frame).uncovered).toEqual([]);
