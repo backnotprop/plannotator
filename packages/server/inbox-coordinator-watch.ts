@@ -129,6 +129,12 @@ export interface CoordinatorWatch {
   restart(coordinatorId: string): boolean;
   /** Its session was started another way (the person's Try again of a failed start): nothing to warn of, and a new count of wakes. */
   started(coordinatorId: string): void;
+  /**
+   * A thread's agent began starting, by any path (the launch engine's `onStart`: the run line's Try again, a reply's
+   * respawn, a first start): when it is a coordinator's chat, its "not running" goes at once, not at the next look,
+   * which says it again if the start fails. Its count of wakes stays: the watch's own wakes start it this way too.
+   */
+  chatStarted(threadId: string): void;
   close(): void;
 }
 
@@ -720,6 +726,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const c = live().find((x) => x.id === coordinatorId);
       if (c?.watched?.streak) setWatched(c, { streak: null });
       setNotRunning(coordinatorId, null);
+    },
+    chatStarted(threadId) {
+      if (closed) return;
+      const c = coordinatorOfChat(deps.coordinators.list(), threadId);
+      if (c) setNotRunning(c.id, null);
     },
     restart(coordinatorId) {
       if (closed || !deps.on()) return false;

@@ -138,9 +138,10 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
         {label}
       </span>
       {/* Its own session not running while something needs it (coordinator-wake.ts): the warning icon before its count,
-          its words the Tip and the accessible name, so the name is not cut further and the count stays. */}
+          its words the Tip (above it, as the sidebar's other Tips, so it covers neither the name nor the count) and the
+          accessible name, so the name is not cut further and the count stays. */}
       {coordinator.not_running && (
-        <Tip content={COORDINATOR_NOT_RUNNING_NAV} side="right">
+        <Tip content={COORDINATOR_NOT_RUNNING_NAV}>
           <span className="ib-co-navdown" role="img" aria-label={COORDINATOR_NOT_RUNNING_NAV} data-co-nav-not-running={coordinator.not_running.why}>
             <Icon name="warn" size={13} />
           </span>

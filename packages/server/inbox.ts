@@ -6069,6 +6069,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       heldStoppedSoon();
       coordinatorWatch?.changed();
     },
+    // Any start of a coordinator chat's agent (the run line's Try again, a reply's respawn): its "not running" goes at once.
+    onStart: (threadId) => coordinatorWatch?.chatStarted(threadId),
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,

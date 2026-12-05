@@ -94,6 +94,29 @@ test.skipIf(!hasDom)('the sidebar entry shows the warning icon ("Not running" it
   expect(host.querySelector('[data-co-nav-not-running]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('the warning icon\'s Tip opens above it, as the sidebar\'s other Tips, never over the count to its right', async () => {
+  const { CoordinatorNavEntries } = await import('./CoordinatorParts');
+  const { COORDINATOR_NOT_RUNNING_NAV } = await import('./notRunningWords');
+  const { putList } = await import('../data/queries/list');
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const client = new QueryClient();
+  putList(client, { sections: [{ id: 'quiet', threads: [{ thread_id: 'msg_chat_n1', thread_name: 'Release week', subject: null, section: 'quiet', project: { id: 'prj_harbor', name: 'harbor' }, questions: { open: 0 } }] }] } as unknown as import('../api').ListModel);
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<QueryClientProvider client={client}><CoordinatorNavEntries live={[coordinator({ not_running: down() })]} current={null} wrap={(fn) => fn} /></QueryClientProvider>));
+  await until(host, '[data-co-nav-not-running]');
+  const icon = host.querySelector<HTMLElement>('[data-co-nav-not-running]')!;
+  await act(async () => {
+    for (const type of ['pointerenter', 'pointerover', 'pointermove']) icon.dispatchEvent(new PointerEvent(type, { bubbles: type !== 'pointerenter', pointerType: 'mouse' }));
+    for (const type of ['mouseenter', 'mouseover', 'mousemove']) icon.dispatchEvent(new MouseEvent(type, { bubbles: type !== 'mouseenter' }));
+  });
+  const tip = () => [...document.querySelectorAll<HTMLElement>('[data-side]')].find((el) => el.textContent?.includes(COORDINATOR_NOT_RUNNING_NAV));
+  for (let i = 0; i < 60 && !tip(); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(tip()?.getAttribute('data-side')).toBe('top');
+});
+
 test.skipIf(!hasDom)('the top of its chat says it is not running and how many threads need it, with Restart right there; the answer takes it away', async () => {
   const { CoordinatorNotice } = await import('./CoordinatorParts');
   const c = coordinator({ not_running: down() });

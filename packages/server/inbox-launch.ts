@@ -313,6 +313,11 @@ export function createInboxLaunch(options: {
   json: (body: unknown, status?: number) => Response;
   /** The windows should read the list and open thread again (a start settled, a stop). */
   onChange: () => void;
+  /**
+   * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
+   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes).
+   */
+  onStart?: (threadId: string) => void;
   /** The argv that runs this Plannotator (the permission hook's command): the Inbox's own `selfCommand`. */
   selfCommand: readonly string[];
   /** More agents beside Claude Code, made with the engine's context (a test's fake host). Each is held by its own `agent`. */
@@ -1310,6 +1315,15 @@ export function createInboxLaunch(options: {
       });
   };
 
+  /** A start of a thread's agent begins (`onStart`): `run`, `cloneThenRun` and `respawn` say so here, before they wait on anything. */
+  const startsNow = (root: InboxMessage) => {
+    try {
+      options.onStart?.(root.thread_id);
+    } catch (error) {
+      log(`Inbox launch ${root.launch?.id}: onStart failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   /** Start (or start again after a failed start) the agent for a launched root: in Rex when it asked for Rex and Rex is here, else in the background. */
   const run = async (root: InboxMessage, host: LaunchHost, again: boolean): Promise<void> => {
     const launch = root.launch!;
@@ -1326,6 +1340,7 @@ export function createInboxLaunch(options: {
     memo.paneCheck = undefined;
     memo.seenLive = false;
     starting.add(launch.id);
+    startsNow(root);
     try {
       // The person's login env, read for this start (after the Send answered). This start never uses an older one; the
       // read also reaches the hosts' `loginRead` (OpenCode keeps it in memory for its model lists only).
@@ -1446,6 +1461,7 @@ export function createInboxLaunch(options: {
     memo.cloneStartedAt = now();
     clonePctSaid.delete(launch.id);
     starting.add(launch.id);
+    startsNow(root);
     let started = false;
     // Cancel and Delete find this run from the first moment (the line shows Cancel at once), not only once git runs:
     // pressed while the login shell is read, git is never started.
@@ -1611,6 +1627,7 @@ ${result.text}`);
     memo.paneCheck = undefined;
     memo.seenLive = false;
     const attempt = memo.respawn;
+    startsNow(root);
     options.onChange();
     // One that runs in Rex starts again in a new Rex tab, as the same session. A resumed session of the person's
     // (`adopted_session`) in the background: never while a process still runs it elsewhere, as at its first start

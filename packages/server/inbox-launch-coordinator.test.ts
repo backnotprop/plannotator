@@ -61,6 +61,8 @@ async function started(hostOptions: Parameters<typeof fakeLaunchHost>[0] = {}) {
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "ledger", root: folder });
   const fake = fakeLaunchHost(hostOptions);
+  // The engine's `onStart`, as inbox.ts wires it to the watch (`watchOver` sets it).
+  const hooks = { onStart: (_threadId: string) => {} };
   const engine = (host: ReturnType<typeof fakeLaunchHost>) => {
     const made = createInboxLaunch({
       store,
@@ -76,6 +78,7 @@ async function started(hostOptions: Parameters<typeof fakeLaunchHost>[0] = {}) {
       readBody: async (req) => (await req.json()) as Record<string, unknown>,
       json: (body, status = 200) => Response.json(body, { status }),
       onChange: () => {},
+      onStart: (threadId) => hooks.onStart(threadId),
       selfCommand: ["plannotator"],
       hosts: () => [host.host],
       now: () => clock.now,
@@ -102,7 +105,12 @@ async function started(hostOptions: Parameters<typeof fakeLaunchHost>[0] = {}) {
     const req = new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) });
     await engineNow.route(req, `/api/inbox/launch/${launchId}/stop`, "local");
   };
-  return { store, clock, fake, launch, thread, prepared, project, dataDir, fresh, personStop };
+  // The run line's Try again.
+  const personRetry = async (launchId = prepared.launch.id) => {
+    const req = new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) });
+    return launch.route(req, `/api/inbox/launch/${launchId}/retry`, "local");
+  };
+  return { store, clock, fake, launch, thread, prepared, project, dataDir, fresh, personStop, personRetry, hooks };
 }
 
 /** The coordinator's run verbs over the real store and engine, wired as inbox.ts wires them; `thread` on its list as started. */
@@ -391,8 +399,34 @@ function watchOver(w: Awaited<ReturnType<typeof started>>) {
     clearTimer: () => {},
   });
   restore.push(() => watch.close());
+  w.hooks.onStart = (threadId) => watch.chatStarted(threadId);
   return { watch, c, coordinators };
 }
+
+test("the run line's Try again of a coordinator whose wake did not start it: its \"not running\" goes at once, before the watch looks again", async () => {
+  const w = await started();
+  w.fake.ended("session-f1");
+  w.clock.now += 5 * 60_000;
+  await until(() => w.launch.threadRun(w.thread.id)?.run?.state === "stopped");
+  w.fake.faults.resumeFails = "It did not start again.";
+  const { watch, c, coordinators } = watchOver(w);
+  // Still owed something once the due reminder went (as a held thread would keep it watched).
+  coordinators.addReminder(c.id, { kind: "at", at: new Date(w.clock.now + 3_600_000).toISOString(), thread_id: null, on: null, quiet_ms: null, note: "Look at the release notes" }, new Date(w.clock.now));
+  // The wake's note starts it again, and that start fails: the run line offers Try again, the top line says why.
+  expect(watch.check()).toBe(1);
+  await until(() => w.launch.threadRun(w.thread.id)?.run?.state === "failed");
+  watch.check();
+  expect(watch.notRunning(c.id)).toMatchObject({ why: "failed" });
+  // The person's Try again on the run line (the launch's own route, not the coordinator's Restart): no look in between.
+  w.fake.faults.resumeFails = null;
+  const res = await w.personRetry();
+  expect(res?.status).toBe(200);
+  expect(watch.notRunning(c.id)).toBeNull();
+  await until(() => w.fake.calls.filter((call) => call === "resume f1").length === 2);
+  // The next look agrees: it runs.
+  watch.check();
+  expect(watch.notRunning(c.id)).toBeNull();
+});
 
 test("a coordinator whose session ended by itself is started again by the watch's note for urgent news: the same session resumed", async () => {
   const w = await started();

@@ -938,6 +938,28 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.state.notRunningMoved).toBe(moved + 1);
   });
 
+  test("any start of its chat's agent (the launch engine's onStart): the warning goes at once; another thread's start changes nothing; its count of wakes stays", () => {
+    const w = setup();
+    ended(w);
+    asks(w);
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    const streak = w.coordinators.get(w.id)!.watched?.streak;
+    expect(streak?.count).toBe(1);
+    w.state.wakePending = true;
+    w.state.chatRun = { state: "failed", since: w.state.now, cause: "Claude Code isn't signed in." };
+    w.watch.check();
+    expect(w.watch.notRunning(w.id)?.why).toBe("failed");
+    w.watch.chatStarted("msg_other");
+    expect(w.watch.notRunning(w.id)?.why).toBe("failed");
+    const moved = w.state.notRunningMoved;
+    w.watch.chatStarted("msg_chat");
+    expect(w.watch.notRunning(w.id)).toBeNull();
+    expect(w.state.notRunningMoved).toBe(moved + 1);
+    // The watch's own wakes start it this way too: never a new count of them (`COORDINATOR_WAKE_CAP` stands).
+    expect(w.coordinators.get(w.id)!.watched?.streak).toEqual(streak);
+  });
+
   test("it ends again after each of 6 wakes with no word from the person: no 7th wake, said as `keeps_ending` until they write or Restart", () => {
     const w = setup();
     ended(w);
