@@ -288,6 +288,30 @@ const VALID_REVIEW_ROLES = ["feedback", "context"];
 export function isContextAnnotation(annotation: { role?: unknown }): boolean {
   return annotation.role === "context";
 }
+
+/** The refusal POST and PATCH give a context note left with no file. */
+const CONTEXT_NEEDS_FILE = `a "context" note needs a file: use scope "line" or "file"`;
+
+/**
+ * A PATCH must not leave a context note with no file (scope "general" or an
+ * empty `filePath`): it is drawn only on the diff, so it would be stored but
+ * shown and listed nowhere, and the person could not see or delete it.
+ * Returns the refusal, or null when the patch is fine (or `stored` is unknown
+ * or not a context note).
+ */
+export function validateContextPatch(
+  stored: object | undefined,
+  fields: Record<string, unknown>,
+): string | null {
+  if (!stored || !isContextAnnotation(stored)) return null;
+  const current = stored as { scope?: unknown; filePath?: unknown };
+  const scope = "scope" in fields ? fields.scope : current.scope;
+  const filePath = "filePath" in fields ? fields.filePath : current.filePath;
+  if (scope === "general" || typeof filePath !== "string" || filePath === "") {
+    return CONTEXT_NEEDS_FILE;
+  }
+  return null;
+}
 const VALID_SIDES = ["old", "new"];
 const VALID_SCOPES = ["line", "file", "general"];
 
@@ -404,7 +428,7 @@ export function transformReviewInput(
     }
     if (role === "context" && scope === "general") {
       return {
-        error: `annotations[${i}] a "context" note needs a file: use scope "line" or "file"`,
+        error: `annotations[${i}] ${CONTEXT_NEEDS_FILE}`,
       };
     }
 

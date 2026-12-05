@@ -100,6 +100,7 @@ class StubEventSource {
 }
 
 let draftPosts: string[] = [];
+let draftOnDisk: unknown = null;
 let feedbackPosts: Array<{ feedback?: string; annotations?: Array<{ id?: string; text?: string }> }> = [];
 
 function makeFetch(): typeof fetch {
@@ -115,7 +116,9 @@ function makeFetch(): typeof fetch {
       draftPosts.push(String(init.body));
       return Response.json({ ok: true });
     }
-    if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
+    if (url.pathname === "/api/draft") {
+      return draftOnDisk ? Response.json(draftOnDisk) : Response.json({ error: "Not found" }, { status: 404 });
+    }
     if (url.pathname === "/api/feedback" && init?.method === "POST") {
       feedbackPosts.push(JSON.parse(String(init.body)));
       return Response.json({ ok: true });
@@ -211,6 +214,7 @@ afterEach(async () => {
   globalThis.EventSource = originalEventSource;
   memory.clear();
   draftPosts = [];
+  draftOnDisk = null;
   feedbackPosts = [];
   streams.length = 0;
   resetStorageBackend();
@@ -259,5 +263,30 @@ describe.if(hasDom)("an outside tool's context notes in code review", () => {
     expect(sent.feedback).not.toContain(LINE_NOTE);
     expect(sent.feedback).not.toContain(FILE_NOTE);
     expect(sent.annotations?.map((a) => a.text)).toEqual([MINE]);
+  }, 20_000);
+
+  test("a context note does not hide the same tool's comment restored from the draft on the same lines", async () => {
+    seedEarlierChainSeen();
+    const TOOL_COMMENT = "This loop never ends when the input is empty.";
+    draftOnDisk = {
+      codeAnnotations: [
+        { id: "tool-comment", type: "comment", scope: "line", filePath: "src/parse.ts", lineStart: 1, lineEnd: 1, side: "new", text: TOOL_COMMENT, createdAt: 3, source: "why" },
+      ],
+      ts: Date.now(),
+    };
+    await mount();
+    await waitFor(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Restore"), 20);
+    const restore = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Restore");
+    expect(restore).toBeDefined();
+    await act(async () => restore!.click());
+    await settle();
+    expect(badge()?.textContent).toBe("1");
+
+    // Same source, type, file, lines and side as the restored comment, but a context note.
+    await streamEvent({ type: "snapshot", annotations: [CONTEXT_NOTES[0]] });
+    expect(badge()?.textContent).toBe("1");
+    await act(async () => panelToggle()!.click());
+    await settle();
+    expect(sidebar()?.textContent ?? "").toContain(TOOL_COMMENT);
   }, 20_000);
 });

@@ -1464,7 +1464,9 @@ const ReviewApp: React.FC = () => {
 
     const local = annotations.filter(a => {
       if (!a.source) return true;
+      // A context note (#2588) is never a live copy of a restored comment.
       return !externalAnnotations.some(ext =>
+        !isContextAnnotation(ext) &&
         ext.source === a.source &&
         ext.type === a.type &&
         ext.filePath === a.filePath &&

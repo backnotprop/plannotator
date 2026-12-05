@@ -227,5 +227,11 @@ describe("pi external annotations: PATCH body validation", () => {
 		const patched = await patch(id, { text: "edited", role: "feedback" }, "review");
 		expect(patched.status).toBe(200);
 		expect(patched.body.annotation).toEqual(expect.objectContaining({ id, role: "context", text: "edited" }));
+		// A PATCH that would leave it with no file is refused with POST's words.
+		for (const body of [{ scope: "general" }, { filePath: "" }]) {
+			const refused = await patch(id, body, "review");
+			expect(refused.status).toBe(400);
+			expect(refused.body.error).toContain('a "context" note needs a file');
+		}
 	});
 });

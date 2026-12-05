@@ -302,6 +302,16 @@ describe("POST /api/external-annotations: review context notes", () => {
       new URL(patchUrl),
     );
     expect(patched!.status).toBe(200);
+    // A PATCH that would leave it with no file is refused with POST's words:
+    // it would be stored but drawn and listed nowhere.
+    for (const body of [{ scope: "general" }, { filePath: "" }]) {
+      const refused = await handler.handle(
+        new Request(patchUrl, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        new URL(patchUrl),
+      );
+      expect(refused!.status).toBe(400);
+      expect(((await refused!.json()) as { error: string }).error).toContain('a "context" note needs a file');
+    }
     const snapshot = (await (await handler.handle(new Request(url), new URL(url)))!.json()) as {
       annotations: Array<{ id: string; role?: string; text?: string }>;
     };
