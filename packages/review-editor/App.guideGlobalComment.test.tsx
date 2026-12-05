@@ -19,7 +19,6 @@ import {
 import { configStore } from "@plannotator/ui/config";
 import { resetCommentDrafts } from "@plannotator/ui/components/CommentPopover";
 import { GUIDE_PROSE_EXPORT_WORDS } from "./utils/exportFeedback";
-import { useGuideProseRenderer } from "./components/guide/GuideProseComments";
 
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -30,6 +29,8 @@ mock.module("./workerPool", () => ({
 const hasDom = typeof document !== "undefined";
 
 const appModule = hasDom ? await import("./App") : null;
+// GuideProseComments pulls in web-highlighter, which reads `window` at module-eval time.
+const { useGuideProseRenderer } = (hasDom ? await import("./components/guide/GuideProseComments") : {}) as typeof import("./components/guide/GuideProseComments");
 const App = appModule?.default as typeof import("./App")["default"];
 const originalFetch = globalThis.fetch;
 const originalEventSource = globalThis.EventSource;
