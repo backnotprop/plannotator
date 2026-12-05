@@ -22,7 +22,7 @@ type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps
  * server). Read by name; anything else is none.
  */
 export function experimentalOfFrame(value: unknown): InboxExperimentalSettings | undefined {
-  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown }) : null;
+  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; coordinator?: unknown }) : null;
   const one = (s: unknown) => {
     const x = s && typeof s === 'object' ? (s as { on?: unknown; env?: unknown }) : null;
     return x && typeof x.on === 'boolean' ? { on: x.on, env: typeof x.env === 'boolean' ? x.env : null } : null;
@@ -31,7 +31,9 @@ export function experimentalOfFrame(value: unknown): InboxExperimentalSettings |
   if (!decisionMode) return undefined;
   const grid = one(v?.grid);
   const swarm = one(v?.swarm);
-  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}) };
+  // The `coordinator` switch: carried only while on, so a frame without it turns it off here.
+  const coordinator = one(v?.coordinator);
+  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(coordinator ? { coordinator } : {}) };
 }
 
 /** True when the frame names any switch (an empty one: the window reads the settings again instead). */

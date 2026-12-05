@@ -94,7 +94,8 @@ test("unset: on in the read, and another switch's event leaves it out", async ()
   const w = await world(null);
   expect((await w.read()).mark_read_warning).toEqual({ on: true });
   const stream = await windowCapabilities(w.base);
-  await w.save({ steps: { on: true } });
+  // A change (the Checklist is on unless turned off), so the windows are told.
+  await w.save({ steps: { on: false } });
   await stream.next(1);
   expect("mark_read_warning" in stream.frames[0]!).toBe(false);
   await stream.stop();

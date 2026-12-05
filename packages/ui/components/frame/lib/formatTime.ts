@@ -1,3 +1,5 @@
+import { dayDate, weekdayName } from "@plannotator/core/inbox-format";
+
 function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
@@ -15,10 +17,6 @@ export function whenWords(iso: string, now: Date | number = new Date()): string 
     return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
   }
   if (days === 1) return "Yesterday";
-  if (days < 7) return at.toLocaleDateString(undefined, { weekday: "long" });
-  return at.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
-  });
+  if (days < 7) return weekdayName(at, "long");
+  return dayDate(at, today);
 }

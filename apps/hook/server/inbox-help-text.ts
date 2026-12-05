@@ -29,7 +29,6 @@ export function inboxHelpText(command: readonly string[], topic?: string | null,
     command,
     dataDir: getPlannotatorDataDir(),
     board: INBOX_CARD_ACTION_ON && config.inboxBoard === true,
-    steps: config.inboxSteps === true,
     // Never on Windows, where there are no routines.
     scheduled: process.platform !== "win32" && config.inboxScheduledThreads === true,
     codeReview,

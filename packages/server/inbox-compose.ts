@@ -184,7 +184,7 @@ export function createInboxCompose(options: {
   const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
 
   /** A new thread the person writes, addressed to one live session (compose's Send). */
-  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null): Promise<Response> => {
+  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
     // A replayed Send answers the thread it wrote, whatever the session's state now.
@@ -264,6 +264,7 @@ export function createInboxCompose(options: {
         // New message's other agents (Swarm): one thread, each agent handed it with its own delivery.
         ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
+        ...(coordinatorNote ? { coordinator_note: coordinatorNote } : {}),
         sent_from: sentFrom,
       });
     } catch (error) {
@@ -462,5 +463,11 @@ export function createInboxCompose(options: {
     }
   };
 
-  return { route, sweep, sessionsModel };
+  /**
+   * A coordinator's `start` (inbox-coordinator-run.ts): New message's own Send with a new session in To, from this
+   * computer, marked as the coordinator's. Answers what the Send answers.
+   */
+  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
+
+  return { route, sweep, sessionsModel, startForCoordinator };
 }

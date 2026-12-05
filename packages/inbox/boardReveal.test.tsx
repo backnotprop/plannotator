@@ -10,9 +10,8 @@
  * a claim whose answer was lost not sent again with its key (review of #2598, finding 2), or an answer from the Inbox
  * sent again; the offer opening once the settings say the Board is on (another window turned it on, finding 6); a
  * failed save leaving the row up (App's own `turnOnFromReveal`, revealTurnOn.ts, not a copy of it: finding 3).
- * The Checklist's dialog (steps/ChecklistIntro.tsx): its two buttons and Escape doing anything but their one thing.
  * Idle (idleClock.ts): the page going idle with a thread kept open beside the list not being the Board's moment, or
- * the Checklist's on a long agent run; being either's with a blocker present, or the Checklist's on a short thread.
+ * being it with a blocker present.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -24,7 +23,6 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 const hasDom = typeof document !== 'undefined';
 const reveal = (hasDom ? await import('./reveal') : {}) as typeof import('./reveal');
 const { BoardIntro } = (hasDom ? await import('./board/BoardIntro') : {}) as typeof import('./board/BoardIntro');
-const { ChecklistIntro } = (hasDom ? await import('./steps/ChecklistIntro') : {}) as typeof import('./steps/ChecklistIntro');
 const { inboxApi } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 const { turnOnFromReveal } = (hasDom ? await import('./revealTurnOn') : {}) as typeof import('./revealTurnOn');
 const { withCapabilities } = (hasDom ? await import('./capabilities') : {}) as typeof import('./capabilities');
@@ -370,6 +368,21 @@ describe.skipIf(!hasDom)('the calm moment', () => {
     });
   }
 
+  test('the list changing during the settling wait starts the wait again: no claim until it holds still', async () => {
+    const set = mount({ ...BASE });
+    await wait(TIMES.pageAgeMs + 20);
+    set({ thread: 'msg_a' });
+    await wait(TIMES.readMs + 20);
+    set({ thread: null });
+    // News keeps landing (a row turns unseen and back) faster than the wait: never settled.
+    for (let i = 0; i < 8; i++) {
+      await wait(15);
+      set({ rows: ROWS.map((r, j) => (j === 1 ? { ...r, unseen: i % 2 === 0 ? 1 : 0 } : r)) });
+    }
+    expect(claims()).toHaveLength(0);
+    await until(() => claims().length === 1);
+  });
+
   test('a claim the Inbox refuses (no longer next): nothing drawn, the Board left as it was', async () => {
     grants = false;
     await leave();
@@ -400,9 +413,9 @@ describe('the load latch (App: revealArmed)', () => {
 
   test('an ahead offer (List view) is latched beside next, so it can go at its own moment (approval "inbox-one-time-dialogs")', async () => {
     const { revealArmed } = await import('./reveal');
-    const armed = revealArmed({ reveal: { next: 'board', ahead: ['steps'] }, snooze_intro: { due: false } });
+    const armed = revealArmed({ reveal: { next: 'board', ahead: ['view_choice'] }, snooze_intro: { due: false } });
     expect(armed.next).toBe('board');
-    expect(armed.ahead).toEqual(['steps']);
+    expect(armed.ahead).toEqual(['view_choice']);
   });
 
   test('an older Inbox (no reveal in settings): its Snooze rule alone, never the Board', async () => {
@@ -452,64 +465,6 @@ describe.skipIf(!hasDom)('every way out but Turn it on is Not now: final, and th
   });
 });
 
-describe.skipIf(!hasDom)('the Checklist dialog (ChecklistIntro): an offer', () => {
-  const checklist = () => document.querySelector<HTMLDialogElement>('dialog[data-dialog="checklist-intro"]');
-  function render() {
-    const calls: string[] = [];
-    host = document.createElement('div');
-    host.className = 'pn-inbox';
-    document.body.appendChild(host);
-    act(() => {
-      root = createRoot(host!);
-      root.render(<ChecklistIntro phone={false} onClose={() => calls.push('close')} onTurnOn={() => calls.push('on')} />);
-    });
-    return calls;
-  }
-
-  test('Turn it on (the primary) is the only way on; Not now, Escape and a click outside close', () => {
-    const calls = render();
-    const on = checklist()!.querySelector<HTMLButtonElement>('[data-checklist-intro-on]')!;
-    expect(on.textContent).toBe('Turn it on');
-    expect(on.className).toContain('ib-pri');
-    expect(checklist()!.querySelector('[data-checklist-intro-settings]')).toBeNull();
-    const not = checklist()!.querySelector<HTMLButtonElement>('[data-checklist-intro-close]')!;
-    expect(not.textContent).toBe('Not now');
-    expect(not.className).toContain('ib-ghost');
-    act(() => not.click());
-    act(() => checklist()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
-    act(() => checklist()!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(calls).toEqual(['close', 'close', 'close']);
-    act(() => on.click());
-    expect(calls).toEqual(['close', 'close', 'close', 'on']);
-  });
-});
-
-/** The Checklist's reveal as App wires it (`useStepsReveal`), with the page's idle. */
-function Steps({ state }: { state: State }) {
-  const r = reveal.useStepsReveal({
-    due: state.due,
-    listLoaded: true,
-    firstRun: false,
-    blocked: state.blocked,
-    rows: state.rows,
-    toast: false,
-    thread: state.thread,
-    clear: true,
-    place: state.thread ?? '',
-    heldBack: () => state.held,
-    idle: state.idle === true,
-    on: false,
-    onStepsOn: () => {},
-  });
-  return r.stage === 'open' ? <div data-steps-offer="" /> : null;
-}
-
-/** A thread as the window loads it (App's `noteRevealThread`): `count` messages from one agent session. */
-function loadedRun(threadId: string, count: number) {
-  const messages = Array.from({ length: count }, () => ({ author: { kind: 'agent', host: 'claude-code', session: 's1' }, body: 'step done' }));
-  reveal.noteRevealThread({ thread_id: threadId, messages } as unknown as Parameters<typeof reveal.noteRevealThread>[0]);
-}
-
 describe.skipIf(!hasDom)('the page idle, with a thread kept open beside the list', () => {
   test('the Board: idle is its moment; never with a blocker present (under five rows, something open)', async () => {
     const set = mount({ ...BASE, thread: 'msg_a' });
@@ -532,35 +487,12 @@ describe.skipIf(!hasDom)('the page idle, with a thread kept open beside the list
       expect(claims()).toHaveLength(0);
     }
   });
-
-  test('the Checklist: idle on a long agent run is its moment; on a short thread it is not', async () => {
-    loadedRun('msg_a', 5);
-    loadedRun('msg_b', 4);
-    for (const [thread, claimed] of [['msg_b', 0], ['msg_a', 1]] as const) {
-      posts = [];
-      host = document.createElement('div');
-      document.body.appendChild(host);
-      let state: State = { ...BASE, thread };
-      act(() => {
-        root = createRoot(host!);
-        root.render(<Steps state={state} />);
-      });
-      await wait(TIMES.pageAgeMs + 20);
-      state = { ...state, idle: true };
-      act(() => root!.render(<Steps state={state} />));
-      if (claimed) await until(() => document.querySelector('[data-steps-offer]') !== null);
-      else await wait(TIMES.settledMs + 200);
-      expect(claims()).toHaveLength(claimed);
-      act(() => root?.unmount());
-      host.remove();
-    }
-  });
 });
 
 /**
  * The star ask's card (approval "star-ask") in the same load as the line's reveals, as App wires them: App's
  * `revealBlocked` reads `oneTimeDialogShownThisLoad()`, so once the star card is up, Snooze, the Board and the
- * Checklist hold back for the rest of the load (the star ask stamps nothing of the line, so this is the only thing that
+ * other offers hold back for the rest of the load (the star ask stamps nothing of the line, so this is the only thing that
  * keeps two one-time dialogs off one load).
  */
 function StarThenBoard({ state }: { state: State }) {

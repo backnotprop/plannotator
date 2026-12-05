@@ -10,6 +10,7 @@
 import { useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { TldrLine, WhatsNewRelease, WhatsNewReleasesModel } from '../api';
 import { formatCount } from '../format';
+import { monthDay } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { codeParts, latestCardFace, releaseWords, tldrDot } from '../whatsNew';
 import { Modal } from './Updates';
@@ -20,7 +21,7 @@ const RELEASES_URL = 'https://github.com/backnotprop/plannotator/releases';
 export function shortDate(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date);
+  return Number.isNaN(date.getTime()) ? null : monthDay(date);
 }
 
 /** A TL;DR line's words, its `code` in the mono face. */

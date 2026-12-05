@@ -12,8 +12,9 @@
  * Only a browser's top-level navigation to `/` is redirected (`Sec-Fetch-Mode:
  * navigate` and `Sec-Fetch-Dest: document`), so APIs, the event stream, the
  * device door, MCP, connection routes and any client without fetch metadata
- * (curl, the tests' fetches) are answered where they asked. The tailnet
- * listener never gets here (its requests carry `via: "tailnet"`), and any name
+ * (curl, the tests' fetches) are answered where they asked. Through the tailnet
+ * listener (`via: "tailnet"`) only a browser on this computer itself is moved
+ * (`ownNode`, below); a phone or another computer never is. Any name
  * that is not a loopback literal (`inbox.plannotator.localhost`, a
  * `PLANNOTATOR_ALLOWED_HOSTS` name) is left alone, so a proxy that rewrites
  * Host to a name never loops. The fragment (`#thread=…`) is kept by the
@@ -44,11 +45,23 @@ export function inboxCanonicalBaseUrl(port: number): string {
  * subdomain is configured), or null to answer the request as it is.
  * `canonicalBaseUrl` is the start-time address (inboxCanonicalBaseUrl), so a
  * config change while the Inbox runs never moves its window.
+ *
+ * Through the tailnet, only `ownNode`: a browser on THIS computer that opened
+ * the Inbox's tailnet address (an agent's thread link, inbox-agent-links.ts) is
+ * sent to the same canonical address, so this computer keeps one origin (one
+ * notification permission; "Open in" and the other screen routes answer). The
+ * tailnet listener has already checked the served name and the owner's login,
+ * and `ownNode` comes from serve's own `X-Forwarded-For` (`fromOwnTailnetNode`
+ * in packages/shared/inbox/tailnet.ts), which a client cannot set; the target
+ * is this Inbox's own start-time address, never a name from the request. A
+ * phone or another computer is never moved. A frame (`Sec-Fetch-Dest: iframe`)
+ * and a browser without fetch metadata stay on the tailnet page.
  */
-export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl: string, via: "local" | "tailnet"): Response | null {
-  if (via !== "local") return null;
+export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl: string, via: "local" | "tailnet", ownNode = false): Response | null {
+  if (via !== "local" && !(via === "tailnet" && ownNode)) return null;
   if (req.method !== "GET" || url.pathname !== "/") return null;
   if (req.headers.get("sec-fetch-mode") !== "navigate" || req.headers.get("sec-fetch-dest") !== "document") return null;
+  if (via === "tailnet") return canonicalRedirect(canonicalBaseUrl, url);
   const target = new URL(canonicalBaseUrl);
   const port = Number(target.port);
   const host = req.headers.get("host");
@@ -56,10 +69,15 @@ export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl:
   // name (another *.localhost, a proxy's own) is answered where it asked.
   if (!host || !isLoopbackHostHeader(host, port, target.hostname)) return null;
   if (target.host === host.trim().toLowerCase()) return null;
+  return canonicalRedirect(canonicalBaseUrl, url);
+}
+
+/** 307 to the canonical address with the request's query; the browser carries the fragment over. */
+function canonicalRedirect(canonicalBaseUrl: string, url: URL): Response {
   return new Response(null, {
     status: 307,
     headers: {
-      Location: `${target.href}${url.search}`,
+      Location: `${new URL(canonicalBaseUrl).href}${url.search}`,
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
     },

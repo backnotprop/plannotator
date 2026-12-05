@@ -250,7 +250,7 @@ test.skipIf(!hasDom)("Settings' Match system goes back to following this compute
   startPage('dark');
   writeThemeOnDisk({ mode: 'dark' });
   osLight = true;
-  const el = await renderApp('#settings');
+  const el = await renderApp('#settings/appearance');
   await until(() => el.querySelector('[data-settings-theme="dark"]') !== null, 'the Appearance block on Dark');
   expect(shownLight()).toBe(false);
 
