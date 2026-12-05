@@ -698,10 +698,10 @@ export class TranscriptForkedFrom {
  * comes after it: no transcript is copied into the module. Bare quotes are
  * structure only, as for the title.
  */
-/** The last bytes of each transcript looked in: 64 MB, so a record under months of later rows is still found. */
-export const TRANSCRIPT_CONTINUED_IN_READ_BYTES = 64 * 1024 * 1024
-/** The most transcripts of one project folder looked in, the most recently written first. */
-export const TRANSCRIPT_CONTINUED_IN_FILES_MAX = 200
+/** The last 1 MiB of each transcript looked in; older records beyond this window are not found. */
+export const TRANSCRIPT_CONTINUED_IN_READ_BYTES = 1024 * 1024
+/** The 50 newest transcripts in one project folder looked in; older files are not scanned. */
+export const TRANSCRIPT_CONTINUED_IN_FILES_MAX = 50
 /** The longest one look over a folder may take. */
 export const TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS = 20_000
 export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0; ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3" | while IFS= read -r f; do tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C grep -a -q -F '"type":"continued-in"' || continue; tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C awk '/"type":"continued-in"/ { n += 1; r[n] = substr($0, 1, 1024); at[n] = NR; next } /"type":"(user|assistant)"/ { last = NR } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) { if (last > at[i]) print "turn-after"; print r[i] } }'; done | head -n 400; exit 0`
@@ -731,8 +731,9 @@ export const TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS = 10 * 60_000
 export const TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS = 60 * 60_000
 /** Full looks in a row that fail before a folder's full looks are put off: one failure alone may be passing. */
 const TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX = 2
-const TRANSCRIPT_CONTINUED_IN_RECENT_BYTES = 1024 * 1024
-const TRANSCRIPT_CONTINUED_IN_RECENT_FILES = 50
+/** Smaller retry bounds used after repeated full-scan timeouts. */
+const TRANSCRIPT_CONTINUED_IN_RECENT_BYTES = 256 * 1024
+const TRANSCRIPT_CONTINUED_IN_RECENT_FILES = 20
 /** The longest line of sessions followed back (the poll's `continues` takes as many). */
 export const TRANSCRIPT_CONTINUED_IN_CHAIN_MAX = 8
 
