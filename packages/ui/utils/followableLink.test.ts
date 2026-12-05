@@ -10,7 +10,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { BRIDGE_SCRIPT } from '../components/html-viewer/bridge-script';
-import { isFollowableHref } from './followableLink';
+import { isFollowableHref, LINK_HOLD_PIN_MS, LINK_HOLD_SLOP_PX } from './followableLink';
 
 function extractFunction(name: string): string {
   const start = BRIDGE_SCRIPT.indexOf(`function ${name}(`);
@@ -64,4 +64,23 @@ describe('isFollowableHref', () => {
       expect(bridgeIsFollowableHref(raw)).toBe(true);
     });
   }
+});
+
+// What regresses if this fails: a press-and-hold on a link pins it after a
+// different time (or a different finger drift cancels it) in a Markdown
+// document than in an HTML page.
+describe('press-and-hold to pin a link on touch', () => {
+  const bridgeNumber = (name: string): number => {
+    const match = BRIDGE_SCRIPT.match(new RegExp(`var ${name} = (\\d+);`));
+    if (!match) throw new Error(`bridge no longer defines ${name}`);
+    return Number(match[1]);
+  };
+
+  test('the hold lasts as long as in the HTML bridge', () => {
+    expect(LINK_HOLD_PIN_MS).toBe(bridgeNumber('HOLD_PIN_MS'));
+  });
+
+  test('a finger may drift as far as in the HTML bridge before the hold cancels', () => {
+    expect(LINK_HOLD_SLOP_PX).toBe(bridgeNumber('HOLD_SLOP_PX'));
+  });
 });

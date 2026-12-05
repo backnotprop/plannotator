@@ -9,6 +9,15 @@
  */
 
 /**
+ * Touch has no Cmd/Ctrl, so while armed a tap on a followable link follows it
+ * and a press-and-hold this long pins it (the bridge's `HOLD_PIN_MS`, the
+ * owner's amendment to `html-link-click`). A finger that moves further than
+ * `LINK_HOLD_SLOP_PX` (the bridge's `HOLD_SLOP_PX`) is a scroll and cancels.
+ */
+export const LINK_HOLD_PIN_MS = 500;
+export const LINK_HOLD_SLOP_PX = 10;
+
+/**
  * A link with a real destination. No href, `""`, `"#"` and `javascript:` go
  * nowhere, so a click on them pins the element as on any other.
  */
