@@ -7,7 +7,8 @@
  * chapter jump (a PR's page) doing anything new.
  *
  * The real reader (GuideView, its chapter cards and file shells) with a stand-in diff; happy-dom lays nothing out, so
- * every file reads as the one at the top and J always starts from the last open file. DOM-gated: runs under
+ * every file reads as the one at the top: J starts from the file the last step landed on, else the last open file
+ * (reviewKeys.test.tsx stubs the layout, the end of the scroll included). DOM-gated: runs under
  * DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
@@ -114,13 +115,16 @@ test.skipIf(!hasDom)('J past the last open file unfolds the next folded chapter 
   await press('j');
   expect(shells()).toEqual(['src/harbor.ts', 'src/dock.ts', 'src/quay.ts']);
   expect(reached).toEqual(['src/dock.ts']);
-  // From the chapter's last file (all read as at the top here) J goes on: "Gone" shows no file, so Pier.
+  // On from the file J landed on (every file reads as at the top here, so the scroll alone would say the last one).
+  await press('j');
+  expect(reached).toEqual(['src/dock.ts', 'src/quay.ts']);
+  // From the chapter's last file J goes on: "Gone" shows no file, so Pier.
   await press('j');
   expect(shells()).toEqual(['src/harbor.ts', 'src/dock.ts', 'src/quay.ts', 'src/pier.ts']);
-  expect(reached).toEqual(['src/dock.ts', 'src/pier.ts']);
+  expect(reached).toEqual(['src/dock.ts', 'src/quay.ts', 'src/pier.ts']);
   // Nothing folded after it: J stays.
   await press('j');
-  expect(reached).toEqual(['src/dock.ts', 'src/pier.ts']);
+  expect(reached).toEqual(['src/dock.ts', 'src/quay.ts', 'src/pier.ts']);
   expect(host!.querySelector('[data-guide-section="2"][data-guide-section-folded]')).not.toBeNull();
 });
 

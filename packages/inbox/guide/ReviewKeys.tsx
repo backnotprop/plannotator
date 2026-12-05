@@ -248,12 +248,28 @@ export interface ReviewKeysProps {
 
 /** How many frames an unfolded chapter's files are waited for. */
 const MAX_UNFOLD_FRAMES = 120;
+/** How far (px) the file a step landed on may move before it no longer counts as the one being read. */
+const LANDED_SLACK = 2;
 
 export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
   const marker = useRef<HTMLSpanElement>(null);
   const changes = useMemo(() => changesByPath(diff), [diff]);
   /** The change the last N or Shift+N landed on: the next step goes on from it while it is on screen. */
   const cursor = useRef<{ shell: HTMLElement; index: number } | null>(null);
+  /**
+   * The file the last J or K landed on, and where its top was then: the next J or K goes on from it while it has not
+   * moved. A file near the end may never reach the reading line (the view cannot scroll that far), and read off the
+   * scroll alone the file before it would still be the current one: J would land on the same file again and never go
+   * past it. Scrolling by hand, a resize or a fold above it moves it, and a click anywhere forgets it.
+   */
+  const landed = useRef<{ shell: HTMLElement; top: number } | null>(null);
+  useEffect(() => {
+    const forget = () => {
+      landed.current = null;
+    };
+    window.addEventListener('pointerdown', forget, true);
+    return () => window.removeEventListener('pointerdown', forget, true);
+  }, []);
   /** The step in flight toward a change not drawn yet; a new key ends it. */
   const seek = useRef(0);
   const seeking = useRef(false);
@@ -308,7 +324,9 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
       const token = ++seek.current;
       seeking.current = false;
       const { shells, view, scroller } = layoutOf(root);
-      const origin = stepOrigin(spans(shells), view, scroller.scrollTop <= 1);
+      const was = landed.current;
+      const kept = was && Math.abs(was.shell.getBoundingClientRect().top - was.top) <= LANDED_SLACK ? shells.indexOf(was.shell) : -1;
+      const origin = kept >= 0 ? kept : stepOrigin(spans(shells), view, scroller.scrollTop <= 1);
       const target = fileStep(step, origin, shells.length);
       // J in the last open file, K in the first: a folded chapter that way unfolds and the step lands in it;
       // with none there is no other file that way, so the page stays where it is.
@@ -322,6 +340,7 @@ export function ReviewKeys({ diff, viewed, onOpenChapter }: ReviewKeysProps) {
   /** A file brought to the top, and (as the review app's file keys do, FileTree) the keyboard on its header. */
   const land = (shell: HTMLElement) => {
     reach(shell);
+    landed.current = { shell, top: shell.getBoundingClientRect().top };
     focusFileHeaderWhenLost(pathOf(shell));
   };
 
