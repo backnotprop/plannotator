@@ -8,7 +8,6 @@ import type { InboxScheduledSchedule } from "@plannotator/core/inbox-scheduled-t
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest, INBOX_WINDOW_ONLY_BODY } from "./inbox-cross-site";
-import type { InboxLoginItem } from "./inbox-scheduled-login";
 import type { InboxScheduled } from "./inbox-scheduled";
 import { createOnce } from "./inbox-scheduled-once";
 import type { FarRoutines } from "./inbox-scheduled-machines";
@@ -21,51 +20,21 @@ export function scheduledSwitch(deps: {
   platform: NodeJS.Platform;
   saved: () => boolean | undefined;
   save: (on: boolean) => void;
-  login: InboxLoginItem;
-  /** The clock and every window follow (the capabilities frame). */
+  /** The clock and every window follow (the capabilities frame). Nothing is added at login (inbox-scheduled-login.ts). */
   changed: (on: boolean) => void;
-  log?: (line: string) => void;
 }) {
   const supported = deps.platform !== "win32";
   const on = () => supported && deps.saved() === true;
-  let login: "added" | "unavailable" | null = null;
   const parse = (input: unknown): boolean => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
       throw new InboxError("validation_error", "scheduled_threads: { on: boolean }.", { field: "scheduled_threads" });
     }
     return (input as { on: boolean }).on;
   };
-  const wire = (): { scheduled_threads?: { on: boolean; login?: "added" | "unavailable" } } =>
-    supported ? { scheduled_threads: { on: on(), ...(on() && login ? { login } : {}) } } : {};
-  /**
-   * The login item follows the switch: added while on, removed when it goes off. One at a time, each reading the switch
-   * when it starts, so two turns close together (a linked computer's flip taken as the person turns it here) end as the
-   * switch is: an add that finishes late never leaves a login item behind a remove.
-   */
-  let syncing: Promise<void> = Promise.resolve();
-  const syncLogin = (): Promise<void> => {
-    const run = syncing.then(syncLoginNow);
-    syncing = run.catch(() => {});
-    return run;
-  };
-  const syncLoginNow = async (): Promise<void> => {
-    try {
-      if (on()) login = await deps.login.add();
-      else {
-        await deps.login.remove();
-        login = null;
-      }
-    } catch (error) {
-      deps.log?.(`Inbox routines: the login item failed (${(error as { code?: unknown })?.code ?? "error"})`);
-      login = on() ? "unavailable" : null;
-    }
-  };
+  const wire = (): { scheduled_threads?: { on: boolean } } => (supported ? { scheduled_threads: { on: on() } } : {});
   return {
     on,
     wire,
-    syncLogin,
-    /** At an Inbox's start: the login item is written only while this data dir's own routines are on, never for the start alone. */
-    syncLoginAtStart: (): Promise<void> => (on() ? syncLogin() : Promise.resolve()),
     check(body: { scheduled_threads?: unknown }): void {
       if (body.scheduled_threads === undefined) return;
       if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });
@@ -77,10 +46,7 @@ export function scheduledSwitch(deps: {
       const was = on();
       deps.save(next);
       if ((deps.saved() === true) !== next) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
-      if (was !== on()) {
-        await syncLogin();
-        deps.changed(on());
-      }
+      if (was !== on()) deps.changed(on());
       return wire();
     },
   };

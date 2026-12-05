@@ -63,7 +63,6 @@ describe("routines and capability switches across linked computers", () => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
   const fake = fakeLaunchHost();
-  const login = { calls: [] as string[], path: null, add: async () => (login.calls.push("add"), "added" as const), remove: async () => void login.calls.push("remove") };
   const dataDir = (name: string) => {
     const dir = join(root, name);
     mkdirSync(dir, { recursive: true });
@@ -74,7 +73,7 @@ describe("routines and capability switches across linked computers", () => {
    * `scheduled`: the Inbox's own Routines switch held (`options.scheduled`). Both Inboxes run in this one process and so
    * read one config.json (each is its own process on a real computer): A's is held off, so B's turned on stays B's.
    */
-  const start = (dir: string, scheduled?: boolean) => startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale(), launchHosts: () => [fake.host], scheduledLogin: login, ...(scheduled === undefined ? {} : { scheduled }) });
+  const start = (dir: string, scheduled?: boolean) => startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale(), launchHosts: () => [fake.host], ...(scheduled === undefined ? {} : { scheduled }) });
   const at = (port: number) => `http://127.0.0.1:${port}`;
   const get = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`)).json()) as Json;
   let keys = 0;

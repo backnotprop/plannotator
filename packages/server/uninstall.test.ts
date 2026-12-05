@@ -358,12 +358,21 @@ describe("the optional T3 Code connection", () => {
   });
 });
 
-describe("routines' start at login", () => {
-  test("a plain uninstall removes the macOS login item (the file only) and the Linux unit (disabling it)", async () => {
+describe("routines' start at login, left by an older version", () => {
+  /** plutil as the fixture answers it: the plist's Label, and an EnvironmentVariables naming another data dir that exists. */
+  const plutil = (fixture: Fixture, label: string) => async (command: string, args: readonly string[]) => {
+    fixture.commandCalls.push({ command, args });
+    return { exitCode: 0, timedOut: false, stdout: args.includes("Label") ? `${label}\n` : JSON.stringify({ PLANNOTATOR_DATA_DIR: fixture.homeDir }) };
+  };
+  const itemPath = (fixture: Fixture, platform: "darwin" | "linux") =>
+    platform === "darwin" ? join(fixture.homeDir, "Library", "LaunchAgents", "ai.plannotator.inbox.plist") : join(fixture.homeDir, ".config", "systemd", "user", "plannotator-inbox.service");
+
+  test("a plain uninstall removes the macOS login item (the file only) and the Linux unit (disabling it), whichever data dir it names", async () => {
     for (const platform of ["darwin", "linux"] as const) {
       const fixture = createFixture({ platform });
-      const path = platform === "darwin" ? join(fixture.homeDir, "Library", "LaunchAgents", "ai.plannotator.inbox.plist") : join(fixture.homeDir, ".config", "systemd", "user", "plannotator-inbox.service");
-      writeText(path);
+      if (platform === "darwin") fixture.environment = { ...fixture.environment, runCommand: plutil(fixture, "ai.plannotator.inbox") };
+      const path = itemPath(fixture, platform);
+      writeText(path, platform === "darwin" ? "<plist/>" : `[Unit]\nDescription=Plannotator Inbox\n\n[Service]\nEnvironment="PLANNOTATOR_DATA_DIR=${fixture.homeDir}"\n`);
       const planned = await runPlannotatorUninstall({ purge: false, dryRun: true }, fixture.environment);
       expect(planned.planned).toContain(`Remove the Inbox's start at login (${path})`);
       expect(existsSync(path)).toBe(true);
@@ -372,6 +381,19 @@ describe("routines' start at login", () => {
       expect(existsSync(path)).toBe(false);
       expect(fixture.commandCalls.some((call) => call.command === "launchctl")).toBe(false);
       if (platform === "linux") expect(fixture.commandCalls.find((call) => call.command === "systemctl")?.args.at(-1)).toBe("plannotator-inbox.service");
+    }
+  });
+
+  test("a file there that Plannotator did not write is left", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const fixture = createFixture({ platform });
+      if (platform === "darwin") fixture.environment = { ...fixture.environment, runCommand: plutil(fixture, "com.example.other") };
+      const path = itemPath(fixture, platform);
+      writeText(path, "[Unit]\nDescription=Someone else's service\n");
+      const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+      expect(existsSync(path)).toBe(true);
+      expect(result.removed.some((line) => line.includes("start at login"))).toBe(false);
+      expect(fixture.commandCalls.some((call) => call.command === "systemctl")).toBe(false);
     }
   });
 

@@ -3,7 +3,7 @@
  * a recorder, plutil to a stub, and the data dir and home are temp folders.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireInboxStartLock } from "@plannotator/shared/inbox/registry";
@@ -28,12 +28,11 @@ afterEach(() => {
 function box() {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launchd-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  const home = join(root, "home");
   const dataDir = join(root, "data");
-  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
   mkdirSync(dataDir, { recursive: true });
-  const plist = join(home, "Library", "LaunchAgents", "ai.plannotator.inbox.plist");
-  return { root, home, dataDir, plist };
+  // The job's file: in the data dir, never in LaunchAgents (no login item).
+  const plist = join(dataDir, "inbox", "ai.plannotator.inbox.plist");
+  return { root, dataDir, plist };
 }
 
 /** `out` is what launchctl printed; `stdout` its stdout alone, the same as `out` unless given. */
@@ -72,17 +71,17 @@ const notLoaded: Answer = { code: 113, out: 'Could not find service "ai.plannota
 const outside: Answer = { code: 0, out: "Background\n" };
 const inside: Answer = { code: 0, out: "Aqua\n" };
 
-function launchdIn(b: ReturnType<typeof box>, o: { run: LaunchctlRun; platform?: NodeJS.Platform; env?: Record<string, string>; plistDataDir?: string | null }) {
-  if (o.plistDataDir !== null) writeFileSync(b.plist, "<plist/>");
-  const dir = o.plistDataDir === undefined ? b.dataDir : o.plistDataDir;
+function launchdIn(b: ReturnType<typeof box>, o: { run: LaunchctlRun; platform?: NodeJS.Platform; env?: Record<string, string>; routinesOn?: boolean; kept?: Record<string, string> }) {
   return inboxLaunchd({
     platform: o.platform ?? "darwin",
-    home: b.home,
     uid: 501,
     dataDir: b.dataDir,
     env: o.env ?? {},
     launchctl: o.run,
-    plutil: async () => ({ code: 0, stdout: JSON.stringify(dir ? { PLANNOTATOR_DATA_DIR: dir, PLANNOTATOR_INBOX_LOGIN_ITEM: "1" } : {}) }),
+    // The job file's EnvironmentVariables as plutil reads them (the entries a person added there).
+    plutil: async () => ({ code: 0, stdout: JSON.stringify(o.kept ?? {}) }),
+    argv: ["/opt/plannotator/plannotator"],
+    routinesOn: () => o.routinesOn ?? true,
     sleep: async () => {},
   });
 }
@@ -92,17 +91,32 @@ const offerFile = (b: ReturnType<typeof box>) => join(b.dataDir, "inbox", "launc
 /** The Inbox launchd starts: it takes the offer as it starts. */
 const takes = (b: ReturnType<typeof box>) => () => (takeLaunchdOffer(b.dataDir), { code: 0 });
 
-describe("launchd's job for the login item", () => {
-  test("applies only on a Mac, outside a test, with the plist written for this data dir", async () => {
+describe("launchd's job for the sign-in repair", () => {
+  test("applies only on a Mac, outside a test, with this data dir's routines on", async () => {
     const b = box();
     const { run } = recorder();
     expect(await launchdIn(b, { run }).applies()).toBe(true);
     expect(await launchdIn(b, { run, platform: "linux" }).applies()).toBe(false);
     expect(await launchdIn(b, { run, env: { PLANNOTATOR_TEST_SANDBOX: "1" } }).applies()).toBe(false);
     expect(await launchdIn(b, { run, env: { NODE_ENV: "test" } }).applies()).toBe(false);
-    expect(await launchdIn(b, { run, plistDataDir: join(b.root, "another-setup") }).applies()).toBe(false);
-    rmSync(b.plist);
-    expect(await launchdIn(b, { run, plistDataDir: null }).applies()).toBe(false);
+    expect(await launchdIn(b, { run, routinesOn: false }).applies()).toBe(false);
+    // Asking writes nothing: no job file, and nothing at login.
+    expect(existsSync(b.plist)).toBe(false);
+  });
+
+  test("a start writes the job file in the data dir, naming it and keeping a person's entries, and asks launchd to load that file", async () => {
+    const b = box();
+    const rec = recorder({ print: notLoaded });
+    // A job file from an earlier hand-over, where a person added an entry.
+    mkdirSync(join(b.dataDir, "inbox"), { recursive: true });
+    writeFileSync(b.plist, "<plist/>");
+    await launchdIn(b, { run: rec.run, kept: { NO_PROXY: "corp.example" } }).start(() => {});
+    const text = readFileSync(b.plist, "utf8");
+    expect(text).toContain(`<key>PLANNOTATOR_DATA_DIR</key><string>${b.dataDir}</string>`);
+    expect(text).toContain("<key>PLANNOTATOR_INBOX_LOGIN_ITEM</key><string>1</string>");
+    expect(text).toContain("<key>NO_PROXY</key><string>corp.example</string>");
+    expect(text).toContain("<string>/opt/plannotator/plannotator</string>");
+    expect(rec.calls.at(-1)).toEqual(["bootstrap", "gui/501", b.plist]);
   });
 
   test("not loaded: offered, then bootstrapped from the plist (its RunAtLoad starts it)", async () => {
@@ -381,10 +395,10 @@ describe("every start Plannotator makes (ensureInboxRunning, inbox restart, the 
     expect(rec.verbs()).toEqual(["managername", "print"]);
   });
 
-  test("no login item (or not a Mac): the detached child, and launchctl is never run", async () => {
+  test("routines off (or not a Mac): the detached child, and launchctl is never run", async () => {
     const b = box();
     const rec = recorder();
-    const started = await startInboxProcess({ dataDir: b.dataDir, launchd: launchdIn(b, { run: rec.run, plistDataDir: null }), tailscale: false, env: {}, spawn: () => 4242, log: () => {}, sleep: noSleep });
+    const started = await startInboxProcess({ dataDir: b.dataDir, launchd: launchdIn(b, { run: rec.run, routinesOn: false }), tailscale: false, env: {}, spawn: () => 4242, log: () => {}, sleep: noSleep });
     expect(started).toEqual({ via: "spawn", pid: 4242 });
     expect(rec.calls).toEqual([]);
     const linux = await startInboxProcess({ dataDir: b.dataDir, launchd: launchdIn(b, { run: rec.run, platform: "linux" }), tailscale: false, env: {}, spawn: () => 7, log: () => {}, sleep: noSleep });
@@ -420,12 +434,12 @@ describe("an Inbox that starts outside the login session hands itself over, once
     expect(rec.calls).toEqual([]);
   });
 
-  test("already in the login session, no answer from launchd, or no login item: stays as it is", async () => {
+  test("already in the login session, no answer from launchd, or routines off: stays as it is", async () => {
     const b = box();
     expect(await shouldHandToLaunchd({ launchd: launchdIn(b, { run: recorder({ managername: inside }).run }), fromLoginItem: false, placed: false })).toBe(false);
     expect(await shouldHandToLaunchd({ launchd: launchdIn(b, { run: recorder({ managername: { code: 1 } }).run }), fromLoginItem: false, placed: false })).toBe(false);
     const none = recorder({ managername: outside });
-    expect(await shouldHandToLaunchd({ launchd: launchdIn(b, { run: none.run, plistDataDir: null }), fromLoginItem: false, placed: false })).toBe(false);
+    expect(await shouldHandToLaunchd({ launchd: launchdIn(b, { run: none.run, routinesOn: false }), fromLoginItem: false, placed: false })).toBe(false);
     expect(none.calls).toEqual([]);
   });
 });
