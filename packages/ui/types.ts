@@ -371,6 +371,10 @@ export interface CodeAnnotation {
   createdAt: number;
   author?: string;
   source?: string; // External tool identifier (e.g., "eslint") — set when annotation comes from external API
+  /** "context": an outside tool's note for the reviewer to read on the diff,
+   *  never the reviewer's comment (#2588; `isContextAnnotation` in
+   *  `@plannotator/core/external-annotation`). Absent: an ordinary comment. */
+  role?: 'context';
   severity?: 'important' | 'nit' | 'pre_existing'; // Agent review severity (Claude)
   reasoning?: string; // Validation chain — how the issue was confirmed (Claude)
   reviewProfileLabel?: string; // Custom review that produced this finding — shown as a tag

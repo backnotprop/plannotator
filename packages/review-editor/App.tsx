@@ -212,6 +212,7 @@ import { DEMO_DIFF } from './demoData';
 import { ReviewLoadError } from './components/ReviewLoadError';
 import { diffLoadFailureFromResponse, diffLoadFailureInfo, diffLoadUnreachable, type DiffLoadFailureInfo } from './utils/diffLoadFailure';
 import { exportReviewFeedback, buildProseFeedback, commitShaFromMode } from './utils/exportFeedback';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import { newFileComment } from './utils/fileComment';
 import { parseDiffToFiles } from './utils/diffParser';
 import {
@@ -1458,12 +1459,14 @@ const ReviewApp: React.FC = () => {
   // live SSE versions. Prefer the SSE version when both exist (same source,
   // type, and originalText). This avoids the timing issues of an effect-based
   // cleanup — draft-restored externals persist until SSE actually re-delivers them.
-  const allAnnotations = useMemo(() => {
+  const sessionAnnotations = useMemo(() => {
     if (externalAnnotations.length === 0) return annotations;
 
     const local = annotations.filter(a => {
       if (!a.source) return true;
+      // A context note (#2588) is never a live copy of a restored comment.
       return !externalAnnotations.some(ext =>
+        !isContextAnnotation(ext) &&
         ext.source === a.source &&
         ext.type === a.type &&
         ext.filePath === a.filePath &&
@@ -1475,13 +1478,21 @@ const ReviewApp: React.FC = () => {
 
     return [...local, ...externalAnnotations];
   }, [annotations, externalAnnotations]);
-  const allAnnotationsRef = useRef(allAnnotations);
-  allAnnotationsRef.current = allAnnotations;
+  // The reviewer's own review: an outside tool's context notes (#2588) are
+  // drawn on the diff but are not the reviewer's comments, so the sidebar, the
+  // counts, the draft, the feedback and Post never see them.
+  const allAnnotations = useMemo(
+    () => (sessionAnnotations.some(isContextAnnotation) ? sessionAnnotations.filter(a => !isContextAnnotation(a)) : sessionAnnotations),
+    [sessionAnnotations],
+  );
+  // Looked up by id (edit, delete, select, explain), so context notes too.
+  const allAnnotationsRef = useRef(sessionAnnotations);
+  allAnnotationsRef.current = sessionAnnotations;
   // Inline comments exclude outdated anchors and comments bound to another
   // local target; the sidebar still retains the session-wide list.
   const diffAnnotations = useMemo(
-    () => allAnnotations.filter(a => !a.outdated && (!a.localReviewTarget || a.localReviewTarget === localDraftTarget)),
-    [allAnnotations, localDraftTarget],
+    () => sessionAnnotations.filter(a => !a.outdated && (!a.localReviewTarget || a.localReviewTarget === localDraftTarget)),
+    [sessionAnnotations, localDraftTarget],
   );
 
   // Auto-save code annotation drafts
