@@ -1,7 +1,7 @@
 import { CodeViewMinimap } from './minimap/CodeViewMinimap';
 import type { MinimapNote } from './minimap/DiffMinimapSlot';
 import { COMPACT_FILE_HEADER_HEIGHT, COMPACT_HUNK_SEPARATOR_HEIGHT, FILE_HEADER_HEIGHT, HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
-import React, { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ContextNoteAnchor } from '../utils/contextNoteAnchor';
 import { createPortal } from 'react-dom';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -48,6 +48,7 @@ import { keepArrowClicks } from '../utils/keepArrowClicks';
 import { joinReading, type Reading } from '../utils/readingEngaged';
 import { holdScrollLength, type LengthHold } from '../utils/holdScrollLength';
 import { scrollWithPage, type PageScroll } from '../utils/scrollWithPage';
+import { keepPlaceAfterLayout, lineAtTop, type WholeFilePlace } from '../utils/wholeFileKeepsPlace';
 import { newLineOf } from '../utils/newLineOf';
 import { fileKind } from '@plannotator/core/file-kind';
 import { packageFileKind } from '@plannotator/core/package-changes';
@@ -1085,6 +1086,18 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
             },
           };
   }, [engage]);
+  // Whole file's place (below, where the files are known), put back after CodeView has taken the change.
+  const wholeFilePlaceRef = useRef<{ expandUnchanged: boolean | undefined; place: WholeFilePlace | null }>({ expandUnchanged, place: null });
+  useLayoutEffect(() => {
+    const kept = wholeFilePlaceRef.current;
+    const view = viewerRef.current?.getInstance();
+    const root = scrollRef.current;
+    const page = pageScrollRef.current?.page;
+    if (!kept.place || !view || !root || !page) return;
+    return keepPlaceAfterLayout(view, root, page, kept.place, expandUnchanged === true, () => pageScrollRef.current?.expectJump(), () => {
+      kept.place = null;
+    });
+  }, [expandUnchanged]);
   // Measured height of the leading content (commit description card) — becomes
   // CodeView's layout.paddingTop so the virtualized items start below it and
   // the card scrolls away with the content like normal document flow.
@@ -1325,6 +1338,14 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     [files, visualOrder, prUrl, prDiffScope, patchHashes, seedCollapsed, generatedKey],
   );
   const { filePathToItemId, filePathToItemIds, itemIdToFilePath, itemIdToFile } = identity;
+  // Whole file in a box that scrolls with the page: the reader stays on their line (wholeFileKeepsPlace.ts). Noted while
+  // rendering, before CodeView takes the new option; kept through a second change made before the first was drawn.
+  if (wholeFilePlaceRef.current.expandUnchanged !== expandUnchanged) {
+    const view = viewerRef.current?.getInstance();
+    const root = scrollRef.current;
+    const page = pageScrollRef.current?.page;
+    const id = identity.items.length === 1 ? identity.items[0].id : view?.getScrollAnchor(view.getScrollTop())?.id;
+    wholeFilePlaceRef.current = { expandUnchanged, place: wholeFilePlaceRef.current.place ?? (root && page && id ? lineAtTop(root, page, id) : null) };  }
 
   // Items whose header slot carries an image preview (#1598). Only these get a
   // measured header height; without `renderImagePreview` (the guide chain,
