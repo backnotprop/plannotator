@@ -228,7 +228,7 @@ import { guideReviewOf, guidePullKey, inboxGuideFileContents, inboxGuideRoute } 
 import { guideReviewImage, pullReviewImage, reviewImageHttp } from "./inbox-review-image";
 import { guideReviewMarkdownImage, pullReviewMarkdownImage } from "./inbox-review-markdown-image";
 import { guidePackageChanges, packageCardOn, pullPackageChanges } from "./inbox-package-changes";
-import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS } from "./inbox-repos";
+import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS, type InboxProjectRepoRead } from "./inbox-repos";
 import { createGitlabHosts, unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
 import { createProjectRepoHost } from "./inbox-project-host";
 import { classifyForgeHost, normalizeForgeHost } from "@plannotator/core/forge-refs";
@@ -408,6 +408,7 @@ import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
+import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
 import { createInboxPullReviewed, createInboxPullReviewedRoute } from "./inbox-pull-reviewed";
 import { createInboxPullDocket, createInboxPullDocketRoute } from "./inbox-pull-docket";
 import { createShipReader } from "./inbox-ship-read";
@@ -764,7 +765,7 @@ export interface InboxServerOptions {
   /** The person's home folder for Open in, by default this process's. */
   openInHome?: string;
   /** Tests: how a project root's `origin` is read (default `readInboxProjectRepo`, inbox-repos.ts). */
-  readProjectRepo?: (root: string) => Promise<InboxProjectRepo | null>;
+  readProjectRepo?: (root: string) => Promise<InboxProjectRepoRead | null>;
   /** Tests: run the hover cards' `gh` / `glab` through this instead of the real ones (ref-cards.ts). */
   refRunner?: RefRunner;
   gitlabHosts?: GitlabHosts;
@@ -1613,7 +1614,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A PR that left the list stays readable for an open page, unless the person hid it (inbox-pull-departed.ts).
   // A list read that fails writes one line to the Inbox's own log (inbox.log), never a PR's title.
   // `keepOn`: asked when a read ends, long after setup (`codeReviewOn` is defined further down).
-  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), repoHidden: (repo) => pullHidden.hasRepo(repo), dir: inboxDir(dataDir), log: (line) => process.stderr.write(`${line}\n`), keepOn: () => codeReviewOn() });
+  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), repoHidden: (repo) => pullHidden.hasRepo(repo), dir: inboxDir(dataDir), log: (line) => process.stderr.write(`${line}\n`), keepOn: () => codeReviewOn(), kept: () => chosenPullKeys(pullDocket.all(), pullOwnersNow(), pullOwners.landings(), (threadId) => store.message(threadId) !== null) });
   // Code review turned off: the pull request lists kept past a restart leave the disk (also when it is off at start).
   capabilityListeners.add((changed) => {
     if (changed === "code_review" && !codeReviewOn()) pulls.forgetSaved();
@@ -1899,6 +1900,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!safe) throw new InboxError("validation_error", "path: a file path in the repository.", { field: "path" });
     return candidate;
   };
+  // A repository the person forked is read through their own lists only (inbox-pull-upstream.ts). A read never waits
+  // for the fork check; one that lands with a changed answer reads the lists again.
+  const forkUpstreams = createForkUpstreams({
+    parent: forkParentReader(options.refRunner ?? refCliRunner),
+    onChange: () => {
+      lastReviewsRead = null;
+      pullHiddenChanged();
+    },
+  });
+  // The repositories the last list read through the person's own lists only (null before the first): one that turns
+  // so, or back, has its automatic-agent marks forgotten, as a hidden repository has (`forgetRepos`).
+  let mineOnlyBefore: ReadonlySet<string> | null = null;
   // Every project on a repository (two clones are two projects), and the repositories to ask the forge about: not a
   // hidden one (inbox-pull-hidden-reads.ts). A project's origin is read once before its first list (the cache is
   // read-behind), so the first open after a start is not empty; after that the cache's own refresh keeps it.
@@ -1917,9 +1930,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     );
     const origins = projectsNow.flatMap((project, i) => {
       const repo = reposNow[i];
-      return repo?.host ? [{ project_id: store.canonicalProjectId(project.id), host: repo.host, repo: repo.display }] : [];
+      return repo?.host ? [{ project_id: store.canonicalProjectId(project.id), host: repo.host, repo: repo.display, origin: repos.origin(project.root) }] : [];
     });
-    return pullProjectsOf(origins, (repo) => pullHidden.hasRepo(repo));
+    const mineOnly = forkUpstreams.known(origins);
+    const changed = mineOnlyBefore ? reposChangedOf(mineOnlyBefore, mineOnly) : [];
+    mineOnlyBefore = mineOnly;
+    if (changed.length > 0) pullRiskAuto?.forgetRepos(changed);
+    return pullProjectsOf(origins, (repo) => pullHidden.hasRepo(repo), (repo) => mineOnly.has(repo));
   };
   /**
    * Keys this Inbox has not read yet (it restarted since the window's list): read the list once, then look again. An
@@ -7299,7 +7316,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // the model, the labels too, goes as it is now. Without it, as before.
         const since = url.searchParams.get("since");
         if (since === null) return json(model);
-        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}`, model, since || null));
+        // `same=1`: a window that fills the fields left out from the list it holds.
+        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}`, model, since || null, { same: url.searchParams.get("same") === "1" }));
       }
       // Show in Rex (inbox-rex.ts): Rex's app goes to the pane a live session said it lives in, on the person's click,
       // for any session the list places in Rex (`rexHints`). From this computer's own window: this computer's app (on a

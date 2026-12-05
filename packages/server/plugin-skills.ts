@@ -10,7 +10,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { baseName, errorText, isRecord, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
+import { baseName, errorText, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
 import { codexPluginSkills } from "./plugin-skills-codex";
 import { geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { opencodeConfigSkills } from "./plugin-skills-opencode";
@@ -38,7 +38,7 @@ function claudeEnabledPlugins(claudeHome: string, managedDir: string): Map<strin
   }
   const enabled = new Map<string, unknown>();
   for (const path of files) {
-    const settings = readJson(path);
+    const settings = readJson(path, "user");
     if (!isRecord(settings) || !isRecord(settings.enabledPlugins)) continue;
     for (const [key, value] of Object.entries(settings.enabledPlugins)) enabled.set(key, value);
   }
@@ -55,7 +55,7 @@ export function claudePluginSkills(
   managedDir: string = claudeManagedDir(),
 ): DiscoveredSkill[] {
   const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude");
-  const installed = readJson(join(claudeHome, "plugins", "installed_plugins.json"));
+  const installed = readJson(join(claudeHome, "plugins", "installed_plugins.json"), "user");
   if (!isRecord(installed) || !isRecord(installed.plugins)) return [];
   const enabled = claudeEnabledPlugins(claudeHome, managedDir);
 
@@ -66,16 +66,13 @@ export function claudePluginSkills(
       if (!isRecord(install) || typeof install.installPath !== "string") continue;
       if (install.scope !== "user" && install.scope !== "managed") continue;
       const installPath = install.installPath;
-      const manifest = readJson(join(installPath, ".claude-plugin", "plugin.json"));
-      const pluginName =
-        isRecord(manifest) && typeof manifest.name === "string" && manifest.name
-          ? manifest.name
-          : key.replace(/@.*$/, "");
+      const manifest = readJson(join(installPath, ".claude-plugin", "plugin.json"), "plugin");
+      const pluginName = manifestName(manifest, key.replace(/@.*$/, ""));
       const paths = [
         join(installPath, "skills"),
         ...manifestSkillPaths(installPath, isRecord(manifest) ? manifest.skills : undefined),
       ];
-      out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`));
+      out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`, "plugin"));
     }
   }
   return out;

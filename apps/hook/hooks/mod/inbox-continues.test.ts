@@ -21,7 +21,7 @@
  * poll: never the person's own ~/.claude, no Inbox. Every id is made up.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Host } from './host'
@@ -29,7 +29,6 @@ import {
   InboxLink,
   inboxRegistryPathOf,
   TRANSCRIPT_CONTINUED_IN_CHAIN_MAX,
-  TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS,
   TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS,
   TRANSCRIPT_CONTINUED_IN_LOOKS_MAX,
   TRANSCRIPT_CONTINUED_IN_RETRY_MS,
@@ -40,12 +39,15 @@ import {
   TranscriptContinuedIn,
   TranscriptForkedFrom,
   transcriptContinuedLineOf,
+  transcriptFolderHandoversOf,
+  transcriptFolderPassOf,
   transcriptForkedFromOf,
   transcriptHandedOverOf,
   transcriptHandoversOf,
+  transcriptScanInputOf,
   effortLevelOf,
 } from './inbox'
-import type { InboxLinkOptions } from './inbox'
+import type { InboxLinkOptions, TranscriptScanFile } from './inbox'
 import { INBOX_BRIDGE_POLL_PATH, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_MODEL_POLL_FIELD } from './inbox-contract'
 import { fakeHost } from './testing/fake-host'
 
@@ -75,13 +77,57 @@ function realHost() {
         return null
       }
     },
-    run: async (argv) => {
+    run: async (argv, init) => {
       state.runs += 1
-      const child = Bun.spawnSync([...argv], { stdout: 'pipe', stderr: 'pipe' })
+      const child = Bun.spawnSync([...argv], { stdin: init?.stdin === undefined ? 'ignore' : new TextEncoder().encode(init.stdin), stdout: 'pipe', stderr: 'pipe' })
       return { exitCode: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() }
     },
   }
   return { host, state }
+}
+
+/**
+ * The oracle: what one read of each file's last `window` bytes finds, as the look did before it kept what it read
+ * (#4393): the folder's 200 newest `.jsonl` files, newest first; each one's last 4 record lines in that window, each
+ * after a `turn-after` line when a real turn follows it; 400 lines at most.
+ */
+function fullScanOf(dir: string, window: number) {
+  const names = readdirSync(dir)
+    .filter((name) => /^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$/.test(name))
+    .map((name) => ({ name, time: statSync(join(dir, name)).mtimeMs }))
+    .sort((a, b) => b.time - a.time || a.name.localeCompare(b.name))
+    .slice(0, 200)
+  const out: string[] = []
+  for (const { name } of names) {
+    const bytes = readFileSync(join(dir, name))
+    const lines = bytes.subarray(Math.max(0, bytes.length - window)).toString('latin1').split('\n')
+    if (lines.at(-1) === '') lines.pop()
+    const records: { at: number; text: string }[] = []
+    let last = -1
+    lines.forEach((text, at) => {
+      if (text.includes('"type":"continued-in"')) records.push({ at, text: text.slice(0, 1024) })
+      else if (text.includes('"type":"user"') || text.includes('"type":"assistant"')) last = at
+    })
+    for (const { at, text } of records.slice(-4)) out.push(...(last > at ? [TRANSCRIPT_TURN_AFTER, text] : [text]))
+  }
+  return transcriptHandoversOf(out.slice(0, 400).join('\n'))
+}
+
+/** Looks over `dir` with TRANSCRIPT_CONTINUED_IN_SCRIPT, from what `known` holds, until one reads every file. */
+function scanned(dir: string, window: number, options: { known?: Map<string, TranscriptScanFile>; budget?: number; env?: Record<string, string>; onPass?: (spent: number) => void } = {}) {
+  let known = options.known ?? new Map<string, TranscriptScanFile>()
+  const passes: { spent: number; complete: boolean }[] = []
+  for (let i = 0; i < 50; i += 1) {
+    const argv = ['/bin/sh', '-c', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'continued-in', dir, String(window), '200', String(options.budget ?? 1 << 30), '30']
+    const child = Bun.spawnSync(argv, { stdin: new TextEncoder().encode(transcriptScanInputOf(known)), stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...options.env } })
+    expect(child.exitCode).toBe(0)
+    const pass = transcriptFolderPassOf(child.stdout.toString(), known)
+    known = pass.files
+    passes.push({ spent: pass.spent, complete: pass.complete })
+    options.onPass?.(pass.spent)
+    if (pass.complete) return { handovers: transcriptFolderHandoversOf(known, pass.order, window), known, passes }
+  }
+  throw new Error('no look read every file')
 }
 
 describe("the session a branch's transcript names", () => {
@@ -335,9 +381,10 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(found.handedOver()).toEqual([])
   })
 
-  test('found by a look over recent bytes only (deep looks failing), a hand-over still ends when the person goes back', async () => {
+  test('found after looks that failed, a hand-over still ends when the person goes back', async () => {
     const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
-    const { found, state } = watcher(dir, B, (argv) => argv.includes(String(64 * 1024 * 1024)) && argv.includes(dir))
+    let failures = 2
+    const { found, state } = watcher(dir, B, (argv) => argv.includes(dir) && (failures -= 1) >= 0)
     expect(await found.read()).toEqual([])
     state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
     expect(await found.read()).toEqual([])
@@ -431,18 +478,15 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(state.runs).toBe(2)
   })
 
-  test('after deep looks time out twice in a row a recent hand-over can still be found', async () => {
+  test('looks that run out of time lose nothing, and a fresh hand-over is still found at the next one', async () => {
     const dir = project({ [A]: turn(A, 'One.'), [B]: compacted(B) })
     const { host, state } = realHost()
-    let timeouts = 0
+    let timeouts = 2
     const found = new TranscriptContinuedIn({
       now: host.now,
-      run: async (argv) => {
-        if (Number(argv.at(-2)) > 1024 * 1024) {
-          timeouts += 1
-          throw new Error('timed out')
-        }
-        return host.run(argv)
+      run: async (argv, init) => {
+        if ((timeouts -= 1) >= 0) throw new Error('timed out')
+        return host.run(argv, init)
       },
     }, B, async () => [join(dir, `${B}.jsonl`)])
 
@@ -452,46 +496,6 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(await found.read()).toEqual([])
     state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2
     expect(await found.read()).toEqual([A])
-    expect(timeouts).toBe(2)
-  })
-
-  test('deep looks are put off only after two in a row fail, and one that works starts the count again', async () => {
-    const later = line({ type: 'system', content: 'x'.repeat(4_000) }).repeat(300)
-    const dir = project({ [A]: handover(A, B) + later, [B]: compacted(B) })
-    const { host, state } = realHost()
-    // What each deep look does, in turn: fail, work and find nothing, or read the folder.
-    const deep = ['fail', 'nothing', 'fail', 'fail', 'read']
-    const looks: string[] = []
-    const found = new TranscriptContinuedIn({
-      now: host.now,
-      run: async (argv) => {
-        if (Number(argv.at(-2)) <= 1024 * 1024) {
-          looks.push('recent')
-          return host.run(argv)
-        }
-        looks.push('deep')
-        const outcome = deep.shift()
-        if (outcome === 'fail') return { exitCode: 124, stdout: '', stderr: '' }
-        if (outcome === 'nothing') return { exitCode: 0, stdout: '', stderr: '' }
-        return host.run(argv)
-      },
-    }, B, async () => [join(dir, `${B}.jsonl`)])
-
-    expect(await found.read()).toEqual([])
-    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
-    expect(await found.read()).toEqual([])
-    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2
-    expect(await found.read()).toEqual([])
-    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 4
-    expect(await found.read()).toEqual([])
-    // One failure, one that worked, then two failures: deep in each, then only recent records until the wait ends.
-    expect(looks).toEqual(['deep', 'deep', 'deep', 'deep'])
-    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 8
-    expect(await found.read()).toEqual([])
-    expect(looks.at(-1)).toBe('recent')
-    state.now += TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS
-    expect(await found.read()).toEqual([A])
-    expect(looks.at(-1)).toBe('deep')
   })
 
   test('the mark of a later turn belongs only to the record right after it', () => {
@@ -512,13 +516,292 @@ describe('the sessions whose transcripts say they were continued in this one', (
     }
     writeFileSync(join(dir, 'newest.jsonl'), handover('newest', B))
     utimesSync(join(dir, 'newest.jsonl'), 5_000, 5_000)
-    const out = Bun.spawnSync(['sh', '-c', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'continued-in', dir, '4096', '200'], { stdout: 'pipe' }).stdout.toString()
-    expect(out.trimEnd().split('\n')).toHaveLength(400)
-    const found = transcriptHandoversOf(out)
+    const found = scanned(dir, 4096).handovers
+    expect(found).toEqual(fullScanOf(dir, 4096))
     expect(found[0]).toEqual({ from: 'newest', to: B })
     // Every record kept from a transcript with turns after its records says so; the cut one is dropped whole.
     expect(found.slice(1).every((record) => record.wentBack === true)).toBe(true)
     expect(found).toHaveLength(1 + 49 * 4 + 3)
+  })
+
+  // #4393: a look keeps what it read and reads only what changed. Whatever happened to the files in between, what it
+  // finds must be what one read of every file's window finds.
+  test('what each look finds is what one read of every file would find, however the files changed in between', () => {
+    const W = 2048
+    const dir = project({})
+    let clock = 10_000
+    const at = (name: string, time = (clock += 10)) => utimesSync(join(dir, `${name}.jsonl`), time, time)
+    const put = (name: string, text: string) => {
+      writeFileSync(join(dir, `${name}.jsonl`), text, 'latin1')
+      at(name)
+    }
+    const add = (name: string, text: string) => {
+      appendFileSync(join(dir, `${name}.jsonl`), text)
+      at(name)
+    }
+    const rows = (s: string, n: number) => Array.from({ length: n }, (_, i) => line({ type: 'system', sessionId: s, content: `row ${i} ${'x'.repeat(150)}` })).join('')
+    put('f1', rows('f1', 3) + handover('f1', B))
+    put('f2', rows('f2', 20))
+    put('f3', handover('f3', B) + turn('f3', 'Back.'))
+    put('f4', [1, 2, 3, 4, 5].map((n) => handover('f4', `t${n}`)).join('') + rows('f4', 2))
+    put('f6', rows('f6', 2))
+    // Every file read in one look, and one file a look (the byte budget at its least).
+    let wide = new Map<string, TranscriptScanFile>()
+    let narrow = new Map<string, TranscriptScanFile>()
+    const check = (step: string) => {
+      const want = fullScanOf(dir, W)
+      const one = scanned(dir, W, { known: wide })
+      const many = scanned(dir, W, { known: narrow, budget: 1 })
+      wide = one.known
+      narrow = many.known
+      expect({ step, found: one.handovers }).toEqual({ step, found: want })
+      expect({ step, found: many.handovers }).toEqual({ step, found: want })
+      return want
+    }
+    expect(check('first look').length).toBeGreaterThan(0)
+    add('f1', rows('f1', 2))
+    check('rows appended after a record')
+    add('f1', turn('f1', 'Back here.'))
+    check('a real turn appended after a record')
+    add('f3', rows('f3', 20))
+    check('a record pushed out of the window by later rows')
+    const half = handover('f2', B)
+    add('f2', half.slice(0, 30))
+    check('a record half written (its type already there)')
+    add('f2', half.slice(30))
+    check('the rest of it written')
+    const early = handover('f6', C)
+    add('f6', early.slice(0, 10))
+    check('a record cut before its type')
+    add('f6', early.slice(10) + rows('f6', 1))
+    check('the rest of it, and more rows')
+    add('f4', handover('f4', 't6').trimEnd())
+    check('a record as the last line, with no newline')
+    add('f4', `\n${rows('f4', 1)}`)
+    check('its newline written, and more rows')
+    truncateSync(join(dir, 'f1.jsonl'), 200)
+    at('f1')
+    check('a transcript cut shorter')
+    // Written again in place (the same file), past its old size: what was read before is gone.
+    put('f2', rows('f2', 20) + handover('f2', C) + rows('f2', 1))
+    check('cut and written again past its old size')
+    // Another file of the same size and time put in its place.
+    const f4 = join(dir, 'f4.jsonl')
+    const { mtime } = statSync(f4)
+    writeFileSync(join(dir, 'f4.tmp'), readFileSync(f4, 'latin1').replace('"t5"', '"t9"'), 'latin1')
+    utimesSync(join(dir, 'f4.tmp'), mtime, mtime)
+    renameSync(join(dir, 'f4.tmp'), f4)
+    check('replaced by a file of the same size and time')
+    // The same file written again at the same size, at another time.
+    writeFileSync(f4, readFileSync(f4, 'latin1').replace('"t4"', '"t8"'), 'latin1')
+    at('f4')
+    check('rewritten at the same size')
+    // A clock that went back: the file grew, its time is older than the last look saw.
+    add('f1', handover('f1', C))
+    at('f1', 5_000)
+    check('grown, with a time from before')
+    rmSync(join(dir, 'f2.jsonl'))
+    put('f5', handover('f5', B))
+    check('one gone, one new')
+  })
+
+  /** A `dd` in front of the real one: its big reads' bytes go to `log`; with `slow`, each big read first waits that long and notes it in `log.starts`. */
+  function ddShim(slow?: string) {
+    const bin = join(scratch, `bin-${(folderCount += 1)}`)
+    mkdirSync(bin)
+    const log = join(bin, 'log')
+    writeFileSync(log, '')
+    writeFileSync(join(bin, 'dd'), `#!/bin/sh\ncase " $* " in *" bs=65536 "*) ;; *) exec ${Bun.which('dd')} "$@" ;; esac\n${slow ? `echo start >> '${log}.starts'; sleep ${slow}\n` : ''}${Bun.which('dd')} "$@" | tee -a '${log}'\n`)
+    chmodSync(join(bin, 'dd'), 0o755)
+    const starts = () => {
+      try {
+        return readFileSync(`${log}.starts`, 'utf8').split('\n').filter(Boolean).length
+      } catch {
+        return 0
+      }
+    }
+    return { env: { PATH: `${bin}:${process.env.PATH}` }, read: () => statSync(log).size, starts }
+  }
+
+  test('a look reads at most its byte budget, the newest files first, and an unchanged file not at all', () => {
+    const W = 1024 * 1024
+    const dir = project({})
+    const body = line({ type: 'system', content: 'x'.repeat(1_000) }).repeat(150)
+    for (let i = 0; i < 6; i += 1) {
+      writeFileSync(join(dir, `g${i}.jsonl`), i === 5 ? handover(`g${i}`, B) + body : body)
+      utimesSync(join(dir, `g${i}.jsonl`), 2_000 - i, 2_000 - i)
+    }
+    const dd = ddShim()
+    const budget = 400_000
+    const read: number[] = []
+    let before = dd.read()
+    const first = scanned(dir, W, {
+      budget,
+      env: dd.env,
+      onPass: (spent) => {
+        read.push(dd.read() - before)
+        before = dd.read()
+        expect(spent).toBeLessThanOrEqual(budget)
+      },
+    })
+    expect(read.length).toBeGreaterThan(1)
+    for (const bytes of read) expect(bytes).toBeLessThanOrEqual(budget)
+    expect(first.handovers).toEqual(fullScanOf(dir, W))
+    expect(first.handovers).toEqual([{ from: 'g5', to: B }])
+    // Nothing changed: a listing, no bytes.
+    before = dd.read()
+    const again = scanned(dir, W, { known: first.known, env: dd.env })
+    expect(again.passes).toEqual([{ spent: 0, complete: true }])
+    expect(dd.read() - before).toBe(0)
+    // One file grew a little: only its new bytes (and the blocks they sit in) are read.
+    appendFileSync(join(dir, 'g0.jsonl'), turn('g0', 'More.'))
+    utimesSync(join(dir, 'g0.jsonl'), 3_000, 3_000)
+    before = dd.read()
+    const grown = scanned(dir, W, { known: again.known, env: dd.env })
+    expect(dd.read() - before).toBeLessThanOrEqual(2 * 65536)
+    expect(grown.handovers).toEqual(fullScanOf(dir, W))
+  })
+
+  test('a look stopped from outside leaves no reading going on, and one out of time stops by itself', async () => {
+    const dir = project({})
+    for (let i = 0; i < 8; i += 1) {
+      writeFileSync(join(dir, `h${i}.jsonl`), line({ type: 'system', content: 'x'.repeat(1_000) }).repeat(50))
+      utimesSync(join(dir, `h${i}.jsonl`), 2_000 - i, 2_000 - i)
+    }
+    const dd = ddShim('0.4')
+    const argv = (seconds: string) => ['/bin/sh', '-c', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'continued-in', dir, '1048576', '200', String(1 << 30), seconds]
+    const child = Bun.spawn(argv('60'), { stdin: new TextEncoder().encode(''), stdout: 'ignore', stderr: 'ignore', env: { ...process.env, ...dd.env } })
+    for (let i = 0; i < 200 && dd.starts() < 2; i += 1) await Bun.sleep(50)
+    expect(dd.starts()).toBeGreaterThanOrEqual(2)
+    child.kill('SIGKILL')
+    await child.exited
+    const atKill = dd.starts()
+    // Before, the loop over the files went on in a subshell after its shell was killed (#4393).
+    await Bun.sleep(1_500)
+    expect(dd.starts()).toBe(atKill)
+    // Its own time (1 s) runs out long before 8 slow reads: it leaves the rest to the next look and ends.
+    const out = Bun.spawnSync(argv('1'), { stdin: new TextEncoder().encode(''), stdout: 'pipe', env: { ...process.env, ...dd.env } })
+    expect(out.exitCode).toBe(0)
+    expect(out.stdout.toString()).toContain('later h7.jsonl')
+  })
+
+  test('one look at a time, even while a call hangs; a call that ran out of time is not made again on every poll', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { host, state } = realHost()
+    let calls = 0
+    const hung: { stop?: (error: Error) => void } = {}
+    const found = new TranscriptContinuedIn({
+      now: host.now,
+      run: async (argv, init) => {
+        calls += 1
+        if (calls > 1) return host.run(argv, init)
+        return new Promise((_, reject) => {
+          hung.stop = reject
+        })
+      },
+    }, B, async () => [join(dir, `${B}.jsonl`)])
+    const first = found.read()
+    for (let i = 0; i < 5; i += 1) expect(await found.read()).toEqual([])
+    expect(calls).toBe(1)
+    hung.stop?.(new Error('timed out'))
+    expect(await first).toEqual([])
+    expect(await found.read()).toEqual([])
+    expect(calls).toBe(1)
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([A])
+    expect(calls).toBe(2)
+  })
+
+  test('a look whose budget ran out answers what it found, and hands over only once a look read every file', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B), [C]: turn(C, 'Unrelated.') })
+    utimesSync(join(dir, `${A}.jsonl`), 3_000, 3_000)
+    utimesSync(join(dir, `${B}.jsonl`), 2_000, 2_000)
+    utimesSync(join(dir, `${C}.jsonl`), 1_000, 1_000)
+    const { host, state } = realHost()
+    // One file a look: the budget argument at its least.
+    const found = new TranscriptContinuedIn({ now: host.now, run: async (argv, init) => host.run([...argv.slice(0, 7), '1', ...argv.slice(8)], init) }, B, async () => [join(dir, `${B}.jsonl`)])
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([])
+    state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([A])
+    expect(state.runs).toBe(3)
+  })
+
+  /** A PATH whose `name` fails (exit 1, nothing printed): for every call, or only those whose arguments hold `when`. */
+  function failingTool(name: string, when?: string) {
+    const bin = join(scratch, `bin-${(folderCount += 1)}`)
+    mkdirSync(bin)
+    writeFileSync(join(bin, name), `#!/bin/sh\n${when ? `case " $* " in *"${when}"*) exit 1 ;; esac\nexec ${Bun.which(name)} "$@"\n` : 'exit 1\n'}`)
+    chmodSync(join(bin, name), 0o755)
+    return `${bin}:${process.env.PATH}`
+  }
+  const finderOn = (dir: string, sessionId: string, PATH: string) => {
+    const { host, state } = realHost()
+    const run: Host['run'] = (argv, init) => host.run(['/usr/bin/env', `PATH=${PATH}`, ...argv], init)
+    return { state, found: new TranscriptContinuedIn({ now: host.now, run }, sessionId, async () => [join(dir, `${sessionId}.jsonl`)]) }
+  }
+
+  test('a file whose read a tool in the script failed keeps the looks to their waits, never one every 2 s', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    // The awk that reads A's records fails: its block says no `next`, and what was known of A stands.
+    const { found, state } = finderOn(dir, B, failingTool('awk', ' base='))
+    expect(await found.read()).toEqual([])
+    for (let i = 1; i < TRANSCRIPT_CONTINUED_IN_LOOKS_MAX; i += 1) {
+      state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (i - 1)
+      expect(await found.read()).toEqual([])
+    }
+    expect(state.runs).toBe(TRANSCRIPT_CONTINUED_IN_LOOKS_MAX)
+    for (let i = 0; i < 30; i += 1) {
+      state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+      expect(await found.read()).toEqual([])
+    }
+    expect(state.runs).toBe(TRANSCRIPT_CONTINUED_IN_LOOKS_MAX)
+    // No checksum at all (cksum fails): every file still counts, and the hand-over is found and settled.
+    const noCheck = finderOn(dir, B, failingTool('cksum')).found
+    expect(await noCheck.read()).toEqual([A])
+    expect(noCheck.handedOver()).toEqual([A])
+  })
+
+  test('the first look never hands the script an empty stdin, and a blank line there is nothing known', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { host } = realHost()
+    const stdins: (string | undefined)[] = []
+    const run: Host['run'] = (argv, init) => {
+      stdins.push(init?.stdin)
+      return host.run(argv, init)
+    }
+    expect(await new TranscriptContinuedIn({ now: host.now, run }, B, async () => [join(dir, `${B}.jsonl`)]).read()).toEqual([A])
+    expect(stdins).toEqual(['\n'])
+  })
+
+  test('a symlinked transcript is read through its link, whole', async () => {
+    const elsewhere = join(scratch, `elsewhere-${(folderCount += 1)}`)
+    mkdirSync(elsewhere)
+    writeFileSync(join(elsewhere, 'old.jsonl'), turn(A, 'Which runner?') + reply(A, 'ARM.') + handover(A, B))
+    const dir = project({ [B]: compacted(B) })
+    symlinkSync(join(elsewhere, 'old.jsonl'), join(dir, `${A}.jsonl`))
+    const { found } = finder(dir, B)
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([A])
+  })
+
+  test('a finished record on a last line with no newline counts; a half-written one is read again once the rest comes', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B).trimEnd(), [B]: compacted(B) })
+    const whole = finder(dir, B).found
+    expect(await whole.read()).toEqual([A])
+    expect(whole.handedOver()).toEqual([A])
+    const record = handover(C, B)
+    const later = project({ [C]: turn(C, 'One.') + record.slice(0, 40), [B]: compacted(B) })
+    const half = finder(later, B)
+    expect(await half.found.read()).toEqual([])
+    appendFileSync(join(later, `${C}.jsonl`), record.slice(40).trimEnd())
+    half.state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await half.found.read()).toEqual([C])
+    expect(half.found.handedOver()).toEqual([C])
   })
 
   test('only the end of a long transcript is read, and a folder that is not there is nothing', async () => {
@@ -552,26 +835,8 @@ describe('the sessions whose transcripts say they were continued in this one', (
       expect(failed).toHaveLength(1)
       expect(failed[0]).toContain(B)
       expect(failed[0]).not.toContain(A)
-      expect(failed[0]).toMatch(/1 failed \(full /)
+      expect(failed[0]).toMatch(/1 failed \((stopped|exit 2)\)/)
     }
-
-    // Deep looks put off after two failures in a row: the line says the next look read only recent records.
-    const lines: string[] = []
-    const { state } = realHost()
-    const putOff = new TranscriptContinuedIn(
-      { now: async () => state.now, run: async () => ({ exitCode: 124, stdout: '', stderr: '' }), debug: (text) => void lines.push(text) },
-      B,
-      paths,
-    )
-    for (const wait of [0, TRANSCRIPT_CONTINUED_IN_RETRY_MS, TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2]) {
-      state.now += wait
-      expect(await putOff.read()).toEqual([])
-    }
-    expect(lines.map((text) => /\((\d+) full, (\d+) recent\), 1 failed \((\w+) exit 124\)/.exec(text)?.slice(1))).toEqual([
-      ['1', '0', 'full'],
-      ['1', '0', 'full'],
-      ['0', '1', 'recent'],
-    ])
   })
 })
 

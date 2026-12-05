@@ -106,6 +106,7 @@ Pass any subset of these to `configurePlannotatorUI({ ... })`. Anything omitted 
 | `crossRepoRefsWithoutRepo` | `boolean \| { host: string }` | Link an `owner/repo#123` ref where `InlineMarkdown` has no `githubRepo`: `true` on github.com, `{ host }` on that host, both by `forgeRefLinks`' rule (GitLab's `/-/issues/N`; a host it cannot form a link for leaves the ref plain). A caller that passes `githubRepo` is unchanged (its forge host decides, an unknown self-hosted host still leaves refs plain), and bare `#123` still needs `githubRepo`. It may be set again at any time: every mounted `InlineMarkdown` subscribes and re-renders with the new value. Also `setCrossRepoRefsWithoutRepo` / `resetCrossRepoRefsWithoutRepo` / `getCrossRepoRefsWithoutRepo` and the `CrossRepoRefsWithoutRepo` type on `components/InlineMarkdown` | false: such refs stay plain text, exactly as before |
 | `richCopy` | `boolean` | The selection toolbar's Copy button (`Viewer`, `HtmlViewer`) copies rich text: one clipboard item, `text/html` plus `text/plain` (#1972). Also `setRichCopyEnabled` / `resetRichCopyEnabled` / `getRichCopyEnabled` on `utils/richCopyPolicy` for tests | false: Copy copies plain text, the toolbar exactly as before |
 | `touchSelectionToolbar` | `boolean` | Where the main pointer is a finger (`(pointer: coarse)`), `AnnotationToolbar` goes 30px below the whole selection (iOS Safari draws its own edit menu above it), stays inside the visible screen with an 8px margin plus the safe-area insets (above the selection only when there is no room below), hides while its selection is scrolled away, and its buttons are 44px targets. Hosts pass the whole selection's rect as `touchAnchorRect`. Also `setTouchSelectionToolbar` / `resetTouchSelectionToolbar` / `getTouchSelectionToolbar` and the pure `placeTouchToolbar` on `utils/touchToolbarPlacement` | false: the toolbar placed and sized exactly as before, on every screen |
+| `touchSelectionAddressSwitch` | `boolean` | Hidden trial, off by default: the host reads `?touch-select=new` (on, remembered for the browser through the storage seam) and `?touch-select=today` (off, forgotten) from the page's address. On, `Viewer` uses `useAnnotationHighlighterTouchOffer` instead of `useAnnotationHighlighter` (the one seam: `hooks/pickAnnotationHighlighter`, decided once per page): a finger's selection is never painted while it is made; a resting selection gets `TouchSelectionToolbar` (`AnnotationToolbar` with the new optional `unpainted` prop), and a button paints it. Also `setTouchSelectionAddressSwitch` / `resetTouchSelectionAddressSwitch` / `touchSelectionOfferOn` on `utils/touchSelectionSwitch` | false: the address is never read; `Viewer` calls `useAnnotationHighlighter` exactly as before |
 | `pageMarks` | `boolean` | Page marks for a host that rewrites ui's `:has()` rules anchored on the page root (a whole-document style pass on every DOM change in Chromium) to attributes: `<body data-pn-popout>` while a `PopoutDialog`'s dialog (`[data-popout="true"]`) is in the page, `<html data-pn-selection-chooser>` while review-editor's `SelectionChooser` carries `[data-selection-chooser]`. The sheets keep their `:has()` rules. Also `setPageMarks` / `resetPageMarks` / `getPageMarks`, and the refcounted `holdPageMark` / `holdPageMarkAbove`, on `utils/pageMarks` | false: no attribute is set |
 | `clickAWord` | `boolean` | Click a word: in a `Viewer`'s Select input method, one click on a word highlights it (see "Click a word" below). `false` turns it off for every Viewer; the `Viewer` prop `clickAWord` wins over this. Also `setClickAWord` / `resetClickAWord` / `getClickAWord` on `utils/clickAWordPolicy` | true: a click on a word highlights it |
 | `diagramRemoteLoads` | `boolean` | Whether a rendered diagram may load anything from another host. `false`, for a host that must never let a diagram call another host (a signed-in hosted app): see "Diagrams that load nothing from another host" below for what it stops and what still needs the page's CSP. Read at each render, so a late call applies to the next diagram. Also `setDiagramRemoteLoads` / `resetDiagramRemoteLoads` / `getDiagramRemoteLoads` on `utils/diagramRemoteLoadsPolicy` | true: as before, the page's own policy decides |
@@ -583,7 +584,7 @@ import bridgeScriptUrl from "@plannotator/ui/components/html-viewer/bridge-scrip
 
 With the prop set, `buildSrcdocInjection` emits `<script src="…"></script>` in the exact position the inline `<script>` occupied (there is one injection point, `buildBridgeScriptTag` in `srcdoc.ts`, for both paths), so placement is unchanged: at the end of `<head>`, before the body, on both paths (the page's head scripts run before the bridge, its body scripts after). The URL is resolved against the PARENT document (`resolveBridgeScriptUrl(url, document.baseURI)`) before it is written into the srcdoc, never against the framed page: the injection follows any `<base href>` the page declares, so a relative URL left unresolved would let a hostile document point the viewer at an attacker-served bridge and defeat the version check. The srcdoc is rebuilt on `rawHtml`, theme and diff changes and the browser then re-fetches the asset from cache, so serve it with normal immutable-asset cache headers. An empty string counts as absent (inline). The prop is ignored in live (`src`) mode, where the proxy injects the bridge.
 
-**CSP.** Confirmed by grep and pinned by test: the package never writes a CSP `<meta>` into the srcdoc document (the injection is one `<style>` and one `<script>`; an author-written CSP meta is still neutralized as before), and the bridge sets none at runtime. The srcdoc frame is an opaque origin, and a classic `<script src>` executes without CORS; no `crossorigin` attribute is set, so do not expect one. A `Content-Security-Policy` HTTP header on the host page IS inherited by the srcdoc document: a host with its own CSP must allow `script-src` for the origin the asset is served from (same-origin `'self'` in the wiring above). Note the asset form is easier under CSP than the inline form, which would need `'unsafe-inline'` or a nonce. One more header to check: an asset served with `Cross-Origin-Resource-Policy: same-origin` (common with COEP) is blocked for the opaque-origin frame; serve the bridge asset with a CORP that admits cross-origin loads (`cross-origin`) or without CORP.
+**CSP.** Author CSP meta tags are still removed. In the external bridge path, the viewer adds no CSP meta unless the server marked the page for `connect-src 'none'`. The opt-in self-contained policy requires the inline bridge. The srcdoc frame is an opaque origin, and a classic `<script src>` executes without CORS; no `crossorigin` attribute is set, so do not expect one. A `Content-Security-Policy` HTTP header on the host page IS inherited by the srcdoc document: a host with its own CSP must allow `script-src` for the origin the asset is served from (same-origin `'self'` in the wiring above). Note the asset form is easier under CSP than the inline form, which would need `'unsafe-inline'` or a nonce. One more header to check: an asset served with `Cross-Origin-Resource-Policy: same-origin` (common with COEP) is blocked for the opaque-origin frame; serve the bridge asset with a CORP that admits cross-origin loads (`cross-origin`) or without CORP.
 
 **Protocol version.** `BRIDGE_PROTOCOL_VERSION` (exported from `components/html-viewer/bridge-script` and re-exported from `components/html-viewer`) is embedded in the bridge text and stamped on its `ready` message as `protocolVersion`. Note for the design record's "current state": `BRIDGE_SCRIPT` now carries its first `${}` interpolation (that constant, evaluated at module load); it remains a plain string export with no per-session values, so the CLI, Pi and the live proxy consume it exactly as before. The parent (`checkBridgeProtocolVersion`, `HtmlViewer`'s ready branch) compares it: on the inline path and in live sessions the two sides come from one bundle and always match; on the URL path a cached asset from a previous package version answers with an older stamp, or none, and the viewer logs one console warning naming both versions, shows a dismissible error banner over the top of the frame (`[data-bridge-error="version-mismatch"]`, `role="alert"`, a `[data-bridge-error-dismiss]` button; the page stays visible) and calls `onBridgeUnavailable` once. The ready is still honored (an older bridge answers every message shape it knows), so this is a loud diagnostic, not a refusal. Bump the constant whenever a bridge message shape changes in a way an older bridge or parent would misread; a bump forces a warning against any not-yet-redeployed asset, which is the point.
 
@@ -758,6 +759,93 @@ Mermaid diagrams used to render from one static config in every palette and both
 Behavior is pinned by `../core/html-anchor.test.ts` (the wire fingerprint of a context-less row, the shed order, and the projection) and the element-context cases in `utils/parser.test.ts`.
 
 ---
+
+## Displayed context through the host seam
+
+`HtmlViewer` accepts an optional `displayedContextAttributes` list of `{ key,
+attribute }` pairs. These pairs select labels from `document.documentElement`
+(the framed page's `<html>` element), not from the selected element. The page
+owns the label values. No form fields, descendant attributes, or nested state
+are read. With no prop, capture is off and a `displayedContext` field is
+ignored everywhere, including on a reopened annotation and on a snapshot the
+bridge sends anyway. Plannotator's own hosts do not pass it.
+
+```tsx
+import { HtmlViewer, type HtmlDisplayedContextAttribute } from '@plannotator/ui/components/html-viewer';
+import type { Annotation } from '@plannotator/ui/types';
+
+const labels = [
+  { key: 'screen', attribute: 'data-demo-screen' },
+  { key: 'state', attribute: 'data-demo-state' },
+] satisfies readonly HtmlDisplayedContextAttribute[];
+
+function CartReview({ annotations, onAdd }: {
+  annotations: Annotation[];
+  onAdd: (annotation: Annotation) => void;
+}) {
+  return (
+    <HtmlViewer
+      rawHtml={'<!doctype html><html data-demo-screen="cart" data-demo-state="empty"><body><p>No items</p></body></html>'}
+      displayedContextAttributes={labels}
+      annotations={annotations}
+      onAddAnnotation={onAdd}
+      onSelectAnnotation={() => {}}
+      selectedAnnotationId={null}
+      mode="selection"
+      inputMethod="pinpoint"
+    />
+  );
+}
+```
+
+A comment in this frame can carry `displayedContext: { entries: [{ key: 'screen',
+value: 'cart' }, { key: 'state', value: 'empty' }] }`. Use the same attribute
+names as the page when it updates those values.
+
+- **Timing.** Text selections and pins capture when the bridge reports the
+  selection. Each shift-clicked target captures separately. Removing the primary
+  target promotes the next target and its snapshot. A reopened target draft
+  keeps the saved annotation's snapshot, including its absence. Global comments
+  capture at each composer opening, even when the composer restores kept words.
+  A missing or stale bridge reply does not delay Save and adds no context.
+- **Limits.** Up to eight pairs. Keys are unique, start with a letter, and use
+  1–40 letters, digits, `_`, `-`, or `.`. Attribute names are unique lowercase
+  `data-*` names of up to 64 characters. Values are non-empty strings of up to
+  160 UTF-16 units. Missing or empty attributes are omitted. If no labels
+  remain, the annotation has no snapshot. A malformed or over-limit snapshot, including one whose UTF-8 JSON exceeds 2 KiB, is dropped
+  whole. Values are never cut. Invalid configuration turns capture off and logs
+  one warning per viewer. Configuration is sent after each bridge `ready` for
+  inline HTML, a script URL, or a live frame. Older bridges ignore these
+  messages; there is no protocol version change.
+- **Persistence.** With `{ displayedContext: true }` in their options,
+  `buildPersistedHtmlAnchor` and `projectHostThreads` preserve
+  `displayedContext` on the primary annotation and each extra target
+  (`parseHtmlAdditionalTargets` takes the same option as its third argument).
+  Without it they ignore the field and return exactly what they returned
+  before this feature, for any input. The new
+  fields serialize after the existing fields. If the row exceeds the 16 KiB
+  default byte budget, the helper trims the quote to its 400-unit floor, sheds extra-target
+  element context from the end, then primary element context, extra-target
+  displayed context from the end, then primary displayed context. It then drops
+  targets from the end and only then cuts the rest of the quote. Shedding
+  metadata is silent and does not change the target-drop counts.
+- **Export and trust.** With `includeDisplayedContext: true` in the options of
+  `exportAnnotationEntry` or `exportAnnotations` (or the second argument of
+  `additionalTargetsExportBlock`), feedback prints an escaped line for each
+  snapshot, including on global comments. Without it the field is ignored and
+  the export is byte-identical to before. Plannotator's own exports never pass
+  it. Labels are descriptions, not proof of state,
+  permission, or revision. They do not replay state. The external annotations
+  API does not author them; PATCH preserves an existing value. The feedback
+  archive keeps them only in exported text. The Inbox store passes annotations
+  through. Share URLs and WebMCP replies do not include the field.
+
+`@plannotator/core/html-anchor` owns `HtmlDisplayedContext`,
+`HtmlDisplayedContextAttribute`, `parseHtmlDisplayedContext`,
+`parseHtmlDisplayedContextAttributes`, and the `MAX_DISPLAYED_CONTEXT_*` limits.
+`@plannotator/ui/components/html-viewer` re-exports all of these unchanged;
+`@plannotator/ui/types` re-exports the two types only. **Publish core before UI**, and update UI's exact core
+dependency to that release before packing UI.
 
 ## Mermaid 12 (0.40.0)
 
@@ -3267,7 +3355,43 @@ So a hostile page can use a person's click to do what a link it drew could do, i
 On the inline path the guard is placed without scanning the page, so no script of the page runs before it, whatever the page contains. On `bridgeScriptUrl` the asset runs the guard at the end of `<head>`, so a script the page puts earlier in `<head>` runs first there and can take the guard's place.
 
 - **Protocol 2.** A host serving `bridge-script.asset.js` must serve the asset of the same package version: an older cached asset reports 1, gets the version-mismatch banner, and its link clicks are not followed.
-- **`<meta name="plannotator-network" content="none">`** in `rawHtml` (Plannotator's servers add it to a document opened outside the session's roots) makes the viewer put `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">` right after the doctype. It names no `script-src`. A page without the tag gets no policy from the viewer, as before.
+- **`<meta name="plannotator-network" content="none">`** in `rawHtml` (Plannotator's servers add it to a document opened outside the session's roots) makes the viewer put `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">` right after the doctype. It names no `script-src`. A page without the tag gets no policy from the viewer unless the host opts into `resourcePolicy`.
+
+## `HtmlViewer` `resourcePolicy`: a self-contained resource policy (unreleased; additive, opt-in, no core change)
+
+Pass `resourcePolicy="self-contained"` to restrict resource loading in a single-file document. The exported `HtmlResourcePolicy` type is `"self-contained"`. With no option, the current sandbox, link guard, and server-marked `connect-src` policy are unchanged.
+
+```tsx
+import { HtmlViewer, type HtmlResourcePolicy } from "@plannotator/ui/components/html-viewer";
+
+const policy: HtmlResourcePolicy = "self-contained";
+// Keep the usual annotation state and callbacks in viewerProps.
+<HtmlViewer {...viewerProps} rawHtml={html} resourcePolicy={policy} />;
+```
+
+The viewer puts this host CSP before author markup, after a leading doctype when present:
+
+```text
+default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'
+```
+
+Inline scripts (including event handlers and eval-based libraries), inline styles, and embedded `data:` images and fonts work. Remote and sibling-file resources, nested frames, workers, and data requests are blocked; `blob:` images are blocked too. The viewer locks `window.__plannotatorLiveConfig` to `null` before author scripts, so the page cannot select live bridge mode. The iframe sandbox is exactly `allow-scripts`. Changing the policy remounts the iframe and reloads its document.
+
+Conflicting props throw during render; the viewer does not fall back to unrestricted rendering:
+
+| Prop | Rejected value |
+| --- | --- |
+| `src`, `liveSession`, `liveSandbox` | Any supplied value |
+| `bridgeScriptUrl` | Any supplied value; only the inline bridge is supported |
+| `frameUrl` | Any supplied value |
+| `hostNavigates` | `true` |
+| `sandbox` | Any supplied value other than `"allow-scripts"` |
+
+A stricter host page CSP is inherited and intersects this policy. If it forbids inline scripts, it blocks the inline bridge and annotation cannot start. The inline path has no ready timeout or failure banner. A host that aliases the bridge to the lite module has no inline bridge and gets the existing missing-bridge error.
+
+`base-uri 'none'` makes the browser ignore `<base href>`; link relaying still reports the raw `href`. **Navigation is not blocked.** A page can navigate its own frame with `location`, meta refresh, or a link the bridge does not catch, and that request can reach the network. This is not a no-network guarantee. The sandbox still blocks top-level navigation and popups. Author code shares the bridge's realm: this option does not prevent bridge tampering or forged annotation text.
+
+Browser check: `tests/e2e/html-viewer-resource-policy.spec.ts` (Chromium, through `bun run test:sandbox`) starts `tests/e2e/html-viewer-resource-policy-harness.ts`, which bundles the real viewer, builds the package CSS into a temp folder (the checkout is left unchanged), and serves both on two loopback ports. It checks working control endpoints, zero restricted resource requests, CSP events, inline interaction, the live-config lock, text/pinpoint annotation payloads and restore, and the inherited-host-CSP limit.
 
 ## Contents rail: `minHeadings` (unreleased; additive, opt-in, no core change)
 
@@ -3721,3 +3845,7 @@ Pinned by `components/GlobalCommentLabels.test.tsx` (each place with the host's 
 - **Words.** The canvas's `aria-label` under `always` no longer says the wheel zooms ("pinch or plus and minus to zoom"); the native viewer's says "Drag, scroll or use arrow keys to pan. Pinch or use plus and minus to zoom." outside a page.
 
 Pinned by `components/diagram/diagramCamera.test.ts`, `components/diagram/DiagramCanvas.motion.test.tsx` and `components/DiagramBlock.anchor.test.tsx` (the wheel). Tests that check where a Fit or zoom step lands ask for reduced motion (happy-dom's `settings.device.prefersReducedMotion`).
+
+## `CodeAnnotation.guideProse`: comments on a Guided Review's prose (next ui release; additive, no core change)
+
+- **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapterIndex` (the chapter's 0-based place in reading order; absent for the overview) and `chapter` (its title, for headings), optional web-highlighter positions. Hosts that never set it see no change.
