@@ -18,6 +18,8 @@ function scrollerOf(element: HTMLElement): HTMLElement {
 export interface PageScroll {
   /** The next moves are a jump asked for by name (a line, a comment): take them as they come. */
   expectJump(): void;
+  /** Where CodeView last moved the page to (NaN before it has): a scroll there is CodeView's own. */
+  movedTo(): number;
   undo(): void;
   page: HTMLElement;
 }
@@ -50,7 +52,9 @@ export function scrollWithPage(root: HTMLElement): PageScroll {
       if (at > last) from = last;
     }
     page.scrollTo({ top: page.scrollTop + top - from, ...(behavior ? { behavior } : {}) });
+    movedTo = page.scrollTop;
   };
+  let movedTo = Number.NaN;
 
   Object.defineProperty(root, 'scrollTop', { configurable: true, get: position, set: (top: number) => moveTo(top) });
   root.scrollTo = ((options: ScrollToOptions) => moveTo(options.top, options.behavior)) as typeof root.scrollTo;
@@ -93,6 +97,7 @@ export function scrollWithPage(root: HTMLElement): PageScroll {
     expectJump: () => {
       jumpUntil = performance.now() + JUMP_MS;
     },
+    movedTo: () => movedTo,
     undo: () => {
       page.removeEventListener('scroll', follow);
       for (const type of FORWARDED_INTENT) page.removeEventListener(type, intent);

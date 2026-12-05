@@ -148,6 +148,75 @@ describe.skipIf(!hasDom)('Whole file keeps the reader on their line in a box tha
     expect(done).toEqual(['done']);
   });
 
+  test('a key pressed outside the view (J with focus on a control beside it) ends it: the jump it makes is not pulled back', () => {
+    const w = setup();
+    w.readAt(120);
+    const place = lineAtTop(w.root, w.page, 'a.ts')!;
+    const done: string[] = [];
+    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, true, () => {}, () => done.push('done')));
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    cleanups.push(() => outside.remove());
+    outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+    // The jump: the page moves, and the boxes it reaches draw at their measured heights.
+    w.setTop(w.top() + 2000);
+    w.draw(FOLDED);
+    w.deliver();
+    expect(done).toEqual(['done']);
+    expect(w.at(120)).not.toBe(0);
+  });
+
+  test('the page moving with no change of size (a scrollbar drag, a jump made from elsewhere) ends it', () => {
+    const w = setup();
+    w.readAt(120);
+    const place = lineAtTop(w.root, w.page, 'a.ts')!;
+    const done: string[] = [];
+    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, true, () => {}, () => done.push('done')));
+    w.setTop(w.top() + 3000);
+    w.page.dispatchEvent(new Event('scroll'));
+    expect(done).toEqual(['done']);
+    w.deliver();
+    expect(w.at(120)).toBe(-3000);
+  });
+
+  test('its own moves and a page clamped by a box shrinking do not end it', () => {
+    const w = setup();
+    w.readAt(202);
+    const place = lineAtTop(w.root, w.page, 'a.ts')!;
+    const done: string[] = [];
+    let codeViewMovedTo = Number.NaN;
+    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, false, () => {}, () => done.push('done'), () => codeViewMovedTo));
+    // CodeView keeping its own anchor moves the page before anything changes size.
+    w.setTop(w.top() + 300);
+    codeViewMovedTo = w.top();
+    w.page.dispatchEvent(new Event('scroll'));
+    // Folding: the box shrinks and the page clamps at its new end before the layout's delivery.
+    w.draw(FOLDED);
+    w.setTop(w.top());
+    w.page.dispatchEvent(new Event('scroll'));
+    w.deliver();
+    expect(w.at(202)).toBe(0);
+    // The scroll that put made.
+    w.page.dispatchEvent(new Event('scroll'));
+    w.setTop(w.top() - 700);
+    w.deliver();
+    expect(w.at(202)).toBe(0);
+    expect(done).toEqual([]);
+  });
+
+  test('turning it off on a line the reader unfolded by hand keeps that line, not the edge of the hunk', () => {
+    const w = setup();
+    const opened = [...ALL.slice(9, 16), ...ALL.slice(49, 80), ...ALL.slice(199, 206)];
+    w.draw(ALL);
+    w.readAt(60);
+    const place = lineAtTop(w.root, w.page, 'a.ts')!;
+    w.draw(opened);
+    w.setTop(w.top());
+    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, false, () => {}, () => {}));
+    w.deliver();
+    expect(w.at(60)).toBe(0);
+  });
+
   test('a box not under the top of the view has no place to keep: the page stays where it is', () => {
     const w = setup();
     w.setTop(0);

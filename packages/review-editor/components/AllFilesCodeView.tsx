@@ -1086,17 +1086,35 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
             },
           };
   }, [engage]);
-  // Whole file's place (below, where the files are known), put back after CodeView has taken the change.
-  const wholeFilePlaceRef = useRef<{ expandUnchanged: boolean | undefined; place: WholeFilePlace | null }>({ expandUnchanged, place: null });
+  // Whole file's place (noted below, where the files are known), put back after CodeView has taken the change. Only a
+  // place noted for the value now drawn is used, and it is used once: a render never drawn leaves nothing behind.
+  const wholeFileRef = useRef<{ drawn: boolean | undefined; noted: { for: boolean | undefined; place: WholeFilePlace } | null; held: WholeFilePlace | null }>({
+    drawn: expandUnchanged,
+    noted: null,
+    held: null,
+  });
   useLayoutEffect(() => {
-    const kept = wholeFilePlaceRef.current;
+    const kept = wholeFileRef.current;
+    const place = kept.noted && kept.noted.for === expandUnchanged ? kept.noted.place : null;
+    kept.noted = null;
+    kept.drawn = expandUnchanged;
     const view = viewerRef.current?.getInstance();
     const root = scrollRef.current;
     const page = pageScrollRef.current?.page;
-    if (!kept.place || !view || !root || !page) return;
-    return keepPlaceAfterLayout(view, root, page, kept.place, expandUnchanged === true, () => pageScrollRef.current?.expectJump(), () => {
-      kept.place = null;
-    });
+    if (!place || !view || !root || !page) return;
+    kept.held = place;
+    return keepPlaceAfterLayout(
+      view,
+      root,
+      page,
+      place,
+      expandUnchanged === true,
+      () => pageScrollRef.current?.expectJump(),
+      () => {
+        if (kept.held === place) kept.held = null;
+      },
+      () => pageScrollRef.current?.movedTo() ?? Number.NaN,
+    );
   }, [expandUnchanged]);
   // Measured height of the leading content (commit description card) — becomes
   // CodeView's layout.paddingTop so the virtualized items start below it and
@@ -1339,13 +1357,20 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   );
   const { filePathToItemId, filePathToItemIds, itemIdToFilePath, itemIdToFile } = identity;
   // Whole file in a box that scrolls with the page: the reader stays on their line (wholeFileKeepsPlace.ts). Noted while
-  // rendering, before CodeView takes the new option; kept through a second change made before the first was drawn.
-  if (wholeFilePlaceRef.current.expandUnchanged !== expandUnchanged) {
-    const view = viewerRef.current?.getInstance();
+  // rendering, before CodeView takes the new option (its layout effect runs before this component's), afresh each render;
+  // a second change while the first is still being held keeps the first one's place.
+  {
+    const kept = wholeFileRef.current;
+    kept.noted = null;
+    const page = expandUnchanged !== kept.drawn ? pageScrollRef.current?.page : undefined;
     const root = scrollRef.current;
-    const page = pageScrollRef.current?.page;
-    const id = identity.items.length === 1 ? identity.items[0].id : view?.getScrollAnchor(view.getScrollTop())?.id;
-    wholeFilePlaceRef.current = { expandUnchanged, place: wholeFilePlaceRef.current.place ?? (root && page && id ? lineAtTop(root, page, id) : null) };  }
+    if (page && root) {
+      const view = viewerRef.current?.getInstance();
+      const id = kept.held ? null : identity.items.length === 1 ? identity.items[0].id : view?.getScrollAnchor(view.getScrollTop())?.id;
+      const place = kept.held ?? (id ? lineAtTop(root, page, id) : null);
+      if (place) kept.noted = { for: expandUnchanged, place };
+    }
+  }
 
   // Items whose header slot carries an image preview (#1598). Only these get a
   // measured header height; without `renderImagePreview` (the guide chain,

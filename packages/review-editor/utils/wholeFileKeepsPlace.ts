@@ -103,7 +103,8 @@ const INTENT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
  * after each frame's layout and after every observer made before it, the box hosts' included, so whatever they or the
  * browser (clamping a page that shrank) moved the page by, the line ends up where it was before the frame is painted.
  * The drawn row says how far off it is; when it is not drawn, CodeView brings its rows there first. Folding unchanged
- * lines away, a line no longer drawn gives its place to the nearest line still drawn. The reader scrolling ends it.
+ * lines away, a line no longer drawn gives its place to the nearest line still drawn. The reader acting anywhere in the
+ * window ends it, and so does the page moving with no change of size (a scrollbar drag, a jump made from outside).
  * Returns a cancel.
  */
 export function keepPlaceAfterLayout(
@@ -114,26 +115,51 @@ export function keepPlaceAfterLayout(
   expandUnchanged: boolean,
   onJump: () => void,
   onDone: () => void,
+  /** Where CodeView last moved the page to (scrollWithPage.ts): its moves, the ones asked for here included, are not the reader's. */
+  codeViewMovedTo: () => number = () => Number.NaN,
 ): () => void {
   if (typeof ResizeObserver === 'undefined') return () => {};
   let lineNumber: number | null = null;
-  const put = () => {
+  const bringTo = (line: number) => {
+    onJump();
+    view.scrollToAnchor({ type: 'line', id: place.id, lineNumber: line, side: place.side, viewportOffset: place.offset });
+    view.render(true);
+    return drawnTop(root, line, place.side);
+  };
+  // The reader's own line while it is drawn (a fold they opened by hand stays open); else, folding, the nearest line
+  // folded unchanged lines still show.
+  const find = (): number | null => {
+    const own = drawnTop(root, place.lineNumber, place.side);
+    if (own !== null) return own;
     if (lineNumber === null) {
       const item = view.getItem(place.id);
-      const hunks = item?.type === 'diff' ? item.fileDiff.hunks : null;
-      lineNumber = !expandUnchanged && hunks ? nearestHunkLine(hunks, place.lineNumber, place.side) : place.lineNumber;
+      lineNumber = !expandUnchanged && item?.type === 'diff' ? nearestHunkLine(item.fileDiff.hunks, place.lineNumber, place.side) : place.lineNumber;
     }
-    let top = drawnTop(root, lineNumber, place.side);
-    if (top === null) {
-      onJump();
-      view.scrollToAnchor({ type: 'line', id: place.id, lineNumber, side: place.side, viewportOffset: place.offset });
-      view.render(true);
-      top = drawnTop(root, lineNumber, place.side);
-    }
-    if (top === null) return;
-    const off = top - (viewTopOf(page) + place.offset);
-    if (Math.abs(off) >= 1) page.scrollTop += off;
+    return drawnTop(root, lineNumber, place.side) ?? bringTo(lineNumber);
   };
+  // What the page looked like after the last put: a scroll that changes neither size is someone else's move.
+  const size = () => `${page.scrollHeight}:${realRect(root).height}`;
+  let lastScrollTop = page.scrollTop;
+  let lastSize = size();
+  const put = () => {
+    const top = find();
+    if (top !== null) {
+      const off = top - (viewTopOf(page) + place.offset);
+      if (Math.abs(off) >= 1) page.scrollTop += off;
+    }
+    lastScrollTop = page.scrollTop;
+    lastSize = size();
+  };
+  // A scrollbar drag has no event of its own, and a jump made from outside the view may come with none here.
+  const scrolled = () => {
+    const now = page.scrollTop;
+    if (Math.abs(now - lastScrollTop) < 1 || size() !== lastSize) return;
+    // CodeView's own move, or the page clamped at its end (WebKit clamps a page that shrank at a later layout).
+    const clamped = now < lastScrollTop && now >= page.scrollHeight - page.clientHeight - 1;
+    if (clamped || Math.abs(now - codeViewMovedTo()) < 1) lastScrollTop = now;
+    else stop();
+  };
+  const scrollTarget: HTMLElement | Window = page === document.scrollingElement || page === document.documentElement ? window : page;
   const observer = new ResizeObserver(put);
   observer.observe(root);
   for (const child of Array.from(page.children)) observer.observe(child);
@@ -143,10 +169,14 @@ export function keepPlaceAfterLayout(
     stopped = true;
     clearTimeout(timer);
     observer.disconnect();
-    for (const type of INTENT) page.removeEventListener(type, stop);
+    scrollTarget.removeEventListener('scroll', scrolled);
+    for (const type of INTENT) window.removeEventListener(type, stop, { capture: true });
     onDone();
   };
   const timer = setTimeout(stop, SETTLE_MS);
-  for (const type of INTENT) page.addEventListener(type, stop, { passive: true });
+  scrollTarget.addEventListener('scroll', scrolled, { passive: true });
+  // Anywhere in the window, before anything acts on it: a file picked in a list beside the view, a key pressed with
+  // focus outside it.
+  for (const type of INTENT) window.addEventListener(type, stop, { capture: true, passive: true });
   return stop;
 }
