@@ -85,6 +85,7 @@ SKIP_KIRO_FLAG=0
 SKIP_VIBE_FLAG=0
 SKIP_OPENCODE_FLAG=0
 SKIP_QWEN_FLAG=0
+SKIP_ZCODE_FLAG=0
 # Same shape, but scoped to the skills/slash-command sparse checkout rather
 # than one agent's home: --skip-skills turns the whole fetch into a no-op for
 # every scope it writes (Claude, ~/.agents, OpenCode, Gemini, Kiro), including
@@ -105,7 +106,7 @@ Usage: install.sh [--version <tag>] [--verify-attestation | --skip-attestation]
                   [--extras | --no-extras] [--model-invocable <list>|none]
                   [--minimal | --no-minimal] [--skip-codex] [--skip-gemini]
                   [--skip-kiro] [--skip-vibe] [--skip-opencode] [--skip-skills]
-                  [--skip-qwen] [--with-t3 | --without-t3]
+                  [--skip-qwen] [--skip-zcode] [--with-t3 | --without-t3]
                   [--skip-claude-plugin] [--non-interactive] [--reconfigure] [--help]
        install.sh <tag>
 
@@ -142,7 +143,8 @@ Options:
                          --binary-only). Skips the CallDiff runtime, the
                          agent-terminal runtime, and every per-agent
                          integration (skills, hooks, slash commands, and config
-                         for Claude, Codex, OpenCode, Gemini, Kiro, and Vibe). No
+                         for Claude, Codex, OpenCode, Gemini, Kiro, Vibe,
+                         Qwen Code, and ZCode). No
                          persistent state is written outside $HOME/.local/bin
                          (a temp download file is still used and removed). Also
                          enabled by exporting PLANNOTATOR_MINIMAL=1.
@@ -179,10 +181,16 @@ Options:
                          install`, and the skills under ${QWEN_HOME:-~/.qwen}).
                          Env var: PLANNOTATOR_SKIP_QWEN_INSTALL; config key:
                          skipInstall.qwen.
+  --skip-zcode           Same opt-out for the ZCode integration (the commands,
+                         hooks and MCP server under ${ZCODE_HOME:-~/.zcode},
+                         and the plugin source in the Plannotator data folder).
+                         Env var: PLANNOTATOR_SKIP_ZCODE_INSTALL; config key:
+                         skipInstall.zcode.
   --skip-skills          Do not fetch or write the /plannotator-* skills and
                          slash commands (the sparse checkout that feeds Claude
-                         Code, ~/.agents, OpenCode, Gemini, Kiro, Vibe, and the
-                         Qwen Code extension), the extras, or the skill-scope
+                         Code, ~/.agents, OpenCode, Gemini, Kiro, Vibe, the
+                         Qwen Code extension, and ZCode's plugin source), the
+                         extras, or the skill-scope
                          cleanup sweeps. Nothing
                          already installed is removed. The binary, hooks, and
                          per-agent config still install. Use it where
@@ -379,6 +387,10 @@ while [ $# -gt 0 ]; do
             ;;
         --skip-qwen)
             SKIP_QWEN_FLAG=1
+            shift
+            ;;
+        --skip-zcode)
+            SKIP_ZCODE_FLAG=1
             shift
             ;;
         --skip-skills)
@@ -628,6 +640,8 @@ skip_opencode=0
 skip_opencode_source=""
 skip_qwen=0
 skip_qwen_source=""
+skip_zcode=0
+skip_zcode_source=""
 # skipInstall.skills is not an agent — it opts out of the skills/slash-command
 # checkout for every scope at once — but it shares the same three layers and
 # the same key region, so it rides along in the loop below.
@@ -663,7 +677,7 @@ if [ -f "$_config_dir/config.json" ]; then
         }' "$_config_dir/config.json" 2>/dev/null) || _skip_install_block=""
 fi
 if [ -n "$_skip_install_block" ]; then
-    for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do
+    for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do
         if printf '%s' "$_skip_install_block" | grep -q "\"$_agent\"[[:space:]]*:[[:space:]]*false"; then
             continue # explicit false is a veto, never a skip
         fi
@@ -692,6 +706,10 @@ if [ -n "$_skip_install_block" ]; then
                 qwen)
                     skip_qwen=1
                     skip_qwen_source="config skipInstall.qwen"
+                    ;;
+                zcode)
+                    skip_zcode=1
+                    skip_zcode_source="config skipInstall.zcode"
                     ;;
                 skills)
                     skip_skills=1
@@ -767,6 +785,16 @@ case "${PLANNOTATOR_SKIP_QWEN_INSTALL:-}" in
         skip_qwen_source=""
         ;;
 esac
+case "${PLANNOTATOR_SKIP_ZCODE_INSTALL:-}" in
+    1|true|yes|TRUE|YES|True|Yes)
+        skip_zcode=1
+        skip_zcode_source="PLANNOTATOR_SKIP_ZCODE_INSTALL"
+        ;;
+    0|false|no|FALSE|NO|False|No)
+        skip_zcode=0
+        skip_zcode_source=""
+        ;;
+esac
 case "${PLANNOTATOR_SKIP_SKILLS_INSTALL:-}" in
     1|true|yes|TRUE|YES|True|Yes)
         skip_skills=1
@@ -810,6 +838,10 @@ fi
 if [ "$SKIP_QWEN_FLAG" -eq 1 ]; then
     skip_qwen=1
     skip_qwen_source="--skip-qwen"
+fi
+if [ "$SKIP_ZCODE_FLAG" -eq 1 ]; then
+    skip_zcode=1
+    skip_zcode_source="--skip-zcode"
 fi
 if [ "$SKIP_SKILLS_FLAG" -eq 1 ]; then
     skip_skills=1
@@ -1370,6 +1402,7 @@ write_install_flags() {
     [ "$SKIP_VIBE_FLAG" = "1" ] && _if_add skip-vibe
     [ "$SKIP_OPENCODE_FLAG" = "1" ] && _if_add skip-opencode
     [ "$SKIP_QWEN_FLAG" = "1" ] && _if_add skip-qwen
+    [ "$SKIP_ZCODE_FLAG" = "1" ] && _if_add skip-zcode
     [ "$SKIP_SKILLS_FLAG" = "1" ] && _if_add skip-skills
     [ "$SKIP_CLAUDE_PLUGIN_FLAG" = "1" ] && _if_add skip-claude-plugin
     _if_path="$_config_dir/install-flags.json"
@@ -1502,6 +1535,26 @@ if [ -d "$QWEN_DIR" ]; then
         [ -f "$QWEN_DIR/installation_id" ] || [ -d "$QWEN_DIR/projects" ] ||
         [ -d "$QWEN_DIR/extensions" ]; then
         qwen_available=1
+    fi
+fi
+
+# ZCode keeps its user state in $ZCODE_HOME when set, else ~/.zcode. Like
+# Qwen, detection requires that folder, so an unrelated `zcode` on PATH never
+# gains a ~/.zcode. The folder alone is not enough (ZCode's preinstalled tools
+# create it); ZCode writes cli/config.json on first launch, so it also needs
+# that file or a zcode binary on PATH. The plugin's hooks and commands are
+# installed into this folder.
+case "${ZCODE_HOME:-}" in
+    "") ZCODE_DIR="$HOME/.zcode" ;;
+    "~") ZCODE_DIR="$HOME" ;;
+    "~/"*) ZCODE_DIR="$HOME/${ZCODE_HOME#??}" ;;
+    /*) ZCODE_DIR="$ZCODE_HOME" ;;
+    *) ZCODE_DIR="$PWD/$ZCODE_HOME" ;;
+esac
+zcode_available=0
+if [ -d "$ZCODE_DIR" ]; then
+    if command -v zcode >/dev/null 2>&1 || [ -f "$ZCODE_DIR/cli/config.json" ]; then
+        zcode_available=1
     fi
 fi
 
@@ -3088,7 +3141,7 @@ checkout_failed=0
     fi
     cd repo || exit 1
     if [ "$sparse_clone" -eq 1 ]; then
-        if ! git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code 2>"$git_err"; then
+        if ! git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code apps/zcode 2>"$git_err"; then
             surface_git_error
             exit 1
         fi
@@ -3195,6 +3248,14 @@ checkout_failed=0
         cp -R apps/qwen-code/extension "$skills_tmp/qwen-extension" 2>/dev/null || rm -rf "$skills_tmp/qwen-extension"
     fi
 
+    # ZCode's plugin source (commands, hooks, MCP, skill) travels out of this
+    # subshell for the integration step below. With --skip-skills the checkout
+    # never runs, so that step writes only the config hooks and MCP server.
+    if [ "$zcode_available" -eq 1 ] && [ "$skip_zcode" -eq 0 ] && [ -d "apps/zcode" ]; then
+        rm -rf "$skills_tmp/zcode-source"
+        cp -R apps/zcode "$skills_tmp/zcode-source" 2>/dev/null || rm -rf "$skills_tmp/zcode-source"
+    fi
+
     # Vibe — hand-maintained skills (origin baked in) plus the single-sourced
     # knowledge skill. A Vibe opt-out (#1178) leaves $VIBE_HOME entirely
     # untouched. VIBE_HOME is resolved above alongside the Vibe detection.
@@ -3215,6 +3276,62 @@ checkout_failed=0
         echo "Installed Vibe skills to ${VIBE_SKILLS_DIR}/"
     fi
 ) || checkout_failed=1
+# --- ZCode (Desktop and CLI) support ---
+# ZCode reads user-scope commands from $ZCODE_DIR/commands and runs hooks/MCP
+# servers configured in $ZCODE_DIR/cli/config.json. A Desktop install has no
+# zcode CLI on PATH, so the hooks are written here with the binary's absolute
+# path instead of asking the person to add a marketplace. The plugin source is
+# kept under the Plannotator data folder for marketplace installs and updates.
+# Like the Qwen Code extension step, this never fails the install: it runs as
+# a function called with `|| true` (set -e does not apply inside it), and
+# `zcode-install` creates the folders it writes into itself.
+install_zcode_if_present() {
+    [ "$zcode_available" -eq 1 ] || return 0
+    if [ "$skip_zcode" -eq 1 ]; then
+        echo ""
+        echo "ZCode: detected, skipped (${skip_zcode_source})."
+        echo "No files under ${ZCODE_DIR} were written or removed."
+        return 0
+    fi
+    if ! "$INSTALL_DIR/plannotator" zcode-install --help </dev/null >/dev/null 2>&1; then
+        echo ""
+        echo "This Plannotator release predates the ZCode integration; nothing was written for ZCode."
+        return 0
+    fi
+    ZCODE_CONFIG="$ZCODE_DIR/cli/config.json"
+    ZCODE_COMMANDS_DIR="$ZCODE_DIR/commands"
+    ZCODE_PLUGIN_DIR="$_config_dir/zcode-plugin"
+    ZCODE_SOURCE="$skills_tmp/zcode-source"
+    PLANNOTATOR_BIN="${INSTALL_DIR}/plannotator"
+
+    # One writer for all three installers: the binary itself. It merges the
+    # hooks and MCP server, copies the commands (only over files carrying
+    # the Plannotator marker) and keeps the plugin source current.
+    zcode_args=(
+        zcode-install
+        --config "$ZCODE_CONFIG"
+        --binary "$PLANNOTATOR_BIN"
+    )
+    if [ "$skip_skills" -eq 1 ]; then
+        echo "ZCode commands and plugin source skipped (${skip_skills_source})."
+    else
+        if [ -d "$ZCODE_SOURCE/commands" ]; then
+            zcode_args+=(--commands-source "$ZCODE_SOURCE/commands" --commands-dest "$ZCODE_COMMANDS_DIR")
+        else
+            echo "ZCode commands are not in this checkout; skipped the command files." >&2
+        fi
+        if [ -d "$ZCODE_SOURCE" ]; then
+            zcode_args+=(--plugin-source "$ZCODE_SOURCE" --plugin-dest "$ZCODE_PLUGIN_DIR")
+        fi
+    fi
+
+    if ! "$PLANNOTATOR_BIN" "${zcode_args[@]}" </dev/null; then
+        echo "ZCode setup did not complete; see the message above. ${ZCODE_CONFIG} was left as it was." >&2
+    fi
+    return 0
+}
+install_zcode_if_present || true
+
 
 # --- Qwen Code extension (only when Qwen Code is detected) ---
 # The extension (apps/qwen-code/extension: the plan-review hook on

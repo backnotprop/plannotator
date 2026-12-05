@@ -51,6 +51,9 @@ plannotator/
 │   ├── qwen-code/                # Qwen Code integration source (see "Qwen Code plan review" in plan-review.md)
 │   │   ├── extension/            # The `plannotator` Qwen extension: hooks/hooks.json (PermissionRequest on exit_plan_mode, PreToolUse on enter_plan_mode); no skills
 │   │   └── skills/               # Qwen-specific review, annotate, last (run with is_background; copied to $QWEN_HOME/skills, where they win over the ~/.agents/skills copies)
+│   ├── zcode/                    # ZCode Desktop + CLI plugin source (see "ZCode plan review" in plan-review.md): .zcode-plugin/plugin.json, hooks/hooks.json (process hooks), commands, Inbox .mcp.json
+│   │   ├── commands/             # /plannotator-review, -annotate, -last, -inbox with PLANNOTATOR_ORIGIN baked in through --origin zcode
+│   │   └── skills/               # A short ZCode knowledge skill, shipped with the plugin (the installers copy commands, not skills, into ~/.zcode)
 │   ├── kiro-cli/                 # Kiro CLI integration source (consumed by scripts/install.sh; auto-detected via ~/.kiro)
 │   │   ├── agents/plannotator.json   # Example Kiro custom agent
 │   │   └── skills/               # Kiro-specific skill packages (review, annotate); setup-goal + visual-explainer install from apps/skills/extra
