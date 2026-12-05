@@ -10,10 +10,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseUsageReport } from "@plannotator/core/usage-metrics";
+import { parseUsageReport, USAGE_INBOX_CAPS, type UsageInboxCap } from "@plannotator/core/usage-metrics";
+import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type PlannotatorConfig } from "@plannotator/shared/config";
 import { buildUsageReport } from "@plannotator/shared/usage-report";
 import { createInboxUsage } from "./inbox-usage";
-import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, UsageFactsBudgetError, type UsageFactsStore, usageAgentKind } from "./inbox-usage-facts";
+import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, UsageFactsBudgetError, type UsageFactsStore, usageAgentKind, usageInboxCaps } from "./inbox-usage-facts";
 
 const DAY = "2026-11-30";
 const SECRETS = ["harbor", "Charlie Dunn", "/Users/someone/fern-api", "fix the ledger bug", "release-2026", "sess-9f3e", "evil-host"];
@@ -126,6 +127,28 @@ describe("inboxUsageFacts", () => {
   test("the checklist counts as on until the person turns it off", () => {
     expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: false }) })["inbox.caps.checklist"]).toBe(0);
     expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: true }) })["inbox.caps.checklist"]).toBe(1);
+  });
+
+  test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
+    const names = Object.keys(EXPERIMENTAL_FEATURES) as ExperimentalFeature[];
+    const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
+    const onCaps = (config: PlannotatorConfig, env: NodeJS.ProcessEnv) => {
+      const caps = usageInboxCaps(config, env, "darwin");
+      return names.map(capOf).filter((c) => caps[c]);
+    };
+    // A feature added to EXPERIMENTAL_FEATURES without a usage switch fails here.
+    for (const name of names) expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: true });
+    expect(onCaps({}, {})).toEqual([]);
+    for (const name of names) {
+      const saved: PlannotatorConfig = { experimental: { [EXPERIMENTAL_FEATURES[name]]: true } };
+      expect({ name, on: onCaps(saved, {}) }).toEqual({ name, on: [capOf(name)] });
+      expect({ name, on: onCaps({}, { PLANNOTATOR_EXPERIMENTAL: ` ${name.toUpperCase()} ` }) }).toEqual({ name, on: [capOf(name)] });
+      expect({ name, on: onCaps(saved, { PLANNOTATOR_EXPERIMENTAL: `-${name}` }) }).toEqual({ name, on: [] });
+      // And it reaches the report the Worker reads.
+      const facts = inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => saved });
+      const body = JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), facts));
+      expect(parseUsageReport(body, "2026-12-01")?.facts).toContainEqual([`inbox.caps.${capOf(name)}`, "1"]);
+    }
   });
 
   test("agent hosts fold into the fixed kinds", () => {
