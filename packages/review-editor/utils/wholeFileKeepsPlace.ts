@@ -147,8 +147,8 @@ export function keepPlace(view: KeptView, root: HTMLElement, page: HTMLElement, 
     const beside = laidOut(line + 1) ?? laidOut(line - 1);
     return top !== null && beside !== null && Math.abs(top - beside) < 0.5 ? near : line;
   };
-  // Read while nothing is drawn yet for the new layout: CodeView's layout, not the rows (they are drawn for where CodeView
-  // last thought the page was, and in WebKit their boxes can lag here by a few pixels).
+  // From CodeView's layout, not the drawn rows: those are drawn for where CodeView last thought the page was, and in
+  // WebKit a row's box read here can be a few pixels from where it is painted.
   const put = () => {
     quiet = 0;
     const top = laidOut(lineToKeep());
