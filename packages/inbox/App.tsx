@@ -19,7 +19,7 @@ import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvider';
-import { WarmCodeHighlight } from './components/WarmCodeHighlight';
+import { useFirstListShown, WindowWarmups } from './firstListGate';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
@@ -41,7 +41,6 @@ import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
-import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { TIP_DELAY_MS } from './components/Tip';
 import { configStore } from '@plannotator/ui/config';
@@ -480,6 +479,7 @@ function Inbox() {
     const promise = new Promise<void>((r) => (resolve = r));
     firstList.current = { done: false, promise, resolve, tried: new Promise<void>((r) => (settle = r)), settle: () => settle() };
   }
+  useFirstListShown(firstList.current.tried);
   /**
    * A row action's result, drawn the moment it is pressed while its write is on its way (rowActions.ts): Mark read's
    * and Archive's row state, a Star's pin. Its pending mutation is the drawing (data/actions/rows.ts): taken away when
@@ -6140,12 +6140,12 @@ export function InboxApp() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="system">
-        <WarmCodeHighlight />
-        <WarmWindowParts />
         {/* Every tooltip in the window (Tip): 150 ms to open, and the next one at once within 400 ms. */}
         <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS} disableHoverableContent>
           <AccountsProvider>
-            <Inbox />
+            <WindowWarmups>
+              <Inbox />
+            </WindowWarmups>
           </AccountsProvider>
         </TooltipProvider>
       </ThemeProvider>

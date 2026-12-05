@@ -22,7 +22,7 @@ import {
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { Tip } from './Tip';
 import { pickWords } from './ReplacedQuestion';
-import { decideThreadLabel } from '../decisions/entry';
+import { decideEntryShown, decideThreadLabel } from '../decisions/entry';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
 
@@ -47,12 +47,26 @@ export interface OpenQuestionsReask {
  * Decision mode's one way in (experimental, approval "inbox-decision-mode",
  * thread only since the owner's 2026-10-27 call): "Decide these N", the
  * list's first row. The caller passes it only while decision mode is on and
- * two or more of this thread's decisions wait (`decideEntryShown`).
+ * two or more of this thread's decisions wait (`decideEntryShown`), or while
+ * the decisions read has not landed yet (`count` null).
  */
 export interface OpenQuestionsDecide {
-  /** The thread's decisions in the queue (the projection's, for this thread). */
-  count: number;
+  /**
+   * The thread's decisions in the queue (the projection's, for this thread). Null: the window's decisions read is
+   * still on its way, and the list's own questions and action items stand in (`decideCountOf`).
+   */
+  count: number | null;
   onDecide: () => void;
+}
+
+/**
+ * The entry's count: the read's, else the list's own questions and action items. The read counts a thread by the same
+ * rule as the list (core's `inboxQuestionWaitsOnPerson`, live agent messages), so the entry is in the menu from its
+ * first frame and the read, when it lands, finds the same count in the same slot. 0: no entry.
+ */
+export function decideCountOf(decide: OpenQuestionsDecide | null, listed: number): number {
+  const count = decide ? (decide.count ?? listed) : 0;
+  return decideEntryShown(count) ? count : 0;
 }
 
 export interface OpenQuestionsButtonProps {
@@ -139,6 +153,7 @@ export function skipRowWords(skip: OpenQuestionsSkip): string {
  */
 export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, onPane = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null }: OpenQuestionsButtonProps) {
   const [open, setOpen] = useState(false);
+  const decideCount = decideCountOf(decide, questions.length + actions.length);
   /** Select mode (approval "oq-skip-select"): rows are checkboxes; ticks save nothing until the bar's button. */
   const [selecting, setSelecting] = useState(false);
   const [tickedIds, setTickedIds] = useState<ReadonlySet<string>>(new Set());
@@ -500,12 +515,12 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
               </>
             )}
             {/* Decision mode's way in: the same dialog, scoped to this thread. Not while choosing what to skip. */}
-            {decide && !selecting && (
+            {decide && decideCount > 0 && !selecting && (
               <>
                 <Menu.Item
                   className="ib-oq-decide"
                   data-thread-decide=""
-                  label={decideThreadLabel(decide.count, questions.length)}
+                  label={decideThreadLabel(decideCount, questions.length)}
                   aria-haspopup="dialog"
                   onClick={() => {
                     // Focus goes into the dialog, not back to the button (the dialog puts it back when it closes).
@@ -515,7 +530,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                   }}
                 >
                   <Icon name="todo" size={15} />
-                  <span>{decideThreadLabel(decide.count, questions.length)}</span>
+                  <span>{decideThreadLabel(decideCount, questions.length)}</span>
                   <Icon name="chevR" size={15} />
                 </Menu.Item>
                 <Menu.Separator className="ib-oq-sep" />

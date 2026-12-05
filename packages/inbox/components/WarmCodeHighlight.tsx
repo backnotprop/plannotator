@@ -5,7 +5,7 @@
  * A thread read waits for its fences' grammars before it draws
  * (threadDrawReady.ts), so no fence paints plain; this keeps that wait short
  * and keeps a light/dark switch from painting the fences on screen plain.
- * Once the window is idle it attaches one small grammar (JSON) in the palette's
+ * In its turn after the first list read (the window's warm-up queue, warmQueue.ts) it attaches one small grammar (JSON) in the palette's
  * light and dark fence themes, which brings the highlighter and both themes; a
  * thread with code in another language then waits only for its own grammar,
  * and a switch finds its theme already in. It runs again when the palette
@@ -13,12 +13,13 @@
  * nothing.
  */
 
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { useFenceTheme } from '@plannotator/ui/hooks/useFenceTheme';
 import { ensureHighlight } from '@plannotator/ui/utils/codeHighlight';
 import { resolveFenceTheme, resolveSyntaxTheme } from '@plannotator/ui/utils/syntaxTheme';
 import { setDiffThemes, setThreadFenceTheme } from '../threadDrawReady';
+import { useWarmTurn } from '../warmTurn';
 
 /** The grammar attached with the themes: small, and common in agents' messages. */
 const WARM_LANG = 'json';
@@ -33,19 +34,27 @@ export function WarmCodeHighlight() {
     setThreadFenceTheme(theme);
     setDiffThemes(resolveSyntaxTheme(colorTheme, mode));
   }, [theme, colorTheme, mode]);
+  // Its turn in the window's queue (warmQueue.ts, last): the queue already waited for an idle moment, so the first
+  // warm goes at once and ends the turn when all three are in; a palette change later waits for one itself.
+  const turn = useWarmTurn('highlight');
+  const warmed = useRef(false);
   useEffect(() => {
-    const warm = () => {
+    if (!turn.go) return;
+    const run = () => {
+      warmed.current = true;
       // The theme on screen first: the one the next thread draws in.
-      void ensureHighlight(WARM_LANG, theme).then(() => {
-        for (const mode of ['light', 'dark'] as const) void ensureHighlight(WARM_LANG, resolveFenceTheme(colorTheme, mode));
-      });
+      void ensureHighlight(WARM_LANG, theme)
+        .then(() => Promise.all((['light', 'dark'] as const).map((each) => ensureHighlight(WARM_LANG, resolveFenceTheme(colorTheme, each)))))
+        .catch(() => {})
+        .finally(turn.done);
     };
+    if (!warmed.current) return run();
     if (typeof requestIdleCallback === 'function') {
-      const id = requestIdleCallback(warm, { timeout: 2000 });
+      const id = requestIdleCallback(run, { timeout: 2000 });
       return () => cancelIdleCallback(id);
     }
-    const id = setTimeout(warm, 500);
+    const id = setTimeout(run, 500);
     return () => clearTimeout(id);
-  }, [theme, colorTheme]);
+  }, [theme, colorTheme, turn.go, turn.done]);
   return null;
 }

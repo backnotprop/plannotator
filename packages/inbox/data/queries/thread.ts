@@ -4,12 +4,14 @@ import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP, THREAD_KEEP_MS } from '../client';
 import { inboxKeys } from '../keys';
+import { holdWarmups } from '../../warmQueue';
 
 const readsOut = new Map<string, number>();
 
+/** A thread's read; the window's warm-ups start nothing new while it is on its way (warmQueue.ts). */
 export function readThread(threadId: string, timeoutMs: number, signal?: AbortSignal): Promise<ThreadModel> {
   readsOut.set(threadId, (readsOut.get(threadId) ?? 0) + 1);
-  return inboxApi.thread(threadId, timeoutMs, signal).finally(() => {
+  return holdWarmups(inboxApi.thread(threadId, timeoutMs, signal)).finally(() => {
     const left = (readsOut.get(threadId) ?? 1) - 1;
     if (left > 0) readsOut.set(threadId, left);
     else readsOut.delete(threadId);

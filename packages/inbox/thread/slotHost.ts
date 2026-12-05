@@ -90,7 +90,8 @@ export interface ThreadSlotHost {
   onPickSaves: (ids: ReadonlySet<string>, paneClosed: boolean | undefined, threadId: string | null) => void;
   afterWrite: () => Promise<void>;
   rowPatches: ReadonlyMap<string, { read_at?: unknown }>;
-  decideInThread: (threadId: string) => ThreadPaneProps['decide'];
+  /** `messages`: the thread as read, which stands in for its count until the decisions read lands (useDecideSitting). */
+  decideInThread: (threadId: string, messages?: InboxThread['messages']) => ThreadPaneProps['decide'];
   searchLanding: RefObject<SearchLanding | null>;
   decideLanding: RefObject<{ messageId: string; questionKey: string } | null>;
   landed: () => void;
