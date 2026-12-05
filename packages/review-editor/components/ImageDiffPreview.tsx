@@ -6,7 +6,7 @@ import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
 import { peekImageSizes } from './image-diff/imageSizes';
-import { failingImageSide, failingSides, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
+import { failingImageSide, failingSides, IMAGE_LOADING_BOX_HEIGHT, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
 import { IMAGE_ERROR_ROW_CLASS, IMAGE_META_ROW_CLASS, imageMetaRowHeight, ONION_SLIDER_CLASS, SIZES_DIFFER_CLASS } from './image-diff/metaRow';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
@@ -202,7 +202,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   if (shown === 'too-large') return <>{tooLargeFallback}</>;
 
   const sideLabel = (side: ReviewImageSide) => (unchanged ? 'Image' : status === 'added' ? 'Added' : status === 'deleted' ? 'Deleted' : side === 'old' ? 'Before' : 'After');
-  const reserve = layout ? undefined : { height: Math.min(maxHeight, 160) };
+  const reserve = layout ? undefined : { height: Math.min(maxHeight, IMAGE_LOADING_BOX_HEIGHT) };
   // Placeholders take exactly the room the loaded picture (or its error line) will.
   const scrollbar = scrollbarThickness();
   const boxHeight = (columnWidth: number) => (layout ? imageViewportHeight(layout.stage, columnWidth, maxHeight, scrollbar) : 0);
@@ -260,7 +260,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             {label}: {describeImageError(state.error)}
           </p>
         ) : (
-          <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
+          <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, IMAGE_LOADING_BOX_HEIGHT) }} aria-label="Loading image" />
         )}
         {/* One line: its pieces are unbreakable and nothing between them is a break opportunity. */}
         <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>

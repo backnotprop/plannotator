@@ -22,6 +22,8 @@ export const IMAGE_PREVIEW_PADDING = 25;
 export const IMAGE_CAPTION_HEIGHT = 24;
 export const IMAGE_LABEL_ROW_HEIGHT = 24;
 export const IMAGE_ROW_GAP = 12;
+/** A side's loading box while its picture's size is not known. */
+export const IMAGE_LOADING_BOX_HEIGHT = 160;
 
 /** A Git LFS pointer change whose two pointers name the same object ("contents unchanged", nothing to read). */
 export function isLfsUnchangedPatch(patch: string): boolean {
@@ -75,6 +77,22 @@ export function failingImageSide(entry: ImageSizes[string] | undefined, side: Re
 }
 
 /**
+ * The height an image card's preview takes while the sizes answer has not come
+ * yet: one column of loading boxes, each with its caption line, and the reason
+ * line of a side the patch already says is over the limit. Undefined when every
+ * side is over the limit (the card is the oversized notice instead).
+ */
+export function imageLoadingHeight(status: DiffFileStatus, patch?: string): number | undefined {
+  const sides = sidesFor(status);
+  const tooLarge = knownTooLarge(patch);
+  const over = sides.filter((side) => tooLarge[side] !== undefined).length;
+  if (over === sides.length) return undefined;
+  const errorRow = imageErrorRowHeight() + IMAGE_CAPTION_HEIGHT;
+  const loading = IMAGE_LOADING_BOX_HEIGHT + IMAGE_CAPTION_HEIGHT;
+  return IMAGE_PREVIEW_PADDING + over * errorRow + (sides.length - over) * loading + (sides.length - 1) * IMAGE_ROW_GAP;
+}
+
+/**
  * The height an image card's preview takes once drawn, from the sizes alone,
  * at content width `width`. Undefined when the sizes cannot say.
  * Must match ImageDiffPreview row for row.
@@ -92,13 +110,15 @@ export function imagePreviewHeight(options: {
   differences?: boolean;
   /** The server previews Git LFS images (`lfsImagePreviewAvailable`). */
   lfs?: boolean;
+  /** The sizes answer for this snapshot is still to come: a card it has not sized yet draws its loading boxes. */
+  pending?: boolean;
 }): number | undefined {
   const { sizes, status, width } = options;
   const scrollbar = options.scrollbar ?? 0;
   if (width <= 0) return undefined;
   // Both pointers name one object: no picture is read, the card is its one caption line.
   if (options.lfs && options.patch && isLfsUnchangedPatch(options.patch)) return IMAGE_PREVIEW_PADDING + IMAGE_CAPTION_HEIGHT;
-  if (!sizes) return undefined;
+  if (!sizes) return options.pending ? imageLoadingHeight(status, options.patch) : undefined;
   const sideSize = (side: ReviewImageSide): Size | null => {
     const entry = sizes[side];
     return entry?.width && entry.height ? { width: entry.width, height: entry.height } : null;

@@ -472,6 +472,51 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     expect(lastHeight(image)).toBe(500);
   });
 
+  test('a card never drawn whose hint goes away (its loading stand-in, when the late sizes say no side can be shown) is its bare header again', async () => {
+    installLayout();
+    const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    viewerItems.set(imageFile.path, { instance: image });
+    // Sizes still to come: laid out at the loading boxes it will draw.
+    await render({ renderImagePreview, headerHeightHint: hintOf(437) });
+    expect(lastHeight(image)).toBe(437);
+
+    // The sizes answer: nothing to preview (it will draw its pointer diff), so no hint at all.
+    await rerender({ renderImagePreview, headerHeightHint: () => undefined });
+    expect(lastHeight(image)).toBe(FILE_HEADER_HEIGHT);
+  });
+
+  test('late sizes replacing a loading stand-in leave an off-screen card at what it measured, so nothing above the reader re-lays out', async () => {
+    installLayout();
+    const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    viewerItems.set(imageFile.path, { instance: image });
+    await render({ renderImagePreview, headerHeightHint: hintOf(437), provisionalHintPaths: new Set([imageFile.path]) });
+    // Drawn, its pictures loaded: it measured its real height, then left the screen.
+    previewHeaderHeight = 300;
+    await mountHeader(imageFile.path);
+    postRender(imageFile.path, image);
+    expect(lastHeight(image)).toBe(300);
+    await unmountHeader();
+
+    // The sizes answer: a real hint replaces the stand-in; the measurement stands.
+    await rerender({ renderImagePreview, headerHeightHint: hintOf(296) });
+    expect(lastHeight(image)).toBe(300);
+  });
+
+  test('a card whose hint goes away after it was drawn keeps what it measured', async () => {
+    installLayout();
+    const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    viewerItems.set(imageFile.path, { instance: image });
+    await render({ renderImagePreview, headerHeightHint: hintOf(437) });
+    previewHeaderHeight = 520;
+    await mountHeader(imageFile.path);
+    postRender(imageFile.path, image);
+    expect(lastHeight(image)).toBe(520);
+    await unmountHeader();
+
+    await rerender({ renderImagePreview, headerHeightHint: () => undefined });
+    expect(lastHeight(image)).toBe(520);
+  });
+
   test('Collapse all then Expand all off screen: the card is its header while folded and its picture height once open', async () => {
     installLayout();
     const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };

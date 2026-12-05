@@ -82,6 +82,11 @@ export function useImageSizes(snapshotId: string | undefined): ImageSizes | unde
 
 const settled = (snapshotId: string) => loaded.has(snapshotId) && !partial.has(snapshotId);
 
+/** The sizes for this snapshot are still to come (none yet, or the diff brought only some). */
+export function imageSizesPending(snapshotId: string | undefined): boolean {
+  return !!snapshotId && !settled(snapshotId);
+}
+
 export function useImageSizesReady(snapshotId: string | undefined, needed: boolean): boolean {
   const [ready, setReady] = useState(() => !needed || !snapshotId || settled(snapshotId));
   useEffect(() => {

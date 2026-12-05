@@ -86,3 +86,30 @@ describe('the reserved height of a picture card is what it becomes', () => {
     expect(imagePreviewHeight({ ...card, zoom: 'actual', status: 'modified', sizes: { old: tall, new: tall }, scrollbar: 15 })).toBe(25 + 480 + 24);
   });
 });
+
+describe('sizes still to come: a card is laid out at the loading boxes it draws, so its first frame does not grow it', () => {
+  const card = { ...base, width: 1128, dpr: 1, pending: true };
+  const stub = (sides: string) => ['diff --git a/harbor/photo.png b/harbor/photo.png', '#plannotator-oversized-file', `#plannotator-file-bytes ${sides}`, ''].join('\n');
+
+  test('two sides: two 160 px loading boxes stacked, each with its caption line, and the row gap', () => {
+    expect(imagePreviewHeight({ ...card, status: 'modified', sizes: undefined })).toBe(25 + 2 * (160 + 24) + 12);
+    // The same at a narrow width: before the sizes nothing is side by side.
+    expect(imagePreviewHeight({ ...card, width: 448, status: 'modified', sizes: undefined })).toBe(25 + 2 * (160 + 24) + 12);
+  });
+
+  test('one side (added or deleted): one loading box and its caption', () => {
+    expect(imagePreviewHeight({ ...card, status: 'added', sizes: undefined })).toBe(25 + 160 + 24);
+    expect(imagePreviewHeight({ ...card, status: 'deleted', sizes: undefined })).toBe(25 + 160 + 24);
+  });
+
+  test('a side the patch already says is over the limit is its reason line from the first frame; all sides over it is the notice, no preview', () => {
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch: stub(`old=900 new=${11 * 1024 * 1024}`), sizes: undefined })).toBe(25 + (64 + 24) + 12 + (160 + 24));
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch: stub(`old=${11 * 1024 * 1024} new=${12 * 1024 * 1024}`), sizes: undefined })).toBeUndefined();
+  });
+
+  test('known sizes win over the stand-in, and once the sizes have answered a card they left out has no height to reserve', () => {
+    const chart = { bytes: 5000, width: 640, height: 300 };
+    expect(imagePreviewHeight({ ...card, status: 'added', sizes: { new: chart } })).toBe(25 + 300 + 24);
+    expect(imagePreviewHeight({ ...card, pending: false, status: 'modified', sizes: undefined })).toBeUndefined();
+  });
+});

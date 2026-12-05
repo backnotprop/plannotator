@@ -10,7 +10,7 @@ import { ImageViewMenu } from '../../components/image-diff/ImageViewMenu';
 import { differencesSupported } from '../../components/image-diff/differences';
 import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
 import { useSvgViews } from '../../components/image-diff/SvgViews';
-import { useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
+import { imageSizesPending, useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
 import { failingSides, imagePreviewHeight, scrollbarThickness } from '../../components/image-diff/previewHeight';
 import { sidesFor } from '../../components/image-diff/useImageSides';
 import { useImageDiffSettings } from '../../components/image-diff/imageDiffSettings';
@@ -242,13 +242,22 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
         scrollbar: scrollbarThickness(),
         differences: imageSettings.differences && differencesSupported(),
         lfs: state.lfsImagePreviewAvailable,
+        // Sizes still to come: the card's loading boxes, so its first frame does not grow it under the reader.
+        pending: imageSizesPending(snapshotId),
       });
       return preview == null ? undefined : (compact ? COMPACT_FILE_HEADER_HEIGHT : FILE_HEADER_HEIGHT) + preview;
     },
-    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, imageSettings.mode, imageSettings.zoom, imageSettings.differences, state.lfsImagePreviewAvailable],
+    [hasImages, paneWidth, filesByPath, imageSizes, snapshotId, compact, svgVersion, imageSettings.mode, imageSettings.zoom, imageSettings.differences, state.lfsImagePreviewAvailable],
   );
   // A code-only diff passes none, so its list keeps no width observer.
   const headerHeightHint = hasImages ? pictureHeaderHeightHint : undefined;
+  // Pictures the sizes have not reached yet: their hint is the loading stand-in.
+  const provisionalHintPaths = useMemo(() => {
+    const paths = new Set<string>();
+    if (!hasImages || !imageSizesPending(snapshotId)) return paths;
+    for (const file of state.files) if (!imageSizes?.[file.path]) paths.add(file.path);
+    return paths;
+  }, [hasImages, snapshotId, imageSizes, state.files]);
   if (!imageSizesReady) return null;
 
   if (state.filteredDiffFiles?.length === 0 && state.onClearFileFilter) {
@@ -343,6 +352,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       onAddSuggestionsForFile={state.onAddSuggestionsForFile}
       onAddEditorCommentForFile={state.onAddEditorCommentForFile}
       headerHeightHint={headerHeightHint}
+      provisionalHintPaths={provisionalHintPaths}
     />
     </>
   );

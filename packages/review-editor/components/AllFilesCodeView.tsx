@@ -296,6 +296,8 @@ export interface AllFilesCodeViewProps {
   renderPackageChanges?: (args: { file: DiffFile; onHeightChange: () => void }) => React.ReactNode;
   renderImageViewControl?: (args: { file: DiffFile; iconOnly: boolean; touch: boolean }) => React.ReactNode;
   headerHeightHint?: HeaderHeightHint;
+  /** Files whose hint is a loading stand-in (their picture sizes are still to come): what such a card measured outranks the hint that replaces it. */
+  provisionalHintPaths?: ReadonlySet<string>;
   /**
    * Rendered Markdown previews. A previewed Markdown file shows its card in
    * the header slot (measured like an image preview) and its item's diff is
@@ -957,6 +959,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   renderImageViewControl,
   renderPackageChanges,
   headerHeightHint,
+  provisionalHintPaths,
   markdownPreview,
   compactTouchLayout,
   onLineSelection,
@@ -1465,6 +1468,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   );
   const headerHeightHintsRef = useRef(headerHeightHints);
   headerHeightHintsRef.current = headerHeightHints;
+  const provisionalHintPathsRef = useRef(provisionalHintPaths);
+  provisionalHintPathsRef.current = provisionalHintPaths;
   const measuredHeaderItemIds = useMemo(() => {
     if (previewItemIds.size === 0 && hostFileNotesByPath.size === 0 && headerHeightHints.size === 0) return imagePreviewItemIds;
     const ids = new Set([...imagePreviewItemIds, ...previewItemIds, ...headerHeightHints.keys()]);
@@ -2134,32 +2139,55 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // enters as a bare header and grows, dropping everything below it.
   const identityRef = useRef(identity);
   identityRef.current = identity;
-  const seededHintsRef = useRef<{ hints: ReadonlyMap<string, number>; viewer: object; identity: ItemIdentity } | null>(null);
+  const seededHintsRef = useRef<{ hints: ReadonlyMap<string, number>; viewer: object; identity: ItemIdentity; provisional: ReadonlySet<string> } | null>(null);
   /** Header slots on screen now (each has its ResizeObserver): these re-measure themselves. */
   const headerObserversRef = useRef(new Map<string, ResizeObserver>());
   const seedHintedHeaderMetrics = useCallback(() => {
     const viewer = viewerRef.current?.getInstance();
     const hints = headerHeightHintsRef.current;
     const currentIdentity = identityRef.current;
-    if (viewer == null || hints.size === 0) return;
     const seeded = seededHintsRef.current;
+    if (viewer == null || (hints.size === 0 && !seeded?.hints.size)) return;
     if (seeded && seeded.hints === hints && seeded.viewer === viewer && seeded.identity === currentIdentity) return;
     // A card whose hint changed (the list width, the picture settings or its
     // sizes) and that is not drawn now would keep the height measured under
     // the old one and jump when scrolled back to: let the fresh hint apply. A
     // drawn card re-measures itself. A card whose hint is the same keeps its
     // measurement (it may hold what no hint knows, such as comments).
+    // A card whose hint is gone (a loading stand-in the sizes answer replaced
+    // with nothing: its Git LFS sides cannot be shown) and that is not drawn
+    // now drops the stand-in it was laid out at; what it measured stays.
+    // Stand-ins replaced by the sizes: a card already measured keeps that (as
+    // with no hints before them), so nothing drawn above the reader re-lays out.
+    const dropped: string[] = [];
     if (seeded && seeded.hints !== hints) {
       for (const [itemId, hint] of hints) {
-        if (seeded.hints.get(itemId) === hint) continue;
+        if (seeded.hints.get(itemId) === hint || seeded.provisional.has(itemId)) continue;
         if (headerObserversRef.current.has(itemId)) continue;
         measuredHeaderHeightsRef.current.delete(itemId);
         measuredHeaderOnceRef.current.delete(itemId);
       }
+      for (const itemId of seeded.hints.keys()) {
+        if (!hints.has(itemId) && !headerObserversRef.current.has(itemId)) dropped.push(itemId);
+      }
     }
-    seededHintsRef.current = { hints, viewer, identity: currentIdentity };
+    const provisionalPaths = provisionalHintPathsRef.current;
+    const provisional = new Set<string>();
+    if (provisionalPaths?.size) {
+      for (const itemId of hints.keys()) {
+        const path = currentIdentity.itemIdToFilePath.get(itemId);
+        if (path != null && provisionalPaths.has(path)) provisional.add(itemId);
+      }
+    }
+    seededHintsRef.current = { hints, viewer, identity: currentIdentity, provisional };
     for (const itemId of hints.keys()) {
       if (!imagePreviewItemIdsRef.current.has(itemId)) continue;
+      const instance = itemInstance(viewer, itemId);
+      if (!isHeaderMetricsTarget(instance)) continue;
+      headerMetricsInstancesRef.current.set(itemId, instance);
+      syncHeaderMetrics(itemId);
+    }
+    for (const itemId of dropped) {
       const instance = itemInstance(viewer, itemId);
       if (!isHeaderMetricsTarget(instance)) continue;
       headerMetricsInstancesRef.current.set(itemId, instance);
