@@ -72,16 +72,20 @@ describe("claudePluginSkills", () => {
   test("the manifest's name and skills paths are honored", () => {
     const entry = install("raw", "user", ["base"], { name: "pretty", skills: ["./extra", "single"] });
     writeSkill(join(entry.installPath, "extra", "one"));
-    writeSkill(join(entry.installPath, "extra", "group", "two"));
     writeSkill(join(entry.installPath, "single"));
     writeInstalled({ "raw@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "raw@market": true } });
-    expect(names(claudePluginSkills(home, managed))).toEqual([
-      "pretty:base",
-      "pretty:one",
-      "pretty:single",
-      "pretty:two",
-    ]);
+    expect(names(claudePluginSkills(home, managed))).toEqual(["pretty:base", "pretty:one", "pretty:single"]);
+  });
+
+  test("only one level under a skills path is read", () => {
+    const entry = install("deep", "user", ["top"], { skills: ["./extra"] });
+    writeSkill(join(entry.installPath, "skills", "group", "nested"));
+    writeSkill(join(entry.installPath, "extra", "group", "two"));
+    writeSkill(join(entry.installPath, "extra", "one"));
+    writeInstalled({ "deep@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "deep@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["deep:one", "deep:top"]);
   });
 
   test("a manifest path outside the plugin is ignored", () => {

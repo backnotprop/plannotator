@@ -129,11 +129,14 @@ export function skillsInside(rootDir: string): string[] {
 }
 
 /**
- * The skill dirs a manifest's skill path names: the path itself when it holds
- * SKILL.md, else the skills inside it. A missing or sandboxed-off path gives [].
+ * The skill dirs a plugin's skill path names: the path itself when it holds
+ * SKILL.md, else its direct children that hold one. One level only, as Claude
+ * Code loads `skills/<name>/`. A missing or sandboxed-off path gives [].
  */
 export function skillsUnder(path: string): string[] {
   if (!sandboxAllows(path) || !isDir(path)) return [];
   if (hasSkillMd(path)) return [path];
-  return skillsInside(path);
+  return listSubdirs(path)
+    .map((name) => join(path, name))
+    .filter(hasSkillMd);
 }
