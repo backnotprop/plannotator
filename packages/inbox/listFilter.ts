@@ -33,6 +33,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxListRow, InboxListSection, InboxThreadPullState } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
+import { countUsage } from './usageApi';
 import { agentName } from './tags';
 
 /** A row's tags as the window reads them (threadTags.ts `rowTagsHere`): the filter's Tag group tests these. */
@@ -270,6 +271,14 @@ function safeGet(): string | null {
 
 /** Remember the filter for every list on the page; nothing picked removes the cookie. */
 export function writeListFilter(next: ListFilter): void {
+  // The anonymous usage totals: which filters were used today (usageApi.ts; only that a kind of filter was set).
+  if (next.projects.length) countUsage('inbox.filters.project');
+  if (next.agents.length) countUsage('inbox.filters.agent');
+  if (next.tags.length) countUsage('inbox.filters.tag');
+  if (next.updated) countUsage('inbox.filters.updated');
+  if (next.notSeen) countUsage('inbox.filters.not_seen');
+  if (next.routines?.length) countUsage('inbox.filters.routines');
+  if (next.pulls.length) countUsage('inbox.filters.pulls');
   try {
     if (pickCount(next) === 0) storage.removeItem(LIST_FILTER_COOKIE);
     else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, tags: next.tags, routines: next.routines }));

@@ -19,6 +19,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent } from '@plannotator/core/inbox-types';
 import { createInboxAgentFacesFile } from '../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../server/inbox-agent-faces';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
@@ -209,14 +210,14 @@ test.skipIf(!hasDom)('a name the Inbox would refuse stops the Send before anythi
   expect(starts).toEqual([]);
   // The field says it is the one refused, and the caret is there to fix it.
   expect(field()!.getAttribute('aria-invalid')).toBe('true');
-  expect(document.activeElement).toBe(field());
+  expectFocusOn(field(), 'the name field');
   type(field()!, 'Fern api');
   expect(field()!.hasAttribute('aria-invalid')).toBe(false);
   field()!.focus();
   act(() => {
     field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   });
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expectFocusOn(inDialog('textarea'), 'the message');
   expect(starts).toEqual([]);
 });
 
@@ -226,10 +227,10 @@ test.skipIf(!hasDom)('a press anywhere on the words (their mark, the padding rou
   inDialog<HTMLTextAreaElement>('textarea')!.focus();
   const press = (el: Element) => act(() => void el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
   press(inDialog('.ib-cp-toname')!);
-  expect(document.activeElement).toBe(field());
+  expectFocusOn(field(), 'the name field');
   inDialog<HTMLTextAreaElement>('textarea')!.focus();
   press(inDialog('.ib-cp-tomark')!);
-  expect(document.activeElement).toBe(field());
+  expectFocusOn(field(), 'the name field');
   act(() => inDialog('button[data-compose-to]')!.click());
   expect(inDialog('button[data-compose-to]')!.getAttribute('aria-expanded')).toBe('true');
 });

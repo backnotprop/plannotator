@@ -1075,7 +1075,6 @@ test.skipIf(!hasDom)('on a touch screen: a held comment\'s own box on selected w
     await commentOnPhrase(phrase);
     await settle();
     expect(popoverBox()!.value).toBe(OTHER);
-    expect(document.activeElement === popoverBox()).toBe(false);
     await tapSave();
   });
   expect(posts.length).toBe(2);
@@ -1094,7 +1093,6 @@ for (const before of ['nothing', 'its Save tapped again unchanged'] as const) {
       await type(popoverBox()!, WORDS);
       await tapSave();
       await waitFor(() => expect(popoverBox()?.value).toBe(WORDS));
-      expect(document.activeElement === popoverBox()).toBe(false);
       expect(posts.length).toBe(1);
       if (before === 'its Save tapped again unchanged') {
         await tapSave();

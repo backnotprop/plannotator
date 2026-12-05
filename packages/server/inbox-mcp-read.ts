@@ -38,6 +38,7 @@
  * text alone; an older one appends this trimmed JSON as well.
  */
 
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { INBOX_ROWS_ASK_BLOCK } from "@plannotator/core/inbox-types";
 import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardRequestBlock, inboxSentFromLine, isInboxNote, type InboxMessageWire, type InboxMovedTo, type InboxQuestion } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
@@ -243,6 +244,8 @@ export interface ThreadReadInput {
   filesOf?: (message: InboxMessageWire) => AgentFile[];
   /** A far read's reader (inbox-sent-from-reader.ts): where the person wrote each message, as its computer sees it. */
   farReader?: InboxSentFromReader;
+  /** A read that marks nothing (a linked computer's): an answer that can still be taken back reads not sent yet. */
+  heldBack?: boolean;
 }
 
 export interface ThreadWindowResult {
@@ -630,7 +633,7 @@ export function windowedThread(
   url: string,
 ): { result: ThreadWindowResult; order: string[]; shown: Set<string>; readThrough: number } {
   // With the reader, so a reply that tags it reads `tagged_you` (approval "inbox-tag-agents").
-  const thread = store.agentThread(threadId, input.caller ?? null);
+  const thread = store.agentThread(threadId, input.caller ?? null, input.heldBack);
   if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
   // A reply that tags agents names its owner as `to` (the session it goes to anyway), so the transcript says who it is for.
   // A Tidy run whose wake to a session was withdrawn (steps turned off, only steps listed) asked it nothing: its notes are left out.
@@ -749,6 +752,7 @@ export function windowedThread(
 
   const participants = new Map<string, { kind: "person" | "agent"; name: string; messages: number; you?: true }>();
   for (const message of all) {
+    if (message.author.kind === "agent" && isInboxPermissionSession(message.author.session)) continue;
     const author = agentAuthor(message.author, caller);
     const name = authorName(author);
     const you = author.kind === "agent" && author.you === true;

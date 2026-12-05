@@ -192,7 +192,7 @@ test('Claude Code mod off: the plugin gives no tool, so it is not connected and 
 
 test('Claude Code too old for the mod: not connected, not offered, and the reason is the version, never "mod turned off"', () => {
   // The shape GET /api/inbox/agents gives a `claude` on PATH older than the mod's floor (inbox-agents-claude-floor.test.ts).
-  const reason = 'Claude Code 2.1.300 is too old (the server reason, passed through).';
+  const reason = 'Claude Code 2.1.280 is too old (the server reason, passed through).';
   const old: Partial<InboxAgentRow> = { ...toolOff(), reach: { kind: 'tool', on: false, state: 'not_connected', path: null, locked: false, reason }, tool: { on: false, locked: false, mod_off: true } };
   const row = connectRowOf({ ...agentsModel({}).agents[0]!, ...old });
   expect(row?.state).toBe('tool-off');

@@ -34,6 +34,7 @@ import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
 import { gestured } from './recentActs';
+import { onThreadTabChange, openInOwnTab, threadTabNow } from './threadTab';
 
 /** The one tag every Inbox notification carries: a new one replaces the last. */
 export const NOTIFICATION_TAG = 'plannotator-inbox';
@@ -433,17 +434,20 @@ export function useInboxNotifications(options: {
   // stream's hello), so "Notifications reach you" is true across tabs, past
   // a long disconnect and across an Inbox restart (inbox-windows.ts). An
   // older Inbox answers 404: nothing to tell.
-  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `lastUsed`).
+  // `used`: this window has focus, so `plannotator inbox --open <thread>` moves this one (inbox-windows.ts `showTarget`).
   const reportWindow = useCallback(() => {
     void inboxApi
       // A tab listening to another tab's stream names it, so the server counts this tab under it (sharedEvents.ts).
-      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus() })
+      // `thread_tab`: the thread this tab shows alone (threadTab.ts), so `--open` never moves it to another thread.
+      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow() })
       .then((answer) => setReach(answer.notify_reach))
       .catch(() => {});
   }, []);
   useEffect(() => {
     reportWindow();
   }, [permission, reportWindow]);
+  // The person went back to the full Inbox in a thread's own tab: it is an Inbox tab now.
+  useEffect(() => onThreadTabChange(reportWindow), [reportWindow]);
   // The window the person comes back to is the one they use: report it, so it is the one a thread is shown in.
   useEffect(() => {
     window.addEventListener('focus', reportWindow);
@@ -563,7 +567,8 @@ export function useInboxNotifications(options: {
       });
       // The question it notified about (`<message id>/<key>`). Unused since decision mode went thread only (2026-10-27).
       const question = item.keys.filter((key) => !key.startsWith('thread:')).at(-1);
-      open = () => openRef.current.thread(item.threadId, question);
+      // A thread open in its own tab shows there (threadTab.ts); else here, as a row's click.
+      open = () => void (openInOwnTab(item.threadId) || openRef.current.thread(item.threadId, question));
     } else {
       const entries = [...burst.current.values()];
       text = burstNotificationText(

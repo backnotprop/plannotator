@@ -14,7 +14,7 @@
  * hands over to the thread ("Open to send"), whose Send knows how to carry them.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { InboxDraftFile, InboxMessageWire, InboxReplyDraftRow, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxDraftFile, InboxMessageWire, InboxReplyDraftRow, InboxReplyMention, InboxThread } from '@plannotator/core/inbox-types';
 import type { ReplyDraftFileRef } from '@plannotator/core/inbox-reply-draft';
 import { ChatFrame, type ChatWindowStore } from '@plannotator/ui/components/chat';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
@@ -30,7 +30,7 @@ import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { landInReplyDraft, replySendStarts, useReplyDraft, type ReplyBoxTook } from '../replyDraft';
 import { lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
 import { tookOverReply, wordsMessage } from '../sendTargets';
-import { useFloatingReplyWords } from '../threadMentions';
+import { mentionsFor, replyWordsWithMentions, useFloatingReplyWords } from '../threadMentions';
 import { inboxThreadShortcuts } from '../shortcuts';
 import { useShortcutAria } from '../shortcuts/hint';
 import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
@@ -39,7 +39,6 @@ import { errorText } from '../toastError';
 import { useVoiceSession } from '../voice';
 import { floaterName, onFloaterEvent, peekText } from './model';
 import { quoteLineText, quoteToSend } from '../replyQuote';
-import { whenTime } from '../format';
 
 const NO_UPLOADS: readonly InboxDraftFile[] = [];
 /** How long the press waits to learn whether the agent ended (as the thread's Send does). */
@@ -74,7 +73,7 @@ export interface FloaterBoxProps {
   /** `held`: the words of a reply held for a linked machine that is away ("Waiting for …"), else null. */
   onSent: (agent: string, held: string | null) => void;
   /** Discarded; the words and files, for Undo. */
-  onDiscarded: (words: string, files: readonly ReplyDraftFileRef[]) => void;
+  onDiscarded: (words: string, files: readonly ReplyDraftFileRef[], mentions: readonly InboxReplyMention[]) => void;
   /** Sent or discarded in another window. */
   onGone: () => void;
 }
@@ -287,22 +286,32 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       }
       const savedAs = await draft.claim();
       claimed = true;
-      const words = textRef.current.trim();
+      // The words read once, before anything is awaited: an edit while the skills are read is not this Send's.
+      const raw = textRef.current;
+      const words = raw.trim();
+      // The mentions in the words go as the thread pane's Send writes them: a short reference each, the list after.
+      // Written from the words as they stand (a mention's place counts from their start), then trimmed.
+      const sent = replyWordsWithMentions(threadId, raw).trim();
+      // The key's mentions: which threads, in the order they stand. Not their places, which a space typed before the
+      // words moves while the trimmed words, and the reply, stay the same.
+      const mentioned = [...mentionsFor(threadId, raw)].sort((a, b) => a.at - b.at).map((m) => m.thread_id).join(',');
       const skills = await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter);
       const feedback = withSkillsBlock('', skills);
       const uploads = files.draftFiles().map((file) => file.upload_id);
-      // A retry of the same reply keeps its key (a lost answer is not sent twice); changed words are a new reply.
-      const content = `${words}\u0000${uploads.join(',')}`;
+      // A retry of the same reply keeps its key (a lost answer is not sent twice); changed words, files, or a mention
+      // of another thread under the same title, are a new reply. Not the mention list's generated words: they say
+      // whether a linked machine's agent can read the thread, which can change between a lost answer and its retry.
+      const content = `${words}\u0000${mentioned}\u0000${uploads.join(',')}`;
       if (sendKey.current?.content !== content) sendKey.current = { key: crypto.randomUUID(), content };
       const answer = await inboxApi.reply(target.id, {
         idempotency_key: sendKey.current.key,
-        words,
+        words: sent,
         questions: [],
         ...(feedback ? { feedback } : {}),
         ...(uploads.length > 0 ? { uploads } : {}),
         // The message the draft quotes rides the words (approval "inbox-reply-quote").
         ...(() => {
-          const sendQuote = words !== '' ? quoteToSend(draft.draft?.quote ?? null, model.thread.messages, whenTime) : undefined;
+          const sendQuote = words !== '' ? quoteToSend(draft.draft?.quote ?? null, model.thread.messages) : undefined;
           return sendQuote ? { quote: sendQuote } : {};
         })(),
         clear_draft: savedAs ?? '',
@@ -326,11 +335,13 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
     if (sending || discarded.current) return;
     const words = textRef.current;
     const kept: ReplyDraftFileRef[] = files.draftFiles(words).map((file) => (file.pasted ? { upload_id: file.upload_id, pasted: file.pasted } : { upload_id: file.upload_id }));
+    // Read before the discard clears them: Undo brings the thread mentions back with the words.
+    const mentions = mentionsFor(threadId, words);
     discarded.current = true;
     draft.discard();
     // Uploads still in flight stop here; none is handed to the draft as the window goes.
     files.reset();
-    onDiscarded(words, kept);
+    onDiscarded(words, kept, mentions);
   };
 
   const drop = useFileDrop((list) => files.add(list));
@@ -475,6 +486,10 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
             ariaDescribedBy={draft.conflict !== null ? conflictId : undefined}
             destination="your reply"
             skillFilter={skillFilter}
+            // Typed `[[` mentions and pasted thread links in its words; the row menu's Mention in reply keeps opening
+            // the thread (useFloatingReplyWords), so this field takes no mention from outside.
+            mentionThread={threadId}
+            mentionReach="typed"
           />
           {files.files.length > 0 && (
             <div className="ib-rfiles">

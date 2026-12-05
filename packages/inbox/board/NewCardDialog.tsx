@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import { INBOX_CARD_TITLE_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ComposeSessionsModel, ProjectFolder } from '../api';
@@ -144,7 +145,7 @@ export function NewCardDialog({
           if (value === 'send' && !chosen && anyLive) setPicker(true);
         }}
       />
-      {value === 'backlog' ? <span className="ib-lane-dot" data-col="backlog" aria-hidden="true" /> : <Icon name={icon} size={15} />}
+      {value === 'backlog' ? <StatusMark column="backlog" size={15} /> : <Icon name={icon} size={15} />}
       <span aria-hidden="true">{phone ? short : label}</span>
     </label>
   );

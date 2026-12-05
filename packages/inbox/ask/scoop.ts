@@ -45,10 +45,12 @@ export function scoopCornerPath({ P, sx, sy, R, f, inset = 0 }: ScoopGeometry & 
 
 /**
  * Is the cut a notch: the pocket's centre inside the pane's corner (the pane within R of both window edges) and the
- * pocket crossing both of its edges? Otherwise it would be a hole, or would miss the pane.
+ * pocket crossing or touching its edges, crossing at least one? Otherwise it would be a hole, or would miss the pane.
  */
 export function scoopFits({ sx, sy, R }: ScoopGeometry): boolean {
-  return sx > 0 && sy > 0 && sx < R && sy < R;
+  // A pane flush with ONE window edge (the pane against the right edge, which has no gutter): the pocket touches that
+  // edge where the pane does, so the cut opens onto it, the fillet rounding the pane's end. Flush with both: a hole.
+  return sx > 0 && sy > 0 && sx <= R && sy <= R && (sx < R || sy < R);
 }
 
 export interface ScoopMask {

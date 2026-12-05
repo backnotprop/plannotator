@@ -13,7 +13,9 @@ import type { InboxAnnotationRecord, InboxAttachmentState, InboxUpload } from '@
 import type { CommentFilesHost } from './commentFiles';
 import { imageCommentAnnotation } from './attachments';
 import { clearFileDrafts } from './fileCommentDrafts';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
 import type { InboxToastModel } from './components/Toast';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -325,7 +327,7 @@ test.skipIf(!hasDom)('the paperclip after the pencil; a pick, a paste and a drop
   // × takes the pasted one out, focus back in the field.
   await act(async () => tiles()[1]!.querySelector<HTMLButtonElement>('button')!.click());
   expect(tiles()).toHaveLength(2);
-  expect(document.activeElement).toBe($('[data-image-composer] textarea'));
+  expectFocusOn($('[data-image-composer] textarea'), "the comment's field");
 
   await typeInto($<HTMLTextAreaElement>('[data-image-composer] textarea')!, 'The legend is cut off.');
   await act(async () => save().click());
@@ -466,6 +468,30 @@ test.skipIf(!hasDom)('a save that fails keeps the words and the files in the row
   expect(tiles()).toHaveLength(0);
 });
 
+// The page's Reload (stalePage.ts `flushBeforeReload`) asks fileCommentsUnsaved.ts: the row lives in the page's memory only.
+test.skipIf(!hasDom)("files pasted into a file's comment row with no words stop the page's Reload; the row emptied lets it go", async () => {
+  await render(<Harness attachment={shot} />);
+  expect(fileCommentsUnsaved()).toBe(false);
+  expect(await pasteOn($<HTMLTextAreaElement>('[data-image-composer] textarea')!, [picture('image.png')])).toBe(true);
+  expect(tiles()).toHaveLength(1);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.value).toBe('');
+  expect(fileCommentsUnsaved()).toBe(true);
+  await act(async () => tiles()[0]!.querySelector<HTMLButtonElement>('button')!.click());
+  expect(fileCommentsUnsaved()).toBe(false);
+});
+
+test.skipIf(!hasDom)("a drawing whose save failed waits in the row with no words: the page's Reload stops for it", async () => {
+  await render(<Harness attachment={shot} />);
+  failSaves = true;
+  await openAndDraw();
+  await press('Enter');
+  await settle();
+  expect(saved()).toHaveLength(0);
+  expect($('[data-image-composer] .ib-markup') !== null).toBe(true);
+  expect($<HTMLTextAreaElement>('[data-image-composer] textarea')!.value).toBe('');
+  expect(fileCommentsUnsaved()).toBe(true);
+});
+
 test.skipIf(!hasDom)('the ✓ with words while a file uploads drops nothing: the files stay in the row for the next comment', async () => {
   await render(<Harness attachment={shot} />);
   await choose(clipInput()!, [picture('first.png')]);
@@ -577,7 +603,7 @@ test.skipIf(!hasDom)('a pasted text put back goes into the comment’s field wit
   expect(tiles()).toHaveLength(0);
   // Back where it was pasted (before the words typed since), the caret after it.
   expect(area.value).toBe(`${LOG}See:`);
-  expect(document.activeElement === area).toBe(true);
+  expectFocusOn(area, 'the reply box');
   expect(area.selectionStart).toBe(LOG.length);
   expect(document.querySelector('[data-drag-live]')?.textContent).toBe('The pasted text is back in your reply.');
 });

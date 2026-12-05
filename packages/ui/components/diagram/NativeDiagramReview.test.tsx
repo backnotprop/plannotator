@@ -1,5 +1,5 @@
 import { placeNativeNote } from './nativeNotePlacement';
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderDiagram, type DiagramPart, type DiagramSpec } from '@plannotator/diagrams';
@@ -10,6 +10,7 @@ import { harbor } from '../../test-setup/harborDiagram';
 import { FRAME_FIT, frameHeight } from './nativeDiagramFrame';
 import { fitWidthInHost } from './useDiagramViewport';
 import { getRefCardTransport, setRefCardTransport } from '../../utils/refCard';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const file = { kind: 'file', title: 'Configuration', path: 'src/config.ts', start: 8, end: 12 } as const;
 const link = { kind: 'link', title: 'Protocol', url: 'https://example.org/protocol' } as const;
@@ -120,29 +121,34 @@ test('every pin on the rightmost part is wholly inside the frame at every width 
   }
 });
 
-test('a pin on a part at the frame’s top edge stays inside the frame, beside the part, off its words', async () => {
+test('a pin on a part at the frame’s top edge stays inside the frame, beside the part, and goes no further than the pan', async () => {
+  // While the part's top is at the frame's edge its pins are held there, over its title, rather than jumping to its side.
   const drawing = await renderDiagram(harbor);
   const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
   for (const width of FRAMES) {
     const { frame, view } = firstView(width, drawing);
     for (const id of ['canary', 'gate', 'fleet']) {
       const part = drawing.parts.find(p => p.id === id)!;
+      const comments = [1, 2].map(i => ({ id: `${id}${i}`, text: 'Note', anchor: { kind: part.kind, id: part.id, title: part.title, x: .5, y: .5 } }));
       // Panned up until the part's top is at the frame's top edge, then 2 px past it.
-      for (const top of [0, -2]) {
+      const [atTop, past] = [0, -2].map(top => {
         const at = { ...view, y: top - part.y * view.scale };
-        const comments = [1, 2].map(i => ({ id: `${id}${i}`, text: 'Note', anchor: { kind: part.kind, id: part.id, title: part.title, x: .5, y: .5 } }));
         const pins = placeCommentPins(comments, parts, at, frame);
+        const face = partFace(part, at);
         for (const pin of pins) {
           expect(insideFrame(pin, frame)).toBe(true);
-          expect(overlapArea(pinBox(pin), wordsOf(part, at))).toBe(0);
+          expect(pin.x).toBeGreaterThanOrEqual(face.left - PIN_SIZE);
+          expect(pin.x).toBeLessThanOrEqual(face.left + face.width + PIN_SIZE);
         }
         expect(overlapArea(pinBox(pins[0]), pinBox(pins[1]))).toBe(0);
-      }
+        return pins;
+      });
+      for (const [i, pin] of past.entries()) expect(Math.hypot(pin.x - atTop[i].x, pin.y - atTop[i].y)).toBeLessThanOrEqual(2.001);
     }
   }
 });
 
-test('a comment’s note opens beside its part, never over it, inside the frame; a phone’s full-width note goes below or above', async () => {
+test('a comment’s note opens beside its part, never over it or the controls, inside the frame; on a phone the drawing may move up to make room', async () => {
   const drawing = await renderDiagram(harbor);
   const parts = new Map(drawing.parts.map(p => [partKey(p), p]));
   // In a message (686 px), beside an open file (372 px) and on a phone (358 px): a frame under 640 px has full-width notes.
@@ -156,15 +162,16 @@ test('a comment’s note opens beside its part, never over it, inside the frame;
       const [pin] = placeCommentPins([comment], parts, view);
       const face = partFace(part, view);
       const note = placeNativeNote(pinBox(pin), face, cardWidth, 90, width, Math.max(height, 192), [pinBox(pin)], controls);
-      const card = { ...note, width: cardWidth, height: 90 };
+      const card = { left: note.left, top: note.top, width: cardWidth, height: 90 };
       expect(note.left).toBeGreaterThanOrEqual(8);
       expect(note.left + cardWidth).toBeLessThanOrEqual(width - 8);
       expect(note.top).toBeGreaterThanOrEqual(8);
       expect(note.top + 90).toBeLessThanOrEqual(Math.max(height, 192) - 8);
-      expect(overlapArea(card, face)).toBe(0);
-      expect(overlapArea(card, pinBox(pin))).toBe(0);
-      // A control is either clear of the note or wholly under it (a phone's note sheet at the frame's foot), never cut in half.
-      for (const control of controls) expect([0, control.width * control.height]).toContain(overlapArea(card, control));
+      // Where the note asks the drawing to move (a phone), the part and its pin are judged where they then are.
+      const dy = note.pan ?? 0;
+      expect(overlapArea(card, { ...face, top: face.top + dy })).toBe(0);
+      expect(overlapArea(card, { ...pinBox(pin), top: pinBox(pin).top + dy })).toBe(0);
+      for (const control of controls) expect(overlapArea(card, control)).toBe(0);
     }
   }
 });
@@ -191,7 +198,15 @@ const hasDom = typeof document !== 'undefined';
 describe.if(hasDom)('native diagram review', () => {
   let root: Root;
   let host: HTMLElement;
-  afterEach(async () => { if (root) await act(async () => root.unmount()); host?.remove(); });
+  // These check where Fit, a zoom step or a reveal lands: at once under reduced motion (the ease has its own tests).
+  let restoreMotion = () => {};
+  beforeEach(() => {
+    const device = (window as unknown as { happyDOM: { settings: { device: { prefersReducedMotion: string } } } }).happyDOM.settings.device;
+    const was = device.prefersReducedMotion;
+    device.prefersReducedMotion = 'reduce';
+    restoreMotion = () => { device.prefersReducedMotion = was; };
+  });
+  afterEach(async () => { if (root) await act(async () => root.unmount()); host?.remove(); restoreMotion(); });
   async function render(element: ReactNode) {
     if (!host?.isConnected) {
       host = document.createElement('div'); document.body.appendChild(host);
@@ -236,7 +251,7 @@ describe.if(hasDom)('native diagram review', () => {
     await click('Expand diagram');
     const popout = () => document.querySelector('[data-diagram-popout]');
     const expanded = popout()!;
-    await click('panel Client', expanded);
+    await click('panel Client, 2 references', expanded);
     await click('Ask AI', expanded.querySelector('[role=dialog][aria-label=Client]')!);
     await type('What dispatches the request?', expanded);
     await click('Send question', expanded);
@@ -254,7 +269,7 @@ describe.if(hasDom)('native diagram review', () => {
 
   test('Escape returns to the same references and keeps the comment draft until Cancel', async () => {
     await show({ onCreateComment: () => {} });
-    await click('panel Client');
+    await click('panel Client, 2 references');
     await click('Protocol');
     await click('Comment');
     await type('Does the client retry?');
@@ -275,7 +290,7 @@ describe.if(hasDom)('native diagram review', () => {
     const opened: typeof file[] = [];
     const props = { onCreateComment: (a: NativeDiagramAnchor, text: string) => { saved.push({ anchor: a, text }); }, onOpenFile: (ref: typeof file) => { opened.push(ref); } };
     await show(props);
-    const hit = host.querySelector('[data-native-hit="'+button('panel Client').dataset.nativeFocus+'"]')!;
+    const hit = host.querySelector('[data-native-hit="'+button('panel Client, 2 references').dataset.nativeFocus+'"]')!;
     hit.getBoundingClientRect = () => new DOMRect(100, 50, 400, 200);
     await act(async () => { pointer('pointerdown', hit, 195, 190); pointer('pointermove', hit, 214, 198); pointer('pointerup', hit, 214, 198); });
     expect(host.querySelector('[role=dialog]')).toBeNull();
@@ -291,7 +306,7 @@ describe.if(hasDom)('native diagram review', () => {
     expect(host.querySelector('textarea')).toBeNull();
     let edited = '';
     await show({ ...props, comments: [{ id: 'annotation', ...saved[0] }], onEditComment: (id, text) => { edited = id + text; } });
-    expect(document.activeElement).toBe(button('Comment 1 on Client'));
+    expectFocusOn(button('Comment 1 on Client'));
     await click('Comment 1 on Client');
     expect(host.querySelector('[role=dialog]')?.textContent).toContain('Rename this part');
     await click('Edit'); await type('New label'); await click('Save');
@@ -324,7 +339,7 @@ describe.if(hasDom)('native diagram review', () => {
       const currentUrl = () => image.getAttribute('href');
       const oldUrl = currentUrl()!;
       await click('Zoom in');
-      await click('panel Client');
+      await click('panel Client, 2 references');
       await click('Comment');
       await type('Unsaved review');
       const wrapper = host.querySelector<HTMLElement>('[data-diagram-svg]')!;
@@ -420,8 +435,13 @@ describe.if(hasDom)('native diagram review', () => {
   test('a native host composer takes the selected part without drawing a second editor', async () => {
     let request: NativeDiagramAnchor | undefined;
     await show({ onRequestComment: a => { request = a; } });
-    await click('section Queue');
+    await click('panel Client, 2 references');
     await click('Comment');
+    expect(request).toMatchObject({ kind: 'panel', id: 'client', title: 'Client' });
+    expect(host.querySelector('.ndr-card')).toBeNull();
+    // A part with nothing to show (no references, no summary) goes to the host's composer on its own click.
+    request = undefined;
+    await click('section Queue');
     expect(request).toMatchObject({ kind: 'section', id: 'queue', title: 'Queue' });
     expect(host.querySelector('.ndr-card')).toBeNull();
   });
@@ -469,7 +489,7 @@ describe.if(hasDom)('native diagram review', () => {
       let found: boolean | undefined;
       const props = { comments: [{ id: 'placed', text: 'Check this', anchor }], onResolutionChange: (m: ReadonlyMap<string, boolean>) => { found = m.get('placed'); } };
       await show({ ...props, source: JSON.stringify({ title: 'Review', columns: [{ id: 'client', title: 'Client', refs: [{ kind: 'link', title: 'Proposed fix', url }] }] }) });
-      await click('panel Client');
+      await click('panel Client, 1 reference');
       expect(host.querySelector('.ndr-references')?.textContent).toContain('Proposed fix');
       expect(host.querySelector('.ndr-references a')?.getAttribute('href')).toBe(url);
       expect(host.querySelector('.ndr-references code')).toBeNull();
@@ -488,7 +508,7 @@ describe.if(hasDom)('native diagram review', () => {
       onResolutionChange: m => { resolution = new Map(m); } });
     expect(resolution.get('removed')).toBe(false);
     expect(host.querySelectorAll('[data-native-focus]').length).toBe(5);
-    await click('panel Server');
+    await click('panel Server, 1 reference');
     expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.org/versions/a/src/config.ts');
     expect(host.querySelector('[data-diagram-svg] image')?.getAttribute('href')).toMatch(/^blob:/);
     expect(host.querySelector('[data-diagram-svg] [data-panel]')).toBeNull();
@@ -590,6 +610,150 @@ describe.if(hasDom)('native diagram review', () => {
       expect(whole(drawnView())).toBe(false);
       await act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); });
       expect(drawnView()).toEqual(fitted);
+    } finally {
+      restore();
+    }
+  });
+
+  test('a drawing taller than its frame fades out at each edge it runs past, and not once all of it shows', async () => {
+    const W = 686, H = 512;
+    const { stub, restore } = geometry();
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? W : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface') ? H : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      return this.hasAttribute('data-diagram-canvas') ? DOMRect.fromRect({ x: 0, y: 0, width: W, height: H }) : (base(this) as () => DOMRect).call(this);
+    } }));
+    const edges = () => [...host.querySelectorAll('[data-native-more]')].map(e => e.getAttribute('data-native-more')).sort();
+    try {
+      await show({ source: JSON.stringify(tall), inline: true, frame: 'inline' });
+      await until(() => host.querySelector('[data-native-focus]') !== null);
+      // The first view shows the drawing's top; it runs on below the frame.
+      expect(edges()).toEqual(['below']);
+      const canvas = host.querySelector<HTMLElement>('[data-diagram-canvas]')!;
+      for (let i = 0; i < 3; i++) await act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+      expect(edges()).toEqual(['above', 'below']);
+      await click('Fit diagram');
+      expect(edges()).toEqual([]);
+    } finally {
+      restore();
+    }
+    // A drawing the frame holds whole, and a host with no frame, show none.
+    await render(<NativeDiagramReview key="harbor" source={JSON.stringify(harbor)} inline frame="inline" />);
+    await until(() => host.querySelector('[data-native-focus]') !== null);
+    expect(edges()).toEqual([]);
+    await render(<NativeDiagramReview key="tall-no-frame" source={JSON.stringify(tall)} inline />);
+    await until(() => host.querySelector('[data-native-focus]') !== null);
+    expect(edges()).toEqual([]);
+  });
+
+  test('on a phone, a tall note moves the drawing up so its part shows, with no fade over it, and back when it closes', async () => {
+    // A phone: the frame is 358 x 270, the zoom strip 46 px tall 10 px from its foot, the note 342 x 140 (five lines):
+    // too tall to sit at the frame's head clear of the part.
+    const W = 358, H = 270;
+    const drawing = await renderDiagram(harbor);
+    const schedule = drawing.parts.find(p => p.id === 'schedule')!;
+    const { stub, restore } = geometry();
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? W : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? H : base(this); } }));
+    stub('offsetWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? 342 : base(this); } }));
+    stub('offsetHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? 140 : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      if (this.hasAttribute('data-diagram-canvas')) return DOMRect.fromRect({ x: 0, y: 0, width: W, height: H });
+      if (this.hasAttribute('data-diagram-zoom-strip')) return DOMRect.fromRect({ x: 10, y: H - 56, width: 152, height: 46 });
+      return (base(this) as () => DOMRect).call(this);
+    } }));
+    const comments = [{ id: 's1', text: 'Who reads the tide table at night, and where is it kept?', anchor: { kind: schedule.kind, id: schedule.id, title: schedule.title, x: .5, y: .5 } }];
+    const above = () => host.querySelector('[data-native-more="above"]') !== null;
+    async function open() {
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-native-pin]')!.click());
+      await until(() => host.querySelector('.ndr-card') !== null);
+    }
+    async function close() {
+      await act(async () => { host.querySelector('.ndr-card')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      await until(() => host.querySelector('.ndr-card') === null);
+    }
+    try {
+      await render(<NativeDiagramReview key="phone" source={JSON.stringify(harbor)} inline frame="inline" comments={comments} />);
+      await until(() => host.querySelectorAll('[data-native-pin]').length === 1);
+      const first = drawnView();
+      await open();
+      await until(() => drawnView().y !== first.y);
+      const moved = drawnView();
+      const card = host.querySelector<HTMLElement>('.ndr-card')!;
+      const face = partFace(schedule, moved);
+      // The whole part shows above the note, and the top fade is not drawn over it.
+      expect(face.top).toBeGreaterThanOrEqual(0);
+      expect(face.top + face.height).toBeLessThanOrEqual(parseFloat(card.style.top));
+      expect(above()).toBe(false);
+      // Closing the note puts the drawing back where it was.
+      await close();
+      expect(drawnView()).toEqual(first);
+      // If the person moves the drawing while the note is open, closing it leaves their view alone.
+      await open();
+      await until(() => drawnView().y !== first.y);
+      const canvas = host.querySelector<HTMLElement>('[data-diagram-canvas]')!;
+      await act(async () => { canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+      const theirs = drawnView();
+      await close();
+      expect(drawnView()).toEqual(theirs);
+    } finally {
+      restore();
+    }
+  });
+
+  test('on a short phone frame, a note over a bottom-row part moves the drawing as far as it asks, once (was: 11 px of the part left under the note, and the move undone and redone three times)', async () => {
+    // The harbor drawing's own frame on a phone: 358 x 252, the zoom strip 46 px tall 10 px from its foot, a 342 x 140
+    // note. A comment on the "plan" connection into the bottom-row panel: the note sits as a sheet just above the
+    // strip, over the connection, so the drawing has to move up more than half its height.
+    const W = 358, H = 252, NOTE = { width: 342, height: 140 };
+    const STRIP = { left: 10, top: H - 56, width: 152, height: 46 };
+    const drawing = await renderDiagram(harbor);
+    const plan = drawing.parts.find(p => p.kind === 'link' && p.from === 'build' && p.to === 'schedule')!;
+    const { stub, restore } = geometry();
+    stub('clientWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? W : base(this); } }));
+    stub('clientHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr, .ndr-surface, [data-diagram-canvas]') ? H : base(this); } }));
+    stub('offsetWidth', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? NOTE.width : base(this); } }));
+    stub('offsetHeight', base => ({ get(this: HTMLElement) { return this.matches('.ndr-card') ? NOTE.height : base(this); } }));
+    stub('getBoundingClientRect', base => ({ value(this: HTMLElement) {
+      if (this.hasAttribute('data-diagram-canvas')) return DOMRect.fromRect({ x: 0, y: 0, width: W, height: H });
+      if (this.hasAttribute('data-diagram-zoom-strip')) return DOMRect.fromRect({ x: STRIP.left, y: STRIP.top, width: STRIP.width, height: STRIP.height });
+      return (base(this) as () => DOMRect).call(this);
+    } }));
+    const comments = [{ id: 'p1', text: 'Is the tide window checked twice?', anchor: { kind: plan.kind, id: plan.id, title: plan.title, x: .5, y: .5 } }];
+    // The pin as the note is placed against it (a 26 px box), and as other notes keep clear of it (32 px).
+    const pinAt = (size = 26) => {
+      const pin = host.querySelector<HTMLElement>('[data-native-pin]')!;
+      return { left: parseFloat(pin.style.left) - size / 2, top: parseFloat(pin.style.top) - size / 2, width: size, height: size };
+    };
+    try {
+      await render(<NativeDiagramReview key="short-phone" source={JSON.stringify(harbor)} inline frame="inline" comments={comments} />);
+      await until(() => host.querySelectorAll('[data-native-pin]').length === 1);
+      const first = drawnView();
+      // What the note asks for, from where the drawing first stands.
+      const asked = placeNativeNote(pinAt(), partFace(plan, first), NOTE.width, NOTE.height, W, H, [pinAt(32)], [STRIP]).pan!;
+      expect(first.y + asked).toBeLessThan(-drawing.height * first.scale / 2);
+      // Every view the drawing is shown at from here on, in order (each write's style before it, then the last).
+      const svg = host.querySelector<HTMLElement>('[data-diagram-svg]')!;
+      const before = svg.getAttribute('style');
+      const styles: (string | null)[] = [];
+      const watch = new MutationObserver(records => { for (const r of records) styles.push(r.oldValue); });
+      watch.observe(svg, { attributes: true, attributeFilter: ['style'], attributeOldValue: true });
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-native-pin]')!.click());
+      await until(() => host.querySelector('.ndr-card') !== null && drawnView().y !== first.y);
+      await act(() => new Promise(r => setTimeout(r, 50)));
+      for (const r of watch.takeRecords()) styles.push(r.oldValue);
+      watch.disconnect();
+      styles.push(svg.getAttribute('style'));
+      const moved = drawnView();
+      expect(moved.x).toBe(first.x);
+      expect(moved.y).toBeCloseTo(first.y + asked, 5);
+      // The connection and its pin show whole, above the note.
+      const face = partFace(plan, moved);
+      const top = parseFloat(host.querySelector<HTMLElement>('.ndr-card')!.style.top);
+      expect(Math.min(face.top, pinAt().top)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(face.top + face.height, pinAt().top + pinAt().height)).toBeLessThanOrEqual(top);
+      // One move, never undone and redone.
+      expect(styles.filter((s, i) => i === 0 || s !== styles[i - 1])).toEqual([before, svg.getAttribute('style')]);
     } finally {
       restore();
     }

@@ -16,7 +16,7 @@
 
 import { forgeRefKey, parseForgeRefUrl, type ForgeRef, type ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 
-import { providedRefCardTarget } from './refCardProviders';
+import { providedRefCardLocal, providedRefCardTarget } from './refCardProviders';
 
 export type { ForgeRef, ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 
@@ -120,6 +120,9 @@ export function loadRefCard(href: string, ref: ForgeRef): Promise<ForgeRefCardRe
   const t = transport;
   if (!t) return Promise.resolve(null);
   const key = forgeRefKey(ref);
+  // A provider that answers from the link alone (an X profile): no request, nothing kept.
+  const local = providedRefCardLocal(ref, href);
+  if (local) return Promise.resolve(local);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < REF_CARD_CLIENT_FRESH_MS) return hit.promise;
   // Never aborted by one hover leaving: another hover may share it, and the server caches it anyway.

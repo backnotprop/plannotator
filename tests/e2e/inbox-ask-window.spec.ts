@@ -420,10 +420,11 @@ test('minimized, a chat is a circle in the window corner: a 44 px target that op
   expect(await circle.boundingBox()).toEqual({ x: 1396, y: 856, width: 44, height: 44 });
   await expect(page.locator('section.ib-pane[data-side-scoop]')).toHaveCount(1);
   const hitAt = (x: number, y: number) => page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('[data-side-chat-corner]') !== null, [x, y]);
-  // The circle's centre, the window's corner, the ground along each edge out to 44 px: the circle's.
-  for (const [x, y] of [[1421, 881], [1439, 899], [1398, 898], [1438, 858]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(true);
-  // The pane outside the pocket, inside the 44 px box: never the circle's.
-  for (const [x, y] of [[1400, 860], [1400, 886], [1426, 860]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(false);
+  // The circle's centre, the window's corner, the ground along the bottom edge out to 44 px, the pocket where it meets
+  // the right edge (the pane runs to that edge, so no ground lies along it): the circle's.
+  for (const [x, y] of [[1421, 881], [1439, 899], [1398, 898], [1439, 879]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(true);
+  // The pane outside the pocket, inside the 44 px box, its right edge included: never the circle's.
+  for (const [x, y] of [[1400, 860], [1400, 886], [1426, 860], [1438, 858]] as const) expect(await hitAt(x, y), `${x},${y}`).toBe(false);
 
   // A press brings the chat back; its header has the chevron and no ×; the chevron puts it back, focus on the circle.
   await circle.click();

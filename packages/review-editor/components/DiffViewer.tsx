@@ -1,6 +1,7 @@
 import { revealFirstChange } from '../utils/revealFirstChange';
 import { MarkdownPreviewFailed } from './MarkdownPreviewFailed';
 import { EXPAND_COLOUR_WAIT_MS, MAX_LINE_DIFF_LENGTH } from '../utils/diffChromeMetrics';
+import { PIERRE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 import React, { useMemo, useRef, useEffect, useLayoutEffect, useCallback, useState } from 'react';
 import { FileDiff, type DiffLineAnnotation } from '@pierre/diffs/react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
@@ -20,6 +21,10 @@ import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea'
 import { useOverlayViewport } from '@plannotator/ui/hooks/useOverlayViewport';
 import { FileMinimap } from './minimap/FileMinimap';
 import { FileHeader } from './FileHeader';
+import type { SemDiffClient } from '../semDiff/semDiffClient';
+import type { SemanticChoices } from '../semDiff/semanticChoices';
+import { heldOldLines } from '../semDiff/semanticDrawing';
+import { useSingleFileSemantic } from './useSingleFileSemantic';
 // Lazy: the rendered views bring the text highlighter (which needs a DOM at
 // import), so it loads the first time a file is shown as Changes or Read.
 // (The single-file build inlines the chunk; no diagram engine is in it:
@@ -69,7 +74,9 @@ import {
   findChangeElement,
   listDiffChanges,
   placementOf,
+  placeUnrendered,
   readingLineFor,
+  renderedUnifiedRange,
   resolveChangeJump,
   type ChangePlacement,
 } from '../utils/changeNavigation';
@@ -100,6 +107,8 @@ interface PierreDiffContentProps {
   onTokenClick?: (props: DiffTokenEventBaseProps, event: MouseEvent) => void;
   onTokenEnter?: (props: DiffTokenEventBaseProps, event: PointerEvent) => void;
   onTokenLeave?: (props: DiffTokenEventBaseProps, event: PointerEvent) => void;
+  /** Hands the semantic hook the fork's FileDiff after each render, so it guards its drawing (useSingleFileSemantic.ts). */
+  onPostRender: (node: HTMLElement, instance: object, phase: string) => void;
 }
 
 const PierreDiffContent = React.memo(({
@@ -122,6 +131,7 @@ const PierreDiffContent = React.memo(({
   onTokenClick,
   onTokenEnter,
   onTokenLeave,
+  onPostRender,
 }: PierreDiffContentProps) => {
   // Not `pendingSelection || undefined`: that leaves Pierre's last range, and
   // the gutter "+" with it, in place after Add, Cancel or Escape.
@@ -142,6 +152,8 @@ const PierreDiffContent = React.memo(({
         diffIndicators,
         lineDiffType,
         maxLineDiffLength: MAX_LINE_DIFF_LENGTH,
+        // Long lines drawn whole, never cut (pierre-long-lines.ts).
+        ...PIERRE_LONG_LINE_OPTIONS,
       expandColourWaitMs: EXPAND_COLOUR_WAIT_MS,
         disableLineNumbers,
         disableBackground,
@@ -166,6 +178,7 @@ const PierreDiffContent = React.memo(({
         onTokenClick,
         onTokenEnter,
         onTokenLeave,
+        onPostRender,
       }}
       lineAnnotations={mergedAnnotations}
       selectedLines={selectedLines}
@@ -194,7 +207,8 @@ const PierreDiffContent = React.memo(({
   prev.renderAnnotation === next.renderAnnotation &&
   prev.onTokenClick === next.onTokenClick &&
   prev.onTokenEnter === next.onTokenEnter &&
-  prev.onTokenLeave === next.onTokenLeave
+  prev.onTokenLeave === next.onTokenLeave &&
+  prev.onPostRender === next.onPostRender
 ));
 
 interface DiffViewerProps {
@@ -327,6 +341,11 @@ interface DiffViewerProps {
   markdownPreviewSupported?: boolean;
   /** Set while the file's view cannot change (All files holds it in an edit session). */
   markdownViewDisabledReason?: string | null;
+  /** The semantic diff engine: with it the Diff view draws moves and renames as All changes does
+   *  (useSingleFileSemantic.ts). Absent (the guide viewer, tests): the plain diff. */
+  semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared with All changes. */
+  semanticChoices?: SemanticChoices;
 }
 
 /** Shown while the preview's code loads (it is split from the diff view). */
@@ -415,6 +434,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   onMarkdownViewChange,
   markdownPreviewSupported = true,
   markdownViewDisabledReason = null,
+  semDiffClient,
+  semanticChoices,
 }) => {
   const pierreTheme = usePierreTheme({ fontFamily, fontSize, compactTouchLayout, flushCodeTop: true });
   // Worker-pool highlighting: keep the pool's theme pair in step with the UI
@@ -575,6 +596,53 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       return fileDiff;
     }
   }, [patch, filePath, oldPath, fileContents, fileDiff]);
+
+  // Derive AI markers for the current file's lines
+  const aiLineAnnotations = useMemo(() => {
+    if (!aiMessages.length) return [];
+    return aiMessages
+      .filter(m => m.question.lineStart != null && m.question.lineEnd != null)
+      .map(({ question, response }) => ({
+        side: question.side === 'new' ? 'additions' as const : 'deletions' as const,
+        lineNumber: question.lineEnd!,
+        metadata: {
+          annotationId: question.id,
+          type: 'comment' as CodeAnnotationType,
+          kind: 'ai-marker' as const,
+          questionId: question.id,
+          promptPreview: question.prompt.slice(0, 40) + (question.prompt.length > 40 ? '...' : ''),
+          hasResponse: !!response.text && !response.error,
+          isStreaming: response.isStreaming,
+        } as DiffAnnotationMetadata,
+      }));
+  }, [aiMessages]);
+
+  const hostNoteAnnotations = useMemo(
+    () => projectHostLineNotes(hostLineNotes, filePath),
+    [hostLineNotes, filePath],
+  );
+
+  // Moves and renames drawn as All changes draws them, with its switch in the header's chip.
+  // `drawnDiff` is what Pierre draws: the semantic diff, or `augmentedDiff` as before.
+  // A moved block holding a note, an AI marker, a comment or the selection draws open.
+  const heldLines = useMemo(
+    () => heldOldLines([...hostNoteAnnotations, ...aiLineAnnotations], annotations, pendingSelection),
+    [hostNoteAnnotations, aiLineAnnotations, annotations, pendingSelection],
+  );
+  const { fileDiff: drawnDiff, semantic: semanticSwitch, onPostRender: guardSemantic } = useSingleFileSemantic({
+    client: semDiffClient,
+    choices: semanticChoices,
+    filePath,
+    oldPath,
+    status,
+    patch,
+    fileContents,
+    plain: augmentedDiff,
+    scroller: viewport,
+    content: diffContentRef,
+    held: heldLines,
+    paused: !!bodyOverride,
+  });
 
   const chooseMarkdownView = useCallback((view: MarkdownFileView) => {
     // The line selection and its composer live in the diff a rendered view
@@ -765,7 +833,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     roots.forEach(root =>
       applySearchHighlights(root, query, matches, activeSearchMatchId)
     );
-  }, [searchQuery, searchMatches, filePath, diffStyle, diffOverflow, diffIndicators, lineDiffType, disableLineNumbers, disableBackground, expandUnchanged, augmentedDiff, viewport, markdownPreviewEnabled]);
+  }, [searchQuery, searchMatches, filePath, diffStyle, diffOverflow, diffIndicators, lineDiffType, disableLineNumbers, disableBackground, expandUnchanged, drawnDiff, viewport, markdownPreviewEnabled]);
 
   // Swap active search highlight instantly when stepping between matches.
   // This avoids a full rebuild just to change two elements' background color.
@@ -819,7 +887,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       cancelled = true;
       cancelAnimationFrame(raf);
     };
-  }, [pendingSelection, filePath, augmentedDiff, viewport, markdownPreviewEnabled]);
+  }, [pendingSelection, filePath, drawnDiff, viewport, markdownPreviewEnabled]);
 
   // Map annotations to @pierre/diffs format
   const lineAnnotations = useMemo(() => {
@@ -832,30 +900,6 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       }));
   }, [annotations]);
 
-  // Derive AI markers for the current file's lines
-  const aiLineAnnotations = useMemo(() => {
-    if (!aiMessages.length) return [];
-    return aiMessages
-      .filter(m => m.question.lineStart != null && m.question.lineEnd != null)
-      .map(({ question, response }) => ({
-        side: question.side === 'new' ? 'additions' as const : 'deletions' as const,
-        lineNumber: question.lineEnd!,
-        metadata: {
-          annotationId: question.id,
-          type: 'comment' as CodeAnnotationType,
-          kind: 'ai-marker' as const,
-          questionId: question.id,
-          promptPreview: question.prompt.slice(0, 40) + (question.prompt.length > 40 ? '...' : ''),
-          hasResponse: !!response.text && !response.error,
-          isStreaming: response.isStreaming,
-        } as DiffAnnotationMetadata,
-      }));
-  }, [aiMessages]);
-
-  const hostNoteAnnotations = useMemo(
-    () => projectHostLineNotes(hostLineNotes, filePath),
-    [hostLineNotes, filePath],
-  );
   const mergedAnnotations = useMemo(
     () => (hostNoteAnnotations.length > 0
       ? [...hostNoteAnnotations, ...lineAnnotations, ...aiLineAnnotations]
@@ -995,8 +1039,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     handleLineSelectionInteraction('range-gesture', range);
   }, [handleLineSelectionInteraction]);
   // N / Shift+N: the next / previous change of this file (#1543). Single-file
-  // diffs are not line-virtualized, so every change's first line is in the DOM.
-  const changes = useMemo(() => listDiffChanges(augmentedDiff?.hunks), [augmentedDiff]);
+  // diffs are not line-virtualized, so every change's first line is in the DOM,
+  // or the closed moved block standing for it (findChangeElement).
+  const changes = useMemo(() => listDiffChanges(drawnDiff?.hunks), [drawnDiff]);
   // The change the last jump landed on, while it is still on screen.
   const changeCursorRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1011,20 +1056,26 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
       atBottom: container.scrollTop + container.clientHeight >= container.scrollHeight - 1,
     });
     const elements = changes.map((change) => findChangeElement(container, change));
-    const placements = elements.map((el): ChangePlacement => {
-      // Not rendered (should not happen here): count it by its order.
-      if (!el) return 'after';
-      return placementOf(el.getBoundingClientRect(), readingLine);
+    let rows: { min: number; max: number } | null | undefined;
+    const placements = elements.map((el, index): ChangePlacement => {
+      if (el) return placementOf(el.getBoundingClientRect(), readingLine);
+      // Not rendered (should not happen here): placed by the rows that are, as All changes does.
+      if (rows === undefined) rows = renderedUnifiedRange(container);
+      return placeUnrendered(rows, changes[index]!, view.bottom, readingLine);
     });
     const cursor = changeCursorRef.current;
     const cursorEl = cursor != null ? elements[cursor] : null;
     const cursorRect = cursorEl?.getBoundingClientRect();
     const cursorOnScreen = !!cursorRect && cursorRect.bottom > view.top && cursorRect.top < view.bottom;
-    const target = resolveChangeJump(placements, direction, cursorOnScreen ? cursor : null);
+    let target = resolveChangeJump(placements, direction, cursorOnScreen ? cursor : null, elements);
+    // A change with nothing on screen to land on is stepped over, never a key that stops working.
+    while (target != null && !elements[target]) {
+      const further = direction === 'next' ? target + 1 : target - 1;
+      target = further >= 0 && further < elements.length ? further : null;
+    }
     // No change that way: leave the key to anyone else.
     if (target == null) return false;
-    const el = elements[target];
-    if (!el) return false;
+    const el = elements[target]!;
     changeCursorRef.current = target;
     const rect = el.getBoundingClientRect();
     const top = container.scrollTop + (rect.top - view.top) - view.height / 2 + rect.height / 2;
@@ -1173,6 +1224,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         stageError={stageError}
         onFileComment={setFileCommentAnchor}
         accessory={headerAccessory}
+        semantic={bodyOverride ? undefined : semanticSwitch}
         renderMarkdownView={canPreviewMarkdown
           ? ({ iconOnly, touch }) => (
             <MarkdownViewMenu
@@ -1297,7 +1349,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                   )}
                   <PierreDiffContent
                     filePath={filePath}
-                    fileDiff={augmentedDiff}
+                    fileDiff={drawnDiff}
                     pierreTheme={pierreTheme}
                     diffStyle={diffStyle}
                     diffOverflow={diffOverflow}
@@ -1315,6 +1367,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                     onTokenClick={handleTokenClick}
                     onTokenEnter={handleTokenEnter}
                     onTokenLeave={handleTokenLeave}
+                    onPostRender={guardSemantic}
                   />
                 </div>
               </div>

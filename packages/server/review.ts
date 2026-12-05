@@ -129,7 +129,7 @@ import { createCommitAvatarResolver } from "@plannotator/shared/commit-avatars";
 import { detectGeneratedFiles, detectGeneratedFilesByName } from "@plannotator/shared/generated-files";
 import { getRepoInfo } from "./repo";
 import { createRefCardsWithLinear, refCardRouteResponse, refCardsTailnetAllowed, type RefRunner } from "./ref-cards";
-import { handleImage, handleStarAsk, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, type OpencodeClient } from "./shared-handlers";
+import { handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, type OpencodeClient } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { contentHash } from "./draft";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "@plannotator/shared/review-draft";
@@ -154,6 +154,7 @@ import {
 import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "./guide/guide-review";
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "./guide/guide-share";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "@plannotator/shared/guide-store";
+import { assertReviewGuide, reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import {
   buildGuideSnapshot,
@@ -307,6 +308,12 @@ export interface ReviewServerOptions {
    * deliberately not persisted.
    */
   openStatePinned?: boolean;
+  /**
+   * `review --guide <id>`: a guide saved for this review. Checked at start
+   * (`ReviewGuideError` when it is not on this review's shelf); the URL
+   * `onReady` gets then carries `?guide=<id>`, the returned `url` stays bare.
+   */
+  guide?: string;
   /** Freshness token captured atomically with the initial provider patch. */
   initialFingerprint?: string;
   initialFileIdentities?: Record<string, string>;
@@ -325,7 +332,7 @@ export interface ReviewServerOptions {
   approvalNotesSupported?: boolean;
   /** Custom base URL for share links (default: https://share.plannotator.ai) */
   shareBaseUrl?: string;
-  /** Called when server starts with the URL, remote status, and port */
+  /** Called when server starts with the URL the reader opens, remote status, and port */
   onReady?: (url: string, isRemote: boolean, port: number) => void | Promise<void>;
   /** OpenCode client for querying available agents (OpenCode only) */
   opencodeClient?: OpencodeClient;
@@ -569,6 +576,18 @@ export async function startReviewServer(
   let originalPRGitRef = options.gitRef;
   let originalPRError = options.error;
   let currentPRDiffScope: PRDiffScope = "layer";
+  // `--guide <id>`: a wrong id stops the start before anything listens, and
+  // gives back what the caller prepared (a PR's temp worktree). It runs after
+  // the diff state above: the store's key getters read currentDiffType, so the
+  // lookup uses the same shelf the running review lists.
+  if (options.guide !== undefined) {
+    try {
+      await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+    } catch (error) {
+      try { await options.onCleanup?.(); } catch { /* best effort */ }
+      throw error;
+    }
+  }
   // Draft keys for the displayed snapshot (#1590). PR and local Git reviews
   // have stable targets; local identity is captured with the snapshot so a
   // subsequent checkout cannot silently redirect draft writes.
@@ -1685,8 +1704,8 @@ export async function startReviewServer(
         // at parse time so echoed/quoted bare tags can't be mistaken for the payload.
         const nonce = makeMarkerNonce();
         const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
-        const { command } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-        return { command, prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
+        const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+        return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
       }
 
       return null;
@@ -4121,6 +4140,9 @@ export async function startReviewServer(
           if (url.pathname.startsWith("/api/star-ask/")) {
             return (await handleStarAsk(req, url, "review", { remote: isRemote })) ?? handleApiNotFound(url.pathname);
           }
+          // The toolbar's counts for the anonymous usage totals (packages/shared/usage-report.ts).
+          const usageCounted = await handleUsageCount(req, url, "review");
+          if (usageCounted) return usageCounted;
 
           // The launch switch's one-time dialog (packages/shared/launch-switch.ts).
           if (url.pathname.startsWith("/api/launch-switch/")) {
@@ -4524,8 +4546,10 @@ export async function startReviewServer(
                 filePaths: string[];
                 viewed: boolean;
               };
-              await markPRFilesViewed(prRef!, prNodeId, body.filePaths, body.viewed);
-              return Response.json({ ok: true });
+              // `failed`: the files GitHub did not change (the rest did).
+              const { failed } = await markPRFilesViewed(prRef!, prNodeId, body.filePaths, body.viewed);
+              if (failed.length > 0) console.error(`[plannotator] /api/pr-viewed: GitHub did not change ${failed.length} of ${body.filePaths.length} files`);
+              return Response.json({ ok: true, failed });
             } catch (err) {
               const message =
                 err instanceof Error ? err.message : "Failed to update viewed state";
@@ -4656,7 +4680,8 @@ export async function startReviewServer(
   // loopback server keeps listening and the session hangs forever.
   if (onReady) {
     try {
-      await onReady(serverUrl, isRemote, port);
+      // The reader's URL (with `?guide=` when asked); the returned url stays bare.
+      await onReady(reviewReaderUrl(serverUrl, options.guide), isRemote, port);
     } catch (error) {
       stop();
       throw error;

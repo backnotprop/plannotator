@@ -1010,13 +1010,19 @@ try { Repair-LegacyPluginHooks -Clone $pluginMarketplaceDir } catch { }
 # Claude Code's plugin registry (<claude config>\plugins\installed_plugins.json,
 # at user scope), run the two commands this script used to only print. Runs
 # after the repair above, so a repaired clone is what gets copied. It never
-# installs the plugin, never touches another marketplace or plugin, never
+# installs the plugin, never touches another marketplace or plugin (apart
+# from the companion plannotator-run, below), never
 # prompts (stdin is a pipe closed at once), and never fails the install: each command
 # is time-bounded and a failure prints the manual commands. Opt out with
 # -SkipClaudePlugin, PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or
 # skipInstall.claudePlugin; -Minimal exits before this. Same steps as
 # install.sh and install.cmd (keep the three in step).
 $claudePluginId = "plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+$claudeRunPluginId = "plannotator-run@plannotator"
+$claudeRunPluginMinClaude = "2.1.326"
 $claudePluginRegistry = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\plugins\installed_plugins.json" } else { "$env:USERPROFILE\.claude\plugins\installed_plugins.json" }
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
@@ -1025,19 +1031,124 @@ $claudePluginVersion = ""
 # The installed plugin's version before this run (for Show-ClaudePluginReloadAlert).
 $claudePluginFromVersion = ""
 
-# The user-scope install record for plannotator@plannotator, or $null. A record
+# The user-scope install record for plannotator@plannotator (or the plugin id
+# in -Id), or $null. A record
 # without a scope (the v1 registry) counts as the user install; a project- or
 # local-scope-only install is left alone (the update below targets
 # --scope user).
 function Get-ClaudePluginUserRecord {
+    param([string]$Id = $claudePluginId)
     if (-not (Test-Path -LiteralPath $claudePluginRegistry -PathType Leaf)) { return $null }
     try {
         $registry = Get-Content -LiteralPath $claudePluginRegistry -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     } catch { return $null }
     if ($null -eq $registry -or $null -eq $registry.plugins) { return $null }
-    $entry = $registry.plugins.$claudePluginId
+    $entry = $registry.plugins.$Id
     if ($null -eq $entry) { return $null }
     return @($entry) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq "user")) } | Select-Object -First 1
+}
+
+# The person turned the plugin off: `claude plugin disable` writes
+# "plannotator@plannotator": false under enabledPlugins in Claude Code's user
+# settings (beside the plugins folder). Unreadable reads as not disabled.
+function Test-ClaudePluginDisabled {
+    try {
+        $settingsPath = Join-Path (Split-Path -Parent (Split-Path -Parent $claudePluginRegistry)) "settings.json"
+        if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { return $false }
+        $settings = Get-Content -LiteralPath $settingsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        return ($null -ne $settings -and $null -ne $settings.enabledPlugins -and $settings.enabledPlugins.$claudePluginId -eq $false)
+    } catch { return $false }
+}
+
+# The record the daily check keeps (packages/server/claude-run-companion.ts,
+# in the data dir). The companion is installed once per Claude Code config
+# folder, so companionSeenIn has one entry per folder (Get-ClaudeConfigFolderKey):
+# {"seen":true,"mainInstalledAt":"<the main plugin's installedAt>"}, written
+# once the companion was installed by Plannotator or found installed there.
+# Absent now, with this folder's entry from this same install of the main
+# plugin, means the person removed it, and it stays removed. No entry (another
+# folder, an older record), a main plugin installed again since (Claude Code
+# sets installedAt anew; an update keeps it), or an unreadable record: never
+# installed here.
+function Get-ClaudeRunPluginMarker {
+    try {
+        $path = Join-Path $configDir "claude-run-companion.json"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        return Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch { return $null }
+}
+
+# An installedAt as Claude Code wrote it (2026-11-30T18:48:02.407Z), or "".
+# PowerShell 7's ConvertFrom-Json reads such a string as a [datetime]: it is
+# written back in the same form (UTC, milliseconds, Z), so it compares equal.
+function Get-ClaudeInstalledAtText {
+    param($Value)
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { $Value = [datetime]::SpecifyKind($Value, [DateTimeKind]::Utc) }
+        return $Value.ToUniversalTime().ToString('yyyy-MM-dd\THH:mm:ss.fff\Z', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($Value -is [string]) { return $Value }
+    return ""
+}
+
+# Claude Code's config folder (beside the plugins folder) as the daily check
+# keys it in that record: its full path, a link to it followed, lower case on
+# Windows.
+function Get-ClaudeConfigFolderKey {
+    $folder = Split-Path -Parent (Split-Path -Parent $claudePluginRegistry)
+    try {
+        $folder = [System.IO.Path]::GetFullPath($folder)
+        $item = Get-Item -LiteralPath $folder -Force -ErrorAction Stop
+        $target = @($item.Target)[0]
+        if ($item.LinkType -and $target) { $folder = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Split-Path -Parent $folder), [string]$target)) }
+    } catch { }
+    $folder = $folder.TrimEnd('\', '/')
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { $folder = $folder.ToLowerInvariant() }
+    return $folder
+}
+
+# That record has this folder's entry, written beside this same install of
+# the main plugin (its installedAt now). Anything else reads as never seen here.
+function Test-ClaudeRunPluginSeenHere {
+    try {
+        $installedAt = Get-ClaudeInstalledAtText (Get-ClaudePluginUserRecord).installedAt
+        $marker = Get-ClaudeRunPluginMarker
+        if (-not $installedAt -or $null -eq $marker) { return $false }
+        $key = Get-ClaudeConfigFolderKey
+        foreach ($entry in @($marker.companionSeenIn.PSObject.Properties)) {
+            if ($entry -and $entry.Name -ceq $key -and $entry.Value.seen -is [bool] -and $entry.Value.seen -and (Get-ClaudeInstalledAtText $entry.Value.mainInstalledAt) -ceq $installedAt) { return $true }
+        }
+    } catch { }
+    return $false
+}
+
+# Note in that record that the companion is installed in this folder, keeping
+# the daily check's checkedAt and the other folders' entries. Written whole to
+# a temp file and moved (the temp file removed if that fails); never fails.
+function Set-ClaudeRunPluginSeen {
+    $temp = $null
+    try {
+        $installedAt = Get-ClaudeInstalledAtText (Get-ClaudePluginUserRecord).installedAt
+        if (-not $installedAt) { return }
+        $key = Get-ClaudeConfigFolderKey
+        $marker = Get-ClaudeRunPluginMarker
+        $record = [ordered]@{}
+        if ($null -ne $marker -and $marker.checkedAt -is [ValueType]) { $record.checkedAt = [long]$marker.checkedAt }
+        $seenIn = [ordered]@{}
+        foreach ($entry in @($marker.companionSeenIn.PSObject.Properties)) {
+            $at = Get-ClaudeInstalledAtText $entry.Value.mainInstalledAt
+            if ($entry -and $entry.Name -ne $key -and $entry.Value.seen -is [bool] -and $entry.Value.seen -and $at) { $seenIn[$entry.Name] = [ordered]@{ seen = $true; mainInstalledAt = $at } }
+        }
+        $seenIn[$key] = [ordered]@{ seen = $true; mainInstalledAt = $installedAt }
+        $record.companionSeenIn = $seenIn
+        $null = New-Item -ItemType Directory -Force -Path $configDir -ErrorAction Stop
+        $path = Join-Path $configDir "claude-run-companion.json"
+        $temp = "$path.tmp.$PID"
+        Set-Content -LiteralPath $temp -Value (ConvertTo-Json -InputObject $record -Compress -Depth 5) -ErrorAction Stop
+        Move-Item -LiteralPath $temp -Destination $path -Force -ErrorAction Stop
+    } catch {
+        if ($temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Get-ClaudePluginFingerprint {
@@ -1051,9 +1162,11 @@ function Get-ClaudePluginFingerprint {
 # -RedirectStandardInput copies a file into the pipe after the start and throws
 # "Broken pipe" when claude exits first): stdin is a pipe closed right away in
 # its own try/catch, so a claude that exits before that is not an error, and
-# only a failing start is reported as "could not run claude".
+# only a failing start is reported as "could not run claude". With
+# -KeepOutput, a successful run's stdout is left in $script:claudeOutput.
 function Invoke-ClaudeWithTimeLimit {
-    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds)
+    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds, [switch]$KeepOutput)
+    $script:claudeOutput = ""
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $ClaudePath
     $info.Arguments = ($Arguments -join " ")
@@ -1077,7 +1190,10 @@ function Invoke-ClaudeWithTimeLimit {
         return "timed out after ${Seconds}s"
     }
     $p.WaitForExit()
-    if ($p.ExitCode -eq 0) { return "" }
+    if ($p.ExitCode -eq 0) {
+        if ($KeepOutput) { try { if ($outTask.Wait(5000)) { $script:claudeOutput = [string]$outTask.Result } } catch { } }
+        return ""
+    }
     # A process claude left behind may keep a pipe open; never wait long.
     $texts = @()
     foreach ($task in @($errTask, $outTask)) {
@@ -1181,6 +1297,47 @@ function Update-ClaudePluginIfInstalled {
         Write-ClaudePluginManualUpdate
         return
     }
+    # The companion plugin, after both commands above and before the result
+    # line, only when one local `claude --version` has a line
+    # `<x.y.z> (Claude Code)` at 2.1.326 or later (anything else is an unknown
+    # version and does nothing), and only while the person has not disabled
+    # the plugin. Installed unless the record says Plannotator installed or
+    # saw it in this config folder beside this same install of the main plugin
+    # (then the person removed it, and it stays removed); updated when it is
+    # there. It is silent: nothing is printed for it, whatever happens,
+    # and it never changes the result below. `--version` gets its own short
+    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
+    # the tests): a check that takes seconds must not hold an install for 11 min.
+    # Its own try: nothing in it may skip the result line below.
+    try { if (-not (Test-ClaudePluginDisabled)) {
+        $versionSeconds = 20
+        if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
+        $claudeCodeVersion = $null
+        if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput)) {
+            # The first line that reads `x.y.z (Claude Code)`, as the daily
+            # check reads it (a wrapper may print its own line first).
+            foreach ($versionLine in @("$($script:claudeOutput)" -split '\r?\n')) {
+                if ($versionLine.Trim() -match '^([0-9]+)\.([0-9]+)\.([0-9]+) \(Claude Code\)') {
+                    try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
+                    break
+                }
+            }
+        }
+        # The companion's own install or update: 60 s (the marketplace was just
+        # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
+        # prints nothing and the install goes on.
+        $runPluginSeconds = 60
+        if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
+        if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
+            $runSeen = Test-ClaudeRunPluginSeenHere
+            if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) {
+                if (-not $runSeen) { Set-ClaudeRunPluginSeen }
+                $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", "update", $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
+            } elseif (-not $runSeen) {
+                if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", "install", $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds)) { Set-ClaudeRunPluginSeen }
+            }
+        }
+    } } catch { }
     $record = Get-ClaudePluginUserRecord
     $after = Get-ClaudePluginFingerprint $record
     $script:claudePluginVersion = if ($record -and $record.version) { "$($record.version)" } else { "" }

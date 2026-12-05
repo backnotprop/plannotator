@@ -69,6 +69,7 @@ import {
 } from "../generated/source-save-node.ts";
 import type { AnnotateHistoryResult } from "../generated/annotate-history.ts";
 import { preloadFile } from "@pierre/diffs/ssr";
+import { hasLineLongerThanPierreCut, PIERRE_LONG_LINE_OPTIONS } from "../generated/pierre-long-lines.ts";
 
 /**
  * Subset of AnnotateHistoryResult the folder /api/doc path actually needs.
@@ -313,14 +314,20 @@ async function readCodeFile(res: Res, path: string, input: string, parsed: Parse
 		const contents = readFileSync(path, "utf-8");
 		const displayName = path.split("/").pop() || path;
 		let prerenderedHTML: string | undefined;
-		try {
-			const result = await preloadFile({
-				file: { name: displayName, contents },
-				options: { disableFileHeader: true },
-			});
-			prerenderedHTML = result.prerenderedHTML;
-		} catch {
-			// Fall back to client-side rendering
+		// Pi loads the npm `@pierre/diffs` without our patch, so its prerender
+		// would cut a line over 1,000 characters (the page drops such a
+		// prerender). Skip it for such a file; the page draws it whole.
+		if (!hasLineLongerThanPierreCut(contents)) {
+			try {
+				const result = await preloadFile({
+					file: { name: displayName, contents },
+					// Long lines drawn whole, never cut, the same as the page's File (pierre-long-lines.ts).
+					options: { disableFileHeader: true, ...PIERRE_LONG_LINE_OPTIONS },
+				});
+				prerenderedHTML = result.prerenderedHTML;
+			} catch {
+				// Fall back to client-side rendering
+			}
 		}
 		json(res, { codeFile: true, contents, filepath: path, prerenderedHTML, line: parsed.line, lineEnd: parsed.lineEnd });
 	} catch {

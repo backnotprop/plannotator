@@ -425,20 +425,25 @@ export function parseRgJsonOutput(
   symbol: string,
   language?: string,
   originFilePath?: string,
+  platform: string = process.platform,
 ): CodeNavLocation[] {
   const locations: CodeNavLocation[] = [];
   const originLocations: CodeNavLocation[] = [];
   const lines = stdout.split("\n");
   // The origin path as it appears inside rg's JSON, so lines past the cap that
-  // cannot be the origin file are skipped without being parsed.
-  const originInJson = originFilePath
-    ? JSON.stringify(originFilePath).slice(1, -1)
-    : "";
+  // cannot be the origin file are skipped without being parsed. On Windows rg
+  // prints it with backslashes; normalizeRgPath takes either separator there.
+  const originsInJson = !originFilePath
+    ? []
+    : [
+        originFilePath,
+        ...(platform === "win32" ? [originFilePath.replaceAll("/", "\\")] : []),
+      ].map((path) => JSON.stringify(path).slice(1, -1));
 
   for (const line of lines) {
     if (locations.length >= PARSE_CAP) {
       if (!originFilePath) break;
-      if (!line.includes(originInJson)) continue;
+      if (!originsInJson.some((origin) => line.includes(origin))) continue;
     }
     if (!line.trim()) continue;
 
@@ -452,7 +457,16 @@ export function parseRgJsonOutput(
     if (parsed.type !== "match") continue;
 
     const d = parsed.data;
-    const filePath = normalizeRgPath(d.path.text);
+    // rg sends a path or line that is not valid UTF-8 as `bytes`, with no text.
+    // On Windows those past the cap were never read. Reading one would throw.
+    if (
+      platform === "win32" &&
+      locations.length >= PARSE_CAP &&
+      (d.path.text === undefined || d.lines.text === undefined)
+    ) {
+      continue;
+    }
+    const filePath = normalizeRgPath(d.path.text, platform);
     // rg's parallel output order is arbitrary. Keep origin-file matches even
     // after the repository-wide cap, so ranking can still prefer that file.
     const target = filePath === originFilePath ? originLocations : locations;

@@ -447,10 +447,18 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     const resolved = resolveImage ? resolveImage(src) : null;
     return resolved?.kind === 'unavailable' ? resolved.title : null;
   };
-  const heldPlaceholder = (src: string, alt: string) => {
+  // `fallback`: the placeholder's words when the picture has no alt text (a
+  // choice's label); never drawn in `plain` mode, where the row already shows
+  // it. A picture choice with no alt text has its label as its alt (core's
+  // parse), so its caller passes an alt equal to the label as ''.
+  const heldPlaceholder = (src: string, alt: string, fallback?: string) => {
     const title = pictureHeldTitle(src);
+    // `plain`: only the picture's alt text, as text: an empty string when it
+    // has none, so a caller's own fallback (the raw path) is not drawn either.
+    const resolved = title === null || !resolveImage ? null : resolveImage(src);
+    if (resolved?.kind === 'unavailable' && resolved.plain) return alt;
     return title === null ? null : (
-      <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || 'Image'}</span>
+      <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || fallback || 'Image'}</span>
     );
   };
   // Pictures that failed to load (by the URL tried): a tile shows its alt
@@ -816,6 +824,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const showsUrl = question.shows?.kind === 'image' ? pictureSrc(question.shows.src) : null;
   // A `Shows:` picture that failed to load is its label, as a picture tile's is.
   const showsSrc = showsUrl !== null && !failedPictures.has(showsUrl) ? showsUrl : null;
+  // A held `Shows:` picture's placeholder, once: '' (a cloud agent's unsent
+  // picture with no alt text) means there is nothing to show, so no Shows row.
+  const showsHeld = question.shows?.kind === 'image' && !(showsSrc && onImageClick)
+    ? heldPlaceholder(question.shows.src, question.shows.label)
+    : null;
 
   // A `Decision: when answered` question the host may switch off, or (with
   // `decisionScope: 'any'`) any other question once the host supplies a
@@ -999,7 +1012,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </p>
       )}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
-      {question.shows && !place && (
+      {question.shows && !place && showsHeld !== '' && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-question-shows="">
           <span className="annotation-exclude select-none text-muted-foreground" data-pinpoint-ignore="">Shows</span>
           {question.shows.kind === 'image' ? (
@@ -1023,7 +1036,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 <span className="truncate">{question.shows.label || 'Picture'}</span>
               </button>
             ) : (
-              heldPlaceholder(question.shows.src, question.shows.label)
+              showsHeld
                 ?? <span className="inline-flex items-center gap-1 text-foreground"><PictureGlyph />{question.shows.label || question.shows.src}</span>
             )
           ) : (
@@ -1164,7 +1177,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     />
                     <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
-                      {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt || choice.label)}</>}
+                      {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
                         <span className="text-muted-foreground"> — {inline(choice.description)}</span>
                       )}

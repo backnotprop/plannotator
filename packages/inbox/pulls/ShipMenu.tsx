@@ -1,5 +1,5 @@
 /**
- * Ship in a Reviews row's menu (approval "inbox-ship-mode"): first in the menu. On a desktop, Ship is a submenu
+ * Ship in a Reviews row's menu (approval "inbox-ship-mode"): after Mark reviewed (reviewedMarks.ts). On a desktop, Ship is a submenu
  * trigger: a click ships with the agent it shows (the one already on the review), and the submenu picks another. On a
  * phone, Ship opens the agent sheet. While the row ships: Ship log and Stop shipping instead. Another computer's agents
  * sit under its name (approved shot 3, "Mac mini").

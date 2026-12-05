@@ -11,7 +11,8 @@ import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../type
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
-import type { QuickLabel } from '../utils/quickLabels';
+import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
+import { countToolbarAction } from '../utils/usageCount';
 import {
   dropEmptyNodes,
   trimWhitespaceOnlyBoundaryNodes,
@@ -26,6 +27,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
+import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
 
 // --- Exported state types ---
@@ -2834,6 +2836,7 @@ export function useAnnotationHighlighter({
   const handleAnnotate = (type: AnnotationType) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    if (type === AnnotationType.DELETION) countToolbarAction('delete');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(toolbarState.source, type);
       clearPendingSelection();
@@ -2851,6 +2854,7 @@ export function useAnnotationHighlighter({
   const handleQuickLabel = (label: QuickLabel) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(
         toolbarState.source, AnnotationType.COMMENT,
@@ -2901,6 +2905,8 @@ export function useAnnotationHighlighter({
     mentions?: readonly string[],
   ) => {
     if (!commentPopover) return;
+    countToolbarAction('comment');
+    if (images?.length) countToolbarAction('image');
     if (isMathAnnotationSource(commentPopover.source)) {
       createAnnotationFromMathSource(
         commentPopover.source,
@@ -2983,6 +2989,18 @@ export function useAnnotationHighlighter({
     setCommentDrafts((list) => list.filter((d) => !twins.includes(d)));
   }, [commentPopover]);
 
+  // `resetCommentDrafts()` (a host's change of person): every draft mark and its badge go from the page.
+  useEffect(() => onCommentDraftsReset(() => {
+    if (commentDraftsRef.current.length === 0) return;
+    for (const draft of commentDraftsRef.current) {
+      if (!draft.source?.id) continue;
+      try { highlighterRef.current?.remove(draft.source.id); } catch (error) {
+        warnHighlighterFailure('removal of a draft mark on reset', error);
+      }
+    }
+    setCommentDrafts([]);
+  }), []);
+
   paintShelvedDraftsRef.current = () => {
     const shelf = commentDraftShelfRef.current;
     const highlighter = highlighterRef.current;
@@ -3041,6 +3059,7 @@ export function useAnnotationHighlighter({
 
   const handleFloatingQuickLabel = useCallback((label: QuickLabel) => {
     if (!quickLabelPicker?.source) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(quickLabelPicker.source)) {
       createAnnotationFromMathSource(
         quickLabelPicker.source,

@@ -12,6 +12,7 @@
 import type { ChatMessage, ChatTextPart } from '@plannotator/ui/components/chat';
 import { inboxReviewLines } from '@plannotator/core/inbox-review';
 import type { InboxAskChat, InboxAskConversationWire, InboxAskTurnWire } from '../api';
+import { monthDay } from '../format';
 
 export const ASK_RECENT_MAX = 20;
 const ASK_TOP_MS = 24 * 60 * 60 * 1000;
@@ -49,7 +50,7 @@ export function askChatTime(iso: string, now: number): string {
   if (days === 1) return 'yesterday';
   if (days < 7) return `${days} days ago`;
   if (days < 14) return 'last week';
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return monthDay(iso);
 }
 
 export const askChatName = (subject: string | null): string => subject ?? '(no subject)';

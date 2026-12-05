@@ -45,7 +45,7 @@ export function createSignedKeep(now: () => number) {
      * What the CLI's check found, with the hosts kept through a failed check added; `kept`: at least one host is only
      * kept (so it is checked again soon). `found` null: the check threw.
      */
-    settle(cli: RefCli, found: CliHosts | null, plain: boolean): { set: Set<string>; kept: boolean } {
+    settle(cli: RefCli, found: CliHosts | null, plain: boolean): { set: Set<string>; kept: boolean; out: (host: string) => boolean } {
       const at = now();
       const set = new Set(found?.signedIn ?? []);
       for (const host of set) good.set(`${cli} ${host}`, at);
@@ -60,7 +60,11 @@ export function createSignedKeep(now: () => number) {
           kept = true;
         } else good.delete(id);
       }
-      return { set, kept };
+      // Signed out for certain: the CLI is not installed, or it answered plainly and has no login at all for the host.
+      // A failed check (a login it could not check: offline after a restart) or no readable answer is not that.
+      const known = new Set([...(found?.signedIn ?? []), ...(found?.configured ?? [])]);
+      const out = (host: string) => !set.has(host) && (!!found?.missing || (plain && !!found && !known.has(host)));
+      return { set, kept, out };
     },
   };
 }

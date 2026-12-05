@@ -1,20 +1,29 @@
 diff --git a/packages/diffs/package.json b/packages/diffs/package.json
-index be0fba76..a4211d21 100644
+index 6dd91728..4b6fa1c1 100644
 --- a/packages/diffs/package.json
 +++ b/packages/diffs/package.json
 @@ -1,6 +1,6 @@
  {
    "name": "@pierre/diffs",
--  "version": "1.7.0-beta.3",
-+  "version": "1.7.0-beta.3-sem.9",
+-  "version": "1.7.2",
++  "version": "1.7.2-sem.12",
    "license": "apache-2.0",
    "files": [
      "dist",
 diff --git a/packages/diffs/src/components/CodeView.ts b/packages/diffs/src/components/CodeView.ts
-index d56dad27..67052739 100644
+index 1eb508e5..80458641 100644
 --- a/packages/diffs/src/components/CodeView.ts
 +++ b/packages/diffs/src/components/CodeView.ts
-@@ -421,6 +421,7 @@ export const CODE_VIEW_DIFF_OPTION_KEYS = [
+@@ -370,6 +370,8 @@ export const CODE_VIEW_DIFF_OPTION_KEYS = [
+   'useCSSClasses',
+   'useTokenTransformer',
+   'tokenizeMaxLineLength',
++  // Plannotator: the switch for cutting long lines (types.ts).
++  'cutLongLines',
+   'tokenizeMaxLength',
+   'unsafeCSS',
+   'diffStyle',
+@@ -382,6 +384,7 @@ export const CODE_VIEW_DIFF_OPTION_KEYS = [
    'lineDiffType',
    'maxLineDiffLength',
    'expansionLineCount',
@@ -22,11 +31,20 @@ index d56dad27..67052739 100644
    'lineHoverHighlight',
    'enableTokenInteractionsOnWhitespace',
    'enableGutterUtility',
+@@ -405,6 +408,8 @@ export const CODE_VIEW_FILE_OPTION_KEYS = [
+   'useCSSClasses',
+   'useTokenTransformer',
+   'tokenizeMaxLineLength',
++  // Plannotator: the switch for cutting long lines (types.ts).
++  'cutLongLines',
+   'tokenizeMaxLength',
+   'unsafeCSS',
+   'lineHoverHighlight',
 diff --git a/packages/diffs/src/components/File.ts b/packages/diffs/src/components/File.ts
-index 3925bc22..064b7488 100644
+index 441d3ebd..d5dc4deb 100644
 --- a/packages/diffs/src/components/File.ts
 +++ b/packages/diffs/src/components/File.ts
-@@ -92,6 +92,7 @@ import { getLineAnnotationName } from '../utils/getLineAnnotationName';
+@@ -97,6 +97,7 @@ import { getLineAnnotationName } from '../utils/getLineAnnotationName';
  import { getOrCreateCodeNode } from '../utils/getOrCreateCodeNode';
  import { getThemes } from '../utils/getThemes';
  import { guardWebKitScrollDuringRebuild } from '../utils/guardWebKitScrollDuringRebuild';
@@ -34,9 +52,9 @@ index 3925bc22..064b7488 100644
  import { createGutterWrapper } from '../utils/hast_utils';
  import { hastToHtml } from '../utils/hastToHtml';
  import { upsertHostThemeStyle } from '../utils/hostTheme';
-@@ -2027,17 +2028,7 @@ export class File<LAnnotation = undefined, Caret = undefined> {
+@@ -2093,17 +2094,7 @@ export class File<LAnnotation = undefined, Caret = undefined> {
    }
-
+ 
    private getColumnPair(code: HTMLElement): ColumnElements | undefined {
 -    const gutter = code.children[0];
 -    const content = code.children[1];
@@ -51,13 +69,13 @@ index 3925bc22..064b7488 100644
 -    return { gutter, content };
 +    return getCodeColumns(code);
    }
-
+ 
    private applyBuffers(
 diff --git a/packages/diffs/src/components/FileDiff.ts b/packages/diffs/src/components/FileDiff.ts
-index 66542ee4..4298a519 100644
+index a74055e9..1c38cf98 100644
 --- a/packages/diffs/src/components/FileDiff.ts
 +++ b/packages/diffs/src/components/FileDiff.ts
-@@ -126,6 +126,7 @@ import { getLineAnnotationName } from '../utils/getLineAnnotationName';
+@@ -127,6 +127,7 @@ import { getLineIndexForDiff } from '../utils/getLineIndexForDiff';
  import { getOrCreateCodeNode } from '../utils/getOrCreateCodeNode';
  import { getThemes } from '../utils/getThemes';
  import { guardWebKitScrollDuringRebuild } from '../utils/guardWebKitScrollDuringRebuild';
@@ -65,7 +83,7 @@ index 66542ee4..4298a519 100644
  import { createGutterWrapper } from '../utils/hast_utils';
  import { hastToHtml } from '../utils/hastToHtml';
  import { upsertHostThemeStyle } from '../utils/hostTheme';
-@@ -1428,10 +1429,10 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
+@@ -1394,10 +1395,10 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
      ) {
        return;
      }
@@ -79,7 +97,7 @@ index 66542ee4..4298a519 100644
      }
  
      const promise = this.loadFilesForDiff(fileDiff, loadDiffFiles);
-@@ -1582,7 +1583,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
+@@ -1548,7 +1549,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
      );
      this.setHydratedState(files);
      if (!this.installHydratedDiff(expectedDiff)) {
@@ -88,7 +106,7 @@ index 66542ee4..4298a519 100644
        if (!this.enabled || this.getInputDiff() !== expectedDiff) {
          return;
        }
-@@ -3556,20 +3557,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
+@@ -3541,20 +3542,7 @@ export class FileDiff<LAnnotation = undefined, Caret = undefined> {
    private getColumnPair(
      code: HTMLElement | undefined
    ): ColumnElements | undefined {
@@ -108,7 +126,7 @@ index 66542ee4..4298a519 100644
 -    return { gutter, content };
 +    return getCodeColumns(code);
    }
-
+ 
    protected updateBuffers(renderRange: RenderRange): void {
 diff --git a/packages/diffs/src/components/SemanticConnector.ts b/packages/diffs/src/components/SemanticConnector.ts
 index 89cf1423..149a3fab 100644
@@ -173,10 +191,10 @@ index 89cf1423..149a3fab 100644
      a.base.bottom === b.base.bottom &&
      a.target.top === b.target.top &&
 diff --git a/packages/diffs/src/components/VirtualizedFile.ts b/packages/diffs/src/components/VirtualizedFile.ts
-index c2fadde6..5ab1b204 100644
+index b017d416..d809dcab 100644
 --- a/packages/diffs/src/components/VirtualizedFile.ts
 +++ b/packages/diffs/src/components/VirtualizedFile.ts
-@@ -33,6 +33,7 @@ import {
+@@ -34,6 +34,7 @@ import {
    includesFileAnnotations,
    shouldRenderFileAnnotations,
  } from '../utils/includesFileAnnotations';
@@ -184,7 +202,7 @@ index c2fadde6..5ab1b204 100644
  import type { WorkerPoolManager } from '../worker';
  import type { CodeView } from './CodeView';
  import { File, type FileOptions, type FileRenderProps } from './File';
-@@ -343,8 +344,8 @@ export class VirtualizedFile<
+@@ -354,8 +355,8 @@ export class VirtualizedFile<
      if (this.code == null) {
        return hasHeightChange;
      }
@@ -194,12 +212,12 @@ index c2fadde6..5ab1b204 100644
 +    if (content == null) {
        return hasHeightChange;
      }
-
+ 
 diff --git a/packages/diffs/src/components/VirtualizedFileDiff.ts b/packages/diffs/src/components/VirtualizedFileDiff.ts
-index 0f1512fc..36ad8ffe 100644
+index 307021b7..d1fcf6df 100644
 --- a/packages/diffs/src/components/VirtualizedFileDiff.ts
 +++ b/packages/diffs/src/components/VirtualizedFileDiff.ts
-@@ -28,6 +28,7 @@ import { areDiffTargetsEqual } from '../utils/areDiffTargetsEqual';
+@@ -29,6 +29,7 @@ import { areDiffTargetsEqual } from '../utils/areDiffTargetsEqual';
  import { areFilesEqual } from '../utils/areFilesEqual';
  import { areGhostTextRowsEqual } from '../utils/areGhostTextRowsEqual';
  import { areObjectsEqual } from '../utils/areObjectsEqual';
@@ -207,7 +225,7 @@ index 0f1512fc..36ad8ffe 100644
  import { areOptionsEqual } from '../utils/areOptionsEqual';
  import { awaitWithTimeout } from '../utils/awaitWithTimeout';
  import { computeEstimatedDiffHeights } from '../utils/computeEstimatedDiffHeights';
-@@ -556,9 +557,8 @@ export class VirtualizedFileDiff<
+@@ -552,9 +553,8 @@ export class VirtualizedFileDiff<
      // track with no additions row.
      const measuredTracks = new Set<number>();
      for (const codeGroup of codeGroups) {
@@ -219,7 +237,7 @@ index 0f1512fc..36ad8ffe 100644
        const isDeletionsColumn =
          diffStyle === 'split' && codeGroup === this.codeDeletions;
        for (const line of content.children) {
-@@ -1330,7 +1330,7 @@ export class VirtualizedFileDiff<
+@@ -1273,7 +1273,7 @@ export class VirtualizedFileDiff<
          files,
          this.options.parseDiffOptions
        );
@@ -228,7 +246,7 @@ index 0f1512fc..36ad8ffe 100644
        if (this.getInputDiff() !== expectedDiff) {
          return;
        }
-@@ -1348,7 +1348,7 @@ export class VirtualizedFileDiff<
+@@ -1291,7 +1291,7 @@ export class VirtualizedFileDiff<
        );
        this.setHydratedState(files);
        if (!this.installHydratedDiff(expectedDiff)) {
@@ -237,7 +255,7 @@ index 0f1512fc..36ad8ffe 100644
          if (this.getInputDiff() !== expectedDiff) {
            return;
          }
-@@ -2713,9 +2713,8 @@ function measureFileAnnotationHeight(
+@@ -2623,9 +2623,8 @@ function measureFileAnnotationHeight(
  ): number | undefined {
    let height: number | undefined;
    for (const codeGroup of codeGroups) {
@@ -304,7 +322,7 @@ index 94fd6d5e..82c061ec 100644
 -    this.#index();
      return this.#rows.get(key);
    }
-
+ 
 @@ -108,7 +108,6 @@ export class ColumnReconciler {
    removeStale(specs: readonly RowSpec[]): void {
      if (!this.#hasRows) return;
@@ -324,7 +342,7 @@ index 94fd6d5e..82c061ec 100644
 @@ -224,21 +222,35 @@ export class ColumnReconciler {
        nextKeys.add(spec.key);
      }
-
+ 
 -    let cursor = content.firstElementChild;
 -    let gutterCursor = gutter.firstElementChild;
 +    // The walk goes over the content column's rows only, stepping over any
@@ -367,7 +385,7 @@ index 94fd6d5e..82c061ec 100644
 +      row?.gutter.remove();
 +      if (key != null) rows.delete(key);
      };
-
+ 
      // Rows to insert before the cursor, written as one string per column.
 @@ -247,7 +259,7 @@ export class ColumnReconciler {
        if (pending.length === 0) return;
@@ -380,7 +398,7 @@ index 94fd6d5e..82c061ec 100644
        const contentCells = insertRun(
 @@ -271,7 +283,7 @@ export class ColumnReconciler {
      };
-
+ 
      for (const spec of specs) {
 -      while (cursor != null && !nextKeys.has(this.#keyOf(cursor))) {
 +      while (cursor != null && !nextKeys.has(keys.get(cursor)!)) {
@@ -399,7 +417,7 @@ index 94fd6d5e..82c061ec 100644
 @@ -320,12 +332,14 @@ export class ColumnReconciler {
      row.spec = spec;
    }
-
+ 
 -  // Builds the key map from the specs the columns were last written from.
 -  #index(): void {
 -    const unindexed = this.#unindexed;
@@ -447,34 +465,29 @@ index 94fd6d5e..82c061ec 100644
 -    return key;
    }
  }
-
+ 
 diff --git a/packages/diffs/src/layout/DiffLayout.ts b/packages/diffs/src/layout/DiffLayout.ts
-index 79f7703b..10185460 100644
+index 4836114e..70408a55 100644
 --- a/packages/diffs/src/layout/DiffLayout.ts
 +++ b/packages/diffs/src/layout/DiffLayout.ts
-@@ -1131,10 +1131,16 @@ export class DiffLayout<LAnnotation = undefined> {
-         : row.marked
-           ? lineDiffRangesFor(model, row.side, row.lineIndex, this.#ranges)
-           : NO_RANGES;
-+    // The first row of a semantic region (the one with a gutter icon) is
-+    // marked so a host can label the region in its own words.
-+    const contentProperties =
+@@ -1232,7 +1232,11 @@ export class DiffLayout<LAnnotation = undefined> {
+           );
+     return this.#cells.line(
+       shown,
+-      contentProperties,
++      // The first row of a semantic region (the one with a gutter icon) is
++      // marked so a host can label the region in its own words.
 +      row.gutterIcon != null
-+        ? { ...row.contentProperties, 'data-semantic-start': '' }
-+        : row.contentProperties;
-     const content = this.#line(
-       base,
-       ranges,
--      row.contentProperties,
-+      contentProperties,
-       row.lineNumber,
-       row.altLineNumber,
-       row.lineIndexText
++        ? { ...contentProperties, 'data-semantic-start': '' }
++        : contentProperties,
+       lineNumber,
+       altLineNumber,
+       lineIndexText,
 diff --git a/packages/diffs/src/managers/InteractionManager.ts b/packages/diffs/src/managers/InteractionManager.ts
-index 2ed8c725..eff3d6e4 100644
+index 9478006e..a788a14f 100644
 --- a/packages/diffs/src/managers/InteractionManager.ts
 +++ b/packages/diffs/src/managers/InteractionManager.ts
-@@ -15,6 +15,7 @@ import { areObjectsEqual } from '../utils/areObjectsEqual';
+@@ -16,6 +16,7 @@ import { areObjectsEqual } from '../utils/areObjectsEqual';
  import { areSelectionPointsEqual } from '../utils/areSelectionPointsEqual';
  import { areSelectionsEqual } from '../utils/areSelectionsEqual';
  import { createGutterUtilityElement } from '../utils/createGutterUtilityElement';
@@ -482,9 +495,9 @@ index 2ed8c725..eff3d6e4 100644
  import { hastToHtml } from '../utils/hastToHtml';
  import { isGutterUtilityPath } from '../utils/isGutterUtilityPath';
  import { dequeueRender, queueRender } from './UniversalRenderingManager';
-@@ -131,12 +132,82 @@ interface SelectionRenderState {
+@@ -132,12 +133,82 @@ interface SelectionRenderState {
  }
-
+ 
  interface LineRenderColumn {
 -  content: HTMLElement;
 -  gutter: HTMLElement;
@@ -492,7 +505,7 @@ index 2ed8c725..eff3d6e4 100644
    renderEditorActiveLine: boolean;
    renderSelectedLines: boolean;
  }
-
+ 
 +/** One row of a code column: its gutter cell and its content cell. */
 +interface CodeRow {
 +  gutter: HTMLElement;
@@ -567,8 +580,49 @@ index 2ed8c725..eff3d6e4 100644
  /** The top and bottom selected content rows of one code column. */
  export interface SelectedRowEdges {
    first: HTMLElement;
-@@ -1726,33 +1797,27 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
-
+@@ -1307,13 +1378,39 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+     if (this.placeUtilityFromSelection()) {
+       return;
+     }
+-    if (this.hoveredLine != null) {
++    if (this.hoveredLine != null && this.reconnectHoveredLine()) {
+       this.showUtilityOnLine(this.hoveredLine);
+       return;
+     }
+     this.hideUtility();
+   }
+ 
++  // A render that writes every row again (a highlighted result after the
++  // plain one, say) replaces the hovered line's elements while the pointer
++  // rests on it. Finds that line in the new rows, so the utility and the hover
++  // mark stay on it. False when the line is no longer drawn.
++  private reconnectHoveredLine(): boolean {
++    const line = this.hoveredLine;
++    if (line == null) {
++      return false;
++    }
++    if (line.lineElement.isConnected && line.numberElement.isConnected) {
++      return true;
++    }
++    const target = this.targetForSelectionPoint({
++      lineNumber: line.lineNumber,
++      side: line.type === 'diff-line' ? line.annotationSide : undefined,
++    });
++    if (target == null) {
++      return false;
++    }
++    this.setHoveredLine({
++      ...this.toEventBaseProps(target),
++      numberColumn: line.numberColumn,
++    });
++    return true;
++  }
++
+   private placeUtilityFromSelection(): boolean {
+     const endpoints = this.currentSelectionEnds();
+     if (endpoints == null) {
+@@ -1749,33 +1846,27 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+ 
    // Resolve a desired line range before touching the last successful DOM
    // state, so a transient line-index mismatch leaves that rendering intact and
 -  // dirty.
@@ -593,7 +647,7 @@ index 2ed8c725..eff3d6e4 100644
 -    return rowRange;
 +    return this.getIndexesFromSelection(state.range, split);
    }
-
+ 
    // Validate every code column that will receive changed attributes before
 -  // clearing either channel's previous rendering.
 +  // clearing either channel's previous rendering. Undefined when a column's
@@ -608,10 +662,10 @@ index 2ed8c725..eff3d6e4 100644
      if (
        this.pre == null ||
        (selectedRowRange == null && editorRowRange == null)
-@@ -1793,23 +1858,16 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1816,23 +1907,16 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
          continue;
        }
-
+ 
 -      const [gutter, content] = code.children;
 -      if (
 -        !(gutter instanceof HTMLElement) ||
@@ -625,7 +679,6 @@ index 2ed8c725..eff3d6e4 100644
 -        throw new Error(
 -          'InteractionManager.renderSelection: gutter and content children dont match, something is wrong'
 -        );
--      }
 +      const codeColumns = getCodeColumns(code);
 +      const rows =
 +        codeColumns == null
@@ -633,7 +686,7 @@ index 2ed8c725..eff3d6e4 100644
 +          : pairCodeRows(codeColumns.gutter, codeColumns.content);
 +      if (rows == null) {
 +        return undefined;
-+      }
+       }
        columns.push({
 -        content,
 -        gutter,
@@ -641,7 +694,7 @@ index 2ed8c725..eff3d6e4 100644
          renderEditorActiveLine,
          renderSelectedLines,
        });
-@@ -1858,26 +1916,28 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1881,26 +1965,28 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
      const split = this.pre.getAttribute('data-diff-type') === 'split';
      const selectedRowRange = !selectedLinesChanged
        ? undefined
@@ -684,10 +737,10 @@ index 2ed8c725..eff3d6e4 100644
 -    const editorActiveLineComplete =
 -      editorActiveLine.range == null ||
 -      columns.some((column) => column.renderEditorActiveLine);
-
+ 
      if (selectedLinesChanged) {
        this.clearMarks('data-selected-line', this.markedSelectedElements);
-@@ -1891,6 +1951,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1914,6 +2000,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
        );
        this.markedEditorActiveElements = [];
      }
@@ -700,10 +753,10 @@ index 2ed8c725..eff3d6e4 100644
 +    const editorActiveLineComplete =
 +      editorActiveLine.range == null ||
 +      columns.some((column) => column.renderEditorActiveLine);
-
+ 
      const selectedFirst =
        selectedRowRange == null
-@@ -1903,23 +1972,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1926,23 +2021,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
      const selectedIsSingle = selectedFirst === selectedLast;
      const editorLineIndex = editorRowRange?.start;
      for (const column of columns) {
@@ -727,10 +780,10 @@ index 2ed8c725..eff3d6e4 100644
 -          continue;
 -        }
 +        const { content: contentElement, gutter: gutterElement } = rows[i];
-
+ 
          // A closed semantic fold's row and a gap each stand in for a range of
          // the view's rows. The fold's row is selected when the selection
-@@ -1987,15 +2048,11 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -2010,15 +2097,11 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
              this.markSelected(contentElement, attributeValue);
              edges ??= { first: contentElement, last: contentElement };
              edges.last = contentElement;
@@ -750,7 +803,7 @@ index 2ed8c725..eff3d6e4 100644
              ) {
                if (selectedIsSingle) {
                  attributeValue = 'last';
-@@ -2005,9 +2062,9 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -2028,9 +2111,9 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
                } else if (lineIndex === selectedLast) {
                  this.markSelected(contentElement, '');
                }
@@ -770,13 +823,13 @@ index b87aecf8..e88612ec 100644
 @@ -1,4 +1,5 @@
  import type { ObservedAnnotationNodes, ObservedGridNodes } from '../types';
 +import { getCodeColumns } from '../utils/getCodeColumns';
-
+ 
  interface CodeColumnUpdate {
    codeInlineSize?: number;
 @@ -123,10 +124,10 @@ export class ResizeManager {
          );
        }
-
+ 
 -      let numberElement = codeElement.firstElementChild;
 -      if (!(numberElement instanceof HTMLElement)) {
 -        numberElement = null;
@@ -789,10 +842,10 @@ index b87aecf8..e88612ec 100644
          this.observedNodes.set(codeElement, item);
          observedNodes.delete(codeElement);
 diff --git a/packages/diffs/src/renderers/DiffHunksRenderer.ts b/packages/diffs/src/renderers/DiffHunksRenderer.ts
-index f4dbfccf..0509c04b 100644
+index 5c88ce9a..33c2a7b8 100644
 --- a/packages/diffs/src/renderers/DiffHunksRenderer.ts
 +++ b/packages/diffs/src/renderers/DiffHunksRenderer.ts
-@@ -795,13 +795,22 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
+@@ -822,13 +822,22 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
          contentProperties: { 'data-line-type': lineType },
        };
      }
@@ -815,12 +868,42 @@ index f4dbfccf..0509c04b 100644
 +      },
      };
    }
- 
+
+@@ -1078,6 +1087,12 @@ export class DiffHunksRenderer<LAnnotation = undefined> {
+     if (this.editSessionActive) {
+       return Infinity;
+     }
++    // Plannotator: `cutLongLines: false` turns the cut off on its own;
++    // `tokenizeMaxLineLength` (the pool's when there is one) still decides
++    // colouring.
++    if (options.cutLongLines === false) {
++      return Infinity;
++    }
+     const { tokenizeMaxLineLength = 1000 } =
+       this.getEffectiveCodeOptions(options);
+     return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
+diff --git a/packages/diffs/src/renderers/FileRenderer.ts b/packages/diffs/src/renderers/FileRenderer.ts
+index b56c4e1e..0b0e2123 100644
+--- a/packages/diffs/src/renderers/FileRenderer.ts
++++ b/packages/diffs/src/renderers/FileRenderer.ts
+@@ -557,6 +557,12 @@ export class FileRenderer<LAnnotation = undefined> {
+     if (this.editSessionActive) {
+       return Infinity;
+     }
++    // Plannotator: `cutLongLines: false` turns the cut off on its own;
++    // `tokenizeMaxLineLength` (the pool's when there is one) still decides
++    // colouring.
++    if (options.cutLongLines === false) {
++      return Infinity;
++    }
+     const { tokenizeMaxLineLength = 1000 } =
+       this.getEffectiveCodeOptions(options);
+     return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
 diff --git a/packages/diffs/src/style.css b/packages/diffs/src/style.css
-index e3a74da8..ffacaf29 100644
+index 1a2509b6..5172ee05 100644
 --- a/packages/diffs/src/style.css
 +++ b/packages/diffs/src/style.css
-@@ -990,7 +990,20 @@
+@@ -1038,7 +1038,20 @@
      user-select: none;
  
      [data-connector-kind] {
@@ -842,7 +925,7 @@ index e3a74da8..ffacaf29 100644
      }
  
      [data-connector-separator] {
-@@ -1014,23 +1027,23 @@
+@@ -1062,23 +1075,23 @@
      }
  
      [data-connector-kind='added'] {
@@ -872,11 +955,26 @@ index e3a74da8..ffacaf29 100644
    }
  
 diff --git a/packages/diffs/src/types.ts b/packages/diffs/src/types.ts
-index 48ffde96..d264a5cd 100644
+index 4ff9c509..98c017e6 100644
 --- a/packages/diffs/src/types.ts
 +++ b/packages/diffs/src/types.ts
-@@ -731,6 +731,9 @@ export interface BaseDiffOptions extends BaseCodeOptions {
- 
+@@ -701,6 +701,14 @@ export interface BaseCodeOptions {
+   useCSSClasses?: boolean;
+   useTokenTransformer?: boolean;
+   tokenizeMaxLineLength?: number;
++  /**
++   * Plannotator: false draws every line whole, with no "Show full line"
++   * button, whatever `tokenizeMaxLineLength` is; that limit then only decides
++   * which lines are syntax-coloured. Read from the viewer's own options, even
++   * with a worker pool. true is default (lines longer than
++   * `tokenizeMaxLineLength` are cut there).
++   */
++  cutLongLines?: boolean;
+   tokenizeMaxLength?: number;
+
+   // Custom CSS injection
+@@ -730,6 +738,9 @@ export interface BaseDiffOptions extends BaseCodeOptions {
+
    // How many lines to expand per click
    expansionLineCount?: number; // 100 is default
 +  // How long newly loaded or expanded lines wait for their highlighting
@@ -885,6 +983,15 @@ index 48ffde96..d264a5cd 100644
  
    /**
     * Parser options used when computing diffs from file contents
+@@ -766,6 +777,8 @@ export type BaseDiffOptionsWithDefaults = Required<
+     | 'deferHydrationHighlight'
+     | 'parseDiffOptions'
+     | 'loadDiffFiles'
++    | 'expandColourWaitMs'
++    | 'cutLongLines'
+   >
+ >;
+ 
 diff --git a/packages/diffs/src/utils/getCodeColumns.ts b/packages/diffs/src/utils/getCodeColumns.ts
 new file mode 100644
 index 00000000..4d1723fd
@@ -921,11 +1028,37 @@ index 00000000..4d1723fd
 +  }
 +  return gutter == null || content == null ? undefined : { gutter, content };
 +}
+diff --git a/packages/diffs/src/utils/getDiffHunksRendererOptions.ts b/packages/diffs/src/utils/getDiffHunksRendererOptions.ts
+index 0abd7c67..b800562d 100644
+--- a/packages/diffs/src/utils/getDiffHunksRendererOptions.ts
++++ b/packages/diffs/src/utils/getDiffHunksRendererOptions.ts
+@@ -20,6 +20,8 @@ export function getDiffHunksRendererOptions<LAnnotation, Caret>(
+     useCSSClasses: options?.useCSSClasses,
+     useTokenTransformer: shouldUseTokenTransformer<'diff'>(options),
+     tokenizeMaxLineLength: options?.tokenizeMaxLineLength,
++    // Plannotator: the switch for cutting long lines (types.ts).
++    cutLongLines: options?.cutLongLines,
+     tokenizeMaxLength: options?.tokenizeMaxLength,
+     diffStyle: options?.diffStyle,
+     diffIndicators: options?.diffIndicators,
+diff --git a/packages/diffs/src/utils/getFileRendererOptions.ts b/packages/diffs/src/utils/getFileRendererOptions.ts
+index 8208b8de..58bc3b66 100644
+--- a/packages/diffs/src/utils/getFileRendererOptions.ts
++++ b/packages/diffs/src/utils/getFileRendererOptions.ts
+@@ -21,6 +21,8 @@ export function getFileRendererOptions<LAnnotation, Caret>(
+     useCSSClasses: options?.useCSSClasses,
+     useTokenTransformer: shouldUseTokenTransformer(options),
+     tokenizeMaxLineLength: options?.tokenizeMaxLineLength,
++    // Plannotator: the switch for cutting long lines (types.ts).
++    cutLongLines: options?.cutLongLines,
+     tokenizeMaxLength: options?.tokenizeMaxLength,
+     unsafeCSS: options?.unsafeCSS,
+     headerRenderMode:
 diff --git a/packages/diffs/src/utils/measureSemanticDiffConnectors.ts b/packages/diffs/src/utils/measureSemanticDiffConnectors.ts
-index 05948014..60bbc2d3 100644
+index 5fd4d338..06b4c243 100644
 --- a/packages/diffs/src/utils/measureSemanticDiffConnectors.ts
 +++ b/packages/diffs/src/utils/measureSemanticDiffConnectors.ts
-@@ -199,6 +199,7 @@ export function measureSemanticDiffConnectors(
+@@ -200,6 +200,7 @@ export function measureSemanticDiffConnectors(
        id: region.id,
        kind: region.kind,
        rank: region.rank,

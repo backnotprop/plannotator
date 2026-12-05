@@ -83,7 +83,10 @@
  *   PLANNOTATOR_PORT   - Fixed port to use (default: random locally, 19432 for remote)
  */
 
-// First import: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
+// First import: the allowed Plannotator settings from the start folder's `.env`
+// files reach process.env before any module reads it (project-env-load.ts).
+import "./project-env-load";
+// Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
@@ -98,10 +101,12 @@ import {
   handleReviewServerReady,
 } from "@plannotator/server/review";
 import { runGuideCli } from "@plannotator/server/guide-cli";
+import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
+import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
 import {
   startAnnotateServer as startAnnotateServerUnguarded,
   handleAnnotateServerReady,
@@ -194,7 +199,7 @@ import {
 } from "@plannotator/shared/prompts";
 import { buildReviewOutput, supportsReviewApprovalNotes } from "./review-output";
 import { registerSession, unregisterSession, listSessions, listInProcessSessions, type SessionInfo } from "@plannotator/server/sessions";
-import { enableAutoUpdateNotice, isManagedBinary, scheduleAutoUpdateCheck } from "@plannotator/server/auto-update";
+import { enableAutoUpdateNotice, isManagedBinary, runUpdateHost, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser, openBrowserDetached } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
 import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
@@ -271,6 +276,7 @@ import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
+import { runInboxSwarmCommand } from "./inbox-swarm-command";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
 import { runInboxPullsCommand } from "./inbox-pulls-command";
 import { runInboxExportDecisionsCommand } from "./inbox-export-decisions-command";
@@ -279,6 +285,8 @@ import { inboxHelpText } from "./inbox-help-text";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { INBOX_CARD_ACTION_ON } from "@plannotator/core/inbox-types";
 import { getPlannotatorDataDir, getUnusedPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { runClaimedRunCompanion, runCompanionOptions, startRunCompanionFromCli } from "@plannotator/server/claude-run-companion";
+import { createAgentEnvironment } from "@plannotator/server/inbox-agents";
 import { isAgentSdkEntrypoint } from "@plannotator/shared/t3-hook-command";
 import {
   annotateStartupFailureExitCode,
@@ -508,6 +516,36 @@ const rawArgs = process.argv.slice(2);
     );
   }
 }
+// `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "swarm") {
+    const swarmDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxSwarmCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(swarmDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "coordinator") {
+    const coordinatorDataDir = getPlannotatorDataDir();
+    const { runInboxCoordinatorCommand } = await import("./inbox-coordinator-command");
+    process.exit(
+      await runInboxCoordinatorCommand(args.slice(2), {
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(coordinatorDataDir),
+      }),
+    );
+  }
+}
 // `plannotator inbox canvas <thread> …`: a thread's canvas, a thin client over the Inbox's `/api/inbox/canvas/agent` (inbox-canvas-command.ts).
 {
   const args = rawArgs;
@@ -729,7 +767,7 @@ if (tailscaleFlag) {
  * otherwise (review and non-strict annotate; strict flags only parse on the
  * annotate subcommand, so review sessions always take the exit-1 leg).
  */
-async function handleTailscaleReady(port: number): Promise<void> {
+async function handleTailscaleReady(port: number, guide?: string): Promise<void> {
   // Who counts as the owner over the tailnet (the owner of this machine, or
   // the inboxTailscaleAllow logins when Tailscale names no owner), read before
   // the address exists: the session opens over the tailnet for them alone
@@ -765,10 +803,11 @@ async function handleTailscaleReady(port: number): Promise<void> {
   }
   setSessionTailnetServedUrl(url);
   setServerReadyTailnet({ ask: bridged });
-  await announceTailscaleSession(url, port);
+  // `review --guide`: the served address stays bare; the reader's URL carries the guide.
+  await announceTailscaleSession(reviewReaderUrl(url, guide), port);
 }
 
-async function handleCloudflareAccessReady(port: number): Promise<void> {
+async function handleCloudflareAccessReady(port: number, guide?: string): Promise<void> {
   const failStartup = (line: string): never => {
     process.stderr.write(`${line}\nTo keep working on this computer, run the same command without --cloudflare-access.\n`);
     return process.exit(annotateStartupFailureExitCode({ requireApproval: requireApprovalFlag, resultFile }));
@@ -789,7 +828,7 @@ async function handleCloudflareAccessReady(port: number): Promise<void> {
   if (!entry.cloudflare_access?.url) return failStartup(`Cloudflare Access is not open in the running Inbox${entry.cloudflare_access?.error ? `: ${entry.cloudflare_access.error}` : "; restart it with plannotator inbox restart"}.`);
   const { url } = openSessionDoor(dataDir, port, sessionHost);
   setServerReadyTailnet({ ask: resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined });
-  await announceTailscaleSession(url, port, CF_ACCESS_SESSION_LINE);
+  await announceTailscaleSession(reviewReaderUrl(url, guide), port, CF_ACCESS_SESSION_LINE);
 }
 
 // Global flag: --no-jina (disables Jina Reader for URL annotation)
@@ -1111,6 +1150,21 @@ if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
 }
 
+// Internal: the detached Windows update's host. It runs the update wrapper in
+// Windows PowerShell with a console that has no window (runUpdateHost). The
+// name is UPDATE_HOST_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "update-host") {
+  process.exit(await runUpdateHost());
+}
+
+// Internal: the daily check for Claude Code's companion plugin, in the detached
+// child a CLI session started after claiming the day (claude-run-companion.ts).
+// The name is RUN_COMPANION_COMMAND, spelled out for unknown-subcommand.test.ts.
+if (args[0] === "claude-run-companion") {
+  await runClaimedRunCompanion(runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment)).catch(() => undefined);
+  process.exit(0);
+}
+
 if (args[0] === "install-runtime") {
   const runtime = args[1];
   if (runtime !== "agent-terminal" && runtime !== "call-flow") {
@@ -1176,11 +1230,22 @@ function registerCliSession(info: SessionInfo): void {
     ...(hostReviewId ? { reviewId: hostReviewId } : {}),
   });
   scheduleAutoUpdateCheck(getCliVersion());
+  // Claude Code's companion plugin, added by itself at most once a day, in a detached child (claude-run-companion.ts).
+  startRunCompanionFromCli({
+    ...runCompanionOptions(getPlannotatorDataDir(), createAgentEnvironment),
+    version: getCliVersion(),
+    invocation: updatePrepareInvocation(),
+  });
   // The daily ping (packages/shared/daily-ping.ts): one per tool per UTC day,
   // in the background, never delaying the session. Archive and goal setup are
   // not counted.
   const pingTool = cliDailyPingTool(info.mode, args[0]);
-  if (pingTool) scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+  if (pingTool) {
+    scheduleDailyPing({ version: getCliVersion(), tool: pingTool });
+    // Usage totals (packages/shared/usage-report.ts): this tool ran today; send any past day's report in the background.
+    noteUsageGroup(usageGroupOfTool(pingTool), { version: getCliVersion() });
+    scheduleUsageReport({ version: getCliVersion() });
+  }
 }
 
 // Route fatal signals through process.exit() so "exit" handlers run — by
@@ -1835,6 +1900,8 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    // `--guide <id>`: checked at start; only the reader's URL carries it.
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -1854,11 +1921,11 @@ if (args[0] === "sessions") {
     onCleanup: worktreeCleanup,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, reviewArgs.guide);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, reviewArgs.guide);
         return;
       }
       handleReviewServerReady(url, isRemote, port);
@@ -2922,6 +2989,7 @@ if (args[0] === "sessions") {
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,

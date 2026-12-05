@@ -1,6 +1,6 @@
 /**
  * The thread's tick rail as the thread pane draws it (parts/ThreadTickRail.tsx): a tick per entry, each one's card,
- * a jump into the middle fold, "you are here", the keys, and merging on a long thread. happy-dom has no layout, so
+ * a jump into the middle fold, where the Tab stop starts, the open questions' marks, the keys, and merging on a long thread. happy-dom has no layout, so
  * the thread's box gets sizes here and an IntersectionObserver the test drives stands in for the browser's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { hover, unhover } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -200,33 +201,100 @@ test.skipIf(!hasDom)('a tick per entry, named by its first line; the card under 
   expect(ticks(el).map((t) => (t.firstElementChild as HTMLElement).style.width)).toEqual(Array(6).fill('6px'));
 });
 
-test.skipIf(!hasDom)('a click on a tick inside the middle fold unfolds it, lands on the message, and makes its tick the accent one', async () => {
+test.skipIf(!hasDom)('a click on a tick inside the middle fold unfolds it, lands on the message, and makes its tick the Tab stop (no tick marked as "here")', async () => {
   const el = await render(edgeTls());
   expect(el.querySelector('[data-message-article="msg_A2"]')).toBeNull();
   act(() => tickOf(el, 'Which CA should issue the new edge cert?').click());
   await settle(30);
   const landed = el.querySelector<HTMLElement>('[data-message-article="msg_A2"]');
   expect(landed).not.toBeNull();
-  expect(document.activeElement).toBe(landed);
-  expect(tickOf(el, 'Which CA should issue the new edge cert?').getAttribute('aria-current')).toBe('location');
-  expect(ticks(el).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(1);
+  expectFocusOn(landed, 'msg_A2');
+  expect(ticks(el).filter((t) => t.tabIndex === 0)).toEqual([tickOf(el, 'Which CA should issue the new edge cert?')]);
+  // The owner: no tick is coloured for where the person is, and none claims to be their location.
+  expect(ticks(el).filter((t) => t.hasAttribute('aria-current') || t.hasAttribute('data-current'))).toEqual([]);
 });
 
-test.skipIf(!hasDom)('"you are here" follows the entries whose tops passed the reading line', async () => {
-  const el = await render(edgeTls());
+/** The rail's observer reporting, for each drawn message, whether its top passed the reading line. */
+function observe(el: HTMLElement) {
   const watch = watchers.at(-1)!;
   const body = el.querySelector('.ib-pbody')!;
-  const pass = (ids: string[]) =>
-    act(() => watch.cb(ids.map((id) => ({ target: body.querySelector(`[data-message-article="${id}"]`)!, isIntersecting: true })) as unknown as IntersectionObserverEntry[], {} as IntersectionObserver));
+  return (passed: Record<string, boolean>) =>
+    act(() => watch.cb(Object.entries(passed).map(([id, isIntersecting]) => ({ target: body.querySelector(`[data-message-article="${id}"]`)!, isIntersecting })) as unknown as IntersectionObserverEntry[], {} as IntersectionObserver));
+}
+const scrolledUp = () => stub(HTMLElement.prototype, 'scrollHeight', { get(this: HTMLElement) { return this.classList.contains('ib-pbody') ? 3000 : 0; } });
+const tabStop = (el: HTMLElement) => ticks(el).findIndex((t) => t.tabIndex === 0);
+
+test.skipIf(!hasDom)('the Tab stop starts at the tick nearest where the person reads: the entries whose tops passed the reading line', async () => {
+  const el = await render(edgeTls());
+  const pass = observe(el);
   // Only drawn entries are watched (the middle fold's are not in the page).
-  expect([...watch.seen].map((a) => a.getAttribute('data-message-article'))).toEqual(['msg_A4', 'msg_A6']);
-  // At the end of the thread the last entry is where the person is (happy-dom's thread has no height: it is at its end).
-  pass(['msg_A4']);
-  expect(ticks(el).findIndex((t) => t.hasAttribute('aria-current'))).toBe(5);
+  expect([...watchers.at(-1)!.seen].map((a) => a.getAttribute('data-message-article'))).toEqual(['msg_A4', 'msg_A6']);
+  // At the end of the thread the last entry (happy-dom's thread has no height: it is at its end).
+  pass({ msg_A4: true });
+  expect(tabStop(el)).toBe(5);
   // Scrolled up from the end: the last entry whose top passed the line.
-  stub(HTMLElement.prototype, 'scrollHeight', { get(this: HTMLElement) { return this.classList.contains('ib-pbody') ? 3000 : 0; } });
-  pass(['msg_A4']);
-  expect(ticks(el).findIndex((t) => t.hasAttribute('aria-current'))).toBe(4);
+  scrolledUp();
+  pass({ msg_A4: true });
+  expect(tabStop(el)).toBe(4);
+});
+
+test.skipIf(!hasDom)('opened at the top with the earlier messages folded: the Tab stop is the tick just above the first drawn one, never the first tick', async () => {
+  // The owner's thread: the first message (no tick) folded, the middle fold, the rest below the reading line.
+  const el = await render(edgeTls());
+  scrolledUp();
+  observe(el)({ msg_A4: false, msg_A6: false });
+  // msg_P3, the last message in the fold, sits right above msg_A4: Down reaches the first drawn tick in one press.
+  expect(tabStop(el)).toBe(3);
+  expect(ticks(el)[3]!.getAttribute('aria-label')).toBe('Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.');
+});
+
+test.skipIf(!hasDom)('a tick whose message still asks an open question is marked; an answered one, a reply and an open action item are not', async () => {
+  const thread = edgeTls();
+  // An action item still open on msg_A5: not a question, so plain.
+  thread.messages[7] = { ...thread.messages[7]!, actions: [{ ...questionsOf('msg_A5', TELL)[0]!, kind: 'action', prompt: 'Update the CAA record' } as InboxQuestion] };
+  const el = await render(thread);
+  expect(ticks(el).map((t) => [t.getAttribute('aria-label'), t.dataset.q ?? null])).toEqual([
+    ['Go ahead. It has to be live by Saturday noon.', null],
+    ['Which CA should issue the new edge cert?', null],
+    ['Let’s Encrypt', null],
+    ['Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.', null],
+    ['Keep the old key on disk for 24 hours?', 'open'],
+    ['Update the CAA record', null],
+    ['Tell the fern-api customers before the cutover?', 'open'],
+  ]);
+  // Its own words say it to a reader; hovered it stays marked (its colour kept).
+  const open = tickOf(el, 'Keep the old key on disk for 24 hours?');
+  expect(described(el, open)).toBe('Open question');
+  hover(open);
+  expect([open.hasAttribute('data-shown'), open.dataset.q]).toEqual([true, 'open']);
+});
+
+test.skipIf(!hasDom)('a picked, unsent question is still open; a message whose first question was answered but whose second waits is marked, its card on the open one', async () => {
+  const thread = edgeTls();
+  const [keep] = questionsOf('msg_A4', KEEP);
+  thread.messages[6] = { ...thread.messages[6]!, questions: [{ ...keep!, state: 'picked', answer: { v: 1, key: keep!.key, kind: 'single', prompt: keep!.prompt, selected: ['Yes, keep it'] } }] };
+  const [ca] = questionsOf('msg_A2', CA);
+  const [tell] = questionsOf('msg_A6', TELL);
+  thread.messages[8] = { ...thread.messages[8]!, questions: [sentAs(ca!, ['Let’s Encrypt'], 'msg_P2'), { ...tell!, position: 1 }] };
+  const el = await render(thread);
+  expect(tickOf(el, 'Keep the old key on disk for 24 hours?').dataset.q).toBe('open');
+  const both = ticks(el).at(-1)!;
+  expect([both.getAttribute('aria-label'), both.dataset.q]).toEqual(['Tell the fern-api customers before the cutover?', 'open']);
+  hover(both);
+  expect(marks(el)[0]).toEqual({ icon: 'questionBubble', name: 'Question', state: 'open' });
+});
+
+test.skipIf(!hasDom)('merged ticks: one that holds an open question in any of its messages is marked, and its words say so', async () => {
+  const thread = long(60);
+  // 61 entries in 24 ticks: the second tick holds msg_P3, then msg_R3's open question, then msg_P4.
+  const r3 = thread.messages.findIndex((m) => m.id === 'msg_R3');
+  thread.messages[r3] = { ...thread.messages[r3]!, body: TELL, questions: questionsOf('msg_R3', TELL) };
+  const el = await render(thread);
+  expect(ticks(el)).toHaveLength(24);
+  expect(ticks(el).map((t, i) => (t.dataset.q ? i : -1)).filter((i) => i >= 0)).toEqual([1]);
+  expect(ticks(el)[1]!.getAttribute('aria-label')).toBe('Instruction 3: check batch 3.');
+  expect(described(el, ticks(el)[1]!)).toBe('While that waits, one more. 1 question. 2 more messages. Open question');
+  expect(described(el, ticks(el)[0]!)).toBe('Batch 1 is fine. 1 more message');
 });
 
 test.skipIf(!hasDom)('one Tab stop: plain Up and Down move between ticks and show each one\'s card; Escape hides it; other keys pass through', async () => {
@@ -235,13 +303,13 @@ test.skipIf(!hasDom)('one Tab stop: plain Up and Down move between ticks and sho
   const first = ticks(el).find((t) => t.tabIndex === 0)!;
   act(() => first.focus());
   key(first, 'ArrowDown');
-  expect(document.activeElement).toBe(ticks(el)[1]);
+  expectFocusOn(tickOf(el, 'Which CA should issue the new edge cert?'), 'the second tick');
   expect(ticks(el).filter((t) => t.tabIndex === 0)).toEqual([ticks(el)[1]!]);
   expect(card(el)[0]).toBe('Which CA should issue the new edge cert?');
   key(document.activeElement!, 'ArrowUp');
-  expect(document.activeElement).toBe(ticks(el)[0]);
+  expectFocusOn(first, 'the first tick');
   key(document.activeElement!, 'ArrowUp');
-  expect(document.activeElement).toBe(ticks(el)[0]);
+  expectFocusOn(first, 'the first tick');
   // Not the rail's: Home, End, Left, Right, and an arrow with Alt, Ctrl, Cmd or Shift held (browser Back, selection).
   const passes = (k: string, mods: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods });
@@ -264,11 +332,11 @@ test.skipIf(!hasDom)('every tick lands on its message: a routine\'s run dividers
     act(() => ticks(el)[i]!.click());
     await settle(30);
     expect((document.activeElement as HTMLElement | null)?.hasAttribute('data-message-article')).toBe(true);
-    expect(ticks(el)[i]!.getAttribute('aria-current')).toBe('location');
+    expect(tabStop(el)).toBe(i);
   }
 });
 
-test.skipIf(!hasDom)('another thread in the same pane starts a fresh rail: no Tab stop or accent tick carried over', async () => {
+test.skipIf(!hasDom)('another thread in the same pane starts a fresh rail: no Tab stop or open-question mark carried over', async () => {
   const el = await render(edgeTls());
   act(() => tickOf(el, 'Charlie Dunn owns the DNS side. Loop him in before you touch the CAA record.').click());
   await settle(30);
@@ -284,7 +352,8 @@ test.skipIf(!hasDom)('another thread in the same pane starts a fresh rail: no Ta
   await settle();
   expect(ticks(el)).toHaveLength(8);
   expect(ticks(el).findIndex((t) => t.tabIndex === 0)).toBe(0);
-  expect(ticks(el).filter((t) => t.hasAttribute('aria-current'))).toHaveLength(0);
+  // edgeTls marked its two open questions' ticks; this thread asks none.
+  expect(ticks(el).filter((t) => t.hasAttribute('data-q'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)('full screen: the rail sits at the window edge, as far from it as in the normal view, and its card opens to its left', async () => {
@@ -325,7 +394,7 @@ test.skipIf(!hasDom)('keyboard focus stays with its entry when the ticks merge d
   act(() => void window.dispatchEvent(new Event('resize')));
   await settle();
   expect(ticks(el)).toHaveLength(14);
-  expect(document.activeElement).toBe(ticks(el)[11]);
+  expectFocusOn(tickOf(el, 'Instruction 48: check batch 48.'), 'the tick holding entry 51');
   expect(ticks(el)[11]!.getAttribute('aria-label')).toBe('Instruction 48: check batch 48.');
 });
 

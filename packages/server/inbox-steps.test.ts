@@ -2,10 +2,12 @@
  * Thread steps on a real Inbox (approval "inbox-thread-steps", 2026-11-03),
  * config.json deciding the switch:
  *
- *  - off (the default): the window's read shows no steps, whatever the store
- *    keeps; Settings reads `steps.on` false;
- *  - on (Settings → Capabilities): the read shows each session's list with
- *    its presence; turning it off again hides them and deletes nothing;
+ *  - on (the default for everybody, a data dir that never set `inboxSteps`):
+ *    the read shows each session's list with its presence; Settings reads
+ *    `steps.on` true;
+ *  - off (the person hid it in Settings → Capabilities): the window's read
+ *    shows no steps, whatever the store keeps, and deletes nothing; on again
+ *    shows them;
  *  - a steps line reaches the event stream as `kind: "steps"` with its
  *    thread and nothing else (the window reads the steps itself), and a
  *    saved switch tells every window (`event: capabilities`), never an
@@ -97,30 +99,32 @@ async function until(ready: () => boolean, deadline = 5_000): Promise<void> {
 }
 
 describe("the steps switch", () => {
-  test("off by default: no steps shown though the store keeps them; on shows them; off again deletes nothing", async () => {
+  test("on by default, never set: steps shown; off hides them and deletes nothing; on again shows them", async () => {
     const w = await world();
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: PLAN });
+    const shown = (read: { on: boolean; steps: InboxSteps[] }) => read.steps.map((list) => list.steps.map((s) => s.step));
 
     const settings = (await (await fetch(`${w.base}/api/inbox/settings`)).json()) as { steps: { on: boolean } };
-    expect(settings.steps.on).toBe(false);
+    expect(settings.steps.on).toBe(true);
+    const first = await w.read();
+    expect(first.on).toBe(true);
+    expect(shown(first)).toEqual([PLAN.map((s) => s.step)]);
+
+    expect((await w.setSteps(false)).status).toBe(200);
+    expect(JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8")).inboxSteps).toBe(false);
     expect(await w.read()).toMatchObject({ on: false, steps: [] });
+    expect(w.server.store.threadSteps(w.thread)).toHaveLength(1);
 
     expect((await w.setSteps(true)).status).toBe(200);
     expect(JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8")).inboxSteps).toBe(true);
-    const on = await w.read();
-    expect(on.on).toBe(true);
-    expect(on.steps.map((list) => list.steps.map((s) => s.step))).toEqual([PLAN.map((s) => s.step)]);
-
-    expect((await w.setSteps(false)).status).toBe(200);
-    expect((await w.read()).steps).toEqual([]);
-    expect(w.server.store.threadSteps(w.thread)).toHaveLength(1);
+    expect(shown(await w.read())).toEqual([PLAN.map((s) => s.step)]);
   });
 
   test("a malformed switch is refused and changes nothing", async () => {
     const w = await world();
-    const response = await fetch(`${w.base}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: true }) });
+    const response = await fetch(`${w.base}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: false }) });
     expect(response.status).toBe(422);
-    expect((await w.read()).on).toBe(false);
+    expect((await w.read()).on).toBe(true);
   });
 });
 
@@ -135,15 +139,17 @@ describe("the Board's cards read", () => {
       expect(response.status).toBe(200);
       return (await response.json()) as { cards: unknown[]; steps?: Record<string, (InboxSteps & { presence: string })[]> };
     };
+    // On by default.
+    const on = await cards();
+    expect(Object.keys(on.steps!)).toEqual([w.thread]);
+    expect(on.steps![w.thread]!.map((list) => [list.steps.length, list.presence])).toEqual([[3, "working"]]);
+
+    await w.setSteps(false);
     const off = await cards();
     expect(off.cards).toHaveLength(1);
     expect("steps" in off).toBe(false);
 
     await w.setSteps(true);
-    const on = await cards();
-    expect(Object.keys(on.steps!)).toEqual([w.thread]);
-    expect(on.steps![w.thread]!.map((list) => [list.steps.length, list.presence])).toEqual([[3, "working"]]);
-
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: [] });
     expect((await cards()).steps).toEqual({});
   });
@@ -160,7 +166,8 @@ describe("the list's rows", () => {
     };
     const waiting = [PLAN[0]!, { step: "Pick the backfill window", status: "waiting" }, PLAN[2]!];
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: waiting });
-    // Off: nothing on the row, whatever the store keeps.
+    // Hidden: nothing on the row, whatever the store keeps.
+    await w.setSteps(false);
     expect("steps_waiting" in (await row())).toBe(false);
     await w.setSteps(true);
     expect((await row()).steps_waiting).toBe(true);
@@ -223,19 +230,19 @@ describe("the event stream", () => {
     const agentStream = listen(await fetch(`${w.base}/api/inbox/events`));
     // Both streams are open (each says hello) before anything is saved.
     await until(() => windowStream.frames.some((f) => f.event === "hello") && agentStream.frames.some((f) => f.event === "hello"));
-    await w.setSteps(true);
+    await w.setSteps(false);
     await until(() => windowStream.frames.some((frame) => frame.event === "capabilities"));
     // Saving the same state again says nothing more; then a change that does, so the stream has caught up past it.
-    await w.setSteps(true);
     await w.setSteps(false);
+    await w.setSteps(true);
     await until(() => windowStream.frames.filter((frame) => frame.event === "capabilities").length >= 2);
     const told = windowStream.frames.filter((frame) => frame.event === "capabilities");
     // The frame carries the window-followed capabilities (the Board's and Code review's too); Shape, off here, is held
     // (inbox.ts heldSwitch) and left out, so a window that never drew its row does not start to. The canvas has no row
     // and is on unless config.json says false, so its switch is always there.
     expect(told.map((frame) => JSON.parse(frame.data))).toEqual([
-      { board: { on: false }, steps: { on: true }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } },
       { board: { on: false }, steps: { on: false }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } },
+      { board: { on: false }, steps: { on: true }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } },
     ]);
     // The agent's stream, open all along, never gets one.
     expect(agentStream.frames.some((frame) => frame.event === "capabilities")).toBe(false);
