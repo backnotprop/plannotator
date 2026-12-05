@@ -359,6 +359,7 @@ packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx
 packages/inbox/rowSwipeList.test.tsx
+packages/inbox/phoneRowMount.test.tsx
 packages/inbox/threadReadRetry.test.tsx
 packages/inbox/openThreadReadsWiring.test.tsx
 packages/inbox/tabCountWindow.test.tsx
