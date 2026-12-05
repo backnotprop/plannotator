@@ -1166,7 +1166,7 @@ export function createInboxLiveSessions(options: {
     const cutoff = now() - INBOX_MCP_AGENT_LISTED_MS;
     const out = new Map<string, InboxMcpAgent & { at: number }>();
     for (const [session, message] of store.latestAgentMessages()) {
-      if (message.wakes === true || message.author.kind !== "agent") continue;
+      if (message.wakes === true || message.author.kind !== "agent" || isInboxPermissionSession(session)) continue;
       const polling = sessions.get(session);
       if (polling && isLive(polling)) continue;
       const at = Date.parse(message.created_at);
@@ -1174,7 +1174,7 @@ export function createInboxLiveSessions(options: {
       out.set(session, { session, host: message.author.host ?? null, name: message.author.name ?? null, project_id: message.project_id, last_at: message.created_at, at });
     }
     for (const [session, entry] of mcpSeen) {
-      if (entry.lastSeen < cutoff) continue;
+      if (entry.lastSeen < cutoff || isInboxPermissionSession(session)) continue;
       const polling = sessions.get(session);
       if (polling && isLive(polling)) continue;
       const known = out.get(session);
