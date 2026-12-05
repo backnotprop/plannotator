@@ -1923,8 +1923,11 @@ function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: Plannot
       if (!(key in partial)) continue;
       stateNamed = true;
       const value = (partial as Record<string, unknown>)[key];
-      state[key] = key === "inboxCloudflareAccess" && value === undefined ? null : value;
-      merged[key] = (current as Record<string, unknown>)[key];
+      // Cloudflare Access removed: its tunnel, app and DNS records are gone from the account, so a copy in
+      // config.json names deleted resources and goes too (older versions reading config.json then see it off).
+      const cfRemoved = key === "inboxCloudflareAccess" && value === undefined;
+      state[key] = cfRemoved ? null : value;
+      merged[key] = cfRemoved ? undefined : (current as Record<string, unknown>)[key];
     }
     for (const [key, fields] of Object.entries(MACHINE_STATE_FIELDS)) {
       if (!(key in partial)) continue;

@@ -1587,7 +1587,7 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
     expect(loadConfig().inboxCloudflareAccess).toEqual(cf);
   });
 
-  test("removing Cloudflare state does not resurrect legacy config or rewrite shared settings (#3779)", () => {
+  test("removing Cloudflare state clears config.json's legacy copy, keeps its other settings, and resurrects nothing (#3779)", () => {
     const legacy = { on: true, host: "old.example.com", port: 8443, team: "acme" };
     const kept = { starAsk: { shownAt: "2026-11-01T00:00:00.000Z" } };
     const bytes = JSON.stringify({ displayName: "Ada", inboxCloudflareAccess: legacy }, null, 2) + "\n";
@@ -1598,7 +1598,8 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
     expect(loadConfig().inboxCloudflareAccess).toBeUndefined();
     expect(loadConfigOrNull()?.inboxCloudflareAccess).toBeUndefined();
     expect(json(statePath())).toEqual({ ...kept, inboxCloudflareAccess: null });
-    expect(readFileSync(configPath(), "utf-8")).toBe(bytes);
+    // The legacy copy names deleted resources: an older version reading config.json must see it off.
+    expect(json(configPath())).toEqual({ displayName: "Ada" });
 
     expect(saveConfig({ inboxNotifications: { enabled: true } })).toBe(true);
     expect(loadConfig().inboxCloudflareAccess).toBeUndefined();
@@ -1607,7 +1608,7 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
     expect(loadConfig().inboxCloudflareAccess).toEqual(next);
     expect(json(statePath()).inboxCloudflareAccess).toEqual(next);
     expect(json(statePath()).starAsk).toEqual(kept.starAsk);
-    expect(json(configPath()).inboxCloudflareAccess).toEqual(legacy);
+    expect(json(configPath()).inboxCloudflareAccess).toBeUndefined();
   });
 
   test("a fresh machine gets no config.json from a dialog record alone", () => {

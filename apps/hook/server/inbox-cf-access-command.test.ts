@@ -215,7 +215,7 @@ describe("plannotator inbox cloudflare-access teardown", () => {
     expect(existsSync(tunnelTokenPath(dataDir))).toBe(false);
     expect(config()).toBeUndefined();
     expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8")).inboxCloudflareAccess).toBeNull();
-    // Other machines and older versions must keep their legacy configuration.
-    expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxCloudflareAccess).toMatchObject({ on: true, tunnel: TUNNEL });
+    // The legacy copy named the deleted tunnel: an older version reading config.json must not start it again.
+    expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxCloudflareAccess).toBeUndefined();
   });
 });
