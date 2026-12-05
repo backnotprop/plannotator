@@ -190,6 +190,8 @@ What each seam asks of a host, and how much adapter work it usually takes. The h
 
 A host that installs its own `serverSync` also receives a `firstRunSeen` object (`{ [dialog storage key]: version seen }`) when one of Plannotator's one-time dialogs is dismissed; it may ignore it, as the dialog's cookie still records it.
 
+It also receives `permissionMode` (one of `acceptEdits`, `auto`, `bypassPermissions`, `default`) when a person picks a Claude Code permission mode in the plan review's first-run setup or Settings; it may ignore it, as the browser's own cookies still record the choice. A host whose `serverConfig` carries `permissionMode` makes the setup skip in a browser that has not chosen one.
+
 **Backend follow-up (host side, not a UI change):** readable author names instead of raw user ids in comments need the host's user and annotation data to carry a display-name field.
 
 ---
