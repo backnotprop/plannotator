@@ -20,6 +20,7 @@ packages/ui/components/html-viewer/htmlLiveProtocol.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.vimHud.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.bridgeAsset.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.sandbox.test.tsx
+packages/ui/components/html-viewer/HtmlViewer.resourcePolicy.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.frameScale.test.tsx
 packages/ui/components/html-viewer/bridgeTouchSelection.test.tsx
 packages/ui/components/html-viewer/bridgeCollapsedRange.test.ts
@@ -144,6 +145,8 @@ packages/inbox/openQuestions.test.tsx
 packages/inbox/threadPulls/ThreadPulls.test.tsx
 packages/inbox/threadPulls/PullActions.test.tsx
 packages/inbox/threadSteps.test.tsx
+packages/inbox/threadPane/threadPane.test.tsx
+packages/inbox/threadPane/threadPaneSettings.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
 packages/inbox/decisionCardContract.test.tsx
@@ -359,6 +362,7 @@ packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx
 packages/inbox/rowSwipeList.test.tsx
+packages/inbox/phoneRowMount.test.tsx
 packages/inbox/threadReadRetry.test.tsx
 packages/inbox/openThreadReadsWiring.test.tsx
 packages/inbox/tabCountWindow.test.tsx
@@ -453,6 +457,7 @@ packages/ui/components/blocks/QuestionBlock.change.test.tsx
 packages/ui/components/blocks/QuestionScenarios.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.questionSkip.test.tsx
 packages/ui/hooks/usePinpoint.question.test.tsx
+packages/ui/hooks/usePinpoint.links.test.tsx
 packages/ui/utils/blockTargeting.blocks.test.tsx
 packages/ui/components/blocks/BlockquoteBlock.test.tsx
 packages/ui/components/RenderedMarkdown.hostSeams.test.tsx
@@ -543,6 +548,7 @@ packages/review-editor/components/DiffViewer.compactTouchSelection.test.tsx
 packages/guide-viewer/GuideSectionCard.test.tsx
 packages/guide-viewer/GuideSectionCard.fileKinds.test.tsx
 packages/guide-viewer/GuideView.test.tsx
+packages/guide-viewer/GuideChapterJump.test.tsx
 packages/guide-viewer/GuideViewportManager.test.tsx
 packages/guide-viewer/GuideOverview.test.tsx
 packages/review-editor/components/guide/GuideExportButton.test.tsx
@@ -714,6 +720,7 @@ packages/ui/components/ComposerTokenTextarea.perKey.test.tsx
 packages/ui/components/CommentPopover.multiTarget.test.tsx
 packages/ui/aiProviderConfigPersistence.test.tsx
 packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
+packages/ui/components/sidebar/SidebarContainer.tabs.test.tsx
 packages/ui/components/sidebar/FileBrowser.fileLimit.test.tsx
 packages/ui/components/ui/mobile-foundation.test.tsx
 packages/ui/components/Settings.vim.test.tsx
@@ -737,6 +744,9 @@ packages/ui/components/AnnotationToolbar.touchTargets.test.tsx
 packages/ui/components/AnnotationToolbar.side.test.tsx
 packages/ui/components/AnnotationToolbar.touchPlacement.test.tsx
 packages/ui/components/touchAnchorWiring.test.tsx
+packages/ui/components/TouchSelectionToolbar.test.tsx
+packages/ui/hooks/useAnnotationHighlighterTouchOffer.test.tsx
+packages/ui/hooks/pickAnnotationHighlighter.test.ts
 packages/ui/components/AnnotationToolbar.modeShortcutGuard.test.tsx
 packages/ui/components/PermissionModeSetup.mobile.test.tsx
 packages/ui/components/html-viewer/useHtmlAnnotation.mintedIds.test.tsx
@@ -850,6 +860,7 @@ packages/inbox/guideImagePreview.test.tsx
 packages/inbox/guidePackageChanges.test.tsx
 packages/inbox/guideMarkdownPreview.test.tsx
 packages/inbox/guideCollapseAllAfterSwitch.test.tsx
+packages/inbox/guideChapterMenuUnfold.test.tsx
 packages/inbox/guideScrollsWithPage.test.tsx
 packages/inbox/pulls/pullReview.test.tsx
 packages/inbox/pulls/localReviewRailWidth.test.tsx
@@ -991,6 +1002,8 @@ packages/review-editor/components/minimap/DiffMinimap.sync.test.tsx
 packages/ui/components/AgentsTab.launch.dom.test.tsx
 packages/ui/hooks/useLaunchConfig.dom.test.tsx
 packages/review-editor/components/image-diff/ImageStage.test.tsx
+packages/review-editor/components/image-diff/imageSizes.test.tsx
+packages/review-editor/components/ImageDiffPreview.layout.test.tsx
 packages/review-editor/workspace/ReviewWorkspace.test.tsx
 packages/review-editor/workspace/JumpHistoryFloat.test.tsx
 packages/ui/components/settings/SemanticDiffsTab.test.tsx
@@ -1155,3 +1168,4 @@ packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
 packages/inbox/compose/draftsPageRows.test.tsx
 packages/inbox/rowHoverActs.test.tsx
 packages/inbox/listFlipRenders.test.tsx
+packages/inbox/linkedMarkdownCopy.dom.test.tsx

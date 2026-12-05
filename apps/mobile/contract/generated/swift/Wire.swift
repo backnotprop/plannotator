@@ -7255,15 +7255,17 @@ public struct InboxMessageWireCoordinatorNote: Codable, Hashable, Sendable {
 public enum InboxMessageWireCoordinatorNoteKind: Codable, Hashable, Sendable, RawRepresentable {
   case start
   case tell
+  case watch
   /// A value this app does not know (a newer Inbox).
   case unknown(String)
 
-  public static let known: [InboxMessageWireCoordinatorNoteKind] = [.start, .tell]
+  public static let known: [InboxMessageWireCoordinatorNoteKind] = [.start, .tell, .watch]
 
   public init(rawValue: String) {
     switch rawValue {
     case "start": self = .start
     case "tell": self = .tell
+    case "watch": self = .watch
     default: self = .unknown(rawValue)
     }
   }
@@ -7272,6 +7274,7 @@ public enum InboxMessageWireCoordinatorNoteKind: Codable, Hashable, Sendable, Ra
     switch self {
     case .start: return "start"
     case .tell: return "tell"
+    case .watch: return "watch"
     case .unknown(let value): return value
     }
   }

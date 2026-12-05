@@ -18,13 +18,17 @@
  *                   repeated GETs do not read D1.
  *  - POST /usage    one anonymous usage report about one past UTC day
  *                   (packages/core/usage-metrics.ts is the contract and the
- *                   validator). Strict: a known `v`, a `day` up to 7 days back,
- *                   complete groups, only listed facts, only allowed values;
+ *                   validator). Strict: a known `v` (every version a
+ *                   release has sent: each is checked against its own fact
+ *                   list), a `day` up to 7 days back, complete groups, only
+ *                   listed facts, only allowed values;
  *                   content-type application/json (else 415, unread); at
  *                   most USAGE_MAX_BODY_BYTES. It adds 1 to that day's
  *                   counter per group carried (daily_usage_reports) and per
  *                   (fact, value) that is not "0" (daily_usage), in one
- *                   batch. No row holds two facts. 204.
+ *                   batch; a fact added after version 1 writes its "0" too
+ *                   (older reports lack it, so its zero cannot be derived).
+ *                   No row holds two facts. 204.
  *                   Nothing reads these tables back over HTTP: there is no
  *                   public usage totals route yet (README "Reading the usage
  *                   totals": forged reports could expose a real one).
@@ -40,7 +44,7 @@
  * a Cloudflare rate-limiting rule on /ping and /usage at the zone (it stores
  * nothing here). What bounds /usage meanwhile: README "Abuse".
  */
-import { parseUsageReport, USAGE_ZERO } from "../../../packages/core/usage-metrics";
+import { parseUsageReport, USAGE_ZERO, usageZeroStored } from "../../../packages/core/usage-metrics";
 
 /** A bound statement (D1PreparedStatement fits). */
 export interface PingStatement {
@@ -272,10 +276,11 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
     const report = parseUsageReport(text, utcDay(now));
     if (!report) return empty(400);
     // One transaction, and one counter per (day, fact, value): nothing written
-    // ties two facts of this report together, and "0" writes nothing.
+    // ties two facts of this report together, and "0" writes nothing except for
+    // a fact older releases do not send (its rows must add up to its reports).
     const statements = [
       ...report.groups.map((g) => env.DB.prepare(USAGE_REPORTS_UPSERT_SQL).bind(report.day, g)),
-      ...report.facts.filter(([, value]) => value !== USAGE_ZERO).map(([fact, value]) => env.DB.prepare(USAGE_UPSERT_SQL).bind(report.day, fact, value)),
+      ...report.facts.filter(([fact, value]) => value !== USAGE_ZERO || usageZeroStored(fact)).map(([fact, value]) => env.DB.prepare(USAGE_UPSERT_SQL).bind(report.day, fact, value)),
     ];
     await env.DB.batch(statements);
     return empty(204);

@@ -22,6 +22,7 @@ import { setComponentTooltips } from './components/HostTitle';
 import { setRichCopyEnabled } from './utils/richCopyPolicy';
 import { setCommentCardEnabled, setVisibleCommentDrafts, type CommentCardLayout } from './utils/commentCardPolicy';
 import { setTouchSelectionToolbar } from './utils/touchToolbarPlacement';
+import { setTouchSelectionAddressSwitch } from './utils/touchSelectionSwitch';
 import { setPageMarks } from './utils/pageMarks';
 import { setClickAWord } from './utils/clickAWordPolicy';
 import { setDiagramRemoteLoads } from './utils/diagramRemoteLoadsPolicy';
@@ -216,6 +217,14 @@ export interface PlannotatorUIConfig {
    */
   touchSelectionToolbar?: boolean;
   /**
+   * Read the hidden `?touch-select=new|today` switch from the page's address
+   * (remembered per browser) for the second way to select with a finger
+   * (`utils/touchSelectionSwitch`). Default: false, the address is never read
+   * and the Viewer selects exactly as before. Plannotator's plan review /
+   * annotate window and the Inbox pass true.
+   */
+  touchSelectionAddressSwitch?: boolean;
+  /**
    * Mark the page's root while a part a theme.css or comments.css `:has()` on
    * `html` or `body` keys on is there: `<body data-pn-popout>` while a popout
    * dialog is open, `<html data-pn-selection-chooser>` while the diff's
@@ -348,6 +357,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.visibleCommentDrafts !== undefined) setVisibleCommentDrafts(config.visibleCommentDrafts);
   if (config.commentDraftStore !== undefined) setCommentDraftStore(config.commentDraftStore);
   if (config.touchSelectionToolbar !== undefined) setTouchSelectionToolbar(config.touchSelectionToolbar);
+  if (config.touchSelectionAddressSwitch !== undefined) setTouchSelectionAddressSwitch(config.touchSelectionAddressSwitch);
   if (config.pageMarks !== undefined) setPageMarks(config.pageMarks);
   if (config.clickAWord !== undefined) setClickAWord(config.clickAWord);
   if (config.diagramRemoteLoads !== undefined) setDiagramRemoteLoads(config.diagramRemoteLoads);
