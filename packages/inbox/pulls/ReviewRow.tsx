@@ -41,6 +41,7 @@ import { DOCKET_WORD, rowInDocket, useDocket } from './docket';
 import { DocketRowMark, docketMarkWord } from './DocketMark';
 import { NEW_COMMITS_WORD, REVIEWED_WORD } from './reviewedMarks';
 import { useRowPick } from './reviewPicks';
+import { useRowMergedHere } from './mergedHere';
 import { PickMark } from '../components/PickBar';
 
 /**
@@ -223,7 +224,9 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   const quietRisk = judged && !high ? judged : null;
   const level = judged?.level ?? (riskFailure ? 'failed' : undefined);
   const landing = reviewRowLanding(row, shown);
-  const prState = focusPull?.state ?? landing?.state ?? 'open';
+  // A Merge from the picks just took its open PRs (mergedHere.ts): merged, as a shipped row, until the list is read again.
+  const mergedAt = useRowMergedHere(row);
+  const prState = mergedAt ? 'merged' : (focusPull?.state ?? landing?.state ?? 'open');
   const platform = stack?.platform ?? landing?.platform ?? 'github';
   const failing = rowChecksFailing(row);
   // A phone: every row two lines (`PhoneLine`); a desktop: the open row's second line only.
@@ -234,14 +237,16 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
   // The person's Reviewed mark (reviewedMarks.ts): every open PR of the row marked. It never moves the row. It takes
   // the place of the PR's (or stack's) icon; a shipping row's ship mark keeps that place.
   const marked = useRowReviewedLook(row);
-  const reviewedMark = look === 'shipping' || look === 'stuck' ? null : marked;
+  const reviewedMark = look === 'shipping' || look === 'stuck' || mergedAt ? null : marked;
   // In the person's docket (docket.ts): any open PR of the row. Its clipboard takes the same place (a Reviewed mark
   // becomes a dot on it); a shipping row's ship mark keeps that place, and a screen reader still hears "Docket".
-  const docketed = rowInDocket(row, useDocket());
+  const docket = useDocket();
+  const docketed = !mergedAt && rowInDocket(row, docket);
   const shipMark = look === 'shipping' || look === 'stuck';
   const docketMark = docketed && !shipMark;
   // Picking (reviewPicks.tsx): the box takes the same place, so no title moves; the marks it covers are still said.
-  const pick = useRowPick(row);
+  const picking = useRowPick(row);
+  const pick = mergedAt ? null : picking;
   const coveredWords = pick && (docketMark || reviewedMark) ? (docketMark ? docketMarkWord(reviewedMark) : reviewedMark === 'reviewed' ? REVIEWED_WORD : NEW_COMMITS_WORD) : null;
   return (
     <button
@@ -303,6 +308,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
         )}
         <span className="ib-rvr-end">
           {ship && look && look !== 'stuck' && <ShipWords ship={ship} now={now} />}
+          {mergedAt && !look && <ShipWords ship={{ state: 'merged', reason: null, merged_at: mergedAt }} now={now} />}
           {high && <RiskMark judgment={judged} />}
           {!selected && !twoLine && level && !high && <span className="ib-sr">, {quietRisk ? `${riskLevelWord[quietRisk.level]} risk` : COULD_NOT_RANK}</span>}
           {failing && (
