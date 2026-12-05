@@ -2,7 +2,13 @@
   <img src=".github/assets/banner.webp" alt="Plannotator" width="640" />
 </p>
 
+<p align="center">
+  <a href="README.md">English</a> | Tiếng Việt
+</p>
 
+<p align="center">
+  <sub>Đây là bản dịch của cộng đồng; bản <a href="README.md">README</a> tiếng Anh là tài liệu tham chiếu mới nhất.</sub>
+</p>
 
 <p align="center">
   <strong>Mọi thứ bạn cần để chú thích và luôn theo sát các agent của mình</strong><br/>
@@ -586,7 +592,8 @@ Build binary đầy đủ:
 
 ```bash
 bun run --cwd apps/review build && bun run build:hook && \
-  bun build apps/hook/server/index.ts --compile --outfile ~/.local/bin/plannotator
+  bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --no-compile-autoload-tsconfig --no-compile-autoload-package-json --outfile ~/.local/bin/plannotator
 ```
 
 

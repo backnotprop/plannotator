@@ -3,9 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="README.vi.md">Tiếng Việt</a>
+  English | <a href="README.vi.md">Tiếng Việt</a>
 </p>
-
 
 
 <p align="center">
