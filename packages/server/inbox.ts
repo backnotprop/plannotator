@@ -6246,7 +6246,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     serverSession,
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
-    onMade: (c) => tellCoordinatorMade(store, c),
+    onMade: (c) => tellCoordinatorMade({ threadOwner: (id) => store.threadOwner(id), tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input), chatLive: (made) => coordinatorChatLive(made, coordinatorReads.list()) }, c),
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
@@ -6258,6 +6258,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
+  };
+  // Whether a coordinator chat's agent is live now: a person-authored note to one that is not would start it again
+  // (the launch engine's respawn), so the watch and the made note write none then.
+  const coordinatorChatLive = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
+    const owner = store.threadOwner(c.thread_id);
+    const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
+    const run = launch.threadRun(c.thread_id)?.run?.state;
+    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
   };
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
@@ -6300,12 +6308,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     takenOver: (threadId) => launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => store.threadOwner(threadId),
     // A note to a session that ended would start it again: the watch holds its news until the person writes there.
-    chatLive: (c, list) => {
-      const owner = store.threadOwner(c.thread_id);
-      const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
-      const run = launch.threadRun(c.thread_id)?.run?.state;
-      return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
-    },
+    chatLive: coordinatorChatLive,
     // Its waits end only when its session ended for good: not a failed turn, a gap in its presence or a missing agent.
     chatEnded: (c, list) => {
       const owner = store.threadOwner(c.thread_id);

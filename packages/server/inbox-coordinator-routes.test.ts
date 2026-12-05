@@ -38,7 +38,8 @@ const PROJECTS = new Set(["prj_a", "prj_b"]);
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
   roots.push(dir);
-  const state = { on: start.on ?? true };
+  // `live`: the chat's agent is live now; `failNote`: the note cannot be written.
+  const state = { on: start.on ?? true, live: true, failNote: false };
   const doors = new WeakSet<Request>();
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
@@ -46,9 +47,11 @@ function setup(start: { on?: boolean } = {}) {
   const notes: CoordinatorMadeStore = {
     threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
     tellAsCoordinator: (threadId, input) => {
+      if (state.failNote) throw new Error("disk full");
       tells.push({ threadId, input });
       return null;
     },
+    chatLive: () => state.live,
   };
   const route = createInboxCoordinatorRoutes({
     on: () => state.on,
@@ -198,6 +201,23 @@ describe("the chat's agent is told", () => {
     await call(MAKE, { body: { thread_id: "msg_chat" }, window: false });
     await call(MAKE, { body: { thread_id: "msg_agent" } });
     expect(tells).toEqual([]);
+  });
+
+  test("a chat whose agent is not live gets no note, which would start its session again; the make still stands", async () => {
+    const { call, tells, state, coordinators } = setup();
+    state.live = false;
+    expect((await call(MAKE, { body: { thread_id: "msg_chat" } }))?.status).toBe(200);
+    expect(tells).toEqual([]);
+    expect(coordinators.list().map((c) => c.thread_id)).toEqual(["msg_chat"]);
+  });
+
+  test("a note that cannot be written leaves the make answered and saved, so the window does not retry it", async () => {
+    const { call, state, coordinators } = setup();
+    state.failNote = true;
+    const made = await call(MAKE, { body: { thread_id: "msg_chat" } });
+    expect(made?.status).toBe(200);
+    expect(made?.json).toMatchObject({ ok: true, coordinator: { thread_id: "msg_chat" } });
+    expect(coordinators.list().length).toBe(1);
   });
 });
 
