@@ -1,0 +1,157 @@
+/**
+ * A phone's list draws its rows as the person scrolls to them (packages/inbox/components/phoneRowMount.tsx), in WebKit
+ * at an iPhone's size against the compiled binary, with 600 read threads in Quiet:
+ *
+ *  - unfolding Quiet draws its first 60 rows and a block holding the rest's place;
+ *  - scrolling down a screen at a time reaches the very last row, the right thread, and every one of the 600 is drawn
+ *    by then; no step lands on the empty block (more than 40 px of it in view), and no row is ever taken away;
+ *  - a thread opened near the bottom and closed with Back leaves the list where it was (scrollTop within 2 px), that
+ *    thread's row in view and every row still drawn.
+ *
+ * The rules alone (first rows, each step, the open thread's row, Show's rows, Select all, a computer's list) are the
+ * DOM test packages/inbox/phoneRowMount.test.tsx.
+ *
+ * Build the binary first (see inbox.spec.ts), then
+ * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-phone-list-mount-webkit.spec.ts`.
+ */
+
+import { expect, test, devices, type BrowserContext, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import type { InboxAuthor } from '../../packages/core/inbox-types';
+import { InboxStore } from '../../packages/shared/inbox/store';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { refuseRealDataDir } from '../helpers/real-data-dir';
+import { inboxScratch, rememberInboxOf, removeInboxScratch, scratchEnv } from './inbox-scratch';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const { defaultBrowserType: _webkit, ...iphone } = devices['iPhone 15'];
+
+const QUIET = 600;
+const WAITING = 4;
+/** packages/inbox/components/phoneRowMount.tsx `FIRST_ROWS`. */
+const FIRST_ROWS = 60;
+const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
+
+/** The store, written before the Inbox starts. Returns Quiet's thread ids in the order the list draws them, newest first. */
+function seedWorld(dataDir: string): string[] {
+  refuseRealDataDir(dataDir, 'tests/e2e/inbox-phone-list-mount-webkit.spec.ts');
+  let clock = Date.parse('2026-11-20T09:00:00Z');
+  const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
+  const projects = ['harbor', 'fern-api', 'quill-docs', 'ledger'].map((name, i) => store.ensureProject({ name, root: `/src/${i}/${name}` }));
+  const author = (n: string): Extract<InboxAuthor, { kind: 'agent' }> => ({ kind: 'agent', host: 'claude-code', session: `ses_mount_${n}`, name: null });
+  // From the last place up, so the place a row is drawn in is its name.
+  const order: string[] = new Array(QUIET);
+  for (let place = QUIET - 1; place >= 0; place--) {
+    const sent = store.sendMessage({ project_id: projects[place % 4]!.id, author: author(`q${place}`), subject: `Quiet ${String(place).padStart(3, '0')}: tide tables settled`, body: 'Done. Nothing to answer.', reply_to: null, thread: null });
+    store.markSeen(sent.message.id);
+    order[place] = sent.message.id;
+  }
+  for (let w = 0; w < WAITING; w++) {
+    store.sendMessage({ project_id: projects[w % 4]!.id, author: author(`w${w}`), subject: `Waiting ${w}: pick a berth`, body: `Step ${w} is ready.\n\n${QUESTION}`, reply_to: null, thread: null });
+  }
+  return order;
+}
+
+let world: { url: string; order: string[] };
+let context: BrowserContext;
+let page: Page;
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(120_000);
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const root = inboxScratch('plannotator-inbox-phone-list-mount-e2e-');
+  const scratch = scratchEnv(root, { home: root });
+  const order = seedWorld(scratch.PLANNOTATOR_DATA_DIR);
+  const env: Record<string, string> = {
+    ...scratch,
+    PATH: process.env.PATH ?? '',
+    NO_BROWSER,
+    PLANNOTATOR_INBOX_CONNECT: '0',
+    PLANNOTATOR_UPDATE_CHECK: '0',
+    PLANNOTATOR_INBOX_NOTES: '0',
+    PLANNOTATOR_TEST_SANDBOX: root,
+  };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  rememberInboxOf(scratch.PLANNOTATOR_DATA_DIR);
+  const url = started.stdout.trim().replace(/\/+$/, '');
+  expect(url).not.toContain(':59812');
+  world = { url, order };
+  context = await browser.newContext({ ...iphone, reducedMotion: 'reduce' });
+  page = await context.newPage();
+  await page.goto(url);
+  await expect(page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band')).toBeVisible({ timeout: 30_000 });
+});
+
+test.afterAll(async () => {
+  try {
+    await context?.close().catch(() => {});
+  } finally {
+    await removeInboxScratch();
+  }
+});
+
+const quietRows = () => page.locator('.ib-lbody [data-section-id="quiet"] > [data-thread-id]');
+const body = () => page.locator('.ib-listcol .ib-lbody');
+
+test('unfolded Quiet draws its first rows, then every row as the list is scrolled down to the last one', async () => {
+  await page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band').tap();
+  await expect(quietRows()).toHaveCount(FIRST_ROWS);
+  await expect(page.locator('.ib-lbody [data-section-id="quiet"] > [data-mount-rest]')).toHaveAttribute('data-mount-rest', String(QUIET - FIRST_ROWS));
+  // A screen at a time to the very bottom, two frames apart, as a hand scrolls.
+  const steps: { blank: number; rows: number }[] = [];
+  for (let i = 0; i < 400; i++) {
+    const step = await body().evaluate(async (el) => {
+      el.scrollTop += el.clientHeight * 0.9;
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const view = el.getBoundingClientRect();
+      let blank = 0;
+      for (const rest of el.querySelectorAll('[data-mount-rest]')) {
+        const r = rest.getBoundingClientRect();
+        blank = Math.max(blank, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top));
+      }
+      const end = el.scrollTop >= el.scrollHeight - el.clientHeight - 1 && !el.querySelector('[data-mount-rest]');
+      return { blank, rows: el.querySelectorAll('[data-thread-id]').length, end };
+    });
+    steps.push(step);
+    if (step.end) break;
+  }
+  expect(steps[steps.length - 1]!.rows).toBe(QUIET + WAITING);
+  // No step showed the empty block, and the rows drawn only ever grew.
+  expect(Math.max(...steps.map((s) => s.blank))).toBeLessThanOrEqual(40);
+  expect(steps.every((s, i) => i === 0 || s.rows >= steps[i - 1]!.rows)).toBe(true);
+  await expect(quietRows()).toHaveCount(QUIET);
+  const last = quietRows().last();
+  await expect(last).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+  await expect(last).toContainText(`Quiet ${QUIET - 1}`);
+  await expect(last).toBeInViewport();
+});
+
+test('a thread opened near the bottom, then Back: the list is where it was, its row in view, every row still drawn', async () => {
+  const id = await body().evaluate((el) => {
+    const view = el.getBoundingClientRect();
+    const shown = [...el.querySelectorAll<HTMLElement>('[data-thread-id]')].filter((r) => {
+      const b = r.getBoundingClientRect();
+      return b.top >= view.top && b.bottom <= view.bottom;
+    });
+    return shown[shown.length - 3]!.getAttribute('data-thread-id')!;
+  });
+  const before = await body().evaluate((el) => el.scrollTop);
+  await page.locator(`.ib-lbody [data-thread-id="${id}"]`).tap();
+  await expect(page.locator('section.ib-pane .ib-pback')).toBeVisible();
+  await page.locator('section.ib-pane .ib-pback').tap();
+  await expect(page).not.toHaveURL(/thread=/);
+  const row = page.locator(`.ib-lbody [data-thread-id="${id}"]`);
+  await expect(row).toBeInViewport();
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
+  // Every row is still drawn (none was taken away under the thread), and the row can take focus (a phone's Back
+  // leaves focus where it is, App.tsx, as before).
+  await expect(quietRows()).toHaveCount(QUIET);
+  await row.focus();
+  await expect(row).toBeFocused();
+});

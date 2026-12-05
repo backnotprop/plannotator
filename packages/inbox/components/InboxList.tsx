@@ -62,6 +62,7 @@ import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, L
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
+import { usePhoneRowMount } from './phoneRowMount';
 
 export { rowAgent, titleOf } from './rowParts';
 
@@ -227,8 +228,6 @@ export interface InboxListProps {
   tagColours?: ListTagColours;
 }
 
-
-
 /**
  * The grey preview under or after the title (approval "inbox-row-latest-preview"): the thread's latest message as
  * the server words it (`latest_preview`: the newest unread agent message, else the newest one, "You: …" for the
@@ -284,7 +283,6 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
     </span>
   );
 }
-
 
 /**
  * The thread's name as a soft pill, cut with "…" (its tooltip shows it whole), or nothing.
@@ -445,7 +443,6 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
     </>
   );
 }
-
 
 function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, pill, compact, noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls, picking, picked, onOpen, onUnstar, tint, tagName }: PickState & RowTintProps & { onUnstar?: () => void; row: InboxListRow; project: string; away: boolean; selected: boolean; filtered: boolean; lit: boolean; pinned: boolean; keys?: string; pill: boolean; compact: boolean; onOpen: () => void } & RowLook) {
   const [kbd, focus] = useKeyboardFocus(rowHasBadge(row));
@@ -718,6 +715,7 @@ export function InboxList(props: InboxListProps) {
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && id !== 'snoozed') || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
+  const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null }); // A phone draws rows as they are scrolled to; a computer every row.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
     when: (event: KeyboardEvent) => {
@@ -729,6 +727,7 @@ export function InboxList(props: InboxListProps) {
     handle: (event: KeyboardEvent) => {
       const body = bodyRef.current;
       if (!body) return;
+      if (move === 'last') mount.all(); // End reaches the last row on a phone too, every row drawn first.
       // ↓ ↑ stop on the groups' headers too; Home End go to the first or last thread (listKeys.ts).
       const key = move === 'next' ? 'down' : move === 'previous' ? 'up' : move;
       const next = listKeyTarget(body, keyTarget(event), key);
@@ -1171,7 +1170,7 @@ export function InboxList(props: InboxListProps) {
           {flat && flat.rows.length > 0 && (
             // List: one run of rows, newest first, no bands; each row keeps the group it is drawn in for its actions.
             <div className="ib-group" data-section-id="list" data-flat-list="">
-              {flat.rows.map(({ row, drawn }) => renderRow(row, drawn))}
+              {mount.rows('list', flat.rows, (item) => item.row.thread_id, ({ row, drawn }) => renderRow(row, drawn))}
             </div>
           )}
           {asAgents && <AgentsList sections={sections} sort={props.sort} machines={props.machines} selectedThreadId={props.selectedThreadId} phone={props.phone === true} remember={props.rememberLook !== false} renderRow={renderRow} shows={shows} onDrawn={setAgentRows} />}
@@ -1196,6 +1195,7 @@ export function InboxList(props: InboxListProps) {
                     // Focus in a row of the group that closes goes to its header, not to the page.
                     const active = document.activeElement;
                     if (open && active !== band && band.parentElement?.contains(active)) band.focus({ preventScroll: true });
+                    if (open) mount.fold(section.id); // Opened again, it draws its first rows again.
                     groups.toggle(section.id);
                   }}
                 >
@@ -1206,7 +1206,7 @@ export function InboxList(props: InboxListProps) {
                   </span>
                   {!open && <FoldedBlocker rows={section.threads} group={section.id} />}
                 </GroupBand>
-                {open && section.threads.map((row) => renderRow(row, section.id))}
+                {open && mount.rows(section.id, section.threads, (row) => row.thread_id, (row) => renderRow(row, section.id))}
               </div>
             );
           })}

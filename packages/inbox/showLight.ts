@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion, SHOW_LIT_MS } from './settle';
+import { revealListRows } from './components/phoneRowMount';
 
 export type ListEdge = 'top' | 'bottom';
 /** A row Show brought in that the reader has not had in view yet, and the edge of the list it is past. */
@@ -101,6 +102,9 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
   };
   // Once the rows have slid into place.
   later(() => {
+    // A phone's list draws its rows as they are scrolled to (phoneRowMount.tsx): these are drawn first, so the pill
+    // counts the ones far down too and its press can go to them.
+    revealListRows(body, ids);
     for (const id of ids) {
       const el = find(id);
       if (el) waiting.set(id, { el, edge: 'bottom' });

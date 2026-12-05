@@ -66,7 +66,8 @@ function unitsInView(body: HTMLElement, view: DOMRect): HTMLElement[] {
       const kid = kids[i] as HTMLElement;
       const rect = kid.getBoundingClientRect();
       if (rect.top >= view.bottom) break;
-      if (rect.height === 0) continue;
+      // A phone's block holding the place of rows not drawn yet (phoneRowMount.tsx) is not a row: it never moves.
+      if (rect.height === 0 || kid.classList.contains('ib-mrest')) continue;
       out.push(kid);
       if (out.length >= CAP) return out;
     }
