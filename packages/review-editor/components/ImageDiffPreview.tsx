@@ -6,6 +6,7 @@ import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
 import { peekImageSizes } from './image-diff/imageSizes';
+import { failingImageSide, IMAGE_ERROR_ROW_HEIGHT, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
 
@@ -102,7 +103,8 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const afterSize = sizeOf('new', after);
   const beforeBytes = bytesOf('old', before);
   const afterBytes = bytesOf('new', after);
-  const unchanged = sides.length === 2 && !!before && !!after && before.digest === after.digest;
+  // The sizes answer says so before either side loads, so the card is one picture from its first frame.
+  const unchanged = sides.length === 2 && (before && after ? before.digest === after.digest : known?.new?.same === true && !!known.old);
   const comparable = sides.length === 2 && !unchanged && !!beforeSize && !!afterSize && states.old.state !== 'error' && states.new.state !== 'error';
   const mode = comparable ? settings.mode : 'side';
   const maxHeight = variant === 'all-files' ? ALL_FILES_IMAGE_MAX_HEIGHT : 640;
@@ -181,6 +183,9 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
 
   const sideLabel = (side: ReviewImageSide) => (unchanged ? 'Image' : status === 'added' ? 'Added' : status === 'deleted' ? 'Deleted' : side === 'old' ? 'Before' : 'After');
   const reserve = layout ? undefined : { height: Math.min(maxHeight, 160) };
+  // Placeholders take exactly the room the loaded picture (or its error line) will.
+  const scrollbar = scrollbarThickness();
+  const boxHeight = (columnWidth: number) => (layout ? imageViewportHeight(layout.stage, columnWidth, maxHeight, scrollbar) : 0);
 
   const pane = (side: ReviewImageSide) => {
     const state = states[side];
@@ -215,12 +220,14 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             }}
             onError={() => markDecodeError(side)}
           />
+        ) : state.state === 'loading' && failingImageSide(known, side, patch) ? (
+          <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={{ height: IMAGE_ERROR_ROW_HEIGHT }} aria-label="Loading image" data-image-reserved="" />
         ) : layout && state.state === 'loading' ? (
           <>
           {labelsAboveImage && <StageLabelRow left={label} />}
           <div
             className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none"
-            style={{ width: ((side === 'old' ? layout.old : layout.new) ?? layout.stage).width, height: Math.min(layout.stage.height, maxHeight), marginLeft: layout.offsetX }}
+            style={{ width: ((side === 'old' ? layout.old : layout.new) ?? layout.stage).width, height: boxHeight(twoColumns ? paneWidth : width), marginLeft: layout.offsetX }}
             aria-label="Loading image"
             data-image-reserved=""
           />
@@ -232,7 +239,8 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
         ) : (
           <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
         )}
-        <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
+        {/* One line, always: the card's height is known before it is drawn. */}
+        <figcaption className="mt-1 truncate text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
           <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
           {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
             <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
@@ -259,11 +267,11 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             {mode === 'swipe' && labelsAboveImage && <StageLabelRow left="Before" right="After" width={layout!.stage.width} />}
             <div
               className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none"
-              style={{ width: layout!.stage.width, height: Math.min(layout!.stage.height, maxHeight) }}
+              style={{ width: layout!.stage.width, height: boxHeight(width) }}
               aria-label="Loading image"
               data-image-reserved=""
             />
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground tabular-nums">
+            <div className="mt-1 flex items-center gap-x-2 overflow-hidden whitespace-nowrap text-xs leading-5 text-muted-foreground tabular-nums">
               <span className="whitespace-nowrap">Before {beforeBytes !== undefined ? imageCaption(null, beforeSize, beforeBytes) : ''}</span>
             </div>
           </>
@@ -282,7 +290,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
               maskColor={accent}
               labelsAbove={labelsAboveImage}
             />
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground tabular-nums" data-image-meta="">
+            <div className="mt-1 flex items-center gap-x-2 overflow-hidden whitespace-nowrap text-xs leading-5 text-muted-foreground tabular-nums" data-image-meta="">
               <span className="whitespace-nowrap">Before {imageCaption(null, beforeSize, before!.bytes)}</span>
               {mode === 'onion' ? (
                 <input

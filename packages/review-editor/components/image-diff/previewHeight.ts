@@ -13,48 +13,104 @@ import {
 } from './geometry';
 import type { ImageDiffMode } from './imageDiffSettings';
 import type { ImageSizes } from './imageSizes';
-import { sidesFor } from './useImageSides';
+import { knownTooLarge, sidesFor } from './useImageSides';
 
 export const IMAGE_PREVIEW_PADDING = 25;
 export const IMAGE_CAPTION_HEIGHT = 24;
 export const IMAGE_LABEL_ROW_HEIGHT = 24;
 export const IMAGE_ROW_GAP = 12;
 
+/** A side that cannot be shown: its one-line reason (`py-6`, 16 px line). */
+export const IMAGE_ERROR_ROW_HEIGHT = 64;
+
+let scrollbarCache: number | null = null;
+
+/** How much height a horizontal scrollbar takes here: 0 with overlay scrollbars (macOS trackpad), about 15 with classic ones. */
+export function scrollbarThickness(): number {
+  if (scrollbarCache != null) return scrollbarCache;
+  if (typeof document === 'undefined' || !document.body) return 0;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;top:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden';
+  document.body.appendChild(probe);
+  scrollbarCache = Math.max(0, probe.offsetHeight - probe.clientHeight);
+  probe.remove();
+  return scrollbarCache;
+}
+
+/**
+ * The drawn height of a picture's box: capped at `maxHeight` (it then scrolls
+ * inside), and a horizontal scrollbar under it when it is wider than its column
+ * (Actual size) but not capped.
+ */
+export function imageViewportHeight(stage: Size, columnWidth: number, maxHeight: number, scrollbar: number): number {
+  if (stage.height > maxHeight) return maxHeight;
+  return stage.height + (stage.width > columnWidth ? scrollbar : 0);
+}
+
+/**
+ * A side the sizes answer already says cannot be shown: over the preview
+ * limit, or not readable at all (the sizes route read nothing for it).
+ */
+export function failingImageSide(entry: ImageSizes[string] | undefined, side: ReviewImageSide, patch?: string): boolean {
+  if (!entry) return false;
+  if (knownTooLarge(patch, { [side]: entry[side]?.bytes })[side] !== undefined) return true;
+  return entry[side] == null;
+}
+
+/**
+ * The height an image card's preview takes once drawn, from the sizes alone,
+ * at content width `width`. Undefined when the sizes cannot say.
+ * Must match ImageDiffPreview row for row.
+ */
 export function imagePreviewHeight(options: {
   sizes: ImageSizes[string] | undefined;
   status: DiffFileStatus;
+  patch?: string;
   width: number;
   mode: ImageDiffMode;
   zoom: ImageZoom;
   dpr: number;
+  scrollbar?: number;
 }): number | undefined {
   const { sizes, status, width } = options;
+  const scrollbar = options.scrollbar ?? 0;
   if (!sizes || width <= 0) return undefined;
   const sideSize = (side: ReviewImageSide): Size | null => {
     const entry = sizes[side];
     return entry?.width && entry.height ? { width: entry.width, height: entry.height } : null;
   };
   const sides = sidesFor(status);
-  if (sides.some((side) => sideSize(side) == null)) return undefined;
-  const before = sides.includes('old') ? sideSize('old') : null;
-  const after = sides.includes('new') ? sideSize('new') : null;
-  const comparable = sides.length === 2;
+  const failing = sides.filter((side) => failingImageSide(sizes, side, options.patch));
+  const showing = sides.filter((side) => !failing.includes(side));
+  // A side that will load but whose size is unknown: nothing to say.
+  if (showing.some((side) => sideSize(side) == null)) return undefined;
+  const errorRow = IMAGE_ERROR_ROW_HEIGHT + IMAGE_CAPTION_HEIGHT;
+  if (showing.length === 0) return IMAGE_PREVIEW_PADDING + sides.length * errorRow + (sides.length - 1) * IMAGE_ROW_GAP;
+  // "Contents unchanged": one picture, as ImageDiffPreview draws it.
+  const unchanged = sides.length === 2 && failing.length === 0 && sizes.new?.same === true;
+  const pictured = unchanged ? (['new'] as ReviewImageSide[]) : showing;
+  const before = pictured.includes('old') ? sideSize('old') : null;
+  const after = pictured.includes('new') ? sideSize('new') : null;
+  const comparable = pictured.length === 2;
   const mode = comparable ? options.mode : 'side';
   const canvas = { width: Math.max(before?.width ?? 0, after?.width ?? 0), height: Math.max(before?.height ?? 0, after?.height ?? 0) };
   const columnsFit = comparable && sideBySideColumns(canvas, width);
+  const column = sideBySidePaneWidth(width, columnsFit);
   const layout = stageLayout({
     old: before,
     new: after,
-    available: { width: sideBySidePaneWidth(width, columnsFit), height: ALL_FILES_IMAGE_MAX_HEIGHT },
+    available: { width: column, height: ALL_FILES_IMAGE_MAX_HEIGHT },
     zoom: options.zoom,
     dpr: options.dpr,
   });
   const box = Math.min(layout.stage.height, ALL_FILES_IMAGE_MAX_HEIGHT);
   const labelsAbove = width < SIDE_BY_SIDE_MIN_WIDTH || layout.stage.width < LABELS_OVER_MIN_WIDTH || box < LABELS_OVER_MIN_HEIGHT;
   const labels = labelsAbove ? IMAGE_LABEL_ROW_HEIGHT : 0;
-  if (mode === 'swipe') return IMAGE_PREVIEW_PADDING + labels + box + IMAGE_CAPTION_HEIGHT;
-  if (mode === 'onion') return IMAGE_PREVIEW_PADDING + box + IMAGE_CAPTION_HEIGHT;
-  const figure = labels + box + IMAGE_CAPTION_HEIGHT;
-  const rows = columnsFit ? 1 : sides.length;
-  return IMAGE_PREVIEW_PADDING + rows * figure + (rows - 1) * IMAGE_ROW_GAP;
+  const drawn = imageViewportHeight(layout.stage, mode === 'side' ? column : width, ALL_FILES_IMAGE_MAX_HEIGHT, scrollbar);
+  if (mode === 'swipe') return IMAGE_PREVIEW_PADDING + labels + drawn + IMAGE_CAPTION_HEIGHT;
+  if (mode === 'onion') return IMAGE_PREVIEW_PADDING + drawn + IMAGE_CAPTION_HEIGHT;
+  const figure = labels + drawn + IMAGE_CAPTION_HEIGHT;
+  const figures = columnsFit ? 1 : pictured.length;
+  const rows = figures + failing.length;
+  return IMAGE_PREVIEW_PADDING + figures * figure + failing.length * errorRow + (rows - 1) * IMAGE_ROW_GAP;
 }

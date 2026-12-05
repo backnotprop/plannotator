@@ -4,6 +4,8 @@ export interface ImageSideSize {
   bytes: number;
   width?: number;
   height?: number;
+  /** On the `new` side: its bytes are the `old` side's (the card shows one picture, "contents unchanged"). */
+  same?: true;
 }
 
 export type ImageSizes = Record<string, Partial<Record<'old' | 'new', ImageSideSize>>>;

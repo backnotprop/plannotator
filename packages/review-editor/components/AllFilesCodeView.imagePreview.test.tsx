@@ -19,7 +19,7 @@ import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act, useCallback, useImperativeHandle, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DiffFile } from '../types';
-import { HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
+import { FILE_HEADER_HEIGHT, HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
 
 let lastCodeViewProps: Record<string, unknown> | null = null;
 const updatedItemIds: string[] = [];
@@ -185,6 +185,11 @@ async function render(overrides: Props = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
+  await rerender(overrides);
+}
+
+/** Render again into the same root (a prop change, not a new mount of the view). */
+async function rerender(overrides: Props = {}) {
   await act(async () => {
     root!.render(
       <AllFilesCodeView
@@ -333,6 +338,74 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     previewHeaderHeight = 0;
     act(() => resizeAll());
     expect(setMetrics).toHaveBeenCalledTimes(1);
+  });
+
+  /** The image card's header slot leaves the screen (CodeView unmounts it). */
+  async function unmountHeader() {
+    if (headerRoot) await act(async () => headerRoot?.unmount());
+    headerHost?.remove();
+    headerRoot = null;
+    headerHost = null;
+  }
+  const lastHeight = (instance: { setMetrics: ReturnType<typeof mock> }) =>
+    (instance.setMetrics.mock.calls.at(-1)?.[0] as { diffHeaderHeight?: number } | undefined)?.diffHeaderHeight;
+  const hintOf = (height: number) => (_id: string, path: string) => (path === imageFile.path ? height : undefined);
+
+  test('another diff (base, whitespace, PR) never inherits the last diff\'s measured height for the same path', async () => {
+    // No sizes known (no hint): the measurement alone carries the card.
+    installLayout();
+    await render({ renderImagePreview, reviewSnapshotId: 'diff-a' });
+    previewHeaderHeight = 500;
+    await mountHeader(imageFile.path);
+    expect(lastHeight(postRender(imageFile.path))).toBe(500);
+    await unmountHeader();
+
+    // Same path in the next diff, first drawn: nothing from diff A is applied before it measures.
+    await rerender({ renderImagePreview, reviewSnapshotId: 'diff-b' });
+    const second = postRender(imageFile.path);
+    expect(second.setMetrics).not.toHaveBeenCalled();
+  });
+
+  test('new hints (width, picture view settings) replace an off-screen card\'s old measurement; a drawn card keeps measuring itself', async () => {
+    installLayout();
+    const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    viewerItems.set(imageFile.path, { instance: image });
+    await render({ renderImagePreview, headerHeightHint: hintOf(300) });
+    previewHeaderHeight = 500;
+    await mountHeader(imageFile.path);
+    postRender(imageFile.path, image);
+    expect(lastHeight(image)).toBe(500);
+
+    // On screen: its own measurement stands until it re-measures.
+    await rerender({ renderImagePreview, headerHeightHint: hintOf(420) });
+    expect(lastHeight(image)).toBe(500);
+
+    // Scrolled away, then the width changes again: the fresh hint applies now,
+    // not the 500 measured at the old width when it is scrolled back to.
+    await unmountHeader();
+    await rerender({ renderImagePreview, headerHeightHint: hintOf(380) });
+    expect(lastHeight(image)).toBe(380);
+  });
+
+  test('Collapse all then Expand all off screen: the card is its header while folded and its picture height once open', async () => {
+    installLayout();
+    const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    viewerItems.set(imageFile.path, { instance: image });
+    let toggleAll: (() => void) | null = null;
+    await render({ renderImagePreview, headerHeightHint: hintOf(300), registerCollapseAllToggle: (toggle) => { toggleAll = toggle; } });
+    previewHeaderHeight = 300;
+    await mountHeader(imageFile.path);
+    postRender(imageFile.path, image);
+    expect(lastHeight(image)).toBe(300);
+    await unmountHeader();
+
+    act(() => toggleAll!());
+    expect(seededItem(imageFile.path).collapsed).toBe(true);
+    expect(lastHeight(image)).toBe(FILE_HEADER_HEIGHT);
+
+    act(() => toggleAll!());
+    expect(seededItem(imageFile.path).collapsed).toBe(false);
+    expect(lastHeight(image)).toBe(300);
   });
 
   test('code files and hosts without image previews (guide chain, guides.show) never get a per-item override', async () => {

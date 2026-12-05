@@ -1376,15 +1376,23 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // The width file cards are laid out in: the list less the minimap's margin.
   // An image card's picture height depends on it, so its hint must use it.
   const [listWidth, setListWidth] = useState(0);
+  // Only a picture diff passes a hint. ResizeObserver reports once per frame at
+  // most; re-render only when the width really changed (a taller pane does nothing).
+  const hintsWanted = !!headerHeightHint;
   useEffect(() => {
-    if (!scrollEl || !headerHeightHint) return;
-    const read = () => setListWidth(scrollEl.clientWidth);
-    read();
+    if (!scrollEl || !hintsWanted) return;
+    let last = scrollEl.clientWidth;
+    setListWidth(last);
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(read);
+    const observer = new ResizeObserver(() => {
+      const width = scrollEl.clientWidth;
+      if (width === last) return;
+      last = width;
+      setListWidth(width);
+    });
     observer.observe(scrollEl);
     return () => observer.disconnect();
-  }, [scrollEl, headerHeightHint]);
+  }, [scrollEl, hintsWanted]);
   const headerHeightHints = useMemo(
     () => collectHeaderHeightHints([...itemIdToFile].map(([itemId, file]) => [itemId, file.path] as const), headerHeightHint, listWidth),
     [itemIdToFile, headerHeightHint, listWidth],
@@ -1489,10 +1497,18 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // (an equal file set re-parsed) is never seen by CodeView, so it re-seeds
   // nothing. Idempotent per key (render may run twice).
   const measuredHeaderOnceRef = useRef(new Set<string>());
+  /** Measured header-slot height per measured-header item id (see syncHeaderMetrics). */
+  const measuredHeaderHeightsRef = useRef(new Map<string, number>());
+  /** The same, measured while the card was collapsed. */
+  const measuredCollapsedHeightsRef = useRef(new Map<string, number>());
   const seededPreviewKeyRef = useRef<string | null>(null);
   if (seededPreviewKeyRef.current !== fileSetKey) {
     seededPreviewKeyRef.current = fileSetKey;
+    // Item ids are file paths: a measurement from the last diff (another base,
+    // whitespace mode, PR or commit range) is not this diff's card.
     measuredHeaderOnceRef.current = new Set();
+    measuredHeaderHeightsRef.current = new Map();
+    measuredCollapsedHeightsRef.current = new Map();
     fullDiffsRef.current = new Map();
     previewAppliedRef.current = new Set();
     semStateRef.current = new Map();
@@ -1831,6 +1847,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   });
 
   const reportFileCollapsed = useStableCallback((itemId: string, collapsed: boolean) => {
+    // A picture card folded or opened off screen (Expand all) takes its header
+    // or its hinted height now, not when it is next drawn.
+    syncHeaderMetrics(itemId);
     const filePath = itemIdToFilePath.get(itemId);
     if (!filePath) return;
     onFileCollapsedChange?.(filePath, collapsed);
@@ -1999,8 +2018,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // per CodeView record, so an override survives the card scrolling out of the
   // window and back. Code files never take this path.
   const itemMetricsRef = useRef<Partial<VirtualFileMetrics>>({});
-  /** Measured header-slot height per image-preview item id. */
-  const measuredHeaderHeightsRef = useRef(new Map<string, number>());
   const relayoutQueuedRef = useRef(false);
   /** The item's VirtualizedFileDiff, captured from onPostRender. */
   const headerMetricsInstancesRef = useRef(new Map<string, HeaderMetricsTarget>());
@@ -2015,11 +2032,13 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       if (instance == null) return;
       const base = itemMetricsRef.current;
       const baseHeight = base.diffHeaderHeight ?? DEFAULT_CODE_VIEW_FILE_METRICS?.diffHeaderHeight ?? 0;
+      const collapsed = viewerRef.current?.getItem(itemId)?.collapsed === true;
       const height = headerHeightFor(itemId, {
         measured: measuredHeaderHeightsRef.current,
         measuredOnce: measuredHeaderOnceRef.current,
         hints: headerHeightHintsRef.current,
         baseHeight,
+        collapsed: collapsed ? { measured: measuredCollapsedHeightsRef.current.get(itemId) } : null,
       });
       const applied = appliedHeaderMetricsRef.current.get(instance);
       // Nothing to do when this exact height is already applied over the
@@ -2050,6 +2069,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const identityRef = useRef(identity);
   identityRef.current = identity;
   const seededHintsRef = useRef<{ hints: ReadonlyMap<string, number>; viewer: object; identity: ItemIdentity } | null>(null);
+  /** Header slots on screen now (each has its ResizeObserver): these re-measure themselves. */
+  const headerObserversRef = useRef(new Map<string, ResizeObserver>());
   const seedHintedHeaderMetrics = useCallback(() => {
     const viewer = viewerRef.current?.getInstance();
     const hints = headerHeightHintsRef.current;
@@ -2057,6 +2078,17 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (viewer == null || hints.size === 0) return;
     const seeded = seededHintsRef.current;
     if (seeded && seeded.hints === hints && seeded.viewer === viewer && seeded.identity === currentIdentity) return;
+    // New hints mean the list width, the picture settings or the sizes changed.
+    // A card measured under the old ones and not drawn now would keep that
+    // height and jump when scrolled back to: let the fresh hint apply. A drawn
+    // card re-measures itself.
+    if (seeded && seeded.hints !== hints) {
+      for (const itemId of hints.keys()) {
+        if (headerObserversRef.current.has(itemId)) continue;
+        measuredHeaderHeightsRef.current.delete(itemId);
+        measuredHeaderOnceRef.current.delete(itemId);
+      }
+    }
     seededHintsRef.current = { hints, viewer, identity: currentIdentity };
     for (const itemId of hints.keys()) {
       if (!imagePreviewItemIdsRef.current.has(itemId)) continue;
@@ -2072,7 +2104,6 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
 
   // A ref callback per item id, so a header re-render does not re-observe.
   const headerMeasureRefs = useRef(new Map<string, (el: HTMLElement | null) => void>());
-  const headerObserversRef = useRef(new Map<string, ResizeObserver>());
   const getHeaderMeasureRef = useCallback(
     (itemId: string) => {
       let callback = headerMeasureRefs.current.get(itemId);
@@ -2087,9 +2118,15 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
           // the last measurement instead of collapsing the card.
           if (height <= 0) return;
           const baseHeight = itemMetricsRef.current.diffHeaderHeight ?? 0;
-          measuredHeaderOnceRef.current.add(itemId);
-          if (height === baseHeight) measuredHeaderHeightsRef.current.delete(itemId);
-          else measuredHeaderHeightsRef.current.set(itemId, height);
+          if (viewerRef.current?.getItem(itemId)?.collapsed === true) {
+            // A collapsed card says nothing about its expanded height: keep that apart.
+            if (height === baseHeight) measuredCollapsedHeightsRef.current.delete(itemId);
+            else measuredCollapsedHeightsRef.current.set(itemId, height);
+          } else {
+            measuredHeaderOnceRef.current.add(itemId);
+            if (height === baseHeight) measuredHeaderHeightsRef.current.delete(itemId);
+            else measuredHeaderHeightsRef.current.set(itemId, height);
+          }
           syncHeaderMetrics(itemId);
         };
         const observer = new ResizeObserver(report);

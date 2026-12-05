@@ -22,8 +22,11 @@ export function headerHeightFor(
     measuredOnce: ReadonlySet<string>;
     hints: ReadonlyMap<string, number>;
     baseHeight: number;
+    /** A collapsed card is its header alone (or what it measured collapsed); never the picture's hint. */
+    collapsed?: { measured: number | undefined } | null;
   },
 ): number {
+  if (sources.collapsed) return sources.collapsed.measured ?? sources.baseHeight;
   const measured = sources.measured.get(itemId);
   if (measured != null) return measured;
   if (sources.measuredOnce.has(itemId)) return sources.baseHeight;

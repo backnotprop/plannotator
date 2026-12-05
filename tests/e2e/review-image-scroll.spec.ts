@@ -278,8 +278,10 @@ test('scrolling up past picture cards moves the rows on screen by exactly the sc
       const after = await page.evaluate(() => (window as unknown as ListWindow).__list.read());
       if ((await page.locator('[data-image-diff-preview]').count()) !== cardsBefore) cardsPassed += 1;
       if (before.y == null || after.y == null) continue;
-      // The row moves down by what the list scrolled up, and by nothing else.
-      const shift = after.y - before.y - (before.scrollTop - after.scrollTop);
+      // The row on screen moves down by the wheel step (less at the very top), and
+      // by nothing else. Measured on screen, not from scrollTop: a correction the
+      // list makes to scrollTop to keep the rows still is invisible and fine.
+      const shift = after.y - before.y - Math.min(300, before.scrollTop);
       if (Math.abs(shift) > 2) shifts.push(`step ${step}: rows moved ${Math.round(shift)} px beyond the scroll`);
     }
     expect(cardsPassed, 'the walk up must pass picture cards to prove anything').toBeGreaterThan(0);
