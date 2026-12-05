@@ -68,7 +68,16 @@ mock.module('@pierre/diffs/react', () => ({
       clearSelectedLines: () => {},
       getInstance: () => ({
         getItem: (id: string) => itemsRef.current.get(id),
-        getRenderedItems: () => [],
+        // The file's one item, its lines laid out as drawn: 20 px each under a 32 px header.
+        getRenderedItems: () =>
+          [...itemsRef.current.values()].slice(0, 1).map((item) => ({
+            id: item.id,
+            type: 'diff',
+            item,
+            instance: {
+              getLinePosition: (line: number) => (state.lines.includes(line) ? { top: 32 + state.lines.indexOf(line) * ROW, height: ROW } : undefined),
+            },
+          })),
         getScrollTop: () => 0,
         getScrollHeight: () => 0,
         getScrollAnchor: () => ({ type: 'item', id: [...itemsRef.current.keys()][0], viewportOffset: 0 }),

@@ -48,7 +48,8 @@ import { keepArrowClicks } from '../utils/keepArrowClicks';
 import { joinReading, type Reading } from '../utils/readingEngaged';
 import { holdScrollLength, type LengthHold } from '../utils/holdScrollLength';
 import { scrollWithPage, type PageScroll } from '../utils/scrollWithPage';
-import { keepPlaceAfterLayout, lineAtTop, type WholeFilePlace } from '../utils/wholeFileKeepsPlace';
+import { keepPlace, lineAtTop, type WholeFilePlace } from '../utils/wholeFileKeepsPlace';
+import { holdPagePlace } from '@plannotator/guide-viewer/pagePlace';
 import { newLineOf } from '../utils/newLineOf';
 import { fileKind } from '@plannotator/core/file-kind';
 import { packageFileKind } from '@plannotator/core/package-changes';
@@ -1103,18 +1104,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const page = pageScrollRef.current?.page;
     if (!place || !view || !root || !page) return;
     kept.held = place;
-    return keepPlaceAfterLayout(
-      view,
-      root,
-      page,
-      place,
-      expandUnchanged === true,
-      () => pageScrollRef.current?.expectJump(),
-      () => {
-        if (kept.held === place) kept.held = null;
-      },
-      () => pageScrollRef.current?.movedTo() ?? Number.NaN,
-    );
+    return keepPlace(view, root, page, place, expandUnchanged === true, () => {
+      if (kept.held === place) kept.held = null;
+    });
   }, [expandUnchanged]);
   // Measured height of the leading content (commit description card) — becomes
   // CodeView's layout.paddingTop so the virtualized items start below it and
@@ -1357,8 +1349,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   );
   const { filePathToItemId, filePathToItemIds, itemIdToFilePath, itemIdToFile } = identity;
   // Whole file in a box that scrolls with the page: the reader stays on their line (wholeFileKeepsPlace.ts). Noted while
-  // rendering, before CodeView takes the new option (its layout effect runs before this component's), afresh each render;
-  // a second change while the first is still being held keeps the first one's place.
+  // rendering, before any file's CodeView takes the new option (each draws it in its layout effect, the files above this
+  // one first), afresh each render; a second change while the first is still being held keeps the first one's place.
+  // The page is held from here, so that none of them moves it; the layout effect above takes the hold over, and a frame
+  // later a render React never committed lets it go.
   {
     const kept = wholeFileRef.current;
     kept.noted = null;
@@ -1368,7 +1362,15 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       const view = viewerRef.current?.getInstance();
       const id = kept.held ? null : identity.items.length === 1 ? identity.items[0].id : view?.getScrollAnchor(view.getScrollTop())?.id;
       const place = kept.held ?? (id ? lineAtTop(root, page, id) : null);
-      if (place) kept.noted = { for: expandUnchanged, place };
+      if (place) {
+        kept.noted = { for: expandUnchanged, place };
+        let frame = 0;
+        const release = holdPagePlace(page, () => {
+          cancelAnimationFrame(frame);
+          release();
+        });
+        frame = requestAnimationFrame(release);
+      }
     }
   }
 

@@ -1,10 +1,12 @@
 /**
  * What regresses: turning Whole file on or off in a guide whose file boxes scroll with the page sends the reader to the
- * end of the page (another file's last hunks) instead of keeping the line they were reading at the top of the view.
+ * end of the page (another file's last hunks) instead of keeping the line they were reading at the top of the view; or
+ * the hold outlives the change and pulls the reader back after they moved.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Hunk } from '@pierre/diffs';
-import { keepPlaceAfterLayout, lineAtTop, nearestHunkLine } from './wholeFileKeepsPlace';
+import { endPagePlaceHold, pagePlaceHeld } from '@plannotator/guide-viewer/pagePlace';
+import { keepPlace, lineAtTop, nearestHunkLine } from './wholeFileKeepsPlace';
 
 const hasDom = typeof document !== 'undefined' && !!process.env.DOM_TESTS;
 const ROW = 20;
@@ -27,7 +29,8 @@ describe('nearestHunkLine', () => {
 
 /**
  * A page 900 px tall scrolling over one file box that starts 400 px down it, 1000 px of other files under it. The box
- * draws `lines`, 20 px each, under a 32 px header; the page never scrolls past its end, as a browser's does not.
+ * draws `lines`, 20 px each, under a 32 px header; CodeView's layout puts a folded line where its fold is (the next line
+ * shown). The page never scrolls past its end, as a browser's does not.
  */
 function world() {
   const page = document.createElement('div');
@@ -47,6 +50,8 @@ function world() {
     get: () => scrollTop,
     set: (v: number) => void (scrollTop = Math.max(0, Math.min(v, BOX_TOP + height() + 1000 - 900))),
   });
+  Object.defineProperty(page, 'scrollHeight', { configurable: true, get: () => BOX_TOP + height() + 1000 });
+  Object.defineProperty(page, 'clientHeight', { configurable: true, get: () => 900 });
   const realGet = Element.prototype.getBoundingClientRect;
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (this === page) return rect(0, 900);
@@ -65,12 +70,26 @@ function world() {
   const at = (line: number) => BOX_TOP - scrollTop + 32 + lines.indexOf(line) * ROW;
   /** Scrolls so that `line` is the first row under the view's top. */
   const readAt = (line: number) => void (scrollTop = BOX_TOP + 32 + lines.indexOf(line) * ROW);
+  const renders: number[] = [];
   const view = {
-    getItem: () => ({ type: 'diff', id: 'a.ts', fileDiff: { hunks: HUNKS } }) as never,
-    scrollToAnchor: () => {},
-    render: () => {},
+    getRenderedItems: () =>
+      [
+        {
+          id: 'a.ts',
+          type: 'diff',
+          item: { fileDiff: { hunks: HUNKS } },
+          instance: {
+            getLinePosition: (line: number) => {
+              const shown = lines.findIndex((n) => n >= line);
+              return line < 1 || line > 300 ? undefined : { top: 32 + (shown < 0 ? lines.length : shown) * ROW, height: ROW };
+            },
+          },
+        },
+      ] as never,
+    getTopForItem: () => 0,
+    render: () => void renders.push(scrollTop),
   };
-  return { page, root, view, draw, at, readAt, top: () => scrollTop, setTop: (v: number) => void (page.scrollTop = v), restore: () => { Element.prototype.getBoundingClientRect = realGet; page.remove(); } };
+  return { page, root, view, draw, at, readAt, renders, top: () => scrollTop, restore: () => { Element.prototype.getBoundingClientRect = realGet; page.remove(); } };
 }
 
 /** ResizeObserver whose deliveries the test sends: one per frame's layout. */
@@ -104,122 +123,102 @@ describe.skipIf(!hasDom)('Whole file keeps the reader on their line in a box tha
     cleanups.push(w.restore, o.restore);
     return { ...w, ...o };
   };
+  const hold = (w: ReturnType<typeof setup>, expandUnchanged: boolean, done: string[] = []) => {
+    const place = lineAtTop(w.root, w.page, 'a.ts');
+    expect(place).not.toBeNull();
+    cleanups.push(keepPlace(w.view, w.root, w.page, place!, expandUnchanged, () => done.push('done')));
+    return done;
+  };
+
+  test('turning it on: the same line stays at the top though the box grew above it and others moved the page', () => {
+    const w = setup();
+    w.draw(FOLDED);
+    w.readAt(202);
+    hold(w, true);
+    expect(pagePlaceHeld(w.page)).toBe(true);
+    w.draw(ALL);
+    // A box's host adding the growth a second time, as before the fix.
+    w.page.scrollTop += 4000;
+    w.deliver();
+    expect(w.at(202)).toBe(0);
+    // CodeView was told to draw for where the page now is.
+    expect(w.renders.at(-1)).toBe(w.top());
+  });
 
   test('turning it off deep in folded lines: the nearest line still drawn takes the reader\'s place, not the page end', () => {
     const w = setup();
-    w.readAt(60);
-    const place = lineAtTop(w.root, w.page, 'a.ts');
-    expect(place).toMatchObject({ lineNumber: 60, offset: 0 });
+    w.readAt(150);
+    hold(w, false);
     w.draw(FOLDED);
-    w.setTop(w.top()); // the page clamps at its new end, as a browser's does
-    const done: string[] = [];
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place!, false, () => {}, () => done.push('done')));
+    // The page got shorter than where the reader was: the browser clamps it at the new end first.
+    w.page.scrollTop = w.top();
     w.deliver();
-    expect(w.at(16)).toBe(0);
-    expect(done).toEqual([]);
-  });
-
-  test('turning it on: the same line stays at the top though the box grew above it and its host moved the page too', () => {
-    const w = setup();
-    w.draw(FOLDED);
-    w.readAt(202);
-    const place = lineAtTop(w.root, w.page, 'a.ts')!;
-    w.draw(ALL);
-    w.setTop(w.top() + 3000); // the host corrected a move CodeView already made
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, true, () => {}, () => {}));
-    w.deliver();
-    expect(w.at(202)).toBe(0);
-    // A box settling a commit later moves the page again: the next layout puts the line back.
-    w.setTop(w.top() - 700);
-    w.deliver();
-    expect(w.at(202)).toBe(0);
-  });
-
-  test('the reader scrolling ends it: nothing pulls them back afterwards', () => {
-    const w = setup();
-    w.readAt(120);
-    const place = lineAtTop(w.root, w.page, 'a.ts')!;
-    const done: string[] = [];
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, true, () => {}, () => done.push('done')));
-    w.page.dispatchEvent(new Event('wheel'));
-    w.setTop(w.top() + 400);
-    w.deliver();
-    expect(w.at(120)).toBe(-400);
-    expect(done).toEqual(['done']);
-  });
-
-  test('a key pressed outside the view (J with focus on a control beside it) ends it: the jump it makes is not pulled back', () => {
-    const w = setup();
-    w.readAt(120);
-    const place = lineAtTop(w.root, w.page, 'a.ts')!;
-    const done: string[] = [];
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, true, () => {}, () => done.push('done')));
-    const outside = document.createElement('button');
-    document.body.appendChild(outside);
-    cleanups.push(() => outside.remove());
-    outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
-    // The jump: the page moves, and the boxes it reaches draw at their measured heights.
-    w.setTop(w.top() + 2000);
-    w.draw(FOLDED);
-    w.deliver();
-    expect(done).toEqual(['done']);
-    expect(w.at(120)).not.toBe(0);
-  });
-
-  test('the page moving with no change of size (a scrollbar drag, a jump made from elsewhere) ends it', () => {
-    const w = setup();
-    w.readAt(120);
-    const place = lineAtTop(w.root, w.page, 'a.ts')!;
-    const done: string[] = [];
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, true, () => {}, () => done.push('done')));
-    w.setTop(w.top() + 3000);
-    w.page.dispatchEvent(new Event('scroll'));
-    expect(done).toEqual(['done']);
-    w.deliver();
-    expect(w.at(120)).toBe(-3000);
-  });
-
-  test('its own moves and a page clamped by a box shrinking do not end it', () => {
-    const w = setup();
-    w.readAt(202);
-    const place = lineAtTop(w.root, w.page, 'a.ts')!;
-    const done: string[] = [];
-    let codeViewMovedTo = Number.NaN;
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, false, () => {}, () => done.push('done'), () => codeViewMovedTo));
-    // CodeView keeping its own anchor moves the page before anything changes size.
-    w.setTop(w.top() + 300);
-    codeViewMovedTo = w.top();
-    w.page.dispatchEvent(new Event('scroll'));
-    // Folding: the box shrinks and the page clamps at its new end before the layout's delivery.
-    w.draw(FOLDED);
-    w.setTop(w.top());
-    w.page.dispatchEvent(new Event('scroll'));
-    w.deliver();
-    expect(w.at(202)).toBe(0);
-    // The scroll that put made.
-    w.page.dispatchEvent(new Event('scroll'));
-    w.setTop(w.top() - 700);
-    w.deliver();
-    expect(w.at(202)).toBe(0);
-    expect(done).toEqual([]);
+    expect(w.at(200)).toBe(0);
   });
 
   test('turning it off on a line the reader unfolded by hand keeps that line, not the edge of the hunk', () => {
     const w = setup();
-    const opened = [...ALL.slice(9, 16), ...ALL.slice(49, 80), ...ALL.slice(199, 206)];
-    w.draw(ALL);
-    w.readAt(60);
-    const place = lineAtTop(w.root, w.page, 'a.ts')!;
+    const opened = [...ALL.slice(9, 16), ...ALL.slice(59, 70), ...ALL.slice(199, 206)];
     w.draw(opened);
-    w.setTop(w.top());
-    cleanups.push(keepPlaceAfterLayout(w.view, w.root, w.page, place, false, () => {}, () => {}));
+    w.readAt(62);
+    hold(w, false);
+    w.draw(opened);
     w.deliver();
-    expect(w.at(60)).toBe(0);
+    expect(w.at(62)).toBe(0);
   });
 
-  test('a box not under the top of the view has no place to keep: the page stays where it is', () => {
+  test('the reader acting on the page ends it; acting on a control outside it (the Whole file switch) does not', () => {
     const w = setup();
-    w.setTop(0);
+    w.draw(FOLDED);
+    w.readAt(202);
+    const done = hold(w, true);
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(done).toEqual([]);
+    w.page.dispatchEvent(new Event('wheel', { bubbles: true }));
+    expect(done).toEqual(['done']);
+    expect(pagePlaceHeld(w.page)).toBe(false);
+    // Nothing pulls them back afterwards.
+    w.draw(ALL);
+    w.page.scrollTop = 5000;
+    w.deliver();
+    expect(w.top()).toBe(5000);
+  });
+
+  test('a jump asked for by name ends it, and so does a move that is not its own; the page clamping at its end does not', () => {
+    const w = setup();
+    w.draw(FOLDED);
+    w.readAt(202);
+    const named = hold(w, true);
+    endPagePlaceHold(w.page);
+    expect(named).toEqual(['done']);
+
+    const w2 = setup();
+    w2.readAt(150);
+    const moved = hold(w2, false);
+    w2.draw(FOLDED);
+    w2.page.scrollTop = w2.top();
+    w2.page.dispatchEvent(new Event('scroll'));
+    expect(moved).toEqual([]);
+    w2.deliver();
+    w2.page.scrollTop = w2.top() + 100;
+    w2.page.dispatchEvent(new Event('scroll'));
+    expect(moved).toEqual(['done']);
+  });
+
+  test('it lets go once the boxes have stopped changing size', async () => {
+    const w = setup();
+    w.draw(FOLDED);
+    w.readAt(202);
+    const done = hold(w, true);
+    w.draw(ALL);
+    w.deliver();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(done).toEqual(['done']);
+    expect(pagePlaceHeld(w.page)).toBe(false);
+  });
+
+  test('a box not under the top of the view has no place to keep', () => {
+    const w = setup();
     expect(lineAtTop(w.root, w.page, 'a.ts')).toBeNull();
   });
 });
