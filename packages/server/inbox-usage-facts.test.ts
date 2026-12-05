@@ -101,7 +101,7 @@ describe("inboxUsageFacts", () => {
     const facts = inboxUsageFacts(DAY, seeded(20, 6));
     expect(facts["inbox.caps.board"]).toBe(1);
     expect(facts["inbox.caps.grid"]).toBe(1);
-    expect(facts["inbox.caps.checklist"]).toBe(0);
+    expect(facts["inbox.caps.checklist"]).toBe(1); // on by default (shown unless turned off)
     expect(facts["inbox.caps.canvas"]).toBe(1); // on by default
     expect(facts["inbox.threads.new"]).toBe(2); // threads 0 and 10
     expect(facts["inbox.threads.active"]).toBe(2);
@@ -121,6 +121,11 @@ describe("inboxUsageFacts", () => {
     expect(facts["inbox.drafts.open"]).toBe(1);
     expect(facts["inbox.artifacts.pinned"]).toBe(1);
     expect([facts["inbox.devices.computers"], facts["inbox.devices.phones"], facts["inbox.devices.phone_used"]]).toEqual([1, 1, 1]);
+  });
+
+  test("the checklist counts as on until the person turns it off", () => {
+    expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: false }) })["inbox.caps.checklist"]).toBe(0);
+    expect(inboxUsageFacts(DAY, { ...seeded(2, 1), config: () => ({ inboxSteps: true }) })["inbox.caps.checklist"]).toBe(1);
   });
 
   test("agent hosts fold into the fixed kinds", () => {

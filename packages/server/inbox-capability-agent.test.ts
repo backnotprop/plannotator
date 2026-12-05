@@ -79,6 +79,9 @@ describe("plannotator inbox capability, on the Inbox's side", () => {
     expect([w.lines.length, w.turns]).toEqual([1, ["here scheduled_threads true"]]);
     // A switch that serves no action, or a turn off, says nothing of a next session.
     expect((await w.call({ capability: "bro_mode", on: true })).content[0]!.text).toBe("Turned on Bro mode. The person sees it in thread msg_new.");
+    // Nor the Checklist: agents have steps whatever its switch says (on for everybody, 2026-12-04), so no
+    // "next session" line that would send an agent looking for an action it already has.
+    expect((await w.call({ capability: "checklist", on: true })).content[0]!.text).toBe("Turned on Checklist. The person sees it in thread msg_new.");
   });
 
   test("lists each one and whether it is on; a capability not offered here is refused", async () => {

@@ -96,6 +96,11 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     fetch(`${base}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session }, ...body }) });
   const offAnswer = await agentCall("launch:lch_test", { verb: "summary", text: "x" });
   expect([offAnswer.status, await offAnswer.json()]).toEqual([404, { error: "Not found", code: "not_found" }]);
+  // Its pass, stop and restart the same.
+  for (const body of [{ verb: "pass", pass: "start" }, { verb: "stop", thread: chat.thread_id }, { verb: "restart", thread: chat.thread_id }]) {
+    const res = await agentCall("launch:lch_test", body);
+    expect([res.status, await res.json()]).toEqual([404, { error: "Not found", code: "not_found" }]);
+  }
   expect(existsSync(file)).toBe(false);
   // Nor is the switch named in the settings answer (the window's, a cloud agent's) or a save's answer.
   const settings = async () => ((await (await fetch(`${base}/api/inbox/settings`)).json()) as { experimental: Record<string, unknown> }).experimental;
@@ -134,6 +139,26 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     expect((await agentCall("launch:lch_test", { verb: "summary", text: "Nothing open yet." })).status).toBe(200);
     const after = (await (await fetch(`${base}/api/inbox/coordinators`, { headers: window })).json()) as { coordinators: { summary?: { text: string } }[] };
     expect(after.coordinators[0]!.summary?.text).toBe("Nothing open yet.");
+    // Its pass lands in the record the window reads; stop reaches the launch engine's side (wired: not "not taken")
+    // and is refused for a thread it does not hold.
+    expect((await agentCall("launch:lch_test", { verb: "pass", pass: "start" })).status).toBe(200);
+    expect((await agentCall("launch:lch_test", { verb: "pass", pass: "done" })).status).toBe(200);
+    const passed = (await (await fetch(`${base}/api/inbox/coordinators`, { headers: window })).json()) as { coordinators: { pass?: { threads: number; ended_at: string | null } }[] };
+    expect(passed.coordinators[0]!.pass).toMatchObject({ threads: 0, ended_at: expect.any(String) });
+    const stopped = await agentCall("launch:lch_test", { verb: "stop", thread: "msg_ledger" });
+    expect([stopped.status, ((await stopped.json()) as { code?: string }).code]).toEqual([409, "thread_not_managed"]);
+    // A tag in the coordinator's chat names the agent to use and goes to no one: the reply keeps none (so no tagged
+    // session is woken or added), while the same tag in an ordinary thread is resolved as a tag is (here refused: the
+    // session is not live), and nothing of the coordinator's applies there.
+    const reply = (messageId: string, key: string) =>
+      fetch(`${base}/api/inbox/messages/${messageId}/reply`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, words: "@Codex for the ledger rounding bug.", idempotency_key: key, tags: [{ host: "codex", session: "ses_codex_gone" }] }) });
+    const inChat = await reply(chat.id, "coordinator-tag-1");
+    expect(inChat.status).toBe(200);
+    const kept = server.store.thread(chat.thread_id)!.messages.at(-1)!;
+    expect([kept.body, kept.tags ?? null]).toEqual(["@Codex for the ledger rounding bug.", null]);
+    const plain = server.store.startPersonThread({ project_id: project.id, body: "An ordinary thread.", to: { host: "claude-code", session: "launch:lch_other" }, idempotency_key: "coordinator-off-2" }).message;
+    const ordinary = await reply(plain.id, "coordinator-tag-2");
+    expect([ordinary.status, ((await ordinary.json()) as { code?: string }).code]).toEqual([409, "session_not_live"]);
   } finally {
     await stream.stop();
   }

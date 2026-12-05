@@ -91,7 +91,7 @@ export function usageInboxCaps(config: PlannotatorConfig, env: NodeJS.ProcessEnv
   const launch = resolveInboxLaunch(config, platform);
   return {
     board: config.inboxBoard === true,
-    checklist: config.inboxSteps === true,
+    checklist: config.inboxSteps !== false,
     routines: config.inboxScheduledThreads === true && platform !== "win32",
     code_review: config.inboxCodeReview === true || config.inboxReviewOnly === true,
     review_only: config.inboxReviewOnly === true,

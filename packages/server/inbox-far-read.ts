@@ -125,7 +125,7 @@ function threadOfAsk(store: InboxStore, ask: FarReadAsk): string {
   return message.thread_id;
 }
 
-/** What B needs to answer a read: its store, its session names, its PRs (the MCP context's), and whether the person has steps on. */
+/** What B needs to answer a read: its store, its session names, its PRs (the MCP context's), and whether its agents have steps. */
 export interface AgentReadHost extends InboxPullsMcpContext {
   stepsOn?: () => boolean;
 }
