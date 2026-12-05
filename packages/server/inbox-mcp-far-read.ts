@@ -7,14 +7,18 @@
 
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_WORDS, farAnswerCleaned, farThreadReadText, machineNameWords, type FarReadAnswer, type FarReadAsk } from "./inbox-far-read";
+import { farReadForCloud } from "./inbox-far-cloud-read";
 import { ok, okComplete, type ToolResult } from "./inbox-mcp-result";
 import type { FarFilePiece } from "./inbox-machine-agent-piece";
+import type { InboxSendUpload } from "./inbox-cloud-pictures";
 
 export interface InboxFarReadMcpContext {
   store: InboxStore;
   baseUrl: () => string;
   /** Through the agent door: a paired cloud agent. */
   cloudAgent?: { homeRoot: string };
+  /** A paired cloud agent's call (inbox-no-local-reads.ts). */
+  noLocalReads?: boolean;
   /**
    * A thread a linked machine holds, read there (inbox-machine-agent-read.ts). Null: no linked machine holds it.
    * Throws when it is there and cannot be read now. Absent: no machines here.
@@ -27,11 +31,22 @@ export interface InboxFarReadMcpContext {
   filePieceOnMachine?: (args: { message_id: string; file: string }, offset: number) => Promise<FarFilePiece | null>;
   /** The name of the linked machine whose list names this thread id, or null. Absent: no machines here. */
   farThreadMachine?: (threadId: string) => string | null;
+  /**
+   * send_message's answer in a thread on another computer that tagged this session there (inbox-mcp-far-reply.ts).
+   * Null: not such a thread (the send goes on as before). Absent: no machines here.
+   */
+  /** `sent`: a cloud agent's call (`noLocalReads`): the files it sent as bytes, the only ones its reply carries. */
+  farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined, sent?: readonly InboxSendUpload[]) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
+  /** A send run here for a session on another linked computer (inbox-far-send.ts): its message names that computer. */
+  farAuthor?: { id: string; name: string | null };
 }
+
+/** Where a thread an id names lives: "<id> is a thread on <machine>." (send_message's and resolve_message's refusals). */
+export const farThreadWords = (id: string, machine: string): string => `${id} is a thread on ${machineNameWords(machine)}.`;
 
 /** DRAFT words (the owner's to approve): send_message's reply_to names a thread on a linked machine. */
 export const farReplyRefusal = (id: string, machine: string): string =>
-  `${id} is a thread on ${machineNameWords(machine)}. You can read it with read_thread, but replying there is not available from this computer yet.`;
+  `${farThreadWords(id, machine)} You can read it with read_thread, but replying there is not available from this computer yet.`;
 
 /** Whether a read names an id this store does not hold, so a linked machine may. */
 function farCandidate(store: InboxStore, input: FarReadAsk): boolean {
@@ -45,8 +60,10 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const far = await context.readOnMachine(input);
   if (!far) return null;
   const { machine } = far;
-  // What this computer prints of the far read: no far command, escape or control character (inbox-far-read.ts).
-  const answer = farAnswerCleaned(far.answer);
+  // What this computer prints of the far read: no far command, escape or control character (inbox-far-read.ts). A
+  // paired cloud agent: of a person's message, its attachments and drawings only (inbox-far-cloud-read.ts).
+  const cleaned = farAnswerCleaned(far.answer);
+  const answer = context.noLocalReads ? await farReadForCloud(cleaned, context.readOnMachine) : cleaned;
   const url = `${context.baseUrl()}#thread=${answer.thread_id}`;
   const where = { id: machine, name: far.name };
   if ("full" in answer) {

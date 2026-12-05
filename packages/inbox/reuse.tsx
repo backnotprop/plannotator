@@ -1,6 +1,6 @@
 /**
  * Add a file already in the Inbox to the message being written (approval
- * "reuse-attachments"): one quiet button on a tile, a big preview, a picture in
+ * "reuse-attachments"): the first item of a file tile's ⋯, and one quiet button on a big preview, a picture in
  * a message's text, an Artifacts card and the viewer; in an archived thread, which
  * takes no reply, it opens New message with the file. The composer's files
  * (ComposeFiles.tsx `addExisting`) do the rest: a pending upload naming the same
@@ -13,6 +13,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { readableVersion } from './attachments';
+import { DropdownMenuItem } from '@plannotator/ui/components/ui/dropdown-menu';
 import { Icon } from './icons';
 import { Tip } from './components/Tip';
 
@@ -53,9 +54,9 @@ export const ReuseContext = createContext<ReuseApi | null>(null);
 export const useReuse = () => useContext(ReuseContext);
 
 /** A paperclip with a small plus: "attach this", not "new". */
-export function ReuseIcon({ size = 15 }: { size?: number }) {
+export function ReuseIcon({ size = 15, className }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M9.6 4.1 4.9 8.8a2.1 2.1 0 0 0 3 3l4.5-4.5a3.4 3.4 0 0 0-4.8-4.8L3 7.1a4.7 4.7 0 0 0 .9 7.3" transform="translate(-.6 -.2) scale(.92)" />
       <path d="M12.6 10.4v4M10.6 12.4h4" />
     </svg>
@@ -68,8 +69,24 @@ function reuseWords(file: Pick<InboxAttachmentState, 'name'>, target: ReuseApi['
   return { tip: 'Add to your reply', label: `Add ${file.name} to your reply` };
 }
 
+/**
+ * The same action and words as the button, as the first item of a file tile's ⋯ (TileMenu: the tile has no button
+ * of its own). Null with no provider, where the button draws nothing either.
+ */
+export function ReuseMenuItem({ file, version }: { file: InboxAttachmentState; version: ReuseVersion }) {
+  const reuse = useReuse();
+  if (!reuse) return null;
+  const added = reuse.isAdded(file, version);
+  return (
+    <DropdownMenuItem className="text-xs" onClick={() => reuse.toggle(file, version)} data-tile-reuse={file.id} data-reuse-state={added ? 'added' : 'idle'}>
+      {added ? <Icon name="check" size={15} className="ib-appi ib-glyph" /> : <ReuseIcon size={15} className="ib-appi ib-glyph" />}
+      <span className="flex-1">{reuseWords(file, reuse.target, added).tip}</span>
+    </DropdownMenuItem>
+  );
+}
+
 /** The button. `surface` sets its place and size in inbox.css. */
-export function ReuseButton({ file, surface, version, className = '', big = false }: { file: InboxAttachmentState; surface: 'tile' | 'gallery' | 'inline' | 'card' | 'pane' | 'bar'; version?: ReuseVersion; className?: string; big?: boolean }) {
+export function ReuseButton({ file, surface, version, className = '', big = false }: { file: InboxAttachmentState; surface: 'gallery' | 'inline' | 'card' | 'pane' | 'bar'; version?: ReuseVersion; className?: string; big?: boolean }) {
   const reuse = useReuse();
   if (!reuse) return null;
   const chosen = version ?? readableVersion(file);
@@ -80,7 +97,7 @@ export function ReuseButton({ file, surface, version, className = '', big = fals
       <button
         type="button"
         className={`ib-reuse ib-reuse-${surface}${added ? ' ib-reuse-on' : ''} ${className}`}
-        // Explicit: Safari's Tab skips a button without one (by default), and the tile's ⋯ beside it has one.
+        // Explicit: Safari's Tab skips a button without one (by default).
         tabIndex={0}
         aria-label={words.label}
         aria-pressed={reuse.target === 'reply' ? added : undefined}

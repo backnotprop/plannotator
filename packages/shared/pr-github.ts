@@ -792,10 +792,15 @@ export async function fetchGhPRViewedFiles(
   return result;
 }
 
+/** Files per `gh api graphql` request when marking files viewed (one aliased mutation each). */
+export const GH_VIEWED_BATCH = 50;
+
 /**
- * Mark or unmark a set of files as viewed in a GitHub PR via GraphQL mutations.
- * Uses Promise.allSettled so a single file failure doesn't block the rest.
- * Throws only if ALL mutations fail.
+ * Mark or unmark a set of files as viewed in a GitHub PR. Each request carries up to
+ * GH_VIEWED_BATCH files as aliased mutations, and the requests run one after another:
+ * a folder or group heading can be the whole PR, and one process per file at once
+ * ran into memory pressure and GitHub's limits. Returns the files GitHub did not
+ * change; throws only if none changed.
  */
 export async function markGhFilesViewed(
   runtime: PRRuntime,
@@ -803,37 +808,48 @@ export async function markGhFilesViewed(
   prNodeId: string,
   filePaths: string[],
   viewed: boolean,
-): Promise<void> {
-  if (filePaths.length === 0) return;
+): Promise<{ failed: string[] }> {
+  if (filePaths.length === 0) return { failed: [] };
 
   const mutationName = viewed ? "markFileAsViewed" : "unmarkFileAsViewed";
-  const mutation = `
-    mutation($id: ID!, $path: String!) {
-      ${mutationName}(input: { pullRequestId: $id, path: $path }) {
-        clientMutationId
-      }
+  const failed: string[] = [];
+  let firstError = "";
+  for (let start = 0; start < filePaths.length; start += GH_VIEWED_BATCH) {
+    const batch = filePaths.slice(start, start + GH_VIEWED_BATCH);
+    const query = `mutation($id: ID!, ${batch.map((_, i) => `$p${i}: String!`).join(", ")}) {\n${batch
+      .map((_, i) => `  f${i}: ${mutationName}(input: { pullRequestId: $id, path: $p${i} }) { clientMutationId }`)
+      .join("\n")}\n}`;
+    // -f (raw string), never -F: a path starting with "@" or reading "true" must reach GitHub as written.
+    const args = ["api", "graphql", "-f", `query=${query}`, "-f", `id=${prNodeId}`, ...batch.flatMap((path, i) => ["-f", `p${i}=${path}`])];
+    let result: CommandResult | null = null;
+    try {
+      result = await runtime.runCommand("gh", hostnameArgs(ref.host, args));
+    } catch (err) {
+      firstError ||= err instanceof Error ? err.message : String(err);
     }
-  `;
-
-  const results = await Promise.allSettled(
-    filePaths.map((path) =>
-      runtime.runCommandWithInput
-        ? runtime.runCommand("gh", hostnameArgs(ref.host, [
-            "api", "graphql",
-            "-f", `query=${mutation}`,
-            "-F", `id=${prNodeId}`,
-            "-F", `path=${path}`,
-          ]))
-        : Promise.reject(new Error("Runtime does not support commands")),
-    ),
-  );
-
-  const failures = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-  if (failures.length === filePaths.length) {
-    throw new Error(
-      `Failed to ${mutationName} all files: ${failures[0].reason}`,
-    );
+    const batchFailed = result ? viewedBatchFailures(result, batch) : batch;
+    if (batchFailed.length > 0 && result) firstError ||= result.stderr.trim() || `exit code ${result.exitCode}`;
+    failed.push(...batchFailed);
   }
+
+  if (failed.length === filePaths.length) {
+    throw new Error(`Failed to ${mutationName} all files: ${firstError}`);
+  }
+  return { failed };
+}
+
+/** The files in one aliased request that GitHub did not change: the null fields, or the whole batch when nothing per file is known. */
+function viewedBatchFailures(result: CommandResult, batch: string[]): string[] {
+  let body: { data?: Record<string, unknown> | null; errors?: unknown[] } | null = null;
+  try {
+    body = JSON.parse(result.stdout);
+  } catch {
+    body = null;
+  }
+  if (result.exitCode === 0 && !body?.errors?.length) return [];
+  const data = body?.data;
+  if (!data) return batch;
+  return batch.filter((_, i) => data[`f${i}`] == null);
 }
 
 // --- Submit PR Review ---

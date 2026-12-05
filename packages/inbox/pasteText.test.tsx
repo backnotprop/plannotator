@@ -31,6 +31,7 @@ import { join, resolve } from 'node:path';
 import type { InboxMessage } from '@plannotator/core/inbox-types';
 
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -322,7 +323,7 @@ test.skipIf(!hasDom)('the reply box: 32 KB pasted between words becomes a tile; 
   act(() => (tile.querySelector('[data-pasted-undo]') as HTMLButtonElement).click());
   expect(pastedTiles(el)).toHaveLength(0);
   expect(text.value).toBe(`Hi. ${BEFORE}${LOG}${AFTER}`);
-  expect(document.activeElement).toBe(text);
+  expectFocusOn(text, 'the reply box');
   expect(text.selectionStart).toBe(`Hi. ${BEFORE}${LOG}`.length);
   expect(text.selectionEnd).toBe(text.selectionStart);
 }, 30_000);
@@ -365,10 +366,9 @@ test.skipIf(!hasDom)('a keyboard user on Undo as its 10 s pass: focus stays on t
   });
   const undo = host.querySelector('[data-pasted-undo]') as HTMLButtonElement;
   act(() => undo.focus());
-  expect(document.activeElement).toBe(undo);
   await until(() => host!.querySelector('[data-pasted-put-back]') !== null, 'the swap');
   expect(host.querySelector('[data-pasted-undo]')).toBeNull();
-  expect(document.activeElement).toBe(host.querySelector('[data-pasted-put-back]'));
+  expectFocusOn(host.querySelector('[data-pasted-put-back]'), 'Put back in box');
   expect(document.activeElement?.textContent).toBe('Put back in box');
 }, 30_000);
 

@@ -17,7 +17,7 @@
  * CLI), and opens no browser. Build the binary first (see inbox.spec.ts).
  */
 
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -385,28 +385,87 @@ function buildFilterRepo(root: string): string {
   return repo;
 }
 
-/** Scroll All changes until `path`'s header sits at the top of the list. */
-const bringToTop = (page: Page, path: string) =>
-  page.evaluate(async (target) => {
-    const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    const first = document.querySelector('diffs-container');
-    let scroller = first?.parentElement ?? null;
-    while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
-    if (!scroller) return false;
-    for (let i = 0; i < 60; i++) {
+/**
+ * Scroll All changes until `path`'s header sits at the top of the list.
+ *
+ * One scroll step per evaluate, each bounded: a step waits two frames for the
+ * list to draw what the scroll brought in, but never more than 250 ms, and the
+ * evaluate itself gets 5 s. The whole walk gets 20 s. One evaluate that awaited
+ * frames in a loop once never returned when the page drew no frame, and the
+ * test spent its 240 s there with no word of why (CI, main, ef530d029).
+ */
+async function bringToTop(page: Page, path: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  const seen: Record<string, number> = {};
+  let stalled = '';
+  while (Date.now() < deadline) {
+    const step = page.evaluate(async (target) => {
+      const first = document.querySelector('diffs-container');
+      let scroller = first?.parentElement ?? null;
+      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+      if (!scroller) return 'no scroller yet';
       const item = document.querySelector(`diffs-container span[title="${CSS.escape(target)}"]`)?.closest('diffs-container');
-      if (!item) {
+      if (item) {
+        const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        if (Math.abs(delta) < 2) return 'at top';
+        scroller.scrollTop += delta;
+      } else {
         scroller.scrollTop += 600;
-        await frame();
-        continue;
       }
-      const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      if (Math.abs(delta) < 2) return true;
-      scroller.scrollTop += delta;
-      await frame();
+      const framed = await Promise.race([
+        new Promise<boolean>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))),
+        new Promise<boolean>((done) => setTimeout(() => done(false), 250)),
+      ]);
+      return framed ? 'scrolled' : 'scrolled, no frame in 250 ms';
+    }, path).catch((error: Error) => `evaluate failed: ${error.message.split('\n')[0]}`);
+    const result = await Promise.race([step, new Promise<string>((done) => setTimeout(() => done('page did not answer in 5 s'), 5_000))]);
+    if (result === 'at top') return;
+    seen[result] = (seen[result] ?? 0) + 1;
+    if (result === 'page did not answer in 5 s' && !stalled) stalled = await stalledAt(page);
+  }
+  throw new Error(`${path} never reached the top of the list in 20 s: ${JSON.stringify(seen)}${stalled ? `; the page's script when it stopped answering: ${stalled}` : ''}`);
+}
+
+/**
+ * Where the page's script is when it stops answering. Its own timer could not
+ * answer in 5 s, so its main thread is busy: a debugger pause lands inside the
+ * running script and names it. A pause that never lands means the time goes
+ * outside script (style, layout, paint). Chromium only; bounded to 4 s.
+ */
+async function stalledAt(page: Page): Promise<string> {
+  let cdp: CDPSession | undefined;
+  const probe = async () => {
+    cdp = await page.context().newCDPSession(page);
+    const paused = new Promise<string>((done) =>
+      cdp!.once('Debugger.paused', (event) =>
+        done(
+          event.callFrames
+            .slice(0, 8)
+            .map((f) => `${f.functionName || '(anonymous)'} ${f.url.split('/').pop() ?? ''}:${f.location.lineNumber + 1}:${(f.location.columnNumber ?? 0) + 1}`)
+            .join(' < ') || 'paused outside any frame',
+        ),
+      ),
+    );
+    await cdp.send('Debugger.enable');
+    await cdp.send('Debugger.pause');
+    return paused;
+  };
+  try {
+    return await Promise.race([
+      probe(),
+      new Promise<string>((done) => setTimeout(() => done('no script ran in 4 s (a debugger pause never landed)'), 4_000)),
+    ]);
+  } catch (error) {
+    return `no probe: ${(error as Error).message.split('\n')[0]}`;
+  } finally {
+    // Detaching ends the debugger session and lets the page run on; neither may hold the walk up.
+    const session = cdp;
+    if (session) {
+      void session.send('Debugger.resume').catch(() => {});
+      await Promise.race([session.detach().catch(() => {}), new Promise((done) => setTimeout(done, 1_000))]);
     }
-    return false;
-  }, path);
+  }
+}
 
 test('File filter: narrowing or clearing the list marks nothing Viewed; only scrolling by hand does', async ({ browser }) => {
   await withReview(
@@ -418,7 +477,7 @@ test('File filter: narrowing or clearing the list marks nothing Viewed; only scr
       await expect.poll(async () => (await mainHeaders(page, FILTER_FILES)).length).toBeGreaterThan(0);
 
       // The reader is on b/one.ts, a file the filter keeps.
-      expect(await bringToTop(page, 'b/one.ts')).toBe(true);
+      await bringToTop(page, 'b/one.ts');
       await page.waitForTimeout(1_500);
       const before = await viewed();
 

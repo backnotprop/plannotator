@@ -208,3 +208,71 @@ test("a board read whose Others came back cut takes the repository's coverage aw
   await auto.idle();
   expect(started).toEqual([]);
 });
+
+test("after a restart the list kept on disk covers nothing: PRs opened while the Inbox was off wait for the person once ranked; one opened after the first read starts", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pull-risk-watermark-"));
+  dirs.push(dataDir);
+  const repo = "northwind/billing-svc";
+  const asked = [{ host: "github.com", repo, project_id: "prj_0" }];
+  let open = [7];
+  let gate: Promise<void> | null = null;
+  const answer = githubWith(() => ({ issueCount: open.length, nodes: open.map((number) => node(repo, number)) }));
+  const run: RefRunner = async (cli, args) => {
+    if (gate && args.includes("graphql")) await gate;
+    return answer(cli, args);
+  };
+  const lists = join(dataDir, "inbox");
+  const before = createInboxPulls({ run, dir: lists });
+  await before.list(asked);
+  await new Promise((done) => setTimeout(done, 0));
+  expect((await before.list(asked)).pulls.map((pull) => pull.number)).toEqual([7]);
+
+  // Off, two PRs open; the pick is set before the restart. The forge hangs at first: the kept list is served.
+  open = [7, 8, 9];
+  let letGo = () => {};
+  gate = new Promise((done) => (letGo = done));
+  const pulls = createInboxPulls({ run, dir: lists });
+  const risk = createPullRisk({ dataDir, isOn: () => true, agents: () => [], pulls: { wholeDiff: async () => { throw new Error("no diff"); } } });
+  const started: string[] = [];
+  const auto = createPullRiskAuto({
+    dataDir,
+    settings: () => ({ level: "high", make: "guide" }),
+    listed: () => risk.listed(),
+    covered: () => risk.covered(),
+    pullOf: (key) => risk.listed().find((pull) => pull.key === key) ?? null,
+    stackOf: (key) => inboxPullStacks([...risk.listed()]).find((stack) => stack.layers.some((layer) => layer.key === key)) ?? null,
+    levelOf: () => "high",
+    hasThread: async () => false,
+    settled: () => true,
+    start: async (job) => (started.push(job.key), { thread_id: `thr_${job.key}` }),
+  });
+  // As the server after each list (inbox.ts): assess with what the read covered, then resume.
+  const listed = async () => {
+    const read = await pulls.list(asked);
+    risk.assess(read.pulls, { covered: pulls.othersCovered(read) });
+    auto.resume();
+    return read;
+  };
+  const kept = await listed();
+  expect(kept.pulls.map((pull) => pull.number)).toEqual([7]);
+  expect(pulls.othersCovered(kept)).toEqual([]);
+
+  letGo();
+  let read = kept;
+  for (let i = 0; i < 400 && (read.pulls.length < 3 || read.hosts.some((host) => host.others_pending)); i++) {
+    await Bun.sleep(5);
+    read = await listed();
+  }
+  expect(read.pulls.map((pull) => pull.number).sort((a, b) => a - b)).toEqual([7, 8, 9]);
+  expect(pulls.othersCovered(read)).toEqual([`github.com/${repo}`]);
+  for (const pull of read.pulls) auto.judged(pull, "high");
+  await auto.idle();
+  expect(started).toEqual([]);
+  expect((await auto.waiting()).high.sort()).toEqual(read.pulls.map((pull) => pull.key).sort());
+
+  const later: InboxPull = { ...read.pulls[0]!, key: `github.com/${repo}#10`, number: 10, url: `https://github.com/${repo}/pull/10`, head: "branch-10", head_sha: "a".repeat(38) + "10" };
+  risk.assess([...read.pulls, later], { covered: pulls.othersCovered(read) });
+  auto.judged(later, "high");
+  await auto.idle();
+  expect(started).toEqual([later.key]);
+});

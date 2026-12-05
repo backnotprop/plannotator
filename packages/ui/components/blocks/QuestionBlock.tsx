@@ -1,6 +1,8 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { QuestionOtherToolsContext } from '../QuestionOtherTools';
+import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   canonicalQuestionAnswer,
+  contextWithoutScenarioTable,
   emptyQuestionAnswer,
   isQuestionAnswerEmpty,
   isRecommendedQuestionAnswer,
@@ -13,6 +15,7 @@ import {
 } from '@plannotator/core/question-block';
 import { InlineMarkdown } from '../InlineMarkdown';
 import { QuestionContext } from './QuestionContext';
+import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
@@ -444,10 +447,18 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     const resolved = resolveImage ? resolveImage(src) : null;
     return resolved?.kind === 'unavailable' ? resolved.title : null;
   };
-  const heldPlaceholder = (src: string, alt: string) => {
+  // `fallback`: the placeholder's words when the picture has no alt text (a
+  // choice's label); never drawn in `plain` mode, where the row already shows
+  // it. A picture choice with no alt text has its label as its alt (core's
+  // parse), so its caller passes an alt equal to the label as ''.
+  const heldPlaceholder = (src: string, alt: string, fallback?: string) => {
     const title = pictureHeldTitle(src);
+    // `plain`: only the picture's alt text, as text: an empty string when it
+    // has none, so a caller's own fallback (the raw path) is not drawn either.
+    const resolved = title === null || !resolveImage ? null : resolveImage(src);
+    if (resolved?.kind === 'unavailable' && resolved.plain) return alt;
     return title === null ? null : (
-      <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || 'Image'}</span>
+      <span className={UNAVAILABLE_IMAGE_CLASS} title={title} data-image-unavailable="">{alt || fallback || 'Image'}</span>
     );
   };
   // Pictures that failed to load (by the URL tried): a tile shows its alt
@@ -479,6 +490,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         setDraft(sameAnswer(next, savedAnswer) ? null : { answer: next })
     : onLiveAnswer;
   const readOnly = !onAnswer;
+  const OtherTools = useContext(QuestionOtherToolsContext);
+  const [otherRevision, setOtherRevision] = useState(0);
+  const supersedeOther = () => { if (OtherTools) setOtherRevision((n) => n + 1); };
 
   const save = () => {
     if (!onSaveAnswer || !draft || saving) return;
@@ -604,6 +618,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       nextSelected.sort((a, b) => order.indexOf(a) - order.indexOf(b));
       commit({ ...rest, selected: nextSelected });
     } else if (checked) {
+      supersedeOther();
       const { other: _o, ...single } = rest;
       commit({ ...single, selected: [label] });
     }
@@ -617,6 +632,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const pickSuggestion = (checked: boolean) => {
     const text = question.suggestedText;
     if (!text) return;
+    supersedeOther();
     lastPickRef.current = { label: SUGGESTION_ROW, before: answer, at: now() };
     const { skipped: _s, other: _o, ...rest } = base;
     if (question.kind === 'multi') {
@@ -656,6 +672,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   };
 
   const toggleSkip = () => {
+    supersedeOther();
     replacedOtherRef.current = null;
     if (base.skipped) {
       const { skipped: _s, ...rest } = base;
@@ -670,6 +687,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     const recommended = recommendedQuestionAnswer(indexed, base);
     if (!recommended) return;
     const keptOther = acceptBehavior?.keepOther && question.kind === 'multi' && recommended.selected.length > 0 && base.other?.trim() ? base.other : undefined;
+    if (!keptOther) supersedeOther();
     const next = keptOther ? { ...recommended, other: keptOther } : recommended;
     const before = answer;
     replacedOtherRef.current = null;
@@ -765,7 +783,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const otherWidthRef = useRef(-1);
   const fitOther = () => {
     const field = otherRef.current;
-    setOtherGlyphTop(field ? fitOtherField(field) : null);
+    const grown = field ? fitOtherField(field) : null;
+    // With host tools, a line can come under the field (the mic's status): the mark stays beside its first line, where
+    // one line centres it, rather than centring on the taller box.
+    setOtherGlyphTop(grown ?? (field && OtherTools && field.offsetHeight > 15 ? (field.offsetHeight - 15) / 2 : null));
     otherWidthRef.current = field ? field.clientWidth : -1;
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -803,6 +824,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const showsUrl = question.shows?.kind === 'image' ? pictureSrc(question.shows.src) : null;
   // A `Shows:` picture that failed to load is its label, as a picture tile's is.
   const showsSrc = showsUrl !== null && !failedPictures.has(showsUrl) ? showsUrl : null;
+  // A held `Shows:` picture's placeholder, once: '' (a cloud agent's unsent
+  // picture with no alt text) means there is nothing to show, so no Shows row.
+  const showsHeld = question.shows?.kind === 'image' && !(showsSrc && onImageClick)
+    ? heldPlaceholder(question.shows.src, question.shows.label)
+    : null;
 
   // A `Decision: when answered` question the host may switch off, or (with
   // `decisionScope: 'any'`) any other question once the host supplies a
@@ -859,7 +885,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     );
   };
 
-  const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, question.context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null]
+  // The scenario table stays in the question's context (every other reader shows it there); the card draws it as its
+  // own section instead, so it leaves the context drawn here.
+  const context = question.kind !== 'text' && question.scenarios ? contextWithoutScenarioTable(question.context, question.scenarios) : question.context;
+  const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -983,7 +1012,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </p>
       )}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
-      {question.shows && !place && (
+      {question.shows && !place && showsHeld !== '' && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-question-shows="">
           <span className="annotation-exclude select-none text-muted-foreground" data-pinpoint-ignore="">Shows</span>
           {question.shows.kind === 'image' ? (
@@ -1007,7 +1036,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 <span className="truncate">{question.shows.label || 'Picture'}</span>
               </button>
             ) : (
-              heldPlaceholder(question.shows.src, question.shows.label)
+              showsHeld
                 ?? <span className="inline-flex items-center gap-1 text-foreground"><PictureGlyph />{question.shows.label || question.shows.src}</span>
             )
           ) : (
@@ -1041,10 +1070,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           )}
         </div>
       )}
-      {question.context && (
+      {context && (
         <QuestionContext
           id={contextId}
-          markdown={question.context}
+          markdown={context}
           imageBaseDir={imageBaseDir}
           onImageClick={onImageClick}
           onOpenLinkedDoc={onOpenLinkedDoc}
@@ -1148,7 +1177,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     />
                     <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
-                      {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt || choice.label)}</>}
+                      {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
                         <span className="text-muted-foreground"> — {inline(choice.description)}</span>
                       )}
@@ -1213,6 +1242,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 </span>
                 {/* One line tall, as the one-line field it replaced; it grows with its lines (wrapped or typed:
                     Enter makes a new line, as in the note) up to a cap, then scrolls. A read-only card shows it whole. */}
+                {/* The host's tools (the Inbox's mic) draw inside this box: over the field's right edge, and below it. */}
+                <div className="relative flex min-w-0 flex-1 flex-col">
                 <textarea
                   ref={otherRef}
                   rows={1}
@@ -1230,10 +1261,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   aria-label={number > 0 ? `Other answer to question ${number}` : 'Other answer'}
                   data-question-other=""
                   className={cx(
-                    'annotation-exclude min-w-0 flex-1 resize-none overflow-hidden break-words border-0 border-b border-transparent bg-transparent py-[3px] text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring',
+                    'annotation-exclude w-full min-w-0 resize-none overflow-hidden break-words border-0 border-b border-transparent bg-transparent py-[3px] text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring',
                     !readOnly && 'max-h-48',
                   )}
                 />
+                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} />}
+                </div>
               </div>
             )}
           </div>
@@ -1249,6 +1282,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           {inline(question.why)}
         </p>
       )}
+
+      {question.kind !== 'text' && question.scenarios && <QuestionScenarios table={question.scenarios} picked={selected} inline={inline} />}
 
       {/* Trade-offs (option lines, approval "inbox-question-tradeoffs"): one quiet line under Why that opens into a
           table, one row per option with its Pros and Cons side by side (stacked in a narrow card). No Recommended

@@ -1745,13 +1745,32 @@ repair_legacy_plugin_hooks "$PLUGIN_MARKETPLACE_DIR" || true
 # (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/installed_plugins.json, at user
 # scope), run the two commands this script used to only print. This runs after
 # the repair above, so a repaired clone is what gets copied. It never installs
-# the plugin, never touches another marketplace or plugin, never prompts (stdin
+# the plugin, never touches another marketplace or plugin (apart from the
+# companion plannotator-run, below), never prompts (stdin
 # is /dev/null), and never fails the install: each command is time-bounded and
 # a failure prints the manual commands. Opt out with --skip-claude-plugin,
 # PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or skipInstall.claudePlugin; --minimal
 # exits before this. install.ps1 / install.cmd carry the same steps.
 CLAUDE_PLUGIN_ID="plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+CLAUDE_RUN_PLUGIN_ID="plannotator-run@plannotator"
+CLAUDE_RUN_PLUGIN_MIN_CLAUDE="2.1.326"
 CLAUDE_PLUGIN_REGISTRY="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+# Claude Code's user settings: `claude plugin disable` writes
+# "plannotator@plannotator": false under enabledPlugins here.
+CLAUDE_USER_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+# The record the daily check keeps (packages/server/claude-run-companion.ts,
+# RUN_COMPANION_MARKER, in the data dir). The companion is installed once per
+# Claude Code config folder, so companionSeenIn has one entry per folder (its
+# real path): {"seen":true,"mainInstalledAt":"<the main plugin's installedAt>"},
+# written once the companion was installed by Plannotator or found installed
+# there. Absent now, with this folder's entry from this same install of the
+# main plugin, means the person removed it, and it stays removed. No entry
+# (another folder, an older record), or a main plugin installed again since
+# (Claude Code sets installedAt anew; an update keeps it): it is installed.
+CLAUDE_RUN_PLUGIN_MARKER="$_config_dir/claude-run-companion.json"
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
 claude_plugin_state="none"
@@ -1759,11 +1778,18 @@ claude_plugin_version=""
 # The installed plugin's version before this run (for notify_claude_plugin_reload).
 claude_plugin_from_version=""
 
-# The registry value for plannotator@plannotator (a JSON array of per-scope
-# install records; an object in the older v1 file), or nothing.
+# The registry value for plannotator@plannotator, or the plugin id in $1 (a
+# JSON array of per-scope install records; an object in the older v1 file),
+# or nothing.
 claude_plugin_registry_entry() {
-    [ -f "$CLAUDE_PLUGIN_REGISTRY" ] || return 0
-    awk -v key="\"$CLAUDE_PLUGIN_ID\"" '
+    claude_json_member "$CLAUDE_PLUGIN_REGISTRY" "${1:-$CLAUDE_PLUGIN_ID}"
+}
+
+# The text of the first object or array value of key $2 in JSON file $1, or
+# nothing.
+claude_json_member() {
+    [ -f "$1" ] || return 0
+    awk -v key="\"$2\"" '
         { buf = buf $0 "\n" }
         END {
             pos = 1
@@ -1795,7 +1821,7 @@ claude_plugin_registry_entry() {
                 }
                 pos = i + length(key)
             }
-        }' "$CLAUDE_PLUGIN_REGISTRY" 2>/dev/null || true
+        }' "$1" 2>/dev/null || true
 }
 
 # The user-scope install record (flat JSON object text), or nothing. A record
@@ -1803,7 +1829,7 @@ claude_plugin_registry_entry() {
 # project- or local-scope-only install is left alone, because `claude plugin
 # update` works on the user scope by default.
 claude_plugin_user_record() {
-    _cp_entry=$(claude_plugin_registry_entry | tr -d '\r\n')
+    _cp_entry=$(claude_plugin_registry_entry "${1:-}" | tr -d '\r\n')
     [ -n "$(printf '%s' "$_cp_entry" | tr -d ' \t[]{}')" ] || return 0
     if printf '%s' "$_cp_entry" | grep -q '"scope"[[:space:]]*:'; then
         printf '%s' "$_cp_entry" | tr '}' '\n' |
@@ -1811,6 +1837,62 @@ claude_plugin_user_record() {
     else
         printf '%s\n' "$_cp_entry"
     fi
+}
+
+# The person turned the plugin off in Claude Code's user settings: false for
+# it under enabledPlugins, and only there (as install.ps1 reads it). A file
+# whose enabledPlugins cannot be told apart (absent, or named more than once)
+# reads as not disabled.
+claude_plugin_disabled() {
+    _cp_n=$(grep -o '"enabledPlugins"' "$CLAUDE_USER_SETTINGS" 2>/dev/null | wc -l | tr -d ' \t')
+    [ "$_cp_n" = "1" ] || return 1
+    claude_json_member "$CLAUDE_USER_SETTINGS" enabledPlugins | tr -d '\r\n' |
+        grep -Eq "\"${CLAUDE_PLUGIN_ID}\"[[:space:]]*:[[:space:]]*false"
+}
+
+# Claude Code's config folder as the daily check keys it in that record (its
+# real path), or nothing when it cannot be read or holds a character this
+# script does not write into JSON (then nothing is decided: a missing
+# companion is installed, and no entry is written).
+claude_run_plugin_folder() {
+    _rp_dir=$(CDPATH= cd -P -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" 2>/dev/null && pwd -P) || return 0
+    printf '%s' "$_rp_dir" | LC_ALL=C grep -q '[[:cntrl:]"\\]' && return 0
+    printf '%s' "$_rp_dir"
+}
+
+# The main plugin's installedAt now (its user record), or nothing.
+claude_run_plugin_main_at() {
+    _rp_main=$(claude_plugin_field "$(claude_plugin_user_record)" installedAt)
+    case "$_rp_main" in ''|*[!0-9A-Za-z:.+-]*) return 0 ;; esac
+    printf '%s' "$_rp_main"
+}
+
+# That record has this folder's entry, written beside this same install of
+# the main plugin (its installedAt). Anything else, an unreadable record
+# included, reads as never seen here.
+claude_run_plugin_seen_here() {
+    _rp_dir=$(claude_run_plugin_folder)
+    _rp_main=$(claude_run_plugin_main_at)
+    [ -n "$_rp_dir" ] && [ -n "$_rp_main" ] || return 1
+    grep -qF -e "\"$_rp_dir\":{\"seen\":true,\"mainInstalledAt\":\"$_rp_main\"}" "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null
+}
+
+# Note in that record that the companion is installed in this folder, keeping
+# the daily check's checkedAt and the other folders' entries (as every writer
+# writes them, compact; anything else is dropped and reads as never seen).
+# Written whole to a temp file and renamed; never fails.
+claude_run_plugin_mark_seen() {
+    _rp_dir=$(claude_run_plugin_folder)
+    _rp_main=$(claude_run_plugin_main_at)
+    [ -n "$_rp_dir" ] && [ -n "$_rp_main" ] || return 0
+    _rp_at=$(grep -Eo '"checkedAt"[[:space:]]*:[[:space:]]*[0-9]+' "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null | head -n 1 | grep -Eo '[0-9]+$' || true)
+    _rp_others=$(grep -Eo '"([^"\\]|\\.)*":\{"seen":true,"mainInstalledAt":"[^"\\]*"\}' "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null |
+        awk -v p="\"$_rp_dir\":{" 'index($0, p) != 1 { printf "%s,", $0 }' || true)
+    {
+        mkdir -p "$_config_dir" &&
+        printf '{%s"companionSeenIn":{%s"%s":{"seen":true,"mainInstalledAt":"%s"}}}\n' "${_rp_at:+\"checkedAt\":$_rp_at,}" "$_rp_others" "$_rp_dir" "$_rp_main" > "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" &&
+        mv -f "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" "$CLAUDE_RUN_PLUGIN_MARKER"
+    } 2>/dev/null || rm -f "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" 2>/dev/null || true
 }
 
 # One string field of an install record.
@@ -1953,6 +2035,47 @@ update_claude_plugin_if_installed() {
         fi
         [ -z "$_cp_failed" ] || break
     done
+    # The companion plugin, after both commands above, only when one local
+    # `claude --version` has a line `<x.y.z> (Claude Code)` at 2.1.326 or
+    # later (anything else is an unknown version and does nothing), and only
+    # while the person has not disabled the plugin. Installed unless the
+    # record says Plannotator installed or saw it in this config folder beside
+    # this same install of the main plugin (then the person removed it, and it
+    # stays removed); updated when it is there. It is silent: nothing is printed
+    # for it, whatever happens,
+    # and it never changes the result. `--version` gets its own short limit
+    # (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for the
+    # tests): a check that takes seconds must not hold an install for 11 min.
+    # The companion's own install or update gets 60 s (the marketplace was
+    # just fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too): on a
+    # time-out nothing is printed and the install goes on.
+    if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ] && ! claude_plugin_disabled; then
+        _cp_run_secs="${PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT:-60}"
+        case "$_cp_run_secs" in ''|*[!0-9]*|0) _cp_run_secs=60 ;; esac
+        _cp_ver_secs="${PLANNOTATOR_CLAUDE_VERSION_TIMEOUT:-20}"
+        case "$_cp_ver_secs" in ''|*[!0-9]*|0) _cp_ver_secs=20 ;; esac
+        _cp_cc=""
+        if run_with_time_limit "$_cp_ver_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" --version >"$_cp_log" 2>/dev/null; then
+            # The first line that reads `x.y.z (Claude Code)`, as the daily
+            # check reads it (a wrapper may print its own line first).
+            _cp_cc=$(tr -d '\r' < "$_cp_log" 2>/dev/null | sed 's/^[[:space:]]*//' |
+                sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\) (Claude Code).*/\1/p' | head -n 1)
+        fi
+        if [ -n "$_cp_cc" ] && awk -v a="$_cp_cc" -v b="$CLAUDE_RUN_PLUGIN_MIN_CLAUDE" 'BEGIN {
+            split(a, x, "."); split(b, y, ".")
+            for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0)
+            exit 0
+        }'; then
+            if [ -n "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ]; then
+                claude_run_plugin_seen_here || claude_run_plugin_mark_seen
+                run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin update "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
+            elif ! claude_run_plugin_seen_here; then
+                if run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin install "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1; then
+                    claude_run_plugin_mark_seen
+                fi
+            fi
+        fi
+    fi
     rm -rf "$_cp_tmp" 2>/dev/null || true
     if [ "$_cp_missing" -eq 1 ]; then
         claude_plugin_state="no-marketplace"
@@ -2298,6 +2421,244 @@ update_pi_extension_if_present() {
     fi
 }
 
+# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). With `omp` on
+# PATH this installs it, or updates the install it has, with OMP's own plugin
+# commands: `omp plugin install <npm name>` and `omp plugin upgrade <name>`
+# (which moves an npm plugin to the newest version). Both are OMP's CLI
+# (can1357/oh-my-pi packages/coding-agent/src/cli/plugin-cli.ts, 7f38fc6) and
+# neither prompts. Installed means the package is in OMP's plugin manifest:
+# `<plugins>/package.json` dependencies, `<plugins>` being
+# $XDG_DATA_HOME/omp/plugins once $XDG_DATA_HOME/omp exists (Linux and macOS),
+# else ~/.omp/plugins (packages/utils/src/dirs.ts); a listed package whose own
+# package.json can't be read is installed again. An exact version in the
+# manifest (`omp plugin install @plannotator/pi-extension@0.28.60`) is the
+# person's pin, left as is, as the Pi step leaves one in Pi's settings; so is
+# a local build: `<plugins>/node_modules/@plannotator/pi-extension` is a
+# symlink, all `omp plugin link <path>` and `omp plugin install <path>` write
+# besides a lock entry, with nothing in the manifest (plugins/manager.ts
+# `link`), or the manifest holds a git spec. Each
+# call is time-bounded (its process group, so omp's bun or npm stops too), with
+# stdin from /dev/null, run in the home folder (never a project's plugin
+# scope); a failure or a hang never fails the install: it prints the command
+# to run. A pinned run (--version naming an older tag) installs nothing in
+# OMP (OMP would record that exact version as a pin) and prints the command,
+# and leaves an existing install as it is. Skipped by --minimal (it exits before this), like the Pi step,
+# which has no opt-out of its own either. install.ps1 and install.cmd's
+# :UpdateOmpExtension carry the same step.
+OMP_EXTENSION_PACKAGE="@plannotator/pi-extension"
+# none (no omp) | installed | updated | current | behind | pinned | skipped | failed
+omp_extension_state="none"
+# The command the closing section prints when the step could not finish.
+omp_extension_manual="omp plugin install ${OMP_EXTENSION_PACKAGE}"
+
+# OMP's plugin folder, the one it installs into: the XDG one once
+# $XDG_DATA_HOME/omp exists, as OMP picks.
+omp_plugin_dir() {
+    if [ -n "${XDG_DATA_HOME:-}" ] && [ -d "$XDG_DATA_HOME/omp" ]; then
+        printf '%s\n' "$XDG_DATA_HOME/omp/plugins"
+    else
+        printf '%s\n' "$HOME/.omp/plugins"
+    fi
+}
+
+# OMP's plugin folders: that one, then, with XDG, ~/.omp/plugins too, where OMP
+# keeps its plugins instead when another agent dir (PI_CODING_AGENT_DIR) or a
+# profile is in use (dirs.ts `isDefault`). ompPluginDirs in
+# packages/server/inbox-agents.ts reads the same folders.
+omp_plugin_dirs() {
+    omp_plugin_dir
+    if [ -n "${XDG_DATA_HOME:-}" ] && [ -d "$XDG_DATA_HOME/omp" ]; then
+        printf '%s\n' "$HOME/.omp/plugins"
+    fi
+}
+
+# The extension's spec in one plugin folder: the manifest's ("^0.29.1",
+# "0.28.60"), the target of a linked local build (a path), or "".
+omp_extension_spec_in() {
+    _omp_entry="$1/node_modules/@plannotator/pi-extension"
+    if [ -L "$_omp_entry" ]; then
+        _omp_s=$(readlink "$_omp_entry" 2>/dev/null)
+        printf '%s\n' "${_omp_s:-$_omp_entry}"
+        return 0
+    fi
+    if [ -f "$1/package.json" ] && grep -q '"@plannotator/pi-extension"[[:space:]]*:' "$1/package.json" 2>/dev/null; then
+        _omp_s=$(tr -d '\n' < "$1/package.json" 2>/dev/null | grep -o '"@plannotator/pi-extension"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
+        printf '%s\n' "${_omp_s:-listed}"
+    fi
+}
+
+# The extension's spec as OMP has it, or "" when OMP has none: a pin (an exact
+# version) or a local build (a link's target, a git spec) in any of
+# omp_plugin_dirs; any other spec only in the folder OMP installs into.
+omp_extension_spec() {
+    omp_plugin_dirs | {
+        _omp_plain=""
+        _omp_kept=""
+        _omp_first=1
+        while IFS= read -r _omp_dir; do
+            _omp_s=$(omp_extension_spec_in "$_omp_dir")
+            if [ -z "$_omp_kept" ] && [ -n "$_omp_s" ]; then
+                case "$_omp_s" in
+                    *:*|*/*|*\\*|.*) _omp_kept="$_omp_s" ;;
+                    *) if printf '%s' "$_omp_s" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then _omp_kept="$_omp_s"; fi ;;
+                esac
+            fi
+            if [ "$_omp_first" -eq 1 ]; then
+                _omp_plain="$_omp_s"
+                _omp_first=0
+            fi
+        done
+        printf '%s\n' "${_omp_kept:-$_omp_plain}"
+    }
+}
+
+# The extension's version as OMP installed it in the folder it installs into:
+# "" when OMP's manifest does not list it, "unknown" when it does but the
+# package can't be read.
+omp_extension_version() {
+    _omp_dir=$(omp_plugin_dir)
+    if [ -f "$_omp_dir/package.json" ] && grep -q '"@plannotator/pi-extension"[[:space:]]*:' "$_omp_dir/package.json" 2>/dev/null; then
+        _omp_v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_omp_dir/node_modules/@plannotator/pi-extension/package.json" 2>/dev/null | head -n 1)
+        printf '%s\n' "${_omp_v:-unknown}"
+    fi
+}
+
+# run_with_time_limit, with the command in its own process group, stopped as a
+# whole on the limit (omp's bun or npm child too). Same arguments and status.
+run_with_time_limit_group() {
+    _rtg_secs="$1"
+    _rtg_flag="$2"
+    shift 2
+    rm -f "$_rtg_flag" 2>/dev/null || true
+    set -m
+    "$@" </dev/null &
+    _rtg_pid=$!
+    set +m
+    (
+        _rtg_sleep=""
+        trap '[ -n "$_rtg_sleep" ] && kill "$_rtg_sleep" 2>/dev/null; exit 0' TERM
+        sleep "$_rtg_secs" &
+        _rtg_sleep=$!
+        wait "$_rtg_sleep"
+        : > "$_rtg_flag"
+        kill -TERM -- "-$_rtg_pid" 2>/dev/null || kill -TERM "$_rtg_pid" 2>/dev/null
+        sleep 5 &
+        _rtg_sleep=$!
+        wait "$_rtg_sleep"
+        kill -KILL -- "-$_rtg_pid" 2>/dev/null || kill -KILL "$_rtg_pid" 2>/dev/null
+    ) >/dev/null 2>&1 </dev/null &
+    _rtg_dog=$!
+    _rtg_rc=0
+    wait "$_rtg_pid" || _rtg_rc=$?
+    kill -TERM "$_rtg_dog" 2>/dev/null || true
+    wait "$_rtg_dog" 2>/dev/null || true
+    if [ -f "$_rtg_flag" ]; then
+        return 124
+    fi
+    return "$_rtg_rc"
+}
+
+update_omp_extension_if_present() {
+    command -v omp >/dev/null 2>&1 || return 0
+    _omp_secs="${PLANNOTATOR_OMP_PLUGIN_TIMEOUT:-180}"
+    case "$_omp_secs" in ''|*[!0-9]*|0) _omp_secs=180 ;; esac
+    _omp_target="${latest_tag#v}"
+    _omp_spec=$(omp_extension_spec)
+    _omp_before=$(omp_extension_version)
+    # A local build (a linked folder's path, a git URL): an npm range or tag never holds ":", "/"
+    # or "\" and never starts with ".". The person's own, never installed or upgraded over.
+    case "$_omp_spec" in
+        *:*|*/*|*\\*|.*)
+            omp_extension_state="pinned"
+            echo "Oh My Pi: Plannotator extension is a local build in OMP (${_omp_spec}), left as is."
+            return 0 ;;
+    esac
+    # An exact version (the rule install.ps1, install.cmd and the Inbox use; "0.29.x" is a range): the person's pin.
+    # The way off it installs with no version, which OMP records as a range.
+    if printf '%s' "$_omp_spec" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+        omp_extension_state="pinned"
+        echo "Oh My Pi: Plannotator extension pinned to ${_omp_spec#v} in OMP, left as is. To move it: omp plugin install ${OMP_EXTENSION_PACKAGE}"
+        return 0
+    fi
+    _omp_pinned=0
+    if [ "$VERSION_EXPLICIT" -eq 1 ] && [ "${PLANNOTATOR_UPDATE_VERSION:-}" != "$latest_tag" ]; then
+        _omp_pinned=1
+    fi
+    # A listed package that can't be read is installed again (OMP reinstalls it).
+    _omp_update=0
+    if [ -n "$_omp_before" ] && [ "$_omp_before" != "unknown" ]; then _omp_update=1; fi
+    if [ "$_omp_update" -eq 1 ] && [ "$_omp_pinned" -eq 1 ]; then
+        omp_extension_state="pinned"
+        echo "Oh My Pi: the Plannotator extension was not updated: pinned to ${latest_tag}; updating would install the newest extension."
+        return 0
+    fi
+    # A pinned run never installs a fresh one: OMP would record that exact version, a pin every later update leaves.
+    if [ "$_omp_pinned" -eq 1 ]; then
+        omp_extension_state="skipped"
+        omp_extension_manual="omp plugin install ${OMP_EXTENSION_PACKAGE}@${_omp_target}"
+        echo "Oh My Pi: the Plannotator extension was not installed: pinned to ${latest_tag}. To install that version: ${omp_extension_manual}"
+        return 0
+    fi
+    if [ "$_omp_update" -eq 1 ]; then
+        omp_extension_manual="omp plugin upgrade ${OMP_EXTENSION_PACKAGE}"
+        _omp_doing="update"
+    else
+        omp_extension_manual="omp plugin install ${OMP_EXTENSION_PACKAGE}"
+        _omp_doing="install"
+    fi
+    _omp_tmp=$(mktemp -d "${TMPDIR:-/tmp}/plannotator-omp.XXXXXX" 2>/dev/null) || _omp_tmp=""
+    if [ -z "$_omp_tmp" ]; then
+        omp_extension_state="failed"
+        echo "Oh My Pi: could not ${_omp_doing} the Plannotator extension (no temporary folder). Run this, then restart OMP:"
+        echo "  ${omp_extension_manual}"
+        return 0
+    fi
+    _omp_rc=0
+    if [ "$_omp_update" -eq 1 ]; then
+        echo "Updating the Plannotator extension in Oh My Pi..."
+        (cd "$HOME" && run_with_time_limit_group "$_omp_secs" "$_omp_tmp/timed-out" omp plugin upgrade "$OMP_EXTENSION_PACKAGE") >"$_omp_tmp/out" 2>&1 || _omp_rc=$?
+    else
+        _omp_spec_arg="$OMP_EXTENSION_PACKAGE"
+        echo "Installing the Plannotator extension in Oh My Pi..."
+        (cd "$HOME" && run_with_time_limit_group "$_omp_secs" "$_omp_tmp/timed-out" omp plugin install "$_omp_spec_arg") >"$_omp_tmp/out" 2>&1 || _omp_rc=$?
+    fi
+    _omp_after=$(omp_extension_version)
+    if [ "$_omp_rc" -ne 0 ] || [ -z "$_omp_after" ] || [ "$_omp_after" = "unknown" ]; then
+        if [ "$_omp_rc" -eq 124 ]; then
+            _omp_why="it did not finish within ${_omp_secs}s"
+        elif [ "$_omp_rc" -ne 0 ]; then
+            # Printable text only: a carriage return (a progress line) ends a line, colour codes go.
+            _omp_last=$(tr '\r' '\n' < "$_omp_tmp/out" 2>/dev/null | tr -cd '\12\40-\176' | sed 's/\[[0-9;]*[A-Za-z]//g; s/[[:space:]]*$//' | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-200)
+            _omp_why="omp exited ${_omp_rc}${_omp_last:+: ${_omp_last}}"
+        elif [ -z "$_omp_after" ]; then
+            _omp_why="OMP's plugin folder does not list it"
+        else
+            _omp_why="its package in OMP's plugin folder can't be read"
+        fi
+        rm -rf "$_omp_tmp"
+        omp_extension_state="failed"
+        echo "Oh My Pi: could not ${_omp_doing} the Plannotator extension (${_omp_why}). Run this, then restart OMP:"
+        echo "  ${omp_extension_manual}"
+        return 0
+    fi
+    rm -rf "$_omp_tmp"
+    if ! pi_version_at_least "$_omp_after" "$_omp_target"; then
+        # The registry does not have this release yet (npm lagging, a mirror).
+        omp_extension_state="behind"
+        omp_extension_manual="omp plugin upgrade ${OMP_EXTENSION_PACKAGE}"
+        echo "Oh My Pi: Plannotator extension still ${_omp_after} (this release is ${_omp_target}). To update it later: ${omp_extension_manual}"
+    elif [ "$_omp_update" -eq 0 ]; then
+        omp_extension_state="installed"
+        echo "Oh My Pi: Plannotator extension installed (${_omp_after}). Restart OMP to load it."
+    elif [ "$_omp_before" = "$_omp_after" ]; then
+        omp_extension_state="current"
+        echo "Oh My Pi: Plannotator extension already up to date (${_omp_after})."
+    else
+        omp_extension_state="updated"
+        echo "Oh My Pi: Plannotator extension updated (${_omp_after}). Restart OMP to load it."
+    fi
+}
+
 # --- Aggressive cleanup of skills/commands we no longer manage ---
 # Echo each removal; ignore missing entries.
 
@@ -2602,6 +2963,17 @@ copy_skill_if_present() {
     fi
 }
 
+# /diagram may already be a personal or Effective HTML skill. Only update our copy.
+install_diagram_skill() {
+    local src="apps/skills/core/diagram" dest="$1/diagram"
+    [ -f "$src/SKILL.md" ] || return 0
+    if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest/.plannotator-installed" ]; }; then
+        return 0
+    fi
+    mkdir -p "$dest/agents" && cp "$src/agents/openai.yaml" "$dest/agents/" &&
+        cp "$src/.plannotator-installed" "$src/SKILL.md" "$dest/"
+}
+
 # Copy every command file in a directory if the source dir exists.
 # Used for OpenCode (.md stubs) and Gemini (.toml) commands, both of
 # which are checked out from the repo rather than generated by heredocs.
@@ -2745,6 +3117,7 @@ checkout_failed=0
         # injection form — its body is pure prose — so Claude installs the
         # same single-sourced copy Codex gets from apps/skills/core.
         copy_skill_if_present apps/skills/core/plannotator "$CLAUDE_SKILLS_DIR"
+        install_diagram_skill "$CLAUDE_SKILLS_DIR"
         echo "Installed Claude Code skills to ${CLAUDE_SKILLS_DIR}/"
     else
         echo "Tag ${latest_tag} predates the per-agent skill layout — skipping Claude Code skill install"
@@ -2756,6 +3129,7 @@ checkout_failed=0
         copy_skill_if_present apps/skills/core/plannotator-last "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-inbox "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator "$AGENTS_SKILLS_DIR"
+        install_diagram_skill "$AGENTS_SKILLS_DIR"
         echo "Installed shared agent skills to ${AGENTS_SKILLS_DIR}/"
     else
         echo "Tag ${latest_tag} predates the core/extra skill layout — skipping shared agent skill install"
@@ -2788,6 +3162,7 @@ checkout_failed=0
         # form, so Kiro receives the single-sourced core copy like every other
         # scope. Without it, Kiro users get the action skills but no reference.
         copy_skill_if_present apps/skills/core/plannotator "$KIRO_SKILLS_DIR"
+        install_diagram_skill "$KIRO_SKILLS_DIR"
         # Extras come from apps/skills/extra (not duplicated into apps/kiro-cli/skills).
         copy_skill_if_present apps/skills/extra/plannotator-setup-goal "$KIRO_SKILLS_DIR"
         copy_skill_if_present apps/skills/extra/plannotator-visual-explainer "$KIRO_SKILLS_DIR"
@@ -2836,6 +3211,7 @@ checkout_failed=0
         # other scope does. Without it, Vibe users get launchers but no CLI
         # reference.
         copy_skill_if_present apps/skills/core/plannotator "$VIBE_SKILLS_DIR"
+        install_diagram_skill "$VIBE_SKILLS_DIR"
         echo "Installed Vibe skills to ${VIBE_SKILLS_DIR}/"
     fi
 ) || checkout_failed=1
@@ -3155,6 +3531,10 @@ fi
 # anyone on an older extension that declared the skill in its manifest.
 update_pi_extension_if_present
 
+# Install or update the extension in Oh My Pi if omp is installed (see
+# update_omp_extension_if_present).
+update_omp_extension_if_present
+
 # --- Gemini CLI support (only if Gemini is installed) ---
 if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 1 ]; then
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
@@ -3355,21 +3735,30 @@ if [ "$pi_detected" -eq 1 ]; then
     echo ""
     echo "  pi update npm:@plannotator/pi-extension"
 fi
-# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). This run
-# installs nothing into OMP: the section says how, because "Ask this session"
-# in OMP comes only from the extension, never from the CLI run in OMP's shell.
+# Oh My Pi (OMP): the step above installed or updated the extension; the
+# section says what it did, and the command only when it could not.
 if command -v omp >/dev/null 2>&1; then
     echo ""
     echo "=========================================="
     echo "  OH MY PI (OMP) USERS"
     echo "=========================================="
     echo ""
-    echo "Install or update the Plannotator extension in OMP:"
+    case "$omp_extension_state" in
+        installed|updated)
+            echo "The Plannotator extension is installed in OMP. Restart OMP (/restart in each open"
+            echo "session) to load it." ;;
+        current|pinned|behind)
+            echo "The Plannotator extension is installed in OMP." ;;
+        *)
+            echo "Install the Plannotator extension in OMP:"
+            echo ""
+            echo "  ${omp_extension_manual}"
+            echo ""
+            echo "Then restart OMP." ;;
+    esac
     echo ""
-    echo "  omp plugin install @plannotator/pi-extension"
-    echo ""
-    echo "Then restart OMP and open reviews with /plannotator-review, /plannotator-annotate and"
-    echo "/plannotator-last. Reviews opened that way can use Ask this session."
+    echo "Open reviews with /plannotator-review, /plannotator-annotate and /plannotator-last."
+    echo "Reviews opened that way can use Ask this session."
 fi
 if [ -d "$HOME/.gemini" ]; then
     echo ""

@@ -121,7 +121,11 @@ test.describe('Bitbucket Cloud pull requests in the Inbox', () => {
         await expect(popover.locator('[data-ref-card-branch]')).toHaveText('main ← feature/smoke');
         await expect(popover.locator('[data-ref-card-checks="pending"]')).toHaveText(/1 running · 1 passed/);
         await expect(popover.locator('[data-ref-card-review]')).toHaveText('Changes requested');
-        await expect(popover).toContainText('Open on Bitbucket');
+        // The action row's forge button: Bitbucket's, by name, to the PR's own page (no GitHub "Open on" for it).
+        const forgeLink = popover.getByRole('link', { name: 'Open on Bitbucket', exact: true });
+        await expect(forgeLink).toBeVisible();
+        await expect(forgeLink).toHaveAttribute('href', PR_URL);
+        await expect(popover.getByRole('link', { name: 'Open on GitHub' })).toHaveCount(0);
         await shot(page, `${scheme}-popover`);
         await page.keyboard.press('Escape');
         await expect(popover).toHaveCount(0);

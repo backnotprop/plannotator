@@ -152,13 +152,14 @@ test('the foot does not move when a slow read answers: the row is there first, a
   const context = await browser.newContext({ viewport: { width: 1440, height: 1040 } });
   const page = await context.newPage();
   const answer = await openWithReadHeld(page);
-  const feedback = page.locator('[data-feedback-nav]');
+  // The "?" (Help) on the Settings row, below the Usage row.
+  const help = page.locator('[data-help-button]');
   await expect(row(page)).toBeVisible();
   await expect(page.locator('[data-usage-figure]')).toHaveCount(0);
-  const before = { feedback: await top(feedback), usage: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) };
+  const before = { help: await top(help), usage: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) };
   answer();
   await expect(page.locator('[data-usage-figure]')).toHaveText('92%');
-  expect({ feedback: await top(feedback), usage: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) }).toEqual(before);
+  expect({ help: await top(help), usage: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) }).toEqual(before);
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { footShifts: string[] }).footShifts)).toEqual([]);
   await context.close();
@@ -193,11 +194,11 @@ test('phone: the row is in the sheet during a slow read, nothing moves when it a
   const answer = await openWithReadHeld(page);
   await page.locator('.ib-lhead .ib-sb-trigger').click();
   await expect(row(page)).toBeVisible();
-  const feedback = page.locator('[data-feedback-nav]');
-  const before = await top(feedback);
+  const help = page.locator('[data-help-button]');
+  const before = await top(help);
   answer();
   await expect(page.locator('[data-usage-figure]')).toHaveText('92%');
-  expect(await top(feedback)).toBe(before);
+  expect(await top(help)).toBe(before);
   const answerAgain = await openWithReadHeld(page);
   await page.locator('.ib-lhead .ib-sb-trigger').click();
   await row(page).click();
@@ -218,10 +219,11 @@ test('desktop: the row sits above Settings, plain until 90%, and its peek opens 
   await open(page, NORMAL);
   await expect(row(page)).toHaveText('Usage');
   await expect(page.locator('[data-usage-figure]')).toHaveCount(0);
-  // At the bottom, between Feedback and Settings, not in the top area.
+  // At the bottom, just above Settings, not in the top area (Feedback is in the "?" menu now).
   // Each item sits in its sidebar-layout slot (`.ib-side-item`, approval "inbox-sidebar-customize").
   const labels = await page.locator('.ib-side-foot > button, .ib-side-foot > .ib-side-item > button, .ib-side-foot > .ib-side-item > .ib-setrow > button.ib-nav').allTextContents();
-  expect(labels.slice(-3)).toEqual(['Feedback', 'Usage', 'Settings']);
+  expect(labels.slice(-2)).toEqual(['Usage', 'Settings']);
+  expect(labels).not.toContain('Feedback');
   await expect(page.locator('.ib-side-foot [data-usage-nav]')).toHaveCount(1);
   await shot(page, 'desktop-normal');
   await row(page).click();

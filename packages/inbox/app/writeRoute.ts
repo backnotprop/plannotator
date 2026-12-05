@@ -1,14 +1,17 @@
 /** The route written back to the address, as a new history entry or in place. */
 
 import { systemHashOf } from '../system/route';
+import { localHashOf } from '../pulls/localRoute';
 import { sheetLayoutHash } from '../prs/tableModel';
 import { pushScreen, whileWritingRoute } from '../history';
 import { withFullMark, type FullMark } from '../fullScreenOrigin';
 import { settingsHash } from '../settingsRoute';
 import { boardFilterHash } from '../board/model';
-import { writeShapeReviewAt } from '../shape/review';
+import { writeReviewAt } from './reviewAt';
 import { readRoute, type Route } from './route';
+import { wallMarkFor } from './wallReturn';
 import { viewScopeHash } from '../pulls/viewScope';
+import { routedAway } from '../threadTab';
 
 /** The route's hash, `#thread=…` (empty for the list at rest). */
 export function hashOf(route: Route): string {
@@ -16,10 +19,10 @@ export function hashOf(route: Route): string {
   if (route.page === 'settings') hash = settingsHash({ section: route.section ?? null, pair: route.pair });
   else if (route.page === 'whats-new') hash = new URLSearchParams({ 'whats-new': route.version ?? '' }).toString();
   else if (route.page === 'drafts') hash = 'drafts';
+  else if (route.page === 'grid') hash = 'grid';
   else if (route.page === 'artifacts') hash = route.pinned ? 'artifacts=pinned' : 'artifacts';
   else if (route.page === 'plans') hash = plansHash(route);
   else if (route.page === 'scheduled') hash = route.scheduled ? `routine=${encodeURIComponent(route.scheduled)}${route.routineRuns ? '&runs' : ''}` : 'routines';
-  else if (route.page === 'shapes') hash = route.shape ? `shapes&shape=${encodeURIComponent(route.shape)}` : 'shapes';
   else if (route.page === 'board')
     hash =
       (route.board && route.board !== 'lanes' ? `board=${route.board}` : 'board') +
@@ -32,12 +35,15 @@ export function hashOf(route: Route): string {
       (route.view && route.view !== 'all' ? `&view=${route.view}` : '') +
       (route.stack ? `&stack=${encodeURIComponent(route.stack)}` : '') +
       (route.stack && route.layer ? `&layer=${encodeURIComponent(route.layer)}${viewScopeHash(route.scope)}` : '') +
+      (!route.layer && route.backLayer ? `&back=${encodeURIComponent(route.backLayer)}` : '') +
       systemHashOf(route) +
+      localHashOf(route) +
       (route.new ? '&new' : '');
   else if (route.page === 'prs')
     hash =
       'prs' +
       (route.project ? `&project=${encodeURIComponent(route.project)}` : '') +
+      (route.view && route.view !== 'all' ? `&view=${route.view}` : '') +
       (route.prsView === 'merged' ? '&state=merged' : '') +
       sheetLayoutHash(route.prsLayout) +
       (route.stack ? `&stack=${encodeURIComponent(route.stack)}` : '') +
@@ -70,12 +76,13 @@ export function hashOf(route: Route): string {
     if (route.thread && route.ref && !route.file) {
       params.set('ref', route.ref.path);
       params.set('in', route.ref.messageId);
+      if (route.ref.from) params.set('from', route.ref.from);
       if (route.ref.line) params.set('line', String(route.ref.line));
       if (route.ref.lineEnd) params.set('to', String(route.ref.lineEnd));
+      if (route.ref.skill) params.set('skill', '');
     }
     if (route.thread && route.guide) params.set('guide', route.guide);
-    if (route.thread && route.guide) writeShapeReviewAt(params, route.guideAt);
-    if (route.thread && route.shape) params.set('shape', route.shape);
+    if (route.thread && route.guide) writeReviewAt(params, route.guideAt);
     // A thread opened from a Board card: its way back is the card (`&card=crd_…`).
     if (route.thread && route.card) params.set('card', route.card);
     if (route.thread && route.card && route.board && route.board !== 'lanes') params.set('from', route.board);
@@ -104,6 +111,8 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   // The Artifacts view belongs to the thread it was opened in: another thread, or a message to land on, opens on the messages.
   if (route.artifacts && (route.thread !== readRoute().thread || route.msg)) route = { ...route, artifacts: false };
   const hash = hashOf(route);
+  // A thread's own tab never shows another thread: that goes to its own tab or the Inbox tab (threadTab.ts).
+  if (routedAway(route, hash)) return;
   const next = hash || window.location.pathname + window.location.search;
   // Leaving the tour takes the tour's own entry, whatever leads out of it (a sidebar row, a search result, a link),
   // so the browser's Back never reopens #tour=N.
@@ -115,7 +124,7 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
     if (hash !== currentHash() || state !== window.history.state) window.history.replaceState(state, '', next);
   } else {
     // Each entry remembers the one it was opened from, so a phone's way back can be the browser's own Back (closeTo).
-    pushScreen(hash, currentHash(), next, window.history, mark ? withFullMark(null, mark) : undefined);
+    pushScreen(hash, currentHash(), next, window.history, { ...wallMarkFor(route), ...(mark ? withFullMark(null, mark) : {}) });
   }
   // Its own hashchange: a Back still on its way does not land in it (history.ts settleLanding).
   whileWritingRoute(() => window.dispatchEvent(new HashChangeEvent('hashchange')));

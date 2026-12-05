@@ -6,6 +6,7 @@ import { LiveComposer } from './LiveComposer';
 import { LiveThreadCard } from './LiveThreadCard';
 import { placeThreads, type LiveAgent } from './model';
 import type { LiveReviewActions } from './useLiveReview';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -134,18 +135,18 @@ describe.skipIf(!hasDom)('a thread by keyboard', () => {
     reply.focus();
     await act(async () => reply.click());
     const box = el.querySelector<HTMLTextAreaElement>('[data-live-composer] textarea')!;
-    expect(document.activeElement).toBe(box);
+    expectFocusOn(box, 'the reply box');
     await type(box, 'On it? @');
     await press(box, 'ArrowDown');
     await press(box, 'Enter');
     await press(box, 'Enter', { metaKey: true });
     await act(async () => {});
     expect(actions.current.reply).toHaveBeenCalledWith('c1', 'On it? @Pi', [{ host: 'pi', session: 'ses-pi', label: 'Pi' }]);
-    expect(document.activeElement).toBe(el.querySelector('[data-live-reply]'));
+    expectFocusOn(el.querySelector('[data-live-reply]'), 'the Reply button');
     await act(async () => el.querySelector<HTMLButtonElement>('[data-live-reply]')!.click());
     await press(el.querySelector<HTMLTextAreaElement>('[data-live-composer] textarea')!, 'Escape');
     expect(el.querySelector('[data-live-composer]')).toBeNull();
-    expect(document.activeElement).toBe(el.querySelector('[data-live-reply]'));
+    expectFocusOn(el.querySelector('[data-live-reply]'), 'the Reply button');
   });
 });
 
