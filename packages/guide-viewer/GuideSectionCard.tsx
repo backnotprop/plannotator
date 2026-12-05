@@ -371,7 +371,8 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
 
   if (isCollapsed) {
     return withTab(
-      <div ref={cardRef} data-guide-section={index} style={tabbedCardStyle} className="flex w-full items-center gap-3 rounded-lg border border-border/50 bg-muted/10 px-4 py-3">
+      // `data-guide-section-folded`: how many files unfolding it shows (the Inbox's J and K unfold a chapter to reach them).
+      <div ref={cardRef} data-guide-section={index} data-guide-section-folded={files.length} style={tabbedCardStyle} className="flex w-full items-center gap-3 rounded-lg border border-border/50 bg-muted/10 px-4 py-3">
         {showReviewed && (
           <button
             type="button"
