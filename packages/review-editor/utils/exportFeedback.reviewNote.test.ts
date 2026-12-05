@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { exportReviewFeedback } from './exportFeedback';
+import { exportReviewFeedback, GLOBAL_COMMENTS_HEADING, GUIDE_PROSE_COMMENTS_HEADING } from './exportFeedback';
 import type { CodeAnnotation } from '@plannotator/ui/types';
 
 /**
@@ -58,5 +58,37 @@ describe('exportReviewFeedback - review-level note', () => {
   it('a note alone is real feedback, not the empty-review message', () => {
     const output = exportReviewFeedback([note('ship it after the docs land')]);
     expect(output).not.toContain('No feedback provided.');
+  });
+});
+
+describe('exportReviewFeedback - comments on the guide', () => {
+  const onGuide = (id: string, text: string, originalText: string, chapter?: string): CodeAnnotation => ({
+    ...note(text),
+    id,
+    guideProse: { originalText, ...(chapter ? { chapter } : {}) },
+  });
+
+  it('lists them after the global comments, overview first, each chapter once, each under its quote', () => {
+    const output = exportReviewFeedback([
+      onGuide('g1', 'Why is this likely?', 'the failure is rare', 'Risk 1: Retries'),
+      note('rebase before merging'),
+      onGuide('g2', 'Name the service.', 'an internal service'),
+      onGuide('g3', 'Which alert?', 'operators notice\nwithin minutes', 'Risk 1: Retries'),
+    ]);
+    const at = (s: string) => output.indexOf(s);
+    expect(at(`## ${GLOBAL_COMMENTS_HEADING}`)).toBeLessThan(at(`## ${GUIDE_PROSE_COMMENTS_HEADING}`));
+    expect(at('rebase before merging')).toBeLessThan(at(`## ${GUIDE_PROSE_COMMENTS_HEADING}`));
+    expect(at(`## ${GUIDE_PROSE_COMMENTS_HEADING}`)).toBeLessThan(at('### Overview'));
+    expect(at('### Overview')).toBeLessThan(at('> an internal service\n\nName the service.'));
+    expect(at('Name the service.')).toBeLessThan(at('### Risk 1: Retries'));
+    expect(output.split('### Risk 1: Retries').length).toBe(2);
+    expect(output).toContain('> the failure is rare\n\nWhy is this likely?');
+    expect(output).toContain('> operators notice\n> within minutes\n\nWhich alert?');
+  });
+
+  it('without plain global comments writes no empty Global comments heading', () => {
+    const output = exportReviewFeedback([onGuide('g1', 'Why?', 'the words')]);
+    expect(output).not.toContain(`## ${GLOBAL_COMMENTS_HEADING}`);
+    expect(output).toContain(`## ${GUIDE_PROSE_COMMENTS_HEADING}`);
   });
 });

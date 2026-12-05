@@ -1,4 +1,4 @@
-import type { CodeAnnotation, ConventionalLabel, ConventionalDecoration, CommentAnnotation, Annotation, ArtifactAnnotationMeta, MarkdownPreviewAnchor } from '@plannotator/ui/types';
+import type { CodeAnnotation, ConventionalLabel, ConventionalDecoration, CommentAnnotation, Annotation, ArtifactAnnotationMeta, MarkdownPreviewAnchor, GuideProseAnchor } from '@plannotator/ui/types';
 import type { PRMetadata } from '@plannotator/shared/pr-types';
 import { getMRLabel, getMRNumberLabel, getDisplayRepo } from '@plannotator/shared/pr-types';
 import { exportAnnotations, parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
@@ -205,13 +205,23 @@ const MARKDOWN_PREVIEW_CONTEXT_LABEL: Record<NonNullable<MarkdownPreviewAnchor['
   unchanged: 'in unchanged text',
 };
 
+/** Selected prose as a Markdown quote, one `> ` per line. */
+function quoteBlock(text: string): string {
+  return text.trim().split('\n').map((line) => `> ${line}`).join('\n');
+}
+
+/** The words a comment on a guide's prose was made on, as a Markdown quote and a blank line; '' without one. */
+export function guideProseQuote(anchor: GuideProseAnchor | undefined): string {
+  return anchor ? `${quoteBlock(anchor.originalText)}\n\n` : '';
+}
+
 /**
  * The quoted text of a comment made in a Markdown file's rendered preview,
  * as a Markdown quote, plus where in the rendered diff it was when that says
  * something (removed text no longer exists in the file).
  */
 export function markdownPreviewQuote(anchor: MarkdownPreviewAnchor): string {
-  const quote = anchor.originalText.trim().split('\n').map((line) => `> ${line}`).join('\n');
+  const quote = quoteBlock(anchor.originalText);
   const where = anchor.diffContext && anchor.diffContext !== 'unchanged'
     ? `\n_(${MARKDOWN_PREVIEW_CONTEXT_LABEL[anchor.diffContext]})_`
     : '';
@@ -340,22 +350,51 @@ function formatSuggestionBlocks(ann: CodeAnnotation): string {
  */
 export const GLOBAL_COMMENTS_HEADING = 'Global comments';
 
+function renderGeneralComment(ann: CodeAnnotation): string {
+  let output = '';
+  const prefix = formatConventionalPrefix(ann.conventionalLabel, ann.decorations);
+  if (ann.text) {
+    output += `${prefix}${ann.text}\n`;
+  } else if (prefix) {
+    output += `${prefix.trimEnd()}\n`;
+  }
+  if (ann.reasoning) {
+    output += `\n**Reasoning:** ${ann.reasoning}\n`;
+  }
+  output += formatCallFlowAnnotationTargets(ann);
+  return output + '\n';
+}
+
 function renderGeneralComments(annotations: CodeAnnotation[]): string {
-  let output = `## ${GLOBAL_COMMENTS_HEADING}\n\n`;
+  return `## ${GLOBAL_COMMENTS_HEADING}\n\n` + annotations.map(renderGeneralComment).join('');
+}
+
+/** The heading comments on words of a Guided Review's prose (`CodeAnnotation.guideProse`) go under, after the global comments. */
+export const GUIDE_PROSE_COMMENTS_HEADING = 'Comments on the guide';
+
+/** Comments on the guide's prose, grouped by chapter (the overview first), each under its quoted words. */
+function renderGuideProseComments(annotations: CodeAnnotation[]): string {
+  const byChapter = new Map<string, CodeAnnotation[]>();
   for (const ann of annotations) {
-    const prefix = formatConventionalPrefix(ann.conventionalLabel, ann.decorations);
-    if (ann.text) {
-      output += `${prefix}${ann.text}\n`;
-    } else if (prefix) {
-      output += `${prefix.trimEnd()}\n`;
+    const chapter = ann.guideProse?.chapter ?? '';
+    byChapter.set(chapter, [...(byChapter.get(chapter) ?? []), ann]);
+  }
+  const chapters = [...byChapter.keys()].sort((a, b) => Number(a !== '') - Number(b !== ''));
+  let output = `## ${GUIDE_PROSE_COMMENTS_HEADING}\n\n`;
+  for (const chapter of chapters) {
+    output += `### ${chapter || 'Overview'}\n\n`;
+    for (const ann of byChapter.get(chapter)!) {
+      output += `${guideProseQuote(ann.guideProse)}${renderGeneralComment(ann)}`;
     }
-    if (ann.reasoning) {
-      output += `\n**Reasoning:** ${ann.reasoning}\n`;
-    }
-    output += formatCallFlowAnnotationTargets(ann);
-    output += '\n';
   }
   return output;
+}
+
+/** Review-level comments: the plain ones under Global comments, then those on the guide's prose. */
+function renderReviewLevelComments(general: CodeAnnotation[]): string {
+  const plain = general.filter(a => !a.guideProse);
+  const onGuide = general.filter(a => a.guideProse);
+  return (plain.length > 0 ? renderGeneralComments(plain) : '') + (onGuide.length > 0 ? renderGuideProseComments(onGuide) : '');
 }
 
 function groupByFile(annotations: CodeAnnotation[]): Map<string, CodeAnnotation[]> {
@@ -415,7 +454,7 @@ export function exportReviewFeedback(
   // section, first, and group only the rest by file.
   const general = annotations.filter(a => (a.scope ?? 'line') === 'general');
   const placed = annotations.filter(a => (a.scope ?? 'line') !== 'general');
-  const generalSection = general.length > 0 ? renderGeneralComments(general) : '';
+  const generalSection = renderReviewLevelComments(general);
 
   const prUrls = new Set(placed.map(a => a.prUrl).filter(Boolean));
   const isMultiPR = prUrls.size > 1;

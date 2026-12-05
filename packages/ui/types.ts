@@ -441,6 +441,14 @@ export interface CodeAnnotation {
    * Additive: annotations without it behave exactly as before.
    */
   markdownPreview?: MarkdownPreviewAnchor;
+  /**
+   * Code review only: a comment made by selecting words in a Guided Review's
+   * prose (its overview or a chapter's text). Always review-scoped
+   * (`scope: 'general'`, the global comment shape). Exported with the quoted
+   * words under their chapter; in PR mode it goes into the review body.
+   * Additive: annotations without it behave exactly as before.
+   */
+  guideProse?: GuideProseAnchor;
 }
 
 /** Where a comment made in a rendered Markdown preview points (see `CodeAnnotation.markdownPreview`). */
@@ -453,6 +461,17 @@ export interface MarkdownPreviewAnchor {
   diffContext?: 'added' | 'removed' | 'modified' | 'unchanged';
   /** web-highlighter positions, valid only in the view it was made in;
    *  other views re-anchor by text. */
+  startMeta?: AnnotationTextMeta;
+  endMeta?: AnnotationTextMeta;
+}
+
+/** Where a comment made in a Guided Review's prose points (see `CodeAnnotation.guideProse`). */
+export interface GuideProseAnchor {
+  /** The words the reviewer selected. */
+  originalText: string;
+  /** The title of the chapter whose text holds them; absent: the guide's overview. */
+  chapter?: string;
+  /** web-highlighter positions; when they no longer lead to the words, the guide re-anchors by text. */
   startMeta?: AnnotationTextMeta;
   endMeta?: AnnotationTextMeta;
 }

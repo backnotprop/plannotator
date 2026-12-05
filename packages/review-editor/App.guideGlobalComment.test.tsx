@@ -321,4 +321,55 @@ describe.if(hasDom)("Guided Review: a global comment", () => {
     expect(posted.annotations?.find((a) => a.scope === "general")).toMatchObject({ scope: "general", filePath: "", lineStart: 0, lineEnd: 0, text: "Split the parser rework into two PRs." });
     expect(posted.feedback).toContain("## Global comments\n\nSplit the parser rework into two PRs.");
   });
+
+  test("words selected in a chapter's text become a global comment that quotes them, survives a fold, and exports under the chapter", async () => {
+    await mount(false);
+    await openLiveGuide();
+    const chapterText = () => document.querySelector('[data-guide-section="0"] [data-guide-prose-comments="0"]');
+    const words = Array.from(chapterText()!.querySelectorAll("p")).find((p) => p.textContent === "Core change.")!.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(words, 0);
+    range.setEnd(words, "Core change".length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await act(async () => {
+      chapterText()!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+    });
+    await settle(2);
+    const field = document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea");
+    if (!field) throw new Error("the composer did not open on the selection");
+    // J typed in the composer is a letter, not the guide's next-chapter key (which takes the event).
+    const j = new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true });
+    await act(async () => {
+      field.dispatchEvent(j);
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(field, "Which callers break?");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(j.defaultPrevented).toBe(false);
+    const save = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-comment-popover] button")).find((b) => b.textContent?.trim() === "Save");
+    if (!save) throw new Error("the composer has no Save");
+    await act(async () => save.click());
+    await settle(3);
+
+    const list = () => document.querySelector("[data-guide-global-comments]");
+    expect(list()?.querySelector("[data-guide-global-comment-quote]")?.textContent).toBe("Core change");
+    expect(list()?.textContent).toContain("Which callers break?");
+    expect(chapterText()!.querySelector("mark.annotation-highlight")?.textContent).toBe("Core change");
+
+    // Fold the chapter (tick it reviewed) and open it again: the mark is painted again.
+    await act(async () => tickButtons()[0]!.click());
+    await settle(2);
+    expect(chapterText()).toBeNull();
+    await act(async () => tickButtons()[0]!.click());
+    await settle(3);
+    expect(chapterText()!.querySelector("mark.annotation-highlight")?.textContent).toBe("Core change");
+
+    await act(async () => primaryButton()!.click());
+    await settle(5);
+    const posted = calls.feedback[0]!;
+    expect(posted.annotations?.find((a) => a.scope === "general")).toMatchObject({ text: "Which callers break?", guideProse: { originalText: "Core change", chapter: "Core" } });
+    expect(posted.feedback).toContain("## Comments on the guide\n\n### Core\n\n> Core change\n\nWhich callers break?");
+    expect(posted.feedback).not.toContain("## Global comments");
+  });
 });
