@@ -320,12 +320,13 @@ const linksMessage = (page: Page) => page.locator(`[data-message-id="${world.lin
 const inMessage = (name: string) => (page: Page) => linksMessage(page).getByRole('link', { name, exact: true });
 /**
  * An agent's link to a thread is drawn as that thread (threadRefs/): a chip in a sentence, a card on a line of its own,
- * a link named by the thread's own name (the agent's words only while it is looked up or not found). `at` counts the
+ * a link named by the thread as the list names it: its thread name (`second-thread`) here, not its subject. While it
+ * is looked up it carries the agent's words instead, so a match by the name waits for the thread to resolve. `at` counts the
  * links so named in the order the message writes them: for T2, the Markdown link (a card), the bare URL and the
  * autolink (chips), `&msg=`, the 127.0.0.1 spelling and the hash-only link (cards).
  */
 const threadLink = (name: string, at = 0) => (page: Page) => linksMessage(page).getByRole('link', { name: new RegExp(`^${name}\\b`) }).nth(at);
-const toT2 = { markdown: threadLink('Second thread', 0), bare: threadLink('Second thread', 1), autolink: threadLink('Second thread', 2), msg: threadLink('Second thread', 3), loopback: threadLink('Second thread', 4), hash: threadLink('Second thread', 5) };
+const toT2 = { markdown: threadLink('second-thread', 0), bare: threadLink('second-thread', 1), autolink: threadLink('second-thread', 2), msg: threadLink('second-thread', 3), loopback: threadLink('second-thread', 4), hash: threadLink('second-thread', 5) };
 const threadUrl = (id: string) => `${world.origin}/#thread=${id}`;
 
 async function openFirstThread(page: Page): Promise<void> {
@@ -351,7 +352,7 @@ const IN_PLACE: { name: string; link: (page: Page) => Locator; to: () => string;
   { name: 'a Markdown link', link: toT2.markdown, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a bare URL', link: toT2.bare, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'an autolink', link: toT2.autolink, to: () => threadUrl(world.T2), shows: /Second thread/ },
-  { name: 'a thread in another project', link: threadLink('Beta thread'), to: () => threadUrl(world.T3), shows: /Beta thread/ },
+  { name: 'a thread in another project', link: threadLink('beta-thread'), to: () => threadUrl(world.T3), shows: /Beta thread/ },
   { name: 'the 127.0.0.1 spelling, on the window\'s own address', link: toT2.loopback, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a hash-only link', link: toT2.hash, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a link in a question prompt', link: inMessage('T2 in a question'), to: () => threadUrl(world.T2), shows: /Second thread/ },
@@ -403,12 +404,12 @@ for (const view of ['desktop', 'phone'] as const) {
         const { page, press } = s;
         await openFirstThread(page);
         const entries = await page.evaluate(() => history.length);
-        await press(threadLink('First thread', 0)(page));
+        await press(threadLink('first-thread', 0)(page));
         await expect(page).toHaveURL(threadUrl(world.T1));
         await expect(subject(page)).toHaveAccessibleName(/First thread/);
 
         const first = page.locator(`[data-message-id="${world.M1}"]`);
-        const link = threadLink('First thread', 1)(page);
+        const link = threadLink('first-thread', 1)(page);
         await link.scrollIntoViewIfNeeded();
         await expect(first).not.toBeInViewport();
         await press(link);
