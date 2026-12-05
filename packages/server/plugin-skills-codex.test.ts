@@ -3,7 +3,7 @@ const scratch = useScratchHome();
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { codexPluginEnabled, codexPluginSkills } from "./plugin-skills-codex";
-import { names, useScratchHome, writeJson, writeSkill, writeText } from "./plugin-skills-fixtures";
+import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
 
 describe("codexPluginEnabled", () => {
   test.each<{ name: string; toml: string; enabled: boolean }>([

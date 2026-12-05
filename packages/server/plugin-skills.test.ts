@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { claudePluginSkills, discoverPluginSkills } from "./plugin-skills";
-import { names, useScratchHome, writeJson, writeSkill, writeText } from "./plugin-skills-fixtures";
+import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
 
 const scratch = useScratchHome();
 
@@ -135,10 +135,11 @@ describe("claudePluginSkills", () => {
 describe("discoverPluginSkills", () => {
   test("a home with no harness installed finds nothing and logs nothing", () => {
     // The sandbox refuses a missing path under /tmp before any read, which would hide a log.
+    // With it off, every folder read must be scratch: HOME is, and so is the managed settings folder.
     scratch.setEnv("PLANNOTATOR_TEST_SANDBOX", undefined);
     const errors = spyOn(console, "error");
     try {
-      expect(discoverPluginSkills()).toEqual([]);
+      expect(discoverPluginSkills(join(scratch.base, "managed"))).toEqual([]);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       errors.mockRestore();

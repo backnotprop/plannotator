@@ -1,3 +1,7 @@
+/**
+ * A scratch HOME for the plugin skill source tests (packages/server/plugin-skills*.test.ts),
+ * with every harness home variable unset, and small writers for their fixtures.
+ */
 import { afterEach, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { opencodeConfigDir, opencodeConfigSkills } from "./plugin-skills-opencode";
-import { names, useScratchHome, writeJson, writeSkill, writeText } from "./plugin-skills-fixtures";
+import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
 
 const scratch = useScratchHome();
 
