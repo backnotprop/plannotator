@@ -6841,6 +6841,15 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-asof { color: var(--ib-st-mut); font-size: var(--ib-fs-12, 12px); opacity: 0.85; white-space: nowrap; }
 .ib-st-asof::before { content: "·"; margin: 0 6px 0 1px; }
 .ib-st-grow { flex: 1; }
+/* An ended session's list beside a live one (#4271): its whole head is the button that opens and folds it, and its
+   arrow points down while folded, up while open. The button reaches the head's edges, so its hover meets the rows'. */
+.pn-inbox .ib-st-fold { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 7px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.pn-inbox .ib-st-fold:not(:last-child) { margin-right: 0; }
+@media (hover: hover) { .pn-inbox .ib-st-fold:hover { background: var(--ib-hover); } }
+.ib-st-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-st-fold-arrow { flex: none; color: var(--ib-st-mut); transition: transform 160ms var(--ib-st-calm); }
+.ib-st-fold[aria-expanded="true"] .ib-st-fold-arrow { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .ib-st-fold-arrow { transition: none; } }
 .ib-st-x { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 8px; color: var(--muted-foreground); margin-right: -6px; }
 @media (hover: hover) { .ib-st-x:hover { background: var(--ib-hover); color: var(--foreground); } }
 .ib-st-x:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -6894,6 +6903,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-oq-pos[data-phone] .ib-stp-scroll { padding: 0 8px; }
 .ib-oq-pos[data-phone] .ib-st-head { height: 48px; padding: 0 0 0 10px; font-size: var(--ib-fs-14, 14px); }
 .ib-oq-pos[data-phone] .ib-st-lbl { font-size: var(--ib-fs-15, 15px); }
+.ib-oq-pos[data-phone] .ib-st-fold { margin: 0 0 0 -10px; padding: 0 10px; }
 .ib-oq-pos[data-phone] .ib-st-plan { font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-oq-pos[data-phone] .ib-st-row { min-height: 44px; font-size: var(--ib-fs-15, 15px); }
 .ib-oq-pos[data-phone] .ib-st-m { font-size: var(--ib-fs-13-5, 13.5px); }
