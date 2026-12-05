@@ -695,8 +695,13 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       Accept: "application/json, text/event-stream",
     };
     const envelopeVersion = (outgoing.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
-    if (typeof envelopeVersion === "string") headers["MCP-Protocol-Version"] = envelopeVersion;
-    else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
+    if (typeof envelopeVersion === "string") {
+      headers["MCP-Protocol-Version"] = envelopeVersion;
+      if (isRequest) {
+        headers["Mcp-Method"] = outgoing.method!;
+        if (outgoing.method === "tools/call" && typeof outgoing.params?.name === "string") headers["Mcp-Name"] = outgoing.params.name;
+      }
+    } else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
 
     let response: Response;
     try {
