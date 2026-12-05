@@ -88,6 +88,15 @@ describe('Test workflow lanes', () => {
     }
   });
 
+  test('the installer tests (about 4.5 min alone) run in a heavy lane, and that lane gets PowerShell on a self-hosted machine', () => {
+    const lane = Object.entries(HEAVY_LANES).find(([, list]) => list.includes('scripts/install.test.ts'))?.[0];
+    expect(lane, 'scripts/install.test.ts in HEAVY_LANES').toBeDefined();
+    const jobs = (Bun.YAML.parse(workflow) as { jobs: Record<string, { steps?: { name?: string; if?: string }[] }> }).jobs;
+    const pwsh = (jobs.unit?.steps ?? []).filter((step) => /PowerShell/.test(step.name ?? ''));
+    expect(pwsh.length).toBe(2);
+    for (const step of pwsh) expect(step.if, step.name).toContain(`matrix.lane == '${lane}'`);
+  });
+
   test('the DOM list names existing files once each, none the workflow runs in its own process', () => {
     const list = domList();
     expect(list.length).toBeGreaterThan(300);
@@ -154,6 +163,11 @@ describe('a runaway lane fails like a test, naming its file', () => {
     expect(run.out).toContain('::error::lane t: stopped because it printed more than 200 lines');
     expect(run.out).toContain('while running packages/b/two.test.tsx');
     expect(run.out.split('\n').length).toBeLessThan(400);
+  });
+
+  test("on GitHub Actions Bun heads each file with ::group::, and the stop still names the file", async () => {
+    const run = await watch("console.log('::group::apps/a/one.test.ts:'); console.log('::endgroup::'); console.log('::group::scripts/two.test.ts:'); for (;;) console.log('x');");
+    expect(run.out).toContain('it printed more than 200 lines (a failing expect printing a whole object?) while running scripts/two.test.ts');
   });
 
   test('a hung run whose leaked process holds the pipes is stopped at the deadline and still ends', async () => {

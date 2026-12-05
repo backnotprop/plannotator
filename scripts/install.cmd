@@ -38,6 +38,7 @@ set "SKIP_KIRO_FLAG=0"
 set "SKIP_VIBE_FLAG=0"
 set "SKIP_OPENCODE_FLAG=0"
 set "SKIP_QWEN_FLAG=0"
+set "SKIP_ZCODE_FLAG=0"
 REM Same shape, but scoped to the skills/slash-command sparse checkout rather
 REM than one agent's home: --skip-skills turns the whole fetch into a no-op for
 REM every scope it writes (Claude, .agents, OpenCode, Gemini, Kiro), including
@@ -182,6 +183,11 @@ if /i "%~1"=="--skip-qwen" (
     shift
     goto parse_args
 )
+if /i "%~1"=="--skip-zcode" (
+    set "SKIP_ZCODE_FLAG=1"
+    shift
+    goto parse_args
+)
 if /i "%~1"=="--skip-skills" (
     set "SKIP_SKILLS_FLAG=1"
     shift
@@ -206,7 +212,7 @@ REM unquoted arg containing `&` would re-trigger metacharacter interpretation.
 set "CURRENT_ARG=%~1"
 if "!CURRENT_ARG:~0,1!"=="-" (
     echo Unknown option: "%~1" >&2
-    echo Usage: install.cmd [--version ^<tag^>] [--verify-attestation ^| --skip-attestation] [--with-call-flow] [--extras ^| --no-extras] [--model-invocable ^<list^>] [--minimal ^| --no-minimal] [--skip-codex] [--skip-gemini] [--skip-kiro] [--skip-vibe] [--skip-opencode] [--skip-skills] [--skip-qwen] [--skip-claude-plugin] [--non-interactive] [--reconfigure] >&2
+    echo Usage: install.cmd [--version ^<tag^>] [--verify-attestation ^| --skip-attestation] [--with-call-flow] [--extras ^| --no-extras] [--model-invocable ^<list^>] [--minimal ^| --no-minimal] [--skip-codex] [--skip-gemini] [--skip-kiro] [--skip-vibe] [--skip-opencode] [--skip-skills] [--skip-qwen] [--skip-zcode] [--skip-claude-plugin] [--non-interactive] [--reconfigure] >&2
     exit /b 1
 )
 REM Positional form: install.cmd vX.Y.Z (legacy interface).
@@ -579,6 +585,8 @@ set "SKIP_OPENCODE=0"
 set "SKIP_OPENCODE_SOURCE="
 set "SKIP_QWEN=0"
 set "SKIP_QWEN_SOURCE="
+set "SKIP_ZCODE=0"
+set "SKIP_ZCODE_SOURCE="
 REM skipInstall.skills is not an agent - it opts out of the skills/slash-command
 REM checkout for every scope at once - but it shares the same three layers.
 set "SKIP_SKILLS=0"
@@ -588,7 +596,7 @@ set "SKIP_CLAUDE_PLUGIN=0"
 set "SKIP_CLAUDE_PLUGIN_SOURCE="
 if exist "!_CONFIG_DIR!\config.json" (
     set "PLN_CONFIG_JSON=!_CONFIG_DIR!\config.json"
-    for /f "usebackq delims=" %%K in (`powershell -NoProfile -Command "try { $c = Get-Content $env:PLN_CONFIG_JSON -Raw | ConvertFrom-Json } catch { exit 0 }; if (-not $c.skipInstall) { exit 0 }; foreach ($k in @('codex','gemini','kiro','vibe','opencode','qwen','skills','claudePlugin')) { $v = $c.skipInstall.$k; if ($v -is [bool] -and $v) { $k } }"`) do (
+    for /f "usebackq delims=" %%K in (`powershell -NoProfile -Command "try { $c = Get-Content $env:PLN_CONFIG_JSON -Raw | ConvertFrom-Json } catch { exit 0 }; if (-not $c.skipInstall) { exit 0 }; foreach ($k in @('codex','gemini','kiro','vibe','opencode','qwen','zcode','skills','claudePlugin')) { $v = $c.skipInstall.$k; if ($v -is [bool] -and $v) { $k } }"`) do (
         if /i "%%K"=="codex" (
             set "SKIP_CODEX=1"
             set "SKIP_CODEX_SOURCE=config skipInstall.codex"
@@ -612,6 +620,10 @@ if exist "!_CONFIG_DIR!\config.json" (
         if /i "%%K"=="qwen" (
             set "SKIP_QWEN=1"
             set "SKIP_QWEN_SOURCE=config skipInstall.qwen"
+        )
+        if /i "%%K"=="zcode" (
+            set "SKIP_ZCODE=1"
+            set "SKIP_ZCODE_SOURCE=config skipInstall.zcode"
         )
         if /i "%%K"=="skills" (
             set "SKIP_SKILLS=1"
@@ -672,6 +684,14 @@ for %%V in (0 false no) do if /i "!PLANNOTATOR_SKIP_QWEN_INSTALL!"=="%%V" (
     set "SKIP_QWEN=0"
     set "SKIP_QWEN_SOURCE="
 )
+for %%V in (1 true yes) do if /i "!PLANNOTATOR_SKIP_ZCODE_INSTALL!"=="%%V" (
+    set "SKIP_ZCODE=1"
+    set "SKIP_ZCODE_SOURCE=PLANNOTATOR_SKIP_ZCODE_INSTALL"
+)
+for %%V in (0 false no) do if /i "!PLANNOTATOR_SKIP_ZCODE_INSTALL!"=="%%V" (
+    set "SKIP_ZCODE=0"
+    set "SKIP_ZCODE_SOURCE="
+)
 for %%V in (1 true yes) do if /i "!PLANNOTATOR_SKIP_SKILLS_INSTALL!"=="%%V" (
     set "SKIP_SKILLS=1"
     set "SKIP_SKILLS_SOURCE=PLANNOTATOR_SKIP_SKILLS_INSTALL"
@@ -711,6 +731,10 @@ if "!SKIP_OPENCODE_FLAG!"=="1" (
 if "!SKIP_QWEN_FLAG!"=="1" (
     set "SKIP_QWEN=1"
     set "SKIP_QWEN_SOURCE=--skip-qwen"
+)
+if "!SKIP_ZCODE_FLAG!"=="1" (
+    set "SKIP_ZCODE=1"
+    set "SKIP_ZCODE_SOURCE=--skip-zcode"
 )
 if "!SKIP_SKILLS_FLAG!"=="1" (
     set "SKIP_SKILLS=1"
@@ -1154,6 +1178,26 @@ if exist "!QWEN_DIR!\" (
     if exist "!QWEN_DIR!\projects\" set "QWEN_AVAILABLE=1"
     if exist "!QWEN_DIR!\extensions\" set "QWEN_AVAILABLE=1"
 )
+
+REM ZCode keeps its user state in ZCODE_HOME when set, else
+REM %USERPROFILE%\.zcode. Like Qwen, detection requires that folder, so an
+REM unrelated zcode on PATH never gains a .zcode folder. The folder alone is
+REM not enough (ZCode's preinstalled tools create it); ZCode writes
+REM cli\config.json on first launch, so it also needs that file or a zcode
+REM command on PATH.
+set "ZCODE_DIR=%USERPROFILE%\.zcode"
+if defined ZCODE_HOME set "ZCODE_DIR=!ZCODE_HOME!"
+if "!ZCODE_DIR!"=="~" set "ZCODE_DIR=%USERPROFILE%"
+if "!ZCODE_DIR:~0,2!"=="~/" set "ZCODE_DIR=%USERPROFILE%\!ZCODE_DIR:~2!"
+if "!ZCODE_DIR:~0,2!"=="~\" set "ZCODE_DIR=%USERPROFILE%\!ZCODE_DIR:~2!"
+for %%P in ("!ZCODE_DIR!") do set "ZCODE_DIR=%%~fP"
+set "ZCODE_AVAILABLE=0"
+if exist "!ZCODE_DIR!\" (
+    where $PATH:zcode >nul 2>&1
+    if !ERRORLEVEL! equ 0 set "ZCODE_AVAILABLE=1"
+    if exist "!ZCODE_DIR!\cli\config.json" set "ZCODE_AVAILABLE=1"
+)
+
 REM HONEST three-state reporting (#1178): detected-but-skipped is its own
 REM state, never conflated with "not detected". A Codex opt-out leaves the
 REM Codex home entirely untouched (no writes, no cleanup, no removal).
@@ -1494,7 +1538,7 @@ if "!SPARSE_UNSUPPORTED!"=="1" (
 
 if "!CLONE_OK!"=="1" (
     pushd "!SKILLS_TMP!\repo"
-    if "!SPARSE_CLONE!"=="1" git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code >nul 2>&1
+    if "!SPARSE_CLONE!"=="1" git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code apps/zcode >nul 2>&1
 
     REM Claude Code reads apps\skills\claude\* (injection `!`plannotator ... $ARGUMENTS``
     REM + allowed-tools, so /plannotator-* run with no permission prompt); Codex
@@ -1609,6 +1653,14 @@ if "!CLONE_OK!"=="1" (
         xcopy /s /i /y /q "apps\qwen-code\extension" "!SKILLS_TMP!\qwen-extension\" >nul 2>&1
     )
 
+    REM ZCode's plugin source travels out of the checkout for the integration
+    REM step below. With --skip-skills the checkout never runs, so that step
+    REM writes only the config hooks and MCP server.
+    if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="0" if exist "apps\zcode" (
+        if exist "!SKILLS_TMP!\zcode-source" rmdir /s /q "!SKILLS_TMP!\zcode-source" >nul 2>&1
+        xcopy /s /i /y /q "apps\zcode" "!SKILLS_TMP!\zcode-source\" >nul 2>&1
+    )
+
     REM Vibe - no skills are copied to !VIBE_HOME! on Windows. The apps\vibe
     REM skills use a POSIX env-prefix that Vibe's PowerShell fallback cannot
     REM run; Vibe reads the shell-neutral core skills from ~/.agents/skills.
@@ -1621,6 +1673,49 @@ if "!CLONE_OK!"=="1" (
 :skills_checkout_done
 REM The Qwen Code extension, outside any parenthesized block. See :InstallQwenExtension.
 if "!CHECKOUT_FAILED!"=="0" if "!QWEN_AVAILABLE!"=="1" call :InstallQwenExtension
+REM ZCode: the binary's own zcode-install writes the 4 hooks, the
+REM plannotator-inbox MCP server, the commands and the plugin source with the
+REM absolute exe path. Same writer as install.sh and install.ps1.
+if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="1" (
+    echo.
+    echo ZCode: detected, skipped ^(!SKIP_ZCODE_SOURCE!^).
+    echo No files under !ZCODE_DIR! were written or removed.
+)
+if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="0" (
+    "!INSTALL_PATH!" zcode-install --help <nul >nul 2>&1
+    if !ERRORLEVEL! neq 0 (
+        echo.
+        echo This Plannotator release predates the ZCode integration; nothing was written for ZCode.
+    ) else (
+    set "ZCODE_CONFIG=!ZCODE_DIR!\cli\config.json"
+    set "ZCODE_COMMANDS_DIR=!ZCODE_DIR!\commands"
+    set "ZCODE_PLUGIN_DIR=!_CONFIG_DIR!\zcode-plugin"
+    set "ZCODE_SOURCE=!SKILLS_TMP!\zcode-source"
+    if not exist "!ZCODE_DIR!\cli" mkdir "!ZCODE_DIR!\cli" >nul 2>&1
+    if not exist "!ZCODE_COMMANDS_DIR!" mkdir "!ZCODE_COMMANDS_DIR!" >nul 2>&1
+    if not exist "!_CONFIG_DIR!" mkdir "!_CONFIG_DIR!" >nul 2>&1
+
+    set "ZCODE_ARGS=zcode-install --config "!ZCODE_CONFIG!" --binary "!INSTALL_PATH!""
+    if "!SKIP_SKILLS!"=="1" (
+        echo ZCode commands and plugin source skipped ^(!SKIP_SKILLS_SOURCE!^).
+    ) else (
+        if exist "!ZCODE_SOURCE!\commands" (
+            set "ZCODE_ARGS=!ZCODE_ARGS! --commands-source "!ZCODE_SOURCE!\commands" --commands-dest "!ZCODE_COMMANDS_DIR!""
+        ) else (
+            echo ZCode commands are not in this checkout; skipped the command files.
+        )
+        if exist "!ZCODE_SOURCE!" (
+            set "ZCODE_ARGS=!ZCODE_ARGS! --plugin-source "!ZCODE_SOURCE!" --plugin-dest "!ZCODE_PLUGIN_DIR!""
+        )
+    )
+
+    "!INSTALL_PATH!" !ZCODE_ARGS!
+    if !ERRORLEVEL! neq 0 (
+        echo ZCode setup did not complete; see the message above. !ZCODE_CONFIG! was left as it was.
+    )
+    )
+)
+
 rmdir /s /q "!SKILLS_TMP!" >nul 2>&1
 
 if "!CHECKOUT_FAILED!"=="1" (
@@ -2025,6 +2120,7 @@ if "!SKIP_KIRO_FLAG!"=="1" call :AddInstallFlag skip-kiro
 if "!SKIP_VIBE_FLAG!"=="1" call :AddInstallFlag skip-vibe
 if "!SKIP_OPENCODE_FLAG!"=="1" call :AddInstallFlag skip-opencode
 if "!SKIP_QWEN_FLAG!"=="1" call :AddInstallFlag skip-qwen
+if "!SKIP_ZCODE_FLAG!"=="1" call :AddInstallFlag skip-zcode
 if "!SKIP_SKILLS_FLAG!"=="1" call :AddInstallFlag skip-skills
 if "!SKIP_CLAUDE_PLUGIN_FLAG!"=="1" call :AddInstallFlag skip-claude-plugin
 if not exist "!_CONFIG_DIR!" mkdir "!_CONFIG_DIR!" >nul 2>&1

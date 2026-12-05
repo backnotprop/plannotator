@@ -4,6 +4,7 @@
   "annotate-bundle-back-scroll.spec.ts": 11,
   "annotate-copy-after-highlight.spec.ts": 4,
   "annotate-html-links.spec.ts": 32,
+  "annotate-reopen-comment.spec.ts": 4,
   "annotate-send-failure.spec.ts": 8,
   "annotate-two-tabs-approve.spec.ts": 12,
   "ask-ai-sanitize.spec.ts": 1,

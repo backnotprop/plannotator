@@ -52,6 +52,9 @@ apps/pi-extension/review-core.ts
 # Claude Code session-local runtime state (lock files, scheduled-task state).
 # Machine-specific; never belongs in the repo.
 .claude/
+# ZCode's session-local plan files; workspace config (.zcode/config.json) stays
+# committable.
+.zcode/plans/
 .playwright-cli/
 .serena/
 *.ntvs*

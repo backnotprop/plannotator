@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   COORDINATOR_DIGEST_NOTICE,
+  COORDINATOR_MADE_NOTE,
   COORDINATOR_REMINDER_NOTICE,
   COORDINATOR_WATCH_NOTE_LINES,
   COORDINATOR_WATCH_NOTICE,
@@ -20,6 +21,8 @@ import {
   coordinatorWatchNoticeOf,
 } from "./coordinator-watch-words";
 import { coordinatorDigestChange, coordinatorWatchHash } from "./coordinator-watch";
+import { coordinatorWakeOf } from "./coordinator-words";
+import { INBOX_MOVED_WAKE_INSTRUCTION, inboxWakeText } from "./connection";
 
 const quill = { id: "msg_01QUILL", name: "Fix broken links in the guides", agent: "Claude Code", project: "quill-docs", steps: { done: 4, total: 5 } };
 
@@ -71,7 +74,23 @@ test("the recap is the plan's line: a thread done or not known is left out of th
   expect(coordinatorRecap({ states: ["needs_person", "needs_person", "stuck", "unknown", "done", "merged"], started: { open: 4, limit: 6 }, reminders: 2 })).toBe(
     "[Threads you coordinate now: 2 need the person, 1 stuck, 0 working, 0 in review, 1 merged or shipped. 4 of 6 started threads open. 2 reminders set. Each one: plannotator inbox coordinator list]",
   );
-  expect(coordinatorRecap({ states: [], started: { open: 0, limit: 6 }, reminders: 1 })).toBe("[Threads you coordinate now: none open. 0 of 6 started threads open. 1 reminder set.]");
+  // None open: the help command, since a list would show nothing.
+  expect(coordinatorRecap({ states: [], started: { open: 0, limit: 6 }, reminders: 1 })).toBe("[Threads you coordinate now: none open. 0 of 6 started threads open. 1 reminder set. Help: plannotator inbox coordinator --help]");
+});
+
+test("the note that the chat was just made a coordinator wakes it as the Inbox's notice, its words whole, never a watch change", () => {
+  const wake = coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, COORDINATOR_MADE_NOTE, "Codex")!;
+  expect(wake.notice).toBe(INBOX_MOVED_WAKE_INSTRUCTION);
+  expect(inboxWakeText({ id: "msg_01NOTE", thread_id: "msg_01CHAT", subject: "Release desk", body: wake.body, moved: wake.moved, notice: wake.notice }).split("\n")).toEqual([
+    "Plannotator Inbox: Release desk (msg_01NOTE)",
+    INBOX_MOVED_WAKE_INSTRUCTION,
+    "",
+    COORDINATOR_MADE_NOTE,
+    "",
+    "[thread msg_01CHAT]",
+  ]);
+  // A change note still takes its own line.
+  expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, "Failed: x", "Codex")!.notice).toBe(COORDINATOR_WATCH_NOTICE);
 });
 
 test("a digest names a state change as the old and the new state, never a vague 'state changed'", () => {

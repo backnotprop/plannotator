@@ -39,6 +39,7 @@ import { systemStateWords } from '../system/projects';
 import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
 import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
 import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
+import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -89,7 +90,7 @@ export interface SettingsPageProps {
   context: ConnectContext | null;
   error: string | null;
   onToggleTool: (host: AgentToolHost, next: boolean) => void;
-  /** Settings → Capabilities → Experimental: Grid's, Swarm's and Work and decisions' switches (`feature`). Absent (or an Inbox that reports none): none of their rows. */
+  /** Settings → Capabilities → Experimental: Grid's, Swarm's, Work and decisions' and Coordinator's switches (`feature`). Absent (or an Inbox that reports none): none of their rows. */
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
   onToggleDecisionMode?: (next: boolean) => void;
@@ -596,7 +597,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(gridRow || ((experimental?.swarm || experimental?.thread_pane) && onToggleExperimental) || broRow || floatRow) && (
+      {(gridRow || ((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || broRow || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -619,6 +620,7 @@ function CapabilitiesSection({
             )}
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {broRow && (
               <div className="ib-prow" data-settings-bro="">
                 <span className="ib-txt">
@@ -945,7 +947,7 @@ export function SettingsPage(props: SettingsPageProps) {
   if (props.landOnExperimental && !landAsked.current) landing.current = true;
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
-  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -975,10 +977,11 @@ export function SettingsPage(props: SettingsPageProps) {
   const sections = SETTINGS_SECTIONS.filter(
     (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || bro !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
-  /** The phone's list of sections, in its groups: settings (Capabilities last of them), then your data and Plannotator. */
+  /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
+  const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
   const phoneGroups: { label: string; ids: SettingsSection[] }[] = [
-    { label: 'Settings', ids: sections.filter((id) => SETTINGS_SECTIONS.indexOf(id) <= SETTINGS_SECTIONS.indexOf('capabilities')) },
-    { label: 'Your data and Plannotator', ids: sections.filter((id) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about') },
+    { label: 'Settings', ids: sections.filter((id) => !dataSection(id)) },
+    { label: 'Your data and Plannotator', ids: sections.filter(dataSection) },
   ].filter((group) => group.ids.length > 0);
 
   const devicesDot = devicesNeedAttention(phonesOn ? phones : null, settings?.tailscale);
@@ -1049,7 +1052,7 @@ export function SettingsPage(props: SettingsPageProps) {
         return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Coordinator' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }

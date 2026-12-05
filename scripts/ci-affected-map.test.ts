@@ -322,6 +322,19 @@ describe('plan', () => {
     expect(run([ch('packages/c/heavy.ts')]).unit.lanes).toEqual(['heavy-mod', 'unit-1']);
   });
 
+  test('a file naming a test by its path (a lane list) is reached by a change to that test, not by what the test reaches', () => {
+    const g = graph();
+    g.graph['scripts/lanes.ts'] = N([], { refs: ['packages/a/mid.test.ts'] });
+    g.graph['scripts/lanes.test.ts'] = N(['scripts/lanes.ts']);
+    g.files.push('scripts/lanes.ts', 'scripts/lanes.test.ts');
+    const picks = (path: string) => plan(g, { changes: [ch(path)], docsOnly: false }).tests.map((t) => t.path);
+    expect(picks('packages/a/src.ts')).toContain('packages/a/mid.test.ts');
+    expect(picks('packages/a/src.ts')).not.toContain('scripts/lanes.test.ts');
+    expect(picks('packages/a/mid.test.ts')).toContain('scripts/lanes.test.ts');
+    // A data file a test reads by path still reaches it, as before.
+    expect(picks('packages/a/data.json')).toContain('scripts/reads.test.ts');
+  });
+
   test('a tree-scanning test alone starts no job; a reached test does', () => {
     const g = graph();
     g.graph['tests/entry-assets.test.ts'] = N([], { listsRepo: true });

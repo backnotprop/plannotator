@@ -15,6 +15,22 @@ const ann = (overrides: Partial<CodeAnnotation> = {}): CodeAnnotation => ({
   ...overrides,
 });
 
+// #2588: an outside tool's context notes are for the reviewer to read, not
+// feedback: the agent never gets its own notes back mixed in with the
+// reviewer's comments, whoever calls the export.
+describe("exportReviewFeedback leaves out context notes", () => {
+  it("exports only the reviewer's comments, and nothing when only notes are left", () => {
+    const note = ann({ id: "n1", source: "why", role: "context", text: "Retries moved here." });
+    const fileNote = ann({ id: "n2", source: "why", role: "context", scope: "file", lineStart: 0, lineEnd: 0, text: "Split from b.ts." });
+    const mine = ann({ id: "mine", text: "Cap the retries." });
+    const output = exportReviewFeedback([note, fileNote, mine]);
+    expect(output).toContain("Cap the retries.");
+    expect(output).not.toContain("Retries moved here.");
+    expect(output).not.toContain("Split from b.ts.");
+    expect(exportReviewFeedback([note, fileNote])).toBe(exportReviewFeedback([]));
+  });
+});
+
 const targetWithoutInlineAnchor = (filePath: string, line: number) => ({
   treePath: 'checkout:0/existing:0',
   entry: 'checkout()',

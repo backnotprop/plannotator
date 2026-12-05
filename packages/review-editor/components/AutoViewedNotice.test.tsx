@@ -29,6 +29,8 @@ beforeEach(() => {
   setStorageBackend({ getItem: (k) => values.get(k) ?? null, setItem: (k, v) => { values.set(k, v); }, removeItem: (k) => { values.delete(k); } });
   globalThis.fetch = (async () => new Response('{}')) as unknown as typeof fetch;
   if (!hasDom) return;
+  // The notice's "seen" is kept by the page's one store too (#1052): each case starts with the server keeping nothing.
+  configStore.set('firstRunSeen', {});
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -40,6 +42,7 @@ afterEach(async () => {
   host?.remove();
   host = null;
   configStore.set('reviewAutoViewed', before);
+  if (hasDom) configStore.set('firstRunSeen', {});
   globalThis.fetch = realFetch;
   resetStorageBackend();
 });

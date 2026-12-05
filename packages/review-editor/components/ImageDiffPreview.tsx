@@ -5,11 +5,12 @@ import { ALL_FILES_IMAGE_MAX_HEIGHT, LABELS_OVER_MIN_HEIGHT, LABELS_OVER_MIN_WID
 import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
-import { peekImageSizes } from './image-diff/imageSizes';
-import { failingImageSide, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
+import { peekImageSizes, useRevivedImageSides } from './image-diff/imageSizes';
+import { failingImageSide, IMAGE_LOADING_BOX_HEIGHT, imageViewportHeight, lfsShowsPointerDiff, scrollbarThickness } from './image-diff/previewHeight';
 import { IMAGE_ERROR_ROW_CLASS, IMAGE_META_ROW_CLASS, imageMetaRowHeight, ONION_SLIDER_CLASS, SIZES_DIFFER_CLASS } from './image-diff/metaRow';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
+import { parseLfsPointerDiff } from '@plannotator/core/diff-paths';
 
 
 export interface ImageDiffPreviewProps {
@@ -22,6 +23,8 @@ export interface ImageDiffPreviewProps {
   tooLargeFallback?: React.ReactNode;
   onHeightChange?: () => void;
   patch?: string;
+  lfsSupported?: boolean;
+  onPreviewChange?: (shown: boolean) => void;
   /**
    * Where the image reads go: absent, code review's own `/api/review-image`. A host with its own routes (the Inbox)
    * passes a fetch that sends `/api/review-image?path=…&side=…&snapshot=…` there; `snapshotId` must then be its own.
@@ -64,19 +67,28 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   tooLargeFallback,
   onHeightChange,
   patch,
+  lfsSupported = false,
+  onPreviewChange,
   fetchImpl,
 }) => {
+  const lfs = lfsSupported && patch ? parseLfsPointerDiff(patch) : null;
+  const lfsUnchanged = !!lfs?.old && lfs.old.oid === lfs.new?.oid;
   const sides = sidesFor(status);
   const [rootRef, visible] = useNearViewport();
+  // A side a newer sizes answer can now show (a Git LFS object fetched, then the page refreshed): read again.
+  const revived = useRevivedImageSides(snapshotId, filePath);
   const knownEntry = peekImageSizes(snapshotId)?.[filePath];
+  // No Git LFS side can be shown (the sizes answer or the pointers say so): the pointer diff from the start.
+  const allFailing = !!lfs && lfsShowsPointerDiff(knownEntry, status, patch);
   const { states, markDecodeError } = useImageSides({
     snapshotId,
     filePath,
     status,
-    visible,
+    visible: visible && !lfsUnchanged && !allFailing,
     patch,
     knownBytes: { old: knownEntry?.old?.bytes, new: knownEntry?.new?.bytes },
     ...(fetchImpl ? { fetchImpl } : {}),
+    revived,
   });
   const [natural, setNatural] = useState<Partial<Record<ReviewImageSide, Size>>>({});
   const settings = useImageDiffSettings();
@@ -104,8 +116,12 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const afterSize = sizeOf('new', after);
   const beforeBytes = bytesOf('old', before);
   const afterBytes = bytesOf('new', after);
-  // The sizes answer says so before either side loads, so the card is one picture from its first frame.
-  const unchanged = sides.length === 2 && (before && after ? before.digest === after.digest : known?.new?.same === true && !!known.old);
+  // The sizes answer (or, for Git LFS, the pointers) says so before either side loads, so the card is one picture from its first frame.
+  const unchanged = lfsUnchanged || (sides.length === 2 && (
+    before && after
+      ? before.digest === after.digest
+      : (known?.new?.same === true && !!known.old) || sides.every((side) => states[side].state === 'unchanged')
+  ));
   const comparable = sides.length === 2 && !unchanged && !!beforeSize && !!afterSize && states.old.state !== 'error' && states.new.state !== 'error';
   const mode = comparable ? settings.mode : 'side';
   const maxHeight = variant === 'all-files' ? ALL_FILES_IMAGE_MAX_HEIGHT : 640;
@@ -145,11 +161,17 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     };
   }, [wantDifferences, diffKey]);
 
-  let shown: 'preview' | 'fallback' | 'too-large' = snapshotId ? 'preview' : 'fallback';
+  let shown: 'preview' | 'fallback' | 'too-large' = snapshotId && !allFailing ? 'preview' : 'fallback';
   if (shown === 'preview' && errors.length === sides.length) {
-    if (errors.every((e) => e.error.reason === 'not-image')) shown = 'fallback';
+    if (lfs || errors.every((e) => e.error.reason === 'not-image')) shown = 'fallback';
     else if (tooLargeFallback && errors.every((e) => e.error.reason === 'too-large' && !(e.error as { width?: number }).width)) shown = 'too-large';
   }
+  // Reported only once settled (a side shown, or the fallback), so a card that
+  // remounts while loading never hides a pointer diff it already gave back.
+  const previewSettled = shown !== 'preview' || lfsUnchanged || loaded.length > 0 || sides.some((side) => states[side].state === 'unchanged');
+  useEffect(() => {
+    if (previewSettled) onPreviewChange?.(shown === 'preview');
+  }, [shown, previewSettled, onPreviewChange]);
 
   const heightChangeRef = React.useRef(onHeightChange);
   heightChangeRef.current = onHeightChange;
@@ -183,7 +205,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   if (shown === 'too-large') return <>{tooLargeFallback}</>;
 
   const sideLabel = (side: ReviewImageSide) => (unchanged ? 'Image' : status === 'added' ? 'Added' : status === 'deleted' ? 'Deleted' : side === 'old' ? 'Before' : 'After');
-  const reserve = layout ? undefined : { height: Math.min(maxHeight, 160) };
+  const reserve = layout ? undefined : { height: Math.min(maxHeight, IMAGE_LOADING_BOX_HEIGHT) };
   // Placeholders take exactly the room the loaded picture (or its error line) will.
   const scrollbar = scrollbarThickness();
   const boxHeight = (columnWidth: number) => (layout ? imageViewportHeight(layout.stage, columnWidth, maxHeight, scrollbar) : 0);
@@ -194,7 +216,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     const label = sideLabel(side);
     return (
       <figure key={side} className="m-0 min-w-0" data-image-side={side}>
-        {image && layout ? (
+        {lfsUnchanged || state.state === 'unchanged' ? null : image && layout ? (
           <SinglePane
             image={stageImage(side, image, label)}
             side={side}
@@ -241,7 +263,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             {label}: {describeImageError(state.error)}
           </p>
         ) : (
-          <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
+          <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, IMAGE_LOADING_BOX_HEIGHT) }} aria-label="Loading image" />
         )}
         {/* One line: its pieces are unbreakable and nothing between them is a break opportunity. */}
         <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
