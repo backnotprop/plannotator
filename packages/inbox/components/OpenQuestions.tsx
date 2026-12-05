@@ -375,6 +375,24 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         ? popup?.querySelector<HTMLElement>('[data-open-question]:not([data-disabled])')
         : popup?.querySelector<HTMLElement>('[data-open-questions-skip-mode]');
     target?.focus();
+    if (where !== 'skip' || !target || !popup) return;
+    // Back at rest, the menu can move focus a frame or two later to the item now where Apply was (the last row's
+    // third, Work and decisions, by its index or under a resting pointer): "Skip…" keeps it for those frames, until
+    // the person presses a key or presses the pointer.
+    let frames = 0;
+    let frame = requestAnimationFrame(function hold() {
+      if (!target.isConnected || !popup.contains(document.activeElement)) return;
+      if (document.activeElement !== target) target.focus();
+      if (++frames < 6) frame = requestAnimationFrame(hold);
+    });
+    const stop = () => cancelAnimationFrame(frame);
+    popup.addEventListener('keydown', stop, { capture: true, once: true });
+    popup.addEventListener('pointerdown', stop, { capture: true, once: true });
+    return () => {
+      stop();
+      popup.removeEventListener('keydown', stop, { capture: true });
+      popup.removeEventListener('pointerdown', stop, { capture: true });
+    };
   }, [selecting, open]);
 
   return (
