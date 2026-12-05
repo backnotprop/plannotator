@@ -4,10 +4,13 @@
  * a reload. Failures to catch: giving up after a failed read; reading again
  * after the page left or after the Inbox refused the page; reading once more
  * when another read already brought the list; a refusal read as a failure
- * worth retrying, or a dropped connection read as a refusal.
+ * worth retrying, or a dropped connection read as a refusal; a read with no
+ * answer on a slow link shown as a failure before the reads have failed for
+ * LIST_QUIET_FAIL_MS, or a refusal kept quiet.
  */
 import { expect, test } from 'bun:test';
-import { FIRST_LIST_RETRY_MS, listReadRefused, readFirstList } from './firstListRead';
+import { FIRST_LIST_RETRY_MS, listFailureShows, listReadRefused, readFirstList } from './firstListRead';
+import { LIST_QUIET_FAIL_MS } from './listRead';
 
 function world(answers: (string | null)[]) {
   const waits: number[] = [];
@@ -88,4 +91,16 @@ test('only the Inbox\'s own refusal stops the retries', () => {
   expect(listReadRefused({ status: 429 })).toBe(false);
   expect(listReadRefused({ status: 408 })).toBe(false);
   expect(listReadRefused(null)).toBe(false);
+});
+
+test('a failed list read shows at once only when refused; otherwise once the reads have failed for LIST_QUIET_FAIL_MS', () => {
+  const since = 1_000_000;
+  const dropped = new TypeError('Failed to fetch');
+  // A slow link: no answer, or a server error, stays quiet while the reads go on.
+  expect(listFailureShows(dropped, since, since)).toBe(false);
+  expect(listFailureShows({ status: 503 }, since, since + LIST_QUIET_FAIL_MS - 1)).toBe(false);
+  // Failing that long: shown.
+  expect(listFailureShows(dropped, since, since + LIST_QUIET_FAIL_MS)).toBe(true);
+  // The Inbox refused the page: shown at once, no retry changes it.
+  expect(listFailureShows({ status: 403 }, since, since)).toBe(true);
 });

@@ -43,8 +43,15 @@ export const listGridAsked = (): boolean => gridAsked;
  * A list read with nothing arriving for this long fails (api.ts `getWithin`): a held connection (a phone back from
  * sleep over the tailnet, a proxy that keeps a dead socket) never answers, and a refresh waiting on it would swallow
  * every pull to refresh and Inbox click after it (App.tsx `refreshInbox` waits for the read it started).
+ *
+ * 30 s: it counts only silence (every chunk that arrives starts it again), so a slow
+ * link that delivers a big list over many seconds is never cut off; a read waiting on a satellite link's connection
+ * setup and a browser's queue of reads ahead of it got close to 12 s of silence and failed again and again.
  */
-export const LIST_READ_MS = 12_000;
+export const LIST_READ_MS = 30_000;
+
+/** How long list reads may fail quietly (retried, the window says it is loading) before the failure shows. */
+export const LIST_QUIET_FAIL_MS = 45_000;
 
 /** Lists kept to put a change together with: the newest few, for reads that were out at once. */
 const KEPT_LISTS = 4;
