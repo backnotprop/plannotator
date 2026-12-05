@@ -10,6 +10,7 @@ import { GuideOverview } from './GuideOverview';
 import { GUIDE_EAGER_MOUNT_MAX_FILES, GuideViewportProvider } from './GuideViewportManager';
 import { GuideGlobalCommentButton, GuideGlobalCommentList } from './GuideGlobalComments';
 import { GuideHeading } from './GuideHeading';
+import { CollapseAllKeepsPlace } from './CollapseAllKeepsPlace';
 
 interface GuideViewProps {
   guide: CodeGuideData;
@@ -130,7 +131,21 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const externalRevealTarget: GuideFileScrollTarget | null = host.revealFile
     ? { filePath: host.revealFile.path, token: host.revealFile.token, ...(host.revealFile.lines ? { lines: host.revealFile.lines } : {}) }
     : null;
-  const revealTarget = externalRevealTarget ?? localRevealTarget;
+  const shownRevealTarget = externalRevealTarget ?? localRevealTarget;
+  // A search match's reveal (below) is marked `match` when it comes back, so that a file whose renderer is drawn
+  // already leaves the reader's place to that renderer's jump to the matched line (GuideFileCard).
+  const shownRevealKey = shownRevealTarget ? `${shownRevealTarget.token}:${shownRevealTarget.filePath}` : null;
+  const shownRevealKeyRef = useRef(shownRevealKey);
+  shownRevealKeyRef.current = shownRevealKey;
+  const searchRevealRef = useRef<{ path: string; after: string | null } | null>(null);
+  const matchRevealKeyRef = useRef<string | null>(null);
+  const searchReveal = searchRevealRef.current;
+  if (searchReveal && shownRevealKey !== searchReveal.after) {
+    searchRevealRef.current = null;
+    matchRevealKeyRef.current = shownRevealTarget?.filePath === searchReveal.path ? shownRevealKey : null;
+  }
+  const revealTarget =
+    shownRevealTarget && shownRevealKey === matchRevealKeyRef.current ? { ...shownRevealTarget, match: true } : shownRevealTarget;
 
   useEffect(() => {
     if (!revealTarget) return;
@@ -159,6 +174,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const activeSearchMatch = host.activeSearchMatch;
   useEffect(() => {
     if (!activeSearchMatch) return;
+    searchRevealRef.current = { path: activeSearchMatch.filePath, after: shownRevealKeyRef.current };
     handleRequestReveal(activeSearchMatch.filePath);
   }, [activeSearchMatch?.id, activeSearchMatch?.filePath, handleRequestReveal]);
 
@@ -395,6 +411,8 @@ export const GuideView: React.FC<GuideViewProps> = ({
           />
         )}
       </div>
+      {/* After the chapters: it puts the place back once every file box below has taken its new height. */}
+      <CollapseAllKeepsPlace collapseAll={fit ? host.collapseAll : undefined} rootRef={viewRef} />
     </GuideViewportProvider>
   );
 };

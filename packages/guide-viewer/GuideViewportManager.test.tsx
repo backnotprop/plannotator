@@ -699,7 +699,13 @@ describe('a jump', () => {
     shell.getBoundingClientRect = () => new DOMRectReadOnly(0, targetTop, 1_000, 300);
     return {
       calls,
-      jump: (options?: { instant?: boolean }) => act(async () => jump(options)),
+      scroller,
+      /** `then`: what else happens in the same task as the jump, before any frame. */
+      jump: (options?: { instant?: boolean }, then?: () => void) =>
+        act(async () => {
+          jump(options);
+          then?.();
+        }),
       moveTarget: (top: number) => {
         targetTop = top;
       },
@@ -775,6 +781,21 @@ describe('a jump', () => {
     view.moveTarget(300);
     await view.frames(4);
     expect(view.top()).toBe(300);
+  });
+
+  // Guards a search match in the review app's full-height guide: the file's renderer moves the page to the matched line
+  // in the frame after the reveal's jump to the file, which can come before the landing's first look.
+  test.skipIf(!hasDom)('the page moved by someone else before the first frame lets the jump go', async () => {
+    const view = await setup(5_000);
+    let scrollTop = 0;
+    Object.defineProperty(view.scroller, 'scrollTop', { configurable: true, get: () => scrollTop, set: (top: number) => { scrollTop = top; } });
+    await view.jump({ instant: true }, () => {
+      scrollTop = 24_000;
+      view.moveTarget(-23_000);
+    });
+    await view.frames(4);
+    expect(view.top()).toBe(-23_000);
+    expect(view.calls).toEqual(['instant']);
   });
 
   test.skipIf(!hasDom)('once settled the jump lets go: a later height change is not pulled back', async () => {
