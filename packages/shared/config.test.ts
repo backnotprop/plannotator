@@ -1419,6 +1419,15 @@ describe("experimental features", () => {
     expect(parseExperimentalEnv("grid", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
   });
 
+  test("the thread pane (Work and decisions) is off by default: named thread-pane in the env var, saved as experimental.threadPane", () => {
+    expect(resolveExperimental({}, "thread-pane", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { threadPane: true } }, "thread-pane", {})).toBe(true);
+    expect(resolveExperimental({}, "thread-pane", { PLANNOTATOR_EXPERIMENTAL: "grid, Thread-Pane" })).toBe(true);
+    expect(resolveExperimental({ experimental: { threadPane: true } }, "thread-pane", { PLANNOTATOR_EXPERIMENTAL: "-thread-pane" })).toBe(false);
+    // Another feature's switch is not this one's.
+    expect(resolveExperimental({ experimental: { swarm: true } }, "thread-pane", { PLANNOTATOR_EXPERIMENTAL: "swarm" })).toBe(false);
+  });
+
   test("decision mode is no longer an experimental feature: PLANNOTATOR_EXPERIMENTAL does not name it", () => {
     expect(Object.keys(EXPERIMENTAL_FEATURES)).not.toContain("decision-mode");
     // The env var's old name is ignored like any unknown name.

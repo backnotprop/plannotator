@@ -39,6 +39,14 @@ export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'back';
  */
 export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [[], ['tight'], ['tight', 'count'], ['tight', 'count', 'pane'], ['tight', 'count', 'pane', 'back']];
 
+/**
+ * The ways a bar tries: a bar with no thread pane button (the switch off, or a thread that does not offer the pane)
+ * has no `pane` step, so it gives way, and says so in `data-fit`, exactly as before the button came.
+ */
+export function headFitsFor(paneButton: boolean): readonly (readonly PhoneHeadStep[])[] {
+  return paneButton ? PHONE_HEAD_FITS : PHONE_HEAD_FITS.filter((fit) => !fit.includes('pane') || fit.includes('back')).map((fit) => fit.filter((step) => step !== 'pane'));
+}
+
 /** The least of a long way-back label (a project's name) shown before it goes: about six letters at 16 px. */
 export const BACK_LABEL_FLOOR = 56;
 
@@ -118,14 +126,15 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
 export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
   if (head.getBoundingClientRect().width <= 0) return null;
   head.removeAttribute('data-subject-off');
+  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null);
   const tryEach = (withSubject: boolean) =>
-    PHONE_HEAD_FITS.find((candidate) => {
+    fits.find((candidate) => {
       draw(head, candidate);
       const measured = measure(head);
       return phoneHeadFits(withSubject ? measured : { ...measured, subject: null });
     });
   // No way leaves the subject room: it is not drawn, and the controls keep the most they can ("Inbox" whole).
-  const fit = tryEach(true) ?? tryEach(false) ?? PHONE_HEAD_FITS[PHONE_HEAD_FITS.length - 1]!;
+  const fit = tryEach(true) ?? tryEach(false) ?? fits[fits.length - 1]!;
   draw(head, fit);
   const subject = subjectOf(head);
   head.toggleAttribute('data-subject-off', subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));

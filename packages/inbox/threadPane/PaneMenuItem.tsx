@@ -7,6 +7,7 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { ListCheckGlyph } from './ListCheckGlyph';
+import { useThreadPaneSwitch } from './threadPaneOn';
 
 /** The bar's header button when the bar gave it away, else null. */
 export function givenAwayPaneButton(head: Element | null | undefined): HTMLButtonElement | null {
@@ -15,12 +16,14 @@ export function givenAwayPaneButton(head: Element | null | undefined): HTMLButto
 }
 
 export function PaneMenuItem({ trigger }: { trigger: RefObject<HTMLElement | null> }) {
+  // Experimental, off by default (threadPaneOn.ts): off, the bar is not even read.
+  const switchOn = useThreadPaneSwitch();
   // The sheet's items mount as it opens: read the bar then, before paint, never while it is open.
   const [shown, setShown] = useState<{ label: string | undefined } | null>(null);
   useLayoutEffect(() => {
-    const button = givenAwayPaneButton(trigger.current?.closest('.ib-phead'));
+    const button = switchOn ? givenAwayPaneButton(trigger.current?.closest('.ib-phead')) : null;
     setShown(button ? { label: button.getAttribute('aria-label') ?? undefined } : null);
-  }, [trigger]);
+  }, [trigger, switchOn]);
   if (!shown) return null;
   return (
     <Menu.Item

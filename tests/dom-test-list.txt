@@ -145,6 +145,7 @@ packages/inbox/threadPulls/ThreadPulls.test.tsx
 packages/inbox/threadPulls/PullActions.test.tsx
 packages/inbox/threadSteps.test.tsx
 packages/inbox/threadPane/threadPane.test.tsx
+packages/inbox/threadPane/threadPaneSettings.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
 packages/inbox/decisionCardContract.test.tsx

@@ -25,6 +25,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 import { openActionState, openItemsHeading, openItemsLabel, openQuestionsShown, openQuestionState, placeOf, reaskItemLabel, skipAllCandidates, skipSelection, skipToggledAnswer, threadOpenActions, threadOpenQuestions } from './openQuestions';
+import { adoptThreadPaneOn } from './threadPane/threadPaneOn';
 import { footFitCandidates, footFitCandidatesWithSteps, footRowOpenQuestionsForm, footRowTokens, onOneLine, onOneRow, openQuestionsFormText, pillHitsButtons } from './footFit';
 
 const hasDom = typeof document !== 'undefined';
@@ -322,6 +323,8 @@ let savedFetch: typeof fetch;
 
 beforeEach(() => {
   if (!hasDom) return;
+  // Work and decisions (experimental, off by default) on: its way in is the list's last item (switched off: threadPane/threadPane.test.tsx).
+  adoptThreadPaneOn(true);
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
@@ -339,6 +342,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  adoptThreadPaneOn(false);
 });
 
 async function settle() {

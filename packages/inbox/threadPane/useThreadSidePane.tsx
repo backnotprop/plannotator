@@ -5,6 +5,7 @@
  * prompts are left out of Waiting on you and Decided. Not open on a new thread (whether it is open is not kept); the
  * tab last used is (paneMemory.ts). A file or the other pane beside the thread closes it, and opening it closes them;
  * so does anything covering the thread (Artifacts, a guided review), and a thread with nothing left for it.
+ * Experimental, off by default (threadPaneOn.ts): off, it builds nothing and hands ThreadPane nothing to place.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -14,7 +15,8 @@ import { usePaneScope } from '../panes/scope';
 import { isEditableTarget } from '../shortcuts/guards';
 import { Tip } from '../components/Tip';
 import { ListCheckGlyph } from './ListCheckGlyph';
-import { THREAD_PANE_SHOWN, keepPaneTab, paneTabFor, readPaneTab } from './paneMemory';
+import { keepPaneTab, paneTabFor, readPaneTab } from './paneMemory';
+import { useThreadPaneSwitch } from './threadPaneOn';
 import { ThreadSidePane, type PaneFocus } from './ThreadSidePane';
 import { usePaneKeepsPlace } from './usePaneKeepsPlace';
 
@@ -105,18 +107,21 @@ export function useThreadSidePane(input: {
   body: RefObject<HTMLElement | null>;
 }): { button: ReactNode; pane: ReactNode; into: (tab: ThreadPaneTab) => (() => void) | null; sig: string } {
   const { messages, phone, fileOpen, jumpTo, host, other } = input;
+  // Experimental, off by default (threadPaneOn.ts). Off: nothing is compared or built, and nothing of the pane is drawn.
+  const switchOn = useThreadPaneSwitch();
   // Built again only when what it reads changed: the foot's lists are new arrays on every render of the thread, so
   // they are kept as the held ones while equal.
   const held = useRef<{ questions: ThreadPaneInput['open']['questions']; actions: ThreadPaneInput['open']['actions']; shown: boolean; lists: ThreadPaneInput['checklist']['lists'] } | null>(null);
-  const reads = replaceEqualDeep(held.current, { questions: input.open.questions, actions: input.open.actions, shown: input.checklist.shown, lists: input.checklist.lists });
+  const reads = switchOn ? replaceEqualDeep(held.current, { questions: input.open.questions, actions: input.open.actions, shown: input.checklist.shown, lists: input.checklist.lists }) : null;
   held.current = reads;
   const shownModel = useMemo(() => {
+    if (!reads) return null;
     const model = threadPaneModel({ messages, open: { questions: reads.questions, actions: reads.actions }, checklist: { shown: reads.shown, lists: reads.lists } });
     const waiting = model.waiting.items.filter((item) => !item.permission);
     const decided = model.decided.items.filter((item) => !item.permission);
     return { tabs: model.tabs, working: model.working, waiting, decided, offered: model.working.lists.length > 0 || waiting.length > 0 || decided.length > 0 };
   }, [messages, reads]);
-  const offered = THREAD_PANE_SHOWN && shownModel.offered;
+  const offered = shownModel?.offered === true;
 
   // Open on a tab, for one thread: another thread starts closed.
   const [state, setState] = useState<{ thread: string; tab: ThreadPaneTab } | null>(null);
@@ -129,7 +134,7 @@ export function useThreadSidePane(input: {
     if (fileOpen) setState(null);
   }, [fileOpen]);
   const openOn = tab !== null && offered;
-  const shownTab: ThreadPaneTab | null = openOn ? (shownModel.tabs.includes(tab) ? tab : paneTabFor(shownModel.tabs, shownModel.waiting.length, null)) : null;
+  const shownTab: ThreadPaneTab | null = openOn && shownModel ? (shownModel.tabs.includes(tab) ? tab : paneTabFor(shownModel.tabs, shownModel.waiting.length, null)) : null;
 
   /**
    * Focus moves into the pane only on the person's own way in (`ask`, once each); a pane drawn again (beside ↔ over
@@ -177,7 +182,7 @@ export function useThreadSidePane(input: {
     [phone, covers, jumpTo],
   );
 
-  if (!offered) return { button: null, pane: null, into: () => null, sig: '' };
+  if (!offered || !shownModel) return { button: null, pane: null, into: () => null, sig: '' };
   // As the foot's button counts: a question picked in the draft is listed, not counted.
   const waitingCount = threadPaneWaitingCount(shownModel.waiting);
   const button = (

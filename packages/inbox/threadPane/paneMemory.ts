@@ -1,11 +1,5 @@
 import type { ThreadPaneTab } from '@plannotator/shared/inbox/thread-pane';
 
-/**
- * Whether the window offers the thread pane ("Work and decisions") at all. Shown to everyone for now (the button only
- * on a thread the model offers). To put it behind a switch, make this one line read it.
- */
-export const THREAD_PANE_SHOWN = true;
-
 /** The tab the person last used, kept in this browser across threads and reloads. Whether the pane is open is not kept. */
 const TAB_KEY = 'plannotator-inbox-thread-pane-tab';
 const TABS: readonly ThreadPaneTab[] = ['working', 'waiting', 'decided'];

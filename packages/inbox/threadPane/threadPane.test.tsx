@@ -25,7 +25,9 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import * as paneModel from '@plannotator/shared/inbox/thread-pane';
+import { adoptThreadPaneOn } from './threadPaneOn';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -40,6 +42,8 @@ const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as t
 const { useThreadSidePane } = (hasDom ? await import('./useThreadSidePane') : {}) as typeof import('./useThreadSidePane');
 
 const TAB_KEY = 'plannotator-inbox-thread-pane-tab';
+/** Each build of the pane's model (it still builds it). */
+const modelBuilt = spyOn(paneModel, 'threadPaneModel');
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-12-01T09:00:00.000Z' };
 const CLAUDE: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null };
 const CODEX: Extract<InboxAuthor, { kind: 'agent' }> = { kind: 'agent', host: 'codex', session: 'ses_b', name: null };
@@ -131,6 +135,8 @@ let steps: InboxStepsWire[] = [LIST];
 
 beforeEach(() => {
   if (!hasDom) return;
+  // Experimental, off by default: every test here but the switch's own runs with it on.
+  adoptThreadPaneOn(true);
   localStorage.removeItem(TAB_KEY);
   steps = [LIST];
   savedFetch = globalThis.fetch;
@@ -152,6 +158,8 @@ afterEach(() => {
   host = null;
   globalThis.fetch = savedFetch;
   localStorage.removeItem(TAB_KEY);
+  adoptThreadPaneOn(false);
+  modelBuilt.mockClear();
 });
 
 async function settle(times = 4) {
@@ -763,4 +771,53 @@ test.skipIf(!hasDom)('a part of the thread drawn while the pane covers it is out
   await press(q('[data-thread-pane-back]'));
   expect(late.hasAttribute('inert')).toBe(false);
   late.remove();
+});
+
+/** Anything of the pane in the page: its button, the pane, and each way in. */
+const anyOfThePane = () => document.querySelector('[data-thread-pane-button], .ib-tp-btn, [data-thread-pane], [data-open-questions-pane], [data-steps-pane], [data-thread-pane-menu-item]');
+
+test.skipIf(!hasDom)("switched off (everyone's default): no header button, no way in from the open questions list or the checklist, no remembered tab reopening it, and no model built; turned on, it is all there at once; off again, the open pane goes", async () => {
+  adoptThreadPaneOn(false);
+  // A tab used before (the pane was on once): it opens nothing by itself.
+  localStorage.setItem(TAB_KEY, 'decided');
+  await render(THREAD);
+  expect(anyOfThePane()).toBeNull();
+  // The foot's two lists are as they were before the pane: the open questions list ends with "Skip…".
+  await press(q('section.ib-pane [data-steps-button]'));
+  expect(q('[data-steps-panel]')).not.toBeNull();
+  expect(anyOfThePane()).toBeNull();
+  escape(q('[data-steps-panel]')!);
+  await settle();
+  await press(q('section.ib-pane [data-open-questions]'));
+  const items = [...document.querySelectorAll<HTMLElement>('[data-open-questions-list] [role="menuitem"]')];
+  expect(items.length > 0 && items.at(-1)!.hasAttribute('data-open-questions-skip-mode')).toBe(true);
+  expect(anyOfThePane()).toBeNull();
+  escape(q('[data-open-questions-list]')!);
+  await settle();
+  // Nothing of the pane was built for the thread, render after render.
+  expect(modelBuilt).not.toHaveBeenCalled();
+
+  // Turned on (Settings, another window, a linked computer): the button comes without a reload.
+  act(() => adoptThreadPaneOn(true));
+  await settle();
+  expect(modelBuilt).toHaveBeenCalled();
+  expect(paneButton()?.getAttribute('aria-label')).toBe('Work and decisions, 1 waiting on you');
+  await press(paneButton());
+  expect(selectedTab()).toBe('decided');
+  // Off again while it is open: the pane and the button go.
+  act(() => adoptThreadPaneOn(false));
+  await settle();
+  expect(anyOfThePane()).toBeNull();
+});
+
+test.skipIf(!hasDom)("switched off on a phone: no item in the ⋯ sheet, even on a bar that would have given the button away", async () => {
+  adoptThreadPaneOn(false);
+  await render(THREAD, { phone: true });
+  expect(anyOfThePane()).toBeNull();
+  // As a narrow bar's fit would have it with the switch on (happy-dom lays nothing out, so it is set by hand).
+  q('section.ib-pane .ib-phead')!.setAttribute('data-fit', 'tight count pane');
+  await press(q('section.ib-pane [data-thread-more]'));
+  expect(q('[data-thread-menu]')).not.toBeNull();
+  expect(anyOfThePane()).toBeNull();
+  expect(modelBuilt).not.toHaveBeenCalled();
 });
