@@ -33,7 +33,7 @@
  * did not touch is still sent as before. The Worker accepts every version in
  * USAGE_SCHEMA_VERSIONS, each complete against its own list, so releases from
  * before a bump keep counting; it ships before a release that sends the new
- * version (apps/telemetry/README.md, "Adding a fact").
+ * version (apps/telemetry/README.md, "Report versions").
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
  */

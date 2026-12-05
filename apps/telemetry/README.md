@@ -58,7 +58,7 @@ A version-1 fact's `0` count is not stored: it is that day's `daily_usage_report
 
 ```sh
 # Per day, how many Inbox reports had each experimental switch on (1) and off (0); older releases' reports are not in these rows.
-bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, fact, value, n FROM daily_usage WHERE fact IN ('inbox.caps.grid', 'inbox.caps.swarm', 'inbox.caps.coordinator', 'inbox.caps.thread_pane') ORDER BY day, fact, value"
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, fact, value, n FROM daily_usage WHERE fact IN ('inbox.caps.swarm', 'inbox.caps.coordinator', 'inbox.caps.thread_pane') ORDER BY day, fact, value"
 ```
 
 ### Report versions
