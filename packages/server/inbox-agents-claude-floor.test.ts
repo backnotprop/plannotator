@@ -115,13 +115,13 @@ test("the claude asked is the one in the version environment (launch's), not the
   claudeAnswers("2.1.280 (Claude Code)");
   const current = join(fake.root, "local-bin");
   claudeAnswers(`${CLAUDE_CODE_MOD_MIN_VERSION} (Claude Code)`, current);
-  const launchEnv = environmentWith(`${current}:/usr/bin:/bin`);
+  const launchEnv = environmentWith(`${current}:${fake.systemBin}`);
   expect(await inboxAgentReach("claude-code", options({ claudeCodeVersionEnvironment: () => launchEnv }))).toMatchObject({ on: true, state: "connected" });
   // And the other way round: an old one only launch would start is what counts.
   const old = join(fake.root, "old-bin");
   claudeAnswers("2.1.280 (Claude Code)", old);
-  const oldEnv = environmentWith(`${old}:/usr/bin:/bin`);
-  expect(await inboxAgentReach("claude-code", options({ environment: environmentWith("/usr/bin:/bin"), claudeCodeVersionEnvironment: async () => oldEnv }))).toMatchObject({
+  const oldEnv = environmentWith(`${old}:${fake.systemBin}`);
+  expect(await inboxAgentReach("claude-code", options({ environment: environmentWith(fake.systemBin), claudeCodeVersionEnvironment: async () => oldEnv }))).toMatchObject({
     state: "not_connected",
   });
 });

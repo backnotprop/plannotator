@@ -1541,6 +1541,63 @@ export const AGENTS: Agent[] = [
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
   {
+    // The agent in VS Code's chat (GitHub Copilot). Not Plannotator for VS Code (apps/vscode-extension), which opens
+    // reviews in an editor tab and has nothing to do with the Inbox.
+    slug: 'vscode',
+    name: 'VS Code',
+    tier: 'mcp',
+    lede: 'The agent in VS Code’s chat reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · connected for you',
+    inbox: {
+      tool: mcpTool('`plannotator inbox` runs `code --add-mcp` for you, which adds one `plannotator-inbox` server to VS Code’s user `mcp.json`.', 'AG (vscode)'),
+      reply: notWoken('WAKE (vscode not in it)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no plan hook for VS Code’s chat'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for VS Code’s chat. You can run `plannotator review` in a terminal.', src: 'apps/ has no VS Code chat integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for VS Code’s chat. You can run `plannotator annotate` in a terminal.', src: 'apps/ has no VS Code chat integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The terminal says `Connected VS Code … to the Inbox`. Settings → Agents lists VS Code through `MCP server`.'),
+    ],
+    other: [
+      { title: 'Install in VS Code', steps: [{ do: 'Settings → Agents in the Inbox has an Install in VS Code link under `Not found on this computer`.' }] },
+      { title: 'Connect the Inbox yourself', steps: [{ do: 'Run it in a terminal.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
+      {
+        title: 'On Windows',
+        steps: [
+          { do: 'Install Plannotator from PowerShell.', code: INSTALL_WIN },
+          { do: 'Plannotator doesn’t connect VS Code for you on Windows: Settings → Agents lists it as `Connect yourself`. Open `Not found on this computer` at the foot of the list and use Install in VS Code.' },
+        ],
+      },
+    ],
+    check: readCheck('VS Code’s chat'),
+    trouble: [
+      {
+        symptom: 'Settings → Agents says `Not found on this computer`',
+        fix: 'The Inbox looks for the `code` command on your `PATH`. In VS Code run Shell Command: Install ‘code’ command in PATH from the Command Palette, or use Install in VS Code.',
+        src: 'AG (vscode)',
+      },
+      {
+        symptom: '`plannotator inbox` says it couldn’t connect VS Code',
+        fix: 'It prints why. It tries again once VS Code or Plannotator is updated, or when you turn VS Code on in Settings → Agents. To connect it now follow Connect the Inbox yourself under Other ways.',
+        src: 'packages/server/inbox-agents.ts formatConnectReport, install_failed',
+      },
+      dockPath,
+      neverWoken('VS Code’s chat'),
+    ],
+    limits: [
+      { text: 'Plannotator for VS Code is a different extension. It opens plan and code reviews in an editor tab for agents that run in VS Code’s terminal. It doesn’t connect VS Code’s chat to the Inbox.', src: 'apps/vscode-extension/README.md' },
+      { text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to VS Code.', src: 'apps/hook/server/cli.ts' },
+      { text: 'In WSL, and in a terminal of a remote window (Remote-SSH, a dev container), `code` can’t add a server that works there, so Plannotator leaves VS Code to you: add `plannotator-inbox` with VS Code’s MCP: Add Server command.', src: 'packages/server/inbox-agents-vscode.ts' },
+    ],
+    examples: ['Ask VS Code’s chat to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
+  {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
@@ -1560,7 +1617,7 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Devin Desktop and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('Devin Desktop, VS Code and the Claude app are connected if it finds them. Zed, JetBrains and Goose are never changed.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [

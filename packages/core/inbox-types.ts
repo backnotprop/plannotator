@@ -3251,8 +3251,10 @@ export function inboxRowsSaved(rows: InboxRowsOption[] | null, savedUnder: unkno
 /**
  * The agents the Inbox connects itself to on `plannotator inbox` (the
  * approved "inbox-agent-awareness" design; packages/server/inbox-agents.ts).
- * Terminal agents and the Claude desktop app; editors keep their one-click
- * link or snippet in Settings and are never written to automatically.
+ * Terminal agents, the Claude desktop app, and the editors with an entry in
+ * AGENT_SPECS (Cursor, Devin Desktop, Antigravity, VS Code through its
+ * `code --add-mcp`); Zed, JetBrains and Goose keep their one-click link or
+ * snippet in Settings and are never written to automatically.
  */
 export type InboxAgentId =
   | "claude-code"
@@ -3272,7 +3274,8 @@ export type InboxAgentId =
   | "openclaw"
   | "hermes"
   | "antigravity"
-  | "claude-app";
+  | "claude-app"
+  | "vscode";
 
 export const INBOX_AGENT_IDS: readonly InboxAgentId[] = [
   "claude-code",
@@ -3293,6 +3296,7 @@ export const INBOX_AGENT_IDS: readonly InboxAgentId[] = [
   "hermes",
   "antigravity",
   "claude-app",
+  "vscode",
 ];
 
 export const INBOX_AGENT_LABELS: Readonly<Record<InboxAgentId, string>> = {
@@ -3314,6 +3318,7 @@ export const INBOX_AGENT_LABELS: Readonly<Record<InboxAgentId, string>> = {
   hermes: "Hermes Agent",
   antigravity: "Antigravity",
   "claude-app": "Claude app",
+  vscode: "VS Code",
 };
 
 /** "Codex", "Codex and Amp", "Codex, Amp and Pi". */

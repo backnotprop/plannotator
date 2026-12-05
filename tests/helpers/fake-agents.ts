@@ -3,8 +3,9 @@
  * inbox-agents.ts). A test makes a scratch root with a `home/` and a `bin/`
  * of fakes, and runs everything with HOME, XDG_CONFIG_HOME, CODEX_HOME,
  * CLAUDE_CONFIG_DIR, PI_CODING_AGENT_DIR and OPENCODE_CONFIG_DIR pointing
- * inside it and PATH = that `bin/` plus /usr/bin:/bin. The real agent CLIs are
- * never run and the real home is never touched.
+ * inside it and PATH = that `bin/` plus /usr/bin and /bin without any agent or
+ * editor CLI (agentFreeSystemBin). The real agent CLIs are never run and the
+ * real home is never touched.
  *
  * Each fake records its argv (one JSON line per call in `calls.log`) and
  * does what its real CLI's `mcp add` / `mcp remove` does to its config file,
@@ -22,17 +23,62 @@
  * process's own runtime (`process.execPath`).
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AGENT_CLIS } from "../e2e/agent-cli-stubs";
 
-export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp"] as const;
+export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp", "code"] as const;
 export type FakeAgentBin = (typeof FAKE_AGENT_BINS)[number];
+
+/**
+ * Agent and editor CLIs the Inbox looks up on PATH (the e2e stubs' list, which a guard keeps whole): never
+ * resolvable from a test's PATH unless the test installs the fake. A package manager can put the real one in /usr/bin (VS Code's .deb and .rpm install /usr/bin/code).
+ */
+export const HIDDEN_HOST_CLIS: readonly string[] = [...new Set<string>([...AGENT_CLIS, ...FAKE_AGENT_BINS, "windsurf", "code-insiders", "codium"])];
+
+/**
+ * A folder of links to everything in /usr/bin and /bin (`from`) except HIDDEN_HOST_CLIS, made under `root`: a
+ * test's PATH has the system's tools (sh, ps, git, openssl, …) but never a real agent CLI.
+ */
+export function agentFreeSystemBin(root: string, from: readonly string[] = ["/usr/bin", "/bin"]): string {
+  const dir = join(root, "system-bin");
+  mkdirSync(dir, { recursive: true });
+  const hidden = new Set(HIDDEN_HOST_CLIS);
+  const seen = new Set<string>();
+  for (const system of from) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(system);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (hidden.has(name) || seen.has(name)) continue;
+      seen.add(name);
+      symlinkSync(join(system, name), join(dir, name));
+    }
+  }
+  return dir;
+}
+
+let sharedSystemBin: string | null = null;
+
+/** agentFreeSystemBin of the real /usr/bin and /bin, built once per test process and removed when it exits. */
+export function fakeSystemBin(): string {
+  if (sharedSystemBin && existsSync(sharedSystemBin)) return sharedSystemBin;
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-system-bin-")));
+  process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+  sharedSystemBin = agentFreeSystemBin(root);
+  return sharedSystemBin;
+}
 
 export interface FakeAgents {
   root: string;
   home: string;
   bin: string;
+  /** The system's tools without any agent or editor CLI (agentFreeSystemBin): for a test that builds its own PATH. */
+  systemBin: string;
   log: string;
   /** The environment every process of the test runs with. */
   env: Record<string, string>;
@@ -64,7 +110,7 @@ const args = process.argv.slice(3);
 if (process.env.FAKE_AGENT_PIDS) fs.writeFileSync(path.join(process.env.FAKE_AGENT_PIDS, String(process.pid)), JSON.stringify({ name, args }) + "\n");
 const list = (v) => (v || "").split(",").filter(Boolean);
 // Each real CLI's --version line.
-const versionOf = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 3000.15.14 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1" };
+const versionOf = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 3000.15.14 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1", code: "1.106.2\n1e3c50d64110be466c0b4a45222e81d2c9352888\narm64" };
 // The grandchild: a daemon an agent CLI leaves behind, holding the output it inherited.
 if (args[0] === "--fake-grandchild") setTimeout(() => {}, 30000);
 else start();
@@ -212,6 +258,20 @@ function main() {
     else finish();
     return;
   }
+  // code --add-mcp '<json>' (VS Code): the server, without its name, under "servers" in the default profile's
+  // mcp.json, in VS Code's user data folder as VS Code finds it (VSCODE_PORTABLE, VSCODE_APPDATA, the platform's own).
+  if (name === "code" && args[0] === "--add-mcp") {
+    const portable = process.env.VSCODE_PORTABLE;
+    const appData = process.env.VSCODE_APPDATA || (process.platform === "darwin" ? path.join(fakeHome, "Library", "Application Support") : process.platform === "win32" ? process.env.APPDATA : xdg);
+    const file = portable ? path.join(portable, "user-data", "User", "mcp.json") : path.join(appData, "Code", "User", "mcp.json");
+    const { name: server, ...entry } = JSON.parse(args[1]);
+    const config = readJson(file);
+    config.servers = Object.assign({}, config.servers, { [server]: entry });
+    if (!config.inputs) config.inputs = [];
+    writeJson(file, config);
+    process.stdout.write("Added MCP servers: " + server + "\n");
+    process.exit(0);
+  }
   if (args[0] !== "mcp") process.exit(0);
   switch (name) {
     case "codex": {
@@ -307,6 +367,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
   mkdirSync(pids, { recursive: true });
   const script = join(root, "fake-agent.js");
   writeFileSync(script, FAKE);
+  const systemBin = fakeSystemBin();
   const env: Record<string, string> = {
     HOME: home,
     USERPROFILE: home,
@@ -315,7 +376,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
     CLAUDE_CONFIG_DIR: join(home, ".claude"),
     PI_CODING_AGENT_DIR: join(home, ".pi", "agent"),
     OPENCODE_CONFIG_DIR: join(home, ".config", "opencode"),
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${bin}:${systemBin}`,
     TMPDIR: tmpdir(),
     FAKE_AGENT_LOG: log,
     FAKE_AGENT_PIDS: pids,
@@ -326,6 +387,7 @@ export function createFakeAgents(prefix = "plannotator-agents-"): FakeAgents {
     root,
     home,
     bin,
+    systemBin,
     log,
     env,
     install(...bins) {

@@ -136,6 +136,11 @@
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_AGENT_LABELS claude-app"
     },
+    "agent.vscode": {
+      "text": "VS Code",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_AGENT_LABELS vscode"
+    },
     "label.ack": {
       "text": "Looks good",
       "parts": [],
