@@ -1039,7 +1039,8 @@ export function createInboxLaunch(options: {
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
-      connector: host.connector,
+      // In Orca the chat's agent reaches the Inbox as it does from the background (a Codex through its Inbox MCP server).
+      connector: host === orca && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]!.connector : host.connector,
       restartable: !isAppOwned(launch),
       // In Rex its tab is the way in: no command opens it elsewhere.
       attachCommand: inRex ? null : host.attach(launch),

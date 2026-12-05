@@ -396,6 +396,24 @@ describe("Codex in Orca", () => {
     expect(t.launch.runOfMessage(root.id)?.orca).toMatchObject({ started: true });
   });
 
+  test("a chat's agent that never reached the Inbox: the line names what connects that agent, as from the background", async () => {
+    const causeOf = async (agent: "codex" | "claude-code") => {
+      const t = setup();
+      const root = await t.send("Fix the checkout total.", agent, "Checkout copy");
+      await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
+      // Its turn ended in Orca (the stand-in's chat reads "done") and the wait is over: the line is due.
+      t.clock.now += ORCA_CONNECT_WAIT_MS + 1000;
+      t.launch.runOfMessage(root.id);
+      const run = await until("the line", () => {
+        const line = t.launch.runOfMessage(root.id);
+        return line?.state === "failed" ? line : null;
+      });
+      return run.cause;
+    };
+    expect(await causeOf("codex")).toBe("Started, but not connected to the Inbox. Is Plannotator's Inbox MCP server on in that folder?");
+    expect(await causeOf("claude-code")).toBe("Started, but not connected to the Inbox. Is Plannotator's plugin on in that folder?");
+  });
+
   test("once the chat's Codex answers as its own thread, the message and a reply written meanwhile are that thread's, and the message reads delivered", async () => {
     const t = setup();
     const root = await t.send("Fix the checkout total.", "codex", "Checkout copy");

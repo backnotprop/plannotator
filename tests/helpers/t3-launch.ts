@@ -76,6 +76,8 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
   return {
     agent,
     name,
+    // Codex's own host's word for what connects it (inbox-launch-codex.ts).
+    ...(agent === "codex" ? { connector: "Inbox MCP server" } : {}),
     // An agent Rex can start in a tab (`rexCommands`): the command a tab would run, never run here.
     ...(rex ? { rexCommand: async () => ({ ok: true as const, session: `rex-${agent}`, ref: `rex-${agent}`, command: "true" }) } : {}),
     shellNames: [],
