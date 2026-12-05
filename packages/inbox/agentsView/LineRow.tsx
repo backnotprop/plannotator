@@ -101,7 +101,7 @@ export function LineRow(props: LineRowProps) {
     );
   }
   return (
-    <RowWithAction row={row} drawn={props.drawn} menu={props.menu} onMarkRead={picking ? undefined : props.onMarkRead} onMarkUnread={picking ? undefined : props.onMarkUnread} onSendNow={picking ? undefined : props.onSendNow}>
+    <RowWithAction row={row} drawn={props.drawn} menu={props.menu} picking={picking} onMarkRead={picking ? undefined : props.onMarkRead} onMarkUnread={picking ? undefined : props.onMarkUnread} onSendNow={picking ? undefined : props.onSendNow}>
       {picking && props.onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => props.onPick!(row, event)} />}
       {button}
       <BadgeWords row={row} id={wordsId} />
