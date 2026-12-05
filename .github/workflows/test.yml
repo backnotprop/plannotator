@@ -14,6 +14,9 @@ on:
   pull_request:
     branches:
       - main
+    # The default three, plus ready_for_review: the draft-lanes trial below
+    # starts the unit and DOM lanes when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -27,7 +30,8 @@ permissions:
 # commit whose Test run passed (the commit deploy.yml diffs from) changes only
 # the marketing site and the docs (PUSH_LIGHT in scripts/ci-affected.ts): then
 # it plans that whole range as a PR would, so a site or docs push finishes in
-# minutes and Deploy follows. The range is never just the parent: a newer push
+# minutes. (The site does not wait for it: deploy.yml's site lane publishes a
+# site change after the site's own checks.) The range is never just the parent: a newer push
 # replaces a waiting run and a failed run's commits are tested again, so the
 # next run covers them. No earlier passed run, an API error, a base the pushed
 # commit does not contain, or any other path in the range runs everything:
@@ -44,7 +48,12 @@ permissions:
 # of file, an import it cannot resolve, its own failure) it runs everything,
 # on a PR and on a light push alike. A docs-only PR or push
 # (scripts/ci-docs-only.sh) runs no job here but the plan (and guides-show,
-# whose own gate builds on every push). A job that does not apply is skipped,
+# whose own gate builds on every push). A website-only PR or push (the
+# marketing site, with docs at most: websiteOnly in scripts/ci-affected.ts)
+# runs no app test suite: no Checks, no unit or DOM lane, no gated job, only
+# the site job below (the site's build, its own tests, the tests the change
+# reaches and the core guards). A change to the site and to anything else
+# (a shared package the site imports included) plans as before. A job that does not apply is skipped,
 # never left pending (a skipped job keeps the run's conclusion success, so
 # Deploy still starts);
 # every gated job reads its plan output as "run unless it says false", so a
@@ -53,6 +62,14 @@ permissions:
 #
 # The heavy suites (Windows, Release dry run, Inbox Pi / Claude Code / relay)
 # run on a PR when their own paths change; see windows.yml.
+#
+# A draft PR (a one-week trial, see DRAFT-LANES TRIAL in the plan job) runs the
+# plan and Checks, plus the website, OpenCode 2 and Claude Code mod jobs when
+# their paths change. The unit lanes (heavy-mod and heavy-agents included) and
+# the DOM lanes wait until the PR is marked ready (`ready_for_review`), as the
+# browser slice's shards do (e2e-slice.yml). A ready PR runs as before on every
+# push. On a draft its check list shows Plan and Checks, and "Unit tests" and
+# "DOM tests" as skipped, with a notice on the run that they wait for ready.
 #
 # One run per PR at a time: a new push cancels the PR's older run, which no one
 # will merge. Pushes to main share one group that never cancels a running run:
@@ -90,8 +107,20 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
-      unit_lanes: ${{ steps.plan.outputs.unit_lanes }}
-      dom_lanes: ${{ steps.plan.outputs.dom_lanes }}
+      # DRAFT-LANES TRIAL, one week from the day this merged (the owner,
+      # 2026-12-01, asked whether the unit and page-test lanes should wait on a
+      # draft until it is marked ready: "Yes, as a one-week trial with a
+      # check"). On a draft PR the lanes are '[]', so the unit and DOM jobs skip;
+      # on any other run they are the plan's. Revert rule: undo it if ready runs
+      # fail much more often than the 12% baseline of 2026-11-29/30, or if
+      # ready-to-merge time gets clearly worse. To undo: set these two lines back
+      # to `${{ steps.plan.outputs.unit_lanes }}` and `...dom_lanes }}`, delete
+      # the "Draft PR" notice step below and `ready_for_review` from the
+      # triggers, remove the trial's describe block in
+      # scripts/ci-full-tier.test.ts and the trial line in e2e-slice.yml's
+      # header, and update the docs (project-and-development.md, CI tiers).
+      unit_lanes: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '[]' || steps.plan.outputs.unit_lanes }}
+      dom_lanes: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && '[]' || steps.plan.outputs.dom_lanes }}
       unit_tests: ${{ steps.plan.outputs.unit_tests }}
       dom_tests: ${{ steps.plan.outputs.dom_tests }}
       unit_shards: ${{ steps.plan.outputs.unit_shards }}
@@ -101,8 +130,10 @@ jobs:
       diff_renderer: ${{ steps.plan.outputs.diff_renderer }}
       opencode: ${{ steps.plan.outputs.opencode }}
       claude_code_mod: ${{ steps.plan.outputs.claude_code_mod }}
+      site_tests: ${{ steps.plan.outputs.site_tests }}
+      site_dom_tests: ${{ steps.plan.outputs.site_dom_tests }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The merge commit and both parents: HEAD^1..HEAD is the PR's change.
@@ -128,18 +159,27 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: bun run scripts/ci-affected.ts plan
 
+      # DRAFT-LANES TRIAL (see the plan job's outputs): say on the run why the
+      # unit and DOM lanes are skipped, so a draft's green reads as "not run yet".
+      - name: Draft PR, the unit and DOM lanes wait until it is marked ready
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft PR::The unit and DOM lanes are skipped on a draft (a one-week trial). They run when the PR is marked ready. Run the test files your change reaches locally first: bun run ci:affected --print."
+          echo "**Draft PR:** the unit and DOM lanes are skipped (a one-week trial). They run when the PR is marked ready." >> "$GITHUB_STEP_SUMMARY"
+
   # Everything that is not a sharded test file: the checks that used to lead
   # the single test job, the tree-wide guards, and the two DOM steps that must
-  # run in processes of their own. Every PR and push but a docs-only one runs it.
+  # run in processes of their own. Every PR and push but a docs-only or a
+  # website-only one runs it (a failed plan has no mode: it runs).
   checks:
     name: Checks (types, packages, own-process DOM tests, lane guards)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.mode != 'docs' }}
+    if: ${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -260,7 +300,7 @@ jobs:
           scripts/ci-affected-map.test.ts
 
   # The plain `bun test` sweep, split across jobs (scripts/ci-test-lane.ts).
-  # Each full lane takes about 10-13 min. Few lanes on purpose: every job of a
+  # Each full unit-k lane takes about 8-11 min. Few lanes on purpose: every job of a
   # run asks for a runner at once, and the account has about 40 concurrent
   # runners for every workflow and PR.
   # heavy-*: the files that drive real agent processes, one process each.
@@ -274,17 +314,17 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.unit_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
-    # A backstop, not a budget: full lanes take about 10-13 min. Some tests run on
+    # A backstop, not a budget: full lanes take about 8-11 min. Some tests run on
     # fake timers, where bun's per-test timeout cannot fire, so a stuck await
     # would otherwise idle until GitHub's 6-hour default.
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5"]') }}
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -360,7 +400,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.dom_lanes != '[]' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
-    # A backstop, not a budget: full lanes take about 6-10 min. Some DOM tests run on
+    # A backstop, not a budget: full lanes take about 7-14 min. Some DOM tests run on
     # fake timers, where bun's per-test timeout cannot fire.
     timeout-minutes: 20
     strategy:
@@ -369,7 +409,7 @@ jobs:
         lane: ${{ fromJSON(needs.plan.outputs.dom_lanes || '["dom-1","dom-2","dom-3","dom-4"]') }}
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -403,6 +443,51 @@ jobs:
           CI_AFFECTED_SHARDS: ${{ needs.plan.outputs.dom_shards }}
         run: bun run scripts/ci-test-lane.ts "$LANE"
 
+  # A website-only change (plan mode `site`): the site's own checks and nothing
+  # of the app's suites. The marketing build, then in one lane every test file
+  # under apps/marketing/, the tests the change reaches (the plan's site_tests,
+  # tree-scanning tests left out) and the core guards Checks would have run;
+  # the DOM-list ones among them again with happy-dom. Only `site` mode starts
+  # it: a failed plan runs every lane above instead. A few minutes of work, so
+  # it stays on ubuntu-24.04 like plan and guides-show.
+  site:
+    name: Website (the site's build and its own checks)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.mode == 'site' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The core guards read the import graph, as in Checks.
+      - name: Generate Pi extension shared copies
+        run: bash apps/pi-extension/vendor.sh
+
+      - name: Build marketing
+        run: bun run build:marketing
+
+      - name: Run the site's tests, the tests the change reaches and the core guards
+        env:
+          CI_AFFECTED_TESTS: ${{ needs.plan.outputs.site_tests }}
+          CI_AFFECTED_SHARDS: '1'
+        run: bun run scripts/ci-test-lane.ts unit-1
+
+      - name: Run the DOM tests among them
+        if: needs.plan.outputs.site_dom_tests != '[]'
+        env:
+          CI_AFFECTED_TESTS: ${{ needs.plan.outputs.site_dom_tests }}
+          CI_AFFECTED_SHARDS: '1'
+        run: bun run scripts/ci-test-lane.ts dom-1
+
   # Runs when the plugin, T3 Code, anything bundled into the app pages or the
   # binary (inbox-e2e.yml's path list) or one of its test files is affected.
   opencode-v2:
@@ -414,7 +499,7 @@ jobs:
     # this is only a backstop so a genuinely wedged runner cannot idle for hours.
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -479,7 +564,7 @@ jobs:
       # release flags (apps/opencode-plugin/inbox-v2.test.ts).
       - name: Compile the binary for the Inbox proofs
         run: >-
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       - name: Run the T3 connected-session proofs on the compiled binary
@@ -499,7 +584,7 @@ jobs:
 
       - name: Keep the Inbox transcripts
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inbox-opencode-proof
           path: .local/proof/
@@ -509,13 +594,17 @@ jobs:
   # they import 'claude-code/testing'. `claude plugin test` runs every hook
   # against mocks in the test file, so it needs no login, API key or model call.
   # It runs for a minute or less, so it stays on ubuntu-24.04 like guides-show.
-  # On a PR it runs when apps/hook/hooks/, apps/hook/tests/ or its script change.
-  # Four engines. The mod hooks tool.run by name, which Claude Code raises for
-  # no glob from 2.1.329 (#3915), so it needs 2.1.326 or later: 2.1.327
-  # (tool.run and the guard's early-run rule, hooks/mod/early-run.ts) and
-  # 2.1.330 run the full suite. 2.1.287 (the first with hooks modules) and
-  # 2.1.325 have no tool.run and refuse the module: there the script checks
-  # that the run fails with that refusal and no module is refused for another reason.
+  # On a PR it runs when apps/hook/hooks/, apps/hook/tests/, apps/hook-run/,
+  # the marketplace file or its script change.
+  # Two plugins: the mod (apps/hook) names no tool.run, so it loads and its
+  # suite passes on every engine here; the companion plannotator-run
+  # (apps/hook-run) hooks tool.run by name. 2.1.287 (the first with hooks
+  # modules) and 2.1.325: no tool.run, the companion refused, the mod
+  # unaffected. 2.1.326-2.1.328: the guard's early-run rule
+  # (hooks/mod/early-run.ts) and both the mod's tool.* hook and the companion
+  # hear tool.run, so a held call must open exactly once. 2.1.329 (the first
+  # whose glob no longer hears tool.run, #3915) and 2.1.330: the companion
+  # opens it, and the mod alone does not (the control).
   claude-code-mod:
     name: Claude Code mod (engine harness, ${{ matrix.claude-code }})
     needs: plan
@@ -525,9 +614,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        claude-code: ['2.1.287', '2.1.325', '2.1.327', '2.1.330']
+        claude-code: ['2.1.287', '2.1.325', '2.1.326', '2.1.327', '2.1.328', '2.1.329', '2.1.330']
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -554,7 +643,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The merge commit plus both parents, so the path gate below can diff

@@ -30,7 +30,7 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
     line
       .trim()
       .replace(/^\|/, '')
-      .replace(/\|$/, '')
+      .replace(/(?<!\\)((?:\\\\)*)\|$/, '$1') // Strip only an unescaped closing pipe.
       .split(/(?<!\\)\|/)
       .map((cell) => cell.trim().replace(/\\\|/g, '|'));
 
@@ -38,7 +38,7 @@ export const parseTableContent = (content: string): { headers: string[]; rows: s
   const rows: string[][] = [];
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i].trim();
-    if (/^[\|\-:\s]+$/.test(line)) continue; // separator row
+    if (i === 1 && /^[\|\-:\s]+$/.test(line)) continue; // separator row
     rows.push(parseRow(line));
   }
   return { headers, rows };

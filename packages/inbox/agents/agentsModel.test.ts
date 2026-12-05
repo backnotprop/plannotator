@@ -168,6 +168,9 @@ test('the hover card says where and when from what the window has, and leaves ou
   // Before it connects, its row's host is still the person's agent: never "Claude Code (Claude Code · opus)".
   const early = agent('lch_t3b', { host: 'claude-code', launch: { id: 'lch_t3b', thread_id: 't3b', t3: true, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
   expect(agentFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  // An Orca chat the Inbox started on the person's model: Orca is where it runs, never "Claude Code (Claude Code · opus)".
+  const orca = agent('lch_orca', { host: 'claude-code', launch: { id: 'lch_orca', thread_id: 'orca', orca: true, inner: { provider: 'claude', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('Orca (Claude Code · opus) · billing-svc · MacBook');
 });
 
 test('a sidebar cookie from before Agents keeps its choice: Machines closed is Agents closed', async () => {

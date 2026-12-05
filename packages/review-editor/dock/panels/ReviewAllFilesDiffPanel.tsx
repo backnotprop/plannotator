@@ -10,9 +10,9 @@ import { ImageViewMenu } from '../../components/image-diff/ImageViewMenu';
 import { differencesSupported } from '../../components/image-diff/differences';
 import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
 import { useSvgViews } from '../../components/image-diff/SvgViews';
-import { peekImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
-import { imagePreviewHeight } from '../../components/image-diff/previewHeight';
-import { imageDiffSettings } from '../../components/image-diff/imageDiffSettings';
+import { useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
+import { imagePreviewHeight, scrollbarThickness } from '../../components/image-diff/previewHeight';
+import { useImageDiffSettings } from '../../components/image-diff/imageDiffSettings';
 import { COMPACT_FILE_HEADER_HEIGHT, FILE_HEADER_HEIGHT } from '../../utils/diffChromeMetrics';
 import { isImagePreviewCandidate } from '@plannotator/core/diff-paths';
 import { MarkdownViewMenu } from '../../components/MarkdownViewMenu';
@@ -201,28 +201,39 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
     [imagesAvailable, state.files],
   );
   const imageSizesReady = useImageSizesReady(snapshotId, hasImages);
+  // Re-read when the sizes route answers after the diff: every card's height
+  // must be known before it is drawn.
+  const imageSizes = useImageSizes(snapshotId);
   const paneWidth = usePaneWidth(hasImages);
+  // Side by side / Swipe / Onion and Actual size change every picture card's height.
+  const imageSettings = useImageDiffSettings();
   const filesByPath = useMemo(() => new Map(state.files.map((file) => [file.path, file])), [state.files]);
-  const headerHeightHint = useCallback(
-    (_itemId: string, path: string) => {
-      if (!hasImages || paneWidth <= 0) return undefined;
+  const pictureHeaderHeightHint = useCallback(
+    (_itemId: string, path: string, listWidth: number) => {
+      // The list's own width once it has one (the minimap takes a margin of the pane).
+      const cardWidth = listWidth > 0 ? listWidth : paneWidth;
+      if (!hasImages || cardWidth <= 0) return undefined;
       const file = filesByPath.get(path);
       if (!file) return undefined;
       const svg = isSvgPath(file.path) || isSvgPath(file.oldPath);
       if (svg ? svgViewOf(file.path) !== 'image' : !isImagePreviewCandidate(file.patch, file.path, file.oldPath)) return undefined;
-      const settings = imageDiffSettings();
       const preview = imagePreviewHeight({
-        sizes: peekImageSizes(snapshotId)?.[path],
+        sizes: imageSizes?.[path],
         status: file.status,
-        width: paneWidth - IMAGE_PREVIEW_INSET,
-        mode: settings.mode,
-        zoom: settings.zoom,
+        patch: file.patch,
+        width: cardWidth - IMAGE_PREVIEW_INSET,
+        mode: imageSettings.mode,
+        zoom: imageSettings.zoom,
         dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
+        scrollbar: scrollbarThickness(),
+        differences: imageSettings.differences && differencesSupported(),
       });
       return preview == null ? undefined : (compact ? COMPACT_FILE_HEADER_HEIGHT : FILE_HEADER_HEIGHT) + preview;
     },
-    [hasImages, paneWidth, filesByPath, snapshotId, compact, svgVersion],
+    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, imageSettings.mode, imageSettings.zoom, imageSettings.differences],
   );
+  // A code-only diff passes none, so its list keeps no width observer.
+  const headerHeightHint = hasImages ? pictureHeaderHeightHint : undefined;
   if (!imageSizesReady) return null;
 
   if (state.filteredDiffFiles?.length === 0 && state.onClearFileFilter) {
@@ -249,6 +260,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       reviewBase={state.reviewBase}
       reviewSnapshotId={state.feedbackDiffContext?.snapshotId}
       semDiffClient={state.semDiffClient}
+      semanticChoices={state.semanticChoices}
       lineTarget={state.allFilesLineTarget}
       powerUp={state.powerUp}
       onPowerUpStatus={state.onPowerUpStatus}

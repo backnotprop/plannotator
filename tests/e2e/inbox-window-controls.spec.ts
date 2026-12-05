@@ -201,7 +201,9 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  expect((await boxOf(page, '.ib-dh')).top).toBe(36);
+  // Drafts has the Inbox list's head: at the card's top, 60 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(4);
+  expect((await boxOf(page, '.ib-dh')).height).toBe(60);
   await openRoute(page, world, '#whats-new=');
   expect((await boxOf(page, '.ib-wn-bar')).height).toBe(52);
   await openRoute(page, world, '');
@@ -375,7 +377,7 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe('31px');
+    expect(await centerY(page), sidebar).toBe('27px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);

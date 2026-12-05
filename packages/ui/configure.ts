@@ -22,6 +22,7 @@ import { setComponentTooltips } from './components/HostTitle';
 import { setRichCopyEnabled } from './utils/richCopyPolicy';
 import { setCommentCardEnabled, setVisibleCommentDrafts, type CommentCardLayout } from './utils/commentCardPolicy';
 import { setTouchSelectionToolbar } from './utils/touchToolbarPlacement';
+import { setTouchSelectionAddressSwitch } from './utils/touchSelectionSwitch';
 import { setPageMarks } from './utils/pageMarks';
 import { setClickAWord } from './utils/clickAWordPolicy';
 import { setDiagramRemoteLoads } from './utils/diagramRemoteLoadsPolicy';
@@ -29,10 +30,13 @@ import { setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, type CrossRepoRefsWi
 import { setRefCardBitbucket, setRefCardTransport, type RefCardTransport } from './utils/refCard';
 import { setRefCardAction, type RefCardAction } from './utils/refCardAction';
 import { setRefCardClick } from './utils/refCardClick';
+import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft } from './utils/commentDraftStore';
+import { setGlobalCommentLabels, type GlobalCommentLabels } from './utils/globalCommentLabels';
+import { setUsageCount } from './utils/usageCount';
 
 // One-stop type barrel: every seam contract a host implements is importable
 // from this module, next to configurePlannotatorUI itself.
-export type { CommentCardLayout } from './utils/commentCardPolicy';
+export type { BylineWho, CommentCardLayout } from './utils/commentCardPolicy';
 export type {
   ImageSrcResolver,
   DocPreviewFetcher,
@@ -59,6 +63,9 @@ export type {
   RefCardTransport,
   RefCardAction,
   CodeHighlightWorker,
+  CommentDraftStore,
+  StoredCommentDraft,
+  GlobalCommentLabels,
 };
 
 type ExternalAnnotationBase = { id: string; source?: string };
@@ -173,8 +180,11 @@ export interface PlannotatorUIConfig {
    * blurred page behind, a chevron that closes and keeps the words, a solid
    * "Comment" button at the row's right end). Import
    * `@plannotator/ui/comment-card.css` with it. An object turns it on and
-   * names, as CSS selectors, the host's pane (where a docked card spans) and
-   * the things at its foot the card never covers. Default: false, the popover
+   * names, as CSS selectors, the host's pane (where a docked card spans),
+   * the things at its foot the card never covers, and the column a card by
+   * the words stays inside (`bounds`), and may hold `bylineMark`, a small
+   * mark (12 px) before the author's name on every card's "author · time"
+   * line, first comments and replies alike. Default: false, the popover
    * exactly as before. The Plannotator Inbox turns it on
    * (`utils/commentCardPolicy`).
    */
@@ -187,6 +197,15 @@ export interface PlannotatorUIConfig {
    */
   visibleCommentDrafts?: boolean;
   /**
+   * Keep every comment box's unsent words in the host's own synchronous
+   * store (`utils/commentDraftStore`): a box on words, a picture region, a
+   * code line, an HTML page, a global comment, a diagram part's card. Keys
+   * are `comment:<hash>` / `diagram:<hash>` and hold no document text.
+   * `resetCommentDrafts()` calls its `reset()`. Default: none, the words wait
+   * in this window's memory exactly as before. Pass null to remove it.
+   */
+  commentDraftStore?: CommentDraftStore | null;
+  /**
    * On a touch screen (main pointer a finger), put the selection toolbar
    * (`AnnotationToolbar`) below the selection, where iOS Safari's own edit
    * menu does not go, keep it inside the visible screen with an 8px margin
@@ -197,6 +216,14 @@ export interface PlannotatorUIConfig {
    * annotate, code review and Inbox pass true.
    */
   touchSelectionToolbar?: boolean;
+  /**
+   * Read the hidden `?touch-select=new|today` switch from the page's address
+   * (remembered per browser) for the second way to select with a finger
+   * (`utils/touchSelectionSwitch`). Default: false, the address is never read
+   * and the Viewer selects exactly as before. Plannotator's plan review /
+   * annotate window and the Inbox pass true.
+   */
+  touchSelectionAddressSwitch?: boolean;
   /**
    * Mark the page's root while a part a theme.css or comments.css `:has()` on
    * `html` or `body` keys on is there: `<body data-pn-popout>` while a popout
@@ -276,6 +303,28 @@ export interface PlannotatorUIConfig {
    * (HANDOFF.md "Diagrams that load nothing from another host"). Read at each render.
    */
   diagramRemoteLoads?: boolean;
+  /**
+   * Replace the words for a whole-page ("global") comment
+   * (`utils/globalCommentLabels`). Strings only, shown as given: pass final,
+   * already-translated text. `type` ("Global"): the card chip and the start
+   * of a contents-rail mark's name. `label` ("Global comment"): the Viewer
+   * toolbar button's words, the comment box's heading and its `aria-label`.
+   * `addTitle` ("Add global comment"): the toolbar button's hover title
+   * (Viewer, HtmlViewer). `placeholder` ("Add a global comment…"): the empty
+   * box's placeholder. A missing key or a blank string keeps today's words.
+   * Default: none, every surface exactly as before. Export and agent-facing
+   * text never change. Read at each render.
+   */
+  globalCommentLabels?: GlobalCommentLabels;
+  /**
+   * Count annotation-toolbar actions (comment, delete, label, copy, Ask AI…)
+   * for Plannotator's anonymous usage totals and post them in small batches
+   * to `POST /api/usage-count` on the page's own server (`utils/usageCount`).
+   * Default: false: no request, no timer, no listener. Only Plannotator's own
+   * plan review, annotate and code review pages, whose servers have that
+   * route, pass true.
+   */
+  usageCount?: boolean;
   /** Re-hydrate settings from the installed (SYNCHRONOUS) storageBackend after install. */
   loadSettingsFromBackend?: boolean;
 }
@@ -306,7 +355,9 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.richCopy !== undefined) setRichCopyEnabled(config.richCopy);
   if (config.commentCard !== undefined) setCommentCardEnabled(config.commentCard);
   if (config.visibleCommentDrafts !== undefined) setVisibleCommentDrafts(config.visibleCommentDrafts);
+  if (config.commentDraftStore !== undefined) setCommentDraftStore(config.commentDraftStore);
   if (config.touchSelectionToolbar !== undefined) setTouchSelectionToolbar(config.touchSelectionToolbar);
+  if (config.touchSelectionAddressSwitch !== undefined) setTouchSelectionAddressSwitch(config.touchSelectionAddressSwitch);
   if (config.pageMarks !== undefined) setPageMarks(config.pageMarks);
   if (config.clickAWord !== undefined) setClickAWord(config.clickAWord);
   if (config.diagramRemoteLoads !== undefined) setDiagramRemoteLoads(config.diagramRemoteLoads);
@@ -316,6 +367,8 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.refCardClick !== undefined) setRefCardClick(config.refCardClick);
   if (config.deferOffscreenCodeHighlight !== undefined) setDeferOffscreenCodeHighlight(config.deferOffscreenCodeHighlight);
   if (config.codeHighlightWorker) setCodeHighlightWorker(config.codeHighlightWorker);
+  if (config.globalCommentLabels !== undefined) setGlobalCommentLabels(config.globalCommentLabels);
+  if (config.usageCount !== undefined) setUsageCount(config.usageCount);
   // Re-hydrate AFTER storageBackend is installed (load-bearing order — gated last).
   if (config.loadSettingsFromBackend) configStore.loadFromBackend();
 }

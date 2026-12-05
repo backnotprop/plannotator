@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { FieldVoice } = (hasDom ? await import('./FieldVoice') : {}) as typeof import('./FieldVoice');
@@ -140,7 +141,7 @@ test.skipIf(!hasDom)('a press keeps the field’s focus; the mic stays while its
   });
   expect(down.defaultPrevented).toBe(true);
   expect(mouse.defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(field);
+  expectFocusOn(field, 'the field (the mic press keeps it)');
   await act(async () => void mic()!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, pointerId: 1 })));
   expect(mic()!.getAttribute('data-state')).toBe('live');
   await move(field, next);

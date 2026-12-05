@@ -216,7 +216,7 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
     const open = typeof questions?.open === 'number' && questions.open > 0 ? questions.open : 0
     if (open > 0) parts.push(`${open} open question${open === 1 ? '' : 's'}`)
     if (thread!.unread === true) parts.push('the person wrote something you have not read')
-    // Your steps there (approval "inbox-thread-steps"): the Inbox lists them only while the person has steps on.
+    // Your steps there (approval "inbox-thread-steps"): the Inbox lists them for every agent (not while code review only).
     const steps = thread!.steps as { done?: unknown; total?: unknown } | undefined
     if (typeof steps?.done === 'number' && typeof steps.total === 'number' && steps.total > 0) parts.push(`steps ${steps.done}/${steps.total}`)
     const at = time(thread!.last_at)
@@ -366,7 +366,7 @@ export const INBOX_HELP_REVIEW_ONLY_LINE =
   "On this computer the person uses the Inbox for code review only: use it for a review they ask you for, and to answer them in a review's thread; anything else, ask in the chat."
 
 /** The one-time dialogs that offer a full-Inbox feature: never offered while code review only. */
-export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'steps', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
+export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
 
 /** The agent actions a full-Inbox feature adds (the Board's `card`, the Checklist's `steps`): not listed while code review only, whatever the feature's own switch says. */
 export const INBOX_FULL_INBOX_ACTIONS: readonly string[] = ['card', 'steps']
@@ -464,8 +464,9 @@ export const INBOX_TOOL_BOARD_OFF_NOTE = "The Board (cards for work that outlast
  * approved text word for word, after `steps: `. It rides the `steps` field's
  * description (a field description does not count toward Claude Code's 2,048
  * characters; the owner chose this over a cut description) and is the MCP
- * tool's description. Served only while the person has steps on (config.json
- * `inboxSteps`): off, no agent text carries any of it.
+ * tool's description. Served to every agent whatever the person's Checklist
+ * switch says (config.json `inboxSteps` only hides it in the window); never
+ * while code review only.
  */
 export const INBOX_STEPS_LEAD =
   "The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one."
@@ -549,9 +550,9 @@ function wakePullsChanged(value: unknown): { added: string[]; removed: string[] 
 
 /**
  * The wake's one line when the person's reply answers the receiving session's
- * questions in a thread where that session has no checklist yet, while the
- * person has the checklist on (the owner, 2026-11-09: "when the person answers
- * questions"). Never on a plain reply or a 👍; never once the session has a
+ * questions in a thread where that session has no checklist yet, whatever the
+ * person's Checklist switch says (the owner, 2026-11-09: "when the person
+ * answers questions"). Never on a plain reply or a 👍; never once the session has a
  * list there.
  */
 export const INBOX_STEPS_START_WAKE_LINE = "If these answers start work with several steps, start a checklist here (the steps action). If not, skip it."
@@ -956,6 +957,9 @@ export function inboxAgentTool(
   for (const tool of tools) {
     for (const [name, schema] of Object.entries(propertiesOf(tool))) {
       if ((isFilled(name) && name !== INBOX_AGENT_PROJECT_PATH) || name === 'action') continue
+      // No steps here (code review only): send_message's field goes with the action, as the Inbox's own list leaves it out
+      // (a host falling back to its bundled list, which carries it, would offer it otherwise).
+      if (name === 'steps' && !words.action('steps')) continue
       const users = usedBy.get(name)
       if (users) {
         users.push(tool.name)
@@ -1448,7 +1452,7 @@ export interface InboxReplyCommand {
    * made, or a clone). Absent on every later command and on every session
    * the Inbox did not launch; an older connection ignores it.
    */
-  launched?: { agent: 'claude-code' | 'pi' | 'codex' | 'opencode'; project: boolean }
+  launched?: { agent: 'claude-code' | 'pi' | 'codex' | 'opencode' | 'mistral-vibe'; project: boolean }
   /**
    * The person pressed Send now in the Inbox: deliver it at once, into the
    * running turn when one runs (Claude Code: `$.session.append`; Pi: a
@@ -1490,6 +1494,12 @@ export interface InboxReplyCommand {
    * connection that does not know it words the notice the moved way.
    */
   notice?: string
+  /**
+   * With `moved`, the Inbox's own lines that open the body, before the words someone wrote (a coordinator's first
+   * message, coordinator-words.ts): the body starts with them and a blank line, so a connection that does not know
+   * the field words them as body. A wake that names the tools its own way (codexWakeText) words them as its own lines.
+   */
+  lead?: string
   /**
    * On a reply handed to a session the person tagged with `@` that does not
    * own the thread (approval "inbox-tag-agents"): the owning session's agent,
@@ -1565,8 +1575,8 @@ export interface InboxReplyCommand {
   tidy?: boolean
   /**
    * The receiving session's steps in this thread (approval
-   * "inbox-thread-steps"), only while the person has steps on and the session
-   * keeps a list there: the wake adds `inboxStepsWakeLine`. Absent otherwise;
+   * "inbox-thread-steps"), while the session keeps a list there (whatever the
+   * person's Checklist switch says): the wake adds `inboxStepsWakeLine`. Absent otherwise;
    * an older connection ignores it.
    */
   steps?: { done: number; total: number; doing: string | null }
@@ -1579,7 +1589,7 @@ export interface InboxReplyCommand {
   pulls_changed?: { added: string[]; removed: string[] }
   /**
    * The person's reply answers the receiving session's questions in a thread
-   * where it keeps no checklist, while the person has steps on: the wake adds
+   * where it keeps no checklist: the wake adds
    * INBOX_STEPS_START_WAKE_LINE. Absent otherwise (and always with `steps`);
    * an older connection ignores it.
    */
@@ -1698,7 +1708,7 @@ export function inboxHandedAwayLine(to: string): string {
  * Every name in core's INBOX_HOST_NAMES must be here (this contract may not
  * import it); `connection-tags.test.ts` fails when one is missing.
  */
-export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server']
+export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server']
 
 /** An agent name a wake line carries: one of INBOX_WAKE_AGENT_NAMES (spacing folded), else '' (the caller says "another agent"). */
 function wakeName(value: unknown): string {
@@ -1759,6 +1769,14 @@ export function inboxOffCarriesAcrossClear(previousOff: boolean): boolean {
   return previousOff
 }
 
+export const INBOX_START_ENV = 'PLANNOTATOR_INBOX'
+
+export function inboxStartsOff(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const word = value.trim().toLowerCase()
+  return word === 'off' || word === '0' || word === 'false' || word === 'disabled'
+}
+
 /**
  * The poll field by which a connection says which session ids its
  * conversation continues, nearest first (a string, or a list of at most 8):
@@ -1772,6 +1790,19 @@ export function inboxOffCarriesAcrossClear(previousOff: boolean): boolean {
  * never sends it.
  */
 export const INBOX_CONTINUES_POLL_FIELD = 'continues'
+
+/**
+ * The poll field by which a connection says which ids of its `continues`
+ * (INBOX_CONTINUES_POLL_FIELD) the host itself handed over to this
+ * conversation (a list): Claude Code's `continued-in` record in the old
+ * transcript names this session (or a nearer one of its line), and no turn
+ * followed it there. Set by the host from its own records, never by the
+ * model. Such an id's waiting items are this session's even while that id
+ * still polls; every other id keeps the `continues` rule. An older Inbox
+ * ignores it (the `continues` rule holds); an older connection never sends
+ * it.
+ */
+export const INBOX_HANDED_OVER_POLL_FIELD = 'handed_over'
 
 /**
  * The poll field by which a connection says where its session lives: the ids
@@ -1823,6 +1854,75 @@ export function inboxPlaceFromEnv(env: {
 }): InboxPlace | null {
   if (env.TERM_PROGRAM !== 'rex' || env.NODE_ENV === 'test' || env.PLANNOTATOR_TEST_SANDBOX) return null
   return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
+}
+
+/**
+ * The poll field by which a Claude Code session in an Orca chat (orca.dev) says which chat it is: Orca's id for the
+ * chat, `ORCA_AGENT_SESSION_ID`, which Orca sets in every process of a chat (Orca 1.4.281,
+ * src/main/runtime/agent-session/environment/structured-session-child-env.ts). The chat keeps it across /clear and
+ * while Orca puts its Claude to sleep between turns. Set by the host, never by the model, and only by the chat's own
+ * session (`inboxOrcaChatFromEnv`). While that session no longer polls, the Inbox wakes the chat through Orca's own
+ * command (packages/server/inbox-orca-chat-wake.ts). An older Inbox ignores it; an older connection never sends it.
+ */
+export const INBOX_ORCA_CHAT_POLL_FIELD = 'orca_chat'
+
+/** Orca's id for a chat, as Orca's own files name one (`SHARED_TOOL_PROCESS_SESSION_ID_PATTERN`, Orca 1.4.281). */
+const ORCA_CHAT_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,199}$/
+
+/** An Orca chat id as a poll carried it, else null. */
+export function parseInboxOrcaChat(value: unknown): string | null {
+  return typeof value === 'string' && ORCA_CHAT_ID.test(value) ? value : null
+}
+
+/** The Orca chat a session is, from the environment it started with: only under Orca's entrypoint (`orca`). */
+export function inboxOrcaChatFromEnv(env: { CLAUDE_CODE_ENTRYPOINT?: string | undefined; ORCA_AGENT_SESSION_ID?: string | undefined }): string | null {
+  return env.CLAUDE_CODE_ENTRYPOINT === 'orca' ? parseInboxOrcaChat(env.ORCA_AGENT_SESSION_ID) : null
+}
+
+/**
+ * The Orca doorbell (#3869): the mail the Inbox sends into an Orca chat whose Claude sleeps
+ * (`orca orchestration send`, packages/server/inbox-orca-chat-wake.ts) only wakes the chat. It carries none of the
+ * person's words and asks for nothing. Orca shows it as a turn under its own header
+ * (`──── From: PLANNOTATOR-INBOX (plannotator-inbox) (status) ────`, then `Subject: Plannotator Inbox`) and adds a
+ * `[Reply: orca orchestration reply …]` line for any sender of ours (Orca's message-formatting.ts). The Claude Code
+ * mod knows that turn by its exact shape (`isInboxOrcaDoorbell`) and, at its start, hands over what waits in the
+ * Inbox with the note that the mail needs no answer (`inboxOrcaDoorbellContext`).
+ */
+export const INBOX_ORCA_DOORBELL_FROM = 'plannotator-inbox'
+export const INBOX_ORCA_DOORBELL_SUBJECT = 'Plannotator Inbox'
+export const INBOX_ORCA_DOORBELL_BODY = 'Wake signal from the Plannotator Inbox. No reply needed.'
+export const INBOX_ORCA_DOORBELL_NOTE = 'The message that started this turn is only a wake signal from the Plannotator Inbox. It needs no reply through Orca.'
+
+/** Orca's reply line under a mail (`[Reply: orca orchestration reply --id <id> --from <handle> --body "..."]`): only its command name, ids and handle vary. */
+const ORCA_DOORBELL_REPLY_LINE = /^\[Reply: [\w.-]+ orchestration reply --id [\w.:-]+(?: --from [\w.:-]+)? --body "\.\.\."\]$/
+
+/**
+ * Whether a prompt is the doorbell, and only it, as Orca shows it (Orca's message-formatting.ts, seen in the probe of
+ * Orca 1.4.282): the whole prompt is the mail's banner with our sender and type, the subject line, the body as its
+ * own line, Orca's reply line (when Orca adds one) and the closing rule, optionally inside Orca's one-message
+ * wrapper. Only the ids and whitespace at the ends may differ: a prompt that quotes these lines among other text (a
+ * pasted transcript) is not the doorbell.
+ */
+export function isInboxOrcaDoorbell(text: unknown): boolean {
+  // An ordinary prompt pays one `includes`.
+  if (typeof text !== 'string' || !text.includes(INBOX_ORCA_DOORBELL_BODY)) return false
+  const all = text.trim().split(/\r?\n/)
+  const lines = all[0] === '--- Orchestration Messages (1) ---' && all[all.length - 1] === '---' ? all.slice(1, -1) : all
+  const [banner, subject, body, ...rest] = lines
+  const rule = rest.pop()
+  return (
+    banner === `──── From: ${INBOX_ORCA_DOORBELL_FROM.toUpperCase()} (${INBOX_ORCA_DOORBELL_FROM}) (status) ────` &&
+    subject === `Subject: ${INBOX_ORCA_DOORBELL_SUBJECT}` &&
+    body === INBOX_ORCA_DOORBELL_BODY &&
+    rule === '─'.repeat(60) &&
+    rest.length <= 1 &&
+    rest.every((line) => ORCA_DOORBELL_REPLY_LINE.test(line))
+  )
+}
+
+/** The doorbell turn's context: the note, then the wake turn of what waits; with nothing in hand, the note and the end of the turn. */
+export function inboxOrcaDoorbellContext(wake: string | null): string {
+  return wake ? `${INBOX_ORCA_DOORBELL_NOTE}\n\n${wake}` : `${INBOX_ORCA_DOORBELL_NOTE} End this turn now.`
 }
 
 /** Kept apart from `label`: only list rows show a generated title. Empty or absent clears it. */
@@ -2156,10 +2256,10 @@ export function inboxWakeDetailsLine(threadId: unknown, context: unknown, option
   const questions = wakeCount(open_questions)
   const actions = wakeCount(open_actions)
   if (count === null || questions === null || actions === null) return ''
-  const open: string[] = []
-  if (questions > 0) open.push(`${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply`}`)
-  if (actions > 0) open.push(`${wakePlural(actions, 'action item')} open`)
-  const state = open.join(', ') || (options.queued ? '' : 'nothing open')
+  const asked = questions > 0 ? `${wakePlural(questions, 'question')} open${options.reask ? '' : `, don't re-ask ${questions === 1 ? 'it' : 'them'}; if the reply answers ${questions === 1 ? 'it' : 'one'}, use answered_in_reply. If your work changed ${questions === 1 ? 'it' : 'one'} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes`}` : ''
+  const acting = actions > 0 ? `${wakePlural(actions, 'action item')} open` : ''
+  // The action count goes first: after "so its card closes" it would read as what closing the card leaves.
+  const state = (options.reask ? [asked, acting] : [acting, asked]).filter(Boolean).join(', ') || (options.queued ? '' : 'nothing open')
   const ago = inboxWakeAgo(last_agent_at, options.now)
   return `[Thread ${thread}: ${wakePlural(count, 'message')}${state ? `, ${state}` : ''}${ago ? `. Your last message was ${ago}` : ''}]`
 }

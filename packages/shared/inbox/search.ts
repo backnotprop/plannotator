@@ -56,6 +56,7 @@ import {
 } from "@plannotator/core/inbox-search";
 import { findQuestionBlocks, QUESTION_ANSWERS_HEADING, type QuestionAnswer } from "@plannotator/core/question-block";
 import { INBOX_STILL_OPEN_LINE } from "@plannotator/core/inbox-questions";
+import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import {
   displayInboxSubject,
@@ -710,7 +711,8 @@ export class InboxSearchIndex {
   /** A thread's own document; with `withMessages`, its messages' too (the build). */
   private indexThread(threadId: string, withMessages: boolean): void {
     const root = this.store.message(threadId);
-    if (!root || root.thread_id !== threadId || root.taken_back_at) {
+    // A ghost thread (Swarm, `ghost_of`) is reached only through its parent: never found by search.
+    if (!root || root.thread_id !== threadId || root.taken_back_at || root.ghost_of) {
       this.remove(`t:${threadId}`);
       this.facts.delete(threadId);
       return;
@@ -773,6 +775,7 @@ export class InboxSearchIndex {
 
   private indexMessage(message: InboxMessage): void {
     const meta = { ref: message.id, threadId: message.thread_id, projectId: message.project_id, at: message.created_at };
+    if (this.store.ghostParentOf(message.thread_id)) return this.remove(`m:${message.id}`);
     if (message.author.kind === "person") {
       if (isInboxNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
@@ -1068,7 +1071,11 @@ export class InboxSearchIndex {
    * Answer a query. The index must be built (`ensureBuilt`); lines since the
    * last flush are re-indexed first.
    */
-  search(query: InboxSearchQuery): InboxSearchAnswer {
+  /**
+   * `reader` "agent" (the agents' search, here or from a linked computer): a person's reply whose action item marks
+   * can still be taken back is read without its report (`heldBody`); it is found and shown by its words alone.
+   */
+  search(query: InboxSearchQuery, reader: "person" | "agent" = "person"): InboxSearchAnswer {
     const started = this.now();
     this.flush();
     const q = query.q.trim();
@@ -1164,6 +1171,8 @@ export class InboxSearchIndex {
         const doc = this.docs[hit.doc]!;
         const admitted = admit(doc);
         if (!admitted) continue;
+        const held = reader === "agent" && doc.type === "message" && doc.from === "me" ? this.heldBody(doc.ref) : null;
+        if (held !== null && inboxSearchMarksFound(replyWordsMarkdown(held), parsed.marks) < parsed.marks.length) continue;
         const archived = admitted.facts?.archived ?? false;
         // Newest: by the latest message alone (a thread's latest message, a message's own time, a project's latest
         // thread); best match ranks first.
@@ -1192,7 +1201,7 @@ export class InboxSearchIndex {
       const rows: InboxSearchRow[] = [];
       const ranks: number[] = [];
       for (const { doc, score } of (top ?? topOf(list, offset + limit)).slice(offset, offset + limit)) {
-        const row = this.row(this.docs[doc]!, parsed.marks, labels, parsed.quoted ? terms : null);
+        const row = this.row(this.docs[doc]!, parsed.marks, labels, parsed.quoted ? terms : null, reader);
         if (!row) continue;
         rows.push({ ...row, score });
         ranks.push(score);
@@ -1233,7 +1242,7 @@ export class InboxSearchIndex {
   }
 
   /** A result row as the window draws it, with marks only in the fields that matched. */
-  private row(doc: Doc, terms: readonly string[], labels: Map<string, InboxSearchProjectRef>, quotedTerms: readonly string[] | null = null): InboxSearchRow | null {
+  private row(doc: Doc, terms: readonly string[], labels: Map<string, InboxSearchProjectRef>, quotedTerms: readonly string[] | null = null, reader: "person" | "agent" = "person"): InboxSearchRow | null {
     const project = labels.get(doc.projectId) ?? { id: doc.projectId, name: "" };
     const facts = doc.threadId ? this.factsOf(doc.threadId) : null;
     const where = { project, section: facts?.section ?? null, archived: facts?.archived ?? false };
@@ -1246,7 +1255,8 @@ export class InboxSearchIndex {
       case "message": {
         const message = this.store.message(doc.ref);
         if (!message || !facts) return null;
-        const best = this.bestMessageText(message, terms, quotedTerms);
+        const held = reader === "agent" ? this.heldBody(message.id) : null;
+        const best = this.bestMessageText(held === null ? message : { ...message, body: held }, terms, quotedTerms);
         return {
           type: "message",
           id: message.id,
@@ -1313,6 +1323,18 @@ export class InboxSearchIndex {
    * (`quotedTerms`: the index's terms; `terms` are then the marks), a phrase
    * counts where its words stand together.
    */
+  /**
+   * A person's reply as an agent's search reads it while its action item marks can still be taken back: its words
+   * alone (`InboxStore.heldReplyBody`), so a mark's note reads not sent yet, as a linked computer's read and an agent's
+   * export show it. Null otherwise. The answers section is never indexed, so only a reply with a report differs: that
+   * cheap check comes first.
+   */
+  private heldBody(id: string): string | null {
+    const message = this.store.message(id);
+    if (!message || message.author.kind !== "person" || withoutInboxActionsSection(message.body) === message.body.trim()) return null;
+    return this.store.heldReplyBody(id);
+  }
+
   private bestMessageText(message: InboxMessage, terms: readonly string[], quotedTerms: readonly string[] | null = null): { text: string; question: { key: string; replaced: boolean } | null } {
     const candidates: { text: string; question: { key: string; replaced: boolean } | null }[] = [];
     const near = (body: string) => (quotedTerms ? nearFirstHit(body, quotedTerms, firstPhraseOf(terms)) : nearFirstHit(body, terms));

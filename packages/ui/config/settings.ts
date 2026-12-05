@@ -13,7 +13,7 @@ import {
   isAnnotateAgentTerminalSide,
   type AnnotateAgentTerminalSide,
 } from '@plannotator/core/agent-terminal';
-import type { DiffLineBgIntensity, ReviewDefaults } from '@plannotator/core/config-types';
+import { parseFirstRunSeen, type DiffLineBgIntensity, type FirstRunSeen, type ReviewDefaults } from '@plannotator/core/config-types';
 import { DEFAULT_FAVICON_STYLE, isFaviconStyle, type FaviconStyle } from '@plannotator/core/favicon-style';
 import {
   agentSwitchConfigValue,
@@ -994,6 +994,32 @@ export const SETTINGS = {
       }
     },
   },
+  /** JSON-serialized array of Quick Label configs, or null for defaults.
+   *  Synced to ~/.plannotator/config.json as a parsed array (not a string),
+   *  so every device reviewing the same machine sees the same labels. */
+  quickLabels: {
+    defaultValue: null as string | null,
+    fromCookie: () => storage.getItem('plannotator-quick-labels') || undefined,
+    toCookie: (v: string | null) => {
+      if (v) storage.setItem('plannotator-quick-labels', v);
+      else storage.removeItem('plannotator-quick-labels');
+    },
+    serverKey: 'quickLabels',
+    fromServer: (sc: Record<string, unknown>) => {
+      const v = sc.quickLabels;
+      if (v === null) return null;
+      if (Array.isArray(v)) return JSON.stringify(v);
+      return undefined;
+    },
+    toServer: (v: string | null) => {
+      if (v === null) return { quickLabels: null };
+      try {
+        return { quickLabels: JSON.parse(v) };
+      } catch {
+        return {};
+      }
+    },
+  },
   /**
    * OpenCode's agent switch after plan approval / review feedback (#1390).
    * null = never chosen: each surface applies its own default (plan approval
@@ -1085,6 +1111,18 @@ export const SETTINGS = {
         ? sc.agentTerminalDefaultAgent
         : undefined,
     toServer: (v: string) => ({ agentTerminalDefaultAgent: v }),
+  },
+  /**
+   * The one-time dialogs seen, as the server keeps them (#1052; utils/firstRunSeen.ts). No cookie of its own: each
+   * dialog keeps its own cookie, and either one saying "seen" is enough. Server writes add to the kept ones.
+   */
+  firstRunSeen: {
+    defaultValue: {} as FirstRunSeen,
+    fromCookie: (): FirstRunSeen | undefined => undefined,
+    toCookie: (_v: FirstRunSeen) => {},
+    serverKey: 'firstRunSeen',
+    fromServer: (sc: Record<string, unknown>) => parseFirstRunSeen(sc.firstRunSeen),
+    toServer: (v: FirstRunSeen) => ({ firstRunSeen: v }),
   },
   /* SettingDef<any>, not <unknown>: consumers compile this shipped source under
      their own strictFunctionTypes, where a narrow `toCookie: (v: string) => void`

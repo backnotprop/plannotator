@@ -6,6 +6,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
@@ -18,6 +19,7 @@ import { withLiveTagPicks } from '../listFilterTags';
 import { routineHold, useRoutineThreads } from '../listFilterRoutines';
 import { useRecentActivity } from '../listFilterRecent';
 import { leaveRecentView, recentViewSections, recentViewShown, useRecentView, useRecentViewLeaves } from '../listRecentView';
+import { leaveSentView, sentViewShown, useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
 import { useRecentActs } from '../recentActs';
@@ -27,6 +29,7 @@ import { useThreadTagsHost } from '../useThreadTagsHost';
 import { projectsWithReadable, shownProjects } from '../projectMenu';
 import { projectActivity } from '../projectSort';
 import { heldLines } from '../heldLines';
+import { noticeLatest } from '../archiveLeave';
 import { listProjectOf, type Route } from './route';
 import type { RowWrites } from '../data/actions/rows';
 import type { ListModel, ProjectFolder } from '../api';
@@ -44,6 +47,8 @@ export interface ListViewInputs {
   pinPatches: RowWrites['pins'];
   looking: ReadonlySet<string>;
   shown: InboxListSection[] | null;
+  /** Rows archived here still leaving (archiveLeave.ts): gone from the screen, not yet from the list read. */
+  leaving?: ReadonlySet<string>;
   machines: MachinesModel;
   hideAway: boolean;
   openedHere: { readonly current: Set<string> };
@@ -54,7 +59,7 @@ export interface ListViewInputs {
   tags: Omit<Parameters<typeof useThreadTagsHost>[0], 'routeTag' | 'machines' | 'windowRows' | 'openRow' | 'latestSections' | 'tagColours' | 'projects'>;
 }
 
-export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
+export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
   // What this window tells the server for Recent activity: the person's opens and films (recentActs.ts).
   useRecentActs();
   const latestSections = latest?.sections ?? [];
@@ -99,9 +104,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // The Agents section's filter (`#agent=<id>`): one agent's threads, named by its row's name.
   const filterAgent = useAgentListFilter(route.page === 'inbox' ? (route.agent ?? null) : null, machines, windowRows);
   const { tagsOfRow, filterTagsOfRow, filterTag, shownTagId, threadTagsHost, sidebarTags, listColours } = useThreadTagsHost({ ...tags, routeTag: route.page === 'inbox' ? (route.tag ?? null) : null, machines, windowRows, openRow: threadRow, latestSections, tagColours: latest?.tag_colours ?? null, projects });
+  const [look] = useListLook();
   const projectNames = useMemo(
-    () => machineProjectNames({ projects, sidebar: shownProjects(projects, sidebarKeeps), sections: shown ?? [], pins: pinRows }, machines, !filterMachine),
-    [projects, sidebarKeeps, shown, pinRows, machines, filterMachine],
+    () => machineProjectNames({ projects, sidebar: shownProjects(projects, sidebarKeeps), sections: shown ?? [], pins: pinRows }, machines, !filterMachine, look.hideMachineNames),
+    [projects, sidebarKeeps, shown, pinRows, machines, filterMachine, look.hideMachineNames],
   );
   /** The sidebar's Machines counts: rows waiting on the person per machine, as Projects counts them. */
   const sidebarMachineCounts = useMemo(() => machineCounts(latestSections, machines), [latestSections, machines]);
@@ -135,8 +141,14 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useRecentViewLeaves(viewPlace);
   const recentView = useRecentView(viewPlace);
   const recent = useRecentActivity(recentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
+  // Last sent, Recent activity's sibling (listSentView.ts), the same way: the threads the person sent something
+  // in, one list, newest send first, within the filter's picks. The two never show together.
+  useSentViewLeaves(viewPlace);
+  const sentView = useSentView(viewPlace);
+  const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
   const recentHeld = (listed: InboxListSection[]) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
+    if (lastSent.held) return lastSent.held(listed, kept);
     // Read at the last whole sort's clock: a row aging past the hours meanwhile stays until the next one.
     return recent.held ? recentViewSections(listed, kept, recent.held, recent.at) : kept;
   };
@@ -146,10 +158,10 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
       // The Tag picks keep a thread tagged itself or in a tagged project (projectTags.ts).
       listHeld ? filterList(sections).map((section) => ({ ...section, threads: [] })) : recentHeld(filterList(sections)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the day: a new one reads the spans again.
-    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, recent.at],
+    [filterList, listFilterApplied, listFilterDay, heldRead, filterTagsOfRow, routineTest, listHeld, recent.held, recent.at, lastSent.held],
   );
-  /** The sort InboxList reads: Recent activity's places while it is on, which also draws List's one list whatever the view. */
-  const listSortShown = recent.sort;
+  /** The sort InboxList reads: either view's places while it is on, which also draws List's one list whatever the view. */
+  const listSortShown = lastSent.held ? lastSent.sort : recent.sort;
   /** The rows before the filter: its menu's counts and choices. */
   const listFilterRows = useMemo(() => {
     const drawn = listShown ?? shown;
@@ -163,25 +175,27 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   /** The filter's picks alone, before Recent activity's view (null while it is off: `listSections` is that). */
   const pickedSections = useMemo(() => {
     const drawn = listShown ?? shown;
-    return recentView && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
-  }, [recentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
+    return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
+  }, [recentView, sentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
   /** The filter left no row where the list holds some (the Snoozed band aside): "No threads match". */
   const listFilterEmpty = !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
-  /** Recent activity's view left no row (the filter's picks did): its own words. */
-  const recentEmpty = recentView && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
+  /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */
+  const recentEmpty = (recentView || sentView) && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   // The list's name: Inbox, or the project's window name (or the machine's, or the agent's); its back buttons read the same.
   const listTitle = filterProject ? (projectNames.get(filterProject.id) ?? filterProject.name) : filterMachine ? filterMachine.name : filterAgent ? filterAgent.name : filterTag ? filterTag.name : 'Inbox';
-  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterShown(latestGroups), openedHere.current, heldOpen(), projectNames) : null;
+  // A row archived here has left the screen before the list read drops it: never news, so no "N new" flashes in.
+  const noticeGroups = noticeLatest(latestGroups, leaving);
+  const heldNews = shown && latest ? heldNotice(filterShown(shown), filterShown(noticeGroups), openedHere.current, heldOpen(), projectNames) : null;
   // What the line says (heldLines.ts): what came here, and in a project or filter view what came elsewhere.
   const scoped = listProject !== null || !!filterMachine || !!filterAgent || !!shownTagId;
-  const lines = shown && latest ? heldLines({ shown, latest: latestGroups, view: filterShown, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
+  const lines = shown && latest ? heldLines({ shown, latest: noticeGroups, view: filterShown, scope: scoped ? filterList : null, openedHere: openedHere.current, open: heldOpen(), names: projectNames }) : null;
   // Show opens the groups the rows it brings in land in (held.ts showLandsIn), so they are on screen.
   const notice =
     shown && ((heldNews?.text && lines?.here) || lines?.elsewhere)
       ? {
           count: heldNews?.text ? heldNews.count : 0,
           project: heldNews?.project ?? null,
-          lands: showLandsIn(filterShown(shown), filterShown(latestGroups)),
+          lands: showLandsIn(filterShown(shown), filterShown(noticeGroups)),
           here: heldNews?.text ? (lines?.here ?? null) : null,
           elsewhere: lines?.elsewhere ?? null,
         }
@@ -222,24 +236,26 @@ function layerShows(layer: Element): boolean {
   return getComputedStyle(layer).visibility !== 'hidden';
 }
 
+/** A modal, or a layer (a dialog, a menu, a listbox…) showing anywhere: the funnel's hover list waits (useViewPeek.ts). */
+export const aLayerShows = (): boolean => modalOpen() || [...document.querySelectorAll(LAYERS)].some(layerShows);
+
 /**
  * Something else may own this Escape: a field, a layer showing anywhere (some listen on the window after App, so they
  * never get to mark the key used first), or a popup open from where focus is (a tooltip).
  */
-function escapeOwnedElsewhere(from: Element | null): boolean {
-  if (modalOpen()) return true;
+export function escapeOwnedElsewhere(from: Element | null): boolean {
   if (from && (isEditableTarget(from) || inOverlay(from) || from.closest('[aria-expanded="true"], [data-popup-open]'))) return true;
-  return [...document.querySelectorAll(LAYERS)].some(layerShows);
+  return aLayerShows();
 }
 
 /**
  * Escape's last rung on the Inbox list (App's ladder, after an open thread closes; no shortcut of its own): Recent
- * activity's view goes. Not while something else may own the key or used it already, and not on a held key's repeats
- * (the press that closed a thread runs on no further). Focus that the swap back to the groups would drop goes to the
- * same thread's row where they draw it, else to the filter button.
+ * activity's view goes, or Last sent's. Not while something else may own the key or used it already, and not on a
+ * held key's repeats (the press that closed a thread runs on no further). Focus that the swap back to the groups would
+ * drop goes to the same thread's row where they draw it, else to the filter button.
  */
 export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): void {
-  if (event.key !== 'Escape' || !recentViewShown() || listPlaceOf(route) === null || route.thread || route.file) return;
+  if (event.key !== 'Escape' || !(recentViewShown() || sentViewShown()) || listPlaceOf(route) === null || route.thread || route.file) return;
   if (event.defaultPrevented || event.repeat || isComposingKey(event)) return;
   const from = keyTarget(event);
   if (escapeOwnedElsewhere(from)) return;
@@ -247,7 +263,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   const column = from?.closest('.ib-listcol') ?? null;
   const row = from?.closest('[data-thread-id]')?.getAttribute('data-thread-id') ?? null;
   // Drawn now, so focus can follow before the frame paints.
-  flushSync(leaveRecentView);
+  flushSync(() => (leaveRecentView(), leaveSentView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
   const rows = row ? [...column.querySelectorAll<HTMLElement>(`.ib-lbody [data-thread-id="${CSS.escape(row)}"]`)] : [];

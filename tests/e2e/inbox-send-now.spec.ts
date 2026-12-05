@@ -221,11 +221,26 @@ test('Claude Code at work: the reply reads "Undelivered · … is working" with 
   await expect(row.locator('.ib-title')).toHaveText('Migration shipped');
   await expect(tick).not.toHaveAttribute('title', /./);
   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): "Undelivered" in place of the count, and on hover
-  // the row's own Send now takes the count's and the time's place (so the tick's tooltip is not offered then).
+  // the row's own Send now, with Archive and Snooze, takes the time's place (so the tick's tooltip is not offered then).
   await expect(row.locator('[data-undelivered]')).toHaveText(/^Undelivered/);
   await row.hover();
-  await expect(page.locator(`[data-row="${sent.thread_id}"] > [data-row-send-now]`)).toBeVisible();
+  const actions = page.locator(`[data-row="${sent.thread_id}"] > .ib-racts`);
+  await expect(actions.locator('[data-row-send-now]')).toBeVisible();
+  await expect(actions.locator('[data-row-send-now]')).toHaveAccessibleName('Send now: Migration shipped');
+  // One clock on the hovered row, Snooze's: the queued tick (a clock too) goes clear while the actions show, and the
+  // row's name still says it is queued.
+  await expect(actions.locator('[data-row-snooze]')).toBeVisible();
+  await expect(tick).toHaveCSS('opacity', '0');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
   await page.mouse.move(0, 0);
+  await expect(tick).toHaveCSS('opacity', '1');
+  // Focus on the row that no key gave (a click's, a menu's close) draws the actions unshown: the tick stays.
+  await pane.getByRole('heading', { name: 'Migration shipped' }).click();
+  await row.evaluate((el) => (el as HTMLElement).focus());
+  expect(await row.evaluate((el) => el.matches(':focus-visible'))).toBe(false);
+  await expect(actions).toBeHidden();
+  await expect(tick).toBeVisible();
+  await expect(tick).toHaveCSS('opacity', '1');
   // Handed out without `now` while nobody pressed it.
   await expect.poll(() => connection.commands.length, { timeout: 15_000 }).toBe(1);
   expect(connection.commands[0]!.now).toBeUndefined();

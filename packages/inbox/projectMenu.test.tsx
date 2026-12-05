@@ -292,7 +292,7 @@ test.skipIf(!hasDom)('Archive all hides the project; the toast Undo brings it ba
   expect(now.get(ids.stopped)).toBe('stopped');
 });
 
-test.skipIf(!hasDom)('Archive all whose own archive records land before its answer: every taken row stays in place, marked Archived', async () => {
+test.skipIf(!hasDom)('Archive all whose own archive records land before its answer: every taken row leaves the list, none left faded', async () => {
   await renderApp();
   const taken = [ids.stopped, ids.waiting, ids.mixed, ids.same, ids.picked, ids.filed];
   await until(() => taken.every((id) => !!document.querySelector(`.ib-listcol [data-row="${id}"]`)), 'the project\'s rows');
@@ -312,11 +312,9 @@ test.skipIf(!hasDom)('Archive all whose own archive records land before its answ
   await openMenu();
   await choose('archive');
   await until(() => !!toast() && toast()!.textContent!.includes('Archived'), 'the archive toast');
-  for (const id of taken) {
-    const row = document.querySelector(`.ib-listcol [data-row="${id}"]`);
-    expect(row).not.toBeNull();
-    expect(row!.textContent).toContain('Archived');
-  }
+  // The rows leave at once (the owner, 2026-11-29), whether a record or the answer came first.
+  await until(() => taken.every((id) => !document.querySelector(`.ib-listcol [data-row="${id}"]`)), 'the taken rows to leave');
+  expect(document.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the project the list shows stays while the person is there, says why it is empty, and leaves once they go', async () => {
@@ -326,8 +324,8 @@ test.skipIf(!hasDom)('the project the list shows stays while the person is there
   await choose('archive');
   await until(() => !!document.querySelector('[data-project-archived]'), 'the empty state');
   expect(document.querySelector('[data-project-archived]')!.textContent).toContain(`Everything in ${name} is archived.`);
-  // The rows stay drawn, archived and faded, under it until the list settles (approval "inbox-list-view", R7).
-  expect(document.querySelectorAll('.ib-lbody [data-row]:not([data-archived])').length).toBe(0);
+  // The rows left at once (the owner, 2026-11-29): none is drawn under it, faded or not.
+  await until(() => document.querySelectorAll('.ib-lbody [data-row]').length === 0, 'the rows to leave');
   expect(projectRow()!.hasAttribute('data-held')).toBe(true);
   const inbox = [...document.querySelectorAll<HTMLButtonElement>('.ib-nav')].find((b) => b.textContent?.includes('Inbox'))!;
   await act(async () => {
@@ -348,7 +346,7 @@ test.skipIf(!hasDom)('a hidden project comes back with the next agent message th
   expect(projectRow()).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('with a thread open the list holds still: Mark all as read shows each row read in place, and Archive all keeps the rows until the thread closes', async () => {
+test.skipIf(!hasDom)('with a thread open the list holds still for Mark all as read (each row read in place); Archive all takes its rows away at once and closes the open one of them', async () => {
   await renderApp(`#thread=${ids.waiting}`);
   await until(() => !!document.querySelector('section.ib-pane'), 'the thread');
   const placed = () =>
@@ -367,11 +365,11 @@ test.skipIf(!hasDom)('with a thread open the list holds still: Mark all as read 
   await openMenu();
   await choose('archive');
   await until(() => !!toast() && toast()!.textContent!.includes('Archived'), 'the archive toast');
-  // Still on screen, shown archived, while the thread is open (the list is the Inbox, not this project:
-  // the project itself leaves the sidebar, as it is not the list's filter).
-  const archivedRow = document.querySelector(`.ib-listcol [data-row="${ids.stopped}"]`);
-  expect(archivedRow).not.toBeNull();
-  expect(archivedRow!.textContent).toContain('Archived');
+  // The rows leave at once; the open thread was one of them, so it closes (the list is the Inbox, not this
+  // project: the project itself leaves the sidebar, as it is not the list's filter).
+  await until(() => !document.querySelector(`.ib-listcol [data-row="${ids.stopped}"]`) && !document.querySelector(`.ib-listcol [data-row="${ids.waiting}"]`), 'the rows to leave');
+  await until(() => !window.location.hash.includes('thread=') && !document.querySelector('section.ib-pane [data-thread-more]'), 'the open thread closed');
+  expect(document.querySelector('.ib-lbody [data-row][data-archived]')).toBeNull();
   await until(() => projectRow() === null, 'the project to leave the sidebar');
 });
 

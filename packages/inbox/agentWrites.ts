@@ -1,9 +1,8 @@
-import type { Dispatch, SetStateAction } from 'react';
-import type { InboxAgent, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxAgent, InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxRowSnooze } from '@plannotator/core/inbox-snooze';
 import { inboxApi } from './api';
 import { deleteAgentSession, type AgentDeleted } from './agents/agentDelete';
-import { markHeldRowArchived } from './held';
+import type { ArchiveLeave } from './archiveLeave';
 import { plural } from './format';
 import { errorText, errorToast } from './toastError';
 import type { InboxToastModel } from './components/Toast';
@@ -17,7 +16,7 @@ export interface AgentDeleteAsk {
 interface AgentWritesHost {
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
   dismissToast: () => void;
-  setShown: Dispatch<SetStateAction<InboxListSection[] | null>>;
+  leave: ArchiveLeave;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   restoreSnooze: (threadId: string, snooze: InboxRowSnooze | null | undefined) => Promise<unknown>;
   say: (text: string) => void;
@@ -25,7 +24,7 @@ interface AgentWritesHost {
   openThreadId: () => string | null;
 }
 
-export function agentWrites({ showToast, dismissToast, setShown, afterWrite, restoreSnooze, say, refreshThread, openThreadId }: AgentWritesHost) {
+export function agentWrites({ showToast, dismissToast, leave, afterWrite, restoreSnooze, say, refreshThread, openThreadId }: AgentWritesHost) {
   const deleteAgent = async (asked: AgentDeleteAsk | null, archive: boolean) => {
     const launch = asked?.agent.launch;
     if (!asked || !launch) return;
@@ -37,11 +36,11 @@ export function agentWrites({ showToast, dismissToast, setShown, afterWrite, res
       return;
     }
     const archived = done.archived;
-    if (archived.length > 0) {
-      const at = new Date().toISOString();
-      setShown((current) => (current ? archived.reduce((sections, id) => markHeldRowArchived(sections, id, at), current) : current));
-    }
+    // Its archived threads (the server's answer names them) leave the list now, the open one closing (archiveLeave.ts).
+    const drawnBefore = archived.length > 0 ? leave.leave(archived) : null;
+    leave.closeOpen(archived);
     await afterWrite(archived);
+    leave.done(archived);
     const kept = done.scratchKept ? 'its scratch folder was kept' : null;
     const took = archived.length > 0 ? `Archived ${plural(archived.length, 'thread')}` : null;
     const snoozes = asked.threads.filter((row) => archived.includes(row.thread_id)).map((row) => [row.thread_id, row.snoozed] as const);
@@ -60,6 +59,8 @@ export function agentWrites({ showToast, dismissToast, setShown, afterWrite, res
                   showToast(errorToast(cause, 'That did not work; try again.'));
                   return;
                 }
+                // Back where they were before the list read (which then brings their state up to date in place): one move.
+                leave.back(drawnBefore, archived);
                 for (const [id, snooze] of snoozes) await restoreSnooze(id, snooze);
                 await afterWrite(archived);
                 dismissToast();

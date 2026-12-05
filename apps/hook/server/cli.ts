@@ -204,6 +204,8 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator [--browser <name>]",
     "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--patch-file <path | ->] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [DIRECTORY | PR_URL]",
     "  plannotator annotate <file.md | file.txt | file.html | https://... | folder/>  [--markdown] [--no-jina] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [--hook] [--require-approval] [--result-file <path>]",
+    "  plannotator diagram new <name | path.diagram.json>",
+    "  plannotator diagram render <input.diagram.json> -o <output.svg>",
     "  plannotator annotate-last [--stdin] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [--hook]",
     "  plannotator copilot-last [--gate] [--json] [--hook]",
     "  plannotator setup-goal <interview|facts> <bundle.json | -> [--json]",
@@ -768,7 +770,8 @@ export const INBOX_CALL_USAGE = [
   "  plannotator inbox call [--session <id>] <action> [<json> | -]",
   "",
   "Runs one Inbox action from a shell, so a script can make many fixes in one go.",
-  // `steps` and `routine` are left out: each is served only while the person has it on, and the guide names it then.
+  // `steps` and `routine` are left out: the guide names each while it is served (`routine` while the person has
+  // Routines on; `steps` always but code review only, since 2026-12-04), and these words stay as they were.
   `Actions: ${INBOX_CALL_ACTIONS.filter((action) => action !== "steps" && action !== "routine").join(", ")}. The JSON holds the action's fields, as in`,
   "'plannotator inbox --help'; - reads it from stdin (for PowerShell and for loops, where",
   "quoting JSON is painful). A stopped Inbox starts in the background.",
@@ -1039,7 +1042,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   theme: THEME_COMMAND_USAGE,
   review: [
     "Usage:",
-    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--patch-file <path | ->] [--no-git-remote-check] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
+    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--patch-file <path | ->] [--no-git-remote-check] [--guide <id>] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
     "",
     "Review local VCS changes or a GitHub, GitLab, Bitbucket Cloud or Forgejo / Gitea pull request in the browser.",
     "",
@@ -1061,6 +1064,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "                stays what local refs resolve to; Fetch still works. Useful when",
     "                SSH auth costs a hardware-key touch. Also PLANNOTATOR_GIT_REMOTE_CHECK=0",
     "                or { \"gitRemoteCheck\": false } in the data dir's config.json.",
+    "  --guide <id>  Open the page on this saved guide (the id `plannotator guide import`",
+    "                prints). An id not saved for this review stops with an error.",
     "  --title <text>",
     "                Name the browser tab this, in place of \"<repo> · Code Review\"",
     "  --tailscale   Publish the loopback session over your tailnet via tailscale serve (HTTPS)",
@@ -1097,6 +1102,14 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "  plannotator review --base feature/part-1   # review one layer of a stacked branch",
     "  plannotator review --patch-file reading.diff",
     "  plannotator review https://github.com/owner/repo/pull/123",
+  ].join("\n"),
+  diagram: [
+    "Usage: plannotator diagram new <name | path.diagram.json>",
+    "       plannotator diagram render <input.diagram.json> -o <output.svg>",
+    "",
+    "A name creates an editable diagram in this project's Plannotator data directory.",
+    "An explicit .diagram.json path creates it there. The command prints the path.",
+    "Open that file with plannotator annotate to review it.",
   ].join("\n"),
   annotate: [
     "Usage:",

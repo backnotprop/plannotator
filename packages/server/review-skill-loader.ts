@@ -11,9 +11,12 @@
  * I/O + curation, then hands a ResolvedReviewProfile to that composer.
  *
  * Trust model (v1): global, user-owned roots only (`~/.claude/skills`,
- * `~/.codex/skills`, `~/.config/agents/skills`), honoring the standard env
- * overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`). Project/repo
- * skills are NOT discovered (the fork-trust problem). See docs/custom-reviews.md.
+ * `~/.codex/skills`, `~/.config/opencode/skills`, `~/.config/agents/skills`,
+ * the claude.ai-synced `~/.claude/skills/synced/<account>/`) plus skills from
+ * user-installed harness plugins (plugin-skills.ts), honoring
+ * the standard env overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
+ * `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`). Project/repo skills are NOT
+ * discovered (the fork-trust problem). See docs/custom-reviews.md.
  *
  * Skip-and-log discipline: an unreadable dir / file is skipped with one log
  * line and never throws. Read on each request — no file watching, no cache.
@@ -29,11 +32,21 @@ import {
   readFileSync,
   readSync,
   realpathSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { discoverPluginSkills } from "./plugin-skills";
+import { opencodeConfigDir } from "./plugin-skills-opencode";
+import {
+  type DiscoveredSkill,
+  isDir,
+  isScratchDir,
+  listSubdirs,
+  sandboxAllows,
+  type SkillRoot,
+  skillsInside,
+} from "./skill-dirs";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
   BUILTIN_DEFAULT_PROFILE,
@@ -50,50 +63,16 @@ import {
  */
 export const MAX_SKILL_BODY_LEN = 20_000;
 
-/** Directories never descended during discovery. */
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "__pycache__"]);
-
-export type SkillRoot = "claude" | "codex" | "universal";
-
-/** A skill discovered on disk — catalog stage, no body read, no frontmatter read. */
-export interface DiscoveredSkill {
-  /** The skill's directory name. */
-  name: string;
-  /** Absolute path to the skill directory. */
-  sourcePath: string;
-  /** Absolute path to SKILL.md. */
-  skillMdPath: string;
-  /** Which global root it came from. */
-  root: SkillRoot;
-}
+export type { DiscoveredSkill, SkillRoot } from "./skill-dirs";
 
 // ---------------------------------------------------------------------------
 // Root resolution
 // ---------------------------------------------------------------------------
 
 /**
- * True when `dir` (already resolved) sits inside a temp folder. A test run
- * (PLANNOTATOR_TEST_SANDBOX) reads only such folders, so a test that left HOME
- * or CLAUDE_CONFIG_DIR alone never reads the person's real skills, while a test
- * that seeds skills under a scratch home still finds them. Like
- * `agentHomeAllowed` in inbox-agents.ts, which this file cannot import: it is
- * vendored to Pi.
- */
-function isScratchDir(dir: string): boolean {
-  return [tmpdir(), "/tmp", "/private/tmp"].some((root) => {
-    let base = root;
-    try {
-      base = realpathSync(root);
-    } catch {
-      // No such temp root here (/private/tmp off macOS); compare it as written.
-    }
-    return dir.startsWith(`${base.replace(/[\\/]+$/, "")}${sep}`);
-  });
-}
-
-/**
  * The ordered global skill roots, honoring env overrides. First-seen wins on a
- * cross-root name clash, so order matters: Claude → Codex → universal.
+ * cross-root name clash, so order matters: Claude → Codex → OpenCode → universal
+ * → Claude's claude.ai-synced account folders.
  *
  * Roots that resolve (via realpath) to the same on-disk directory are deduped,
  * keeping the first occurrence.
@@ -110,13 +89,22 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
   // and the XDG path ${XDG_CONFIG_HOME:-~/.config}/agents/skills. Scan both; the
   // realpath dedup below collapses them when they point at the same dir.
   const configHome = process.env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
+  const opencodeConfig = opencodeConfigDir(home);
 
   const candidates: Array<{ dir: string; root: SkillRoot }> = [
     { dir: join(claudeHome, "skills"), root: "claude" },
     { dir: join(codexHome, "skills"), root: "codex" },
+    { dir: join(opencodeConfig, "skills"), root: "opencode" },
+    { dir: join(opencodeConfig, "skill"), root: "opencode" },
     { dir: join(home, ".agents", "skills"), root: "universal" },
     { dir: join(configHome, "agents", "skills"), root: "universal" },
   ];
+  // Skills Claude Code synced from claude.ai: one folder per account under
+  // skills/synced/, each a skills root of its own, after every other root.
+  const synced = join(claudeHome, "skills", "synced");
+  if (sandboxAllows(synced) && isDir(synced)) {
+    for (const account of listSubdirs(synced)) candidates.push({ dir: join(synced, account), root: "claude" });
+  }
 
   // Dedup by realpath so two roots pointing at the same dir (e.g. via a symlink,
   // or CLAUDE_CONFIG_DIR and CODEX_HOME aimed at one place) collapse to one.
@@ -144,93 +132,39 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
 // Discovery
 // ---------------------------------------------------------------------------
 
-/** True iff `dir/SKILL.md` exists and is a regular file. */
-function hasSkillMd(dir: string): boolean {
-  try {
-    return statSync(join(dir, "SKILL.md")).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** List immediate subdirectories of `dir` (skipping known noise dirs), or []. */
-function listSubdirs(dir: string): string[] {
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (err) {
-    console.error(
-      `[plannotator] Could not read skill root ${dir}: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return [];
-  }
-  return entries
-    .filter((e) => {
-      if (SKIP_DIRS.has(e.name)) return false;
-      if (e.isDirectory()) return true;
-      // A symlinked skill dir (`~/.claude/skills/foo -> /elsewhere/foo`) has
-      // isDirectory() false on its dirent — follow it with statSync. A broken
-      // symlink (or any stat failure, e.g. an ELOOP symlink cycle) is skipped
-      // silently. No extra cycle detection is needed: statSync resolves to
-      // the final target (throwing on loops), and discovery is a fixed
-      // depth-2 walk with a hard cap, never a recursion that could follow a
-      // symlink back up the tree.
-      if (e.isSymbolicLink()) {
-        try {
-          return statSync(join(dir, e.name)).isDirectory();
-        } catch {
-          return false;
-        }
-      }
-      return false;
-    })
-    .map((e) => e.name);
-}
-
 /**
- * Discover skills across the global roots. A skill is any directory containing a
- * SKILL.md; its `name` is the directory name (no frontmatter read).
+ * Discover skills across the global roots, then skills from installed harness
+ * plugins. A skill is any directory containing a SKILL.md. A global skill's
+ * `name` is its directory name. A plugin skill's is spelled the way its
+ * harness invokes it (plugin-skills.ts).
  *
  * Container layout: roots are walked one extra level so the catalog layout
  * `skills/<category>/<skill>/SKILL.md` is found, matching the reference walk.
  * A child dir that itself holds a SKILL.md is taken as the skill and not
  * descended into.
  *
- * Dedup by skill `name` across roots — first-seen wins, ordered Claude → Codex
- * → universal (the same first-seen-wins clash story as the old JSON design).
+ * Dedup by skill `name`: first-seen wins, ordered Claude → Codex → OpenCode →
+ * universal → claude.ai-synced → plugins, so a person's own skill hides a plugin skill of the
+ * same plain name.
  */
 export function discoverSkills(): DiscoveredSkill[] {
   const byName = new Map<string, DiscoveredSkill>();
-
-  const add = (dir: string, root: SkillRoot) => {
-    const name = dir.replace(/^.*[\\/]/, "");
-    if (byName.has(name)) return; // first-seen wins on a cross-root name clash
-    byName.set(name, {
-      name,
-      sourcePath: dir,
-      skillMdPath: join(dir, "SKILL.md"),
-      root,
-    });
+  const add = (skill: DiscoveredSkill) => {
+    if (!byName.has(skill.name)) byName.set(skill.name, skill);
   };
 
   for (const { dir: rootDir, root } of resolveGlobalSkillRoots()) {
     if (!existsSync(rootDir)) continue;
-
-    for (const childName of listSubdirs(rootDir)) {
-      const childDir = join(rootDir, childName);
-      if (hasSkillMd(childDir)) {
-        add(childDir, root);
-        continue; // don't descend past a discovered skill
-      }
-      // Walk one extra level for the `skills/<category>/<skill>/` catalog layout.
-      for (const grandName of listSubdirs(childDir)) {
-        const grandDir = join(childDir, grandName);
-        if (hasSkillMd(grandDir)) add(grandDir, root);
-      }
+    for (const dir of skillsInside(rootDir)) {
+      add({
+        name: dir.replace(/^.*[\\/]/, ""),
+        sourcePath: dir,
+        skillMdPath: join(dir, "SKILL.md"),
+        root,
+      });
     }
   }
+  for (const skill of discoverPluginSkills()) add(skill);
 
   return [...byName.values()];
 }
@@ -463,7 +397,8 @@ export function parseSkillFrontmatterMeta(
 
 /**
  * The reference catalog: every discovered skill (same roots, dedupe, and
- * first-seen precedence as discoverSkills — Claude → Codex → universal) with
+ * first-seen precedence as discoverSkills — Claude → Codex → OpenCode →
+ * universal → plugin skills) with
  * picker metadata read from the head of its SKILL.md. Read fresh on each call,
  * never cached or persisted server-side (the catalog is ephemeral by design).
  * A skill whose SKILL.md cannot be read is skipped; this never throws.

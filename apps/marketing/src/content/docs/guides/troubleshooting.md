@@ -92,7 +92,7 @@ If `ExitPlanMode` doesn't trigger Plannotator:
 
 ## Claude Code still waits for my review
 
-On Claude Code 2.1.326 or newer, the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod) lets Claude keep going while you review. If Claude still waits:
+On Claude Code 2.1.287 or newer, the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod) lets Claude keep going while you review. If Claude still waits:
 
 1. Update the plugin: `claude plugin marketplace update plannotator`, then `claude plugin update plannotator@plannotator`, then restart Claude Code. Refreshing the marketplace alone does not update the plugin.
 2. Update the `plannotator` binary by running the install script again. With an older binary, plan review falls back to the classic flow.
@@ -142,6 +142,22 @@ prints one line to stderr naming the turn it used, so a hook run captured with
 stderr visible shows exactly what happened.
 
 Codex hooks are currently disabled on Windows in the official Codex docs, so the Windows installer prints manual guidance instead of changing Codex config automatically.
+
+## Blank plan review in Kilo Code
+
+If `submit_plan` opens a blank page in Kilo Code but the standalone Plannotator CLI opens a review normally, try forcing the plugin to use the CLI. Kilo's Bun runtime can expose the API that makes Plannotator choose its embedded server automatically.
+
+Set `runtime` to `cli` in the Plannotator plugin options in your Kilo configuration. If your current entry is a package string, use the array form below. Keep your existing package version, other options, and plugin entries.
+
+```json
+{
+  "plugin": [
+    ["@plannotator/opencode@latest", { "runtime": "cli" }]
+  ]
+}
+```
+
+Check that `plannotator --version` works in the same shell, then restart Kilo and run `submit_plan` again. If the CLI is missing, follow the [Plannotator installation guide](/docs/getting-started/installation/). This workaround was reported on Windows in [issue #4477](https://github.com/backnotprop/plannotator/issues/4477).
 
 ## OpenCode build agent cannot call `submit_plan`
 

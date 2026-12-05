@@ -1,11 +1,11 @@
 /**
- * An "On this computer" row's diff (OnThisComputer.tsx), beside the Reviews list (a phone: in its place): a branch's
- * whole diff against the default branch, or a folder's uncommitted changes, read now (`GET /api/inbox/reviews/local/diff`)
- * and drawn read only by the reader every review uses (`GuideReader`, its files). Nothing goes to any agent. Its bar's
- * "Review with an agent" opens New review on that same work, for the person to send or not. No new keyboard shortcuts.
- * A folder opened from the group's + (approval "reviews-open-any-branch-a"): its whole work, titled with the branch in
- * it (on none, its own name), its facts its own name (or "detached at <commit>"), its commits not on main and
- * "uncommitted"; with nothing beyond the default branch, a branch's or a folder's body says "Same as main.".
+ * A folder opened from Reviews' "On this computer" + (approval "reviews-open-any-branch-a"), beside the Reviews list (a
+ * phone: in its place): its whole work, read now (`GET /api/inbox/reviews/local/diff?folder=`) and drawn read only by
+ * the reader every review uses (`GuideReader`, its files). Nothing goes to any agent, and there is no button for one:
+ * New review has no folder to review. A row's uncommitted changes or branch open the review page instead
+ * (LocalReview.tsx). Titled with the branch in the folder (on none, its own name), its facts its own name (or
+ * "detached at <commit>"), its commits not on main and "uncommitted"; with nothing beyond the default branch, its body
+ * says "Same as main.". No new keyboard shortcuts.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
@@ -17,7 +17,7 @@ import { Tip } from '../components/Tip';
 import { PullPaneBack } from './PullLaunchpad';
 import { readLocalDiff } from './localWork';
 import { usePhoneHeadFit } from '../headFit';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import type { LocalOpen } from './localRoute';
 
 const GuideReader = GuideReaderPart.Part;
@@ -32,11 +32,9 @@ export interface LocalDiffPaneProps {
   phone: boolean;
   stacked: boolean;
   onClose: () => void;
-  /** New review on this work (its branch, or the project's uncommitted changes). Absent: no button. */
-  onReview?: (opener: HTMLElement) => void;
 }
 
-export function LocalDiffPane({ open, projectName, phone, stacked, onClose, onReview }: LocalDiffPaneProps) {
+export function LocalDiffPane({ open, projectName, phone, stacked, onClose }: LocalDiffPaneProps) {
   const titleId = useId();
   const [read, setRead] = useState<{ diff: InboxLocalDiffAnswer | null; error: string | null }>({ diff: null, error: null });
   useEffect(() => {
@@ -67,11 +65,9 @@ export function LocalDiffPane({ open, projectName, phone, stacked, onClose, onRe
     [diff],
   );
   const size = diff?.patch ? inboxReviewPatchSize(diff.patch) : null;
-  // A phone's bar is the work's name: `‹ Reviews` gives it the room, and a long name wraps to a second line. Review
-  // with an agent keeps its words, on two short lines and without the "+" that New review's button already is (the
-  // product has no mark of its own for this action).
+  // A phone's bar is the work's name: `‹ Reviews` gives it the room, and a long name wraps to a second line.
   const bar = useRef<HTMLDivElement>(null);
-  usePhoneHeadFit(bar, phone, [stacked, label, useInboxTextSize()].join('|'));
+  usePhoneHeadFit(bar, phone, [stacked, label, useInboxTypeKey()].join('|'));
   return (
     <section className="ib-pane ib-prpane ib-local-pane" aria-labelledby={titleId} data-local-diff={diff?.kind ?? (open.folder ? 'folder' : open.branch ? 'branch' : 'uncommitted')}>
       <div ref={bar} className="ib-pr-bar ib-lp-bar">
@@ -82,21 +78,6 @@ export function LocalDiffPane({ open, projectName, phone, stacked, onClose, onRe
             {label}
           </h2>
         </span>
-        {onReview &&
-          (phone ? (
-            <button type="button" className="ib-pr-ext ib-lp-review" onClick={(event) => onReview(event.currentTarget)} aria-label="Review with an agent" data-local-review="">
-              <span aria-hidden="true">
-                Review with
-                <br />
-                an agent
-              </span>
-            </button>
-          ) : (
-            <button type="button" className="ib-pr-ext" onClick={(event) => onReview(event.currentTarget)} data-local-review="">
-              <Icon name="plus" size={15} />
-              Review with an agent
-            </button>
-          ))}
         {!phone && !stacked && (
           <Tip content="Close">
             <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Close" data-local-close="">

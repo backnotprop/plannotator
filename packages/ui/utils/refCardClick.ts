@@ -13,6 +13,7 @@
 
 import { parseForgeRefUrl } from '@plannotator/core/forge-ref-card';
 import { refCardTarget } from './refCard';
+import { providedRefCardOnlyWithData } from './refCardProviders';
 
 /** The prose renderer's mark on a reference written in the text. */
 export const REF_CARD_PROSE_ATTR = 'data-ref-card-prose';
@@ -50,7 +51,13 @@ export function refUrlIsWhole(href: string): boolean {
 export function refCardClickPins(a: Element): boolean {
   if (!clickPins || !a.hasAttribute(REF_CARD_PROSE_ATTR)) return false;
   const href = (a as HTMLAnchorElement).href || a.getAttribute('href') || '';
-  return refUrlIsWhole(href) && refCardTarget(href) !== null;
+  return refUrlIsWhole(href) && clickOpens(href);
+}
+
+/** The link has a card a click may open: a provider whose card shows only with its data never pins (the link opens). */
+function clickOpens(href: string): boolean {
+  const target = refCardTarget(href);
+  return target !== null && !providedRefCardOnlyWithData(target);
 }
 
 /**
@@ -59,7 +66,7 @@ export function refCardClickPins(a: Element): boolean {
  */
 export function proseRefLinkProps(href: string | null | undefined): Record<string, string | boolean> {
   const props: Record<string, string | boolean> = { [REF_CARD_PROSE_ATTR]: '' };
-  if (clickPins && href && refUrlIsWhole(href) && refCardTarget(href)) {
+  if (clickPins && href && refUrlIsWhole(href) && clickOpens(href)) {
     props['aria-haspopup'] = 'dialog';
     props['aria-expanded'] = false;
   }

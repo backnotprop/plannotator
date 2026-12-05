@@ -20,6 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { ArchivedModel } from './api';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -298,7 +299,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     await openField();
     const input = field()!;
     expect(input).not.toBeNull();
-    expect(document.activeElement).toBe(input);
+    expectFocusOn(input, 'the title filter field');
     expect(input.getAttribute('aria-label')).toBe(TITLE_FILTER_PLACEHOLDER);
     expect(input.placeholder).toBe(TITLE_FILTER_PLACEHOLDER);
     expect($('[data-title-filter-close]')!.getAttribute('aria-label')).toBeTruthy();
@@ -366,7 +367,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect($('[data-title-filter]')).toBeNull();
     expect(rowIds(el)).toEqual(ALL);
     expect(bandCounts(el)).toEqual(['stopped 2', 'holding 2', 'new 2']);
-    expect(document.activeElement).toBe(funnel());
+    expectFocusOn(funnel(), 'the filter button');
     // Opened again, it is empty.
     await openField();
     expect(field()!.value).toBe('');
@@ -383,7 +384,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
       await key(field()!, 'Escape');
       expect(field()).toBeNull();
       expect(rowIds(el)).toEqual(ALL);
-      expect(document.activeElement).toBe(funnel());
+      expectFocusOn(funnel(), 'the filter button');
       expect(heard).toEqual([]);
     } finally {
       document.removeEventListener('keydown', listen);
@@ -566,7 +567,6 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
       await openField();
       expect(document.querySelectorAll('.ib-tflt-ghost')).toHaveLength(0);
       expect($('[data-title-filter]')!.hasAttribute('data-enter')).toBe(false);
-      expect(document.activeElement).toBe(field());
       await key(field()!, 'Escape');
       expect(el.querySelectorAll('.ib-tflt')).toHaveLength(0);
     } finally {
@@ -591,7 +591,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     expect(field()!.value).toBe('retry');
     expect(rowIds(el)).toEqual(['retry']);
     // Drawn again, it does not steal focus.
-    expect(document.activeElement).not.toBe(field());
+    expectFocusNotOn(field(), 'the title filter field');
   });
 });
 

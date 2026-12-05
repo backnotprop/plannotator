@@ -22,7 +22,7 @@ While code review only:
 - The MCP server's instructions are `INBOX_MCP_INSTRUCTIONS` with the same swap, and carry none of the person's own reminder or rules.
 - No session-start reminder (`resolveInboxReminder` is false), whatever `inboxReminder` says. Settings → Agents hides the Reminder switch.
 - `plannotator inbox --help` carries `INBOX_HELP_REVIEW_ONLY_LINE` (WORDS B3) right under "When to use it", and no Cards or Steps section.
-- No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Checklist, Routines, Snooze, Priority, Personal agents, Bro): `revealState` holds them closed.
+- No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Routines, Snooze, Priority, Personal agents, Bro; the Checklist's was retired 2026-12-04): `revealState` holds them closed.
 - No Inbox note in agents' instructions files (below).
 
 No word of the reminder or the note changes.
@@ -49,7 +49,7 @@ The pass records intent first (machine state `inboxReviewOnlyNotes: { for, back,
 `packages/inbox/reviewOnly.ts`. While code review only:
 
 - Reviews is home: when the mode starts, a load on the Inbox (no thread) or on a page only the full Inbox has (Board, Artifacts, Routines, Plans, Grid, the tour) goes to Reviews in place.
-- The sidebar (`drawnSidebarItems`, `FULL_INBOX_ITEMS` in `sidebarItems.ts`) hides Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message and Copy prompt. The Inbox row comes back while its count says something waits on the person. Starred, Tags and Grid stay.
+- The sidebar (`drawnSidebarItems`, `FULL_INBOX_ITEMS` in `sidebarItems.ts`) hides Inbox, Artifacts, Agents, Projects, Board, Plans, Routines, New message and Connect agent. The server still turns Connect agent's switch off a day after the first agent wrote ("It switches itself off once" in `inbox-window.md`; review agents count), so someone who goes back to the full Inbox after that finds it off, and turns it on in Customize sidebar. The Inbox row comes back while its count says something waits on the person. Starred, Tags and Grid stay. Reviews cannot be hidden here: hiding it elsewhere turns Code review off, which this mode holds on, so Customize sidebar shows its lock and the right-click menu leaves it out (`sidebarItemLocked` in `sidebarShow.ts`).
 - The tour's entry screen does not open.
 - Settings → Capabilities hides Code review, Board, Checklist and Routines, and shows the **Full Inbox** row on top (`components/FullInboxRow.tsx`, `data-settings-full-inbox`) while code review only or when `chosen`. Settings' back link reads "Reviews".
 

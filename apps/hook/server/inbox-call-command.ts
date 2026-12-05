@@ -183,8 +183,9 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
   }
   const [action, json, ...more] = positional;
   if (action === undefined) return { ok: false, code: "usage", error: "inbox call needs an action." };
-  // `steps` is left out of the list, as in the usage: it is served only while the person has thread steps on (and the
-  // switch is the Inbox's, not known here), so an agent with them off reads no word of it.
+  // `steps` is left out of the list, as in the usage: the guide's steps section names it (and `plannotator inbox steps`),
+  // and it is not served while code review only (the Inbox's setting, not known here). This list was always the same
+  // with the Checklist on, the words every agent gets since 2026-12-04.
   if (!actions.includes(action)) {
     // A paired agent's list (INBOX_AGENT_CALL_ACTIONS) names them all, as its usage does.
     const named = actions === INBOX_CALL_ACTIONS || actions === INBOX_LOCAL_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine" && name !== INBOX_AGENT_FETCH_FILE) : actions;
@@ -533,12 +534,15 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
   // Pictures sent only as attachments: the result text's advice, on stderr too.
   const attachedOnly = result?.structuredContent?.attached_images_not_in_body;
   if (Array.isArray(attachedOnly) && attachedOnly.length > 0) err(`${attachedImagesNotInBodyText(attachedOnly.length).trim()}\n`);
-  // A pick-one block with no choices: the result text's advice, on stderr too.
-  const toCheck = result?.structuredContent?.questions_to_check;
+  // A pick-one block with no choices, or a `Recommended:` line naming none of the choices: the result text's advice, on stderr too.
+  const noChoices = result?.structuredContent?.questions_to_check;
+  const unmatched = result?.structuredContent?.recommended_unmatched;
+  const toCheck = [...(Array.isArray(noChoices) ? noChoices : []), ...(Array.isArray(unmatched) ? unmatched : [])] as InboxQuestionToCheck[];
   const messageId = result?.structuredContent?.message_id;
-  if (Array.isArray(toCheck) && toCheck.length > 0 && typeof messageId === "string") {
+  if (toCheck.length > 0 && typeof messageId === "string") {
     try {
-      err(`${questionsToCheckText(messageId, toCheck as InboxQuestionToCheck[]).trim()}\n`);
+      const advice = questionsToCheckText(messageId, [...toCheck].sort((a, b) => a.position - b.position)).trim();
+      if (advice) err(`${advice}\n`);
     } catch {
       // A malformed list (never from this Inbox) prints no advice; the result below still does.
     }

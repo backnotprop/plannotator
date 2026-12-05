@@ -26,7 +26,8 @@ const C_ESCAPES: Record<string, number> = {
 export function unquoteGitPath(value: string): string {
   if (!value.startsWith('"') || !value.endsWith('"')) return value;
   const inner = value.slice(1, -1);
-  const decoder = new TextDecoder();
+  // The bytes are part of a filename, so a leading U+FEFF is literal text.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   let out = "";
   let pendingBytes: number[] = [];
   const flush = (): void => {
@@ -82,14 +83,20 @@ export function quoteGitPath(value: string): string {
   return JSON.stringify(value);
 }
 
-function stripUnquotedPathMetadata(token: string): string {
-  if (token.startsWith('"')) return token;
-  const tabIndex = token.indexOf("\t");
-  return tabIndex === -1 ? token : token.slice(0, tabIndex);
+/**
+ * Drop the CR of a CRLF patch line before reading a header token, then the tab
+ * git appends after a path that contains a space. The CR is a line ending, not
+ * part of a name: git quotes a name that really holds one, so an unquoted
+ * trailing CR can only come from a patch whose lines end CRLF.
+ */
+function stripPathMetadata(token: string): string {
+  const line = token.endsWith("\r") ? token.slice(0, -1) : token;
+  const tabIndex = line.indexOf("\t");
+  return tabIndex === -1 ? line : line.slice(0, tabIndex);
 }
 
 export function parsePatchPathToken(token: string, side: "a" | "b"): string | null {
-  const pathToken = stripUnquotedPathMetadata(token);
+  const pathToken = stripPathMetadata(token);
   if (pathToken === "/dev/null") return "/dev/null";
   const unquoted = unquoteGitPath(pathToken);
   const prefix = `${side}/`;
@@ -128,7 +135,9 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
   const prefix = "diff --git ";
   if (!header.startsWith(prefix)) return {};
 
-  const rest = header.slice(prefix.length);
+  // A CRLF patch's header carries its line ending; every branch below reads
+  // path tokens, and no token includes that CR.
+  const rest = (header.endsWith("\r") ? header.slice(0, -1) : header).slice(prefix.length);
   if (rest.trimStart().startsWith('"')) {
     const first = scanHeaderToken(rest);
     const second = first ? scanHeaderToken(first.rest) : null;
@@ -160,8 +169,11 @@ export function formatPatchPathToken(side: "a" | "b", filePath: string): string 
 }
 
 export function parseDiffMetadataPathToken(token: string): string {
-  if (token === "/dev/null") return token;
-  return unquoteGitPath(token);
+  // Trailers of a CRLF patch line end in CR; the path itself never does
+  // unquoted (git escapes a name that really holds one).
+  const line = token.endsWith("\r") ? token.slice(0, -1) : token;
+  if (line === "/dev/null") return line;
+  return unquoteGitPath(line);
 }
 
 export function formatDiffMetadataPathToken(filePath: string): string {

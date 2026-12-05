@@ -11,7 +11,7 @@
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
+import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -21,9 +21,11 @@ import { inboxUrl, machineOf } from '../inboxUrl';
 import { Tip } from '../components/Tip';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { useRefRepo } from '../links';
+import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
+import { cardFilesLine, decisionCardFiles } from './cardFiles';
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -88,6 +90,8 @@ export interface DecisionCardProps {
   onReason?: (text: string) => void;
   /** "Open the thread", or an attached file that is not a picture: decision mode tucks into its pill meanwhile. */
   onOpenThread: (fileId?: string) => void;
+  /** The line "51 files in this message": the thread opens on the message itself, the dialog in its pill. */
+  onOpenMessage: () => void;
   /** A file the message names, opened beside the thread as from the thread's card. */
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
@@ -108,6 +112,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
   const q = decision.question;
   const refRepo = useRefRepo(decision.message.repo !== undefined ? decision.message.repo : (decision.thread.project.repo ?? null));
+  // A bare `@name` in the prompt and the context links by who asked, as in the thread (mentionLinks.ts).
+  const refUserLink = useMentionLink(decision.message.author, refRepo);
   const kind = readInboxQuestionKind(q.kind);
   const promptId = useId();
   const promptRef = useRef<HTMLHeadingElement>(null);
@@ -156,9 +162,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const author = decision.message.author;
   const name = agentName(author);
   const badge = q.stopped !== null ? <span className="ib-badge ib-b-stop">Stopped</span> : q.holds_up.length > 0 ? <span className="ib-badge ib-b-hold">Holds up {formatCount(q.holds_up.length)}</span> : null;
-  const images = decision.pictures.attachments.filter((f) => f.kind === 'image');
-  const files = decision.pictures.attachments.filter((f) => f.kind !== 'image');
-  const pictures: CardPicture[] = images.map((f) => ({ name: f.name, src: attachmentPictureUrl(f.attachment_id) }));
+  // The message's other files: one quiet line, never a chip (cardFiles.ts); none, no line.
+  const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path }).length);
 
   return (
     <article
@@ -229,7 +234,9 @@ export function DecisionCard(props: DecisionCardProps) {
         ) : (
           <>
             <h2 id={promptId} ref={promptRef} tabIndex={-1} className="ib-dm-prompt" data-decision-prompt="">
-              <InlineMarkdown githubRepo={refRepo?.display} repoHost={refRepo?.host} text={q.prompt} />
+              <RefUserLinksContext.Provider value={refUserLink}>
+                <InlineMarkdown githubRepo={refRepo?.display} repoHost={refRepo?.host} text={q.prompt} />
+              </RefUserLinksContext.Provider>
             </h2>
             {q.stopped !== null && (
               <p className="ib-dm-stop" data-decision-stopped="">
@@ -249,28 +256,25 @@ export function DecisionCard(props: DecisionCardProps) {
               data-decision-context=""
               markdown={contextWithout(q.context ?? '')}
               messageId={decision.message.id}
+              sender={{ author: decision.message.author, inline_images: decision.pictures.inline, picturesOnly: true }}
               refRepo={refRepo}
+              refUserLink={refUserLink}
               onImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
             />
           </>
         )}
+        {/* No chip for the message's other files (the owner, 2026-12-01, "One quiet line"): what the question draws in
+            place stays in the question card, the rest is one line that opens the thread on the message. */}
         <div className="ib-dm-refs">
-          {images.map((file, i) => (
-            <button key={file.attachment_id} type="button" className="ib-dm-file" data-decision-picture={file.attachment_id} onClick={() => props.onImage(pictures, i)}>
-              <Icon name="photo" size={15} />
-              <span>{file.name}</span>
-            </button>
-          ))}
-          {files.map((file) => (
-            <button key={file.attachment_id} type="button" className="ib-dm-file" data-decision-file={file.attachment_id} onClick={() => props.onOpenThread(file.attachment_id)}>
-              <Icon name="doc" size={15} />
-              <span>{file.name}</span>
-            </button>
-          ))}
           <button type="button" className="ib-dm-open" data-decision-open-thread="" onClick={() => props.onOpenThread()}>
             <Icon name="comment" size={15} />
             Open the thread
           </button>
+          {filesLine && props.body && (
+            <button type="button" className="ib-dm-files" data-decision-files="" onClick={props.onOpenMessage}>
+              {filesLine}
+            </button>
+          )}
         </div>
 
         {kind === 'action' && locked && (

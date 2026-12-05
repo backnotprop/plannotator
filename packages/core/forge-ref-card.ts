@@ -258,7 +258,8 @@ export function parseForgePullRef(text: string, projectHost?: string | null): Fo
 /**
  * Only GitLab writes `!45`, so a short ref in a project whose remote is on any host but GitHub's or Bitbucket's is on
  * that host, whatever it is called: never gitlab.com for a self-managed project, which would send its private path to
- * a public site. gitlab.com only when the project has no usable remote host or is on GitHub or Bitbucket. A host the
+ * a public site. gitlab.com only when the project has no usable remote host or is on GitHub or Bitbucket (the Inbox
+ * passes the person's own GitLab for a project with none: packages/server/inbox-project-host.ts, #4270). A host the
  * Inbox knows as a GitLab with a port (`gitlabHosts: ["git.acme.com:8443"]`; a remote host never has one) keeps it.
  */
 function shortGitlabHost(projectHost: string | null | undefined): string {

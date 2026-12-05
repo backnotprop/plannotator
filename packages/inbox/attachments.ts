@@ -7,8 +7,9 @@
 import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
-import { shouldStripFrontmatter } from '@plannotator/core/annotatable';
+import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
 import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
+import { isExcalidrawDrawable } from '@plannotator/core/excalidraw-file';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
@@ -24,15 +25,17 @@ import {
 import type { FitAxis } from '@plannotator/ui/components/imageZoom';
 import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type ImageAttachment } from '@plannotator/ui/types';
 import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
-import { whenTime } from './format';
+import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
-  const kind = readInboxAttachmentKind(kindValue);
+  // A caller may hand in the view kind it already read (AttachmentPane does).
+  const kind = kindValue === 'excalidraw' ? kindValue : inboxViewKind(kindValue, name);
+  if (kind === 'excalidraw') return excalidrawDocumentBlocks(text, name);
   if (kind === 'html' || kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'file') return [];
-  if (kind === 'mermaid' || kind === 'graphviz') return diagramDocumentBlocks(text, kind);
+  if (isDiagramRenderKind(kind)) return diagramDocumentBlocks(text, kind);
   if (kind === 'code') return codeDocumentBlocks(text, name);
   return parseMarkdownToBlocks(text, shouldStripFrontmatter(name) ? undefined : { frontmatter: false });
 }
@@ -46,9 +49,22 @@ export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: 
  */
 const CODE_VIEW_TEXT_EXTENSIONS = new Set(['log', 'yaml', 'yml', 'json', 'jsonc', 'json5', 'toml', 'ini', 'cfg', 'conf', 'properties', 'csv', 'tsv', 'xml']);
 
-/** The kind the window draws a file as: its stored kind, except data and log files, drawn as code. */
-export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string): InboxAttachmentKind {
+/**
+ * How the window draws a file. `excalidraw` is the window's alone, never stored or sent: a `.excalidraw` file (an
+ * agent's, or the one a thread's canvas attaches to a reply) is drawn as its drawing, view-only, in the diagram
+ * viewer. Decided on screen, so files already sent show this way too.
+ */
+export type InboxViewKind = InboxAttachmentKind | 'excalidraw';
+
+/**
+ * The kind the window draws a file as: its stored kind, except data and log files, drawn as code, and drawings.
+ * Given the file's `text`, a `.excalidraw` file that does not parse, or has nothing to draw, takes the view it took
+ * before drawings (the code view, its lines and line comments).
+ */
+export function inboxViewKind(kindValue: InboxAttachmentKind | string, name: string, text?: string): InboxViewKind {
   const kind = readInboxAttachmentKind(kindValue);
+  if ((kind === 'text' || kind === 'code') && /\.excalidraw$/i.test(name.trim()) && (text === undefined || isExcalidrawDrawable(text))) return 'excalidraw';
+  if ((kind === 'text' || kind === 'code') && diagramRenderKindForPath(name) === 'plannotator-diagram') return 'plannotator-diagram';
   if (kind !== 'text') return kind;
   const lower = name.toLowerCase();
   if (lower.endsWith('.env.example')) return 'code';
@@ -115,6 +131,34 @@ export function codeDocumentBlocks(text: string, name: string): Block[] {
       startLine: 1,
     },
   ];
+}
+
+/**
+ * A `.excalidraw` file as ONE drawing block (the diagram viewer draws it through the drawing the window registers,
+ * `excalidrawDrawing.ts`), or, when its text is not a drawing within the caps (`isExcalidrawDrawable`), its text as
+ * one code block, with no error shown. Its first line is document line 1, as a whole-file diagram's is.
+ */
+export function excalidrawDocumentBlocks(text: string, name: string): Block[] {
+  // Its text is JSON: highlighted as JSON, never taken for a drawing block (no diagramSourceLineOffset).
+  if (!isExcalidrawDrawable(text)) return codeDocumentBlocks(text, `${name}.json`);
+  return [
+    {
+      id: 'block-0',
+      type: 'code',
+      content: text,
+      language: 'excalidraw',
+      order: 1,
+      startLine: 1,
+      sourceLineCount: text === '' ? 0 : text.replace(/\n$/, '').split('\n').length,
+      diagramSourceLineOffset: 0,
+    },
+  ];
+}
+
+export function fileCommentCounts(records: readonly InboxAnnotationRecord[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(record.path, (counts.get(record.path) ?? 0) + 1);
+  return counts;
 }
 
 export function annotationOf(record: InboxAnnotationRecord): Annotation {
@@ -551,7 +595,7 @@ export function guideFeedback(records: readonly InboxAnnotationRecord[]): string
     .join('\n\n');
 }
 
-const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
+export const LINE_NUMBERS_NOTE = "Line numbers are the file's own: (new) the changed file, (old) the original.";
 
 /**
  * The line under the heading. Without global comments it is as it always was;
@@ -587,8 +631,9 @@ export function exportFileLabel(
   const whose = mine ? 'my' : 'your';
   // A sound or video the text plays: "(video in your … message)", "(sound in …)"; a picture keeps "image".
   const noun = inlineNoun(attachment.kind);
-  const minute = whenTime(attachment.sent_at);
-  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && whenTime(o.sent_at) === minute);
+  // The agent reads these words ("in your 8:47 PM message"): its fixed en-US form, as the seconds below.
+  const minute = agentWhenTime(attachment.sent_at);
+  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && agentWhenTime(o.sent_at) === minute);
   if (sameRef.length === 0) return `${label} (${noun} in ${whose} ${minute ? `${minute} ` : ''}message)`;
   const secondsOf = (iso: string) => {
     const date = new Date(iso);
@@ -753,9 +798,12 @@ function messageDiagramLocation(annotation: Annotation): string | null {
   return cutText(diagramAnchorLocationLine(anchor).replace(/\s+/g, ' ').trim().replace(/`+/g, "'"), 600);
 }
 
-/** A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own time zone. */
-export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>, time: (iso: string) => string = whenTime): string {
-  const at = record.message ? time(record.message.at) : '';
+/**
+ * A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own
+ * time zone and always the agent's fixed en-US form (the agent reads it), whatever the person's locale.
+ */
+export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>): string {
+  const at = record.message ? agentWhenTime(record.message.at) : '';
   return `Feedback on your message${at ? ` from ${at}` : ''} (${record.message_id})`;
 }
 
@@ -812,7 +860,6 @@ function compareInMessage(a: Annotation, b: Annotation): number {
  */
 export function messageFeedback(
   records: readonly InboxAnnotationRecord[],
-  time: (iso: string) => string = whenTime,
   options: {
     /** The person's own messages: their notes go in a section of their own (approval "inbox-annotate-own-and-questions"). */
     personMessageIds?: ReadonlySet<string>;
@@ -840,7 +887,7 @@ export function messageFeedback(
     for (const [id, entry] of theirs) {
       const list = [...entry.annotations].sort(compareInMessage);
       const body = options.bodies?.get(id);
-      out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } }, time)}\n\n`;
+      out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } })}\n\n`;
       out += `I've reviewed this message and have ${list.length} piece${list.length === 1 ? '' : 's'} of feedback:\n\n`;
       list.forEach((annotation, index) => {
         out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : questionCommentLine(annotation, body) });
@@ -851,7 +898,7 @@ export function messageFeedback(
   if (own.length > 0) {
     let out = `# ${OWN_MESSAGE_FEEDBACK.title}\n\n${OWN_MESSAGE_FEEDBACK.intro}\n\n`;
     for (const [id, entry] of own) {
-      const at = time(entry.at);
+      const at = agentWhenTime(entry.at);
       out += `## ${OWN_MESSAGE_FEEDBACK.label(at, id)}\n\n`;
       [...entry.annotations].sort(compareInMessage).forEach((annotation, index) => {
         out += messageCommentEntry(annotation, index + 1, { entry: OWN_MESSAGE_FEEDBACK.entry });
@@ -930,7 +977,7 @@ export function attachmentFeedback(
   } = {},
 ): string {
   if (records.length === 0) return '';
-  const messages = messageFeedback(records, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
+  const messages = messageFeedback(records, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
   for (const record of records) {

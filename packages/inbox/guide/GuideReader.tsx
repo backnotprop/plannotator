@@ -115,7 +115,7 @@ export interface GuideDiffComments {
 /**
  * The diff renderer, configured from Plannotator's diff settings like guides.show's (the surface's reader draws with it too).
  * `compactTouchLayout` is the review app's own phone header (the surface passes it): the full path, its ellipsis at the leading edge
- * only when it does not fit, and 44 pt targets. `comments` turns on line comments; without it the diff is read-only.
+ * only when it does not fit, a 32 px header whose controls are 44 px wide targets. `comments` turns on line comments; without it the diff is read-only.
  */
 export const GuideDiff: FC<
   GuideDiffRendererProps & {
@@ -361,6 +361,7 @@ function Reader({
   comments,
   mode = 'walkthrough',
   reveal = null,
+  revealChapter = null,
   viewed,
   fileOpenIn,
   selectionActions,
@@ -758,6 +759,7 @@ function Reader({
       DiffRenderer: GuideDiff,
       getDiffRendererProps: rendererProps,
       ...(revealFile ? { revealFile } : {}),
+      ...(revealChapter ? { revealChapter } : {}),
       ...(phone || asItIs || hostDiffControls ? {} : { renderSectionTab }),
       // A walkthrough's chapter can be words alone: nothing is missing, so it says that and not "out of date".
       ...(asItIs && { renderSectionEmpty: () => <p className="ib-rv-nocode" data-section-no-code="">No code in this chapter.</p> }),
@@ -775,7 +777,7 @@ function Reader({
       ...(bare ? { flushFiles: true, keepsFileOrder: true } : {}),
       ...(collapseAll ? { collapseAll } : {}),
     }),
-    [files, asItIs, rendererProps, revealFile, phone, hostDiffControls, renderSectionTab, drawOverviewDiagram, drawChapterDiagram, chapterDiagramsFolded, renderOverviewFigure, renderHeadActions, globalComments, savedDiffStyle, fetchFileContent, collapseAll, bare],
+    [files, asItIs, rendererProps, revealFile, revealChapter, phone, hostDiffControls, renderSectionTab, drawOverviewDiagram, drawChapterDiagram, chapterDiagramsFolded, renderOverviewFigure, renderHeadActions, globalComments, savedDiffStyle, fetchFileContent, collapseAll, bare],
   );
 
   // The window's wrap for a code span, for the viewer's own inline parser.

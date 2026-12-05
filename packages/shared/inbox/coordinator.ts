@@ -1,0 +1,113 @@
+/**
+ * The `coordinator` experimental switch's rules (docs/agent-guides/inbox-coordinator.md). Pure: no runtime APIs, so the
+ * server's file store and the tests share them.
+ *
+ * - A chat is a thread on this computer the person started with an agent the Inbox launched: its root is the person's
+ *   (`started_by_person`) and carries `launch`; not a routine's run, not a Swarm ghost thread.
+ * - One coordinator per thread at a time: a chat has at most one coordinator that has not ended, and a thread is held
+ *   live by at most one coordinator (an entry with neither `done_at` nor `released_at`, its coordinator not ended).
+ *   A live chat is never held by another coordinator, and a held thread is never made a chat.
+ * - A held thread's state is computed, never stored (`coordinatorStateOf`), on Grid's thresholds.
+ */
+import type { InboxCoordinator, InboxCoordinatorThread, InboxCoordinatorThreadState } from "./coordinator-types";
+import { GRID_QUIET_MS, GRID_STALE_MS } from "./grid";
+
+/** A refusal: a stable code and its words. */
+export interface CoordinatorRefusal {
+  code: "thread_not_found" | "not_a_chat" | "already_coordinator" | "thread_held" | "coordinator_not_found" | "coordinator_ended";
+  message: string;
+  /** The coordinator already there, when one is. */
+  coordinator_id?: string;
+}
+
+/** What the rules read of a chat's root message. */
+export interface CoordinatorChatRoot {
+  id: string;
+  thread_id: string;
+  started_by_person?: true;
+  launch?: unknown;
+  scheduled_run?: unknown;
+  ghost_of?: string;
+}
+
+export const COORDINATOR_ID_RE = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+export const isLiveCoordinator = (coordinator: InboxCoordinator): boolean => !coordinator.ended_at;
+
+export const isLiveEntry = (entry: InboxCoordinatorThread): boolean => !entry.done_at && !entry.released_at;
+
+/** The coordinator, not ended, whose chat is this thread. */
+export function coordinatorOfChat(coordinators: readonly InboxCoordinator[], threadId: string): InboxCoordinator | null {
+  return coordinators.find((c) => isLiveCoordinator(c) && c.thread_id === threadId) ?? null;
+}
+
+/** The coordinator, not ended, that holds this thread live. */
+export function coordinatorHolding(coordinators: readonly InboxCoordinator[], threadId: string): InboxCoordinator | null {
+  return coordinators.find((c) => isLiveCoordinator(c) && c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) ?? null;
+}
+
+/** Why `root` cannot be a coordinator's chat (null: it can be one). `root` is this computer's message by the thread's id, or null. */
+export function chatRefusal(root: CoordinatorChatRoot | null): CoordinatorRefusal | null {
+  if (!root || root.thread_id !== root.id) return { code: "thread_not_found", message: "That thread isn't on this computer." };
+  if (!root.started_by_person || !root.launch || root.scheduled_run || root.ghost_of) {
+    return { code: "not_a_chat", message: "Only a thread you started with an agent the Inbox launched can be one." };
+  }
+  return null;
+}
+
+/** Why a new coordinator cannot have this chat (null: it can). */
+export function makeRefusal(coordinators: readonly InboxCoordinator[], threadId: string): CoordinatorRefusal | null {
+  const there = coordinatorOfChat(coordinators, threadId);
+  if (there) return { code: "already_coordinator", message: "That thread is a coordinator already.", coordinator_id: there.id };
+  const holder = coordinatorHolding(coordinators, threadId);
+  if (holder) return { code: "thread_held", message: "Another coordinator holds that thread.", coordinator_id: holder.id };
+  return null;
+}
+
+/**
+ * Why coordinator `id` cannot hold `threadId` (null: it can). A thread it already holds live is no refusal: adding it
+ * again changes nothing.
+ */
+export function addRefusal(coordinators: readonly InboxCoordinator[], id: string, threadId: string): CoordinatorRefusal | null {
+  const coordinator = coordinators.find((c) => c.id === id);
+  if (!coordinator) return { code: "coordinator_not_found", message: "No such coordinator." };
+  if (!isLiveCoordinator(coordinator)) return { code: "coordinator_ended", message: "That coordinator has ended." };
+  const chat = coordinatorOfChat(coordinators, threadId);
+  if (chat) return { code: "already_coordinator", message: "That thread is a coordinator.", coordinator_id: chat.id };
+  const holder = coordinatorHolding(coordinators, threadId);
+  if (holder && holder.id !== id) return { code: "thread_held", message: "Another coordinator holds that thread.", coordinator_id: holder.id };
+  return null;
+}
+
+/** What `coordinatorStateOf` reads of a held thread, as the thread is now. Times on this computer's clock (ms). */
+export interface CoordinatorRowIn {
+  entry: InboxCoordinatorThread;
+  /** Questions in it waiting for the person. */
+  open_questions: number;
+  /** When anything last happened in it (a message, a step, a push), or null when nothing has. */
+  moved_at: number | null;
+}
+
+/** The thread's agent: whether its session is live (null: not known), and whether its start failed or it was stopped. */
+export interface CoordinatorAgentIn {
+  live: boolean | null;
+  failed?: boolean;
+}
+
+/**
+ * A held thread's state: released or done as the record says; else failed (its start failed or it was stopped), ended
+ * (its agent is gone), needs you (a question waits), and otherwise by how long nothing moved: stale after Grid's
+ * three hours, quiet after Grid's twenty minutes, moving before.
+ */
+export function coordinatorStateOf(row: CoordinatorRowIn, agent: CoordinatorAgentIn | null, now: number): InboxCoordinatorThreadState {
+  if (row.entry.released_at) return "released";
+  if (row.entry.done_at) return "done";
+  if (agent?.failed) return "failed";
+  if (agent?.live === false) return "ended";
+  if (row.open_questions > 0) return "needs_you";
+  const since = row.moved_at ?? Date.parse(row.entry.added_at);
+  const quiet = Number.isFinite(since) ? now - since : 0;
+  if (quiet >= GRID_STALE_MS) return "stale";
+  if (quiet >= GRID_QUIET_MS) return "quiet";
+  return "moving";
+}

@@ -589,6 +589,16 @@ export const SoftLineBreaksContext = createContext<boolean>(false);
  */
 export const SourceLikeInlineContext = createContext<boolean>(false);
 
+/**
+ * Whether an `@name` links to the repo host's user page when a repo is
+ * known. Provided by `Viewer` from `refRepo.users`; absent (true), it links
+ * as always. False: the `@name` draws as it does with no repo known. A
+ * function: the host names each `@name`'s link itself (null: no link, drawn
+ * as with no repo known), repo or not.
+ */
+export const RefUserLinksContext = createContext<RefUserLinks>(true);
+export type RefUserLinks = boolean | ((handle: string) => string | null);
+
 export function setDigitHexIssueRefs(on: boolean): void {
   digitHexIssueRefs = on;
 }
@@ -692,6 +702,7 @@ export const InlineMarkdown: React.FC<{
   const footnotes = useFootnoteScope();
   const resolveImage = useImageResolver();
   const inlineImageTags = useContext(InlineImageTagsContext);
+  const refUserLinks = useContext(RefUserLinksContext);
   useSyncExternalStore(subscribeGitlabHosts, gitlabHostsSnapshot, gitlabHostsSnapshot);
   const refLinks = forgeRefLinks({ display: githubRepo, host: repoHost });
   // Text already on screen links once a host registers a plain-text linker.
@@ -1112,7 +1123,7 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    match = !/\w/.test(previousChar)
+    match = !/[\p{L}\p{M}\p{N}_]/u.test(previousChar)
       ? scan.underscoreEmphasis(at)
       : null;
     if (match) {
@@ -1261,7 +1272,7 @@ export const InlineMarkdown: React.FC<{
       match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
       if (match) {
         const handle = match[1];
-        const href = refLinks?.user(handle) ?? null;
+        const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;
         const label = `@${handle}`;
         parts.push(
           href ? (
@@ -1359,6 +1370,8 @@ export const InlineMarkdown: React.FC<{
         parts.push(<HostResolvedMedia key={key++} src={shown} alt={tag.alt} writtenSrc={tag.src} media={resolved.media} />);
       } else if (shown) {
         parts.push(<HostResolvedImage key={key++} src={shown} alt={tag.alt} width={tag.width ?? (resolved?.kind === 'src' ? resolved.width : undefined)} height={tag.height} writtenSrc={tag.src} onImageClick={onImageClick} />);
+      } else if (resolved?.kind === 'unavailable' && resolved.plain) {
+        if (tag.alt) parts.push(tag.alt);
       } else if (tag.src) {
         parts.push(
           <span key={key++} className={UNAVAILABLE_IMAGE_CLASS} title={resolved?.kind === 'unavailable' ? resolved.title : undefined} data-image-unavailable="">
@@ -1380,16 +1393,21 @@ export const InlineMarkdown: React.FC<{
       // null from it, or no resolver, keeps the default resolution.
       const resolvedImage = resolveImage ? resolveImage(src) : null;
       if (resolvedImage?.kind === 'unavailable') {
-        parts.push(
-          <span
-            key={key++}
-            className={UNAVAILABLE_IMAGE_CLASS}
-            title={resolvedImage.title}
-            data-image-unavailable=""
-          >
-            {alt || 'Image'}
-          </span>,
-        );
+        // `plain`: only the image's words, as text (nothing when it has none).
+        if (resolvedImage.plain) {
+          if (alt) parts.push(alt);
+        } else {
+          parts.push(
+            <span
+              key={key++}
+              className={UNAVAILABLE_IMAGE_CLASS}
+              title={resolvedImage.title}
+              data-image-unavailable=""
+            >
+              {alt || 'Image'}
+            </span>,
+          );
+        }
         remaining = remaining.slice(match[0].length);
         previousChar = match[0][match[0].length - 1] || previousChar;
         continue;

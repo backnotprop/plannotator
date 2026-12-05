@@ -14,6 +14,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ExternalAnnotationEvent } from '../types';
+import { SharedEventSource } from '../utils/sharedEventSource';
 
 const POLL_INTERVAL_MS = 500;
 const STREAM_URL = '/api/external-annotations/stream';
@@ -49,7 +50,7 @@ export interface ExternalAnnotationTransport<T extends { id: string; source?: st
 function createDefaultTransport<T extends { id: string; source?: string }>(): ExternalAnnotationTransport<T> {
   return {
     subscribe(onEvent, onError) {
-      const es = new EventSource(STREAM_URL);
+      const es = new SharedEventSource(STREAM_URL);
       es.onmessage = (event) => {
         try {
           const parsed: ExternalAnnotationEvent<T> = JSON.parse(event.data);

@@ -158,7 +158,7 @@ test('Settings says nothing is archived yet', async () => {
   await shot('01-settings-empty');
 });
 
-test('the archived open thread keeps its row until the person leaves; then no section holds it, while a read thread stays in Quiet', async () => {
+test('archiving the open thread closes it and its row leaves at once; no section holds it, while a read thread stays in Quiet', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"]`)).toBeVisible();
@@ -175,14 +175,12 @@ test('the archived open thread keeps its row until the person leaves; then no se
   await page.locator(`.ib-lbody [data-thread-id="${threads.build}"]`).click();
   await page.locator('section.ib-pane [data-thread-more]').click();
   await page.getByRole('menuitem', { name: 'Archive thread' }).click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
-  const held = page.locator(`.ib-lbody [data-row="${threads.build}"]`);
-  await expect(held).toBeVisible();
-  await expect(held).toContainText('Archived');
-  await shot('03-archived-held', ['light']);
-
-  await page.keyboard.press('Escape');
+  // The owner, 2026-11-29: the row leaves right away and the thread closes, as its ✕ closes it.
   await expect(page.locator(`.ib-lbody [data-row="${threads.build}"]`)).toHaveCount(0);
+  await expect(page.locator('section.ib-pane [data-thread-more]')).toHaveCount(0);
+  await expect.poll(() => page.url()).not.toContain('thread=');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Archived');
+  await shot('03-archived-closed', ['light']);
   await archive(page, threads.deploy);
   await archive(page, threads.notes);
   await page.reload();

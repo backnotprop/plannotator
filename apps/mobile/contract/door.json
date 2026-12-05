@@ -291,6 +291,60 @@
       "relay": true
     },
     {
+      "name": "GET threads/:id/swarm",
+      "method": "GET",
+      "path": "threads/{thread}/swarm",
+      "params": [
+        "thread"
+      ],
+      "call": "getThreadSwarm",
+      "window": "/api/inbox/threads/{thread}/swarm",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/swarm",
+      "method": "POST",
+      "path": "threads/{thread}/swarm",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadSwarm",
+      "window": "/api/inbox/threads/{thread}/swarm",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/swarm/add",
+      "method": "POST",
+      "path": "threads/{thread}/swarm/add",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadSwarmAdd",
+      "window": "/api/inbox/threads/{thread}/swarm/add",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "append",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST pins",
       "method": "POST",
       "path": "pins",
@@ -1262,6 +1316,24 @@
       ],
       "call": "postMessageHandoffUndo",
       "window": "/api/inbox/messages/{message}/handoff/undo",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/name",
+      "method": "POST",
+      "path": "threads/{thread}/name",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadName",
+      "window": "/api/inbox/threads/{thread}/name",
       "grant": "phone",
       "auth": "token",
       "kind": "hold",
@@ -2522,6 +2594,22 @@
       "relay": true
     },
     {
+      "name": "GET launch/places",
+      "method": "GET",
+      "path": "launch/places",
+      "params": [],
+      "call": "getLaunchPlaces",
+      "window": "/api/inbox/launch/places",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET scheduled",
       "method": "GET",
       "path": "scheduled",
@@ -2704,6 +2792,24 @@
       ],
       "call": "postRoutineRestore",
       "window": "/api/inbox/scheduled/{routine}/restore",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST scheduled/:id/seen",
+      "method": "POST",
+      "path": "scheduled/{routine}/seen",
+      "params": [
+        "routine"
+      ],
+      "call": "postRoutineSeen",
+      "window": "/api/inbox/scheduled/{routine}/seen",
       "grant": "machine",
       "auth": "token",
       "kind": "hold",
@@ -2916,6 +3022,22 @@
       "auth": "token",
       "kind": "hold",
       "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST swarm",
+      "method": "POST",
+      "path": "swarm",
+      "params": [],
+      "call": "postSwarm",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
       "key": "body",
       "answer": "json",
       "range": false,
