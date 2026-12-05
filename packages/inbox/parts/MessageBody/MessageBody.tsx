@@ -39,6 +39,8 @@ import { diagramPartActions } from '../../ask/diagramPartActions';
 import { useBodyComments } from './useBodyComments';
 import { useMentionLink } from '../../mentionLinks';
 import { useCommentPictures } from '../../commentPictures';
+import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkContext';
+import { threadRefLinkMatch } from '../../threadRefs/text';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -77,6 +79,7 @@ export function MessageBody({
 }: MessageBodyProps) {
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
+  const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
   const refUserLink = useMentionLink(message.author, refRepo);
   const { side: diagramSide, quote: diagramQuote, threadId: diagramThreadId } = useDiagramQuestionRoutes(message.id);
@@ -175,6 +178,8 @@ export function MessageBody({
     {/* The body fits its pictures itself (images.ts, `.ib-body img[data-ib-fit]`): no image rows from ui. */}
     <ImageRowsContext.Provider value={false}>
     <SoftLineBreaksContext.Provider value={ownReply}>
+    {/* An agent's links to threads come to the link resolver too (threadRefs/). */}
+    <LocalLinkMatchContext.Provider value={refMatch}>
     <OpenInCodeSpans scope={{ thread: message.thread_id, message: message.id }} on={codeHovers}>
     <FileRefCodeSpans on={refsOn} hover={codeHovers} scope={{ thread: message.thread_id, message: message.id }} openRef={openFileRefRef}>
     <div className="ib-body" data-message-id={message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
@@ -272,6 +277,7 @@ export function MessageBody({
     </div>
     </FileRefCodeSpans>
     </OpenInCodeSpans>
+    </LocalLinkMatchContext.Provider>
     </SoftLineBreaksContext.Provider>
     </ImageRowsContext.Provider>
     </PictureRetry>
