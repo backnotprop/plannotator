@@ -7,6 +7,7 @@
  *   else the chat's thread name. The window's own read (`Sec-Fetch-Site: same-origin`).
  * - `POST /api/inbox/coordinators` `{ thread_id, name?, serverSession }`: make one. The thread must be on this computer,
  *   started by the person with an agent the Inbox launched; one coordinator per thread (packages/shared/inbox/coordinator.ts).
+ *   Once made, `onMade` tells the chat's agent (inbox-coordinator-made.ts).
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, max_open?, looks_after? } }`.
@@ -47,6 +48,8 @@ export interface InboxCoordinatorRoutesOptions {
   /** The Inbox's JSON answer (its headers: no-store, nosniff). */
   json: (body: unknown, status?: number) => Response;
   serverSession: string;
+  /** After a make that succeeded (the switch on, the window's press), once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). */
+  onMade?: (coordinator: InboxCoordinator) => void;
 }
 
 const STATUS: Record<string, number> = {
@@ -148,6 +151,12 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const refusal = chatRefusal(options.root(threadId));
     if (refusal) throw new InboxError(refusal.code, refusal.message);
     const made = options.coordinators.make({ thread_id: threadId, name });
+    // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
+    try {
+      options.onMade?.(made);
+    } catch (error) {
+      process.stderr.write(`[inbox] coordinator ${made.id}: the note to its agent was not written: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
     return json({ serverSession: options.serverSession, ok: true, coordinator: view(made) });
   };
 

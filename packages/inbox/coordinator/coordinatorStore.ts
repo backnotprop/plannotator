@@ -66,7 +66,7 @@ export function readCoordinators(): Promise<void> {
 }
 
 /**
- * Whether the switch is on, from the window's settings (`experimental.coordinator`, present only while it is on: the
+ * Whether the switch is on, from the window's settings (`experimental.coordinator.on`, its Settings row; an older Inbox sent it only while on: the
  * settings answer and the `capabilities` frame). Off, nothing is asked: no read, no timer, the record is empty.
  */
 let switchOn = false;

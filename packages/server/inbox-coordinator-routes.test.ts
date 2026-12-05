@@ -13,6 +13,8 @@ import type { CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator"
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+import { tellCoordinatorMade, type CoordinatorMadeStore } from "./inbox-coordinator-made";
+import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 
 const SESSION = "srv_test";
 const HOST = "127.0.0.1:4100";
@@ -36,9 +38,21 @@ const PROJECTS = new Set(["prj_a", "prj_b"]);
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
   roots.push(dir);
-  const state = { on: start.on ?? true };
+  // `live`: the chat's agent is live now; `failNote`: the note cannot be written.
+  const state = { on: start.on ?? true, live: true, failNote: false };
   const doors = new WeakSet<Request>();
   const coordinators = createInboxCoordinators(dir);
+  // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
+  const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
+  const notes: CoordinatorMadeStore = {
+    threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
+    tellAsCoordinator: (threadId, input) => {
+      if (state.failNote) throw new Error("disk full");
+      tells.push({ threadId, input });
+      return null;
+    },
+    chatLive: () => state.live,
+  };
   const route = createInboxCoordinatorRoutes({
     on: () => state.on,
     coordinators,
@@ -49,6 +63,7 @@ function setup(start: { on?: boolean } = {}) {
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
+    onMade: (c) => tellCoordinatorMade(notes, c),
   });
   const call = async (path: string, init: { method?: string; body?: Record<string, unknown>; window?: boolean; door?: boolean } = {}) => {
     const window = init.window ?? true;
@@ -66,7 +81,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -150,6 +165,59 @@ describe("on", () => {
     expect((await call(`/api/inbox/coordinators/${made.id}/end`, { body: {}, window: false }))?.status).toBe(403);
     expect(coordinators.get(made.id)?.ended_at).toBeUndefined();
     expect((await call("/api/inbox/coordinators", { method: "DELETE" }))?.status).toBe(405);
+  });
+});
+
+describe("the chat's agent is told", () => {
+  const MAKE = "/api/inbox/coordinators";
+  test("a make tells the chat's own agent once, in the Inbox's note words, as a note it is woken by", async () => {
+    const { call, tells } = setup();
+    const made = await call(MAKE, { body: { thread_id: "msg_chat", name: "Release desk" } });
+    expect(tells).toEqual([
+      {
+        threadId: "msg_chat",
+        input: {
+          body: COORDINATOR_MADE_NOTE,
+          to: { host: "codex", session: "ses_msg_chat" },
+          coordinator_note: { coordinator: made!.json.coordinator.id, name: "Release desk", host: "codex", kind: "watch" },
+        },
+      },
+    ]);
+  });
+
+  test("making it again, or a retry of the same press, tells it nothing more", async () => {
+    const { call, tells } = setup();
+    await call(MAKE, { body: { thread_id: "msg_chat" } });
+    expect((await call(MAKE, { body: { thread_id: "msg_chat" } }))?.json.code).toBe("already_coordinator");
+    expect((await call(MAKE, { body: { thread_id: "msg_chat", name: "Again" } }))?.status).toBe(409);
+    expect(tells.length).toBe(1);
+  });
+
+  test("nothing is told while the switch is off, through a door, to an agent's own call, or for a refused make", async () => {
+    const { call, tells, state } = setup({ on: false });
+    await call(MAKE, { body: { thread_id: "msg_chat" } });
+    state.on = true;
+    await call(MAKE, { body: { thread_id: "msg_chat" }, door: true });
+    await call(MAKE, { body: { thread_id: "msg_chat" }, window: false });
+    await call(MAKE, { body: { thread_id: "msg_agent" } });
+    expect(tells).toEqual([]);
+  });
+
+  test("a chat whose agent is not live gets no note, which would start its session again; the make still stands", async () => {
+    const { call, tells, state, coordinators } = setup();
+    state.live = false;
+    expect((await call(MAKE, { body: { thread_id: "msg_chat" } }))?.status).toBe(200);
+    expect(tells).toEqual([]);
+    expect(coordinators.list().map((c) => c.thread_id)).toEqual(["msg_chat"]);
+  });
+
+  test("a note that cannot be written leaves the make answered and saved, so the window does not retry it", async () => {
+    const { call, state, coordinators } = setup();
+    state.failNote = true;
+    const made = await call(MAKE, { body: { thread_id: "msg_chat" } });
+    expect(made?.status).toBe(200);
+    expect(made?.json).toMatchObject({ ok: true, coordinator: { thread_id: "msg_chat" } });
+    expect(coordinators.list().length).toBe(1);
   });
 });
 

@@ -8,7 +8,7 @@ import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPan
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { stepsListLabels } from '../steps/model';
+import { presenceClass, stepsListLabels } from '../steps/model';
 import { StepGlyph } from '../steps/StepsMarks';
 
 type Jump = (target: ThreadPaneCardTarget) => void;
@@ -47,6 +47,7 @@ export function WorkingTab({ lists }: { lists: readonly ThreadPaneChecklist[] })
   );
 }
 
+/** One session's list. Its presence class (as on the thread's checklist) is what turns the spinner of its step in progress. */
 function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string }) {
   const [doneOpen, setDoneOpen] = useState(false);
   const open = list.steps.filter((s) => s.status === 'doing' || s.status === 'waiting' || s.status === 'todo');
@@ -55,7 +56,7 @@ function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string
   const doneWords = [list.done > 0 || dropped === 0 ? `${list.done} done` : null, dropped > 0 ? `${dropped} dropped` : null].filter(Boolean).join(', ');
   const last = list.lastDoneAt ? shortTime(list.lastDoneAt) : '';
   return (
-    <section className="ib-tp-group" aria-label={`${label}'s checklist`} data-thread-pane-checklist={list.id}>
+    <section className={`ib-tp-group ${presenceClass(list.presence)}`} aria-label={`${label}'s checklist`} data-thread-pane-checklist={list.id}>
       <div className="ib-tp-item ib-tp-agent">
         <span className="ib-tp-mark ib-tp-agentmark">
           <AuthorMark author={list.agent} />
