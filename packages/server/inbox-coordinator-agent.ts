@@ -29,10 +29,11 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
+import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /**
@@ -40,7 +41,7 @@ export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
  * coordinator; starts, adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
  * minute).
  */
-export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6 } as const;
+export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -65,6 +66,8 @@ export interface CoordinatorAgentDeps {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
+  /** `remind`, `reminders`, `forget`, `wait` (inbox-coordinator-remind.ts `createCoordinatorRemind`). Absent: they are refused. */
+  remind?: (ask: CoordinatorRemindAsk, c: InboxCoordinator, signal?: AbortSignal) => Promise<{ text: string; json: unknown }>;
   now?: () => number;
 }
 
@@ -106,9 +109,13 @@ const STATUS: Record<string, number> = {
   launch_not_found: 404,
   launch_in_t3: 409,
   launch_in_rex: 409,
+  reminders_full: 409,
+  reminder_not_found: 404,
+  wait_replaced: 409,
+  wait_interrupted: 503,
 };
 
-const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "pass"];
+const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 
@@ -129,6 +136,15 @@ interface Ask {
   body?: string;
   /** `pass`: begin a look over its threads, or end it. */
   pass?: "start" | "done";
+  /** `remind`, `forget`, `wait` (inbox-coordinator-remind.ts). */
+  in?: string;
+  at?: string;
+  on?: string;
+  quiet?: string;
+  note?: string;
+  reminder?: string;
+  all?: boolean;
+  timeout?: string;
   session: string;
 }
 
@@ -144,13 +160,13 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body"] as const) {
+  for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body", "in", "at", "on", "quiet", "note", "reminder", "timeout"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
     ask[field] = value;
   }
-  for (const field of ["clear", "any"] as const) {
+  for (const field of ["clear", "any", "all"] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== "boolean") throw bad(field, "true or false.");
     ask[field] = body[field] as boolean;
@@ -160,6 +176,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], pass: ["pass"], start: ["name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
+  if (ask.verb === "forget" && (ask.reminder === undefined) === !ask.all) throw bad("reminder", "a reminder's id, or all.");
   return ask;
 }
 
@@ -169,6 +186,25 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
   if (mine.length === 0) throw new InboxError("not_a_coordinator", "Your session is not a coordinator's chat agent. Only the agent of a chat the person made a coordinator can use these commands.");
   if (mine.length > 1) throw new InboxError("several_coordinators", "Your session owns more than one coordinator's chat; these commands cannot tell which one you mean.");
   return mine[0]!;
+}
+
+/**
+ * One held thread and what the Inbox keeps of it, as the commands read it (and the Inbox's watch,
+ * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
+ */
+export function coordinatorThreadIn(
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "thread" | "steps" | "stopped">,
+  entry: InboxCoordinatorThread,
+  list: ReturnType<CoordinatorAgentDeps["list"]>,
+  managed: readonly string[],
+): CoordinatorThreadIn {
+  const row = list.rows.find((r) => r.thread_id === entry.thread_id) ?? null;
+  const owner = deps.threadOwner(entry.thread_id);
+  const agent = owner ? (list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null) : null;
+  // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
+  const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
+  const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
+  return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
 }
 
 const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null => c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) ?? null;
@@ -188,15 +224,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     hits.set(key, recent);
   };
 
-  const inOf = (entry: InboxCoordinatorThread, list: ReturnType<CoordinatorAgentDeps["list"]>, managed: readonly string[]): CoordinatorThreadIn => {
-    const row = list.rows.find((r) => r.thread_id === entry.thread_id) ?? null;
-    const owner = deps.threadOwner(entry.thread_id);
-    const agent = owner ? (list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null) : null;
-    // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
-    const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
-    const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
-    return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
-  };
+  const inOf = (entry: InboxCoordinatorThread, list: ReturnType<CoordinatorAgentDeps["list"]>, managed: readonly string[]) => coordinatorThreadIn(deps, entry, list, managed);
 
   const answer = (ask: Ask, c: InboxCoordinator): Record<string, unknown> => {
     const t = now();
@@ -332,9 +360,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     try {
       const ask = coordinatorAskOf(await deps.readBody(req));
       const c = coordinatorOfSession(deps, ask.session);
-      if (isCoordinatorRunVerb(ask.verb) && !deps.run) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
-      if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
-      const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : answer(ask, c);
+      if ((isCoordinatorRunVerb(ask.verb) && !deps.run) || (isCoordinatorRemindVerb(ask.verb) && !deps.remind)) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
+      if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart" || ask.verb === "remind" || ask.verb === "forget") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
+      if (ask.verb === "reminders") take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
+      const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : isCoordinatorRemindVerb(ask.verb) ? await deps.remind!({ ...ask, verb: ask.verb }, c, req.signal) : answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

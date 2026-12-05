@@ -73,7 +73,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
-Limits: as many threads you started open at a time as the person allows (4 unless they change it), 30 starts a day. A refusal says when it will work. \`done\` or \`release\` frees a place.
+Limits: as many threads you started open at a time as the person allows (4 unless they change it), 30 starts a day, 20 reminders. A refusal says when it will work. \`done\` or \`release\` frees a place.
 
 **Keep what the person sees true**
 
@@ -87,6 +87,17 @@ Limits: as many threads you started open at a time as the person allows (4 unles
   \`plannotator inbox coordinator point msg_01LEDGER\`
 - \`pass start\` and \`pass done\`: mark a look over all your threads. See "Looking over your threads".
   \`plannotator inbox coordinator pass start\`
+
+**Be woken**
+
+- \`remind\`: the Inbox wakes you later, with your note. \`--in 45m\`, \`--at 2026-12-04T09:00\`, \`--thread <t> --on <event>\`, or \`--thread <t> --quiet 3h\`.
+  \`plannotator inbox coordinator remind --thread msg_01QUILL --on pr_merged --note "tell Charlie the links fix is out"\`
+- \`reminders\` lists them; \`forget <id>\` cancels one.
+  \`plannotator inbox coordinator forget rem_9p4\`
+- \`wait\`: blocks until an event or a timeout, prints one JSON line, exits 0. For your own background job, never your main turn.
+  \`plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done --timeout 30m --json\`
+
+Events: \`asked\`, \`answered\`, \`person_wrote\`, \`pr_opened\`, \`pr_merged\`, \`checks_done\`, \`failed\`, \`stopped\`, \`finished\`.
 
 ## Seeing it as the person does
 
@@ -107,6 +118,48 @@ Run it before you write the summary, and before you answer "where are we?". Then
 - Is something still waiting on them that the work has moved past?
 
 Write for what they last saw. If they last saw "PR open", do not say "the follow-up is merged too"; say the fix is merged, and what is left. Clear each \`would_wonder\` line you can by making it untrue: tell them, fix the line, or flag the question.
+
+## Waking yourself
+
+The Inbox already wakes you when a thread asks the person something, fails, stops, finishes or goes quiet for 3 hours, and with a check of all threads about every 15 minutes while something changed. For most work that is enough.
+
+When you are waiting on one thing that is due soon, watch for it yourself. You are encouraged to: it is cheaper than being woken to look, and you hear at once.
+
+In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
+
+\`\`\`sh
+plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
+\`\`\`
+
+To hear every event while this session lives, give your Monitor tool this loop. It prints a line only when something happened. It ends when your chat or session ends (\`wait\` exits 3); when the Inbox restarts (\`wait\` exits 4), it waits again.
+
+\`\`\`sh
+while :; do
+  out=$(plannotator inbox coordinator wait --any --timeout 30m --json)
+  case $? in 0) ;; 4) sleep 5; continue ;; *) break ;; esac
+  case "$out" in *'"event":"timeout"'*) ;; *) printf '%s\\n' "$out" ;; esac
+done
+\`\`\`
+
+In any other shell, a loop with a fixed number of turns, so it always ends:
+
+\`\`\`sh
+for i in 1 2 3 4 5 6; do
+  out=$(plannotator inbox coordinator wait --thread msg_01FERN --on answered --timeout 20m --json)
+  case $? in 0) ;; 4) sleep 5; continue ;; *) break ;; esac
+  case "$out" in *'"event":"timeout"'*) ;; *) printf '%s\\n' "$out"; break ;; esac
+done
+\`\`\`
+
+Rules for any watch you write:
+
+- Use \`wait\`. Do not write a loop that calls \`list\`, \`show\` or \`read_thread\` with \`sleep\`. If you must check something \`wait\` has no event for, check at most once a minute.
+- A loop must end by itself: \`wait\`'s exit 3, a fixed count, or the event it was for. Exit 4 means the Inbox restarted: run the same \`wait\` again. Never start one with \`nohup\`, \`disown\` or a scheduler.
+- One watch per thing. Stop it when the thing has happened.
+- No token, key or pairing string in a script. These commands need none.
+- Print only what you would act on. Every line you print is a turn the person pays for.
+
+Use \`remind\` instead when the thing is more than an hour or two away, or when it must still reach you after this session ends or restarts. The Inbox keeps a reminder; a watch dies with your session. After a restart, \`reminders\` shows what is still set.
 
 ## Looking over your threads
 
@@ -146,7 +199,11 @@ plannotator inbox coordinator flag <question> --why <sentence>
 plannotator inbox coordinator unflag <question>
 plannotator inbox coordinator point <thread>
 plannotator inbox coordinator pass start | done
+plannotator inbox coordinator remind (--in <dur> | --at <time> | --thread <t> --on <event> | --thread <t> --quiet <dur>) [--note <text>]
+plannotator inbox coordinator reminders
+plannotator inbox coordinator forget <reminder> | --all
+plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`.
+Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator, your session has ended, or more than 4 of your waits are open (the oldest ends): stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
 `;
