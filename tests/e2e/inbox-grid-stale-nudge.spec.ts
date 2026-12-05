@@ -270,6 +270,12 @@ test('desktop: Stale with its time and why; Nudge on pointing; one click, one re
 
   const sent = replies(page);
   const quiet = mini.seeded.quiet['Haptics on save']!;
+  // Point at the line again just before the click, as a person does: the line can slide a row while the two shots
+  // above are taken (a line changing group slides the lines it passes, gridMotion.ts), and the pointer left where it
+  // was then points at the next line, whose Nudge shows instead. Clicking a Nudge that is not shown waits forever
+  // (CI job 145618248276 ran out its 120 s that way, the pointer on the line above).
+  await line.locator('.ib-grid-t').hover();
+  await expect(nudge).toBeVisible();
   await nudge.click();
   await expect(line.locator('[data-grid-nudged]')).toHaveText('Nudged just now');
   await page.waitForTimeout(2_000);
