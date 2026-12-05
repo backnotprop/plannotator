@@ -13,15 +13,14 @@ import {
 } from './geometry';
 import type { ImageDiffMode } from './imageDiffSettings';
 import type { ImageSizes } from './imageSizes';
+import { imageCaption, sizeChange } from './imageWords';
+import { IMAGE_META_LINE_HEIGHT, imageErrorRowHeight, imageMetaRowHeight } from './metaRow';
 import { knownTooLarge, sidesFor } from './useImageSides';
 
 export const IMAGE_PREVIEW_PADDING = 25;
 export const IMAGE_CAPTION_HEIGHT = 24;
 export const IMAGE_LABEL_ROW_HEIGHT = 24;
 export const IMAGE_ROW_GAP = 12;
-
-/** A side that cannot be shown: its one-line reason (`py-6`, 16 px line). */
-export const IMAGE_ERROR_ROW_HEIGHT = 64;
 
 let scrollbarCache: number | null = null;
 
@@ -71,6 +70,8 @@ export function imagePreviewHeight(options: {
   zoom: ImageZoom;
   dpr: number;
   scrollbar?: number;
+  /** Show differences is on (and this browser can): Swipe / Onion keep room for "% of pixels differ". */
+  differences?: boolean;
 }): number | undefined {
   const { sizes, status, width } = options;
   const scrollbar = options.scrollbar ?? 0;
@@ -84,7 +85,7 @@ export function imagePreviewHeight(options: {
   const showing = sides.filter((side) => !failing.includes(side));
   // A side that will load but whose size is unknown: nothing to say.
   if (showing.some((side) => sideSize(side) == null)) return undefined;
-  const errorRow = IMAGE_ERROR_ROW_HEIGHT + IMAGE_CAPTION_HEIGHT;
+  const errorRow = imageErrorRowHeight() + IMAGE_CAPTION_HEIGHT;
   if (showing.length === 0) return IMAGE_PREVIEW_PADDING + sides.length * errorRow + (sides.length - 1) * IMAGE_ROW_GAP;
   // "Contents unchanged": one picture, as ImageDiffPreview draws it.
   const unchanged = sides.length === 2 && failing.length === 0 && sizes.new?.same === true;
@@ -107,8 +108,22 @@ export function imagePreviewHeight(options: {
   const labelsAbove = width < SIDE_BY_SIDE_MIN_WIDTH || layout.stage.width < LABELS_OVER_MIN_WIDTH || box < LABELS_OVER_MIN_HEIGHT;
   const labels = labelsAbove ? IMAGE_LABEL_ROW_HEIGHT : 0;
   const drawn = imageViewportHeight(layout.stage, mode === 'side' ? column : width, ALL_FILES_IMAGE_MAX_HEIGHT, scrollbar);
-  if (mode === 'swipe') return IMAGE_PREVIEW_PADDING + labels + drawn + IMAGE_CAPTION_HEIGHT;
-  if (mode === 'onion') return IMAGE_PREVIEW_PADDING + drawn + IMAGE_CAPTION_HEIGHT;
+  if (mode === 'swipe' || mode === 'onion') {
+    // The info row wraps: its height at this width, laid out as ImageDiffPreview draws it.
+    const row = imageMetaRowHeight(
+      {
+        mode,
+        before: imageCaption(null, before, sizes.old!.bytes),
+        after: imageCaption(null, after, sizes.new!.bytes),
+        delta: sizeChange(before, after, sizes.old!.bytes, sizes.new!.bytes),
+        sizesDiffer: !!before && !!after && (before.width !== after.width || before.height !== after.height),
+        differences: options.differences === true,
+      },
+      width,
+    );
+    const meta = IMAGE_CAPTION_HEIGHT - IMAGE_META_LINE_HEIGHT + row;
+    return IMAGE_PREVIEW_PADDING + (mode === 'swipe' ? labels : 0) + drawn + meta;
+  }
   const figure = labels + drawn + IMAGE_CAPTION_HEIGHT;
   const figures = columnsFit ? 1 : pictured.length;
   const rows = figures + failing.length;

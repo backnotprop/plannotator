@@ -257,9 +257,10 @@ test('scrolling up past picture cards moves the rows on screen by exactly the sc
       });
       await page.waitForTimeout(500);
     }
+    // Over the diff on the list's left side, well clear of the minimap's margin at its right.
     const box = await page.evaluate(() => {
       const r = (window as unknown as ListWindow).__list.scroller().getBoundingClientRect();
-      return { x: r.right - 40, y: r.top + r.height / 2 };
+      return { x: r.left + Math.min(240, r.width * 0.25), y: r.top + r.height / 2 };
     });
     await page.mouse.move(box.x, box.y);
     const shifts: string[] = [];
@@ -278,10 +279,14 @@ test('scrolling up past picture cards moves the rows on screen by exactly the sc
       const after = await page.evaluate(() => (window as unknown as ListWindow).__list.read());
       if ((await page.locator('[data-image-diff-preview]').count()) !== cardsBefore) cardsPassed += 1;
       if (before.y == null || after.y == null) continue;
-      // The row on screen moves down by the wheel step (less at the very top), and
-      // by nothing else. Measured on screen, not from scrollTop: a correction the
-      // list makes to scrollTop to keep the rows still is invisible and fine.
-      const shift = after.y - before.y - Math.min(300, before.scrollTop);
+      // The row on screen moves down by the scroll and by nothing else. The scroll
+      // is what the list really scrolled (an engine may scale a wheel step, and a
+      // picture box that scrolls inside takes a step itself), or the wheel step
+      // when the list corrected scrollTop to keep the rows still (invisible and
+      // fine). A card growing above the reader matches neither.
+      const moved = after.y - before.y;
+      const scrolled = before.scrollTop - after.scrollTop;
+      const shift = Math.abs(moved - scrolled) <= Math.abs(moved - Math.min(300, before.scrollTop)) ? moved - scrolled : moved - Math.min(300, before.scrollTop);
       if (Math.abs(shift) > 2) shifts.push(`step ${step}: rows moved ${Math.round(shift)} px beyond the scroll`);
     }
     expect(cardsPassed, 'the walk up must pass picture cards to prove anything').toBeGreaterThan(0);

@@ -226,10 +226,11 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
         zoom: imageSettings.zoom,
         dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
         scrollbar: scrollbarThickness(),
+        differences: imageSettings.differences && differencesSupported(),
       });
       return preview == null ? undefined : (compact ? COMPACT_FILE_HEADER_HEIGHT : FILE_HEADER_HEIGHT) + preview;
     },
-    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, imageSettings.mode, imageSettings.zoom],
+    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, imageSettings.mode, imageSettings.zoom, imageSettings.differences],
   );
   // A code-only diff passes none, so its list keeps no width observer.
   const headerHeightHint = hasImages ? pictureHeaderHeightHint : undefined;

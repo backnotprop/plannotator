@@ -2078,12 +2078,14 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (viewer == null || hints.size === 0) return;
     const seeded = seededHintsRef.current;
     if (seeded && seeded.hints === hints && seeded.viewer === viewer && seeded.identity === currentIdentity) return;
-    // New hints mean the list width, the picture settings or the sizes changed.
-    // A card measured under the old ones and not drawn now would keep that
-    // height and jump when scrolled back to: let the fresh hint apply. A drawn
-    // card re-measures itself.
+    // A card whose hint changed (the list width, the picture settings or its
+    // sizes) and that is not drawn now would keep the height measured under
+    // the old one and jump when scrolled back to: let the fresh hint apply. A
+    // drawn card re-measures itself. A card whose hint is the same keeps its
+    // measurement (it may hold what no hint knows, such as comments).
     if (seeded && seeded.hints !== hints) {
-      for (const itemId of hints.keys()) {
+      for (const [itemId, hint] of hints) {
+        if (seeded.hints.get(itemId) === hint) continue;
         if (headerObserversRef.current.has(itemId)) continue;
         measuredHeaderHeightsRef.current.delete(itemId);
         measuredHeaderOnceRef.current.delete(itemId);

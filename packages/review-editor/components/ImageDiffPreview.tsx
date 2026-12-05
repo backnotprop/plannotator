@@ -6,7 +6,8 @@ import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
 import { peekImageSizes } from './image-diff/imageSizes';
-import { failingImageSide, IMAGE_ERROR_ROW_HEIGHT, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
+import { failingImageSide, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
+import { IMAGE_ERROR_ROW_CLASS, IMAGE_META_ROW_CLASS, imageMetaRowHeight, ONION_SLIDER_CLASS, SIZES_DIFFER_CLASS } from './image-diff/metaRow';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
 
@@ -221,7 +222,10 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             onError={() => markDecodeError(side)}
           />
         ) : state.state === 'loading' && failingImageSide(known, side, patch) ? (
-          <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={{ height: IMAGE_ERROR_ROW_HEIGHT }} aria-label="Loading image" data-image-reserved="" />
+          // The reason line's own box, so it is exactly as tall as the reason that replaces it.
+          <p className={`${IMAGE_ERROR_ROW_CLASS} animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none`} aria-label="Loading image" data-image-reserved="">
+            <span className="invisible">{label}</span>
+          </p>
         ) : layout && state.state === 'loading' ? (
           <>
           {labelsAboveImage && <StageLabelRow left={label} />}
@@ -233,14 +237,14 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
           />
           </>
         ) : state.state === 'error' ? (
-          <p className="py-6 text-xs text-muted-foreground" data-image-error={state.error.reason}>
+          <p className={`${IMAGE_ERROR_ROW_CLASS} text-muted-foreground`} data-image-error={state.error.reason}>
             {label}: {describeImageError(state.error)}
           </p>
         ) : (
           <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
         )}
-        {/* One line, always: the card's height is known before it is drawn. */}
-        <figcaption className="mt-1 truncate text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
+        {/* One line: its pieces are unbreakable and nothing between them is a break opportunity. */}
+        <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
           <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
           {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
             <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
@@ -258,6 +262,23 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     : null;
   const stackedMode = comparable && (mode === 'swipe' || mode === 'onion') && !!layout;
   const stacked = stackedMode && before && after;
+  // All files: the info row wraps as anywhere, and keeps from the first frame
+  // the lines it will take (the "% of pixels differ" item comes later), so the
+  // card's height is known before it is drawn. Same layout as the hint's.
+  const metaMinHeight = variant === 'all-files' && stackedMode && beforeBytes !== undefined && afterBytes !== undefined
+    ? imageMetaRowHeight(
+        {
+          mode: mode as 'swipe' | 'onion',
+          before: imageCaption(null, beforeSize, beforeBytes),
+          after: imageCaption(null, afterSize, afterBytes),
+          delta: sizeChange(beforeSize, afterSize, beforeBytes, afterBytes),
+          sizesDiffer: dimensionsDiffer,
+          differences: wantDifferences,
+        },
+        width,
+      )
+    : undefined;
+  const metaStyle = metaMinHeight ? { minHeight: metaMinHeight } : undefined;
 
   return (
     <div ref={rootRef} data-image-diff-preview="" data-image-diff-mode={comparable ? mode : 'single'} className="relative border-b border-border px-4 py-3">
@@ -271,7 +292,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
               aria-label="Loading image"
               data-image-reserved=""
             />
-            <div className="mt-1 flex items-center gap-x-2 overflow-hidden whitespace-nowrap text-xs leading-5 text-muted-foreground tabular-nums">
+            <div className={IMAGE_META_ROW_CLASS} style={metaStyle}>
               <span className="whitespace-nowrap">Before {beforeBytes !== undefined ? imageCaption(null, beforeSize, beforeBytes) : ''}</span>
             </div>
           </>
@@ -290,7 +311,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
               maskColor={accent}
               labelsAbove={labelsAboveImage}
             />
-            <div className="mt-1 flex items-center gap-x-2 overflow-hidden whitespace-nowrap text-xs leading-5 text-muted-foreground tabular-nums" data-image-meta="">
+            <div className={IMAGE_META_ROW_CLASS} style={metaStyle} data-image-meta="">
               <span className="whitespace-nowrap">Before {imageCaption(null, beforeSize, before!.bytes)}</span>
               {mode === 'onion' ? (
                 <input
@@ -301,7 +322,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
                   onChange={(event) => setOpacity(Number(event.target.value) / 100)}
                   aria-label="After opacity"
                   data-onion-opacity=""
-                  className="h-1 w-28 accent-[var(--primary)]"
+                  className={ONION_SLIDER_CLASS}
                 />
               ) : (
                 <span aria-hidden="true">→</span>
@@ -309,7 +330,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
               <span className="whitespace-nowrap">After {imageCaption(null, afterSize, after!.bytes)}</span>
               <span data-image-delta="" className="whitespace-nowrap">{sizeChange(beforeSize, afterSize, before!.bytes, after!.bytes)}</span>
               {dimensionsDiffer && (
-                <span data-image-sizes-differ="" title="Both images are aligned top left at one scale; neither is stretched" className="rounded border border-border px-1 leading-4">
+                <span data-image-sizes-differ="" title="Both images are aligned top left at one scale; neither is stretched" className={SIZES_DIFFER_CLASS}>
                   sizes differ
                 </span>
               )}

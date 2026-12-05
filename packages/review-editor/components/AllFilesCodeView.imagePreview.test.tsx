@@ -387,6 +387,23 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     expect(lastHeight(image)).toBe(380);
   });
 
+  test('new hints that leave a card\'s own hint the same keep its measured height (comments in its header)', async () => {
+    installLayout();
+    const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    viewerItems.set(imageFile.path, { instance: image });
+    await render({ renderImagePreview, headerHeightHint: hintOf(300) });
+    // Taller than its hint: its header carries comments the hint knows nothing of.
+    previewHeaderHeight = 500;
+    await mountHeader(imageFile.path);
+    postRender(imageFile.path, image);
+    expect(lastHeight(image)).toBe(500);
+    await unmountHeader();
+
+    // Another card's sizes arrive (a new hints map); this card's hint is unchanged.
+    await rerender({ renderImagePreview, headerHeightHint: hintOf(300) });
+    expect(lastHeight(image)).toBe(500);
+  });
+
   test('Collapse all then Expand all off screen: the card is its header while folded and its picture height once open', async () => {
     installLayout();
     const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
