@@ -13079,7 +13079,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-sb-sheet { width: 100vw; }
 }
 .pn-inbox .ib-sb-sheet-in > .ib-side { overflow-x: hidden; overflow-y: hidden; border-right: 0; }
-.ib-sheet-head { display: flex; align-items: center; gap: 4px; min-height: 44px; margin: 0 -4px 6px 0; padding-left: 2px; }
+.ib-sheet-head { display: flex; align-items: center; gap: 4px; min-height: 44px; margin: 0 -4px 6px 0; padding-left: 6px; }
+.ib-sb-sheet .ib-sheet-head { padding-left: 2px; }
 /* The brand clips its words at the close button. Its left padding takes the Tater's -4 px margin, which would clip the mark. */
 .ib-sheet-head .ib-brand { flex: 1 1 auto; min-width: 0; padding: 0 0 0 4px; overflow: hidden; white-space: nowrap; }
 /* Zoomed to 200% the words give way to the close button: "Inbox" is cut, never drawn under it. */
