@@ -82,8 +82,29 @@ export function packApp(html: string, assets: Record<string, PackedAsset>): stri
   return `${html}${PACKED_ASSETS_MARKER}${JSON.stringify(index)}\n${data.join("")}`;
 }
 
+/**
+ * A font or picture's name without its content hash (`/assets/inter-latin-Dx4kXJAl.woff2` →
+ * `/assets/inter-latin.woff2`), or null for anything else. Vite's hash is eight characters after the last `-`.
+ */
+export function packedFileStem(pathname: string): string | null {
+  const m = /^(\/assets\/.+)-[A-Za-z0-9_-]{8}(\.(?:woff2|png|webp|jpg|gif|svg))$/.exec(pathname);
+  return m ? m[1]! + m[2]! : null;
+}
+
+export interface OpenPackedAppOptions {
+  /** The page as it goes out (e.g. the person's themes written in). */
+  page?: (html: string) => string;
+  /**
+   * Answer a font or picture this pack does not have by the one file of the same name under another hash, if any,
+   * revalidated rather than immutable. A page left open across an update asks for the older release's names: a
+   * missing font would draw its text in the fallback font, a missing picture would show broken. Never for a
+   * script, whose code must be the release the page runs.
+   */
+  sameNameFiles?: boolean;
+}
+
 /** Split a built app into its page and assets. An unpacked page serves as-is. */
-export function openPackedApp(bundle: string, options: { page?: (html: string) => string } = {}): PackedApp {
+export function openPackedApp(bundle: string, options: OpenPackedAppOptions = {}): PackedApp {
   const markerAt = bundle.indexOf(PACKED_ASSETS_MARKER);
   const html = markerAt < 0 ? bundle : bundle.slice(0, markerAt);
   const indexAt = markerAt + PACKED_ASSETS_MARKER.length;
@@ -95,6 +116,21 @@ export function openPackedApp(bundle: string, options: { page?: (html: string) =
     if (markerAt < 0) return undefined;
     index ??= new Map(Object.entries(JSON.parse(bundle.slice(indexAt, dataAt - 1)) as Record<string, PackedEntry>));
     return index.get(pathname);
+  };
+  // Stem → the one packed path with it (null when two share it), built on the first miss.
+  let stems: Map<string, string | null> | undefined;
+  const sameName = (pathname: string): string | undefined => {
+    const stem = options.sameNameFiles ? packedFileStem(pathname) : null;
+    // `lookup` has run for this path, so the index is parsed (absent only for an unpacked page).
+    if (!stem || !index) return undefined;
+    if (!stems) {
+      stems = new Map();
+      for (const path of index.keys()) {
+        const s = packedFileStem(path);
+        if (s) stems.set(s, stems.has(s) ? null : path);
+      }
+    }
+    return stems.get(stem) ?? undefined;
   };
   // One body per (encoding, asset), made on first request and kept for the
   // session: a page load asks for the same few dozen files every time.
@@ -135,12 +171,20 @@ export function openPackedApp(bundle: string, options: { page?: (html: string) =
       if (method !== "GET" && method !== "HEAD") {
         return { status: 405, headers: { ...plain, Allow: "GET, HEAD" }, body: "Method not allowed" };
       }
-      const entry = lookup(pathname);
-      if (!entry) return { status: 404, headers: plain, body: "Not found" };
+      let entry = lookup(pathname);
+      let cacheControl = IMMUTABLE;
+      if (!entry) {
+        const other = sameName(pathname);
+        if (!other) return { status: 404, headers: plain, body: "Not found" };
+        pathname = other;
+        entry = lookup(other)!;
+        // Another release's name: kept only until the browser asks again, never pinned to these bytes.
+        cacheControl = "no-cache";
+      }
 
       const headers: Record<string, string> = {
         "Content-Type": entry.type,
-        "Cache-Control": IMMUTABLE,
+        "Cache-Control": cacheControl,
         "X-Content-Type-Options": "nosniff",
         "Cross-Origin-Resource-Policy": "same-origin",
       };

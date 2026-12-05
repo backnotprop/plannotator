@@ -6914,7 +6914,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * `/assets/`, so the page loads its entry script up front and the rest (the guided and code review, the
    * diagram runtimes, the syntax grammars) on first use. An unpacked page (the not-built line) serves whole.
    */
-  const windowApp = openPackedApp(options.htmlContent ?? NOT_BUILT_PAGE, { page: (html) => pageWithCustomThemes(html, dataDir) });
+  // A window left open across an update asks for its release's font and picture names: answered by this release's
+  // file of the same name (`sameNameFiles`), so its text keeps its font and its pictures show.
+  const windowApp = openPackedApp(options.htmlContent ?? NOT_BUILT_PAGE, { page: (html) => pageWithCustomThemes(html, dataDir), sameNameFiles: true });
   // The page as it goes out (the person's themes written in), and a number that changes with it: a compressed
   // body made for one page is ready only for that page.
   let windowPageNow = "";
@@ -9734,7 +9736,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await answerSemDiffRequest(semDiffAssets, path, req.method, req.headers.get("accept-encoding"), via !== "local" || req.headers.has("x-forwarded-for"));
         return new Response(answer.body as BodyInit, { status: answer.status, headers: answer.headers });
       }
-      // The window's scripts, by exact name from the pack (404 for any other), compressed on every listener as the page is.
+      // The window's scripts, fonts and pictures, by name from the pack (404 for any other); scripts and SVG compressed on every listener as the page is.
       if (path.startsWith(PACKED_ASSET_ROUTE_PREFIX)) return packedAppResponse(windowApp, req, path, compressWindowAsset(req, via, path));
       if ((path === "/favicon.png" || path === "/favicon.ico") && req.method === "GET") return handleFavicon(path);
       // The person's own themes, for the window's first frame (packages/shared/theme-files.ts).
