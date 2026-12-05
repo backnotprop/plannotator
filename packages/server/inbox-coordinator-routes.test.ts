@@ -15,6 +15,8 @@ import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 import { tellCoordinatorMade, type CoordinatorMadeStore } from "./inbox-coordinator-made";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
+import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
+import { InboxError } from "@plannotator/shared/inbox/schema";
 
 const SESSION = "srv_test";
 const HOST = "127.0.0.1:4100";
@@ -39,7 +41,8 @@ function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
   roots.push(dir);
   // `live`: the chat's agent is live now; `failNote`: the note cannot be written.
-  const state = { on: start.on ?? true, live: true, failNote: false };
+  // `notRunning`: the watch's word for a coordinator whose session is not running; `restarts`: the Restarts it got.
+  const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false };
   const doors = new WeakSet<Request>();
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
@@ -64,6 +67,12 @@ function setup(start: { on?: boolean } = {}) {
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
     onMade: (c) => tellCoordinatorMade(notes, c),
+    notRunning: () => state.notRunning,
+    restart: async (c) => {
+      if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
+      state.restarts.push(c.id);
+      state.notRunning = null;
+    },
   });
   const call = async (path: string, init: { method?: string; body?: Record<string, unknown>; window?: boolean; door?: boolean } = {}) => {
     const window = init.window ?? true;
@@ -329,5 +338,52 @@ describe("the person's parts", () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
     expect(await call(at(id, "dev-set"), { body: { summary: "x" } })).toBeNull();
+  });
+});
+
+describe("a coordinator whose own session is not running (coordinator-wake.ts)", () => {
+  const DOWN: CoordinatorNotRunning = { why: "stopped_by_you", threads: 2, reminders: 0, cause: null, agent: "claude-code" };
+
+  test("the read says so for a live coordinator, and Restart (the window's press only) starts it and answers it running", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    state.notRunning = DOWN;
+    expect((await call("/api/inbox/coordinators"))!.json.coordinators[0].not_running).toEqual(DOWN);
+    const path = `/api/inbox/coordinators/${id}/restart`;
+    expect((await call(path, { body: {}, window: false }))!.status).toBe(403);
+    expect(state.restarts).toEqual([]);
+    const pressed = await call(path, { body: {} });
+    expect(pressed!.status).toBe(200);
+    expect(state.restarts).toEqual([id]);
+    expect(pressed!.json.coordinator.not_running).toBeUndefined();
+    state.restartFails = true;
+    expect(await call(path, { body: {} })).toMatchObject({ status: 409, json: { code: "not_restarted" } });
+    // Ended: never said, never restarted.
+    coordinators.end(id);
+    state.notRunning = DOWN;
+    expect((await call("/api/inbox/coordinators"))!.json.coordinators[0].not_running).toBeUndefined();
+    expect(await call(path, { body: {} })).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
+  });
+
+  test("every press's answer carries it as the read does, so the warning never goes until it is no longer true", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    state.notRunning = DOWN;
+    const instructions = await call(`/api/inbox/coordinators/${id}/instructions`, { body: { instructions: "Keep it short." } });
+    expect(instructions!.json.coordinator.not_running).toEqual(DOWN);
+    const settings = await call(`/api/inbox/coordinators/${id}/settings`, { body: { settings: { looks_after: "all" } } });
+    expect(settings!.json.coordinator.not_running).toEqual(DOWN);
+    const cleared = await call(`/api/inbox/coordinators/${id}/clear`, { body: { lines: ["Ledger is waiting on review."] } });
+    expect(cleared!.json.coordinator.not_running).toEqual(DOWN);
+  });
+
+  test("off, and through a device door: Restart is the plain 404 and starts nothing", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    const path = `/api/inbox/coordinators/${id}/restart`;
+    expect((await call(path, { body: {}, door: true }))!.status).toBe(404);
+    state.on = false;
+    expect(await call(path, { body: {} })).toEqual({ status: 404, json: { error: "Not found", code: "not_found" } });
+    expect(state.restarts).toEqual([]);
   });
 });

@@ -6073,6 +6073,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       heldStoppedSoon();
       coordinatorWatch?.changed();
     },
+    // Any start of a coordinator chat's agent (the run line's Try again, a reply's respawn): its "not running" goes at once.
+    onStart: (threadId) => coordinatorWatch?.chatStarted(threadId),
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,
@@ -6248,7 +6250,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     heldStoppedTimer = setTimeout(() => {
       heldStoppedTimer = null;
       const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
-      const key = held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",");
+      // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
+      const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
+      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -6262,6 +6266,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     projectExists: (id) => store.project(id) !== null,
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
+    notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
+    // The person's Restart: a start that never ran is Try again (the run line's own); else the watch's note starts it again.
+    restart: async (c) => {
+      const run = launch.threadRun(c.thread_id)?.run ?? null;
+      if (run?.state === "failed" && !run.again && !run.turn_error) {
+        await launch.retryThread(c.thread_id);
+        // Started: the warning goes at once (the route's answer reads it), not at the watch's next look.
+        return void coordinatorWatch?.started(c.id);
+      }
+      if (!coordinatorWatch?.restart(c.id)) throw new InboxError("not_restarted", "It could not be started again; try again in a moment.");
+    },
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
     json,
@@ -6338,6 +6353,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", summary: c.summary ?? null, activity: c.activity ?? [] }),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
+    // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
+    chatRun: (c) => launch.threadRun(c.thread_id)?.run ?? null,
+    wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
+    onNotRunning: () => heldStoppedSoon(),
     log: (line) => process.stderr.write(`${line}\n`),
   });
   const unsubscribeCoordinatorWatch = store.subscribe(() => coordinatorWatch?.changed());
