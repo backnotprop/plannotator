@@ -12,6 +12,7 @@ export const FILE_LANGUAGE_FIXES: Readonly<Record<string, string>> = {
   // Pierre says Wolfram (whose files are .wl and .nb) and Prolog (which keeps .pro and .P).
   m: 'objective-c',
   pl: 'perl',
+  just: 'just',
   justfile: 'just',
   Justfile: 'just',
   gradle: 'groovy',
