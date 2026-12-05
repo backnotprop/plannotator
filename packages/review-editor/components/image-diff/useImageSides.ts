@@ -86,10 +86,10 @@ export function useImageSides(options: {
   patch?: string;
   knownBytes?: Partial<Record<ReviewImageSide, number>>;
   fetchImpl?: typeof fetch;
-  /** Changes when a newer sizes answer says a side can now be shown (its Git LFS object arrived): the sides are asked again. */
-  showable?: string;
+  /** Grows when a newer sizes answer says a side can now be shown (its Git LFS object arrived): the sides are asked again. */
+  revived?: number;
 }) {
-  const { snapshotId, filePath, status, visible, fetchImpl, showable } = options;
+  const { snapshotId, filePath, status, visible, fetchImpl, revived } = options;
   const tooLarge = knownTooLarge(options.patch, options.knownBytes);
   const [states, setStates] = useState<Record<ReviewImageSide, SideState>>(() => ({
     old: initialState(snapshotId, filePath, 'old', tooLarge.old),
@@ -126,7 +126,7 @@ export function useImageSides(options: {
         });
     }
     return () => controller.abort();
-  }, [snapshotId, filePath, sidesKey, visible, fetchImpl, showable]);
+  }, [snapshotId, filePath, sidesKey, visible, fetchImpl, revived]);
 
   const markDecodeError = (side: ReviewImageSide) =>
     setStates((prev) => ({ ...prev, [side]: { state: 'error', error: { status: 200, reason: 'decode' } } }));

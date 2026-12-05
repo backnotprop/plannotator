@@ -20,15 +20,20 @@ const inflight = new Map<string, Promise<ImageSizes>>();
 /** Snapshots whose inline answer left some sizes to the route (Git LFS reads ran late). */
 const partial = new Set<string>();
 const listeners = new Set<() => void>();
+/** Per path of the current snapshot: how many times a newer answer said a side it could not show can now be shown. */
+const revived = new Map<string, number>();
 
 function store(snapshotId: string, sizes: ImageSizes, partialAnswer: boolean): void {
   // A side this snapshot's earlier answer could not show and this one can (its Git LFS
   // object was fetched, then the page refreshed): the failure its card read kept is stale.
   const previous = loaded.get(snapshotId);
-  if (previous) {
+  if (!previous) revived.clear();
+  else {
     for (const [path, entry] of Object.entries(sizes)) {
       for (const side of ['old', 'new'] as const) {
-        if (previous[path]?.[side]?.unavailable && entry[side] && !entry[side].unavailable) forgetSettledReviewImageFailure(snapshotId, path, side);
+        if (!previous[path]?.[side]?.unavailable || !entry[side] || entry[side].unavailable) continue;
+        forgetSettledReviewImageFailure(snapshotId, path, side);
+        revived.set(path, (revived.get(path) ?? 0) + 1);
       }
     }
   }
@@ -77,6 +82,7 @@ export function resetImageSizesForTests(): void {
   loaded.clear();
   inflight.clear();
   partial.clear();
+  revived.clear();
 }
 
 const subscribe = (listener: () => void) => {
@@ -89,6 +95,17 @@ const subscribe = (listener: () => void) => {
 /** The current sizes for `snapshotId`; re-renders when a later answer (the sizes route) replaces them. */
 export function useImageSizes(snapshotId: string | undefined): ImageSizes | undefined {
   return useSyncExternalStore(subscribe, () => peekImageSizes(snapshotId), () => peekImageSizes(snapshotId));
+}
+
+/**
+ * Changes only when a newer answer for this snapshot says a side of `path` it
+ * could not show can now be shown (its Git LFS object was fetched, then the
+ * page refreshed), so the card reads that side again. An ordinary answer
+ * arriving re-renders no card.
+ */
+export function useRevivedImageSides(snapshotId: string | undefined, path: string): number {
+  const read = () => (snapshotId && loaded.has(snapshotId) ? revived.get(path) ?? 0 : 0);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 const settled = (snapshotId: string) => loaded.has(snapshotId) && !partial.has(snapshotId);
