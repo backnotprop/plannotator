@@ -717,7 +717,10 @@ export class TranscriptForkedFrom {
  * record (`a`), or whose bytes hold one, goes through `awk`, which prints its
  * last 4 records (`rec <offset> <first 1,024 characters>`), its last real
  * turn (`turn <offset>`) and where the next read starts (`next`: at the last
- * line that had no newline yet). Prints `same`, `later` or a `file` block per
+ * line that had no newline yet, which is read too when it ends at the file's
+ * end, so a finished record there counts). Sizes and times are the files'
+ * behind any symlink (`stat -L`), as `dd` reads them. A stdin of only blank
+ * lines is nothing known. Prints `same`, `later` or a `file` block per
  * file, newest first, then `spent <bytes>`. Bare quotes are structure only, as
  * for the title.
  */
@@ -736,9 +739,9 @@ K=$(cat)
 w=$2 b=$4 end=$(( $(date +%s) + $5 ))
 set -- $(ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3")
 [ $# -gt 0 ] || exit 0
-if stat -c %s -- . >/dev/null 2>&1; then L=$(stat -c '%i %s %Y %n' -- "$@" 2>/dev/null); else L=$(stat -f '%i %z %m %N' -- "$@" 2>/dev/null); fi
+if stat -c %s -- . >/dev/null 2>&1; then L=$(stat -L -c '%i %s %Y %n' -- "$@" 2>/dev/null); else L=$(stat -L -f '%i %z %m %N' -- "$@" 2>/dev/null); fi
 P=$(printf '%s\\n' "$L" | K="$K" LC_ALL=C awk -v w="$w" 'BEGIN { n = split(ENVIRON["K"], k, "\\n"); for (i = 1; i <= n; i += 1) if (split(k[i], f, " ") == 7) { id[f[1]] = f[2]; sz[f[1]] = f[3]; mt[f[1]] = f[4]; nx[f[1]] = f[5]; md[f[1]] = f[6]; fp[f[1]] = f[7] } } NF == 4 { s = $2 - w; if (s < 0) s = 0; if (!($4 in id) || id[$4] "" != $1 "") { printf "read %s %s %s %s %.0f g fresh 0 0\\n", $4, $1, $2, $3, s; next } if (sz[$4] "" == $2 "" && mt[$4] "" == $3 "") { print "same", $4; next } if ($2 + 0 > sz[$4] + 0) { if (nx[$4] + 0 > s) s = nx[$4] + 0; printf "read %s %s %s %s %.0f %s more %s %s\\n", $4, $1, $2, $3, s, md[$4], nx[$4], fp[$4]; next } printf "read %s %s %s %s %.0f g fresh 0 0\\n", $4, $1, $2, $3, s }')
-fp() { o=$(( $2 > 64 ? $2 - 64 : 0 )); dd if="$1" bs=1 skip=$o count=$(( $2 - o )) 2>/dev/null | cksum | tr ' \\t' '--'; }
+fp() { case $2 in ''|*[!0-9]*) return ;; esac; o=$(( $2 > 64 ? $2 - 64 : 0 )); dd if="$1" bs=1 skip=$o count=$(( $2 - o )) 2>/dev/null | cksum | tr ' \\t' '__'; }
 spent=0
 while read -r what f id size mt s m how nx x; do
   case $what in same) echo "same $f"; continue ;; read) ;; *) continue ;; esac
@@ -754,7 +757,7 @@ while read -r what f id size mt s m how nx x; do
     if [ $p -gt 0 ] && [ $((spent + cost)) -gt "$b" ]; then echo "later $f"; continue; fi
     spent=$((spent + cost))
   fi
-  R=$(dd if="$f" bs=65536 skip=$k count=$c 2>/dev/null | LC_ALL=C awk -v base=$((k * 65536)) -v s="$s" -v e="$size" -v ci='"type":"continued-in"' -v u='"type":"user"' -v a='"type":"assistant"' 'BEGIN { o = base; t = -1 } { st = o; o += length($0) + 1 } st < s { next } o > e { cut = 1; exit } index($0, ci) { n += 1; r[n] = substr($0, 1, 1024); at[n] = st; next } index($0, u) || index($0, a) { t = st } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) printf "rec %.0f %s\\n", at[i], r[i]; if (t >= 0) printf "turn %.0f\\n", t; printf "next %.0f\\n", (cut ? st : (o < e ? o : e)) }')
+  R=$(dd if="$f" bs=65536 skip=$k count=$c 2>/dev/null | LC_ALL=C awk -v base=$((k * 65536)) -v s="$s" -v e="$size" -v ci='"type":"continued-in"' -v u='"type":"user"' -v a='"type":"assistant"' 'BEGIN { o = base; t = -1 } { st = o; o += length($0) + 1 } o > e { if (!cut) x = st; cut = 1 } o > e + 1 { exit } st < s { next } index($0, ci) { n += 1; r[n] = substr($0, 1, 1024); at[n] = st; next } index($0, u) || index($0, a) { t = st } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) printf "rec %.0f %s\\n", at[i], r[i]; if (t >= 0) printf "turn %.0f\\n", t; printf "next %.0f\\n", (cut ? x : (o < e ? o : e)) }')
   n=$(printf '%s\\n' "$R" | tail -n 1 | cut -d ' ' -f 2)
   printf 'file %s %s %s %s %s\\n%s\\nfp %s\\n' "$f" "$id" "$size" "$mt" "$how" "$R" "$(fp "$f" "$n")"
 done <<EOF
@@ -803,7 +806,7 @@ export interface TranscriptScanFile {
   turn: number
   /** A record was read in it once: its new bytes always go through `awk`. */
   marked: boolean
-  /** A checksum of the bytes just before `next` (never the bytes): a file cut and written again past its old size reads as new. */
+  /** A checksum of the bytes just before `next` (never the bytes): a file cut and written again past its old size reads as new. `-` when none could be made: it then never grows by a read from `next`, only by a whole one. */
   check: string
 }
 
@@ -815,7 +818,8 @@ export function transcriptScanInputOf(files: ReadonlyMap<string, TranscriptScanF
 /**
  * The folder's files after one call of TRANSCRIPT_CONTINUED_IN_SCRIPT: those it listed, newest first (`order`), each
  * as `known` had it when it was unchanged or left for later, else as read now. `complete` when every listed file is
- * known as it is now; `spent` the bytes it read. A file block cut short (no `next`) is kept as it was.
+ * known as it is now; `spent` the bytes it read. A file block cut short (no `next`) is kept as it was, and does not
+ * make the look incomplete.
  */
 export function transcriptFolderPassOf(output: string, known: ReadonlyMap<string, TranscriptScanFile>): { files: Map<string, TranscriptScanFile>; order: string[]; complete: boolean; spent: number } {
   const files = new Map<string, TranscriptScanFile>()
@@ -827,14 +831,12 @@ export function transcriptFolderPassOf(output: string, known: ReadonlyMap<string
     const was = known.get(name)
     if (was) files.set(name, was)
   }
-  // A block counts once it said where the next read starts and that spot's checksum; else what was known stands.
+  // A block counts once it said where the next read starts; else (a tool in the script failed) what was known stands,
+  // and the look still counts: it would fail the same way 2 s later. No checksum (`-`): never read on from there.
   const close = () => {
     if (!reading) return
-    if (reading.next !== null && reading.check !== null) files.set(reading.name, { ...reading.file, next: reading.next, check: reading.check })
-    else {
-      keep(reading.name)
-      complete = false
-    }
+    if (reading.next !== null) files.set(reading.name, { ...reading.file, next: reading.next, check: reading.check ?? '-' })
+    else keep(reading.name)
     reading = null
   }
   const plain = /^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$/
@@ -868,7 +870,8 @@ export function transcriptFolderPassOf(output: string, known: ReadonlyMap<string
         name,
         next: null,
         check: null,
-        file: { id, size: Number(size), time, next: 0, records: was ? was.records : [], turn: was ? was.turn : -1, marked: was ? was.marked : false, check: '' },
+        // A record at or after where this read starts (the last line, at the file's end with no newline) is read again.
+        file: { id, size: Number(size), time, next: 0, records: was ? was.records.filter((record) => record.offset < was.next) : [], turn: was ? was.turn : -1, marked: was ? was.marked : false, check: '' },
       }
     }
   }
@@ -1069,7 +1072,9 @@ export class TranscriptContinuedIn {
         String(budget),
         String(TRANSCRIPT_CONTINUED_IN_PASS_SECONDS),
       ])
-      const result = await this.host.run(argv, { stdin: transcriptScanInputOf(known), timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS }).catch(() => null)
+      // Never an empty stdin (a host may then leave the shell's own stdin open, and `cat` would wait on it): both
+      // scripts skip a blank line.
+      const result = await this.host.run(argv, { stdin: transcriptScanInputOf(known) || '\n', timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS }).catch(() => null)
       if (result?.exitCode !== 0) {
         // Failed: what was known stands, and the look counts as one that found nothing new there.
         lookFailures.push(result ? `exit ${result.exitCode}` : 'stopped')
@@ -1100,6 +1105,8 @@ export class TranscriptContinuedIn {
     this.found = line
     if (line.length === 0 || !complete) return
     this.settled = line
+    // Settled: no look runs again, so what the looks knew of the files goes.
+    this.scans.clear()
     this.folders = folders
     for (const handover of handovers) if (line.includes(handover.from)) this.latest.set(handover.from, handover)
     this.rejudge()

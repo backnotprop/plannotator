@@ -385,6 +385,18 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     writeFileSync(join(dir, 's1.jsonl'), `{"type":"user","sessionId":"s1"}\n${handover('s1', 's9')}${'{"type":"system"}\n'.repeat(4)}`)
     expect(look(dir, grown.files).found).toEqual([{ from: 's1', to: 's9' }, { from: 's3', to: 's5', wentBack: true }])
     expect(look(join(scratch(), 'missing'), new Map())).toMatchObject({ order: [], found: [] })
+    // A byte order mark and CRLF lines: offsets stay byte offsets. A record on a last line with no newline counts, and
+    // the file read on from there after it grew finds the turn after it.
+    const crlf = join(scratch(), 'crlf')
+    mkdirSync(crlf)
+    const record = JSON.stringify({ type: 'continued-in', sessionId: 's6', continuedInSessionId: 's7' })
+    const text = `﻿{"type":"user","sessionId":"s6"}\r\n{"type":"system"}\r\n${record}`
+    writeFileSync(join(crlf, 's6.jsonl'), text)
+    const once = look(crlf, new Map())
+    expect(once.found).toEqual([{ from: 's6', to: 's7' }])
+    expect(once.files.get('s6.jsonl')?.records.map((r) => r.offset)).toEqual([Buffer.byteLength(text) - Buffer.byteLength(record)])
+    appendFileSync(join(crlf, 's6.jsonl'), '\r\n{"type":"assistant","sessionId":"s6"}\r\n')
+    expect(look(crlf, once.files).found).toEqual([{ from: 's6', to: 's7', wentBack: true }])
   })
 
   test("transcript handed-watch: one old transcript's last bytes or its appended bytes, read as the POSIX script's", () => {

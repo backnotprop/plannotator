@@ -21,7 +21,7 @@
  * poll: never the person's own ~/.claude, no Inbox. Every id is made up.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Host } from './host'
@@ -575,6 +575,10 @@ describe('the sessions whose transcripts say they were continued in this one', (
     check('a record cut before its type')
     add('f6', early.slice(10) + rows('f6', 1))
     check('the rest of it, and more rows')
+    add('f4', handover('f4', 't6').trimEnd())
+    check('a record as the last line, with no newline')
+    add('f4', `\n${rows('f4', 1)}`)
+    check('its newline written, and more rows')
     truncateSync(join(dir, 'f1.jsonl'), 200)
     at('f1')
     check('a transcript cut shorter')
@@ -725,6 +729,79 @@ describe('the sessions whose transcripts say they were continued in this one', (
     expect(await found.read()).toEqual([A])
     expect(found.handedOver()).toEqual([A])
     expect(state.runs).toBe(3)
+  })
+
+  /** A PATH whose `name` fails (exit 1, nothing printed): for every call, or only those whose arguments hold `when`. */
+  function failingTool(name: string, when?: string) {
+    const bin = join(scratch, `bin-${(folderCount += 1)}`)
+    mkdirSync(bin)
+    writeFileSync(join(bin, name), `#!/bin/sh\n${when ? `case " $* " in *"${when}"*) exit 1 ;; esac\nexec ${Bun.which(name)} "$@"\n` : 'exit 1\n'}`)
+    chmodSync(join(bin, name), 0o755)
+    return `${bin}:${process.env.PATH}`
+  }
+  const finderOn = (dir: string, sessionId: string, PATH: string) => {
+    const { host, state } = realHost()
+    const run: Host['run'] = (argv, init) => host.run(['/usr/bin/env', `PATH=${PATH}`, ...argv], init)
+    return { state, found: new TranscriptContinuedIn({ now: host.now, run }, sessionId, async () => [join(dir, `${sessionId}.jsonl`)]) }
+  }
+
+  test('a file whose read a tool in the script failed keeps the looks to their waits, never one every 2 s', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    // The awk that reads A's records fails: its block says no `next`, and what was known of A stands.
+    const { found, state } = finderOn(dir, B, failingTool('awk', ' base='))
+    expect(await found.read()).toEqual([])
+    for (let i = 1; i < TRANSCRIPT_CONTINUED_IN_LOOKS_MAX; i += 1) {
+      state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (i - 1)
+      expect(await found.read()).toEqual([])
+    }
+    expect(state.runs).toBe(TRANSCRIPT_CONTINUED_IN_LOOKS_MAX)
+    for (let i = 0; i < 30; i += 1) {
+      state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+      expect(await found.read()).toEqual([])
+    }
+    expect(state.runs).toBe(TRANSCRIPT_CONTINUED_IN_LOOKS_MAX)
+    // No checksum at all (cksum fails): every file still counts, and the hand-over is found and settled.
+    const noCheck = finderOn(dir, B, failingTool('cksum')).found
+    expect(await noCheck.read()).toEqual([A])
+    expect(noCheck.handedOver()).toEqual([A])
+  })
+
+  test('the first look never hands the script an empty stdin, and a blank line there is nothing known', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B), [B]: compacted(B) })
+    const { host } = realHost()
+    const stdins: (string | undefined)[] = []
+    const run: Host['run'] = (argv, init) => {
+      stdins.push(init?.stdin)
+      return host.run(argv, init)
+    }
+    expect(await new TranscriptContinuedIn({ now: host.now, run }, B, async () => [join(dir, `${B}.jsonl`)]).read()).toEqual([A])
+    expect(stdins).toEqual(['\n'])
+  })
+
+  test('a symlinked transcript is read through its link, whole', async () => {
+    const elsewhere = join(scratch, `elsewhere-${(folderCount += 1)}`)
+    mkdirSync(elsewhere)
+    writeFileSync(join(elsewhere, 'old.jsonl'), turn(A, 'Which runner?') + reply(A, 'ARM.') + handover(A, B))
+    const dir = project({ [B]: compacted(B) })
+    symlinkSync(join(elsewhere, 'old.jsonl'), join(dir, `${A}.jsonl`))
+    const { found } = finder(dir, B)
+    expect(await found.read()).toEqual([A])
+    expect(found.handedOver()).toEqual([A])
+  })
+
+  test('a finished record on a last line with no newline counts; a half-written one is read again once the rest comes', async () => {
+    const dir = project({ [A]: turn(A, 'One.') + handover(A, B).trimEnd(), [B]: compacted(B) })
+    const whole = finder(dir, B).found
+    expect(await whole.read()).toEqual([A])
+    expect(whole.handedOver()).toEqual([A])
+    const record = handover(C, B)
+    const later = project({ [C]: turn(C, 'One.') + record.slice(0, 40), [B]: compacted(B) })
+    const half = finder(later, B)
+    expect(await half.found.read()).toEqual([])
+    appendFileSync(join(later, `${C}.jsonl`), record.slice(40).trimEnd())
+    half.state.now += TRANSCRIPT_CONTINUED_IN_RETRY_MS
+    expect(await half.found.read()).toEqual([C])
+    expect(half.found.handedOver()).toEqual([C])
   })
 
   test('only the end of a long transcript is read, and a folder that is not there is nothing', async () => {

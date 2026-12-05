@@ -345,7 +345,11 @@ exit 0`,
    * last 4 records (`rec <offset> <line>`), its last real turn (`turn`) and
    * where the next read starts (`next`), or `later` once `argv[3]` bytes or
    * `argv[4]` seconds are spent; then `spent`. Read as Latin-1, one character a
-   * byte, so offsets are byte offsets; a line at a time, never held whole.
+   * byte, with no byte order mark taken for another encoding, and split at
+   * each `\n` only (`ReadLine` would also eat a `\r` and count it nowhere), so
+   * offsets are byte offsets, CRLF files included; a last line with no newline
+   * that ends at the file's end is read as well, as the POSIX script does. A
+   * chunk at a time, never a file held whole.
    */
   'transcript-continued-in': String.raw`$w = [int64]$argv[1]
 $budget = [int64]$argv[3]
@@ -393,16 +397,37 @@ foreach ($fi in $files) {
     if ($spent -gt 0 -and (($spent + $size - $s) -gt $budget -or [DateTime]::UtcNow -ge $end)) { Write-Line "later $name"; continue }
     $spent += $size - $s
     $null = $file.Seek($s, 'Begin')
-    $reader = New-Object IO.StreamReader($file, $latin)
+    $reader = New-Object IO.StreamReader($file, $latin, $false)
+    $chunk = New-Object char[] 65536
+    $part = New-Object Text.StringBuilder
     $o = $s
-    while ($null -ne ($line = $reader.ReadLine())) {
-      $st = $o
-      $o += $line.Length + 1
-      if ($o -gt $size) { $next = $st; break }
-      if ($line.Contains('"type":"continued-in"')) {
-        $recs.Add("rec $st " + $line.Substring(0, [Math]::Min($line.Length, 1024)))
-        if ($recs.Count -gt 4) { $recs.RemoveAt(0) }
-      } elseif ($line.Contains('"type":"user"') -or $line.Contains('"type":"assistant"')) { $turn = $st }
+    $done = $false
+    while (-not $done) {
+      $lines = New-Object 'System.Collections.Generic.List[string]'
+      $got = $reader.Read($chunk, 0, $chunk.Length)
+      if ($got -le 0) {
+        $done = $true
+        if ($part.Length -gt 0) { $lines.Add($part.ToString()) }
+      }
+      $at = 0
+      while ($at -lt $got) {
+        $nl = [Array]::IndexOf($chunk, [char]10, $at, $got - $at)
+        if ($nl -lt 0) { $null = $part.Append($chunk, $at, $got - $at); break }
+        $null = $part.Append($chunk, $at, $nl - $at)
+        $lines.Add($part.ToString())
+        $null = $part.Clear()
+        $at = $nl + 1
+      }
+      foreach ($line in $lines) {
+        $st = $o
+        $o += $line.Length + 1
+        if ($o -gt $size -and $null -eq $next) { $next = $st }
+        if ($o -gt $size + 1) { $done = $true; break }
+        if ($line.Contains('"type":"continued-in"')) {
+          $recs.Add("rec $st " + $line.Substring(0, [Math]::Min($line.Length, 1024)))
+          if ($recs.Count -gt 4) { $recs.RemoveAt(0) }
+        } elseif ($line.Contains('"type":"user"') -or $line.Contains('"type":"assistant"')) { $turn = $st }
+      }
     }
     if ($null -eq $next) { $next = [Math]::Min($o, $size) }
     $check = Get-Check $file $next

@@ -1583,7 +1583,11 @@ toward the waits below or settles the line. Each call is one `/bin/sh` that
 reads one bounded byte range at a time with `dd` (macOS `tail -c` is about 25
 times slower) and loops in the shell itself, so a call killed at its 20 s
 (`TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS`) leaves at most that one range behind;
-a failed call keeps what was known and counts as a look. On a made-up folder of
+a failed call, or a file whose read a tool in the script failed (no `next`),
+keeps what was known and counts as a look, so it is tried again only after the
+waits below. A symlinked transcript is read through its link (`stat -L`). A
+last line with no newline is read as it stands (a finished record there
+counts) and read again once the file grows. On a made-up folder of
 200 transcripts (1.3 GB, eight of 64 MB) on an M-series Mac, one look used to
 take 30 s and 39 s of CPU (past its 20 s, so it found nothing, twice at each
 start, and every hour); now the first read of the folder takes six looks of
