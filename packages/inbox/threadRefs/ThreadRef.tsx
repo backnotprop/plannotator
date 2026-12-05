@@ -27,6 +27,12 @@ import { useThreadRef } from './useThreadRef';
 
 const NOT_FOUND = 'Thread not found';
 
+/**
+ * As ui draws a full URL: a plain click is App.tsx's (in place); what it leaves to the browser (an Alt click, a click in
+ * a dialog) goes to a new tab or a download, never to this window's own hash (WebKit followed it on an Alt click).
+ */
+const BROWSER_OWN = { target: '_blank', rel: 'noopener noreferrer' } as const;
+
 function hashOf(target: ThreadRefTarget): string {
   return `#thread=${target.id}${target.msg ? `&msg=${target.msg}` : ''}`;
 }
@@ -117,7 +123,7 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   if (found.status !== 'found') {
     const words = target.said ?? (found.status === 'missing' ? NOT_FOUND : 'Thread');
     const chip = (
-      <a href={href} className="ib-tref" data-tref-chip={target.id} data-tref-state={found.status}>
+      <a href={href} {...BROWSER_OWN} className="ib-tref" data-tref-chip={target.id} data-tref-state={found.status}>
         <ChipName name={words} state={null} />
       </a>
     );
@@ -126,7 +132,7 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   const state = found.row ? threadRefState(found.row, now, found.agentWorking) : null;
   return (
     <Tip content={<ChipTip name={found.name} state={state} project={found.project} machine={found.machine} />}>
-      <a href={href} className="ib-tref" data-tref-chip={target.id} data-tref-state={state?.kind ?? 'found'} data-unread={found.row?.unread ? '' : undefined}>
+      <a href={href} {...BROWSER_OWN} className="ib-tref" data-tref-chip={target.id} data-tref-state={state?.kind ?? 'found'} data-unread={found.row?.unread ? '' : undefined}>
         <ChipName name={found.name} state={state && state.kind !== 'calm' ? state : null} />
         {state && <span className="ib-sr">{`, ${state.words}`}</span>}
       </a>
@@ -155,7 +161,7 @@ export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
     </>
   );
   return (
-    <a href={href} className="ib-tref-card" data-tref-card={target.id} data-tref-state={state?.kind ?? found.status} data-unread={found.status === 'found' && found.row?.unread ? '' : undefined}>
+    <a href={href} {...BROWSER_OWN} className="ib-tref-card" data-tref-card={target.id} data-tref-state={state?.kind ?? found.status} data-unread={found.status === 'found' && found.row?.unread ? '' : undefined}>
       <span className="ib-tref-cmark" aria-hidden="true" />
       <span className="ib-tref-cmain">
         <span className="ib-tref-cl1">
