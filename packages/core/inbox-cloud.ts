@@ -59,6 +59,16 @@ export function isInboxCloudSession(session: unknown): session is string {
   return typeof session === "string" && INBOX_CLOUD_SESSION_PATTERN.test(session);
 }
 
+/**
+ * Whether a message was written by a paired cloud agent: the agent door fills its host and session from the pairing and
+ * refuses either from the agent. Either sign is enough. Its pictures and files came with it as bytes, so nothing it names
+ * is read from this computer later (the image route, the capture on open, a Markdown file's pictures).
+ */
+export function isInboxCloudAuthor(author: { kind: string; host?: unknown; session?: unknown } | null | undefined): boolean {
+  if (!author || author.kind !== "agent") return false;
+  return isInboxCloudHost(typeof author.host === "string" ? author.host.trim() : author.host) || isInboxCloudSession(typeof author.session === "string" ? author.session.trim() : author.session);
+}
+
 export interface InboxCloudAgentView {
   session: string;
   name: string;

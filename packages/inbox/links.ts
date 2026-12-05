@@ -14,7 +14,10 @@
  * no folder (`mock.html`) also matches the one attachment of the message
  * with that name, when only one has it.
  *
- * A local link that names no attachment of the message is drawn as inert
+ * A link to a file another message of the thread attached opens that file's
+ * newest send (`messageAttachmentForLink`); the message's own send comes first.
+ *
+ * A local link that names no attachment of the thread is drawn as inert
  * text titled "Not attached". With Code review on, "Open in" asks the server
  * whether it is a file on this computer (`projectFileOfLink`); nothing else does.
  */
@@ -99,6 +102,19 @@ export function attachmentForLink<T extends LinkableAttachment>(
     if (named.length === 1) return named[0]!;
   }
   return null;
+}
+
+/**
+ * The file a link in a message opens: one the message attached (the send it speaks of), else the newest send of one
+ * another message of the thread attached (`thread`: artifacts.ts `threadLinkAttachments`), by `attachmentForLink`'s
+ * rules. An agent links a plan it attached earlier instead of attaching it again (#4108).
+ */
+export function messageAttachmentForLink<T extends LinkableAttachment>(
+  href: string,
+  options: { attachments: readonly T[]; thread?: readonly T[]; root: string; base?: string | null },
+): T | null {
+  const { root, base } = options;
+  return attachmentForLink(href, { attachments: options.attachments, root, base }) ?? (options.thread ? attachmentForLink(href, { attachments: options.thread, root, base }) : null);
 }
 
 /**

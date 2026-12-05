@@ -194,11 +194,11 @@ jobs:
           VERSION=$(jq -r .version package.json)
 
           # macOS ARM64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --target=bun-darwin-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-arm64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-arm64
           sha256sum plannotator-darwin-arm64 > plannotator-darwin-arm64.sha256
 
           # macOS x64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --target=bun-darwin-x64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-x64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-x64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-x64
           sha256sum plannotator-darwin-x64 > plannotator-darwin-x64.sha256
 
           # Linux x64 (baseline: CPUID-dispatched SIMD, so it still runs on
@@ -208,11 +208,11 @@ jobs:
           # byte-identical runtime, and the baseline target stays as the
           # explicit ask. Proven by the emulated-CPU gate in `smoke-binaries`,
           # which is itself proven by its AVX2 control.
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --target=bun-linux-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-x64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-x64
           sha256sum plannotator-linux-x64 > plannotator-linux-x64.sha256
 
           # Linux ARM64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --target=bun-linux-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-arm64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-arm64
           sha256sum plannotator-linux-arm64 > plannotator-linux-arm64.sha256
 
           # Windows x64 (baseline, same pre-AVX2 rationale as Linux x64 above:
@@ -222,30 +222,32 @@ jobs:
           # Windows smoke leg, not by an old-CPU gate. macOS x64 deliberately
           # stays on the default target: every Mac that can run a supported
           # macOS is Haswell or newer.
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --target=bun-windows-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-x64.exe
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-x64.exe
           sha256sum plannotator-win32-x64.exe > plannotator-win32-x64.exe.sha256
 
           # Windows ARM64 (native, via bun-windows-arm64 — stable since Bun v1.3.10)
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig --target=bun-windows-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-arm64.exe
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-arm64.exe
           sha256sum plannotator-win32-arm64.exe > plannotator-win32-arm64.exe.sha256
 
-          # Paste service binaries
-          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --target=bun-darwin-arm64 --outfile plannotator-paste-darwin-arm64
+          # Paste service binaries. These keep reading a `.env` in the folder
+          # they start in (the self-hoster's own file: PASTE_PORT, PASTE_DATA_DIR
+          # and the rest); bunfig.toml, tsconfig and package.json stay off.
+          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-arm64 --outfile plannotator-paste-darwin-arm64
           sha256sum plannotator-paste-darwin-arm64 > plannotator-paste-darwin-arm64.sha256
 
-          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --target=bun-darwin-x64 --outfile plannotator-paste-darwin-x64
+          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-x64 --outfile plannotator-paste-darwin-x64
           sha256sum plannotator-paste-darwin-x64 > plannotator-paste-darwin-x64.sha256
 
-          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --target=bun-linux-x64-baseline --outfile plannotator-paste-linux-x64
+          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-x64-baseline --outfile plannotator-paste-linux-x64
           sha256sum plannotator-paste-linux-x64 > plannotator-paste-linux-x64.sha256
 
-          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --target=bun-linux-arm64 --outfile plannotator-paste-linux-arm64
+          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-arm64 --outfile plannotator-paste-linux-arm64
           sha256sum plannotator-paste-linux-arm64 > plannotator-paste-linux-arm64.sha256
 
-          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --target=bun-windows-x64-baseline --outfile plannotator-paste-win32-x64.exe
+          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-x64-baseline --outfile plannotator-paste-win32-x64.exe
           sha256sum plannotator-paste-win32-x64.exe > plannotator-paste-win32-x64.exe.sha256
 
-          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --target=bun-windows-arm64 --outfile plannotator-paste-win32-arm64.exe
+          bun build apps/paste-service/targets/bun.ts --compile --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-arm64 --outfile plannotator-paste-win32-arm64.exe
           sha256sum plannotator-paste-win32-arm64.exe > plannotator-paste-win32-arm64.exe.sha256
 
       # Every binary carries the Bun runtime it was compiled with, root
@@ -278,7 +280,7 @@ jobs:
       # with byte for byte. Its own artifact: never a release asset.
       - name: Record embedded page digests
         shell: bash
-        run: bun scripts/page-digests.ts apps/hook/dist/index.html apps/hook/dist/review.html apps/hook/dist/inbox.html apps/hook/dist/shape.html apps/hook/dist/diagram-engine/*.js | tee page-digests.txt
+        run: bun scripts/page-digests.ts apps/hook/dist/index.html apps/hook/dist/review.html apps/hook/dist/inbox.html apps/hook/dist/diagram-engine/*.js | tee page-digests.txt
 
       - name: Upload embedded page digests
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -496,12 +498,42 @@ jobs:
 
           # 1. --help from a hostile caller cwd proves the binary loads,
           # arg parsing works, and Bun did not autoload caller bunfig.toml.
+          # The binary takes settings only from its real environment: a
+          # variable set in .env, .env.local or .env.development in its
+          # folder is ignored, and the same variable set for real is used.
+          # A setting on the CLI's own short list (PLANNOTATOR_SHARE=Disabled)
+          # still applies from .env: `guide share` refuses before it reads its
+          # file, unless the real environment turns sharing on.
           hostile_cwd="$(mktemp -d)"
           printf 'preload = ["./does-not-exist.ts"]\n' > "$hostile_cwd/bunfig.toml"
+          for name in .env .env.local .env.development; do
+            printf 'PLANNOTATOR_DATA_DIR=%s\n' "$hostile_cwd/from$name" > "$hostile_cwd/$name"
+          done
+          printf 'PLANNOTATOR_SHARE=Disabled\n' >> "$hostile_cwd/.env"
           (
             cd "$hostile_cwd"
             "$GITHUB_WORKSPACE/$BINARY" --help
+            data_dir="$(env -u PLANNOTATOR_DATA_DIR "$GITHUB_WORKSPACE/$BINARY" data-dir)"
+            case "$data_dir" in
+              *from.env*) echo "FAIL: the binary read a .env file from its folder (data-dir: $data_dir)" >&2; exit 1 ;;
+            esac
+            real_dir="$(PLANNOTATOR_DATA_DIR="$hostile_cwd/real" "$GITHUB_WORKSPACE/$BINARY" data-dir)"
+            if [ "$real_dir" != "$hostile_cwd/real" ]; then
+              echo "FAIL: a variable from the real environment was not used (data-dir: $real_dir)" >&2
+              exit 1
+            fi
+            share_off="$(env -u PLANNOTATOR_SHARE PLANNOTATOR_DATA_DIR="$hostile_cwd/real" "$GITHUB_WORKSPACE/$BINARY" guide share --snapshot missing-guide.json 2>&1 || true)"
+            case "$share_off" in
+              *"Sharing is disabled"*) ;;
+              *) echo "FAIL: PLANNOTATOR_SHARE from .env did not apply: $share_off" >&2; exit 1 ;;
+            esac
+            share_real="$(PLANNOTATOR_SHARE=enabled PLANNOTATOR_DATA_DIR="$hostile_cwd/real" "$GITHUB_WORKSPACE/$BINARY" guide share --snapshot missing-guide.json 2>&1 || true)"
+            case "$share_real" in
+              *"not found"*) ;;
+              *) echo "FAIL: PLANNOTATOR_SHARE from the real environment did not win over .env: $share_real" >&2; exit 1 ;;
+            esac
           )
+          echo "OK: .env files and bunfig.toml in the binary's folder are ignored, except the CLI's short list"
 
           smoke_test_server() {
             local label="$1" port="$2" endpoint="$3"
@@ -662,14 +694,55 @@ jobs:
 
           # 1. --help from a hostile caller cwd proves the binary loads,
           # arg parsing works, and Bun did not autoload caller bunfig.toml.
+          # The binary takes settings only from its real environment: a
+          # variable set in .env, .env.local or .env.development in its
+          # folder is ignored, and the same variable set for real is used.
+          # A native command's exit code does not stop pwsh: each is checked.
+          # A setting on the CLI's own short list (PLANNOTATOR_SHARE=Disabled)
+          # still applies from .env: `guide share` refuses before it reads its
+          # file, unless the real environment turns sharing on.
           $hostileCwd = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString()))
           Set-Content -Path (Join-Path $hostileCwd.FullName "bunfig.toml") -Value 'preload = ["./does-not-exist.ts"]'
+          foreach ($name in @(".env", ".env.local", ".env.development")) {
+            Set-Content -Path (Join-Path $hostileCwd.FullName $name) -Value ("PLANNOTATOR_DATA_DIR=" + (Join-Path $hostileCwd.FullName "from$name"))
+          }
+          Add-Content -Path (Join-Path $hostileCwd.FullName ".env") -Value "PLANNOTATOR_SHARE=Disabled"
+          $realDir = Join-Path $hostileCwd.FullName "real"
+          function Get-GuideShareStderr {
+            param([string] $Name)
+            $out = Join-Path $hostileCwd.FullName "$Name-stdout.txt"
+            $err = Join-Path $hostileCwd.FullName "$Name-stderr.txt"
+            Start-Process -FilePath $binary -ArgumentList @("guide", "share", "--snapshot", "missing-guide.json") `
+              -WorkingDirectory $hostileCwd.FullName -NoNewWindow -Wait `
+              -RedirectStandardOutput $out -RedirectStandardError $err
+            return [string](Get-Content -Raw $err)
+          }
           Push-Location $hostileCwd.FullName
           try {
             & $binary --help
+            if ($LASTEXITCODE -ne 0) { throw "plannotator --help failed in a folder holding bunfig.toml (exit $LASTEXITCODE)" }
+            $env:PLANNOTATOR_DATA_DIR = $null
+            $dataDir = (& $binary data-dir | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "plannotator data-dir failed (exit $LASTEXITCODE)" }
+            if ($dataDir.Contains("from.env")) { throw "the binary read a .env file from its folder (data-dir: $dataDir)" }
+            $env:PLANNOTATOR_DATA_DIR = $realDir
+            $usedDir = (& $binary data-dir | Out-String).Trim()
+            $env:PLANNOTATOR_DATA_DIR = $null
+            if ($LASTEXITCODE -ne 0) { throw "plannotator data-dir failed (exit $LASTEXITCODE)" }
+            if ($usedDir -ne $realDir) { throw "a variable from the real environment was not used (data-dir: $usedDir)" }
+            $env:PLANNOTATOR_DATA_DIR = $realDir
+            $env:PLANNOTATOR_SHARE = $null
+            $shareOff = Get-GuideShareStderr "share-off"
+            if (-not $shareOff.Contains("Sharing is disabled")) { throw "PLANNOTATOR_SHARE from .env did not apply: $shareOff" }
+            $env:PLANNOTATOR_SHARE = "enabled"
+            $shareReal = Get-GuideShareStderr "share-real"
+            $env:PLANNOTATOR_SHARE = $null
+            $env:PLANNOTATOR_DATA_DIR = $null
+            if (-not $shareReal.Contains("not found")) { throw "PLANNOTATOR_SHARE from the real environment did not win over .env: $shareReal" }
           } finally {
             Pop-Location
           }
+          Write-Output "OK: .env files and bunfig.toml in the binary's folder are ignored, except the CLI's short list"
 
           function Test-PlannotatorServer {
             param(

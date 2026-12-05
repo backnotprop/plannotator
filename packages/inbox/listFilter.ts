@@ -20,6 +20,9 @@
  * Tags (approval "inbox-thread-tags", step 2): several, kept by id (listFilterTags.ts reads them against the live
  * tags, across linked machines); on a tag's own list they step aside, as Project picks do on a project's page.
  *
+ * Recent activity is not here: the menu's row turns on a view of the list (listRecentView.ts), never a pick. An older
+ * cookie's `recent: true` (when it was a pick) is read as nothing, so no one opens the Inbox stuck in it.
+ *
  * Routines (the owner: "I should be able to filter routines in the main inbox list"): Routine threads, Other threads,
  * either or both, as Has a PR and No PR are. A row is a routine's when it is the thread of one of this computer's
  * routines (listFilterRoutines.ts, the row look's own rule). They apply only while Routines are on and read: off, the
@@ -30,6 +33,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxListRow, InboxListSection, InboxThreadPullState } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
+import { countUsage } from './usageApi';
 import { agentName } from './tags';
 
 /** A row's tags as the window reads them (threadTags.ts `rowTagsHere`): the filter's Tag group tests these. */
@@ -267,6 +271,14 @@ function safeGet(): string | null {
 
 /** Remember the filter for every list on the page; nothing picked removes the cookie. */
 export function writeListFilter(next: ListFilter): void {
+  // The anonymous usage totals: which filters were used today (usageApi.ts; only that a kind of filter was set).
+  if (next.projects.length) countUsage('inbox.filters.project');
+  if (next.agents.length) countUsage('inbox.filters.agent');
+  if (next.tags.length) countUsage('inbox.filters.tag');
+  if (next.updated) countUsage('inbox.filters.updated');
+  if (next.notSeen) countUsage('inbox.filters.not_seen');
+  if (next.routines?.length) countUsage('inbox.filters.routines');
+  if (next.pulls.length) countUsage('inbox.filters.pulls');
   try {
     if (pickCount(next) === 0) storage.removeItem(LIST_FILTER_COOKIE);
     else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, tags: next.tags, routines: next.routines }));

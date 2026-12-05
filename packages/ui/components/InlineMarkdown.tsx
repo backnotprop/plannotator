@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useSyncExternalStore } from "react";
 import { isCodeFilePath, isCodeFilePathStrict, CODE_PATH_BARE_REGEX, parseCodePath } from "@plannotator/core/code-file";
-import { findCrossRepoRef, forgeRefLinks, gitlabHostsSnapshot, matchCrossRepoRef, subscribeGitlabHosts, type CrossRepoRef } from "@plannotator/core/forge-refs";
+import { BARE_MR_REF, findCrossRepoRef, forgeRefLinks, gitlabHostsSnapshot, matchCrossRepoRef, subscribeGitlabHosts, type CrossRepoRef } from "@plannotator/core/forge-refs";
 import { CodeSnippetPreview } from "./CodeSnippetPreview";
 import { useHoverPreview } from "../hooks/useHoverPreview";
 import { matchInlineHtml } from '../utils/inlineHtmlTags';
+import { inlineScan } from '../utils/inlineScan';
 import { transformPlainText } from "../utils/inlineTransforms";
 import { hasLinkedDocExtension } from "../utils/markdownExtensions";
 import { getImageSrc } from "./ImageThumbnail";
@@ -19,6 +20,7 @@ import { HostTitle } from "./HostTitle";
 import { AuthorColorText } from "./AuthorColorText";
 import { matchAuthorColor } from "../utils/authorColor";
 import { plainTextLinkSpans, usePlainTextLinkers } from "../utils/refCardProviders";
+import { proseRefLinkProps } from "../utils/refCardClick";
 import { autolinkMayFollow, autolinkRunningPast, emailMayFollow, findWwwAutolinks, matchEmailAutolink, matchHtmlEntity, matchWwwAutolink, wwwAutolinkHref } from "../utils/inlineAutolinks";
 import { FOOTNOTE_REF_RE, footnoteKey } from "../utils/footnotes";
 import { FootnoteRef, useFootnoteScope } from "./footnotes/footnoteScope";
@@ -305,14 +307,23 @@ function bareUrlRunningPast(text: string, end: number): number {
   return -1;
 }
 
+// How far past a place the host's path finder (BarePathContext) is given words
+// with no white space. A path in a message is far shorter (macOS caps a whole
+// path at 1024 bytes), so paths are found as before; a longer run is read only
+// this far, so time grows with the text's length.
+const BARE_PATH_READ_CHARS = 1024;
+
 // Index of the first host-found bare path (BarePathContext) that starts after
 // index 0 and before `end` AND runs past `end`, or -1: `_`, `@` and `#` end a
 // plain-text chunk, so a path holding one (`src/file_refs.ts`) would be cut
 // there. Stop the chunk where the path starts instead, so the loop's own
-// bare-path check takes it whole. Reads to the next white space only.
+// bare-path check takes it whole. Reads to the next white space, and at most
+// BARE_PATH_READ_CHARS past `end`, so a long run with no white space is not
+// read again by every chunk in it.
 function barePathRunningPast(text: string, end: number, barePaths: BarePathWrap): number {
-  const rest = text.slice(end).search(/\s/);
-  const window = rest === -1 ? text : text.slice(0, end + rest);
+  const after = text.slice(end, end + BARE_PATH_READ_CHARS);
+  const rest = after.search(/\s/);
+  const window = text.slice(0, end + (rest === -1 ? after.length : rest));
   for (const span of barePaths.find(window)) {
     if (span.start > 0 && span.start < end && span.end > end && !/\w/.test(window[span.start - 1]!)) return span.start;
   }
@@ -413,6 +424,7 @@ function emitPlainTextWithBareUrls(
           href={span.href ?? span.value}
           target="_blank"
           rel="noopener noreferrer"
+          {...proseRefLinkProps(span.href ?? span.value)}
           className="text-primary underline underline-offset-2 hover:text-primary/80"
         >
           {span.value}
@@ -577,6 +589,16 @@ export const SoftLineBreaksContext = createContext<boolean>(false);
  */
 export const SourceLikeInlineContext = createContext<boolean>(false);
 
+/**
+ * Whether an `@name` links to the repo host's user page when a repo is
+ * known. Provided by `Viewer` from `refRepo.users`; absent (true), it links
+ * as always. False: the `@name` draws as it does with no repo known. A
+ * function: the host names each `@name`'s link itself (null: no link, drawn
+ * as with no repo known), repo or not.
+ */
+export const RefUserLinksContext = createContext<RefUserLinks>(true);
+export type RefUserLinks = boolean | ((handle: string) => string | null);
+
 export function setDigitHexIssueRefs(on: boolean): void {
   digitHexIssueRefs = on;
 }
@@ -603,11 +625,12 @@ export function getDigitHexIssueRefs(): boolean {
  * every mounted `InlineMarkdown`.
  */
 export type CrossRepoRefsWithoutRepo = boolean | { host: string };
-let crossRepoDefault: { host?: string } | null = null;
+// `withoutRepo`: the host is a guess, so GitLab's `group/project!45` stays plain (it needs a real GitLab project).
+let crossRepoDefault: { host?: string; withoutRepo: true } | null = null;
 const crossRepoListeners = new Set<() => void>();
 
 export function setCrossRepoRefsWithoutRepo(on: CrossRepoRefsWithoutRepo): void {
-  const next = on === false ? null : on === true ? {} : { host: on.host };
+  const next = on === false ? null : on === true ? { withoutRepo: true as const } : { host: on.host, withoutRepo: true as const };
   if (next?.host === crossRepoDefault?.host && (next === null) === (crossRepoDefault === null)) return;
   crossRepoDefault = next;
   for (const listener of crossRepoListeners) listener();
@@ -679,6 +702,7 @@ export const InlineMarkdown: React.FC<{
   const footnotes = useFootnoteScope();
   const resolveImage = useImageResolver();
   const inlineImageTags = useContext(InlineImageTagsContext);
+  const refUserLinks = useContext(RefUserLinksContext);
   useSyncExternalStore(subscribeGitlabHosts, gitlabHostsSnapshot, gitlabHostsSnapshot);
   const refLinks = forgeRefLinks({ display: githubRepo, host: repoHost });
   // Text already on screen links once a host registers a plain-text linker.
@@ -719,13 +743,17 @@ export const InlineMarkdown: React.FC<{
   let remaining = text;
   let key = 0;
   let previousChar = "";
+  // The closer searches below, over the whole text (utils/inlineScan): one forward scan.
+  const scan = inlineScan(text);
 
   while (remaining.length > 0) {
+    // Where `remaining` starts in `text`.
+    const at = text.length - remaining.length;
     // HTML comments: skip entirely — they should be invisible per CommonMark.
     // The parser doesn't recognize <!-- --> as a block-level construct, so
     // comments inside paragraphs land here. Without this, path detection
     // would linkify paths inside comments.
-    let match = remaining.match(/^<!--[\s\S]*?-->/);
+    let match = scan.comment(at);
     if (match) {
       remaining = remaining.slice(match[0].length);
       previousChar = ">";
@@ -760,7 +788,7 @@ export const InlineMarkdown: React.FC<{
     // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
     // draws nothing, its words kept where they are prose. A bare `<iframe>`
     // mention stays text. Never markup: React elements and text only.
-    const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining) : null;
+    const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
       if (html.kind !== 'drop') {
         const inner = (
@@ -793,14 +821,9 @@ export const InlineMarkdown: React.FC<{
     // Inline math: \( ... \) or $...$ — require non-space content and avoid
     // display fences.
     if (remaining.startsWith('\\(')) {
-      let end = -1;
-      for (let i = 2; i < remaining.length - 1; i++) {
-        if (remaining[i] === '\\' && remaining[i + 1] === ')') {
-          if (i > 0 && remaining[i - 1] === '\\') continue;
-          end = i;
-          break;
-        }
-      }
+      // The first `\)` after the opener not itself after a backslash.
+      const close = scan.mathClose(at);
+      const end = close < 0 ? -1 : close - at;
       if (end > 1) {
         const tex = remaining.slice(2, end);
         if (tex.trim()) {
@@ -878,6 +901,7 @@ export const InlineMarkdown: React.FC<{
               href={safe}
               target="_blank"
               rel="noopener noreferrer"
+              {...proseRefLinkProps(safe)}
               className="text-primary underline underline-offset-2 hover:text-primary/80"
             >
               {url}
@@ -933,6 +957,7 @@ export const InlineMarkdown: React.FC<{
             href={crossRepoRef.href}
             target="_blank"
             rel="noopener noreferrer"
+            {...proseRefLinkProps(crossRepoRef.href)}
             className="text-primary font-medium hover:underline"
           >
             {crossRepoRef.label}
@@ -952,8 +977,9 @@ export const InlineMarkdown: React.FC<{
     // `_` or `@` inside it does not cut it. Never where markdown starts (`*`,
     // `_`, `[`, a backtick), and a code path ui links itself stays ui's.
     if (barePaths && !linkLabel && !/\w/.test(previousChar) && /^[A-Za-z0-9./~]/.test(remaining)) {
-      const space = remaining.search(/\s/);
-      const word = space === -1 ? remaining : remaining.slice(0, space);
+      const head = remaining.slice(0, BARE_PATH_READ_CHARS);
+      const space = head.search(/\s/);
+      const word = space === -1 ? head : head.slice(0, space);
       const found = barePaths.find(word).find((span) => span.start === 0 && span.end > 0 && span.end <= word.length);
       if (found && !(onOpenCodeFile && isCodeFilePathStrict(word.slice(0, found.end)))) {
         const value = word.slice(0, found.end);
@@ -965,7 +991,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Autolinks: <https://url> or <email@domain.com>
-    match = remaining.match(/^<(https?:\/\/[^>]+)>/);
+    match = scan.urlAutolink(at);
     if (match && !linkLabel) {
       const url = match[1];
       parts.push(
@@ -974,6 +1000,7 @@ export const InlineMarkdown: React.FC<{
           href={url}
           target="_blank"
           rel="noopener noreferrer"
+          {...proseRefLinkProps(url)}
           className="text-primary underline underline-offset-2 hover:text-primary/80"
         >
           {url}
@@ -983,7 +1010,7 @@ export const InlineMarkdown: React.FC<{
       previousChar = ">";
       continue;
     }
-    match = remaining.match(/^<([^@>\s]+@[^>\s]+)>/);
+    match = scan.emailAutolink(at);
     if (match && !linkLabel) {
       parts.push(renderMailLink(match[1], key++));
       remaining = remaining.slice(match[0].length);
@@ -1097,7 +1124,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     match = !/\w/.test(previousChar)
-      ? remaining.match(/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/)
+      ? scan.underscoreEmphasis(at)
       : null;
     if (match) {
       parts.push(
@@ -1210,6 +1237,7 @@ export const InlineMarkdown: React.FC<{
               href={href}
               target="_blank"
               rel="noopener noreferrer"
+              {...proseRefLinkProps(href)}
               className="text-primary font-medium hover:underline"
             >
               {label}
@@ -1224,12 +1252,27 @@ export const InlineMarkdown: React.FC<{
       }
     }
 
+    // GitLab merge request: !123, on a GitLab project only, with `#123`'s boundary.
+    // An image's `![` never matches (a digit must follow the `!`) and is read below; GitHub's `!123` stays plain text.
+    const mergeRequest = !linkLabel && refLinks?.mergeRequest && !/\w/.test(previousChar) ? remaining.match(BARE_MR_REF) : null;
+    if (mergeRequest) {
+      const href = refLinks!.mergeRequest!(mergeRequest[1]);
+      parts.push(
+        <a key={key++} href={href} target="_blank" rel="noopener noreferrer" {...proseRefLinkProps(href)} className="text-primary font-medium hover:underline">
+          {mergeRequest[0]}
+        </a>,
+      );
+      remaining = remaining.slice(mergeRequest[0].length);
+      previousChar = mergeRequest[0][mergeRequest[0].length - 1];
+      continue;
+    }
+
     // @mention — only at word boundary. GitHub-style handle pattern.
     if (!linkLabel && !/\w/.test(previousChar)) {
       match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
       if (match) {
         const handle = match[1];
-        const href = refLinks?.user(handle) ?? null;
+        const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;
         const label = `@${handle}`;
         parts.push(
           href ? (
@@ -1253,7 +1296,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Wikilinks: [[filename]] or [[filename|display text]]
-    match = remaining.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/);
+    match = scan.wikiLink(at);
     if (match && !linkLabel) {
       const target = match[1].trim();
       const storedLabel = match[2]?.trim();
@@ -1318,7 +1361,7 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    match = inlineImageTags && resolveImage ? remaining.match(/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i) : null;
+    match = inlineImageTags && resolveImage && remaining[0] === '<' ? scan.imgTag(at) : null;
     if (match) {
       const tag = imgTagAttributes(match[0]);
       const resolved = tag.src ? resolveImage!(tag.src) : null;
@@ -1327,6 +1370,8 @@ export const InlineMarkdown: React.FC<{
         parts.push(<HostResolvedMedia key={key++} src={shown} alt={tag.alt} writtenSrc={tag.src} media={resolved.media} />);
       } else if (shown) {
         parts.push(<HostResolvedImage key={key++} src={shown} alt={tag.alt} width={tag.width ?? (resolved?.kind === 'src' ? resolved.width : undefined)} height={tag.height} writtenSrc={tag.src} onImageClick={onImageClick} />);
+      } else if (resolved?.kind === 'unavailable' && resolved.plain) {
+        if (tag.alt) parts.push(tag.alt);
       } else if (tag.src) {
         parts.push(
           <span key={key++} className={UNAVAILABLE_IMAGE_CLASS} title={resolved?.kind === 'unavailable' ? resolved.title : undefined} data-image-unavailable="">
@@ -1340,7 +1385,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Images: ![alt](path)
-    match = remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
+    match = scan.image(at);
     if (match) {
       const alt = match[1];
       const src = match[2];
@@ -1348,16 +1393,21 @@ export const InlineMarkdown: React.FC<{
       // null from it, or no resolver, keeps the default resolution.
       const resolvedImage = resolveImage ? resolveImage(src) : null;
       if (resolvedImage?.kind === 'unavailable') {
-        parts.push(
-          <span
-            key={key++}
-            className={UNAVAILABLE_IMAGE_CLASS}
-            title={resolvedImage.title}
-            data-image-unavailable=""
-          >
-            {alt || 'Image'}
-          </span>,
-        );
+        // `plain`: only the image's words, as text (nothing when it has none).
+        if (resolvedImage.plain) {
+          if (alt) parts.push(alt);
+        } else {
+          parts.push(
+            <span
+              key={key++}
+              className={UNAVAILABLE_IMAGE_CLASS}
+              title={resolvedImage.title}
+              data-image-unavailable=""
+            >
+              {alt || 'Image'}
+            </span>,
+          );
+        }
         remaining = remaining.slice(match[0].length);
         previousChar = match[0][match[0].length - 1] || previousChar;
         continue;
@@ -1410,33 +1460,14 @@ export const InlineMarkdown: React.FC<{
     // inner close-paren, so we scan the destination manually tracking depth.
     const linkParsed = (() => {
       if (linkLabel || remaining[0] !== '[') return null;
-      let i = 1;
-      let depth = 1;
-      while (i < remaining.length && depth > 0) {
-        const ch = remaining[i];
-        if (ch === '\\' && i + 1 < remaining.length) { i += 2; continue; }
-        if (ch === '[') depth++;
-        else if (ch === ']') depth--;
-        if (depth === 0) break;
-        i++;
-      }
-      if (depth !== 0 || remaining[i + 1] !== '(') return null;
-      const textEnd = i;
-      let j = i + 2;
-      let parenDepth = 1;
-      while (j < remaining.length && parenDepth > 0) {
-        const ch = remaining[j];
-        if (ch === '\\' && j + 1 < remaining.length) { j += 2; continue; }
-        if (ch === '(') parenDepth++;
-        else if (ch === ')') { parenDepth--; if (parenDepth === 0) break; }
-        else if (ch === '\n') return null;
-        j++;
-      }
-      if (parenDepth !== 0) return null;
-      const linkText = remaining.slice(1, textEnd);
-      const linkUrl = remaining.slice(i + 2, j);
+      // A backslash skips the next character; brackets nest, and so do the
+      // url's parentheses; a line break in the url means no link.
+      const found = scan.link(at);
+      if (!found) return null;
+      const linkText = text.slice(at + 1, found.textEnd);
+      const linkUrl = text.slice(found.textEnd + 2, found.urlEnd);
       if (!linkText || !linkUrl) return null;
-      return { linkText, linkUrl, consumed: j + 1 };
+      return { linkText, linkUrl, consumed: found.urlEnd + 1 - at };
     })();
     if (linkParsed) {
       const { linkText, linkUrl, consumed } = linkParsed;
@@ -1616,9 +1647,9 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Hard line break: two+ trailing spaces + newline, or backslash + newline
-    match = remaining.match(/ {2,}\n|\\\n/);
-    if (match && match.index !== undefined) {
-      const before = remaining.slice(0, match.index);
+    const hardBreak = scan.hardBreak(at);
+    if (hardBreak) {
+      const before = remaining.slice(0, hardBreak.index - at);
       if (before) {
         parts.push(
           <InlineMarkdown
@@ -1636,7 +1667,7 @@ export const InlineMarkdown: React.FC<{
         );
       }
       parts.push(<br key={key++} />);
-      remaining = remaining.slice(match.index + match[0].length);
+      remaining = remaining.slice(hardBreak.index - at + hardBreak.length);
       previousChar = "\n";
       continue;
     }

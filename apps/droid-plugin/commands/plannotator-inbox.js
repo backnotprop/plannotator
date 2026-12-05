@@ -28,6 +28,14 @@ const GUIDE = [
   "Tell the user the Inbox's address above in one sentence, with the note under it when there is one (why no browser opened). This command starts no new work and resumes none: do anything else the person asked in the same message, otherwise stop there. For the rest of this session, use the Inbox as above: for a decision the person is not here to make, and to hand over long work you finished.",
 ].join("\n");
 
+const word = process.argv.slice(2).join(" ").trim().toLowerCase();
+if (word === "off" || word === "on") {
+  const turned = runPlannotator(["inbox", word], { timeout: 30_000 });
+  if (turned.error || turned.status !== 0) exitWithFailure(turned, `plannotator inbox ${word}`);
+  process.stdout.write(turned.stdout);
+  process.exit(0);
+}
+
 // The CLI waits up to 20 s for an Inbox it starts; never wait much longer.
 const result = runPlannotator(["inbox", "--open"], { timeout: 30_000 });
 

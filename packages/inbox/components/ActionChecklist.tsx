@@ -21,17 +21,20 @@
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxQuestion } from '@plannotator/core/inbox-types';
+import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxAuthor, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { CROSS_REPO_REF_PATTERN } from '@plannotator/core/forge-refs';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { ContextMarkdown } from './ContextMarkdown';
+import { useMentionLink, type MentionLink } from '../mentionLinks';
 import { actionCardState, type ActionCardState } from '../actions';
 import { clockTime } from '../format';
 import { Icon } from '../icons';
 import { registerActionFlush, trackActionSave } from '../actionSaves';
 import { registerReloadFlush } from '../stalePage';
 import { inboxApi } from '../api';
+import { useLineToggle } from './actionLineToggle';
+import { holdsImeEscape } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** A Done, Can't do it or Skip as the window marks it: always into the reply draft (`staged` on the wire). */
 export interface ActionMark {
@@ -46,8 +49,10 @@ export interface ActionChecklistProps {
   actions: readonly InboxQuestion[];
   /** The agent that asked, as the person sees it ("Claude Code"). */
   agent: string;
-  /** The thread's repo: refs in an item's why link into it. Never in the task (a button): its refs stay plain. */
+  /** The thread's repo: refs in an item's why link into it. Never in the task (a click on it opens the row): its refs stay plain. */
   refRepo?: { display: string; host?: string } | null;
+  /** Who wrote the message: a bare `@name` in a why links by its rule (`useMentionLink`). None: the repo's user page. */
+  author?: InboxAuthor | null;
   /** No Done (the thread is archived, a test). */
   readOnly?: boolean;
   /** Done or Can't do it into the reply draft (`mark`), or taking it back (`null`). Resolves false when it was refused. */
@@ -80,10 +85,10 @@ function isSkippedState(action: InboxQuestion, state: ActionCardState): boolean 
 const CROSS_REPO_REF_GLOBAL = new RegExp(CROSS_REPO_REF_PATTERN.source, 'g');
 
 /**
- * The task, for its row's toggle (a button): inline markdown as a question's
- * prompt draws it (bold, `code`), but never a link, which cannot sit inside a
- * button: `[label](url)` keeps its label, and a bare or `<…>` URL reads as
- * code. An `owner/repo#123` ref stays plain text (its `#` escaped). The row's
+ * The task, on its row's toggle line (a click on it opens the row): inline
+ * markdown as a question's prompt draws it (bold, `code`), but never a link,
+ * which would fight that click: `[label](url)` keeps its label, and a bare or `<…>` URL reads as
+ * code. An `owner/repo#123` or `group/project!45` ref stays plain text (its `#` or `!` escaped). The row's
  * Open button carries a `Where:` link.
  */
 export function taskMarkdown(prompt: string): string {
@@ -93,7 +98,7 @@ export function taskMarkdown(prompt: string): string {
     .replace(/(^|[^`\w])(https?:\/\/[^\s`]+)/g, '$1`$2`')
     // Outside code spans only (an escape inside one would show).
     .split(/(`[^`]*`)/)
-    .map((part, i) => (i % 2 ? part : part.replace(CROSS_REPO_REF_GLOBAL, (ref) => ref.replace('#', '\\#'))))
+    .map((part, i) => (i % 2 ? part : part.replace(CROSS_REPO_REF_GLOBAL, (ref) => ref.replace(/[#!](?=\d+$)/, '\\$&'))))
     .join('');
 }
 
@@ -109,7 +114,11 @@ function nextOpen(actions: readonly InboxQuestion[], key: string): string | null
   return order.find((a) => a.key !== key && actionCardState(a) === 'open')?.key ?? null;
 }
 
-export function ActionChecklist({ actions, agent, refRepo = null, readOnly = false, onMark }: ActionChecklistProps) {
+const PERSON: InboxAuthor = { kind: 'person' };
+
+export function ActionChecklist({ actions, agent, refRepo = null, author = null, readOnly = false, onMark }: ActionChecklistProps) {
+  const mentionLink = useMentionLink(author ?? PERSON, refRepo);
+  const refUserLink = author ? mentionLink : null;
   const states = actions.map((a) => actionCardState(a));
   // Replaced items keep their rows (with a "Replaced" chip) but are counted apart, so the header never
   // contradicts the rows: "3 things only you can do · 1 of 3 done · 1 replaced", or, all replaced,
@@ -190,6 +199,7 @@ export function ActionChecklist({ actions, agent, refRepo = null, readOnly = fal
             key={action.key}
             action={action}
             refRepo={refRepo}
+            refUserLink={refUserLink}
             state={states[i]!}
             agent={agent}
             readOnly={readOnly}
@@ -228,6 +238,7 @@ interface ActionRowProps {
   state: ActionCardState;
   agent: string;
   refRepo: { display: string; host?: string } | null;
+  refUserLink: MentionLink | null;
   readOnly: boolean;
   open: boolean;
   onToggle: () => void;
@@ -235,7 +246,7 @@ interface ActionRowProps {
   onMark: (mark: ActionMark | null, from: 'tick' | 'panel') => Promise<boolean>;
 }
 
-function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, toggleRef, onMark }: ActionRowProps) {
+function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open, onToggle, toggleRef, onMark }: ActionRowProps) {
   const facts = action.action ?? { where: null, where_url: null, run: null, watching: null };
   const result = action.action_result ?? null;
   const live = state === 'open';
@@ -261,6 +272,9 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
   const tickDoneAt = useRef(0);
   const panelId = useId();
   const noteId = useId();
+  const taskId = useId();
+  const chipId = useId();
+  const { onLinePress, onLineClick } = useLineToggle(onToggle);
   useEffect(() => {
     if (composing) areaRef.current?.focus();
     else if (refocusCant.current) {
@@ -396,21 +410,29 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
     >
       <div className="ib-chk-line">
         {tick}
-        <button
-          type="button"
-          className="ib-chk-toggle"
-          ref={toggleRef}
-          onClick={onToggle}
-          aria-expanded={open}
-          aria-controls={panelId}
-          data-action-toggle=""
-        >
-          <span className="ib-chk-do">
+        {/* The task and its chip sit beside the toggle, not in it: text inside a button cannot be selected. The
+            button fills the line under them (inbox.css), so its focus ring and its name are the row's as before. */}
+        <div className="ib-chk-toggle" onPointerDown={onLinePress} onClick={onLineClick} data-action-line="">
+          <button
+            type="button"
+            className="ib-chk-hit"
+            ref={toggleRef}
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={panelId}
+            aria-labelledby={chip ? `${taskId} ${chipId}` : taskId}
+            data-action-toggle=""
+          />
+          <span className="ib-chk-do" id={taskId} aria-hidden="true" data-action-task="">
             <InlineMarkdown text={taskMarkdown(action.prompt)} />
           </span>
-          {chip && <span className={chip.className}>{chip.label}</span>}
+          {chip && (
+            <span className={chip.className} id={chipId} aria-hidden="true">
+              {chip.label}
+            </span>
+          )}
           <Icon name={open ? 'chevD' : 'chevR'} />
-        </button>
+        </div>
       </div>
       {underLine && (
         <p className="ib-chk-under" data-action-settled="">
@@ -435,7 +457,7 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
         />
       )}
       <div className="ib-chk-panel" id={panelId} hidden={!open} data-action-panel="">
-        {action.context && <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} />}
+        {action.context && <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} refUserLink={refUserLink} />}
         {live && action.stopped !== null && (
           <p className="ib-chk-holds" data-action-stopped="">
             <b>Stopped</b>
@@ -495,6 +517,7 @@ function ActionRow({ action, state, agent, refRepo, readOnly, open, onToggle, to
               rows={2}
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
+                if (holdsImeEscape(event)) return;
                 if (event.key === 'Escape') {
                   event.preventDefault();
                   event.stopPropagation();

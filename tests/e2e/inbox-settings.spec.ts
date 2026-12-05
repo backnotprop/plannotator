@@ -102,12 +102,14 @@ test('desktop: a focused page with a section nav; addresses, keyboard, focus, Ba
   await expect.poll(() => sidebarState(page)).toBe('collapsed');
   expect(await sidebarCookie(context)).toBe(cookieBefore);
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(nav.getByRole('link')).toHaveText(['General', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
+  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
   await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
   await shot(page, 'general');
 
   // The keyboard: Tab to a section link, Enter follows it, focus lands on the new heading.
   await nav.getByRole('link', { name: 'General' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(nav.getByRole('link', { name: 'Appearance' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Rows' })).toBeFocused();
   await page.keyboard.press('Tab');
@@ -119,6 +121,7 @@ test('desktop: a focused page with a section nav; addresses, keyboard, focus, Ba
   await shot(page, 'agents');
 
   for (const [name, check] of [
+    ['Appearance', '[data-settings-theme]'],
     ['Prompts', '[data-prompts-page]'],
     ['Remote devices', '[data-settings-phones]'],
     ['Archived', '[data-settings-archived]'],
@@ -162,7 +165,7 @@ test('iPhone (WebKit): the list of sections, a section with ‹ Settings, and Pa
     await page.goto(`${world.url}#settings`);
     const list = page.locator('[data-settings-list]');
     await expect(list.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    await expect(list.getByRole('link')).toHaveCount(13);
+    await expect(list.getByRole('link')).toHaveCount(14);
     await expect(page.locator('.ib-snav')).toHaveCount(0);
     await shot(page, 'phone-1-list');
 

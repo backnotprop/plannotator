@@ -21,6 +21,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPull, InboxPullHidden, InboxPullsAnswer, InboxReviewRow } from '@plannotator/core/inbox-types';
 import type { InboxToastModel } from '../components/Toast';
 import type { SheetPageProps } from '../prs/SheetPage';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SheetPage } = (hasDom ? await import('../prs/SheetPage') : {}) as typeof import('../prs/SheetPage');
@@ -365,7 +366,7 @@ test('Show again: focus goes to the next hidden PR, then to the fold once none i
   first.focus();
   click(first);
   await settle(50);
-  expect(document.activeElement).toBe($(`[data-pulls-show-again="${key(5)}"]`));
+  expectFocusOn($(`[data-pulls-show-again="${key(5)}"]`), 'the next Show again');
   click($(`[data-pulls-show-again="${key(5)}"]`)!);
   await settle(50);
   // The fold left with its last PR: the list's own heading would take focus in the page; here nothing is left to take it.

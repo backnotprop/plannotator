@@ -383,7 +383,7 @@
 .ib-shr-grp + .ib-shr-rows { margin-top: 4px; }
 
 /* A phone: the panel is a sheet from the bottom, with larger type and targets. */
-.ib-shr[data-phone] { width: auto; max-width: none; padding: 18px 16px calc(22px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; border-bottom: 0; font-size: var(--ib-fs-15, 15px); animation: ib-oq-up 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-shr[data-phone] { width: auto; max-width: none; padding: 18px 16px calc(22px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; border-bottom: 0; font-size: var(--ib-fs-15, 15px); animation: ib-oq-up 120ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-shr[data-phone] .ib-shr-title { font-size: var(--ib-fs-17, 17px); }
 .ib-shr[data-phone] .ib-shr-segb { line-height: 36px; font-size: var(--ib-fs-15, 15px); }
 .ib-shr[data-phone] .ib-shr-arow { min-height: 40px; font-size: var(--ib-fs-15, 15px); }
