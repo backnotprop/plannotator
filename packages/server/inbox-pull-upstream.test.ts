@@ -5,7 +5,10 @@
  *    board, or the person's own PRs, the ones they review and the ones they docketed there leaving with them;
  *  - someone who can push to, triage or maintain that repository losing anyone's PRs there;
  *  - a plain clone, or a repository whose fork check failed, losing any PR;
- *  - GitHub asked about a fork on every list read, a failure never asked again, a GitLab host asked at all.
+ *  - GitHub asked about a fork on every list read, a failure never asked again, a GitLab host asked at all;
+ *  - a permission GitHub does not name hiding anyone's PRs; access granted meanwhile never bringing them back;
+ *  - the PRs the person took part in there, or their newest chosen ones, leaving; a failed read by number dropping them;
+ *  - the automatic agents never considering any PR there.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -15,7 +18,9 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { InboxPull } from "@plannotator/core/inbox-types";
 import type { RefRunner } from "@plannotator/shared/ref-cards";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
+import { chosenPullKeys, createForkUpstreams, forkParentReader, FORK_RECHECK_MS } from "./inbox-pull-upstream";
+import { createInboxPulls } from "./inbox-pulls";
+import { GH_BY_NUMBER_MAX, readGithubPullsByNumber } from "./inbox-pulls-github-pages";
 import { waitFor } from "../../tests/helpers/inbox-world";
 
 const HOST = "github.com";
@@ -51,12 +56,14 @@ const node = (repo: string, number: number, author = "tomas"): Node => ({
 /** gh signed in to github.com: the person's own lists and Others from their pools (a `repo:` scope filters them), and each repository's parent. */
 interface FakeGh {
   calls: string[][];
-  own: Record<"requested" | "authored" | "assigned" | "merged" | "reviewed", Node[]>;
+  own: Record<"requested" | "authored" | "assigned" | "merged" | "reviewed" | "involved", Node[]>;
   others: Node[];
   /** `owner/repo` → its parent's `owner/repo` ("" for none); a repository not here fails. */
   parents: Record<string, string>;
-  /** The person's permission on every parent (GitHub's `viewerPermission`). */
-  permission: string;
+  /** The person's permission on every parent (GitHub's `viewerPermission`; undefined: GitHub leaves the field out). */
+  permission: string | null | undefined;
+  /** The read by number fails (a timeout). */
+  keptFails: boolean;
   /** Holds every parent ask until it resolves (a slow GitHub). */
   gate: Promise<void> | null;
   othersSearches(): string[];
@@ -73,10 +80,11 @@ const isParentAsk = (args: string[]) => args.some((a) => a.startsWith("query=que
 function gh(): FakeGh {
   const g: FakeGh = {
     calls: [],
-    own: { requested: [], authored: [], assigned: [], merged: [], reviewed: [] },
+    own: { requested: [], authored: [], assigned: [], merged: [], reviewed: [], involved: [] },
     others: [],
     parents: {},
     permission: "READ",
+    keptFails: false,
     gate: null,
     othersSearches: () => g.calls.flatMap((args) => (args.some((a) => a.includes("InboxPullsOthers")) ? args.filter((a) => /^others\d+=/.test(a)) : [])),
     ownSearches: () => g.calls.flatMap((args) => (args.some((a) => a.startsWith("query=query InboxPulls(") || a.startsWith("query=query InboxPulls ")) ? args.filter((a) => /^\w+=is:pr/.test(a) && !/^others/.test(a)) : [])),
@@ -91,7 +99,8 @@ function gh(): FakeGh {
         if (g.gate) await g.gate;
         const parent = g.parents[`${arg("o")}/${arg("n")}`];
         if (parent === undefined) return { stdout: "", stderr: "HTTP 502", exitCode: 1 };
-        return { stdout: JSON.stringify({ data: { repository: { parent: parent ? { nameWithOwner: parent, viewerPermission: g.permission } : null } } }), stderr: "", exitCode: 0 };
+        const permission = g.permission === undefined ? {} : { viewerPermission: g.permission };
+        return { stdout: JSON.stringify({ data: { repository: { parent: parent ? { nameWithOwner: parent, ...permission } : null } } }), stderr: "", exitCode: 0 };
       }
       const query = arg("query");
       if (!query) return { stdout: "", stderr: "HTTP 404", exitCode: 1 };
@@ -102,6 +111,7 @@ function gh(): FakeGh {
         return { stdout: JSON.stringify({ data: { rateLimit: { remaining: 4000, resetAt: "2026-12-01T01:00:00Z" }, nodes } }), stderr: "", exitCode: 0 };
       }
       if (query.startsWith("query InboxPullsKept")) {
+        if (g.keptFails) return { stdout: "", stderr: "timed out", exitCode: 1 };
         const every = [...g.others, ...Object.values(g.own).flat()];
         for (const [, i, n] of query.matchAll(/\n {2}k(\d+): repository\(owner: \$o\d+, name: \$n\d+\) \{ pullRequest\(number: (\d+)\)/g)) {
           const repo = `${arg(`o${i}`)}/${arg(`n${i}`)}`.toLowerCase();
@@ -111,7 +121,7 @@ function gh(): FakeGh {
       }
       for (const [, alias] of query.matchAll(/\n {2}(\w+): search\(/g)) {
         const search = arg(alias!) ?? "";
-        const kind = /review-requested/.test(search) ? "requested" : /reviewed-by:@me/.test(search) ? "reviewed" : /assignee/.test(search) ? "assigned" : /is:merged/.test(search) ? "merged" : /author:@me/.test(search) ? "authored" : null;
+        const kind = /review-requested/.test(search) ? "requested" : /reviewed-by:@me/.test(search) ? "reviewed" : /involves:@me/.test(search) ? "involved" : /assignee/.test(search) ? "assigned" : /is:merged/.test(search) ? "merged" : /author:@me/.test(search) ? "authored" : null;
         const scope = [...search.matchAll(/repo:(\S+)/g)].map((m) => m[1]!);
         const pool = kind ? g.own[kind] : g.others;
         const rows = pool.filter((n) => scope.length === 0 || scope.includes(String((n.repository as Node).nameWithOwner).toLowerCase()));
@@ -250,6 +260,14 @@ describe("a repository the person forked", () => {
     expect(w.g.keptAsks().length).toBeGreaterThan(0);
   });
 
+  test("a PR the person took part in there (commented on, mentioned in) stays", async () => {
+    const w = await world();
+    // Not in Others' pool: only the person's own lists can bring it, once the fork check has landed.
+    w.g.own.involved = [node(UP, 7)];
+    await w.shows([key(UP, 1), key(UP, 2), key(UP, 3), key(UP, 7), key(WEB, 9)]);
+    expect(w.g.ownSearches().filter((s) => s.includes("involves:@me")).every((s) => s.includes(`repo:${UP}`) && s.includes("is:open") && !s.includes(`repo:${WEB}`))).toBe(true);
+  });
+
   test("an origin named by an SSH alias of the same host is a fork all the same", async () => {
     const w = await world({ originHost: "github.com-work" });
     await w.shows(MINE);
@@ -285,7 +303,7 @@ describe("fork detection", () => {
     const forks = createForkUpstreams({
       now: () => clock,
       retryMs: 1_000,
-      onFound: () => found++,
+      onChange: () => found++,
       parent: async (_host, repo) => {
         asked.push(repo);
         if (fail) throw new Error("offline");
@@ -303,12 +321,45 @@ describe("fork detection", () => {
     await forks.settled();
     expect(found).toBe(1);
     expect([...forks.known([ledger])]).toEqual([`${HOST}/${UP}`]);
-    clock = 10_000_000;
+    clock = 1_000 + FORK_RECHECK_MS - 1;
     expect([...forks.known([ledger])]).toEqual([`${HOST}/${UP}`]);
     expect(asked).toEqual([FORK, FORK]);
     expect([...forks.known([{ host: "gitlab.com", repo: UP, origin: { host: "gitlab.com", display: FORK } }])]).toEqual([]);
     await forks.settled();
     expect(asked).toHaveLength(2);
+  });
+
+  test("a fork answer is asked again after an hour: access granted meanwhile brings every PR back; a failure then keeps the fork", async () => {
+    let clock = 0;
+    let answer: string | Error = UP;
+    let changes = 0;
+    const forks = createForkUpstreams({
+      now: () => clock,
+      retryMs: 1_000,
+      onChange: () => changes++,
+      parent: async () => {
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    });
+    forks.known([ledger]);
+    await forks.settled();
+    expect([...forks.known([ledger])]).toEqual([`${HOST}/${UP}`]);
+    expect(changes).toBe(1);
+    // A blip at the hour's check: the fork stands (no jump to everyone's PRs) and is asked again after the retry time.
+    answer = new Error("offline");
+    clock = FORK_RECHECK_MS;
+    expect([...forks.known([ledger])]).toEqual([`${HOST}/${UP}`]);
+    await forks.settled();
+    expect([...forks.known([ledger])]).toEqual([`${HOST}/${UP}`]);
+    expect(changes).toBe(1);
+    // Granted triage meanwhile: GitHub now says "no fork to hide"; the answer stands while asked, then every PR is back.
+    answer = "";
+    clock = FORK_RECHECK_MS + 1_000;
+    expect([...forks.known([ledger])]).toEqual([`${HOST}/${UP}`]);
+    await forks.settled();
+    expect([...forks.known([ledger])]).toEqual([]);
+    expect(changes).toBe(2);
   });
 
   test("the parent counts only while the person merely reads it; no parent, a maintainer, or a name gh cannot take is no fork", async () => {
@@ -321,10 +372,73 @@ describe("fork detection", () => {
       g.permission = permission;
       expect(await read(HOST, FORK)).toBe("");
     }
+    // A permission GitHub does not name (gh signed in as an app, some enterprise hosts): every PR stays, as before.
+    for (const permission of [null, undefined, "SOMETHING_NEW", "read"]) {
+      g.permission = permission;
+      expect(await read(HOST, FORK)).toBe("");
+    }
+    g.permission = "READ";
+    expect(await read(HOST, FORK)).toBe(UP);
     expect(await read(HOST, "dana/scratch")).toBe("");
     await expect(read(HOST, "dana/gone")).rejects.toThrow();
     const asks = g.parentAsks().length;
     expect(await read(HOST, "group/sub/project")).toBe("");
     expect(g.parentAsks()).toHaveLength(asks);
+  });
+});
+
+describe("the PRs the person chose there, read by number", () => {
+  test("newest first, landed ones and ones whose thread is gone left out, so more than the read takes never loses the newest", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+    // 60 hand-offs, oldest first, as the hand-offs file keeps them; the oldest five merged, two threads deleted.
+    const owners = new Map(Array.from({ length: 60 }, (_, i) => [key(UP, i + 1), { thread_id: `t${i + 1}`, at: at(i + 1) }] as const));
+    const landed = [1, 2, 3, 4, 5].map((n) => ({ key: key(UP, n).toUpperCase() }));
+    // Docketed half a minute after PR 30 was handed off; PR 60 docketed long before its hand-off (the later counts).
+    const docket = { [key(UP, 100)]: { at: new Date(Date.parse(at(30)) + 30_000).toISOString() }, [key(UP, 60)]: { at: at(0) } };
+    const keys = chosenPullKeys(docket, owners, landed, (thread) => thread !== "t59" && thread !== "t58");
+    expect(keys.slice(0, 3)).toEqual([key(UP, 60), key(UP, 57), key(UP, 56)]);
+    expect(keys).not.toContain(key(UP, 1));
+    expect(keys).not.toContain(key(UP, 58));
+    expect(keys).toContain(key(UP, 100));
+    expect(keys.indexOf(key(UP, 100))).toBe(keys.indexOf(key(UP, 30)) - 1);
+    expect(keys).toHaveLength(54);
+    // The read by number takes the first `GH_BY_NUMBER_MAX`: the newest.
+    const g = gh();
+    g.others = Array.from({ length: 100 }, (_, i) => node(UP, i + 1));
+    const read = await readGithubPullsByNumber((args) => g.run("gh", args), HOST, keys.map((k) => ({ repo: UP, number: Number(k.split("#")[1]) })));
+    expect(read.nodes).toHaveLength(GH_BY_NUMBER_MAX);
+    expect(read.nodes.map((n) => n.number)).toContain(60);
+    expect(read.nodes.map((n) => n.number)).not.toContain(6);
+  });
+});
+
+describe("automatic agents", () => {
+  test("a repository read through the person's own lists only counts as read whole, so the agents consider the PRs listed there", async () => {
+    const g = gh();
+    g.own.authored = [node(UP, 1, "dana")];
+    g.own.requested = [node(UP, 2)];
+    const pulls = createInboxPulls({ run: g.run, log: () => {} });
+    const listed = await pulls.list([{ host: HOST, repo: UP, project_id: "p1", mine_only: true }], { wait: true });
+    expect(listed.pulls.map((p) => p.key).sort()).toEqual([key(UP, 1), key(UP, 2)]);
+    expect(pulls.othersCovered(listed)).toContain(`${HOST}/${UP}`);
+  });
+
+  test("a read by number that fails keeps the chosen PR listed (as a failed search keeps its rows) and the repository not read whole", async () => {
+    const g = gh();
+    g.own.authored = [node(UP, 1, "dana")];
+    g.others = [node(UP, 5)];
+    let clock = Date.UTC(2026, 11, 1);
+    const pulls = createInboxPulls({ run: g.run, log: () => {}, now: () => clock, kept: () => [key(UP, 5)] });
+    const repos = [{ host: HOST, repo: UP, project_id: "p1", mine_only: true as const }];
+    const first = await pulls.list(repos, { wait: true });
+    expect(first.pulls.map((p) => p.key).sort()).toEqual([key(UP, 1), key(UP, 5)]);
+    expect(pulls.othersCovered(first)).toContain(`${HOST}/${UP}`);
+    g.keptFails = true;
+    clock += 60_000;
+    const asked = g.keptAsks().length;
+    const listed = await pulls.list(repos, { wait: true, refresh: true });
+    expect(g.keptAsks().length).toBeGreaterThan(asked);
+    expect(listed.pulls.map((p) => p.key).sort()).toEqual([key(UP, 1), key(UP, 5)]);
+    expect(pulls.othersCovered(listed)).toEqual([]);
   });
 });

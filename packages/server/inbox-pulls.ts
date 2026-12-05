@@ -406,12 +406,16 @@ export function githubOthersSearches(repos: readonly string[]): { searches: stri
 
 /**
  * The person's reviews in the repositories read through their own lists only (inbox-pull-upstream.ts): GitHub
- * drops a review request once the review is in, so `review-requested:@me` alone loses a PR they approved.
+ * drops a review request once the review is in, so `review-requested:@me` alone loses a PR they approved. And the PRs
+ * there they took part in (`involves:@me`: commented on, mentioned in), a search of its own: qualifiers in one search
+ * all apply. Both open PRs of those repositories only.
  */
 export function githubReviewedSearches(repos: readonly string[]): string[] {
-  const bare = "is:pr is:open archived:false reviewed-by:@me sort:updated-desc";
-  const { groups } = repoGroups([...new Set(repos.map((r) => r.toLowerCase()))].sort(), bare.length, INBOX_PULLS_OWN_GROUPS_MAX);
-  return groups.map((g) => `${bare} ${g}`);
+  const names = [...new Set(repos.map((r) => r.toLowerCase()))].sort();
+  return ["reviewed-by:@me", "involves:@me"].flatMap((who) => {
+    const bare = `is:pr is:open archived:false ${who} sort:updated-desc`;
+    return repoGroups(names, bare.length, INBOX_PULLS_OWN_GROUPS_MAX).groups.map((g) => `${bare} ${g}`);
+  });
 }
 
 /** What a scoped list reads of the repositories it reads through the person's own lists only, on one host. */
@@ -841,7 +845,10 @@ export interface InboxPulls {
      */
     options?: { refresh?: boolean; others?: boolean; everywhere?: boolean; wait?: boolean; hosts?: readonly string[] },
   ): Promise<{ fetched_at: string | null; hosts: InboxPullHost[]; pulls: InboxPull[]; clis: Partial<Record<RefCli, InboxPullCliState>>; unsigned: string[] }>;
-  /** The projects' repositories (`host/owner/repo`, lowercased) whose every open PR that list answer holds, Others' included. */
+  /**
+   * The projects' repositories (`host/owner/repo`, lowercased) whose every open PR that list answer holds, Others'
+   * included; one read through the person's own lists only (`mine_only`) when it holds every one listed for them.
+   */
   othersCovered(listed: object): readonly string[];
   /** A PR the last list named, by key. */
   find(key: string): InboxPull | null;
@@ -1223,19 +1230,21 @@ function searchRepos(search: { query: string }): string[] {
  * The rows of an earlier answer in the repositories whose searches failed this time (`lost`, from `searchRepos`) that
  * the new rows do not hold: they stay as last read, so one search GitHub refuses (a renamed or deleted repository)
  * never empties the others' repositories or reads as "nothing open" in its own. Not for ever: a row last read longer
- * ago than a kept answer lives (`SAVED_MAX_AGE_MS`) goes. `carried`: when each kept row was last read.
+ * ago than a kept answer lives (`SAVED_MAX_AGE_MS`) goes. `carried`: when each kept row was last read. `lostKeys`
+ * (lowercased): single PRs whose read failed (the read by number, `MineOnlyReads.kept`), kept the same way.
  */
 function keptForFailed(
   before: { at: number; pulls: readonly InboxPull[]; carried?: Record<string, number> } | null | undefined,
   rows: readonly InboxPull[],
   lost: ReadonlySet<string>,
   at: number,
+  lostKeys: ReadonlySet<string> = new Set(),
 ): { rows: InboxPull[]; carried: Record<string, number> } {
   const carried: Record<string, number> = {};
-  if (!before || lost.size === 0) return { rows: [], carried };
+  if (!before || (lost.size === 0 && lostKeys.size === 0)) return { rows: [], carried };
   const have = new Set(rows.map((p) => p.key));
   const kept = before.pulls.filter((p) => {
-    if (have.has(p.key) || !(lost.has("*") || lost.has(p.repo.toLowerCase()))) return false;
+    if (have.has(p.key) || !(lost.has("*") || lost.has(p.repo.toLowerCase()) || lostKeys.has(p.key.toLowerCase()))) return false;
     const read = before.carried?.[p.key] ?? before.at;
     if (at - read > SAVED_MAX_AGE_MS) return false;
     carried[p.key] = read;
@@ -1870,10 +1879,13 @@ export function createInboxPulls(
     if (first.failed) log(healthLogLine({ list: "own", host, kind: failureKind(first.failed, "unavailable"), ms: performance.now() - started, health: state.health, groups: unanswered.length }));
     const lostOf = (pick: (s: SearchPages) => boolean) => new Set(unanswered.filter(pick).flatMap(searchRepos));
     // The PRs the person chose in a repository read through their own lists only: no search reads them, so they are
-    // read by number and laid in beside the searches, as one more answered search (`kept`).
+    // read by number and laid in beside the searches, as one more answered search (`kept`). That read failing keeps
+    // their last rows, as a failed search keeps its repositories' (`keptLost`).
+    let keptLost: ReadonlySet<string> = new Set();
     if (mine.kept.length > 0) {
       const kept = await readGithubPullsByNumber(listCall("gh"), host, mine.kept);
       pages.searches.push({ alias: "kept", query: "", ceiling: kept.nodes.length, issueCount: kept.nodes.length, nodes: kept.nodes, hasNext: false, cursor: null, paged: true, failed: kept.failed !== null });
+      if (kept.failed) keptLost = new Set(mine.kept.map(({ repo, number }) => `${host}/${repo}#${number}`.toLowerCase()));
     }
     const undetailed = new Set<string>();
     await layDetails(host, "gh", pages, "own", state.health, undefined, undetailed);
@@ -1908,8 +1920,8 @@ export function createInboxPulls(
       const scopedRows = carryDetails(every ? [...parsed.pulls, ...parsedWide.pulls.filter((p) => !parsed.pulls.some((q) => q.key === p.key))] : parsed.pulls, unknown, state.answer?.pulls);
       const wideFresh = carryDetails(parsedWide.pulls, unknown, wide.answer?.pulls);
       const wideOf = (s: SearchPages) => (every ? isEvery(s.alias) : true);
-      const ownKept = keptForFailed(state.answer, scopedRows, lostOf(() => true), at);
-      const wideKept = keptForFailed(wide.answer, wideFresh, lostOf(wideOf), at);
+      const ownKept = keptForFailed(state.answer, scopedRows, lostOf(() => true), at, keptLost);
+      const wideKept = keptForFailed(wide.answer, wideFresh, lostOf(wideOf), at, keptLost);
       const ownRows = oncePerKey([...scopedRows, ...notReachedYet(state.answer?.pulls, scopedRows, tailOf(() => true)), ...ownKept.rows]);
       const wideRows = oncePerKey([...wideFresh, ...notReachedYet(wide.answer?.pulls, wideFresh, tailOf(wideOf)), ...wideKept.rows]);
       // A search GitHub refused: its rows are the last read, and the list says not every PR was read.
@@ -2317,7 +2329,15 @@ export function createInboxPulls(
       // Covered: read whole by this Inbox. An answer kept from before a restart misses what opened since, and the
       // risk pick's watermark (inbox-pull-risk-auto.ts) would take those PRs for new ones and start agents unasked.
       const coveredNow = (answer: OthersAnswer | null) => (answer && !answer.restored ? answer.covered : []);
-      coveredOf.set(result, asked.flatMap(({ host, state }) => coveredNow(state.others.answer).filter((repo) => othersWanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo))));
+      // A repository read through the person's own lists only is covered by their own answer, read whole by this Inbox
+      // for its present set (no later pages still to come, none cut, refused or carried): the automatic agents consider
+      // exactly the PRs listed for the person there (inbox-pull-upstream.ts), as they did when Others read it.
+      const mineCovered = (host: string, state: HostState, reposKey: string) => {
+        const answer = state.answer;
+        if (!answer || answer.restored || answer.repos !== reposKey || state.more || answer.capped || answer.refused_url || answer.carried) return [];
+        return byHost.get(host)!.filter((r) => r.mine_only).map((r) => inboxPullRepoKey(host, r.repo));
+      };
+      coveredOf.set(result, asked.flatMap(({ host, state, reposKey }) => [...coveredNow(state.others.answer).filter((repo) => othersWanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo)), ...mineCovered(host, state, reposKey)]));
       return result;
     },
     othersCovered(listed) {
