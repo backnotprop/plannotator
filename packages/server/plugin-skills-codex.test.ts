@@ -141,7 +141,7 @@ describe("codexPluginSkills", () => {
     expect(names(codexPluginSkills(scratch.home))).toEqual(["p:s", "q:t"]);
   });
 
-  test("skills linked to a shared folder or file by file list; a SKILL.md linked to another name does not", () => {
+  test("skills linked to a shared folder or file by file list; a SKILL.md linked to a file that is not a .md file does not", () => {
     const dir = join(cache(), "mk", "p", "1.0.0");
     writeSkill(join(dir, "skills", "kept"));
     writeSkill(join(scratch.base, "elsewhere", "shared"));
@@ -149,12 +149,20 @@ describe("codexPluginSkills", () => {
     // A per-file link tree: a real folder whose SKILL.md is a link into a store.
     writeSkill(join(scratch.base, "store", "0123456789abcdfghijklmnpqrsvwxyz-src", "deploy"));
     linkFile(join(scratch.base, "store", "0123456789abcdfghijklmnpqrsvwxyz-src", "deploy", "SKILL.md"), join(dir, "skills", "deploy", "SKILL.md"));
+    writeText(join(scratch.base, "store", "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(scratch.base, "store", "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), join(dir, "skills", "written", "SKILL.md"));
+    writeText(join(scratch.home, "notes", "review.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(scratch.home, "notes", "review.md"), join(dir, "skills", "notes", "SKILL.md"));
     writeText(join(scratch.home, ".ssh", "id_rsa"), "not a skill\n");
     linkFile(join(scratch.home, ".ssh", "id_rsa"), join(dir, "skills", "peek", "SKILL.md"));
+    writeText(join(scratch.home, "project", ".env"), "TOKEN=x\n");
+    linkFile(join(scratch.home, "project", ".env"), join(dir, "skills", "env", "SKILL.md"));
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(names(codexPluginSkills(scratch.home))).toEqual(["p:deploy", "p:kept", "p:shared"]);
-      expect(errors.mock.calls.some((call) => String(call[0]).includes(join(dir, "skills", "peek")))).toBe(true);
+      expect(names(codexPluginSkills(scratch.home))).toEqual(["p:deploy", "p:kept", "p:notes", "p:shared", "p:written"]);
+      for (const skill of ["peek", "env"]) {
+        expect(errors.mock.calls.some((call) => String(call[0]).includes(join(dir, "skills", skill)))).toBe(true);
+      }
     } finally {
       errors.mockRestore();
     }

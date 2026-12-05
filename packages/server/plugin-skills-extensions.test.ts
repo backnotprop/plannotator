@@ -63,7 +63,7 @@ describe("geminiExtensionSkills", () => {
     expect(names(geminiExtensionSkills(scratch.home))).toEqual(["linked", "local"]);
   });
 
-  test("skills linked to a shared folder or file by file list; a SKILL.md linked to another name does not", () => {
+  test("skills linked to a shared folder or file by file list; a SKILL.md linked to a file that is not a .md file does not", () => {
     const ext = join(scratch.home, ".gemini", "extensions");
     writeSkill(join(ext, "on", "skills", "kept"));
     // A repository whose extensions share one skills folder, and a linked extension's own skills.
@@ -75,25 +75,21 @@ describe("geminiExtensionSkills", () => {
     // A per-file link tree (home-manager, Stow): a real folder whose SKILL.md links into dotfiles.
     writeSkill(join(scratch.home, "dotfiles", "gemini", "review"));
     linkFile(join(scratch.home, "dotfiles", "gemini", "review", "SKILL.md"), join(ext, "on", "skills", "review", "SKILL.md"));
+    writeText(join(scratch.home, "notes", "review.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(scratch.home, "notes", "review.md"), join(ext, "on", "skills", "notes", "SKILL.md"));
     writeText(join(scratch.home, ".ssh", "id_rsa"), "not a skill\n");
     linkFile(join(scratch.home, ".ssh", "id_rsa"), join(ext, "on", "skills", "peek", "SKILL.md"));
+    writeText(join(scratch.home, "project", ".env"), "TOKEN=x\n");
+    linkFile(join(scratch.home, "project", ".env"), join(ext, "on", "skills", "env", "SKILL.md"));
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(names(geminiExtensionSkills(scratch.home))).toEqual(["common", "kept", "linked", "review"]);
-      expect(errors.mock.calls.some((call) => String(call[0]).includes(join(ext, "on", "skills", "peek")))).toBe(true);
+      expect(names(geminiExtensionSkills(scratch.home))).toEqual(["common", "kept", "linked", "notes", "review"]);
+      for (const skill of ["peek", "env"]) {
+        expect(errors.mock.calls.some((call) => String(call[0]).includes(join(ext, "on", "skills", skill)))).toBe(true);
+      }
     } finally {
       errors.mockRestore();
     }
-  });
-
-  test("a Qwen extension laid out as a per-file link tree lists its skills", () => {
-    const ext = join(scratch.home, ".qwen", "extensions");
-    const store = join(scratch.base, "nix", "store", "0123456789abcdfghijklmnpqrsvwxyz-qwen-tools");
-    writeJson(join(store, "qwen-extension.json"), { name: "tools" });
-    writeSkill(join(store, "skills", "lint"));
-    linkFile(join(store, "qwen-extension.json"), join(ext, "tools", "qwen-extension.json"));
-    linkFile(join(store, "skills", "lint", "SKILL.md"), join(ext, "tools", "skills", "lint", "SKILL.md"));
-    expect(names(qwenExtensionSkills(scratch.home))).toEqual(["tools:lint"]);
   });
 
   test("ignores QWEN_HOME", () => {
@@ -166,5 +162,17 @@ describe("qwenExtensionSkills", () => {
     writeSkill(join(scratch.base, "far", "away"));
     writeSkill(join(ext, "custom", "kept"));
     expect(names(qwenExtensionSkills(scratch.home))).toEqual(["esc:kept"]);
+  });
+
+  test("an extension laid out as a per-file link tree lists its skills", () => {
+    const ext = join(scratch.home, ".qwen", "extensions");
+    const store = join(scratch.base, "nix", "store", "0123456789abcdfghijklmnpqrsvwxyz-qwen-tools");
+    writeJson(join(store, "qwen-extension.json"), { name: "tools" });
+    writeSkill(join(store, "skills", "lint"));
+    writeText(join(scratch.base, "nix", "store", "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(store, "qwen-extension.json"), join(ext, "tools", "qwen-extension.json"));
+    linkFile(join(store, "skills", "lint", "SKILL.md"), join(ext, "tools", "skills", "lint", "SKILL.md"));
+    linkFile(join(scratch.base, "nix", "store", "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), join(ext, "tools", "skills", "written", "SKILL.md"));
+    expect(names(qwenExtensionSkills(scratch.home))).toEqual(["tools:lint", "tools:written"]);
   });
 });

@@ -166,39 +166,46 @@ describe("claudePluginSkills", () => {
     linkFile(join(store, "0123456789abcdfghijklmnpqrsvwxyz-src", "skills", "deploy", "SKILL.md"), join(installPath, "skills", "deploy", "SKILL.md"));
     writeText(join(store, "zyxwvsrqpnmlkjihgfdcba9876543210-SKILL.md"), "---\nname: x\n---\nbody\n");
     linkFile(join(store, "zyxwvsrqpnmlkjihgfdcba9876543210-SKILL.md"), join(installPath, "skills", "single", "SKILL.md"));
+    // home.file.<x>.text or pkgs.writeText: a store file named `<hash>-hm_SKILL.md`.
+    writeText(join(store, "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(store, "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), join(installPath, "skills", "written", "SKILL.md"));
     writeText(join(home, "dotfiles", "review", "skill.md"), "---\nname: x\n---\nbody\n");
     linkFile(join(home, "dotfiles", "review", "skill.md"), join(installPath, "skills", "review", "SKILL.md"));
     writeInstalled({ "tree@market": [{ scope: "user", installPath }] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "tree@market": true } });
-    expect(names(claudePluginSkills(home, managed))).toEqual(["tree:deploy", "tree:review", "tree:single"]);
+    expect(names(claudePluginSkills(home, managed))).toEqual(["tree:deploy", "tree:review", "tree:single", "tree:written"]);
     expect(readReferenceSkillContent("tree:deploy")?.content).toBe("body");
   });
 
-  test("a SKILL.md linked to a file with another name, or over the cap, is neither listed nor served, and is logged", () => {
+  test("a SKILL.md linked to a file that is not a .md file is neither listed nor served, and is logged; a linked note or a long one lists", () => {
     const entry = install("dockhand", "user", ["kept"]);
     writeText(join(home, ".ssh", "id_rsa"), "not a skill\n");
     linkFile(join(home, ".ssh", "id_rsa"), join(entry.installPath, "skills", "peek", "SKILL.md"));
-    writeText(join(scratch.base, "outside.md"), "---\nname: x\n---\nnot the plugin's words\n");
-    linkFile(join(scratch.base, "outside.md"), join(entry.installPath, "skills", "notes", "SKILL.md"));
-    writeText(join(entry.installPath, "skills", "huge", "SKILL.md"), "x".repeat(2 * MAX_MANIFEST_BYTES));
+    writeText(join(home, "project", ".env"), "TOKEN=not a skill\n");
+    linkFile(join(home, "project", ".env"), join(entry.installPath, "skills", "env", "SKILL.md"));
+    writeText(join(home, "notes", "review.md"), "---\nname: x\n---\nnotes body\n");
+    linkFile(join(home, "notes", "review.md"), join(entry.installPath, "skills", "notes", "SKILL.md"));
+    writeText(join(entry.installPath, "skills", "long", "SKILL.md"), `---\nname: x\n---\n${"x".repeat(2 * MAX_MANIFEST_BYTES)}\n`);
     writeInstalled({ "dockhand@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
+      expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept", "dockhand:long", "dockhand:notes"]);
       const logged = errors.mock.calls.map((call) => String(call[0]));
-      for (const skill of ["peek", "notes", "huge"]) {
+      for (const skill of ["peek", "env"]) {
         expect(logged.some((line) => line.includes(join(entry.installPath, "skills", skill)))).toBe(true);
       }
       expect(logged.some((line) => line.includes("not a skill"))).toBe(false);
       expect(readReferenceSkillContent("dockhand:peek")).toBeNull();
+      expect(readReferenceSkillContent("dockhand:env")).toBeNull();
+      expect(readReferenceSkillContent("dockhand:notes")?.content).toBe("notes body");
       expect(readReferenceSkillContent("dockhand:kept")?.content).toBe("body");
     } finally {
       errors.mockRestore();
     }
   });
 
-  test("links that stay inside the plugin, and a plugin folder that is itself a link, still list", () => {
+  test("a plugin folder that is itself a link, and a skill linked within it, list", () => {
     // A local plugin linked in for development: the install path is a link to the real folder.
     const real = join(scratch.base, "code", "local-plugin");
     writeSkill(join(real, "skills", "own"));

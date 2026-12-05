@@ -8,10 +8,10 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, sandboxAllows, skillsUnder } from "./skill-dirs";
 
-/** The most read of one file a plugin ships (its manifest, an extension's install record); a larger one is skipped. */
+/** The most read of a plugin's or extension's manifest or install record; a larger one is skipped (its skills still list). */
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
 
-/** The most read of one of the person's own settings or registry files: it bounds only a device-sized file, so no real one is skipped. */
+/** The most read of one of the person's own settings or registry files, and the largest SKILL.md listed: it bounds only a device-sized file, so no real one is skipped. */
 export const MAX_USER_FILE_BYTES = 64 * 1024 * 1024;
 
 /** Who wrote a file: a plugin that ships it ("plugin", capped at MAX_MANIFEST_BYTES) or the person and their harness ("user"). */
@@ -44,15 +44,16 @@ export function within(base: string, path: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-// A SKILL.md's real file name: SKILL.md in any case, or a file added to the Nix store, `<hash>-SKILL.md`.
-const SKILL_MD_NAME = /^(?:[0-9a-z]{32}-)?skill\.md$/i;
+// A SKILL.md's real file is a Markdown file: SKILL.md, a Nix store `<hash>-hm_SKILL.md`, a linked note.
+const SKILL_MD_NAME = /\.md$/i;
 
 /**
  * Why a plugin skill is refused, or undefined when it lists. Links are fine
  * wherever they point (a per-file link tree from Nix home-manager, GNU Stow or
- * chezmoi, a skill folder linked to a shared folder) as long as the skill's
- * SKILL.md really is a regular file named SKILL.md of at most
- * MAX_MANIFEST_BYTES: a link named SKILL.md to any other file is not a skill.
+ * chezmoi, a skill folder linked to a shared folder, a SKILL.md linked to a
+ * note) as long as the skill's SKILL.md really is a regular `.md` file of at
+ * most MAX_USER_FILE_BYTES: a link named SKILL.md to any other file (a key,
+ * an env file) is not a skill.
  */
 export function skillMdRefusal(skillDir: string): string | undefined {
   let real: string;
@@ -61,11 +62,11 @@ export function skillMdRefusal(skillDir: string): string | undefined {
   } catch {
     return "its SKILL.md cannot be resolved";
   }
-  if (!SKILL_MD_NAME.test(baseName(real))) return "its SKILL.md links to a file with another name";
+  if (!SKILL_MD_NAME.test(baseName(real))) return "its SKILL.md links to a file that is not a .md file";
   try {
     const stats = statSync(real);
     if (!stats.isFile()) return "its SKILL.md is not a regular file";
-    if (stats.size > MAX_MANIFEST_BYTES) return `its SKILL.md is larger than ${MAX_MANIFEST_BYTES} bytes`;
+    if (stats.size > MAX_USER_FILE_BYTES) return `its SKILL.md is larger than ${MAX_USER_FILE_BYTES} bytes`;
   } catch {
     return "its SKILL.md cannot be read";
   }
