@@ -112,7 +112,7 @@ describe.skipIf(!setsidBin)('detached launch from an agent whose process group i
     writeFileSync(join(bin, 'systemd-run'), '#!/bin/sh\nshift 5\nexec "$@"\n')
     writeFileSync(join(bin, 'setsid'), `#!/bin/sh\nexec '${setsidBin}' "$@"\n`)
     for (const name of ['uname', 'systemd-run', 'setsid']) chmodSync(join(bin, name), 0o755)
-    const worker = ['/bin/sh', '-c', 'while [ ! -e "$1/release" ]; do sleep 0.05; done; echo done; exit 7', 'worker', root]
+    const worker = ['/bin/sh', '-c', 'i=0; while [ ! -e "$1/release" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; echo done; exit 7', 'worker', root]
     // The agent: a process-group leader that runs the launch and stays.
     const agent = spawnChild('/bin/sh', ['-c', '"$@"; sleep 60', 'agent', ...launchArgv(dir, worker)], {
       detached: true,
@@ -163,7 +163,7 @@ async function launchFromAgent(o: { uname: string; systemPath: boolean; tools: (
   writeFileSync(join(bin, 'uname'), `#!/bin/sh\necho '${o.uname}'\n`)
   chmodSync(join(bin, 'uname'), 0o755)
   o.tools(bin)
-  const worker = ['/bin/sh', '-c', 'echo $$ > "$1/self"; "$2" -o pgid= -p $$ > "$1/pgid"; while [ ! -e "$1/release" ]; do sleep 0.05; done; echo done; exit 7', 'worker', root, psBin!]
+  const worker = ['/bin/sh', '-c', 'echo $$ > "$1/self"; "$2" -o pgid= -p $$ > "$1/pgid"; i=0; while [ ! -e "$1/release" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; echo done; exit 7', 'worker', root, psBin!]
   const agent = spawnChild('/bin/sh', ['-c', '"$@"; sleep 60', 'agent', ...launchArgv(dir, worker)], {
     detached: true,
     stdio: 'ignore',
@@ -177,9 +177,11 @@ async function launchFromAgent(o: { uname: string; systemPath: boolean; tools: (
   })
   launched.push({ root, agent: agent.pid! })
   await waitFor(join(dir, 'pid'))
+  const number = (path: string) => Number(readFileSync(path, 'utf8').trim())
+  // Known for the cleanup before anything else can throw: the stand-in is in a session of its own by now.
+  launched[launched.length - 1]!.pid = number(join(dir, 'pid'))
   await waitFor(join(root, 'pgid'))
   await Bun.sleep(50)
-  const number = (path: string) => Number(readFileSync(path, 'utf8').trim())
   const launch = { root, dir, agent: agent.pid!, pid: number(join(dir, 'pid')), self: number(join(root, 'self')), pgid: number(join(root, 'pgid')) }
   launched[launched.length - 1]!.pid = launch.pid
   return launch
@@ -313,7 +315,7 @@ describe.skipIf(!supportsScope)('detached launch inside a systemd user scope', (
   test('server and its exit waiter survive the old scope stopping', async () => {
     const { root, dir } = sandbox()
     const unit = `plannotator-mod-test-${process.pid}-${crypto.randomUUID()}`
-    const worker = ['/bin/sh', '-c', 'while [ ! -e "$1/release" ]; do sleep 0.05; done; echo done; exit 7', 'worker', root]
+    const worker = ['/bin/sh', '-c', 'i=0; while [ ! -e "$1/release" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; echo done; exit 7', 'worker', root]
     const parent = Bun.spawn([systemd!, '--user', '--scope', '--quiet', '--unit', unit, '--', '/bin/sh', '-c', '"$@"; sleep 60', 'parent', ...launchArgv(dir, worker)], {
       env: { ...process.env, PLANNOTATOR_DATA_DIR: root, PLANNOTATOR_BROWSER: NO_BROWSER },
       stdin: 'ignore', stdout: 'ignore', stderr: 'ignore',
