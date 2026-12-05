@@ -97,12 +97,13 @@ const px = (value: string) => {
 /** Whether a selector's part before the list body (classes on the list column) fits a look, and its weight. */
 function gate(before: string, look: string[]): number | null {
   // Classes on the list column (`.ib-lk-roomy`, `:not(.ib-lk-compact)`); inside `:where()` they weigh nothing.
-  const weightless = before.trim().startsWith(':where(');
+  const weighed = before.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '');
   const wanted = [...before.replace(/:not\(([^)]*)\)/g, '').matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
   const nots = [...before.matchAll(/:not\(([^)]*)\)/g)];
   const refused = nots.flatMap((m) => [...m[1]!.matchAll(/\.([\w-]+)/g)].map((x) => x[1]!));
   if (!wanted.every((c) => look.includes(c)) || refused.some((c) => look.includes(c))) return null;
-  return weightless ? 0 : wanted.length + nots.length; // Its specificity in classes: a `:not()` of classes counts as one.
+  // Its specificity in classes: a `:not()` of classes counts as one.
+  return [...weighed.replace(/:not\(([^)]*)\)/g, '').matchAll(/\.[\w-]+/g)].length + [...weighed.matchAll(/:not\(/g)].length;
 }
 
 /** The list body's `--ib-me-*` sizes for a look: the base rule's, then each rule for classes of the look. */

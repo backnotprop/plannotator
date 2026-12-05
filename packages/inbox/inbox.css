@@ -1126,8 +1126,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The sizes are worked out once per list, on `.ib-lbody` from the look's classes on the list column, and each row's
    rule only adds up the ones its shape draws: no custom property is set on the rows themselves (thousands of rows
    each resolving their own made a drag to the bottom of a long list slower in Chromium). The row's conditions are in
-   `:where()` (the look's classes too), so the last rule that fits a row wins, and a pull request list row's own
-   estimate (`.ib-prrow`, below) still wins over all of them. */
+   `:where()`, so the last rule that fits a row wins. A rule for rows only one look draws names one class of that look
+   outright, so a browser passes over it at once for rows in other looks; a pull request list row's own estimate
+   (`.ib-prrow`, below: as weighty, and later) still wins over all of them. */
 .ib-lbody {
   /* The gap between lines; the name at 1.35, read (`-tr`) and unread (`-tu`: 16px, the phone block below), with its
      pill's padding and rule when "Highlight thread subject" draws one (`-k`); line 3 when it draws something, the
@@ -1168,26 +1169,26 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lbody > .ib-group > .ib-mrow:where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nu) + var(--ib-me-3) + var(--ib-me-4)); }
 .ib-lbody > .ib-group > .ib-mrow:where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nu) + var(--ib-me-3p) + var(--ib-me-4)); }
 /* Name first with Agent icons and Project both off: line 2 leaves the flow (`data-lead-empty`, below). */
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-3) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-3p) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-3) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-3p) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-3p) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-3p) + var(--ib-me-4)); }
 /* Name first with Preview off: the agents and the project's line holds the row's end (`.ib-lend`) and line 3 is not
    drawn; the line as tall as its tallest mark, a count's text or a badge. */
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-c)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-cr) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-c)):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-cu) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-badge)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-br) + var(--ib-me-4)); }
-.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-badge)):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-bu) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-c)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-cr) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-c)):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-cu) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-badge)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-br) + var(--ib-me-4)); }
+.ib-lk-tfirst .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-badge)):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-bu) + var(--ib-me-4)); }
 /* "Under the row" with Agent icons and Project both off and the project first: line 1 draws nothing and is 0px tall
    (its gap stays), unless it holds a tag's name or a routine's tile. */
-:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-4)); }
-:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-3) + var(--ib-me-4)); }
-:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-3p) + var(--ib-me-4)); }
-:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-4)); }
-:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-3) + var(--ib-me-4)); }
-:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-3p) + var(--ib-me-4)); }
+.ib-lk-tbelow:where(.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-4)); }
+.ib-lk-tbelow:where(.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lk-tbelow:where(.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-3p) + var(--ib-me-4)); }
+.ib-lk-tbelow:where(.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-4)); }
+.ib-lk-tbelow:where(.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lk-tbelow:where(.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-3p) + var(--ib-me-4)); }
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--ib-band); font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
 .ib-band .ib-n { font-weight: 500; color: var(--muted-foreground); }
