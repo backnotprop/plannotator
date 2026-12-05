@@ -210,6 +210,14 @@ class ConfigStore {
     this.notify();
   }
 
+  /**
+   * A value only once the settings are resolved (init() or any get/set ran), else undefined: never resolves them
+   * itself, so a read that must write nothing (a one-time dialog's gate, utils/firstRunSeen.ts) seeds no defaults.
+   */
+  peek<K extends SettingName>(key: K): SettingValue<K> | undefined {
+    return this.loaded ? (this.values.get(key) as SettingValue<K>) : undefined;
+  }
+
   /** Get a resolved config value. Works outside React. */
   get<K extends SettingName>(key: K): SettingValue<K> {
     this.ensureLoaded();
