@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { symlinkSync } from "node:fs";
-import { join } from "node:path";
+import * as fs from "node:fs";
+import { dirname, join } from "node:path";
 import { extensionEnabledAt, geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
 
 const scratch = useScratchHome();
+
+/** Link folder `link` to folder `target` (a junction on Windows, which needs no extra rights). */
+function linkDir(target: string, link: string) {
+  fs.mkdirSync(dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+}
 
 describe("extensionEnabledAt", () => {
   const dir = "/Users/me";
@@ -56,11 +62,36 @@ describe("geminiExtensionSkills", () => {
     const ext = join(scratch.home, ".gemini", "extensions");
     writeSkill(join(ext, "on", "skills", "kept"));
     writeSkill(join(scratch.base, "elsewhere", "out"));
-    symlinkSync(join(scratch.base, "elsewhere", "out"), join(ext, "on", "skills", "linked-out"));
+    linkDir(join(scratch.base, "elsewhere", "out"), join(ext, "on", "skills", "linked-out"));
     const source = join(scratch.base, "work", "my-ext");
     writeSkill(join(source, "skills", "linked"));
     writeJson(join(ext, "my-ext", ".gemini-extension-install.json"), { type: "link", source });
     expect(names(geminiExtensionSkills(scratch.home))).toEqual(["kept", "linked"]);
+  });
+
+  test("a local extension's skills linked into its repository list; one linked out of it does not", () => {
+    // One repository holding several extensions that share a skills folder.
+    const ext = join(scratch.home, ".gemini", "extensions");
+    const repo = join(scratch.base, "work", "toolkit");
+    fs.mkdirSync(join(repo, ".git"), { recursive: true });
+    writeSkill(join(repo, "shared", "common"));
+    const linked = join(repo, "extensions", "linked-ext");
+    writeSkill(join(linked, "skills", "own"));
+    linkDir(join(repo, "shared", "common"), join(linked, "skills", "common"));
+    writeSkill(join(scratch.base, "elsewhere", "out"));
+    linkDir(join(scratch.base, "elsewhere", "out"), join(linked, "skills", "out"));
+    writeJson(join(ext, "linked-ext", ".gemini-extension-install.json"), { type: "link", source: linked });
+    // A copy from a local folder keeps links that point back into the folder it was copied from.
+    const copiedFrom = join(repo, "extensions", "copied-ext");
+    writeSkill(join(copiedFrom, "skills", "origin"));
+    writeSkill(join(ext, "copied-ext", "skills", "copied"));
+    linkDir(join(copiedFrom, "skills", "origin"), join(ext, "copied-ext", "skills", "origin"));
+    writeJson(join(ext, "copied-ext", ".gemini-extension-install.json"), { type: "local", source: copiedFrom });
+    // A copy from git has no wider root.
+    writeSkill(join(ext, "git-ext", "skills", "plain"));
+    linkDir(join(repo, "shared", "common"), join(ext, "git-ext", "skills", "borrowed"));
+    writeJson(join(ext, "git-ext", ".gemini-extension-install.json"), { type: "git", source: "https://example.com/toolkit.git" });
+    expect(names(geminiExtensionSkills(scratch.home))).toEqual(["common", "copied", "origin", "own", "plain"]);
   });
 
   test("ignores QWEN_HOME", () => {

@@ -25,7 +25,7 @@ export function opencodeConfigSkills(home: string = userHome()): DiscoveredSkill
   const configDir = opencodeConfigDir(home);
   const paths: string[] = [];
   for (const file of ["opencode.json", "opencode.jsonc"]) {
-    const config = readJson(join(configDir, file), stripJsonComments);
+    const config = readJson(join(configDir, file), "user", stripJsonComments);
     if (!isRecord(config) || !Array.isArray(config.skills)) continue;
     for (const entry of config.skills) {
       const dir = typeof entry === "string" ? entryDir(entry, home) : undefined;

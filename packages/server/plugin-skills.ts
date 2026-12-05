@@ -9,8 +9,8 @@
  */
 
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { baseName, errorText, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
+import { isAbsolute, join } from "node:path";
+import { baseName, errorText, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, userHome, within } from "./plugin-skill-reads";
 import { codexPluginSkills } from "./plugin-skills-codex";
 import { geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { opencodeConfigSkills } from "./plugin-skills-opencode";
@@ -38,11 +38,31 @@ function claudeEnabledPlugins(claudeHome: string, managedDir: string): Map<strin
   }
   const enabled = new Map<string, unknown>();
   for (const path of files) {
-    const settings = readJson(path);
+    const settings = readJson(path, "user");
     if (!isRecord(settings) || !isRecord(settings.enabledPlugins)) continue;
     for (const [key, value] of Object.entries(settings.enabledPlugins)) enabled.set(key, value);
   }
   return enabled;
+}
+
+/**
+ * The marketplace folders an install of plugin `key` ("<plugin>@<marketplace>")
+ * may share skills across: the marketplace's folder in Claude Code's plugin
+ * cache or marketplaces folder when the install lives in it, and the clone the
+ * marketplace was added from (`installLocation` in known_marketplaces.json, a
+ * local folder for a directory marketplace).
+ */
+function claudeMarketplaceRoots(claudeHome: string, key: string, installPath: string, known: unknown): string[] {
+  const marketplace = key.slice(key.indexOf("@") + 1);
+  if (!key.includes("@") || !/^[A-Za-z0-9._-]+$/.test(marketplace) || /^\.+$/.test(marketplace)) return [];
+  const roots = ["cache", "marketplaces"]
+    .map((folder) => join(claudeHome, "plugins", folder, marketplace))
+    .filter((root) => within(root, installPath));
+  const entry = isRecord(known) ? known[marketplace] : undefined;
+  if (isRecord(entry) && typeof entry.installLocation === "string" && isAbsolute(entry.installLocation)) {
+    roots.push(entry.installLocation);
+  }
+  return roots;
 }
 
 /**
@@ -55,9 +75,10 @@ export function claudePluginSkills(
   managedDir: string = claudeManagedDir(),
 ): DiscoveredSkill[] {
   const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, ".claude");
-  const installed = readJson(join(claudeHome, "plugins", "installed_plugins.json"));
+  const installed = readJson(join(claudeHome, "plugins", "installed_plugins.json"), "user");
   if (!isRecord(installed) || !isRecord(installed.plugins)) return [];
   const enabled = claudeEnabledPlugins(claudeHome, managedDir);
+  const known = readJson(join(claudeHome, "plugins", "known_marketplaces.json"), "user");
 
   const out: DiscoveredSkill[] = [];
   for (const [key, installs] of Object.entries(installed.plugins)) {
@@ -66,13 +87,14 @@ export function claudePluginSkills(
       if (!isRecord(install) || typeof install.installPath !== "string") continue;
       if (install.scope !== "user" && install.scope !== "managed") continue;
       const installPath = install.installPath;
-      const manifest = readJson(join(installPath, ".claude-plugin", "plugin.json"));
+      const manifest = readJson(join(installPath, ".claude-plugin", "plugin.json"), "plugin");
       const pluginName = manifestName(manifest, key.replace(/@.*$/, ""));
       const paths = [
         join(installPath, "skills"),
         ...manifestSkillPaths(installPath, isRecord(manifest) ? manifest.skills : undefined),
       ];
-      out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`, installPath));
+      const boundary = { pluginDir: installPath, sharedRoots: claudeMarketplaceRoots(claudeHome, key, installPath, known) };
+      out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`, boundary));
     }
   }
   return out;

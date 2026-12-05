@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { MAX_MANIFEST_BYTES } from "./plugin-skill-reads";
 import { claudePluginSkills, discoverPluginSkills } from "./plugin-skills";
 import { readReferenceSkillContent } from "./review-skill-loader";
 import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
 
 const scratch = useScratchHome();
+
+/** Link folder `link` to folder `target` (a junction on Windows, which needs no extra rights). */
+function linkDir(target: string, link: string) {
+  fs.mkdirSync(dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+}
 
 describe("claudePluginSkills", () => {
   let claude: string;
@@ -141,7 +147,7 @@ describe("claudePluginSkills", () => {
   test("a skill folder linked from inside a plugin to somewhere else is not listed", () => {
     const entry = install("dockhand", "user", ["kept"]);
     writeSkill(join(scratch.base, "elsewhere", "out"));
-    fs.symlinkSync(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "linked-out"));
+    linkDir(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "linked-out"));
     writeInstalled({ "dockhand@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
     expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
@@ -151,7 +157,7 @@ describe("claudePluginSkills", () => {
     const entry = install("dockhand", "user", ["kept"]);
     writeText(join(scratch.base, "outside.md"), "---\nname: x\n---\nnot the plugin's words\n");
     fs.mkdirSync(join(entry.installPath, "skills", "peek"), { recursive: true });
-    fs.symlinkSync(join(scratch.base, "outside.md"), join(entry.installPath, "skills", "peek", "SKILL.md"));
+    fs.symlinkSync(join(scratch.base, "outside.md"), join(entry.installPath, "skills", "peek", "SKILL.md"), "file");
     writeInstalled({ "dockhand@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
     expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
@@ -164,10 +170,9 @@ describe("claudePluginSkills", () => {
     const real = join(scratch.base, "code", "local-plugin");
     writeSkill(join(real, "skills", "own"));
     writeSkill(join(real, "shared", "inner"));
-    fs.symlinkSync(join(real, "shared", "inner"), join(real, "skills", "alias"));
+    linkDir(join(real, "shared", "inner"), join(real, "skills", "alias"));
     const installPath = join(claude, "plugins", "cache", "market", "local", "dev");
-    fs.mkdirSync(join(installPath, ".."), { recursive: true });
-    fs.symlinkSync(real, installPath);
+    linkDir(real, installPath);
     writeInstalled({ "local@market": [{ scope: "user", installPath }] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "local@market": true } });
     expect(names(claudePluginSkills(home, managed))).toEqual(["local:alias", "local:own"]);
@@ -187,8 +192,73 @@ console.log(JSON.stringify(claudePluginSkills(${JSON.stringify(home)}, ${JSON.st
     expect(JSON.parse(run.stdout.toString())).toEqual(["w:s"]);
   });
 
+  test("skills linked to a folder shared across the marketplace list; a link out of every allowed root does not", () => {
+    // A multi-plugin marketplace: the cache's marketplace folder and the local clone it was added from.
+    const entry = install("dockhand", "user", ["kept"]);
+    writeSkill(join(claude, "plugins", "cache", "market", "shared", "common"));
+    linkDir(join(claude, "plugins", "cache", "market", "shared", "common"), join(entry.installPath, "skills", "common"));
+    const clone = join(scratch.base, "code", "market");
+    writeSkill(join(clone, "shared", "dev"));
+    linkDir(join(clone, "shared", "dev"), join(entry.installPath, "skills", "dev"));
+    writeSkill(join(scratch.base, "elsewhere", "out"));
+    linkDir(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "out"));
+    // Another marketplace's clone is not this plugin's.
+    writeSkill(join(scratch.base, "code", "other", "theirs"));
+    linkDir(join(scratch.base, "code", "other", "theirs"), join(entry.installPath, "skills", "theirs"));
+    writeJson(join(claude, "plugins", "known_marketplaces.json"), {
+      market: { installLocation: clone },
+      other: { installLocation: join(scratch.base, "code", "other") },
+    });
+    writeInstalled({ "dockhand@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:common", "dockhand:dev", "dockhand:kept"]);
+  });
+
+  test("a marketplace root that holds the home folder widens nothing", () => {
+    const entry = install("dockhand", "user", ["kept"]);
+    writeSkill(join(scratch.base, "elsewhere", "out"));
+    linkDir(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "out"));
+    writeSkill(join(home, "notes", "private"));
+    linkDir(join(home, "notes", "private"), join(entry.installPath, "skills", "private"));
+    writeJson(join(claude, "plugins", "known_marketplaces.json"), { market: { installLocation: scratch.base } });
+    writeInstalled({ "dockhand@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
+  });
+
+  test("the person's own installed list and settings are read past the plugin manifest cap", () => {
+    const pad = "x".repeat(2 * MAX_MANIFEST_BYTES);
+    writeJson(join(claude, "plugins", "installed_plugins.json"), {
+      version: 2,
+      plugins: { "w@market": [install("w", "user", ["s"])] },
+      pad,
+    });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true }, pad });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["w:s"]);
+  });
+
+  test("a platform that refuses the no-follow open still reads the manifest", () => {
+    writeInstalled({ "w@market": [install("w", "user", ["s"], { name: "pretty" })] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
+    const realOpen = fs.openSync;
+    // Refuse every open that asks for more than read-only, as a platform without O_NOFOLLOW or O_NONBLOCK might.
+    const open = spyOn(fs, "openSync").mockImplementation(((path: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode) => {
+      if (typeof flags === "number" && flags !== fs.constants.O_RDONLY) {
+        throw Object.assign(new Error("EINVAL: invalid argument, open"), { code: "EINVAL" });
+      }
+      return realOpen(path, flags, mode);
+    }) as typeof fs.openSync);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(names(claudePluginSkills(home, managed))).toEqual(["pretty:s"]);
+    } finally {
+      open.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
   test("a manifest over the size cap is skipped", () => {
-    const big = JSON.stringify({ name: "big", pad: "x".repeat(MAX_MANIFEST_BYTES) });
+    const big = JSON.stringify({ name: "big", pad: "x".repeat(2 * MAX_MANIFEST_BYTES) });
     writeInstalled({ "w@market": [install("w", "user", ["s"], big)] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
     const errors = spyOn(console, "error").mockImplementation(() => {});

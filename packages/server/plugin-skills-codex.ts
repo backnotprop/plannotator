@@ -74,12 +74,12 @@ function activeVersion(versions: string[]): string | undefined {
 }
 
 function readManifest(pluginDir: string): Record<string, unknown> | undefined {
-  const root = readJson(join(pluginDir, "plugin.json"));
+  const root = readJson(join(pluginDir, "plugin.json"), "plugin");
   if (isRecord(root) && typeof root.$schema === "string" && root.$schema.includes("agent-plugins.org/schemas/1.")) {
     return root;
   }
   for (const folder of [".codex-plugin", ".claude-plugin", ".cursor-plugin"]) {
-    const manifest = readJson(join(pluginDir, folder, "plugin.json"));
+    const manifest = readJson(join(pluginDir, folder, "plugin.json"), "plugin");
     if (isRecord(manifest)) return manifest;
   }
   return undefined;
@@ -89,11 +89,14 @@ function subdirs(dir: string): string[] {
   return sandboxAllows(dir) && isDir(dir) ? listSubdirs(dir) : [];
 }
 
-/** Skills of enabled Codex plugins in `<codex home>/plugins/cache`, named `<plugin>:<skill>`. */
+/**
+ * Skills of enabled Codex plugins in `<codex home>/plugins/cache/<marketplace>/<plugin>/<version>`,
+ * named `<plugin>:<skill>`.
+ */
 export function codexPluginSkills(home: string = userHome()): DiscoveredSkill[] {
   const codexHome = process.env.CODEX_HOME?.trim() || join(home, ".codex");
   const cache = join(codexHome, "plugins", "cache");
-  const config = readText(join(codexHome, "config.toml")) ?? "";
+  const config = readText(join(codexHome, "config.toml"), "user") ?? "";
 
   const out: DiscoveredSkill[] = [];
   for (const marketplace of subdirs(cache).filter((n) => FOLDER_NAME.test(n))) {
@@ -110,7 +113,9 @@ export function codexPluginSkills(home: string = userHome()): DiscoveredSkill[] 
         ...(declared.length > 0 ? manifestSkillPaths(pluginDir, declared) : [join(pluginDir, "skills")]),
         join(pluginDir, ".codex-plugin", "migrated-command-skills"),
       ];
-      out.push(...skillsAt(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`, pluginDir));
+      // Skills may be shared through links across the marketplace's plugins in the cache, never beyond it.
+      const boundary = { pluginDir, sharedRoots: [join(cache, marketplace)] };
+      out.push(...skillsAt(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`, boundary));
     }
   }
   return out;

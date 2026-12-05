@@ -5,14 +5,25 @@
 
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, sandboxAllows, skillsUnder } from "./skill-dirs";
 
-/** The most read of one manifest or settings file; a larger one is skipped. */
+/** The most read of one file a plugin ships (its manifest, an extension's install record); a larger one is skipped. */
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+/** The most read of one of the person's own settings or registry files: it bounds only a device-sized file, so no real one is skipped. */
+export const MAX_USER_FILE_BYTES = 64 * 1024 * 1024;
+
+/** Who wrote a file: a plugin that ships it ("plugin", capped at MAX_MANIFEST_BYTES) or the person and their harness ("user"). */
+export type FileOwner = "plugin" | "user";
+
+const MAX_BYTES: Record<FileOwner, number> = { plugin: MAX_MANIFEST_BYTES, user: MAX_USER_FILE_BYTES };
 
 // Non-blocking, so a named pipe or device at the path can never hold the open (and the server with it).
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+// What an open with O_NOFOLLOW gives for a link (EMLINK on FreeBSD).
+const LINK_REFUSED = new Set(["ELOOP", "EMLINK"]);
 
 /** A plugin or extension name from its manifest that may reach a picker and a `plugin:skill` id. */
 const MANIFEST_NAME = /^[A-Za-z0-9._-]+$/;
@@ -42,16 +53,48 @@ function realPath(path: string): string | undefined {
 }
 
 /**
- * True when a skill folder and its SKILL.md really live inside `pluginDir`,
- * every path resolved through symlinks: a link inside a plugin that points
- * elsewhere is not the plugin's. A plugin folder that is itself a link (a
- * local plugin linked in for development) still counts, as its real folder.
+ * Where a plugin's skills may really live: its own folder, and the wider
+ * roots its harness lays plugins out in (the marketplace or repository it
+ * came from, its cache folder), where several plugins share one folder of
+ * skills through links.
  */
-export function reallyWithin(pluginDir: string, skillDir: string): boolean {
-  const base = realPath(pluginDir);
+export interface SkillBoundary {
+  pluginDir: string;
+  sharedRoots?: string[];
+}
+
+/**
+ * True when a skill folder and its SKILL.md really live inside the plugin's
+ * folder or one of its shared roots, every path resolved through symlinks: a
+ * link inside a plugin that points anywhere else is not the plugin's. A plugin
+ * folder that is itself a link (a local plugin linked in for development)
+ * counts as its real folder. A shared root that holds the home folder (`/`,
+ * the users folder, home itself) is ignored, so it can never widen to another
+ * of the person's folders.
+ */
+export function reallyWithin(boundary: SkillBoundary, skillDir: string): boolean {
+  const home = realPath(userHome()) ?? resolve(userHome());
+  const bases = [
+    realPath(boundary.pluginDir),
+    ...(boundary.sharedRoots ?? []).map(realPath).filter((root) => root && !within(root, home)),
+  ].filter((base): base is string => !!base);
   const dir = realPath(skillDir);
   const skillMd = realPath(join(skillDir, "SKILL.md"));
-  return !!base && !!dir && !!skillMd && within(base, dir) && within(base, skillMd);
+  const inside = (path: string) => bases.some((base) => within(base, path));
+  return !!dir && !!skillMd && inside(dir) && inside(skillMd);
+}
+
+/** The nearest folder at or above `dir` that holds a `.git`: the repository a local plugin lives in. */
+export function repositoryRoot(dir: string): string | undefined {
+  let current = realPath(dir);
+  while (current) {
+    const marker = join(current, ".git");
+    if (sandboxAllows(marker) && existsSync(marker)) return current;
+    const parent = dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+  return undefined;
 }
 
 /** A manifest's `skills` paths resolved against the plugin folder, dropping any that point outside it. */
@@ -73,13 +116,30 @@ export function errorText(err: unknown): string {
 }
 
 /**
- * A file's text, or undefined when it is missing, sandboxed off, unreadable,
- * not a regular file or over MAX_MANIFEST_BYTES. A symlinked file (a settings
- * file kept with dotfiles) is read at its real path, opened without following
- * a link and checked to be the file stat saw.
+ * Open a regular file read-only without following a link or blocking. A link
+ * swapped in since the stat stays refused; any other refusal (a platform that
+ * does not take one of the flags) gets a plain open, which readText still
+ * checks to be the regular file stat saw, so a file is never dropped for it.
  */
-export function readText(path: string): string | undefined {
+function openRegular(real: string): number {
+  try {
+    return openSync(real, OPEN_FLAGS);
+  } catch (err) {
+    if (LINK_REFUSED.has((err as NodeJS.ErrnoException)?.code ?? "")) throw err;
+    return openSync(real, constants.O_RDONLY);
+  }
+}
+
+/**
+ * A file's text, or undefined when it is missing, sandboxed off, unreadable,
+ * not a regular file or over its owner's cap: MAX_MANIFEST_BYTES for a file a
+ * plugin ships, MAX_USER_FILE_BYTES for the person's own settings. A symlinked
+ * file (a settings file kept with dotfiles) is read at its real path, opened
+ * without following a link and checked to be the file stat saw.
+ */
+export function readText(path: string, owner: FileOwner): string | undefined {
   if (!sandboxAllows(path) || !existsSync(path)) return undefined;
+  const maxBytes = MAX_BYTES[owner];
   let fd: number | undefined;
   try {
     const real = realpathSync(path);
@@ -88,14 +148,14 @@ export function readText(path: string): string | undefined {
       console.error(`[plannotator] Skipped ${path}: not a regular file`);
       return undefined;
     }
-    fd = openSync(real, OPEN_FLAGS);
+    fd = openRegular(real);
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.dev !== seen.dev || opened.ino !== seen.ino) {
       console.error(`[plannotator] Skipped ${path}: it changed while being read`);
       return undefined;
     }
-    if (opened.size > MAX_MANIFEST_BYTES) {
-      console.error(`[plannotator] Skipped ${path}: larger than ${MAX_MANIFEST_BYTES} bytes`);
+    if (opened.size > maxBytes) {
+      console.error(`[plannotator] Skipped ${path}: larger than ${maxBytes} bytes`);
       return undefined;
     }
     // One byte past the size stat gave tells a file that grew since.
@@ -119,9 +179,9 @@ export function readText(path: string): string | undefined {
   }
 }
 
-/** A JSON file's parsed value, or undefined when missing or malformed. */
-export function readJson(path: string, transform: (text: string) => string = (t) => t): unknown {
-  const text = readText(path);
+/** A JSON file's parsed value, or undefined when missing, malformed or skipped by readText. */
+export function readJson(path: string, owner: FileOwner, transform: (text: string) => string = (t) => t): unknown {
+  const text = readText(path, owner);
   if (text === undefined) return undefined;
   try {
     return JSON.parse(transform(text));
@@ -133,7 +193,7 @@ export function readJson(path: string, transform: (text: string) => string = (t)
 
 /**
  * The skill entries for every skill dir under `paths`, named by `nameOf`.
- * With `pluginDir`, a skill that does not really live inside it
+ * With a boundary, a skill that does not really live inside it
  * (reallyWithin) is skipped silently, as a broken link is; null is for the
  * person's own folders, read as the global skill folders are, links followed.
  */
@@ -141,7 +201,7 @@ export function skillsAt(
   paths: string[],
   root: SkillRoot,
   nameOf: (skillDir: string) => string,
-  pluginDir: string | null,
+  boundary: SkillBoundary | null,
 ): DiscoveredSkill[] {
   const seen = new Set<string>();
   const out: DiscoveredSkill[] = [];
@@ -149,7 +209,7 @@ export function skillsAt(
     for (const dir of skillsUnder(path)) {
       if (seen.has(dir)) continue;
       seen.add(dir);
-      if (pluginDir !== null && !reallyWithin(pluginDir, dir)) continue;
+      if (boundary !== null && !reallyWithin(boundary, dir)) continue;
       out.push({ name: nameOf(dir), sourcePath: dir, skillMdPath: join(dir, "SKILL.md"), root });
     }
   }
