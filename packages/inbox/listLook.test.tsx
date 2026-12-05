@@ -614,7 +614,7 @@ describe.if(hasDom)('the rows in each mode', () => {
     stored.set(LIST_LOOK_COOKIES.highlight, '1');
     const el = render('narrow');
     expect(narrowLines(el, 'msg_unread')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_unread)']);
-    expect(narrowLines(el, 'msg_unnamed')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Subject msg_unnamed)']);
+    expect(narrowLines(el, 'msg_unnamed')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Subject msg_unnamed)', 'ib-lend']);
     act(() => el.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band')!.click());
     expect(narrowLines(el, 'msg_read')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_read)']);
 
@@ -689,14 +689,39 @@ describe.if(hasDom)('the rows in each mode', () => {
     expect(pstop.querySelector('.ib-m1:not(.ib-m1-lead) > .ib-pinmark')).toBeNull();
   });
 
+  // The owner, 2026-12-05: a row showing just its title "needs to fit on two lines", not grow a third for its counts.
+  // Line 3's marks and counts move to the right end of the title's line; the title is one line, cut with "…" (its
+  // tooltip shows it whole). A phone row keeps its markup (inbox.css moves its marks beside the title).
+  test('the name on line 2 with no preview: two lines, the badge, pin and counts at the end of the title\'s line', () => {
+    const stopped = row('msg_stop', { section: 'stopped', guide: true, snoozed: { until: '2026-10-21T12:00:00.000Z', at: '2026-10-20T00:00:00.000Z' }, questions: { open: 2, picked: 0, stopped: true, holds_up: [], prompt: null } });
+    const opts = { sections: [{ id: 'stopped', label: 'Stopped on you', threads: [stopped] }, ...SECTIONS] as InboxListSection[], pinned: new Set(['msg_stop']) };
+    act(() => adoptSavedRows(['hidePreview']));
+    const el = remount('narrow', opts);
+    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)', 'ib-lend'] });
+    expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-l2 > .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
+    const stop = el.querySelector<HTMLElement>('.ib-nrow[data-thread-id="msg_stop"]')!;
+    expect(stop.querySelector('.ib-l3')).toBeNull();
+    expect([...stop.querySelector('.ib-l2 > .ib-lend')!.children].map((c) => c.className.split(' ')[0])).toEqual(['ib-att', 'ib-pinmark', 'ib-zwhen', 'ib-badge']);
+    // Nothing on line 1 but the agents, the project and the time.
+    expect([...stop.querySelector('.ib-l1')!.children].map(part)).toEqual(['from', 'time']);
+    expect(stop.querySelector(':scope > .ib-sr')!.textContent).toBe(', starred');
+    expect(phoneLines(remount('phone', opts), 'msg_unread').rest).toEqual(['ib-m2', 'ib-m3']);
+  });
+
+  // The default look: a row whose preview would only repeat its title (an unnamed thread's one message) is two lines
+  // the same way; a row with a preview keeps its three.
+  test('the default look: a row with no preview is two lines, a row with one keeps line 3', () => {
+    const el = render('narrow');
+    expect(narrowLines(el, 'msg_unnamed')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Subject msg_unnamed)', 'ib-lend'] });
+    expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unnamed"] .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
+    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
+  });
+
   // Every other combination keeps its line 3 (the owner: "keep what I have right now").
-  test('name first with a preview, no preview alone, and compact name first with no preview: line 3 as before', () => {
+  test('name first with a preview, and compact name first with no preview: line 3 as before', () => {
     act(() => adoptSavedRows(['titleFirst', 'previewTwo']));
     expect(narrowLines(remount('narrow'), 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'time'], 'ib-l2 ib-l2-lead': ['from'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
     expect(phoneLines(remount('phone'), 'msg_unread').rest).toEqual(['ib-m1 ib-m1-lead', 'ib-m3']);
-    act(() => adoptSavedRows(['hidePreview']));
-    expect(narrowLines(remount('narrow'), 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)'], 'ib-l3': ['ib-c ib-qn'] });
-    expect(phoneLines(remount('phone'), 'msg_unread').rest).toEqual(['ib-m2', 'ib-m3']);
     act(() => adoptSavedRows(['titleFirst', 'hidePreview', 'compact']));
     expect(narrowLines(remount('narrow'), 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'from', 'time'], 'ib-l3': ['ib-c ib-qn'] });
     expect(phoneLines(remount('phone'), 'msg_unread').rest).toEqual(['ib-m3']);

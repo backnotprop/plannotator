@@ -1,0 +1,21 @@
+{
+  "name": "plannotator",
+  "version": "0.29.19",
+  "description": "Visual plan review, code review, file annotation, and the Plannotator Inbox for ZCode",
+  "author": {
+    "name": "backnotprop",
+    "url": "https://plannotator.ai"
+  },
+  "homepage": "https://plannotator.ai",
+  "repository": "https://github.com/backnotprop/plannotator",
+  "license": "MIT",
+  "keywords": [
+    "plan-review",
+    "code-review",
+    "annotations",
+    "inbox"
+  ],
+  "commands": "./commands",
+  "skills": "./skills",
+  "mcpServers": "./.mcp.json"
+}
