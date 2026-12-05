@@ -163,7 +163,8 @@ const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')]
 const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`);
 const rest = () => host!.querySelector<HTMLElement>('.ib-lbody [data-mount-rest]');
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
-const frame = () => act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+/** A frame's time (the list draws at most one step a frame, about 12 ms apart). */
+const frame = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 /** The list scrolls (the browser's scroll event, which comes before the frame paints). */
 const scroll = () => act(() => void list().dispatchEvent(new Event('scroll')));
 

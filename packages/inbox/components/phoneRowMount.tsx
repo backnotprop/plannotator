@@ -37,6 +37,8 @@ const BUDGET_MS = 24;
 const MIN_STEP = 12;
 const MAX_STEP = 240;
 const START_MS_PER_ROW = 0.4;
+/** Steps closer together than this are in one frame. */
+const FRAME_MS = 12;
 
 /** What a run has drawn: its first `n` rows, the last of them `last` when the run was `len` long. */
 type Mark = { readonly n: number; readonly last: string | null; readonly len: number };
@@ -99,6 +101,7 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
   const now = useRef({ runs: runs as ReadonlyMap<string, readonly string[]>, caps: caps as ReadonlyMap<string, number>, scope, open, paused, live });
   const heights = useRef(new Map<string, number>());
   const perRow = useRef(START_MS_PER_ROW);
+  const lastStep = useRef(-Infinity);
   const frame = useRef(0);
   const pumpRef = useRef<() => void>(() => {});
   const observer = useRef<IntersectionObserver | null>(null);
@@ -160,6 +163,11 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
         if (i >= 0 && i + 1 + AROUND > (at.caps.get(key) ?? 0)) want.set(key, Math.max(want.get(key) ?? 0, i + 1 + AROUND));
       }
     }
+    // One step a frame: each commit renders the whole list, so a second step in the same frame doubles its cost.
+    if (want.size > 0 && performance.now() - lastStep.current < FRAME_MS) {
+      schedule();
+      return;
+    }
     let left = Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(BUDGET_MS / perRow.current)));
     const step = new Map<string, number>();
     let rows = 0;
@@ -177,7 +185,8 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
     if (rows > 0) {
       const t0 = performance.now();
       write(step, true);
-      const each = (performance.now() - t0) / rows;
+      lastStep.current = performance.now();
+      const each = (lastStep.current - t0) / rows;
       if (Number.isFinite(each) && each > 0) perRow.current = (perRow.current + each) / 2;
     }
     if (more) schedule();
