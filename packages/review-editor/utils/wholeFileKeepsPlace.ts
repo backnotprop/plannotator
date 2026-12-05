@@ -107,8 +107,8 @@ export type KeptView = Pick<CodeView, 'getRenderedItems' | 'getTopForItem' | 're
  * was), and the page is moved by exactly what puts it at `place.offset` under the view's top. The move is computed
  * from where everything is now, so it does not matter what moved the page before it (the browser clamping a page that
  * got shorter included). Folding unchanged lines away, a line no longer drawn gives its place to the nearest line still
- * drawn. Ends when no box has changed size for a few frames, when the reader acts on the page, when a move asked for by
- * name takes over (scrollWithPage.ts), or when anything else moves the page: while the hold is on nothing else should.
+ * drawn. Ends when no box has changed size for a few frames, when the reader presses, touches, wheels or types anywhere, when a
+ * move asked for by name takes over (scrollWithPage.ts, a guide's file jump, Collapse all), or when anything else moves the page: while the hold is on nothing else should.
  * Returns a cancel.
  */
 export function keepPlace(view: KeptView, root: HTMLElement, page: HTMLElement, place: WholeFilePlace, expandUnchanged: boolean, onDone: () => void): () => void {
@@ -149,6 +149,10 @@ export function keepPlace(view: KeptView, root: HTMLElement, page: HTMLElement, 
   };
   // From CodeView's layout, not the drawn rows: those are drawn for where CodeView last thought the page was, and in
   // WebKit a row's box read here can be a few pixels from where it is painted.
+  // Inside the ResizeObserver callback, unlike scrollWithPage.ts, which defers to the next frame: a move a frame later
+  // paints every resize's frame with the reader thousands of pixels off their line (the very jump this is here to stop).
+  // What CodeView's render changes in size here and the browser cannot deliver in this pass comes to put() next frame,
+  // with at worst the browser's "ResizeObserver loop" notice; put() reads everything afresh, so that frame lands right.
   const put = () => {
     quiet = 0;
     const top = laidOut(lineToKeep());
@@ -162,10 +166,11 @@ export function keepPlace(view: KeptView, root: HTMLElement, page: HTMLElement, 
     if (now < wrote && now >= page.scrollHeight - page.clientHeight - 1) return;
     stop();
   };
-  // Acting on the page: a wheel, a touch, a press on it or its scrollbar, a key with focus in it.
-  const acted = (event: Event) => {
-    if (event.target instanceof Node && page.contains(event.target)) stop();
-  };
+  // The reader acting anywhere (a wheel, a touch, a press, a key), as a jump's landing does (GuideViewportManager): a
+  // file picked in a side rail or J/K with focus outside the page moves the page in a frame callback, before that
+  // frame's scroll event, and put() would take the reader back. The press or key that turned Whole file on came before
+  // these listeners were added, so it does not end the hold it started.
+  const acted = () => stop();
   const scrollTarget: HTMLElement | Window = page === document.scrollingElement || page === document.documentElement ? window : page;
   const observer = new ResizeObserver(put);
   let frame = 0;

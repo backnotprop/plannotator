@@ -167,13 +167,11 @@ describe.skipIf(!hasDom)('Whole file keeps the reader on their line in a box tha
     expect(w.at(62)).toBe(0);
   });
 
-  test('the reader acting on the page ends it; acting on a control outside it (the Whole file switch) does not', () => {
+  test('the reader acting on the page ends it', () => {
     const w = setup();
     w.draw(FOLDED);
     w.readAt(202);
     const done = hold(w, true);
-    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    expect(done).toEqual([]);
     w.page.dispatchEvent(new Event('wheel', { bubbles: true }));
     expect(done).toEqual(['done']);
     expect(pagePlaceHeld(w.page)).toBe(false);
@@ -182,6 +180,38 @@ describe.skipIf(!hasDom)('Whole file keeps the reader on their line in a box tha
     w.page.scrollTop = 5000;
     w.deliver();
     expect(w.top()).toBe(5000);
+  });
+
+  test('the press that turns Whole file on does not end the hold it starts', () => {
+    const w = setup();
+    const toggle = document.body.appendChild(document.createElement('button'));
+    cleanups.push(() => toggle.remove());
+    w.draw(FOLDED);
+    w.readAt(202);
+    const done: string[] = [];
+    // React may commit the change, and so start the hold, while the press is still being dispatched.
+    toggle.addEventListener('pointerdown', () => void hold(w, true, done), { once: true });
+    toggle.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(done).toEqual([]);
+    expect(pagePlaceHeld(w.page)).toBe(true);
+  });
+
+  test('a press or key outside the page (a file picked in a side rail, J/K) ends it before a resize can undo the jump', () => {
+    for (const type of ['pointerdown', 'keydown']) {
+      const w = setup();
+      const rail = document.body.appendChild(document.createElement('nav'));
+      cleanups.push(() => rail.remove());
+      w.draw(FOLDED);
+      w.readAt(202);
+      const done = hold(w, true);
+      rail.dispatchEvent(new Event(type, { bubbles: true }));
+      expect(done).toEqual(['done']);
+      // The jump moves the page in a frame callback and a box resizes in that frame, before its scroll event.
+      w.draw(ALL);
+      w.page.scrollTop = 1200;
+      w.deliver();
+      expect(w.top()).toBe(1200);
+    }
   });
 
   test('a jump asked for by name ends it, and so does a move that is not its own; the page clamping at its end does not', () => {
