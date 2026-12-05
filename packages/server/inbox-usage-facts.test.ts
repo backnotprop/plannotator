@@ -183,13 +183,10 @@ describe("the Inbox's usage routes", () => {
   };
   const req = (path: string, body?: unknown) => new Request(`http://127.0.0.1:1${path}`, body === undefined ? {} : { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 
-  test("GET answers from the facts (one group per report); POST { on } is the switch; other paths are not answered", async () => {
+  test("GET answers the switch; POST { on } is the switch; other paths are not answered", async () => {
     const { usage, saved } = make(seeded(10, 4).store);
-    const res = await usage.handle(req("/api/inbox/usage?show=1"), new URL("http://x/api/inbox/usage?show=1"));
-    const body = (await res!.json()) as any;
-    expect(body.on).toBe(true);
-    expect(body.off).toBeNull();
-    for (const { report } of [...body.next, ...body.last]) expect(Object.keys(report).length).toBe(3);
+    const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
+    expect(await res!.json()).toEqual({ on: true, off: null });
     const off = await usage.handle(req("/api/inbox/usage", { on: false }), new URL("http://x/api/inbox/usage"));
     expect(((await off!.json()) as any).off).toBe("setting");
     expect(saved).toEqual([{ usageMetrics: false }]);
@@ -211,10 +208,8 @@ describe("the Inbox's usage routes", () => {
     const boom = new Proxy({}, { get: () => () => { throw new Error("store exploded"); } }) as UsageFactsStore;
     const { usage } = make(boom);
     expect(() => usage.tick()).not.toThrow();
-    const res = await usage.handle(req("/api/inbox/usage?show=1"), new URL("http://x/api/inbox/usage?show=1"));
+    const res = await usage.handle(req("/api/inbox/usage"), new URL("http://x/api/inbox/usage"));
     expect(res!.status).toBe(200);
-    // No Inbox report can be built from a store that throws.
-    expect(((await res!.json()) as any).next.filter((r: any) => "inbox" in r.report)).toEqual([]);
     expect((await usage.handle(req("/api/inbox/usage/count", { counts: { "inbox.grid.opened": 1 } }), new URL("http://x/api/inbox/usage/count")))!.status).toBe(204);
   });
 });

@@ -6,11 +6,6 @@
  *    ping's moment), with the Inbox's own facts (inbox-usage-facts.ts).
  *  - `GET /api/inbox/usage`: `{ on, off }`: the Settings switch's state and
  *    why it is off (null when on). Cheap: opening Settings computes nothing.
- *  - `GET /api/inbox/usage?show=1`: `{ on, off, next, last }`, adding the
- *    reports waiting to be sent (built by the sender's own builder; none when
- *    off) and the last report sent per group ("See what's sent", asked only
- *    when it is pressed). The Inbox's facts for all pending days share one
- *    USAGE_FACTS_BUDGET_MS budget.
  *  - `POST /api/inbox/usage` `{ on: boolean }`: the Settings switch
  *    (config.json `usageMetrics`); answers `{ on, off }`. Off removes the
  *    local counts at once (`clearUsageCounts`).
@@ -28,9 +23,9 @@
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
-import { clearUsageCounts, countUsage, noteUsageGroup, resetUsageGate, scheduleUsageReport, USAGE_MAX_BATCH_KEYS, usageOff, usageReportsView, type UsageRawFacts } from "@plannotator/shared/usage-report";
+import { clearUsageCounts, countUsage, noteUsageGroup, resetUsageGate, scheduleUsageReport, USAGE_MAX_BATCH_KEYS, usageOff, type UsageRawFacts } from "@plannotator/shared/usage-report";
 import { readCappedText } from "./capped-body";
-import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, type UsageFactsDeps } from "./inbox-usage-facts";
+import { inboxUsageFacts, type UsageFactsDeps } from "./inbox-usage-facts";
 
 export const INBOX_USAGE_PATH = "/api/inbox/usage";
 export const INBOX_USAGE_COUNT_PATH = "/api/inbox/usage/count";
@@ -84,11 +79,6 @@ export function createInboxUsage(deps: {
   };
   /** The switch and why it is off: no facts, no day files. */
   const state = () => ({ on: switchOn(), off: usageOff(gate) });
-  /** "See what's sent": the state with the reports, the Inbox's facts for all pending days within one budget. */
-  const shown = async () => {
-    const view = await usageReportsView({ ...opts, inboxFacts, budgetMs: deps.facts.budgetMs ?? USAGE_FACTS_BUDGET_MS, clock: deps.facts.clock });
-    return { on: switchOn(), off: view.off, next: view.next, last: view.last };
-  };
   const readBody = async (req: Request): Promise<unknown> => {
     const text = await readCappedText(req, INBOX_USAGE_MAX_BODY_BYTES);
     if (text === null) return null;
@@ -127,7 +117,7 @@ export function createInboxUsage(deps: {
           }
           return new Response(null, { status: 204 });
         }
-        if (req.method === "GET") return json(url.searchParams.get("show") === "1" ? await shown() : state());
+        if (req.method === "GET") return json(state());
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
         const body = (await readBody(req)) as { on?: unknown } | null;
         const refused = mismatch(body);
@@ -140,7 +130,7 @@ export function createInboxUsage(deps: {
         if (!body.on) await clearUsageCounts(deps.dataDir);
         return json(state());
       } catch {
-        return url.pathname === INBOX_USAGE_COUNT_PATH ? new Response(null, { status: 204 }) : json({ on: true, off: usageOff(gate), next: [], last: [] });
+        return url.pathname === INBOX_USAGE_COUNT_PATH ? new Response(null, { status: 204 }) : json({ on: true, off: usageOff(gate) });
       }
     },
   };
