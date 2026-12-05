@@ -11,6 +11,7 @@ import {
   inboxHashtags,
   inboxThreadNameKey,
   isInboxCardSeenOnlyChange,
+  isInboxCardPriorityOnlyChange,
   readInboxCard,
   type InboxCard,
   type InboxMessage,
@@ -72,7 +73,7 @@ export function firstLineTagKeys(first: InboxMessage): string[] {
 
 /**
  * A card line as the Board reads it, given the card it read before (`prev`): old shapes in today's columns, a card
- * in Done holding every PR it links, `done_prs` and `initiative` kept from before when an older Inbox left them
+ * in Done holding every PR it links, `done_prs`, `initiative` and `priority` kept from before when an older Inbox left them
  * out. `heard`: the line is a real change (a drop's seen mark is not), so the card's unread seq moves to it.
  */
 export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: InboxCard; heard: boolean } {
@@ -80,7 +81,8 @@ export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: 
   if (card.column === "done") card = { ...card, done_prs: inboxCardDonePrs(card, card.done_prs ?? prev?.done_prs) };
   else if (card.done_prs === undefined && prev?.done_prs) card = { ...card, done_prs: prev.done_prs };
   if (raw.initiative === undefined && prev?.initiative) card = { ...card, initiative: prev.initiative };
-  return { card, heard: !prev || !isInboxCardSeenOnlyChange(prev, card) };
+  if (raw.priority === undefined && prev?.priority) card = { ...card, priority: prev.priority };
+  return { card, heard: !prev || !(isInboxCardSeenOnlyChange(prev, card) || isInboxCardPriorityOnlyChange(prev, card)) };
 }
 
 /** The PR event a thread-pull line is (an add, a remove, a re-add), or null for a state line, which is no event. */

@@ -1166,14 +1166,19 @@ export function inboxSkipAnswer(record: { key: string; kind: QuestionKind; promp
   };
 }
 
+/** A question's name as the person sees it, numbered as its card ("Question 1 of N"): "Q1", or "A1" for an action item. */
+export function inboxQuestionLabel(q: Pick<InboxQuestionRecord, "position"> & { kind?: string }): string {
+  return `${q.kind === "action" ? "A" : "Q"}${q.position + 1}`;
+}
+
 /** Questions as `- Q1. <prompt>`, then action items as `- A1. <what to do>` (each numbered as its card). */
 function numberedLines(records: readonly (Pick<InboxQuestionRecord, "position" | "prompt" | "attachment"> & { kind?: string })[]): string[] {
   // A question inside an attached file is numbered as that file's cards, and says which file (issue #2828).
-  const line = (prefix: string) => (q: Pick<InboxQuestionRecord, "position" | "prompt" | "attachment">) =>
-    `- ${prefix}${q.position + 1}. ${q.prompt.replace(/\s+/g, " ").trim()}${q.attachment ? ` (in your file ${fileNameLine(q.attachment.name)})` : ""}`;
+  const line = (q: Pick<InboxQuestionRecord, "position" | "prompt" | "attachment"> & { kind?: string }) =>
+    `- ${inboxQuestionLabel(q)}. ${q.prompt.replace(/\s+/g, " ").trim()}${q.attachment ? ` (in your file ${fileNameLine(q.attachment.name)})` : ""}`;
   return [
-    ...inboxQuestionsInPlaceOrder(records.filter((q) => q.kind !== "action")).map(line("Q")),
-    ...inboxQuestionsInPlaceOrder(records.filter((q) => q.kind === "action")).map(line("A")),
+    ...inboxQuestionsInPlaceOrder(records.filter((q) => q.kind !== "action")).map(line),
+    ...inboxQuestionsInPlaceOrder(records.filter((q) => q.kind === "action")).map(line),
   ];
 }
 

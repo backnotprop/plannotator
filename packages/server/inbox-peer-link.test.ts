@@ -844,8 +844,8 @@ describe("the outbox goes when the machine is there (rule 15)", () => {
 describe("the tailnet transport's address", () => {
   test("only a MagicDNS name over https: a code, --address or link-back can never send a secret or token off the tailnet", () => {
     const released = {};
-    expect(checkTailnetAddress("mini.tail1234.ts.net:8443", released)).toBe("https://mini.tail1234.ts.net:8443");
-    expect(checkTailnetAddress("https://mini.tail1234.ts.net:8443/", released)).toBe("https://mini.tail1234.ts.net:8443");
+    expect(checkTailnetAddress("mini.tail1234.ts.net:8443", "elsewhere", released)).toBe("https://mini.tail1234.ts.net:8443");
+    expect(checkTailnetAddress("https://mini.tail1234.ts.net:8443/", "elsewhere", released)).toBe("https://mini.tail1234.ts.net:8443");
     for (const elsewhere of [
       "https://evil.example:8443",
       "https://mini.tail1234.ts.net.evil.example",
@@ -859,11 +859,11 @@ describe("the tailnet transport's address", () => {
       "https://mini.tail1234.ts.net/api",
       "",
     ]) {
-      expect(checkTailnetAddress(elsewhere, released)).toBeNull();
+      expect(checkTailnetAddress(elsewhere, "elsewhere", released)).toBeNull();
     }
-    // Two Inboxes on one computer stand in for two machines only inside a test sandbox.
-    expect(checkTailnetAddress("http://127.0.0.1:4100", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBe("http://127.0.0.1:4100");
-    expect(checkTailnetAddress("http://192.168.1.4:4100", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBeNull();
+    // Two Inboxes on one computer stand in for two machines from anywhere only inside a test sandbox.
+    expect(checkTailnetAddress("http://127.0.0.1:4100", "elsewhere", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBe("http://127.0.0.1:4100");
+    expect(checkTailnetAddress("http://192.168.1.4:4100", "elsewhere", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBeNull();
   });
 });
 

@@ -19,6 +19,7 @@ import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_MESSAGE_INSTRUCTION,
   INBOX_NEW_THREAD_INSTRUCTION,
+  INBOX_SESSION_LIVE_MS,
   inboxWakeText,
   parseInboxBridgeCommands,
 } from "@plannotator/shared/inbox/connection";
@@ -106,6 +107,11 @@ function post(server: InboxServer, path: string, body: Record<string, unknown>, 
 
 async function sessions(server: InboxServer, query = ""): Promise<{ projects: InboxComposeProject[]; session?: { session: string; live: boolean } }> {
   return (await (await fetch(`${base(server)}/api/inbox/sessions${query}`)).json()) as never;
+}
+
+/** The sessions New message lists as live, in every project. */
+async function liveNow(server: InboxServer): Promise<string[]> {
+  return (await sessions(server)).projects.flatMap((group) => group.sessions.map((entry) => entry.session));
 }
 
 async function thread(server: InboxServer, threadId: string): Promise<InboxThread & { row?: InboxListRow }> {
@@ -209,6 +215,64 @@ describe("a thread the person starts", () => {
     const foreign = await post(server, "/api/inbox/messages", { to: { session: "ses-pi" }, body: "x", idempotency_key: "c3" }, { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" });
     expect(foreign.status).toBe(403);
     expect(cursor()).toBe(after);
+  });
+
+  // #4208: a poll that failed after it started kept its hold, so its session read as live until the Inbox restarted and
+  // took the person's new threads for a session that never read them.
+  test("a poll that fails after it started leaves no hold: its session stops being live and a new thread to it is refused", async () => {
+    let now = 1_000_000;
+    const { server, billing } = await setup(undefined, () => now);
+    const pollBody = (session: string, busy: boolean) => ({ session, host: "claude-code", waitMs: 0, project_path: billing, started_at: Date.now(), busy });
+    // One fails while the poll is answered (the hand-over record), one while the poll is being noted (the busy session's
+    // waiting items): each answers an error, as before.
+    const { handover } = server.store;
+    const asked = handover.asked;
+    handover.asked = () => {
+      throw new Error("the hand-over record broke");
+    };
+    try {
+      expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, pollBody("ses-a", false))).status).toBe(500);
+    } finally {
+      handover.asked = asked;
+    }
+    const pendingReplies = server.store.pendingReplies;
+    server.store.pendingReplies = (session, ...rest) => {
+      if (session === "ses-b") throw new Error("the store broke");
+      return pendingReplies.call(server.store, session, ...rest);
+    };
+    try {
+      expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, pollBody("ses-b", true))).status).toBe(500);
+    } finally {
+      server.store.pendingReplies = pendingReplies;
+    }
+
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
+    for (const session of ["ses-a", "ses-b"]) {
+      const refused = await post(server, "/api/inbox/messages", { to: { session }, body: "Still there?", idempotency_key: `k-${session}` });
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { code: string }).code).toBe("session_not_live");
+    }
+  });
+
+  test("a poll answered at once releases only its own hold: a held poll keeps the session live until it answers", async () => {
+    let now = 1_000_000;
+    const { server, billing } = await setup(undefined, () => now);
+    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at: Date.now(), busy: false });
+    // The held poll is noted before the second one starts.
+    for (let tries = 0; tries < 200 && (await liveNow(server)).length === 0; tries += 1) await Bun.sleep(10);
+    await poll(server, "ses-a", "claude-code", billing);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual(["ses-a"]);
+
+    // The person writes to it: the held poll answers with the message, and its hold goes with it.
+    const sent = await post(server, "/api/inbox/messages", { to: { session: "ses-a" }, body: "Rename Quiet?", idempotency_key: "c1" });
+    expect(sent.status).toBe(200);
+    const answer = await held;
+    expect(answer.status).toBe(200);
+    expect(parseInboxBridgeCommands(await answer.text())).toHaveLength(1);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
   });
 
   test("Send to another session moves a message no session took yet; once delivered it stays", async () => {

@@ -113,7 +113,7 @@ function compileReleaseBinary(): string {
   const out = join(scratch, 'bin', 'plannotator');
   const built = spawnSync(
     'bun',
-    ['build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-bunfig', '--define', `__CLI_VERSION__="${VERSION}"`, '--outfile', out],
+    ['build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', '--no-compile-autoload-tsconfig', '--no-compile-autoload-package-json', '--define', `__CLI_VERSION__="${VERSION}"`, '--outfile', out],
     { cwd: repo, encoding: 'utf8', timeout: 180_000 },
   );
   expect(built.status, built.stderr).toBe(0);

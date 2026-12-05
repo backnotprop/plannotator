@@ -20,6 +20,7 @@ import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
 import { filesViewedByTickingSection, sectionsWithAllFilesViewed } from '../../utils/guideReviewedViewed';
 import { resumeFile } from '../../utils/guidesListModel';
+import { useGuideChapterKeys, type GuideChapterStep } from './guide.shortcuts';
 
 interface GuideScreenProps {
   /** Latest completed guide job id (or the demo guide id in standalone mode).
@@ -268,6 +269,9 @@ function ActiveGuide({
   // The top bar's Collapse all: every file card of this guide, not remembered.
   const [collapseAll, setCollapseAll] = useState<GuideCollapseAll | null>(null);
   const state = useReviewState();
+  // J / K: next / previous chapter (GuideView fills the ref while the guide is drawn).
+  const chapterStepRef = useRef<GuideChapterStep | null>(null);
+  useGuideChapterKeys(chapterStepRef);
   // Global comments: the review's `scope: 'general'` comments, the same ones
   // the sidebar lists under "Global comments" and the export sends first.
   const [globalAnchor, setGlobalAnchor] = useState<HTMLElement | null>(null);
@@ -486,6 +490,7 @@ function ActiveGuide({
           onFocusFile={setFocusedFile}
           onRegenerate={guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined}
           headerActions={<GuideExportButton jobId={jobId} />}
+          chapterStepRef={chapterStepRef}
         />
       </ReviewGuideHost>
       {globalAnchor && onAddGlobalComment && (

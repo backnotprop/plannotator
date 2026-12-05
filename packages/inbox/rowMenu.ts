@@ -5,11 +5,11 @@
  */
 
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
-import { canMarkUnread, canToggleRead, offersRowMarkRead } from './markRead';
+import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { priorityAction } from './priority';
 
 /** `rename` is not one of `rowMenuActions`: RowMenu.tsx offers Rename… where the thread's machine takes it. */
-export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'unread' | 'hide-pulls' | 'archive' | 'unarchive';
+export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'hide-pulls' | 'archive' | 'unarchive';
 
 /**
  * The thread's address: the Inbox's one address on this computer
@@ -33,8 +33,8 @@ export function threadLink(threadId: string, base: { url?: string | null; via?: 
  * pinned row) first, in its own group, when the Inbox keeps pins (`pinned`
  * is null on an older one: no item); then Copy thread (its Markdown,
  * copyMarkdown.ts), Copy link and Copy thread ID always; then Mark read where the row's hover action offers it,
- * and Mark unread on a read row an agent wrote last in (`canMarkUnread`), and Move back whenever a Mark read stands,
- * next to Mark unread, since only Move back reopens what that Mark read closed; then Archive on a row not archived already (a
+ * and Mark unread on a read row an agent wrote last in and on every row marked read (`canMarkUnread`: it is the way
+ * back to the top, the owner, 2026-12-01, in place of Move back); then Archive on a row not archived already (a
  * row shown archived in place, or one that came back from the archive,
  * which Mark read sends back there). `drawn`: the group the row sits in on
  * screen (a seen update the list still holds in New keeps Mark read).
@@ -59,7 +59,6 @@ export function rowMenuActions(row: InboxListRow, canMarkRead: boolean, pinned: 
     if (offersRowMarkRead(row, drawn)) actions.push('read');
     // A seen update the list still holds in New takes both: Mark read moves it to Quiet, Mark unread bolds it again.
     if (canMarkUnread(row)) actions.push('mark-unread');
-    if ((row.read_at ?? null) !== null && canToggleRead(row)) actions.push('unread');
   }
   if (row.resolved_at === null && (row.hide_pulls?.length ?? 0) > 0) actions.push('hide-pulls');
   if (row.resolved_at === null) actions.push('archive');

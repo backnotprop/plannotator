@@ -29,12 +29,14 @@ const SIDEBAR = 232;
 const LIST_MIN = 380;
 const PANE_MIN = 480;
 const WIDE_ROWS = 900;
-// The panes float on the ground (inbox.css --ib-gutter): 4px around .ib-main and between the list and the thread.
+// The panes float on the ground (inbox.css --ib-gutter): 4px at .ib-main's top, bottom and left, none at the window's
+// right edge (the last pane runs to it), and --ib-pane-gap, 6px, between the list and the thread.
 const GUTTER = 4;
+const GAP = 6;
 /** The list column's left edge: past the sidebar and one gutter. */
 const LIST_X = SIDEBAR + GUTTER;
 /** What the list and the thread pane share in a window this wide. */
-const room = (windowWidth: number) => windowWidth - SIDEBAR - 3 * GUTTER;
+const room = (windowWidth: number) => windowWidth - SIDEBAR - GUTTER - GAP;
 
 interface World {
   root: string;
@@ -267,7 +269,7 @@ test('a narrower window draws it clamped, keeping the thread pane its 480px', as
 
 test('a window that leaves no room to widen into keeps the edge beside a thread only to hide the list', async () => {
   const { page } = world;
-  // 232 + 380 + 480 and three 4px gutters = 1104: at 1080 there is nothing to drag, but a click still hides the list.
+  // 232 + 380 + 480, the 4px gutter and the 6px gap = 1102: at 1080 there is nothing to drag, but a click still hides the list.
   await page.setViewportSize({ width: 1080, height: 900 });
   await expect(edge(page)).toHaveAttribute('aria-valuemax', String(LIST_MIN));
   await expect(edge(page)).toHaveAttribute('aria-valuenow', String(LIST_MIN));
@@ -335,7 +337,7 @@ test('closing the thread gives the list its full width back; a phone gets no edg
   await page.getByRole('button', { name: 'Close the thread' }).click();
   await expect(page.locator('.ib-pane')).toHaveCount(0);
   await expect(edge(page)).toHaveCount(0);
-  expect(await width(page, '.ib-listcol')).toBe(VIEWPORT.width - SIDEBAR - 2 * GUTTER);
+  expect(await width(page, '.ib-listcol')).toBe(VIEWPORT.width - SIDEBAR - GUTTER);
   expect(await list(page).evaluate((el) => (el as HTMLElement).style.width)).toBe('');
 
   await page.setViewportSize({ width: 600, height: 900 });

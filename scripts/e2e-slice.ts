@@ -493,7 +493,7 @@ function plan(): void {
   console.log(text);
   if (env.GITHUB_STEP_SUMMARY) {
     const draft = env.PR_DRAFT === 'true' && count > 0 ? '\n_A draft PR: the slice runs once the PR is ready for review._\n' : '';
-    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite: the `ci:e2e` label.\n';
+    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite: add the `ci:e2e` label when the PR is ready to merge.\n';
     appendFileSync(env.GITHUB_STEP_SUMMARY, `## Browser specs: the PR slice\n\n${describeSlice(slice, true)}${draft}${line}`);
   }
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, planOutputs(slice));

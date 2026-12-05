@@ -3,12 +3,14 @@
 // public/assets/spaces/r8/ (front-r11.css scopes every rule under .sfd-r8; front-r11.js is one plain module;
 // the older front.css / front.js, front-r10.css / front-r10.js, front-r10-1.css / front-r10-1.js,
 // front-r10-2.css / front-r10-2.js and front-r10-3.css stay for cached pages). front-art.css / front-art.js,
-// loaded after front-r11, draw the dot fields behind three sections on desktop (>=1181px) only. The three
-// sections carry data-fa in front.html, so their desktop layout is final from the first paint.
+// loaded after front-r11, draw the dot fields beside the hero heading, behind three sections and round the
+// footer's tiles on desktop (>=1181px) only. The three picture sections carry data-fa in front.html, so their
+// desktop layout is final from the first paint (the hero and footer fields change no layout, so theirs is set by
+// the script alone).
 // The viewport meta adds viewport-fit=cover (for the phone safe-area paddings) on this page only.
 // The markup is injected as it is, so its braces are never read as Astro expressions.
 // Dark only. Every "Join the waitlist" button ([data-signup]) opens our SignupDialog.
-// The header's "Open source" drop-down is the pricing page's: the markup holds the button and an
+// The header's "Open source" drop-down is SpacesTopStrip's: the markup holds the button and an
 // empty panel marked <!--spaces-oss-rows-->, the rows come from SpacesOssList (the same component
 // and star snapshot SpacesTopStrip uses), scripts/spaces/header.js opens and closes it, and
 // r8-front.css styles it.
@@ -67,7 +69,7 @@ if (frontRest === undefined || extra.length) {
     <script is:inline type="module" src="/assets/spaces/r8/front-r11.js"></script>
     <!-- The dot fields (desktop only). front-art.css applies at 1181px and wider only, so the elements front-art.js adds
          stay hidden by this rule when a desktop window is narrowed. The script is fetched only once the query matches. -->
-    <style is:inline>.sfd-r8 .sfd .fa-pan,.sfd-r8 .sfd .fa-cv,.sfd-r8 .sfd .fa-mk{display:none}</style>
+    <style is:inline>.sfd-r8 .sfd .fa-pan,.sfd-r8 .sfd .fa-cv,.sfd-r8 .sfd .fa-mk,.sfd-r8 .hero .fa-cv{display:none}</style>
     <link rel="stylesheet" href="/assets/spaces/r8/front-art.css" media="(min-width: 1181px)">
     <script is:inline type="module">
       const wide = matchMedia("(min-width: 1181px)");

@@ -279,11 +279,11 @@ for (const phone of [false, true]) {
     expect(menuItems(await openMore()).slice(3, 5)).toEqual(['Star thread', 'Remove from Priority']);
   });
 
-  test.skipIf(!hasDom)(`${where} offers every read action: Move back to the top when marked read, Mark read and Mark unread on a seen update held in New`, async () => {
+  test.skipIf(!hasDom)(`${where} offers every read action: Mark unread first and no Move back when marked read, Mark read and Mark unread on a seen update held in New`, async () => {
     await render(MARKED, phone);
-    expect(menuItems(await openMore()).slice(0, 4)).toEqual(['Move back to the top', 'Mark unread', 'Snooze', '—']);
-    await press(threadMenu()!.querySelector('[data-thread-move-back-item]')!);
-    expect(calls).toEqual(['move back']);
+    expect(menuItems(await openMore()).slice(0, 3)).toEqual(['Mark unread', 'Snooze', '—']);
+    await press(threadMenu()!.querySelector('[data-thread-unread-item]')!);
+    expect(calls).toEqual(['mark unread']);
     act(() => root!.unmount());
     host!.remove();
     calls.length = 0;
@@ -349,7 +349,7 @@ test.skipIf(!hasDom)("desktop: ⋯ › Snooze's times snooze; Pick a time's list
 });
 
 test.skipIf(!hasDom)('desktop: a Snooze leaves the read action as it was; Escape closes the menu, never the thread', async () => {
-  for (const [state, first] of [[WAITING, 'Mark read'], [MARKED, 'Move back to the top']] as const) {
+  for (const [state, first] of [[WAITING, 'Mark read'], [MARKED, 'Mark unread']] as const) {
     await render(state);
     await press((await openTimes()).querySelector('[data-snooze-choice]')!);
     await until(() => !threadMenu(), 'the menu to close');
@@ -383,6 +383,7 @@ function layOutPhoneBar(width: number) {
     if (el.classList.contains('ib-pback')) return fit.includes('back') ? 44 : 4 + 22 + 40 + (fit.includes('tight') ? 6 : 10);
     if (el.classList.contains('ib-artbtn')) return fit.includes('count') ? 44 : 52;
     if (el.classList.contains('ib-phsubj')) return 0;
+    if (el.hasAttribute('data-co-head')) return 200;
     return 44;
   };
   const rects = () => {
@@ -431,6 +432,40 @@ for (const width of [320, 390]) {
     }
   });
 }
+
+// A coordinator's chat (coordinator/CoordinatorScreen.tsx): scrolled up, its face and name take the title's place in
+// the bar. The bar's width and the pane's own state do not change, so only `sketchHeaderKey` tells it to give way again.
+test.skipIf(!hasDom)("a phone: the bar gives way again when what its sketchHeader draws changes, the part swapped in as its subject", async () => {
+  await render(OPENED, true);
+  const pane = (up: boolean) => (
+    <ThreadPane
+      thread={THREAD}
+      sent={null}
+      onQuestions={() => {}}
+      onChanged={async () => {}}
+      onClose={() => {}}
+      file={null}
+      onOpenFile={() => {}}
+      onOpenGuide={() => {}}
+      row={OPENED}
+      onArtifacts={() => {}}
+      onFull={() => {}}
+      phone
+      sketchHeader={<>{up && <div className="ib-co-head" data-co-head="" data-fit-subject="" />}</>}
+      sketchHeaderKey={up ? 'coordinator' : ''}
+    />
+  );
+  act(() => root!.render(pane(false)));
+  layOutPhoneBar(390);
+  // Fitted at its width: nothing gives way.
+  act(() => root!.render(pane(false)));
+  expect(head().getAttribute('data-fit')).toBeNull();
+  // Swapped in, wider than the title's least room: the bar gives way for it, and it has room to be read.
+  act(() => root!.render(pane(true)));
+  expect(head().getAttribute('data-fit')).not.toBeNull();
+  expect(head().hasAttribute('data-subject-off')).toBe(false);
+  for (const undo of restore.splice(0).reverse()) undo();
+});
 
 /**
  * The bar's title (the owner, 2026-11-02): the thread's name by the list's rule (`threadChipName`), else the subject.

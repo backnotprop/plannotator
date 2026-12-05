@@ -194,6 +194,17 @@ export function boardInProject<T extends Pick<InboxPullsAnswer, 'pulls' | 'proje
   return { ...answer, pulls: answer.pulls.filter((pull) => pullInProject(pull, project, answer.projects, answer.links?.[pull.key]?.project_id)) };
 }
 
+/**
+ * The board as Reviews' Docket view shows it (pulls/docket.ts): only the stacks with a PR in the docket, each whole
+ * (its layers that are not in it too, as the list keeps a stack's row whole), so its sections, its Merged view and its
+ * head line count only those. No docket (the view is off): the answer as it is.
+ */
+export function boardInDocket<T extends Pick<InboxPullsAnswer, 'pulls'>>(answer: T, docket: Readonly<Record<string, unknown>> | null): T {
+  if (!docket) return answer;
+  const kept = new Set(inboxPullStacks(answer.pulls).flatMap((stack) => (stack.layers.some((pull) => Object.hasOwn(docket, pull.key)) ? stack.layers.map((pull) => pull.key) : [])));
+  return { ...answer, pulls: answer.pulls.filter((pull) => kept.has(pull.key)) };
+}
+
 /** The Open view: a section per repository with an open PR, the repositories with the most on you first. */
 export function sheetModel(answer: Pick<InboxPullsAnswer, 'pulls' | 'projects'>, now: number, risk: RiskLevels = {}): SheetModel {
   const stacks = inboxPullStacks(answer.pulls).filter((stack) => stack.layers.some(inboxPullIsOpen));

@@ -8,6 +8,17 @@ import { DraftLabel, rowUnsent, unsentWords } from '../components/DraftLabel';
 import { Tip } from '../components/Tip';
 import { SidebarTrigger } from '../shell/sidebar';
 import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
+import { countUsage } from '../usageApi';
+
+/**
+ * A compose draft the person deleted (a row's delete here, or compose's Delete draft; both land in the window's
+ * one delete, App's `deleteDraft`): counted once for the anonymous usage totals (`inbox.drafts.discarded`), and
+ * the change that takes it out of the drafts list.
+ */
+export function draftThrownAway(id: string): (drafts: DraftView[]) => DraftView[] {
+  countUsage('inbox.drafts.discarded');
+  return (drafts) => drafts.filter((d) => d.id !== id);
+}
 
 /**
  * Drafts (compose): messages the person started and did not send, newest

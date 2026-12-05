@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxCardHistoryEntry, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
 import type { BoardMove, BoardPageProps } from './board/BoardPage';
 
 const hasDom = typeof document !== 'undefined';
@@ -52,6 +52,7 @@ const CARDS: InboxCardWire[] = [
   card('crd_gone', { title: 'Spike', column: 'dropped', aside_from: 'todo', dropped: { at: OLD, by: CLAUDE, reason: 'No', seen_at: OLD } }),
 ];
 
+let heroHistory: InboxCardHistoryEntry[] = [];
 const stored = new Map<string, string>();
 let root: Root | null = null;
 const restorers: Array<() => void> = [];
@@ -67,6 +68,7 @@ beforeEach(() => {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = new URL(String(input), 'http://127.0.0.1:1').pathname;
+    if (path === '/api/inbox/cards/crd_hero') return new Response(JSON.stringify({ card: CARDS[3], history: heroHistory }), { headers: { 'Content-Type': 'application/json' } });
     const body = path === '/api/inbox/sessions' ? { serverSession: 's', home: '/Users/ada', projects: [] } : path === '/api/inbox/board/intro' ? { show: false } : { error: 'not scripted' };
     return new Response(JSON.stringify(body), { status: 'error' in body ? 404 : 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -110,7 +112,7 @@ function draw(over: Partial<BoardPageProps> = {}) {
     onView: () => {},
     onMove: async (target, move) => {
       drawn.moves.push({ id: target.id, move });
-      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, moved_at: new Date().toISOString() };
+      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, ...(move.op === 'priority' ? { priority: move.priority, priority_at: new Date().toISOString() } : { moved_at: new Date().toISOString() }) };
       props.model = { ...props.model!, cards: props.model!.cards.map((c) => (c.id === moved.id ? moved : c)) };
       root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>);
       return moved;
@@ -191,4 +193,65 @@ test.if(hasDom)('a card the menu moves into a folded group leaves focus on that 
   await wait(50);
   expect(row('crd_todo')!.closest('ul')!.hidden).toBe(true);
   expectFocusOn($('[data-board-list-fold="done"]'), 'the Done heading');
+});
+
+test.if(hasDom)('a row’s menu sets its priority: the row shows the mark in its slot, says it, and sorts first in its group', async () => {
+  stored.set(BOARD_LAYOUT_COOKIE, 'list');
+  const drawn = draw({ model: { serverSession: 's', cursor: 1, cards: [...CARDS, card('crd_second', { title: 'Second idea', column: 'backlog' })], dropped_unseen: 0, seen_seq: 10 } });
+  expect($$('[data-list-group="backlog"] .ib-bcard').map((el) => el.dataset.cardId)).toEqual(['crd_idea', 'crd_second']);
+  expect(row('crd_second')!.querySelector('.ib-prio:not([data-priority])')).not.toBeNull();
+  const open = row('crd_second')!.querySelector<HTMLElement>('[data-card-open]')!;
+  act(() => void open.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 30, clientY: 30 })));
+  await wait(20);
+  act(() => $('[data-card-menu-action="priority"]')!.click());
+  await wait(20);
+  expect($$('[data-card-priority-option]').map((el) => el.textContent)).toEqual(['Urgent', 'High', 'Medium', 'Low', 'No priority']);
+  act(() => $('[data-card-priority-option="high"]')!.click());
+  await wait(20);
+  expect(drawn.moves).toEqual([{ id: 'crd_second', move: { op: 'priority', priority: 'high' } }]);
+  expect(row('crd_second')!.querySelector('.ib-prio')!.getAttribute('data-priority')).toBe('high');
+  expect(row('crd_second')!.querySelector('[data-card-open]')!.getAttribute('aria-label')).toContain('High priority');
+  expect($$('[data-list-group="backlog"] .ib-bcard').map((el) => el.dataset.cardId)).toEqual(['crd_second', 'crd_idea']);
+});
+
+test.if(hasDom)('the opened card’s Priority menu sets a level; a value from a newer Inbox checks nothing and No priority clears it', async () => {
+  const drawn = draw({ openCard: 'crd_hero', model: { serverSession: 's', cursor: 1, cards: [...CARDS.filter((c) => c.id !== 'crd_hero'), card('crd_hero', { title: 'Hero scene timers', column: 'in_progress', priority: 'someday' as never })], dropped_unseen: 0, seen_seq: 10 } });
+  await wait(20);
+  const trigger = $('[data-card-panel] [data-card-priority]')!;
+  expect(trigger.getAttribute('aria-label')).toBe('Priority: No priority. Change');
+  expect(trigger.textContent).toContain('No priority');
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  await wait(20);
+  expect($$('[data-card-priority-menu] [aria-checked="true"]')).toEqual([]);
+  act(() => $('[data-card-priority-menu] [data-card-priority-option="none"]')!.click());
+  await wait(20);
+  expect(drawn.moves).toEqual([{ id: 'crd_hero', move: { op: 'priority', priority: null } }]);
+  act(() => $('[data-card-panel] [data-card-priority]')!.click());
+  await wait(20);
+  act(() => $('[data-card-priority-menu] [data-card-priority-option="urgent"]')!.click());
+  await wait(20);
+  expect(drawn.moves.at(-1)).toEqual({ id: 'crd_hero', move: { op: 'priority', priority: 'urgent' } });
+  expect($('[data-card-panel] [data-card-priority]')!.getAttribute('aria-label')).toBe('Priority: Urgent. Change');
+});
+
+test.if(hasDom)('the open card’s History shows the person’s priority change at once, though the card was not heard from', async () => {
+  heroHistory = [{ at: OLD, by: CLAUDE, kind: 'said', text: 'Option 3 of 6 rendered' } as InboxCardHistoryEntry];
+  restorers.push(() => void (heroHistory = []));
+  draw({ openCard: 'crd_hero' });
+  await wait(20);
+  const lines = () => $$('[data-card-panel] .ib-crdp-hist li').map((el) => el.textContent);
+  expect(lines()).toHaveLength(1);
+  heroHistory = [...heroHistory, { at: new Date().toISOString(), by: { kind: 'person' }, kind: 'priority', priority: 'high' } as InboxCardHistoryEntry];
+  act(() => $('[data-card-panel] [data-card-priority]')!.click());
+  await wait(20);
+  act(() => $('[data-card-priority-menu] [data-card-priority-option="high"]')!.click());
+  await wait(50);
+  expect(lines()).toHaveLength(2);
+  expect(lines()[1]).toContain('Priority: High by you');
 });
