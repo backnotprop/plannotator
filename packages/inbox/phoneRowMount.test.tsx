@@ -43,6 +43,10 @@ const MAX_STEP = 120;
 const VIEW = 800;
 const ROW = 90;
 const AHEAD_PX = 8 * VIEW;
+/** More rows than the drawn end can reach before a scroll ((VIEW + AHEAD_PX) / ROW + MAX_STEP, about 200). */
+const SHORT = 300;
+/** The timeout of a test that steps through many frames (each a real 20 ms): over a second here, more on a loaded runner. */
+const LONG = 20_000;
 
 function row(n: number | string, section = 'new'): InboxListRow {
   return {
@@ -95,14 +99,29 @@ beforeEach(() => {
     if (this.matches('.ib-group > [data-thread-id]')) return box([...host.querySelectorAll('.ib-group > [data-thread-id]')].indexOf(this) * ROW - scrolledTo, ROW);
     return box(0, 0);
   };
-  // The row at a point of the view, from the same boxes.
-  document.elementFromPoint = (_x: number, y: number) => (scrolledTo === null || !host ? null : [...host.querySelectorAll('.ib-group > [data-thread-id]')].find((el) => { const b = el.getBoundingClientRect(); return b.top <= y && y < b.bottom; }) ?? null);
+  // The row at a point of the view, from the same layout (worked out, not a box asked of every row: that cost a step a
+  // query of all the rows per row before the point, seconds over a long list).
+  document.elementFromPoint = (_x: number, y: number) => (scrolledTo === null || !host || flat ? null : host.querySelectorAll('.ib-group > [data-thread-id]')[Math.floor((y + scrolledTo) / ROW)] ?? null);
 });
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
-afterEach(() => {
+/**
+ * A test cut off by its timeout runs on in the background. Its open `act` (a frame) kept the next test's renders from
+ * being flushed, so every later test failed: once a test is over, its next frame never comes.
+ */
+let running = false;
+let inFrame: PromiseLike<void> | null = null;
+beforeEach(() => {
+  running = true;
+});
+afterEach(async () => {
   if (!hasDom) return;
+  running = false;
+  try {
+    await inFrame;
+  } catch {}
+  inFrame = null;
   act(() => root?.unmount());
   host?.remove();
   root = null;
@@ -165,7 +184,11 @@ const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-section-id="n
 const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`);
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
 /** A frame's time (the list draws at most one step a frame). */
-const frame = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+const frame = (): PromiseLike<void> => {
+  if (!running) return new Promise<void>(() => {});
+  inFrame = act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  return inFrame;
+};
 /**
  * The list scrolled to `px` (the browser's scroll event comes before the frame paints). The list's own `scrollTop =`
  * is cut short at its end, as a browser's is, and fires no event here: a test sends it with `scrollTo(scrolledTo!)`.
@@ -210,32 +233,36 @@ function watchSteps(): { steps: number[]; stop: () => void } {
 const onlyRows = () => [...host!.querySelector('.ib-lbody [data-section-id="new"]')!.children].every((el) => el.hasAttribute('data-thread-id') || el.classList.contains('ib-band') || el.querySelector('button.ib-band'));
 
 test.skipIf(!hasDom)('a phone draws its first rows, then rows until the drawn end is 8 screens past the view, and no more; scrolling on draws to the last row; none is ever taken away', async () => {
-  draw({ phone: true });
-  expect(drawnIds()).toEqual(ROWS.slice(0, FIRST_ROWS).map((r) => r.thread_id));
+  // A list just longer than the drawn end can be (8 screens and a step: about 200 rows), so scrolling it through is
+  // some 34 frames, not 111 (1,000 rows took 3 s here and timed out on a loaded CI runner).
+  const rows = ROWS.slice(0, SHORT);
+  draw({ phone: true, sections: [{ id: 'new', label: 'New', threads: rows }, SECTIONS[1]!] });
+  expect(drawnIds()).toEqual(rows.slice(0, FIRST_ROWS).map((r) => r.thread_id));
   expect(onlyRows()).toBe(true);
   scrollTo(0);
   const counts = await settle();
   const ahead = drawnIds().length;
-  // The drawn end is at least 8 screens past the view's foot, and the list stopped there: far from all 1,000.
+  // The drawn end is at least 8 screens past the view's foot, and the list stopped there, short of its last row.
   expect(ahead * ROW).toBeGreaterThanOrEqual(VIEW + AHEAD_PX);
   expect(ahead).toBeLessThanOrEqual(Math.ceil((VIEW + AHEAD_PX) / ROW) + MAX_STEP);
+  expect(ahead).toBeLessThan(SHORT);
   expect(rising(counts)).toBe(true);
   expect(onlyRows()).toBe(true);
   const first = rowEl('msg_0')!;
   const lastDrawn = rowEl(`msg_${ahead - 1}`)!;
   // Down a screen at a time: after each scroll event the drawn end is past the view's foot, and the last row comes.
-  for (let top = VIEW; top <= N * ROW - VIEW; top += VIEW) {
+  for (let top = VIEW; top <= SHORT * ROW - VIEW; top += VIEW) {
     scrollTo(top);
     expect(drawnIds().length * ROW).toBeGreaterThan(top + VIEW);
     await frame();
   }
-  scrollTo(N * ROW - VIEW);
+  scrollTo(SHORT * ROW - VIEW);
   await settle();
-  expect(drawnIds()).toEqual(ROWS.map((r) => r.thread_id));
+  expect(drawnIds()).toEqual(rows.map((r) => r.thread_id));
   expect(rowEl('msg_0')).toBe(first);
   expect(rowEl(`msg_${ahead - 1}`)).toBe(lastDrawn);
   expect(onlyRows()).toBe(true);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('a step renders its new rows only: not the list, not one row already drawn', async () => {
   draw({ phone: true });
@@ -372,7 +399,7 @@ test.skipIf(!hasDom)('a project switch from deep in the list is no jump of the p
   scrollTo(0);
   await settle();
   expect(drawnIds().length).toBeLessThanOrEqual(Math.ceil((VIEW + AHEAD_PX) / ROW) + MAX_STEP);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('rows drawn into a group above the view do not move the rows in view', async () => {
   const two: InboxListSection[] = [
@@ -397,7 +424,7 @@ test.skipIf(!hasDom)('rows drawn into a group above the view do not move the row
     expect(top()).toBe(was);
   }
   expect(host!.querySelectorAll('[data-section-id="waiting"] > [data-thread-id]').length).toBeGreaterThan(waitingDrawn);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('a thread opened far down by its link opens first; its row and the rows past it are drawn after, a bounded step a frame; Back keeps it', async () => {
   draw({ phone: true });
@@ -514,7 +541,7 @@ test.skipIf(!hasDom)('a scroll that stops short of the drawn end, or a slow one 
   await settle();
   expect(scrolledTo).toBe(slow);
   expect(drawnIds().length).toBeLessThan(N);
-});
+}, LONG);
 
 for (const how of ['a scroll up', 'a touch', 'a wheel'] as const) {
   test.skipIf(!hasDom)(`${how} after such a drag stops the list keeping the view at its end, at once`, async () => {
@@ -643,7 +670,7 @@ for (const [words, how] of [['zzz', 'nothing'], ['lighthouse', 'only a row in an
     expect(scrolledTo).toBe(330 * ROW);
     expect(atTop()).toBe('msg_300');
     expect(drawnIds().length).toBeLessThan(N);
-  });
+  }, LONG);
 }
 
 test.skipIf(!hasDom)('Filter by typing closed after a reload with words in it draws the rows up to its place first, then puts it back', async () => {
@@ -667,7 +694,7 @@ test.skipIf(!hasDom)('Filter by typing closed after a reload with words in it dr
   expect(list().scrollTop).toBe(330 * ROW);
   expect(atTop()).toBe('msg_300');
   expect(drawnIds().length).toBeLessThan(N);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('a row the typed words match keeps its element across the first key, clearing the words and the close, so the filter’s motion glides it', async () => {
   draw({ phone: true, sections: DEEP, search: true });
