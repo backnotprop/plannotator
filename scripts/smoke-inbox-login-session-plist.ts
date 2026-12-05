@@ -1,7 +1,9 @@
 /**
- * Writes the login item's plist with the product's own generator (inbox-scheduled-login.ts), for
- * scripts/smoke-inbox-login-session.sh. Usage: bun scripts/smoke-inbox-login-session-plist.ts <binary> <dataDir> <out> [NAME=value ...]
- * The extra entries go into its EnvironmentVariables, as a person's own entries there do.
+ * Writes a data dir's launchd job file (`<dataDir>/inbox/ai.plannotator.inbox.plist`, inbox-launchd.ts) with the
+ * product's own generator (inbox-scheduled-login.ts), for scripts/smoke-inbox-login-session.sh. Usage:
+ * bun scripts/smoke-inbox-login-session-plist.ts <binary> <dataDir> <out> [NAME=value ...]
+ * The extra entries go into its EnvironmentVariables, as a person's own entries there do; the Inbox keeps them when it
+ * writes the file again at a hand-over.
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

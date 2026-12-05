@@ -8,11 +8,14 @@
  * from a linked computer) outside the session for good.
  *
  * The rule: a start made OUTSIDE the session (`launchctl managername` prints exactly one of launchd's other session
- * names, such as `Background` over SSH; anything unexpected counts as no answer), where the login item is installed
- * for this data dir (`~/Library/LaunchAgents/ai.plannotator.inbox.plist`, inbox-scheduled-login.ts), goes through
- * launchd in `gui/<uid>`. A start made inside the session (a GUI terminal, an agent's MCP shim, a hook, the login
- * item's own Restart) is what it always was: a detached child, which is in the session because its starter is, with the
+ * names, such as `Background` over SSH; anything unexpected counts as no answer), where this data dir's routines are on,
+ * goes through launchd in `gui/<uid>`. A start made inside the session (a GUI terminal, an agent's MCP shim, a hook, the
+ * job's own Restart) is what it always was: a detached child, which is in the session because its starter is, with the
  * starter's whole environment. Where launchd refuses (nobody logged in at the screen) the start is a detached child too.
+ *
+ * The job's file is `<dataDir>/inbox/ai.plannotator.inbox.plist` (inbox-scheduled-login.ts's generator), written at each
+ * hand-over and never in `~/Library/LaunchAgents`: launchd loads it only when asked here, never at login (the owner,
+ * 2026-12-05: no login item). Entries a person added to its `EnvironmentVariables` are kept across rewrites.
  *
  * Asking launchd (`start`): a job that is not loaded is bootstrapped (its `RunAtLoad` starts it). A loaded job is
  * touched only when it is this data dir's (`launchctl print` names this `PLANNOTATOR_DATA_DIR`): running, it is
@@ -32,12 +35,11 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { INBOX_START_LOCK, inboxStartLockStale } from "@plannotator/shared/inbox/registry";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "./inbox-rex-where";
-import { INBOX_LOGIN_LABEL, inboxLoginItemEnv, type LoginRunner } from "./inbox-scheduled-login";
+import { INBOX_LOGIN_LABEL, inboxLoginItemEnv, inboxLoginPlist, type LoginRunner } from "./inbox-scheduled-login";
 
 /** One `launchctl` run: its exit code, what it printed (stdout, then stderr) and its stdout alone. */
 export type LaunchctlRun = (args: readonly string[]) => Promise<{ code: number; out: string; stdout: string }>;
@@ -121,7 +123,7 @@ export const INBOX_LAUNCHD_LOG = {
 export type LaunchdStart = { ok: true; how: "kickstart" | "bootstrap" | "bootout and bootstrap" } | { ok: false; detail: string };
 
 export interface InboxLaunchd {
-  /** The login item is installed on this Mac for this data dir. False everywhere else (and under a test). */
+  /** A Mac where this data dir's routines are on. False everywhere else (and under a test). */
   applies(): Promise<boolean>;
   /** This process is in the person's login session ("Aqua"), as launchd says; null when launchd did not answer. */
   inLoginSession(): Promise<boolean | null>;
@@ -148,16 +150,26 @@ export function loadedJobState(printed: string): string | null {
 
 export function inboxLaunchd(d: {
   platform: NodeJS.Platform;
-  home: string;
   uid: number | undefined;
   dataDir: string;
   env: Readonly<Record<string, string | undefined>>;
   launchctl: LaunchctlRun;
-  /** Reads the plist's `EnvironmentVariables` (`plutil`). */
+  /** Reads the job file's `EnvironmentVariables` (`plutil`), kept when it is written again. */
   plutil: LoginRunner;
+  /** The argv that runs this same CLI (the job runs it with `inbox --no-open`). */
+  argv: readonly string[];
+  /** This data dir's routines are on (config.json `inboxScheduledThreads`). */
+  routinesOn: () => boolean;
   sleep?: (ms: number) => Promise<void>;
 }): InboxLaunchd {
-  const plist = join(d.home, "Library", "LaunchAgents", `${INBOX_LOGIN_LABEL}.plist`);
+  const plist = join(inboxDir(d.dataDir), `${INBOX_LOGIN_LABEL}.plist`);
+  const writeJob = async () => {
+    mkdirSync(inboxDir(d.dataDir), { recursive: true, mode: 0o700 });
+    const text = inboxLoginPlist({ argv: d.argv, dataDir: d.dataDir, log: join(inboxDir(d.dataDir), "inbox.log") }, await inboxLoginItemEnv(plist, d.plutil));
+    const temp = `${plist}.${process.pid}.tmp`;
+    writeFileSync(temp, text, { mode: 0o644 });
+    renameSync(temp, plist);
+  };
   const domain = `gui/${d.uid}`;
   const service = `${domain}/${INBOX_LOGIN_LABEL}`;
   const run = (args: string[]) => d.launchctl(args).catch(failed);
@@ -176,10 +188,7 @@ export function inboxLaunchd(d: {
       if (d.platform !== "darwin" || d.uid === undefined) return false;
       // A test's Inbox never reaches the person's launchd, whatever home it has.
       if (d.env.PLANNOTATOR_TEST_SANDBOX || d.env.NODE_ENV === "test") return false;
-      if (!existsSync(plist)) return false;
-      // Another data dir's login item (a second Plannotator setup) is not this Inbox's.
-      const own = (await inboxLoginItemEnv(plist, d.plutil)).PLANNOTATOR_DATA_DIR;
-      return !!own && resolve(own) === resolve(d.dataDir);
+      return d.routinesOn();
     },
     // Inside only for exactly `Aqua`, outside only for exactly one of OUTSIDE_SESSIONS (stdout alone: a warning on
     // stderr changes nothing). Anything else (a failure, nothing, extra lines, a word launchd may add) is no answer, and
@@ -191,6 +200,11 @@ export function inboxLaunchd(d: {
       return OUTSIDE_SESSIONS.test(r.stdout) ? false : null;
     },
     async start(offer) {
+      try {
+        await writeJob();
+      } catch (error) {
+        return { ok: false, detail: `the job file was not written (${(error as { code?: unknown })?.code ?? "error"})` };
+      }
       const printed = await run(["print", service]);
       if (printed.code === 0) {
         // The job loaded under the label may be another data dir's (a second setup that rewrote the plist): never touched.
@@ -215,11 +229,11 @@ export function inboxLaunchd(d: {
 }
 
 /** The real one for this process. */
-export function inboxLaunchdHere(dataDir: string, plutil: LoginRunner): InboxLaunchd {
-  return inboxLaunchd({ platform: process.platform, home: homedir(), uid: process.getuid?.(), dataDir, env: process.env, launchctl: execLaunchctl, plutil });
+export function inboxLaunchdHere(dataDir: string, o: { plutil: LoginRunner; argv: readonly string[]; routinesOn: () => boolean }): InboxLaunchd {
+  return inboxLaunchd({ platform: process.platform, uid: process.getuid?.(), dataDir, env: process.env, launchctl: execLaunchctl, ...o });
 }
 
-/** A Mac with the login item for this data dir, and this process outside the login session as launchd says. */
+/** A Mac where this data dir's routines are on, and this process outside the login session as launchd says. */
 async function outsideWithLoginItem(launchd: InboxLaunchd): Promise<boolean> {
   if (!(await launchd.applies().catch(() => false))) return false;
   // A launchd that does not answer is not asked to take it.
@@ -348,7 +362,7 @@ export async function handToLaunchd(o: {
 
 /**
  * A starter's start (`ensureInboxRunning`, `plannotator inbox restart`, the window's Restart, an Update): through
- * launchd when the starter is outside the login session on a Mac with the login item for this data dir, else (or when
+ * launchd when the starter is outside the login session on a Mac where this data dir's routines are on, else (or when
  * launchd takes nothing) `spawn`, the detached child with the starter's whole environment.
  */
 export async function startInboxProcess(o: {
@@ -376,7 +390,7 @@ export async function startInboxProcess(o: {
 /**
  * At an Inbox start: whether it should hand itself to launchd. Only an Inbox launchd did not start (`fromLoginItem`
  * false, so the one it starts never asks again: no loop) and no starter placed (`placed`: a detached child whose
- * starter decided already), on a Mac with the login item for this data dir, that launchd says is outside the login
+ * starter decided already), on a Mac where this data dir's routines are on, that launchd says is outside the login
  * session: a person's `plannotator inbox` over SSH, or an older Plannotator's restart started outside.
  */
 export async function shouldHandToLaunchd(o: { launchd: InboxLaunchd | null; fromLoginItem: boolean; placed: boolean }): Promise<boolean> {

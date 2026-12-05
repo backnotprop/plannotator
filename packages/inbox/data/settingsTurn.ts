@@ -24,7 +24,7 @@ import { inboxUrl } from '../inboxUrl';
 
 /**
  * How long a settings read waits behind saves still on their way. A local save answers in milliseconds; past this the
- * save is hung or slow (the Routines login item, Tailscale), and waiting more changes nothing the person sees, since
+ * save is hung or slow (Tailscale), and waiting more changes nothing the person sees, since
  * the keys it writes are held. Short, as the restart catch-up (sessionAdopt.ts) waits on it before writes go on.
  */
 export const SETTINGS_WAIT_MS = 3_000;

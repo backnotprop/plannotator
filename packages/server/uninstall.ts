@@ -41,7 +41,7 @@ import { inboxStatus, readInboxRegistry, stopInbox } from "@plannotator/shared/i
 import { takeDownInboxTailnet } from "./inbox-devices";
 import { hasTailnetDoorRecord, readTailnetDoorRecord } from "./inbox-tailnet-door";
 import { takeDownInboxTailscale } from "./inbox-tailscale";
-import { inboxLoginItem } from "./inbox-scheduled-login";
+import { inboxLoginItemPath, removeInboxLoginItem } from "./inbox-scheduled-login";
 import { OMP_EXTENSION_PACKAGE, agentHomeAllowed, forgetInboxAgents, ompExtension, planInboxAgentRemoval, type AgentEnvironment } from "./inbox-agents";
 import { qwenTrustRemoval, type QwenRevokeResult } from "./inbox-qwen-trust";
 import { hermesPluginInstalled } from "./inbox-hermes";
@@ -496,13 +496,17 @@ export async function runPlannotatorUninstall(
     }
   }
 
-  // Routines' start at login (inbox-scheduled-login.ts): with the binary gone it would fail at every login.
-  const login = inboxLoginItem({ platform: environment.platform, home: environment.homeDir, argv: [], dataDir: state.dataDir, run: async ([command, ...args]) => ({ code: (await environment.runCommand(command!, args)).exitCode }) });
-  if (login.path && existsSync(login.path)) {
-    if (request.dryRun) state.planned.push(`Remove the Inbox's start at login (${login.path})`);
+  // The start at login an older version added with Routines (inbox-scheduled-login.ts), whichever data dir it names:
+  // with the binary gone it would fail at every login.
+  const loginPath = inboxLoginItemPath(environment.platform, environment.homeDir);
+  if (loginPath && existsSync(loginPath)) {
+    if (request.dryRun) state.planned.push(`Remove the Inbox's start at login (${loginPath})`);
     else {
-      await login.remove();
-      state.removed.push(`Removed the Inbox's start at login (${login.path})`);
+      const run = async ([command, ...args]: string[]) => {
+        const result = await environment.runCommand(command!, args);
+        return { code: result.exitCode, stdout: result.stdout };
+      };
+      if ((await removeInboxLoginItem({ platform: environment.platform, home: environment.homeDir, run })) === "removed") state.removed.push(`Removed the Inbox's start at login (${loginPath})`);
     }
   }
 

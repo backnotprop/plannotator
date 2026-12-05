@@ -47,7 +47,7 @@ import { runInboxIconCommand } from "./inbox-icon-command";
 import { INBOX_HELP_TOPIC_NAMES, inboxHelpText } from "./inbox-help-text";
 import { ANNOTATION_HIGHLIGHT_CSS, BRIDGE_SCRIPT, LIVE_BRIDGE_BOOTSTRAP } from "@plannotator/ui/components/html-viewer/bridge-script";
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, utimesSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -166,8 +166,17 @@ function inboxLogLine(dataDir: string): (line: string) => void {
   };
 }
 
-/** This Mac's login item for `dataDir`, as launchd sees it (inbox-launchd.ts); `applies()` is false anywhere else. */
-const launchdFor = (dataDir: string) => inboxLaunchdHere(dataDir, loginCommandWithin(2_000));
+/** `dataDir`'s routines switch, as its config.json has it (`inboxScheduledThreads`); unreadable is off. */
+const routinesOnIn = (dataDir: string): boolean => {
+  try {
+    return (JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { inboxScheduledThreads?: unknown }).inboxScheduledThreads === true;
+  } catch {
+    return false;
+  }
+};
+
+/** The launchd hand-over for `dataDir` (inbox-launchd.ts): on a Mac where its routines are on; `applies()` is false anywhere else. */
+const launchdFor = (dataDir: string) => inboxLaunchdHere(dataDir, { plutil: loginCommandWithin(2_000), argv: selfCommand(), routinesOn: () => routinesOnIn(dataDir) });
 
 /**
  * The detached Inbox's env. Started from inside an agent Ask AI started
@@ -447,7 +456,7 @@ type ServeStart = { fromLoginItem: boolean; lockJoined: boolean; placed: boolean
 
 /**
  * An Inbox started outside the person's login session (a person's `plannotator inbox` over SSH, an older Plannotator's
- * restart of one) on a Mac with the login item: launchd starts it in the session instead, and this process ends once
+ * restart of one) on a Mac where its routines are on: launchd starts it in the session instead, and this process ends once
  * that one answers. Tried once per start, before this one listens; when launchd takes nothing this one goes on as
  * before, with one line in inbox.log.
  */
@@ -515,10 +524,10 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       process.stderr.write(`${unreachable.error.message}\n`);
       process.exit(1);
     }
-    // Outside the person's login session with the login item installed (macOS): launchd starts it there instead.
+    // Outside the person's login session with routines on (macOS): launchd starts it there instead.
     await handOverAtStart(dataDir, start, { open, tailscale, connect, release });
-    // Started by the login item: the login shell's PATH, before anything looks up gh, codex or claude (#4176).
-    await applyLoginItemPathAtStart();
+    // Started by the launchd job: the login shell's PATH, before anything looks up gh, codex or claude (#4176).
+    await applyLoginItemPathAtStart(dataDir);
     inbox = await startInboxServer({
       dataDir,
       version: getCliVersion() ?? "dev",

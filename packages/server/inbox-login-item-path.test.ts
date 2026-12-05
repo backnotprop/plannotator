@@ -1,8 +1,8 @@
 /**
- * The PATH of an Inbox the login item started (#4176), on injected envs, runners and fake shells (never this
- * computer's shell, plist or systemd). What each test guards: only a start the login item marked reads a shell, once,
- * and drops the mark; the shell's folders come first and the Inbox's own stay, none twice; a PATH set on the login
- * item itself is never touched and no shell is read for it; a shell that fails, hangs or waits on input leaves PATH as
+ * The PATH of an Inbox launchd started (#4176), on injected envs, runners and fake shells (never this computer's
+ * shell or plist). What each test guards: only a start the launchd job marked reads a shell, once,
+ * and drops the mark; the shell's folders come first and the Inbox's own stay, none twice; a PATH set on the job's
+ * plist itself is never touched and no shell is read for it; a shell that fails, hangs or waits on input leaves PATH as
  * it was within the time limit; each outcome writes one line with no folder names; a sandboxed test Inbox reads none.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyLoginItemPath, applyLoginItemPathAtStart, loginItemSetsPath, mergeLoginItemPath, readLoginShellEnv } from "./inbox-login-item-path";
-import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
+import { execLoginCommand, INBOX_LOGIN_ITEM_ENV, inboxLoginPlist, type LoginRunner } from "./inbox-scheduled-login";
 
 const LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -118,7 +118,7 @@ test("a sandboxed test Inbox never reads the person's shell, even marked", async
   try {
     process.env.PLANNOTATOR_TEST_SANDBOX = "1";
     process.env[INBOX_LOGIN_ITEM_ENV] = "1";
-    expect(await applyLoginItemPathAtStart()).toBe("skipped");
+    expect(await applyLoginItemPathAtStart(tempDir())).toBe("skipped");
     expect(process.env.PATH).toBe(saved.path);
   } finally {
     for (const [name, value] of [["PLANNOTATOR_TEST_SANDBOX", saved.sandbox], [INBOX_LOGIN_ITEM_ENV, saved.mark]] as const) {
@@ -167,79 +167,36 @@ onPosix("the real read: a shell that hangs is ended at the limit and PATH stays 
   expect(logs).toHaveLength(1);
 });
 
-test("macOS: the login item sets PATH when its plist's EnvironmentVariables has one; plutil failing can't tell", async () => {
-  const home = tempDir();
-  const plist = join(home, "Library", "LaunchAgents", "ai.plannotator.inbox.plist");
+test("macOS: the plist that started it sets PATH when its EnvironmentVariables has one; plutil failing can't tell; none there is false", async () => {
+  const dir = tempDir();
+  const job = join(dir, "job.plist");
+  const older = join(dir, "older.plist");
   const asked: string[][] = [];
   const answering = (r: { code: number; stdout?: string }): LoginRunner => async (argv) => (asked.push(argv), r);
-  const sets = (run: LoginRunner) => loginItemSetsPath({ platform: "darwin", home, run });
-  expect(await sets(answering({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: "/d", [INBOX_LOGIN_ITEM_ENV]: "1" }) }))).toBe(false);
-  expect(asked).toEqual([["/usr/bin/plutil", "-extract", "EnvironmentVariables", "json", "-o", "-", plist]]);
+  const sets = (run: LoginRunner) => loginItemSetsPath({ platform: "darwin", plists: [job, older], run });
+  expect(await sets(answering({ code: 0, stdout: "{}" }))).toBe(false);
+  expect(asked).toEqual([]);
+  // The job's file first; an older version's login item when the job's is not there.
+  writeFileSync(older, "x");
   expect(await sets(answering({ code: 0, stdout: JSON.stringify({ PATH: "/opt/custom/bin:/usr/bin", PLANNOTATOR_DATA_DIR: "/d" }) }))).toBe(true);
+  writeFileSync(job, "x");
+  expect(await sets(answering({ code: 0, stdout: JSON.stringify({ PLANNOTATOR_DATA_DIR: "/d", [INBOX_LOGIN_ITEM_ENV]: "1" }) }))).toBe(false);
+  expect(asked.map((argv) => argv.at(-1))).toEqual([older, job]);
+  expect(asked[0]!.slice(0, -1)).toEqual(["/usr/bin/plutil", "-extract", "EnvironmentVariables", "json", "-o", "-"]);
   for (const r of [{ code: 1 }, { code: 0, stdout: "" }, { code: 0, stdout: "not json" }, { code: 0, stdout: "[]" }]) expect(await sets(answering(r))).toBeNull();
   expect(await sets(async () => Promise.reject(new Error("spawn ENOENT")))).toBeNull();
+  // Not macOS (an older version's systemd unit, removed at this start): the shell is read.
+  expect(await loginItemSetsPath({ platform: "linux", plists: [job], run: answering({ code: 1 }) })).toBe(false);
 });
 
 test.skipIf(process.platform !== "darwin")("macOS, real plutil: the generated plist sets no PATH; one a person added there does", async () => {
-  const home = tempDir();
-  const item = inboxLoginItem({ platform: "darwin", home, argv: ["plannotator"], dataDir: join(home, "data"), run: async () => ({ code: 1 }) });
-  await item.add();
+  const dir = tempDir();
+  const job = join(dir, "ai.plannotator.inbox.plist");
+  writeFileSync(job, inboxLoginPlist({ argv: ["plannotator"], dataDir: join(dir, "data"), log: join(dir, "inbox.log") }));
   // The real plutil, on this test's temp files only.
-  const real: LoginRunner = async (argv) => (argv[0] === "/usr/bin/plutil" && argv.at(-1)!.startsWith(home) ? execLoginCommand(argv) : { code: 1 });
-  const sets = () => loginItemSetsPath({ platform: "darwin", home, run: real });
+  const real: LoginRunner = async (argv) => (argv[0] === "/usr/bin/plutil" && argv.at(-1)!.startsWith(dir) ? execLoginCommand(argv) : { code: 1 });
+  const sets = () => loginItemSetsPath({ platform: "darwin", plists: [job], run: real });
   expect(await sets()).toBe(false);
-  writeFileSync(item.path!, readFileSync(item.path!, "utf8").replace("<key>PLANNOTATOR_DATA_DIR</key>", "<key>PATH</key><string>/opt/custom/bin:/usr/bin</string>\n    <key>PLANNOTATOR_DATA_DIR</key>"));
+  writeFileSync(job, readFileSync(job, "utf8").replace("<key>PLANNOTATOR_DATA_DIR</key>", "<key>PATH</key><string>/opt/custom/bin:/usr/bin</string>\n    <key>PLANNOTATOR_DATA_DIR</key>"));
   expect(await sets()).toBe(true);
-});
-
-/** What `systemctl --user show plannotator-inbox.service -p Environment -p EnvironmentFiles` prints for a unit. */
-const UNIT_OWN = 'PLANNOTATOR_DATA_DIR=/home/bob/.plannotator PLANNOTATOR_INBOX_LOGIN_ITEM=1';
-const unitShow = (environment: string, files = "") => `Environment=${environment}\nEnvironmentFiles=${files}\n`;
-/** A scripted systemctl: the unit's own settings for `show`, and a manager env with the desktop's full PATH. */
-const systemctl = (asked: string[][], show: { code: number; stdout?: string } | Error): LoginRunner => async (argv) => {
-  asked.push(argv);
-  if (argv[2] === "show-environment") return { code: 0, stdout: "HOME=/home/bob\nPATH=/home/bob/.local/bin:/usr/local/bin:/usr/bin:/bin\n" };
-  if (show instanceof Error) throw show;
-  return show;
-};
-
-test("Linux: the login item sets PATH only when the unit's own Environment assigns it; an EnvironmentFile or no answer can't tell", async () => {
-  const asked: string[][] = [];
-  const sets = (show: { code: number; stdout?: string } | Error) => loginItemSetsPath({ platform: "linux", home: "/home/bob", run: systemctl(asked, show) });
-  expect(await sets({ code: 0, stdout: unitShow(UNIT_OWN) })).toBe(false);
-  expect(asked).toEqual([["systemctl", "--user", "show", "plannotator-inbox.service", "-p", "Environment", "-p", "EnvironmentFiles"]]);
-  // A drop-in's PATH, bare or quoted, among several assignments.
-  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} PATH=/opt/custom/bin:/usr/bin`) })).toBe(true);
-  expect(await sets({ code: 0, stdout: unitShow(`"PATH=/opt/my tools/bin:/usr/bin" ${UNIT_OWN}`) })).toBe(true);
-  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} $'PATH=/odd\\tdir:/usr/bin'`) })).toBe(true);
-  // ` PATH=` inside another value's quotes, or a name that merely ends in PATH, is not a PATH assignment.
-  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} "NOTE=see PATH=/x" MANPATH=/usr/share/man`) })).toBe(false);
-  // A hand-set PATH wins over an EnvironmentFile; otherwise an EnvironmentFile can't be told.
-  expect(await sets({ code: 0, stdout: unitShow(`${UNIT_OWN} PATH=/opt/custom/bin`, "/home/bob/.config/plannotator.env (ignore_errors=no)") })).toBe(true);
-  expect(await sets({ code: 0, stdout: unitShow(UNIT_OWN, "/home/bob/.config/plannotator.env (ignore_errors=yes)") })).toBeNull();
-  // systemctl failing, missing, empty or printing nothing of the unit's.
-  for (const r of [{ code: 1, stdout: "" }, { code: 0, stdout: "" }, { code: 0 }, { code: 0, stdout: "EnvironmentFiles=\n" }]) expect(await sets(r)).toBeNull();
-  expect(await sets(new Error("spawn systemctl ENOENT"))).toBeNull();
-  // The user manager's environment is never consulted.
-  expect(asked.some((argv) => argv.includes("show-environment"))).toBe(false);
-});
-
-test("Linux: a desktop session that uploaded its full PATH to the user manager before the check still gets the shell's PATH", async () => {
-  // GNOME (or `dbus-update-activation-environment --systemd --all`) changes the manager's PATH after the unit started:
-  // the service's own short PATH no longer matches it, and comparing the two kept the short PATH as if set by hand.
-  const SYSTEMD_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin";
-  const asked: string[][] = [];
-  const logs: string[] = [];
-  const env: Record<string, string | undefined> = { PATH: SYSTEMD_PATH, [INBOX_LOGIN_ITEM_ENV]: "1" };
-  const outcome = await applyLoginItemPath({
-    env,
-    platform: "linux",
-    itemSetsPath: () => loginItemSetsPath({ platform: "linux", home: "/home/bob", run: systemctl(asked, { code: 0, stdout: unitShow(UNIT_OWN) }) }),
-    readLogin: async () => ({ PATH: "/home/bob/.local/bin:/usr/local/bin:/usr/bin:/bin" }),
-    log: (line) => logs.push(line),
-  });
-  expect(outcome).toBe("applied");
-  expect(env).toEqual({ PATH: "/home/bob/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin" });
-  expect(logs).toHaveLength(1);
-  expect(logs[0]).not.toContain("/");
 });
