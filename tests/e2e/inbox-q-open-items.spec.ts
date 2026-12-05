@@ -598,8 +598,9 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     await shot('after-shift-j-ring');
 
     // Free text, typed fast and sent at once. From the row opened by keyboard, Tab passes the row's hover buttons
-    // (Archive, Snooze and its own action) before it reaches the thread.
-    const TAB_BUDGET = 30;
+    // (Archive, Snooze and its own action; the one pill before) before it reaches the thread: 20 presses as before,
+    // and the two more stops, so every walk ends where it did.
+    const TAB_BUDGET = 22;
     await openThread(t.text);
     const text = card('Spot text').getByRole('textbox');
     for (let i = 0; i < TAB_BUDGET && !(await text.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
