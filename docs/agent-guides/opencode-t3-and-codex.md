@@ -252,7 +252,11 @@ the process that shows T3's own `t3-code` tools polls; no grant needed), and ans
 (`claudeModServesThread` in `prepareT3Hook`: the mod's tag `t3:<thread>` in
 `PLANNOTATOR_SESSION_TAG`), so no command is acted on twice; it stays for a
 Claude Code without hooks modules or with the mod off. The grant remains the
-Inbox's way into a thread once T3 released its Claude.
+Inbox's way into a thread once T3 released its Claude. A code review the mod
+opened whose Claude T3 has since stopped is woken by its Send: one turn goes
+into the thread with `t3 thread send`, and the decision follows once the new
+Claude's mod holds the lease ("A mod launch in a T3 Code thread's Claude" in
+`code-review.md`, `apps/hook/server/review-t3-wake.ts`).
 
 - **Opt in / out:** `install.sh --with-t3` writes one `PreToolUse` `Bash` hook
   into `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json` (`t3-hook install`,

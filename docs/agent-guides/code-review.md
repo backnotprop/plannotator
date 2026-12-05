@@ -61,6 +61,25 @@ review. Every word a person reads here is in
     fresh lease or a running pid is "here", and a resume that takes the lease
     again is "here" at the next Send. No lease file, or no pid in it (an older
     mod; Git Bash, where `$PPID` is not a Windows pid), is never gone.
+  - **A mod launch in a T3 Code thread's Claude** (`CLAUDE_CODE_ENTRYPOINT=t3-code`
+    beside `T3CODE_THREAD_ID`, on a machine with T3's `t3` command;
+    `apps/hook/server/review-t3-wake.ts`, builds on #4163). T3 stops an idle
+    thread's Claude and starts it again for a new turn, whose mod takes the
+    lease back. While the lease's pid no longer runs, Send's presence is
+    "away" (however fresh the lease), and `ended()` stays false, so the page
+    never says the agent is gone. A Send then asks the server's `reviveAgent`
+    (both runtimes take it; only this CLI passes one; overlapping Sends share
+    one run, `oneReviveAtATime`): it puts one turn into the thread with
+    `t3 thread send` (`REVIEW_T3_WAKE_MESSAGE`, a draft the owner settles),
+    then waits for the lease to be held again, and Send asks presence again.
+    The turn goes in at most once per review, whatever the retries, double
+    clicks or tabs; only a send T3 said it did not take (no T3 server) may go
+    again. Budget inside the page's 30 s (`DECISION_SEND_TIMEOUT_MS`): the send
+    8 s (`REVIEW_T3_WAKE_SEND_MS`, the command killed then), the wait 12 s
+    (`REVIEW_T3_RETURN_WAIT_MS`); not back by then, `409 agent_away` ("Feedback
+    not sent", Retry, words kept), and a Retry waits again with no second
+    turn. A thread whose Claude runs sends nothing: Send is as before.
+    Close sends nothing (it is never refused).
   - Else, stdout on a pipe with a real parent (an agent's shell, the OpenCode
     CLI bridge): a changed parent (reparented; on Windows, a parent pid that
     no longer exists) is only a suspicion, since `plannotator review &`, nohup,

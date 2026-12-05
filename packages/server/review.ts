@@ -202,7 +202,7 @@ import { createReviewLiveRoute } from "./review-live-route";
 import type { ReviewLiveTarget } from "@plannotator/shared/review-live";
 import { refuseTailnetPeer, sessionTailnetAudience, sessionTailnetGate } from "./session-tailnet";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "@plannotator/shared/host-control";
-import { agentRefusal, type AgentPresence } from "@plannotator/shared/review-agent-gone";
+import { agentRefusal, oneReviveAtATime, type AgentPresence, type ReviveAgent } from "@plannotator/shared/review-agent-gone";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 import { isAIEndpointPath, isLongLivedAIEndpointPath, type AIEndpoints, type SessionBridge } from "@plannotator/ai";
 import { isWSL } from "./browser";
@@ -381,6 +381,12 @@ export interface ReviewServerOptions {
    * Absent: the host cannot tell, and every decision is taken as before.
    */
   agentPresence?: () => AgentPresence;
+  /**
+   * A host that can bring its stopped agent back (a T3 Code thread whose
+   * Claude T3 stopped): asked once before Send or Approve is refused, then
+   * `agentPresence` is asked again (packages/shared/review-agent-gone.ts).
+   */
+  reviveAgent?: ReviveAgent;
 }
 
 export interface ReviewServerResult {
@@ -1988,6 +1994,7 @@ export async function startReviewServer(
 
   // Decision promise
   let reviewDecided = false;
+  const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
   let resolveDecision: (result: {
     approved: boolean;
     feedback: string;
@@ -4419,7 +4426,13 @@ export async function startReviewServer(
               // draft, or answer ok for feedback nobody will receive.
               if (reviewDecided) return reviewAlreadyDecided();
               // Nobody left to receive it: keep the draft, archive nothing.
-              const refusal = agentRefusal(body, options.agentPresence);
+              // A host that can bring it back tries first, once at a time.
+              let refusal = agentRefusal(body, options.agentPresence);
+              if (refusal && reviveAgent) {
+                await reviveAgent();
+                if (reviewDecided) return reviewAlreadyDecided();
+                refusal = agentRefusal(body, options.agentPresence);
+              }
               if (refusal) return Response.json(refusal.body, { status: refusal.status });
 
               // Archive BEFORE the draft delete: a failed write keeps the

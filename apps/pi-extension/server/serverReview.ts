@@ -28,7 +28,7 @@ import { basename, dirname as dirnamePath, join as joinPath, resolve as resolveP
 import { SingleFlight } from "../generated/single-flight.ts";
 import { contentHash } from "../generated/draft.ts";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "../generated/host-control.ts";
-import { agentRefusal, type AgentPresence } from "../generated/review-agent-gone.ts";
+import { agentRefusal, oneReviveAtATime, type AgentPresence, type ReviveAgent } from "../generated/review-agent-gone.ts";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "../generated/server-session.ts";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control.ts";
 import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts";
@@ -467,6 +467,12 @@ export async function startReviewServer(options: {
 	 * draft, unarchived. Absent: every decision is taken as before.
 	 */
 	agentPresence?: () => AgentPresence;
+	/**
+	 * A host that can bring its stopped agent back: asked once before Send or
+	 * Approve is refused, then `agentPresence` is asked again (mirrors
+	 * packages/server/review.ts; no Pi host passes one today).
+	 */
+	reviveAgent?: ReviveAgent;
 }): Promise<ReviewServerResult> {
 	// The daily ping (server/daily-ping.ts): in the background, never awaited.
 	schedulePiDailyPing("review");
@@ -1990,6 +1996,7 @@ export async function startReviewServer(options: {
 	const pasteApiUrl =
 		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
 	let reviewDecided = false;
+	const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
 	let resolveDecision!: (result: {
 		approved: boolean;
 		feedback: string;
@@ -4282,7 +4289,16 @@ export async function startReviewServer(options: {
 					return;
 				}
 				// Nobody left to receive it: keep the draft, archive nothing.
-				const refusal = agentRefusal(body, options.agentPresence);
+				// A host that can bring it back tries first, once at a time.
+				let refusal = agentRefusal(body, options.agentPresence);
+				if (refusal && reviveAgent) {
+					await reviveAgent();
+					if (reviewDecided) {
+						reviewAlreadyDecided(res);
+						return;
+					}
+					refusal = agentRefusal(body, options.agentPresence);
+				}
 				if (refusal) {
 					json(res, refusal.body, refusal.status);
 					return;
