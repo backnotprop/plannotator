@@ -230,7 +230,21 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
   // Three lines beside the thread: the tag's name sits on line 1, just before the time.
   const tag = row.locator('.ib-l1 > .ib-rtag');
   await expect(tag).toHaveText('Onboarding');
-  const before = { tag: (await tag.boundingBox())!, row: (await row.boundingBox())! };
+  // Where the tag sits in its row, and the row in its group, never on the page: headless Chromium's "blocks
+  // notifications" line can arrive above the list at any moment (it waits for the load's one-time offers to settle)
+  // and push every row down about 124 px. A hover moving anything still changes these.
+  const place = () =>
+    page.evaluate((id) => {
+      const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
+      const r = rw.getBoundingClientRect();
+      const t = rw.querySelector('.ib-l1 > .ib-rtag')!.getBoundingClientRect();
+      const group = rw.closest('[role="group"]')!.getBoundingClientRect();
+      return {
+        tag: { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height },
+        row: { x: r.x, y: r.y - group.y, width: r.width, height: r.height },
+      };
+    }, threads.vivid);
+  const before = await place();
   await row.hover();
   const buttons = page.locator(`[data-row="${threads.vivid}"] > .ib-racts`);
   await expect(buttons.locator('[data-row-archive]')).toBeVisible();
@@ -248,8 +262,7 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
   expect(cut, 'line 1 pieces drawn under the buttons').toEqual([]);
   await expect(tag).toHaveCSS('opacity', '0');
   // Nothing moved, and the row still says its tag.
-  expect(await tag.boundingBox()).toEqual(before.tag);
-  expect(await row.boundingBox()).toEqual(before.row);
+  expect(await place()).toEqual(before);
   await expect(row).toHaveAccessibleName(/Onboarding/);
   // The pointer leaves: the buttons go and the tag and the time are back.
   await page.mouse.move(5, 890);

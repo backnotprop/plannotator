@@ -26,6 +26,12 @@ export interface GuideRevealTarget {
   lines?: GuideRevealLines;
 }
 
+/** A "go to this chapter" navigation event (0-based `index`; "Everything else" is the index after the last chapter). */
+export interface GuideChapterRevealTarget {
+  index: number;
+  token: number;
+}
+
 /** A reveal as the guide chain hands it to one file's renderer. */
 export interface GuideFileScrollTarget {
   filePath: string;
@@ -111,6 +117,8 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   revealFile?: GuideRevealTarget | null;
   /** `lines`: a guide `code:` link with a line; the host passes them back on `revealFile`. */
   onRevealFile?: (path: string, lines?: GuideRevealLines) => void;
+  /** A jump to a chapter from the host's own controls (a chapters menu): the chapter unfolds; the host scrolls. */
+  revealChapter?: GuideChapterRevealTarget | null;
   /** Host-owned global search: the active match is routed to its chapter so an offscreen file mounts first. */
   activeSearchMatch?: GuideActiveSearchMatch | null;
   /**

@@ -20,7 +20,8 @@
       "#search-palette": ["../../packages/inbox/search/SearchPalette.tsx"],
       "#platform-post": ["../../packages/inbox/guide/platform-post-module.d.ts"],
       "#canvas-board": ["../../packages/inbox/canvas/CanvasBoard.tsx"],
-      "@plannotator/shared/inbox/canvas/*": ["../../packages/shared/inbox/canvas/*"]
+      "@plannotator/shared/inbox/canvas/*": ["../../packages/shared/inbox/canvas/*"],
+      "@plannotator/shared/inbox/thread-pane": ["../../packages/shared/inbox/thread-pane.ts"]
     },
     "allowImportingTsExtensions": true,
     "noEmit": true

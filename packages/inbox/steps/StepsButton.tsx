@@ -22,6 +22,7 @@ import { Tip } from '../components/Tip';
 import { presenceClass, stepsAsOf, stepsButtonList, stepsButtonMark, stepsCount, stepsName, stepsWaitingNameTail, type StepsAnsweredSince } from './model';
 import { StepGlyph, StepsPie } from './StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
+import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
 export interface StepsButtonProps {
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
@@ -39,9 +40,11 @@ export interface StepsButtonProps {
    * a list they answered no longer waits, by the row's rule, so the button and the row agree.
    */
   answeredSince?: StepsAnsweredSince;
+  /** Opens the thread pane on Working on (threadPane/), when the thread offers it: an icon in the head, beside the Board's. */
+  onPane?: (() => void) | null;
 }
 
-export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince }: StepsButtonProps) {
+export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
@@ -127,6 +130,24 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
                           }}
                         >
                           <Icon name="board" size={phone ? 18 : 15} />
+                        </button>
+                      </Tip>
+                    )}
+                    {onPane && (
+                      <Tip content="Work and decisions">
+                        <button
+                          type="button"
+                          className="ib-st-card"
+                          aria-label="Work and decisions"
+                          data-steps-pane=""
+                          onClick={() => {
+                            // Focus goes into the pane, not back to this button.
+                            jumped.current = true;
+                            setOpen(false);
+                            onPane();
+                          }}
+                        >
+                          <ListCheckGlyph size={phone ? 18 : 15} />
                         </button>
                       </Tip>
                     )}

@@ -75,13 +75,18 @@ rm -rf generated/call-flow-runtime/packs
 cp -R ../../packages/shared/call-flow-runtime/packs generated/call-flow-runtime/packs
 
 # Vendor review agent modules from packages/server/ — rewrite imports for generated/ layout
-for f in agent-review-message codex-review claude-review review-findings marker-review path-utils review-skill-loader; do
+for f in agent-review-message codex-review claude-review review-findings marker-review path-utils review-skill-loader skill-dirs plugin-skill-reads plugin-skills plugin-skills-codex plugin-skills-extensions plugin-skills-opencode agent-files; do
   src="../../packages/server/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/server/%s.ts\n' "$f" | cat - "$src" \
     | sed 's|from "./vcs"|from "./review-core.ts"|' \
     | sed 's|from "./pr"|from "./pr-provider.ts"|' \
     | sed 's|from "./path-utils"|from "./path-utils.ts"|' \
     | sed 's|from "./review-skill-loader"|from "./review-skill-loader.ts"|' \
+    | sed 's|from "./skill-dirs"|from "./skill-dirs.ts"|' \
+    | sed 's|from "./plugin-skills"|from "./plugin-skills.ts"|' \
+    | sed 's|from "./plugin-skill-reads"|from "./plugin-skill-reads.ts"|' \
+    | sed 's|from "./plugin-skills-\([a-z]*\)"|from "./plugin-skills-\1.ts"|' \
+    | sed 's|from "./agent-files"|from "./agent-files.ts"|' \
     | sed 's|from "@plannotator/shared/review-workspace"|from "./review-workspace.ts"|' \
     | sed 's|from "@plannotator/shared/review-profiles"|from "./review-profiles.ts"|' \
     | sed 's|from "@plannotator/shared/agent-program"|from "./agent-program.ts"|' \
