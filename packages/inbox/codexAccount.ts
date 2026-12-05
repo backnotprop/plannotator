@@ -4,6 +4,7 @@
  * adds when it resets. No row while Codex is not found or its account could not be read.
  */
 import type { InboxCodexAccount, InboxCodexLimit } from '@plannotator/core/inbox-types';
+import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
 
 /** At this much used, the line says when the limit resets (the Accounts page's amber point). */
 export const CODEX_LIMIT_NEAR = 90;
@@ -30,10 +31,10 @@ export function codexLimitLabel(limit: InboxCodexLimit, index: number): string {
 export function codexResetText(at: string | null, now = new Date()): string | null {
   const when = at ? new Date(at) : null;
   if (!when || Number.isNaN(when.getTime())) return null;
-  const time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = clockTime(when);
   if (when.toDateString() === now.toDateString()) return time;
-  if (when.getTime() - now.getTime() < 6 * 86_400_000) return `${when.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-  return `${when.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+  if (when.getTime() - now.getTime() < 6 * 86_400_000) return `${weekdayName(when)} ${time}`;
+  return `${monthDay(when)} ${time}`;
 }
 
 export function codexAccountLine(account: InboxCodexAccount | null, now = new Date()): CodexAccountLine | null {

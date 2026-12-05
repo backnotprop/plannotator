@@ -5,6 +5,7 @@
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
+import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
@@ -14,6 +15,7 @@ import { inboxUrl } from './inboxUrl';
 import { installLinearCards } from './linearCards';
 import { inboxRefTransport } from './refTransport';
 import { applyRememberedTextSize } from './textSize';
+import { applyRememberedFont } from './inboxFont';
 import { inboxServerSync } from './theme';
 
 // The Inbox has no /api/config and no browser-agent tools: settings stay in
@@ -22,8 +24,9 @@ import { inboxServerSync } from './theme';
 // WebMCP is off.
 // No image uploads either: a comment's image would need an upload route the
 // Inbox does not have, so the composer says so instead of posting nowhere.
-// The text size this browser last showed, on the document before the first render (textSize.ts).
+// The text size and font this browser last showed, on the document before the first render (textSize.ts, inboxFont.ts).
 applyRememberedTextSize();
+applyRememberedFont();
 
 configurePlannotatorUI({
   serverSync: inboxServerSync,
@@ -93,3 +96,9 @@ if (typeof window !== 'undefined') {
   registerRefCardProvider(profileLinkCardProvider);
   registerRefCardProvider(xProfileCardProvider);
 }
+// An attached `.excalidraw` file opens as its drawing in the diagram viewer, with Excalidraw loaded only then
+// (excalidrawDrawing.ts); its drawing fonts come from the Inbox's own pack, as the canvas's do (lazyParts.tsx).
+setExcalidrawDrawing(() => {
+  (window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = '/assets/excalidraw/';
+  return import('./excalidrawDrawing').then((mod) => mod.drawExcalidraw);
+});

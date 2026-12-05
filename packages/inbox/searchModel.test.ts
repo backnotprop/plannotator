@@ -84,9 +84,9 @@ test('a no-match scope names a picked type once, with the project it was searche
 
 test('times: today, this year, another year', () => {
   const now = new Date(2026, 9, 13, 15, 0);
-  expect(searchTime(new Date(2026, 9, 13, 11, 42).toISOString(), now)).toBe('11:42 AM');
-  expect(searchTime(new Date(2026, 9, 9, 14, 3).toISOString(), now)).toBe('Oct 9');
-  expect(searchTime(new Date(2025, 8, 2, 16, 20).toISOString(), now)).toBe('Sep 2, 2025');
+  expect(searchTime(new Date(2026, 9, 13, 11, 42).toISOString(), now, 'en-US')).toBe('11:42 AM');
+  expect(searchTime(new Date(2026, 9, 9, 14, 3).toISOString(), now, 'en-US')).toBe('Oct 9');
+  expect(searchTime(new Date(2025, 8, 2, 16, 20).toISOString(), now, 'en-US')).toBe('Sep 2, 2025');
 });
 
 test('marked runs follow the marks, ignore overlaps', () => {

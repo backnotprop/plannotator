@@ -1,6 +1,6 @@
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { usePhoneHeadFit } from '../headFit';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import type { InboxPull, InboxPullLink, InboxPullStack } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
@@ -63,7 +63,7 @@ export function PullBar({ stack, pr, phone, stacked, onClose, onHide, onToast }:
   const forge = forgeName(stack);
   const repo = stack.host === 'github.com' ? stack.repo : `${stack.host}/${stack.repo}`;
   const bar = useRef<HTMLDivElement>(null);
-  usePhoneHeadFit(bar, phone, [stacked, inboxPullLabel(pr), repo, useInboxTextSize()].join('|'));
+  usePhoneHeadFit(bar, phone, [stacked, inboxPullLabel(pr), repo, useInboxTypeKey()].join('|'));
   return (
     <div ref={bar} className="ib-pr-bar ib-lp-bar">
       <PullPaneBack phone={phone} stacked={stacked} onClose={onClose} />

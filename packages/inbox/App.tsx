@@ -13,7 +13,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfStart, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfStart, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -168,7 +168,7 @@ import { adoptVoiceSettings } from './voice';
 import { useVoiceIntro, VOICE_INTRO_MIN_WORDS, VOICE_INTRO_MOMENT_MS } from './voiceIntro';
 import { SnoozeIntro } from './components/SnoozeIntro';
 import { oneTimeDialogShownThisLoad, snoozeIntroBlockedBy, useSnoozeIntro } from './snoozeIntro';
-import { useLineLatch, viewChoiceRevealClear, viewChoiceRevealLeaveCounts, viewChoiceRevealMayClaim, viewChoiceWanted, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStepsReveal, useStarReveal } from './reveal';
+import { useLineLatch, viewChoiceRevealClear, viewChoiceRevealLeaveCounts, viewChoiceRevealMayClaim, viewChoiceWanted, idleClockArmed, noteRevealThread, openThreadAsks, revealArmed, broRevealIdleCounts, broRevealLeaveCounts, grillMeTipIdleCounts, grillMeTipLeaveCounts, REVEAL_TIMES, starRevealLeaveCounts, useBoardReveal, useLineReveal, useStarReveal } from './reveal';
 import { useIdleClock } from './idleClock';
 import { launchTipDue } from './compose/launchTip';
 import { useLaunchTipClaim } from './data/actions/launchTip';
@@ -228,7 +228,7 @@ import { ListColumnEdge } from './shell/ListColumnEdge';
 import { backTo, settleLanding } from './history';
 import { adoptSavedTheme, useInboxThemePick } from './theme';
 import { adoptSavedReviewSettings } from './reviewAnalysis';
-import { adoptSavedTextSize } from './textSize';
+import { adoptSavedType } from './inboxFont';
 import { adoptSavedFavicon, chooseFavicon, useInboxFavicon, useInboxFaviconBadgeHref, useInboxFaviconHref } from './faviconChoice';
 import { adoptSavedReactions, hearReactionsEvent, onSavedReactionsFailed, reactionsReadMark } from './reactions';
 import type { SettingsSection } from './settingsRoute';
@@ -258,7 +258,6 @@ import { BoardIntro } from './board/BoardIntro';
 import { BroIntro } from './components/BroIntro';
 import { GrillMeTip } from './components/GrillMeTip';
 import { ListViewIntro } from './components/ListViewIntro';
-import { ChecklistIntro } from './steps/ChecklistIntro';
 import { RulesIntro } from './components/RulesIntro';
 import { useRoutinesReveal } from './components/useRoutinesReveal';
 import { revealFeatureSave } from './revealSaves';
@@ -284,7 +283,8 @@ import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
-import { inboxTabCount, setAppBadge, useTabCount } from './tabCount';
+import { inboxTabCount, setAppBadge, useOpenThreadName, useTabCount } from './tabCount';
+import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
@@ -423,7 +423,7 @@ function Inbox() {
   const faviconBadgeHref = useInboxFaviconBadgeHref();
   const faviconInUse = useInboxFavicon();
   const tabCount = useMemo(() => (latest ? inboxTabCount(latest.sections) : 0), [latest]);
-  useTabCount(tabCount, faviconHref, faviconBadgeHref);
+  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(route.thread ?? null));
   // The installed app's badge is shared by every window: only a window that has read a list writes it.
   useEffect(() => {
     if (latest) setAppBadge(tabCount);
@@ -1113,7 +1113,7 @@ function Inbox() {
       const sidebarMark = sidebarLayoutReadMark();
       const next = await (takeSettingsAtLoad() ?? inboxApi.settings());
       adoptSavedTheme(next.theme);
-      adoptSavedTextSize(next.text_size);
+      adoptSavedType(next);
       adoptSavedFavicon(next.favicon);
       adoptSavedReactions(next.reactions, next.reactions_rev, reactionsMark);
       adoptSavedRows(next.rows, next.rows_rev, mark);
@@ -1832,14 +1832,13 @@ function Inbox() {
     trackLook(threadId, look);
   });
 
-  // When the list on screen catches up as the route changes (settle.ts).
-  // Another page or folder: the list there is drawn as it is now. A thread
-  // opening, or replacing another: nothing moves (a slide still playing
-  // stops). The thread closing: the person's own reads and actions settle, a
-  // beat after the list has widened (at once under reduced motion, with no
-  // slide); where the thread covered the list, COVERED_LIST_SETTLES decides.
-  // After a keyboard close, focus that the closed pane took with it goes to
-  // the thread's row.
+  // When the list on screen catches up as the route changes (settle.ts). Another page or folder: the list there is
+  // drawn as it is now. A thread opening, or replacing another: nothing moves (a slide still playing stops). The
+  // thread closing: the person's own reads and actions settle, a beat after the list has widened (at once under
+  // reduced motion, with no slide); where the thread covered the list, COVERED_LIST_SETTLES decides. After a
+  // keyboard close, focus that the closed pane took with it goes to the thread's row. A close is timed with the
+  // debug log on (pn:list-back, perfMarks.ts): from the route's change to the next frame drawn after this commit,
+  // the list's swap back to the wide rows included.
   const lastRoute = useRef({ page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread });
   /** The docked sidebar is held closed beside a file (#1871); the close gives it back, so the settle waits for its spring. */
   const sidebarHeldNow = useRef(false);
@@ -1863,6 +1862,7 @@ function Inbox() {
     }
     const closed = before.thread;
     if (!closed) return;
+    perfListBack();
     // Closed by clicking Inbox: the refresh's read is adopted whole (refreshInbox), so nothing settles here.
     if (refreshPending.current) {
       closing.current = null;
@@ -2359,11 +2359,10 @@ function Inbox() {
   // A window too narrow for two panes (an iPad in portrait, a narrow desktop window): the pane on top covers the one under it (stack.ts).
   // The docked sidebar folded on screen for room, the person's choice unchanged (‹ Inbox from a file, leaving full screen, Open to the side): panes/sidebarHold.ts.
   const { held: sidebarHeld, setHeld: setSidebarHeld, holdIfTight: holdSidebarIfTight } = useSidebarHold(rootRef, routeRef, route, windowPanes.columns, sidebarOpen);
-  // The thread in full screen (a click on the list column's edge, or Enter on it): the sidebar and the list hide, without
-  // writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a
-  // notification, a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts
-  // as full screen (`full` below), so widening it again returns to full screen.
-  const [threadFull, setThreadFull] = useState(false);
+  // The thread in full screen (a click on the list column's edge, or Enter on it; a thread's own tab opens in it, threadTab.ts): the sidebar and the
+  // list hide, without writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a notification,
+  // a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts as full screen (`full` below), so widening it returns to it.
+  const [threadFull, setThreadFull] = useThreadTabFull(route.thread ?? null);
   useEffect(() => {
     if (!route.thread) setThreadFull(false);
   }, [route.thread]);
@@ -3754,17 +3753,6 @@ function Inbox() {
     on: settings?.board?.on === true,
     onBoardOn: () => setSettings((current) => (current ? { ...current, board: { on: true } } : current)),
   });
-  // The Checklist reveal (approval "inbox-checklist-reveal"): the Board's moment; the claim only stamps it, then
-  // ChecklistIntro offers it.
-  const stepsReveal = useStepsReveal({
-    due: lineLatch?.next === 'steps',
-    listLoaded: lineLatch !== null,
-    firstRun,
-    ...revealAt,
-    idle: pageIdle,
-    on: settings?.steps?.on === true,
-    onStepsOn: () => setSettings((current) => (current ? { ...current, steps: { on: true } } : current)),
-  });
   // The Bro mode offer (approval "bro-mode"), registered with the line (approval "inbox-one-time-dialogs"; reveal.ts
   // `useLineReveal`): the queue gives it to heavy use only, never on day 0 or 1. Its moment: back on the list from a
   // thread whose last agent message has 150 words or more, after 20 s or more on it (`broRevealLeaveCounts`). The claim
@@ -3880,7 +3868,7 @@ function Inbox() {
   // The "Star the repo" ask (approval "star-ask"): beside the line, never in its order (settings `reveal.aside`), at the
   // same calm moment (a thread read and left, 60 s into the page) while no other reveal is showing or claiming; its
   // claim runs the already-starred check, then the corner card shows.
-  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, stepsReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
+  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
   const starReveal = useStarReveal({
     due: lineLatch?.aside.includes('star') === true,
     listLoaded: lineLatch !== null,
@@ -3932,8 +3920,6 @@ function Inbox() {
     snoozeIntro.stage !== 'claimed' &&
     boardReveal.stage !== 'open' &&
     boardReveal.stage !== 'claimed' &&
-    stepsReveal.stage !== 'open' &&
-    stepsReveal.stage !== 'claimed' &&
     broReveal.stage !== 'open' &&
     broReveal.stage !== 'claimed' &&
     agentRulesReveal.stage !== 'open' &&
@@ -4386,7 +4372,7 @@ function Inbox() {
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
   const offerLinesFree = linesFree && ![codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'open' || stage === 'claimed');
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
-  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, stepsReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
+  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
     (stage) => stage === 'claimed' || stage === 'open',
   );
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
@@ -5751,16 +5737,6 @@ function Inbox() {
       )}
       {reviewWelcome.stage === 'open' && <ReviewWelcome fullInbox={settings?.full_inbox?.on === true} phone={phone} onClose={reviewWelcome.close} />}
       {codeReviewOffer.stage === 'open' && <CodeReviewOfferOpen phone={phone} close={codeReviewOffer.close} onTurnOn={() => turnOnFromReveal('code_review', codeReviewOffer.close)} />}
-      {stepsReveal.stage === 'open' && (
-        <ChecklistIntro
-          phone={phone}
-          onClose={() => {
-            void inboxApi.revealNotNow('steps');
-            stepsReveal.close();
-          }}
-          onTurnOn={() => turnOnFromReveal('steps', stepsReveal.close)}
-        />
-      )}
       {agentRulesReveal.stage === 'open' && (
         <RulesIntro
           phone={phone}
@@ -6019,7 +5995,7 @@ function Inbox() {
             onForward={forwardTour}
             nudge={tourNudge}
             onSkip={() => dispatchTour({ type: 'next' }, { focusCoach: true })}
-            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
+            onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'appearance' })}
             settingsReady={settings !== null || settingsReadFailed}
           />
         </div>

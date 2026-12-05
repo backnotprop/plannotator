@@ -107,7 +107,7 @@ import {
   launchGroups,
   projectWithAgent,
   type LaunchHistory,
-  type MachineLaunchProject,
+  type MachineLaunchProject, type ComposeProjectRequest,
 } from './model';
 import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
@@ -126,7 +126,7 @@ import { useImeCancelHold } from '../shortcuts/imeCancelHold';
 /** How long after the last keystroke a pasted link is read. */
 const REVIEW_LINK_PAUSE_MS = 300;
 
-export interface ComposeRequest {
+export interface ComposeRequest extends ComposeProjectRequest {
   /** A draft to reopen (the Drafts page). */
   draft?: DraftView | null;
   /** Words the message starts with (the tour's suggested request). */
@@ -230,7 +230,7 @@ export interface ComposeDialogProps {
 }
 
 export function ComposeDialog(props: ComposeDialogProps) {
-  const { request, phone, current, lastSent, home, transport } = props;
+  const { request, phone, lastSent, home, transport } = props, current = request.project ?? props.current;
   // New review keeps no draft: its words are a few, and what it reviews is chosen again in a moment.
   const box = request.review ?? null;
   const keepsDrafts = (transport?.drafts ?? true) && !box;

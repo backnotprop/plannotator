@@ -10,10 +10,12 @@
  *   inbox-launch-codex.ts              Codex (`codex app-server`, one process per thread, owned by the Inbox)
  *   inbox-launch-codex-permission.ts   Codex's approval requests on the permission card
  *   inbox-launch-opencode.ts           OpenCode 2 (`opencode2 serve`, one per session, owned by the Inbox)
+ *   inbox-launch-vibe.ts               Mistral Vibe (`vibe-acp`, one process per session, owned by the Inbox)
+ *   inbox-launch-vibe-permission.ts    Mistral Vibe's approval requests on the permission card
  *   inbox-launch-t3.ts                 Any of them started in T3 Code instead (`t3 thread start`, a thread T3 owns)
  *
- * The engine holds `{ "claude-code": claude, pi, codex, opencode }`, and T3 Code's apart: it is no agent of
- * its own, it runs a launch that asked for T3 Code ("Start new agents in"). Adding an agent is one host
+ * The engine holds `{ "claude-code": claude, pi, codex, opencode, "mistral-vibe": vibe }`, and T3 Code's apart: it is
+ * no agent of its own, it runs a launch that asked for T3 Code ("Start new agents in"). Adding an agent is one host
  * file and its entry there. No host reads another host's state, and nothing
  * outside a host names its CLI.
  */

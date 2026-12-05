@@ -27,6 +27,7 @@ import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
+import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
 
 export interface ThreadSlotProps {
@@ -112,7 +113,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
-      {threadId && thread && ready && (
+      {threadId && thread && ready && withCoordinator({ thread, phone, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
             <>
@@ -292,7 +293,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
             closeByPerson({ ...routeRef.current, file: null });
           }}
         />
-      )}
+      ))}
       </RegionBoundary>
     </DiagramThreadScope>
   );
