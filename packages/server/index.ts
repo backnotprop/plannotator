@@ -170,6 +170,14 @@ export interface ServerOptions {
    * Default false, so an unknown host is never offered a row that loses text.
    */
   approvalNotesSupported?: boolean;
+  /**
+   * Claude Code's own plan dialog gives the final approval (config.json
+   * `planApproval: "native"`, #4237): Approve hands the plan on to it, so the
+   * permission mode picked here would not apply. Advertised on /api/plan as
+   * `nativePlanApproval: true`, which hides the tab's permission mode picker
+   * and its first-run setup. Set by the Claude Code hosts only; absent reads as false.
+   */
+  nativePlanApproval?: boolean;
 }
 
 /** What `updatePlan` did with a revised plan pushed into the open review. */
@@ -250,6 +258,7 @@ export async function startPlannotatorServer(
 ): Promise<ServerResult> {
   const { origin, htmlContent, permissionMode, sharingEnabled = true, shareBaseUrl, pasteApiUrl, onReady, mode, customPlanPath, planFilePath } = options;
   const approvalNotesSupported = options.approvalNotesSupported === true;
+  const nativePlanApproval = options.nativePlanApproval === true;
   // `plan`, its slug, file trust and version diff are `let`: a host with
   // `planRevisions` pushes revised plans into the open review (updatePlan).
   let plan = options.plan;
@@ -552,7 +561,7 @@ export async function startPlannotatorServer(
                 ...getUpdateAdvert(origin, { exposed: isRemote }),
               });
             }
-            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
+            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, ...(nativePlanApproval ? { nativePlanApproval: true } : {}), sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
           }
 
           // API: The live plan revision (open reviews that receive revised plans)

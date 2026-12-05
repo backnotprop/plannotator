@@ -42,6 +42,8 @@ To keep only the `plannotator` tool out of Claude's tool list and leave the rest
 
 To turn off plan review and keep everything else, set `PLANNOTATOR_PLAN_REVIEW=0` or add `{ "planReview": false }` to `~/.plannotator/config.json`. Claude Code then shows its own plan approval dialog. That dialog offers "Yes, clear context" only when `showClearContextOnPlanAccept` is `true` in Claude Code's settings (it is hidden by default since Claude Code 2.1.81). This helps when you drive Claude Code from a device that can't open the review in a browser. Code review, annotate, the `plannotator` tool and the Inbox work as before. Restart Claude Code after you change it.
 
+To keep Plannotator's review and still start the plan with a clear context, set `PLANNOTATOR_PLAN_APPROVAL=native` or add `{ "planApproval": "native" }` to `~/.plannotator/config.json`. You review, annotate and request changes in Plannotator as usual. When you approve, Claude Code shows its own plan dialog, and you confirm the plan there, with "Yes, clear context" among its options when `showClearContextOnPlanAccept` is `true`. Plannotator shows no permission mode in this setup, because you pick it in Claude Code's dialog. Restart Claude Code after you change it.
+
 ## The classic hook
 
 Without the mod, Plannotator uses Claude Code's hooks system. When Claude calls `ExitPlanMode`, a `PermissionRequest` hook intercepts the call and opens the Plannotator UI.
