@@ -56,6 +56,7 @@ import {
   resolveDefaultDiffType,
   resolveDefaultDiffTypeFor,
   resolveInboxLaunch,
+  resolveInboxMcpCommand,
   DEFAULT_GUIDE_SHARE_URL,
   __setConfigLockTimingsForTest,
   __setConfigSaveMergeWindowHookForTest,
@@ -2281,5 +2282,52 @@ describe("loadConfig reads config.json and state.json only when they change", ()
       expect(loadConfig().displayName).toBe("Ada");
       expect(loadConfig().inboxTour?.version).toBe(2);
     });
+  });
+});
+
+describe("resolveInboxMcpCommand (the agents' MCP command override)", () => {
+  // The failures this guards: a wrapper that is set but not written (agents bypass it), a malformed value written
+  // into every agent's config, or the config file winning over the env var that the app hosting the Inbox set.
+  const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+
+  test("unset: null, so the Inbox writes its own `inbox mcp`", () => {
+    expect(resolveInboxMcpCommand({}, {})).toBeNull();
+    expect(resolveInboxMcpCommand({}, { PLANNOTATOR_INBOX_MCP_COMMAND: "  " })).toBeNull();
+  });
+
+  test("config.json: argv of 1 to 4 strings, the first an absolute path; anything else counts as unset", () => {
+    expect(resolveInboxMcpCommand({ inboxMcpCommand: WRAP }, {})).toEqual({ command: WRAP, source: "config" });
+    expect(resolveInboxMcpCommand({ inboxMcpCommand: ["/opt/wrap"] }, {})).toEqual({ command: ["/opt/wrap"], source: "config" });
+    for (const bad of [[], ["wrap"], ["./wrap"], ["/a", "b", "c", "d", "e"], ["/a", ""], ["/a", 1], ["/a", "line\nbreak"], "/opt/wrap", null]) {
+      expect([bad, resolveInboxMcpCommand({ inboxMcpCommand: bad as never }, {})]).toEqual([bad, null]);
+    }
+  });
+
+  test("PLANNOTATOR_INBOX_MCP_COMMAND: a JSON array or one absolute path (spaces kept), and it wins over config.json", () => {
+    const config = { inboxMcpCommand: ["/from/config"] };
+    expect(resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: JSON.stringify(WRAP) })).toEqual({ command: WRAP, source: "env" });
+    const spaced = "/Users/me/Library/Application Support/wrap/inbox";
+    expect(resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: ` ${spaced} ` })).toEqual({ command: [spaced], source: "env" });
+    // Invalid: it does not decide, so config.json does.
+    for (const bad of ["wrap", "[\"wrap\"]", "[\"/a\",", "[]", "{\"command\":\"/a\"}"]) {
+      expect([bad, resolveInboxMcpCommand(config, { PLANNOTATOR_INBOX_MCP_COMMAND: bad })]).toEqual([bad, { command: ["/from/config"], source: "config" }]);
+    }
+  });
+
+  test("an invalid value is said once per process, on one line, then ignored", () => {
+    const writes: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write);
+    try {
+      const env = { PLANNOTATOR_INBOX_MCP_COMMAND: "relative/wrap\nPlannotator session ready" };
+      for (let i = 0; i < 3; i++) expect(resolveInboxMcpCommand({ inboxMcpCommand: ["once/relative"] }, env)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    const said = writes.filter((line) => line.includes("PLANNOTATOR_INBOX_MCP_COMMAND") || line.includes("inboxMcpCommand"));
+    expect(said).toHaveLength(2);
+    for (const line of said) expect(line.slice(0, -1)).not.toContain("\n");
   });
 });

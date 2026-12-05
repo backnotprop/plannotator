@@ -136,6 +136,7 @@ import {
   resolveExperimental,
   savedExperimental,
   parseInboxToolEnv,
+  resolveInboxMcpCommand,
   resolveInboxPhones,
   resolveInboxPublicUrl,
   resolveInboxTool,
@@ -3061,6 +3062,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { results, ...(await agentsModel()) };
   };
 
+  /** The stdio MCP entry every connect path writes, and where it comes from: "default", or an override's "config" / "env". */
+  const mcpEntryState = () => {
+    const override = resolveInboxMcpCommand(loadConfig(), agentEnvironment.env);
+    return { command: override?.command ?? [...selfCommand, "inbox", "mcp"], source: override?.source ?? "default" };
+  };
+
   /** The agent tool knob per host: the effective value, and whether the env var decides it. */
   const inboxToolState = () => {
     const config = loadConfig();
@@ -4643,8 +4650,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     port,
     url: baseUrl,
     mcp_url: `http://127.0.0.1:${port}/mcp`,
-    /** The stdio MCP entry as argv: `<this CLI> inbox mcp`. */
+    /**
+     * This CLI as argv, `<this CLI> inbox mcp`: the window builds the commands it shows people from it (the connect
+     * prompt, Help, feedback), so an override never changes it.
+     */
     mcp_command: [...selfCommand, "inbox", "mcp"],
+    /** What the connect step writes into agents' entries: `mcp_command`, or the override (`inboxMcpCommand`). */
+    mcp_entry: mcpEntryState(),
     home: homedir(),
     data_dir: dataDir,
     inbox_tool: inboxToolState(),

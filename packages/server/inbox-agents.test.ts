@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadConfig } from "@plannotator/shared/config";
+import { loadConfig, saveConfig } from "@plannotator/shared/config";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import {
   agentHomeAllowed,
@@ -608,6 +608,47 @@ describe("Pi and OpenCode with Plannotator's extension or plugin: the tool switc
   });
 });
 
+describe("an MCP command override (inboxMcpCommand, PLANNOTATOR_INBOX_MCP_COMMAND)", () => {
+  // The failures this guards: an agent connected around the wrapper the person (or the app hosting the Inbox) set,
+  // an entry that runs the wrapper taken for someone else's and never written again, or one uninstall leaves behind.
+  const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+  const cursorEntry = () => JSON.parse(readFileSync(join(fake.home, ".cursor", "mcp.json"), "utf8")).mcpServers["plannotator-inbox"];
+
+  test("config.json's command is what every connect path writes and records, and uninstall removes it", async () => {
+    saveConfig({ inboxMcpCommand: WRAP });
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    const report = await connect();
+    expect(report.added.sort()).toEqual(["codex", "cursor"]);
+    expect(adds()).toEqual([{ name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...WRAP] }]);
+    expect(cursorEntry()).toEqual({ command: WRAP[0], args: WRAP.slice(1) });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: WRAP });
+    expect((await connect()).already.sort()).toEqual(["codex", "cursor"]);
+    expect(adds()).toHaveLength(1);
+
+    const plan = planInboxAgentRemoval(dataDir, environment(), OURS);
+    expect(plan.items).toHaveLength(2);
+    for (const item of plan.items) expect(await item.apply()).toBeNull();
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "absent" });
+    // The file Plannotator created holds nothing else, so it goes with the entry.
+    expect(existsSync(join(fake.home, ".cursor", "mcp.json"))).toBe(false);
+  });
+
+  test("the env var wins over config.json, and an entry already running the override (no record) is found, not foreign", async () => {
+    saveConfig({ inboxMcpCommand: ["/from/config"] });
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    writeFileSync(join(fake.home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { "plannotator-inbox": { command: WRAP[0], args: WRAP.slice(1) } } }));
+    const report = await connect({ PLANNOTATOR_INBOX_MCP_COMMAND: JSON.stringify(WRAP) });
+    expect(report.foreign).toEqual([]);
+    expect(report.already).toEqual(["cursor"]);
+    expect(readInboxAgents(dataDir).agents.cursor?.state).toBe("found");
+
+    mkdirSync(join(fake.home, ".kiro", "settings"), { recursive: true });
+    await connect({ PLANNOTATOR_INBOX_MCP_COMMAND: JSON.stringify(WRAP) });
+    expect(JSON.parse(readFileSync(join(fake.home, ".kiro", "settings", "mcp.json"), "utf8")).mcpServers["plannotator-inbox"]).toEqual({ command: WRAP[0], args: WRAP.slice(1) });
+  });
+});
+
 describe("later runs", () => {
   test("an agent installed since the first run is connected, and said once as new", async () => {
     fake.install("codex");
@@ -673,6 +714,23 @@ describe("an entry Plannotator added, once its command changed", () => {
     const calls = fake.calls().length;
     const report = await connectAs(OLD);
     expect(report.updated).toBeUndefined();
+    expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
+  });
+
+  test("with an MCP command override set, a stale entry is rewritten to the override, and then left alone", async () => {
+    const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    await connectAs(OLD);
+    saveConfig({ inboxMcpCommand: WRAP });
+    const report = await connectAs(SELF);
+    expect(report.updated).toEqual(["codex", "cursor"]);
+    expect(fake.calls().slice(-1)).toEqual([{ name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...WRAP] }]);
+    expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers["plannotator-inbox"]).toEqual({ command: WRAP[0], args: WRAP.slice(1) });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: WRAP });
+    // The override's own program is not on disk either, but the entry already runs it: never taken out again.
+    const calls = fake.calls().length;
+    expect((await connectAs(SELF)).updated).toBeUndefined();
     expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
   });
 
