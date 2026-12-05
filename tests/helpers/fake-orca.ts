@@ -33,6 +33,14 @@ export interface FakeOrcaState {
   repos: { id: string; displayName: string; path: string }[];
   /** `agent launch` answers with this refusal code instead. */
   refuseLaunch?: string;
+  /**
+   * `orca worktree list --repo id:<repo> --json`'s workspaces, by project id (Orca's CLI reference documents the
+   * call; the fields of its answer are not in this repo, so these are the stand-in's guess: `id`, `path`, `branch`,
+   * `displayName`). `agent launch --worktree id:<id>` selects one of them.
+   */
+  worktrees?: Record<string, { id: string; path: string; branch?: string; displayName?: string }[]>;
+  /** `worktree list` answers after this many ms. */
+  worktreeDelayMs?: number;
   /** The chats and terminal agents Orca knows, by their Orca session id; `open`: open in a workspace now; `state`: its place's (AgentStatusState, src/shared/agent-status/contracts/agent-status-types.ts), "done" when absent. */
   chats?: Record<string, { kind: "chat" | "terminal"; open: boolean; state?: "working" | "blocked" | "waiting" | "done" }>;
   /** The chats `agent launch` made, by its `--retry-launch` id (kept by the stand-in). */
@@ -99,6 +107,13 @@ if (command === "status") {
 }
 if (!state.running) refuse("runtime_unavailable", "Orca isn't running right now.");
 if (command === "repo list") out({ id: "x", ok: true, result: { repos: state.repos }, _meta: { runtimeId: "r1" } });
+if (command === "worktree list") {
+  // A slow Orca: the answer comes after this long (a wait, not a busy loop).
+  if (state.worktreeDelayMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.worktreeDelayMs);
+  const repo = (flag("repo") || "").replace(/^id:/, "");
+  if (!state.repos.some((r) => r.id === repo)) refuse("selector_not_found", "No project matches id:" + repo);
+  out({ id: "x", ok: true, result: { worktrees: (state.worktrees || {})[repo] || [] }, _meta: { runtimeId: "r1" } });
+}
 if (argv[0] === "repo" && argv[1] === "add") {
   const repo = { id: "repo-" + (state.repos.length + 1), displayName: flag("path").split("/").pop(), path: flag("path") };
   state.repos.push(repo);
@@ -110,7 +125,8 @@ if (argv[0] === "agent" && argv[1] === "launch") {
   for (const a of argv.slice(2)) if (a.startsWith("--") && !allowed.has(a.slice(2))) refuse("invalid_argument", "Unknown flag " + a);
   if (flag("effort") !== undefined && flag("model") === undefined) refuse("invalid_argument", "--effort requires --model");
   const worktree = flag("worktree") ?? "";
-  if (!worktree.startsWith("path:") || !state.repos.some((r) => r.path === worktree.slice(5))) refuse("selector_not_found", "No workspace matches " + worktree);
+  const byId = worktree.startsWith("id:") && Object.values(state.worktrees || {}).some((list) => list.some((w) => w.id === worktree.slice(3)));
+  if (!byId && (!worktree.startsWith("path:") || !state.repos.some((r) => r.path === worktree.slice(5)))) refuse("selector_not_found", "No workspace matches " + worktree);
   if (state.refuseLaunch) {
     // The host's refusal. With --retry-launch the CLI reads every call as a replay (agent-launch-request.ts:
     // replayed = launch.operationId !== undefined), and agent-launch-replay-refusal.ts maps a replay's

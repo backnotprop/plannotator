@@ -33,6 +33,24 @@ public enum ReplyQuoteRules {
     return Arrow(quote: quoted ? .some(nil) : nil, aim: aim)
   }
 
+  /// What a quote's line shows for a diagram's part quoted into a reply (the window's `inboxDiagramPartQuoteShown`,
+  /// packages/core/inbox-diagram-part-quote.ts): "Part · Drawing", each title on one line, not the ids and file the
+  /// agent gets. nil for any other words, which the line shows in quotes.
+  public static func diagramPart(_ words: String) -> String? {
+    guard let match = words.wholeMatch(of: partQuote) else { return nil }
+    let titles = [1, 2].map { i in
+      (match.output[i].substring.map(String.init) ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    let (part, drawing) = (titles[0], titles[1])
+    if part.isEmpty { return drawing.isEmpty ? nil : drawing }
+    return drawing.isEmpty ? part : "\(part) · \(drawing)"
+  }
+
+  /// The words a quote's line shows: a diagram's part as "Part · Drawing", any other words in quotes.
+  public static func shownWords(_ words: String) -> String {
+    diagramPart(words) ?? "“\(words)”"
+  }
+
   /// A person's reply body without the lead the Inbox wrote: at its start, or right after the store's first line
   /// ("Answered 1 question.", "Did 1 action item."). The body as it is when there is none (`withoutInboxReplyQuoteLead`).
   public static func withoutLead(_ body: String) -> String {
@@ -109,6 +127,15 @@ public enum ReplyQuoteRules {
     let pattern = "Replying to (?:these words in )?\(whose)(?: from [^\\n]{1,40})? \\((msg_[A-Za-z0-9]+)\\)(?::\\n(?:>[^\\n]*(?:\\n|$))+|\\.(?:\\n|$))"
     // A literal pattern: it compiles.
     return try! Regex(pattern)
+  }()
+
+  // The whole of what `inboxDiagramPartQuote` writes: a title may hold line breaks, so the part's runs to the last
+  // " (id)" line end before the drawing's line, the drawing's to its asset or file line, or the end. Unicode scalars,
+  // as the window's pattern reads (a "\r\n" is two, not one Character).
+  nonisolated(unsafe) private static let partQuote: Regex<AnyRegexOutput> = {
+    let pattern = "(?:panel|section|group|link): ([\\s\\S]*) \\([^\\n]*\\)\\n(?:Connection: [^\\n]*\\n)?Diagram: ([\\s\\S]*?)(?:\\nAsset: [^\\n]*)?(?:\\nDiagram file: [\\s\\S]*)?"
+    // A literal pattern: it compiles.
+    return try! Regex(pattern).matchingSemantics(.unicodeScalar)
   }()
 
   nonisolated(unsafe) private static let firstSentence: Regex<AnyRegexOutput> = try! Regex("^(?:Answered|Skipped|Did|Couldn't do) \\d+ [^\\n]*\\.\\n\\n")

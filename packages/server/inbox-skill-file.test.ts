@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { PICTURE_IT_SKILL } from "@plannotator/core/picture-it-skill";
 import { CREATE_ROUTINE_SKILL } from "@plannotator/core/create-routine-skill";
 import { INBOX_REVIEW_SKILLS } from "@plannotator/core/inbox-review";
-import { inboxSkillsRoute } from "./inbox-skills";
+import { SWARM_SKILL } from "@plannotator/core/swarm-skill";
+import { inboxSkillsBlockFor, inboxSkillsRoute } from "./inbox-skills";
 import { INBOX_SKILL_FILE_MAX_BYTES } from "./inbox-skill-file";
 
 type Json = Record<string, any>;
@@ -54,7 +55,7 @@ function world() {
   // Not in any skill folder: a SKILL.md beside the home, and a project's own skill.
   write(join(root, "outside-skill", "SKILL.md"), "# Outside\n\nNever read.\n");
   write(join(root, "project", ".claude", "skills", "project-only", "SKILL.md"), "# Project\n");
-  const read = async (name: string, headers: Record<string, string> = { "Sec-Fetch-Site": "same-origin" }, method = "GET", switches: { codeReview?: boolean; routines?: boolean } = {}) => {
+  const read = async (name: string, headers: Record<string, string> = { "Sec-Fetch-Site": "same-origin" }, method = "GET", switches: { codeReview?: boolean; routines?: boolean; swarm?: boolean } = {}) => {
     const req = new Request(`http://127.0.0.1/api/inbox/skills/file?name=${encodeURIComponent(name)}`, { method, headers });
     const response = inboxSkillsRoute(req, new URL(req.url), switches)!;
     return { status: response.status, cache: response.headers.get("cache-control"), body: (await response.json()) as Json };
@@ -117,6 +118,20 @@ test("every built-in is found by its name whatever the Code review and Routines 
   }
   write(join(w.claude, review.name, "SKILL.md"), "# Mine\n");
   expect((await w.read(review.name, undefined, undefined, { codeReview: false })).body).toEqual({ found: true, name: review.name, source: "own", root: "claude", text: "# Mine\n" });
+});
+
+test("the hidden /swarm is found only while Swarm is on, and a message that named it still opens the copy it carried", async () => {
+  const w = world();
+  for (const switches of [{}, { swarm: false }]) expect((await w.read(SWARM_SKILL.name, undefined, undefined, switches)).body).toEqual({ found: false });
+  expect((await w.read(SWARM_SKILL.name, undefined, undefined, { swarm: true })).body).toEqual({ found: true, name: "swarm", source: "plannotator", root: "plannotator", text: SWARM_SKILL.body });
+  // What the window opens when no computer has it (data/skillFile.ts, skillFileOpen.dom.test.tsx): the message's own
+  // skills block, which carried the instructions when it was sent while Swarm was on.
+  const block = inboxSkillsBlockFor(["swarm"], { codeReview: false, routines: false, diagrams: true, swarm: true }, { discovered: () => [], read: () => null });
+  expect(block).toContain("--- BEGIN SKILL INSTRUCTIONS: swarm ---");
+  expect(block).toContain(SWARM_SKILL.body);
+  // The person's own skill named swarm is theirs, switch or not.
+  write(join(w.claude, "swarm", "SKILL.md"), "# My swarm\n");
+  expect((await w.read("swarm")).body).toEqual({ found: true, name: "swarm", source: "own", root: "claude", text: "# My swarm\n" });
 });
 
 test("another site is refused, and only GET reads", async () => {

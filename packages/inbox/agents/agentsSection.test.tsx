@@ -206,6 +206,23 @@ const surface = () => document.querySelector<HTMLElement>('[data-agents-surface]
 const names = (scope: ParentNode) => [...scope.querySelectorAll('.ib-name')].map((el) => el.textContent);
 const mark = (id: string) => document.querySelector<HTMLElement>(`[data-agent-mark="${id}"]`)!;
 
+test.skipIf(!hasDom)('the sections read Starred, Agents, Tags, Projects, and the keyboard meets them in that order', () => {
+  setInboxAgents([group([agent('ses_s1', { label: 'Dock scheduler retries' })], SELF)]);
+  const pin = { ...threadRow('thr_pin', 'ses_s1', 'Month-end close totals'), project: { id: 'prj_ledger', name: 'ledger' } } as InboxListRow;
+  const release = { id: 'ini_release', name: 'Release', created_at: '2026-11-09T09:00:00.000Z', created_by: 'person', updated_at: '2026-11-09T09:00:00.000Z', deleted_at: null } as never;
+  const tags = { tags: [release], waiting: new Map(), shown: true, tagId: null, onOpen: noop, onCreate: async () => null, onRename: async () => true, onDelete: noop };
+  mount(<Sidebar {...sidebarProps({ machines: machinesModel(null), pins: [pin], tags })} />);
+  const headers = [...document.querySelectorAll<HTMLElement>('[data-sidebar-section]')];
+  expect(headers.map((h) => h.getAttribute('data-sidebar-section'))).toEqual(['pinned', 'agents', 'tags', 'projects']);
+  // Tab follows the page's order: every control of Agents comes before Tags' heading, and every one of Tags' before Projects'.
+  const tagsHeader = headers[2]!;
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const agentControls = [...document.querySelectorAll<HTMLElement>('[data-agents-section] button, [data-agents-head] button')];
+  expect(agentControls.length).toBeGreaterThan(0);
+  for (const control of agentControls) expect(before(control, tagsHeader)).toBe(true);
+  for (const control of document.querySelectorAll<HTMLElement>('[data-tags-section] button')) expect(before(control, headers[3]!)).toBe(true);
+});
+
 test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine a quiet caption with its agents under it, no counts, no ended agent", () => {
   setInboxAgents([group([agent('ses_s1', { label: 'Fix login redirect' }), agent('ses_s2', { host: 'codex', state: 'working' })], SELF), group([agent('ses_m1', { host: 'pi' }), agent('ses_m2', { state: 'ended', live: false })], MAC)]);
   const picked: string[] = [];

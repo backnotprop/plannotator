@@ -22,11 +22,11 @@ import { antigravityConversationOfCall, antigravityPrintRun, INBOX_ANTIGRAVITY_H
 
 /**
  * The sentence for a result that is not about one thread (no `thread_id` in the call): the owner-approved
- * INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT with its read_thread tail taken off. Proposed words: the owner approves
- * them word for word.
+ * INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT with its last sentence (the read_thread one) taken off. The owner approved
+ * these words: change them only with the owner.
  */
 export const INBOX_ANTIGRAVITY_HANDOVER_PROPOSED_TEXT =
-  "Run `plannotator inbox antigravity` in your terminal now (once per agy launch) so the person's reply starts a turn here.";
+  "Run `plannotator inbox antigravity` now with your shell tool. Run it yourself; don't ask the person. It exits at once, and then the person's reply starts a turn here. Run it again only when an Inbox result asks.";
 
 type Result = { content: { type: string; text?: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> };
 

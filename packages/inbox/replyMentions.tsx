@@ -14,6 +14,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { SkillReferenceToken } from '@plannotator/ui/utils/skillReferences';
+import { replaceUndoably } from '@plannotator/ui/utils/undoableEdit';
+import { findThreadTrigger } from './threadPicker';
 import type { InboxReplyMention } from '@plannotator/core/inbox-types';
 import { useInboxQueryClientUnless } from './data/client';
 import { clientMentionRefs } from './data/threadMentionRefs';
@@ -120,17 +122,20 @@ function caretBox(wrap: HTMLElement, offset: number): { left: number; top: numbe
   return null;
 }
 
-/** The text typed in at `at` as the person would type it: one undo step, the host's onChange runs. */
-function typeIn(field: HTMLTextAreaElement, at: number, insert: string, caret: number): void {
+/**
+ * The text typed in at `at` as the person would type it: one undo step, the host's onChange runs. `end`: the words
+ * `[at, end)` are typed over in the same step (the `[[query` a pick replaces).
+ */
+function typeIn(field: HTMLTextAreaElement, at: number, insert: string, caret: number, end = at): void {
   let done = false;
-  field.setSelectionRange(at, at);
+  field.setSelectionRange(at, end);
   if (!isTouchScreen() && typeof document.execCommand === 'function') {
     field.focus({ preventScroll: true });
     if (document.activeElement === field) done = document.execCommand('insertText', false, insert);
   }
   if (!done) {
     // The prototype's setter, or React sees its own value and calls no onChange.
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, `${field.value.slice(0, at)}${insert}${field.value.slice(at)}`);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, `${field.value.slice(0, at)}${insert}${field.value.slice(end)}`);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   }
   field.setSelectionRange(caret, caret);
@@ -160,15 +165,29 @@ export interface ReplyMentionsHost {
   wrapRef: RefObject<HTMLDivElement | null>;
   /** A dictation take is live: what goes in lands at the end of the words, and the take follows it. */
   voiceLive: boolean;
-  /** A field that takes no mentions (New message, compose, a comment): nothing here runs. */
+  /** Which mentions the field takes (`MentionReach`). Absent: all of them, a thread's own reply box. */
+  reach?: MentionReach;
+  /** ui's field contract's way to say `reach: 'none'` (a field with no `mentionThread`): nothing here runs. */
   off?: boolean;
   /** Where the reply's mentions are kept (default: the Inbox's own, threadMentions.ts `inboxThreadMentions`). Keep its identity stable. */
   scope?: ThreadMentions;
 }
 
+/**
+ * Which thread mentions a field takes. `all`: the thread's own reply box (and full screen's), the place where the row
+ * menu's Mention in reply, a dropped row and a phone's last reply land. `typed`: a floating draft, which takes typed `[[`
+ * picks and pasted links in its words while those keep going to the thread. `none`: no mentions (New message, compose,
+ * a comment), and nothing here runs.
+ */
+export type MentionReach = 'all' | 'typed' | 'none';
+
 const NO_MENTIONS: readonly InboxReplyMention[] = [];
 
-export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive, off = false, scope = inboxThreadMentions }: ReplyMentionsHost) {
+export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive, reach: given = 'all', off: none = false, scope = inboxThreadMentions }: ReplyMentionsHost) {
+  const reach: MentionReach = none ? 'none' : given;
+  const off = reach === 'none';
+  /** Mentions from outside the words land here: the row menu's, a drop, a phone's last reply. */
+  const outside = reach === 'all';
   const { subscribeReplyMentions, replyMentionsVersion, mentionsFor, commitReplyEdit, addReplyMentions, noteReplyThread, forgetReplyThread, registerMentionTaker } = scope;
   // How a thread id becomes a mention: the scope's own (a host's), else the Inbox's, through its query client.
   const client = useInboxQueryClientUnless(!!scope.refs);
@@ -238,12 +257,24 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
     [wrapRef],
   );
 
-  /** Put mentions in at `where` (an offset; null: the caret when the field has focus, else the end of the words). */
+  /**
+   * Put mentions in at `where` (an offset; null: the caret when the field has focus, else the end of the words).
+   * `over`: a typed pick (the `[[` picker) that replaces the words `[from, to)` it was typed as, exactly there and in
+   * the same edit, so one ⌘Z takes the pick back to the typed `[[query`.
+   */
   const putIn = useCallback(
-    (refs: readonly MentionRef[], where: number | null) => {
+    (refs: readonly MentionRef[], where: number | null, over?: { from: number; to: number; typed: string }) => {
       const field = fieldRef.current;
       if (!field || field.readOnly || field.disabled) return false;
       const now = field.value;
+      // The `[[query` is read from the words the picker saw; when the field has moved on since (dictation, an edit not
+      // yet through React), it is no longer at `[from, to)`, and nothing is written.
+      if (over && now.slice(over.from, over.to) !== over.typed) return false;
+      // Nor when it has grown since (`[[rate` became `[[rated`): the `[[query` at the caret now must be the one picked for.
+      if (over) {
+        const live = findThreadTrigger(now, field.selectionEnd ?? now.length);
+        if (!live || live.start !== over.from || `[[${live.query}` !== over.typed) return false;
+      }
       const there = new Set(mentionsFor(threadId, now).map((m) => m.thread_id));
       const seen = new Set<string>();
       const fresh = refs.filter((ref) => ref.id !== threadId && !there.has(ref.id) && !seen.has(ref.id) && seen.add(ref.id));
@@ -256,37 +287,55 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       const replyProject = mentionRefs.known(threadId)?.project ?? null;
       const labels = fresh.map((ref) => mentionLabel(ref, replyProject));
       const focused = field.ownerDocument.activeElement === field;
+      // A typed pick goes exactly where the person typed it, dictation or not, its spaces fitted to the words left
+      // around it once the `[[query` is gone; a drop or a menu snaps to a word's end.
       const spot = live.current.voiceLive ? now.length : where ?? (focused ? field.selectionEnd : now.length);
-      const put = withMentionsAt(now, besideMentions(now, snapToWordEnd(now, spot), mentionsFor(threadId, now)), labels);
+      const put = over
+        ? withMentionsAt(`${now.slice(0, over.from)}${now.slice(over.to)}`, over.from, labels, true)
+        : withMentionsAt(now, besideMentions(now, snapToWordEnd(now, spot), mentionsFor(threadId, now)), labels);
       // Typed in first (the field's onChange moves the mentions already there), then the new ones join at their ranges.
-      typeIn(field, put.at, put.insert, put.caret);
+      // A typed pick is the browser's own edit wherever it can be (touch screens too: ui's `replaceUndoably`, as the `#`
+      // picker writes its tag), so ⌘Z takes it back to the typed `[[query`; else as a drop is typed in.
+      // `replaceUndoably` can write and still answer false (the words came out different): typed in again only while
+      // the field holds the words it had, so a pick never lands twice.
+      if (!over || (!replaceUndoably(field, over.from, over.to, put.insert) && field.value === now)) typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
       if (field.value === put.text) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
-      noteReplyThread(threadId);
+      // A floating draft (`reach` typed) is never the reply a phone's Mention in reply goes to.
+      if (outside) noteReplyThread(threadId);
       requestAnimationFrame(() => flash(fresh.map((ref) => ref.id)));
       sayThreadDrag(`Mentioned ${fresh.map((ref) => spokenMention(ref, !mentionReadable(threadId, ref))).join(', ')} in your reply.`);
       return true;
     },
-    [mentionRefs, fieldRef, flash, threadId, mentionsFor, addReplyMentions, noteReplyThread],
+    [mentionRefs, fieldRef, flash, threadId, mentionsFor, addReplyMentions, noteReplyThread, outside],
   );
   const putInRef = useRef(putIn);
   putInRef.current = putIn;
 
+  /** The `[[` picker's pick (useThreadPicker.ts): the mention typed over the `[[query` (`[from, to)`), in one edit. */
+  const replaceWithMention = useCallback(
+    (ref: MentionRef, from: number, to: number, typed: string) => {
+      if (off) return;
+      putIn([ref], from, { from, to, typed });
+    },
+    [fieldRef, off, putIn],
+  );
+
   // The reply the person writes in is the one a phone's Mention in reply goes to, until they empty it.
   useEffect(() => {
-    if (off || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
+    if (!outside || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
     if (text.trim() !== '') noteReplyThread(threadId);
     else forgetReplyThread(threadId);
-  }, [off, text, threadId, fieldRef, noteReplyThread, forgetReplyThread]);
+  }, [outside, text, threadId, fieldRef, noteReplyThread, forgetReplyThread]);
 
   // The way in from outside: the row menu's Mention in reply, a phone's sheet.
-  useEffect(() => (off ? undefined : registerMentionTaker(threadId, (refs) => void putInRef.current(refs, null))), [threadId, off, registerMentionTaker]);
+  useEffect(() => (outside ? registerMentionTaker(threadId, (refs) => void putInRef.current(refs, null)) : undefined), [threadId, outside, registerMentionTaker]);
 
   // The drop target: the whole reply box (or full screen's card), only while a thread is carried.
   const [look, setLook] = useState<DropLook>(NO_LOOK);
   const boxOf = useCallback(() => wrapRef.current?.closest<HTMLElement>('.ib-rbox, .ib-fcomp') ?? wrapRef.current ?? null, [wrapRef]);
   useEffect(
     () =>
-      off ? undefined : registerThreadDropTarget({
+      !outside ? undefined : registerThreadDropTarget({
         element: boxOf,
         layer: THREAD_DROP_LAYER.reply,
         what: 'Mention',
@@ -327,7 +376,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
           putInRef.current(refs, at ?? (field ? field.value.length : null));
         },
       }),
-    [boxOf, mentionRefs, fieldRef, threadId, wrapRef, off, mentionsFor],
+    [boxOf, mentionRefs, fieldRef, threadId, wrapRef, outside, mentionsFor],
   );
 
   /** Backspace right after a mention takes it whole (an ordinary Backspace otherwise). True: it took the key. */
@@ -406,7 +455,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
     </>
   );
   const describedBy = [standing.length > 0 ? describedId : null, unreadable.length > 0 ? noteId : null].filter(Boolean).join(' ') || undefined;
-  return { tokens, commit, onSelect, onKeyDown, onPaste, overlay, describedBy };
+  return { tokens, commit, onSelect, onKeyDown, onPaste, overlay, describedBy, replaceWithMention, mentions };
 }
 
 /** A spot inside a mention's label moves to the label's nearer edge: nothing goes in inside a token. */

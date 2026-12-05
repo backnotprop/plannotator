@@ -10,6 +10,9 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { openBrowser as openBrowserImpl } from "./browser";
 import { browserNoneReason, resolveBrowserIntent } from "@plannotator/shared/browser-intent";
+import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "@plannotator/shared/usage-report";
+import type { UsageToolGroup } from "@plannotator/core/usage-metrics";
+import { readCappedText } from "./capped-body";
 import { isLocalOnlyAdvertisedUrl } from "@plannotator/shared/advertised-url";
 import { writeUrlQr } from "./qr";
 import { validateImagePath, validateUploadExtension, UPLOAD_DIR } from "./image";
@@ -477,6 +480,30 @@ export async function handleSaveNotes(req: Request, options: HandleSaveNotesOpti
   }
 
   return Response.json({ ok: true, results });
+}
+
+/** The largest `/api/usage-count` body read: a batch is a few dozen bytes; anything bigger is not read. */
+export const USAGE_COUNT_MAX_BODY_BYTES = 4096;
+
+/**
+ * The annotation toolbar's counts for the anonymous usage totals (packages/shared/usage-report.ts):
+ * `POST /api/usage-count` `{ counts: { "<action>": n } }`, 204. Same origin only (the server's own guard runs first;
+ * this one keeps the route closed wherever it is mounted): another site's POST gets the guard's 403 and counts nothing.
+ * A body is never read past USAGE_COUNT_MAX_BODY_BYTES (with no Content-Length too); over it, nothing counts. Never throws; nothing is awaited but the small body, so a tool
+ * exits as fast as before (the counts are written by countToolUsage's own unawaited flush). Null for any other path.
+ */
+export async function handleUsageCount(req: Request, url: URL, group: UsageToolGroup): Promise<Response | null> {
+  if (url.pathname !== USAGE_TOOL_COUNT_PATH) return null;
+  try {
+    if (req.method !== "POST") return new Response(null, { status: 204 });
+    if (!isSameOriginRequest(req)) return Response.json(crossOriginRefusalBody(), { status: 403 });
+    // Never more than the cap is read, with or without a Content-Length (a chunked body included).
+    const text = await readCappedText(req, USAGE_COUNT_MAX_BODY_BYTES);
+    if (text !== null) countToolUsage(group, JSON.parse(text));
+  } catch {
+    // A count is never worth an error.
+  }
+  return new Response(null, { status: 204 });
 }
 
 /**

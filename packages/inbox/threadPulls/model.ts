@@ -5,10 +5,10 @@
  * Pure but for the bus.
  */
 
-import type { InboxPullsAnswer, InboxReviewsAnswer, InboxThreadPullState, InboxThreadPullWire, InboxThreadPullsAnswer, InboxThreadPullsSummary } from '@plannotator/core/inbox-types';
+import type { InboxPullLink, InboxPullsAnswer, InboxReviewsAnswer, InboxThreadPullState, InboxThreadPullWire, InboxThreadPullsAnswer, InboxThreadPullsSummary } from '@plannotator/core/inbox-types';
 import { inboxPullIsOpen, inboxPullStacks, inboxThreadPullHeadline } from '@plannotator/core/inbox-types';
 import { linkAgentName } from '../pulls/model';
-import { stackLink } from '../pulls/topology';
+import { linkOnlyNamed, stackLink } from '../pulls/topology';
 import { problemOf } from '@plannotator/core/problem';
 
 /** A PR's problem (newer servers) is kept only when it reads as one; an older server sends none. */
@@ -101,12 +101,12 @@ export function labelOfKey(key: string): string | null {
 }
 
 /**
- * Where a PR row's "Open review thread" goes: its review thread in the Inbox (`thread`, with the agent the launchpad
- * names), or, with none yet, the PR's page in Reviews (`launchpad`, the stack's id; a stack of several opens its
+ * Where a PR row's review button goes: its review thread in the Inbox (`thread`, "Open review thread", with the agent
+ * the launchpad names), or, with none yet, the PR's page in Reviews (`launchpad`, "Start a review"; the stack's id; a stack of several opens its
  * stack page there). `here`: the review thread is the thread the list is in, so the line is "Open in Reviews" (its
- * page there, where its diff opens) rather than a link back to itself.
+ * page there, where its diff opens) rather than a link back to itself. `agent.session`: whose face its mark draws.
  */
-export type PullReviewLink = { kind: 'thread'; threadId: string; agent: { host: string | null; name: string } | null } | { kind: 'launchpad'; stackId: string; here?: true };
+export type PullReviewLink = { kind: 'thread'; threadId: string; agent: { host: string | null; session: string | null; name: string } | null } | { kind: 'launchpad'; stackId: string; here?: true };
 
 /**
  * Each PR row's review link, read from Reviews' own list the way its launchpad reads it (PullsPage `StackView`): the
@@ -126,17 +126,25 @@ export function pullReviewLinks(model: Pick<InboxPullsAnswer, 'pulls' | 'links' 
       const hidden = model.hidden?.find((h) => h.key === pull.pull)?.thread_id;
       if (!hidden || hidden === here) return null;
       const link = model.links[pull.pull];
-      const name = link?.thread_id === hidden ? linkAgentName(link) : null;
-      return { kind: 'thread', threadId: hidden, agent: name ? { host: link?.agent?.host ?? null, name } : null };
+      return { kind: 'thread', threadId: hidden, agent: link?.thread_id === hidden ? reviewAgent(link) : null };
     }
     const link = stackLink(stack, model.links);
-    const ended = link?.agent?.ended === true;
-    const mentioned = !!link && !ended && reviews?.rows.find((row) => row.stacks.some((s) => s.id === stack.id))?.reviewed === false;
+    const mentioned = linkOnlyNamed(stack, link, reviews);
     if (!link || mentioned) return { kind: 'launchpad', stackId: stack.id };
     if (link.thread_id === here) return { kind: 'launchpad', stackId: stack.id, here: true };
-    const name = linkAgentName(link);
-    return { kind: 'thread', threadId: link.thread_id, agent: name ? { host: link.agent?.host ?? null, name } : null };
+    return { kind: 'thread', threadId: link.thread_id, agent: reviewAgent(link) };
   };
+}
+
+/**
+ * The review thread's agent, as its mark and "with <agent>" show it: none for an agent known by neither host nor name
+ * (never "with An agent", a default). An ended agent keeps its mark.
+ */
+function reviewAgent(link: InboxPullLink): { host: string | null; session: string | null; name: string } | null {
+  const agent = link.agent;
+  if (!agent || (!agent.host && !agent.name?.trim())) return null;
+  const name = linkAgentName(link);
+  return name ? { host: agent.host ?? null, session: agent.session ?? null, name } : null;
 }
 
 /** The popover's head: the repository (or "3 repositories") and the count ("Stack of 3", "5 pull requests"). */

@@ -6,6 +6,7 @@
  *
  *   pn:first-list      page start → the first list drawn
  *   pn:thread-open     a thread's read starts → its messages drawn (detail: messages)
+ *   pn:list-back       a thread closed (the route's hashchange) → the list drawn beside no thread
  *   pn:record-refresh  an event from the server → the list and the open thread read again and drawn
  *   pn:theme           the light/dark switch → the next frame (pn:theme-settled: → the main thread is free again)
  *   pn:expand-all      "Expand all messages" → drawn
@@ -22,7 +23,7 @@
  */
 import { debugLogOn, debugMemory, debugNote, whenDebugLogStops } from './debugLog';
 
-export type PerfWhat = 'first-list' | 'thread-open' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke';
+export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke';
 
 /** An interaction at least this slow is written to the debug log (when it is on). */
 export const SLOW_UI_MS = 100;
@@ -151,6 +152,25 @@ export function perfThreadOpenDropped(threadId: string): void {
   if (opening?.threadId === threadId) opening = null;
 }
 
+/** When the route last changed (its `hashchange`, which every route write dispatches), heard only while debug is on. */
+let routeChangedAt: number | null = null;
+/** A route change older than this when the close is drawn is not the close's own. */
+const ROUTE_CHANGE_FRESH_MS = 5000;
+/**
+ * A thread was closed: the list goes back to its full width (and its wide rows). Timed from the route's change, so
+ * the commit that drew the list again is inside it, to the next frame drawn. Called from that commit's layout effect
+ * (App.tsx); when the close's own hashchange is still the event being handled, its time is taken from it.
+ */
+export function perfListBack(): void {
+  if (!perfOn()) return;
+  const event = window.event as Event | undefined;
+  const at = event?.type === 'hashchange' ? event.timeStamp : routeChangedAt;
+  routeChangedAt = null;
+  // A route change from long ago (none heard for this close) lends no start: timed from now instead.
+  const now = performance.now();
+  perfUntilNextFrame('list-back', perfStart(at !== null && at <= now && now - at < ROUTE_CHANGE_FRESH_MS ? at : now));
+}
+
 let firstListDone = false;
 /** The first list drawn after the page started (time 0 is the navigation's start). */
 export function perfFirstList(sections: readonly { threads: readonly unknown[] }[]): void {
@@ -211,6 +231,7 @@ function stopListening(): void {
   }
   overlay = null;
   opening = null;
+  routeChangedAt = null;
   pending.clear();
   hiddenTimes++;
 }
@@ -225,6 +246,12 @@ function startListening(): void {
   };
   document.addEventListener('visibilitychange', onVisibility);
   teardown.push(() => document.removeEventListener('visibilitychange', onVisibility));
+  // The start of a close (perfListBack): capture, so it is heard before the route is read and drawn.
+  const onRoute = (event: Event) => {
+    routeChangedAt = event.timeStamp;
+  };
+  window.addEventListener('hashchange', onRoute, true);
+  teardown.push(() => window.removeEventListener('hashchange', onRoute, true));
   if (typeof PerformanceObserver === 'undefined') return;
   try {
     const measures = new PerformanceObserver((list) => {

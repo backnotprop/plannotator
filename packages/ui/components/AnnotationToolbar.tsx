@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { AnnotationType } from "../types";
 import { createPortal } from "react-dom";
+import { countToolbarAction } from "../utils/usageCount";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -226,6 +227,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   }, []);
 
   const handleCopy = async () => {
+    countToolbarAction('copy');
     let textToCopy = copyText;
     if (!textToCopy) {
       const codeEl = element.querySelector('code');
@@ -241,6 +243,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     setRichCopied(false);
     const build = getRichCopy;
     if (!build) return;
+    countToolbarAction('copy');
     const fallback = copyText || element.querySelector('code')?.textContent || element.textContent || '';
     const result = await copyRichSelection(build, fallback);
     const current = richCopySelectionRef.current;

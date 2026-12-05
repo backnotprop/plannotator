@@ -302,7 +302,7 @@ public actor StandInDoor {
         throw Refused(answer: refuse(422, "question_superseded", "Question \(key) was replaced by a newer question; it can no longer be answered.", key: key))
       }
       if record.setAsideAt != nil {
-        throw Refused(answer: refuse(409, "question_set_aside", "Question \(key) was closed when the thread was marked read; move the thread back to answer it.", key: key))
+        throw Refused(answer: refuse(409, "question_set_aside", "Question Q\(record.position + 1) was closed when the thread was marked read; mark it unread to answer it.", key: key))
       }
       if record.revision != Int64(number) {
         throw Refused(answer: refuse(409, "question_revision_conflict", "Question \(key) changed since you read it (revision \(record.revision)).", key: key, extra: ["current_revision": .number(Double(record.revision))]))
