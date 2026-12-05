@@ -687,24 +687,81 @@ export class TranscriptForkedFrom {
  * is then handed over (`handedOver`), and the Inbox gives this session its
  * items even while the old id still polls (issue #4208).
  *
- * `$1` the folder, `$2` how many of each transcript's last bytes to look in,
- * `$3` how many transcripts, the most recently written first. The work is
- * capped by those two (TRANSCRIPT_CONTINUED_IN_READ_BYTES and
- * TRANSCRIPT_CONTINUED_IN_FILES_MAX) and by the call's time
- * (TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS). Each file is streamed through `grep`,
- * a line at a time, never held whole; a file that holds a record is streamed
- * again through `awk`, which gives back its last 4 records, each cut to 1,024
- * characters and right after a TRANSCRIPT_TURN_AFTER line when a real turn
- * comes after it: no transcript is copied into the module. Bare quotes are
- * structure only, as for the title.
+ * What a look finds is what reading the last TRANSCRIPT_CONTINUED_IN_READ_BYTES
+ * of each of the folder's TRANSCRIPT_CONTINUED_IN_FILES_MAX most recently
+ * written transcripts would find (`transcriptFolderHandoversOf`: each file's
+ * last 4 records in that window, a TRANSCRIPT_TURN_AFTER mark before each one
+ * a real turn follows, 400 lines at most), but a file is read only once
+ * (#4393). The module keeps, in memory only, each file's identity, size,
+ * modified time, where its next read starts and its last records as ids and
+ * byte offsets (`TranscriptScanFile`; never a transcript's words), and hands
+ * that to the next look on stdin. A file whose identity, size and time are
+ * unchanged is not read at all; one that grew under the same identity is read
+ * only from where the last read stopped; any other change (a new file, a
+ * truncated, shrunk or replaced one, or the same size with another time) is
+ * read again whole, so clock skew only ever costs a re-read. Each look reads at
+ * most TRANSCRIPT_CONTINUED_IN_PASS_BYTES, the newest files first, and stops
+ * itself after TRANSCRIPT_CONTINUED_IN_PASS_SECONDS; the files it left are read
+ * by the next look, a few seconds later. Each call is one `/bin/sh` that reads
+ * a bounded byte range of one file at a time (`dd`, whose `tail -c` would be
+ * 25 times slower on macOS), so a call stopped from outside leaves at most one
+ * such range behind, and nothing loops on.
+ *
+ * `$1` the folder, `$2` the window, `$3` how many files, `$4` the bytes this
+ * look may read, `$5` its seconds; stdin `<file> <id> <size> <time> <next>
+ * <mode> <check>` per file known, `check` a `cksum` of the 64 bytes before
+ * `next`: a file that grew but whose bytes there changed (cut and written
+ * again) is read whole. A file with no record yet (mode `g`) is first
+ * streamed through `grep`, and its next read starts 4 KB before its end, so a
+ * record being written across the cut is seen whole next time; one with a
+ * record (`a`), or whose bytes hold one, goes through `awk`, which prints its
+ * last 4 records (`rec <offset> <first 1,024 characters>`), its last real
+ * turn (`turn <offset>`) and where the next read starts (`next`: at the last
+ * line that had no newline yet). Prints `same`, `later` or a `file` block per
+ * file, newest first, then `spent <bytes>`. Bare quotes are structure only, as
+ * for the title.
  */
 /** The last bytes of each transcript looked in: 64 MB, so a record under months of later rows is still found. */
 export const TRANSCRIPT_CONTINUED_IN_READ_BYTES = 64 * 1024 * 1024
 /** The most transcripts of one project folder looked in, the most recently written first. */
 export const TRANSCRIPT_CONTINUED_IN_FILES_MAX = 200
+/** The most bytes one look reads, over all its folders (at least one file's window is read). */
+export const TRANSCRIPT_CONTINUED_IN_PASS_BYTES = 256 * 1024 * 1024
+/** A look starts no new file after this long, well inside its call's time. */
+export const TRANSCRIPT_CONTINUED_IN_PASS_SECONDS = 8
 /** The longest one look over a folder may take. */
 export const TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS = 20_000
-export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0; ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3" | while IFS= read -r f; do tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C grep -a -q -F '"type":"continued-in"' || continue; tail -c "$2" -- "$f" 2>/dev/null | LC_ALL=C awk '/"type":"continued-in"/ { n += 1; r[n] = substr($0, 1, 1024); at[n] = NR; next } /"type":"(user|assistant)"/ { last = NR } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) { if (last > at[i]) print "turn-after"; print r[i] } }'; done | head -n 400; exit 0`
+export const TRANSCRIPT_CONTINUED_IN_SCRIPT = `cd -- "$1" 2>/dev/null || exit 0
+K=$(cat)
+w=$2 b=$4 end=$(( $(date +%s) + $5 ))
+set -- $(ls -t 2>/dev/null | LC_ALL=C grep '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' | head -n "$3")
+[ $# -gt 0 ] || exit 0
+if stat -c %s -- . >/dev/null 2>&1; then L=$(stat -c '%i %s %Y %n' -- "$@" 2>/dev/null); else L=$(stat -f '%i %z %m %N' -- "$@" 2>/dev/null); fi
+P=$(printf '%s\\n' "$L" | K="$K" LC_ALL=C awk -v w="$w" 'BEGIN { n = split(ENVIRON["K"], k, "\\n"); for (i = 1; i <= n; i += 1) if (split(k[i], f, " ") == 7) { id[f[1]] = f[2]; sz[f[1]] = f[3]; mt[f[1]] = f[4]; nx[f[1]] = f[5]; md[f[1]] = f[6]; fp[f[1]] = f[7] } } NF == 4 { s = $2 - w; if (s < 0) s = 0; if (!($4 in id) || id[$4] "" != $1 "") { printf "read %s %s %s %s %.0f g fresh 0 0\\n", $4, $1, $2, $3, s; next } if (sz[$4] "" == $2 "" && mt[$4] "" == $3 "") { print "same", $4; next } if ($2 + 0 > sz[$4] + 0) { if (nx[$4] + 0 > s) s = nx[$4] + 0; printf "read %s %s %s %s %.0f %s more %s %s\\n", $4, $1, $2, $3, s, md[$4], nx[$4], fp[$4]; next } printf "read %s %s %s %s %.0f g fresh 0 0\\n", $4, $1, $2, $3, s }')
+fp() { o=$(( $2 > 64 ? $2 - 64 : 0 )); dd if="$1" bs=1 skip=$o count=$(( $2 - o )) 2>/dev/null | cksum | tr ' \\t' '--'; }
+spent=0
+while read -r what f id size mt s m how nx x; do
+  case $what in same) echo "same $f"; continue ;; read) ;; *) continue ;; esac
+  if [ "$how" = more ] && [ "$(fp "$f" "$nx")" != "$x" ]; then how=fresh m=g s=$((size - w)); [ $s -gt 0 ] || s=0; fi
+  k=$((s / 65536)); c=$(( (size + 65535) / 65536 - k )); cost=$((c * 65536))
+  if [ $spent -gt 0 ] && { [ $((spent + cost)) -gt "$b" ] || [ "$(date +%s)" -ge "$end" ]; }; then echo "later $f"; continue; fi
+  p=$spent spent=$((spent + cost))
+  if [ "$m" != a ]; then
+    if ! dd if="$f" bs=65536 skip=$k count=$c 2>/dev/null | LC_ALL=C grep -a -q -F '"type":"continued-in"'; then
+      n=$((size - 4096)); [ $n -gt "$s" ] || n=$s
+      printf 'file %s %s %s %s %s\\nnext %s\\nfp %s\\n' "$f" "$id" "$size" "$mt" "$how" "$n" "$(fp "$f" "$n")"; continue
+    fi
+    if [ $p -gt 0 ] && [ $((spent + cost)) -gt "$b" ]; then echo "later $f"; continue; fi
+    spent=$((spent + cost))
+  fi
+  R=$(dd if="$f" bs=65536 skip=$k count=$c 2>/dev/null | LC_ALL=C awk -v base=$((k * 65536)) -v s="$s" -v e="$size" -v ci='"type":"continued-in"' -v u='"type":"user"' -v a='"type":"assistant"' 'BEGIN { o = base; t = -1 } { st = o; o += length($0) + 1 } st < s { next } o > e { cut = 1; exit } index($0, ci) { n += 1; r[n] = substr($0, 1, 1024); at[n] = st; next } index($0, u) || index($0, a) { t = st } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i += 1) printf "rec %.0f %s\\n", at[i], r[i]; if (t >= 0) printf "turn %.0f\\n", t; printf "next %.0f\\n", (cut ? st : (o < e ? o : e)) }')
+  n=$(printf '%s\\n' "$R" | tail -n 1 | cut -d ' ' -f 2)
+  printf 'file %s %s %s %s %s\\n%s\\nfp %s\\n' "$f" "$id" "$size" "$mt" "$how" "$R" "$(fp "$f" "$n")"
+done <<EOF
+$P
+EOF
+echo "spent $spent"
+exit 0`
 /**
  * The line the reads print right BEFORE a record a real turn follows in its transcript (the person went back to that
  * session). Before, so that a cut (`head -n 400`) can drop a record but never keep a record without its marker.
@@ -727,14 +784,119 @@ export const TRANSCRIPT_CONTINUED_IN_RETRY_MS = 2_000
 export const TRANSCRIPT_CONTINUED_IN_LOOKS_MAX = 6
 /** After those, while nothing is found: one more look this often (a record this module could not read before, a folder that came late). */
 export const TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS = 10 * 60_000
-/** After full looks in a folder fail TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX times in a row: the next full look there waits this long, and looks meanwhile read only recent records. */
-export const TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS = 60 * 60_000
-/** Full looks in a row that fail before a folder's full looks are put off: one failure alone may be passing. */
-const TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX = 2
-const TRANSCRIPT_CONTINUED_IN_RECENT_BYTES = 1024 * 1024
-const TRANSCRIPT_CONTINUED_IN_RECENT_FILES = 50
 /** The longest line of sessions followed back (the poll's `continues` takes as many). */
 export const TRANSCRIPT_CONTINUED_IN_CHAIN_MAX = 8
+/** The most lines one folder's records come to, as a look that printed them would cut them. */
+const TRANSCRIPT_CONTINUED_IN_LINES_MAX = 400
+
+/**
+ * What a look knows of one transcript (TRANSCRIPT_CONTINUED_IN_SCRIPT), in memory only: never written anywhere, and
+ * never a transcript's words. `records`: its last 4 record lines as read, each a hand-over or null (cut or broken: it
+ * still takes its place among the 4, as it would in one read of the file); `turn`: where its last real turn starts.
+ */
+export interface TranscriptScanFile {
+  id: string
+  size: number
+  time: string
+  next: number
+  records: { offset: number; handover: TranscriptHandover | null }[]
+  turn: number
+  /** A record was read in it once: its new bytes always go through `awk`. */
+  marked: boolean
+  /** A checksum of the bytes just before `next` (never the bytes): a file cut and written again past its old size reads as new. */
+  check: string
+}
+
+/** What a look tells TRANSCRIPT_CONTINUED_IN_SCRIPT about a folder's files on stdin. */
+export function transcriptScanInputOf(files: ReadonlyMap<string, TranscriptScanFile>): string {
+  return [...files].map(([name, file]) => `${name} ${file.id} ${file.size} ${file.time} ${file.next} ${file.marked ? 'a' : 'g'} ${file.check}\n`).join('')
+}
+
+/**
+ * The folder's files after one call of TRANSCRIPT_CONTINUED_IN_SCRIPT: those it listed, newest first (`order`), each
+ * as `known` had it when it was unchanged or left for later, else as read now. `complete` when every listed file is
+ * known as it is now; `spent` the bytes it read. A file block cut short (no `next`) is kept as it was.
+ */
+export function transcriptFolderPassOf(output: string, known: ReadonlyMap<string, TranscriptScanFile>): { files: Map<string, TranscriptScanFile>; order: string[]; complete: boolean; spent: number } {
+  const files = new Map<string, TranscriptScanFile>()
+  const order: string[] = []
+  let complete = true
+  let spent = 0
+  let reading: { name: string; file: TranscriptScanFile; next: number | null; check: string | null } | null = null
+  const keep = (name: string) => {
+    const was = known.get(name)
+    if (was) files.set(name, was)
+  }
+  // A block counts once it said where the next read starts and that spot's checksum; else what was known stands.
+  const close = () => {
+    if (!reading) return
+    if (reading.next !== null && reading.check !== null) files.set(reading.name, { ...reading.file, next: reading.next, check: reading.check })
+    else {
+      keep(reading.name)
+      complete = false
+    }
+    reading = null
+  }
+  const plain = /^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$/
+  for (const line of output.split('\n')) {
+    const [word = '', ...rest] = line.split(' ')
+    const number = Number(rest[0])
+    if (reading && (word === 'rec' || word === 'turn' || word === 'next' || word === 'fp')) {
+      if (word === 'fp') reading.check = rest[0] || null
+      else if (rest[0] === '' || !Number.isFinite(number)) continue
+      else if (word === 'next') reading.next = number
+      else if (word === 'turn') reading.file.turn = Math.max(reading.file.turn, number)
+      else {
+        const records = [...reading.file.records, { offset: number, handover: transcriptHandoversOf(rest.slice(1).join(' '))[0] ?? null }]
+        reading.file = { ...reading.file, records: records.slice(-4), marked: true }
+      }
+      continue
+    }
+    close()
+    if (word === 'spent') spent += Number.isFinite(number) ? number : 0
+    const name = rest[0]
+    if (!name || !plain.test(name) || order.includes(name)) continue
+    if (word === 'same' || word === 'later') {
+      order.push(name)
+      keep(name)
+      if (word === 'later' || !known.has(name)) complete = false
+    } else if (word === 'file' && rest.length >= 5) {
+      const [, id = '', size = '', time = '', how = ''] = rest
+      const was = how === 'more' ? known.get(name) : undefined
+      order.push(name)
+      reading = {
+        name,
+        next: null,
+        check: null,
+        file: { id, size: Number(size), time, next: 0, records: was ? was.records : [], turn: was ? was.turn : -1, marked: was ? was.marked : false, check: '' },
+      }
+    }
+  }
+  close()
+  return { files, order, complete, spent }
+}
+
+/**
+ * The hand-overs one read of each file's last `window` bytes would print, in `order` (newest first): each file's last
+ * 4 records there, each after a TRANSCRIPT_TURN_AFTER mark when a real turn follows it, cut at 400 lines as that read's
+ * output is (a mark whose record the cut drops goes too).
+ */
+export function transcriptFolderHandoversOf(files: ReadonlyMap<string, TranscriptScanFile>, order: readonly string[], window: number): TranscriptHandover[] {
+  const out: TranscriptHandover[] = []
+  let lines = 0
+  for (const name of order) {
+    const file = files.get(name)
+    if (!file) continue
+    for (const { offset, handover } of file.records) {
+      if (offset < file.size - window) continue
+      const wentBack = file.turn > offset
+      lines += wentBack ? 2 : 1
+      if (lines > TRANSCRIPT_CONTINUED_IN_LINES_MAX) return out
+      if (handover) out.push(wentBack ? { from: handover.from, to: handover.to, wentBack } : { from: handover.from, to: handover.to })
+    }
+  }
+  return out
+}
 
 /** A `continued-in` record: `wentBack` when a real turn follows it in the old transcript (the person went back there). */
 export interface TranscriptHandover {
@@ -820,7 +982,11 @@ export function transcriptContinuedLineOf(handovers: readonly { from: string; to
 /**
  * Finds the sessions whose transcripts say they were continued in this one. Found: kept for the session in this
  * process, never looked for again. Not found: looked for a few times at once, then every
- * TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS. One look at a time: a read while one runs answers what is known.
+ * TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS. One look at a time: a read while one runs answers what is known. A look reads
+ * only the files that changed since the last one (TRANSCRIPT_CONTINUED_IN_SCRIPT), so the later looks of a session
+ * whose folder holds no record cost a listing. A look whose byte budget ran out answers what it found, and the next
+ * goes on a TRANSCRIPT_CONTINUED_IN_RETRY_MS later; only a look that read every file counts toward the waits above or
+ * settles the line.
  *
  * While some of them are handed over (`handedOver`), each poll looks at those old transcripts' sizes (a stat, no read)
  * and reads one again only when it changed, and then only the bytes appended since (TRANSCRIPT_HANDED_WATCH_SCRIPT):
@@ -842,10 +1008,14 @@ export class TranscriptContinuedIn {
   private retryAt = Number.NEGATIVE_INFINITY
   private watchAt = Number.NEGATIVE_INFINITY
   private looks = 0
+  /** Debug log only: every look, including those that left files for the next. */
+  private passes = 0
   private looking = false
   private watching = false
-  /** Per folder: full looks failed in a row, and when the next full look may run. */
-  private readonly fullLookFailed = new Map<string, { inARow: number; retryAt: number }>()
+  /** Per folder: what the looks so far know of its files (TranscriptScanFile), in memory only. */
+  private readonly scans = new Map<string, Map<string, TranscriptScanFile>>()
+  /** What a look that could not read every file yet found: answered until a look that did settles it. */
+  private found: string[] = []
 
   constructor(
     private readonly host: Pick<Host, 'run' | 'now' | 'fileSize'> & Partial<Pick<Host, 'debug'>>,
@@ -861,7 +1031,7 @@ export class TranscriptContinuedIn {
    */
   async read(options: { cached?: boolean } = {}): Promise<string[]> {
     if (this.handed.length > 0) await this.watch(options.cached === true)
-    if (this.settled || options.cached || this.looking) return this.settled ?? []
+    if (this.settled || options.cached || this.looking) return this.settled ?? this.found
     this.looking = true
     try {
       const now = await this.host.now()
@@ -869,53 +1039,66 @@ export class TranscriptContinuedIn {
     } finally {
       this.looking = false
     }
-    return this.settled ?? []
+    return this.settled ?? this.found
   }
 
   private async look(now: number): Promise<void> {
-    this.looks += 1
-    this.retryAt = now + (this.looks >= TRANSCRIPT_CONTINUED_IN_LOOKS_MAX ? TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS : TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (this.looks - 1))
+    this.passes += 1
     const folders: string[] = []
     for (const path of await this.candidates().catch(() => [] as readonly string[])) {
       const folder = path.replace(/[\\/][^\\/]*$/, '')
       if (folder && folder !== path && !folders.includes(folder)) folders.push(folder)
     }
     const handovers: TranscriptHandover[] = []
-    /** Debug log only: looks that read the whole folder (the rest read only recent records). */
-    let fullLooks = 0
-    /** Debug log only: each failed look, full or recent, with the shell's exit code or `stopped` (it threw: the time ran out, or it never ran). */
+    /** False when this look left files for the next one (its bytes or its time ran out). */
+    let complete = true
+    let budget = TRANSCRIPT_CONTINUED_IN_PASS_BYTES
+    /** Debug log only: each failed call, with the shell's exit code or `stopped` (it threw: the time ran out, or it never ran). */
     const lookFailures: string[] = []
     for (const folder of folders) {
-      const failed = this.fullLookFailed.get(folder)
-      const fullLook = !failed || now >= failed.retryAt
-      const readBytes = fullLook ? TRANSCRIPT_CONTINUED_IN_READ_BYTES : TRANSCRIPT_CONTINUED_IN_RECENT_BYTES
-      const files = fullLook ? TRANSCRIPT_CONTINUED_IN_FILES_MAX : TRANSCRIPT_CONTINUED_IN_RECENT_FILES
-      const result = await this.host
-        .run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, String(readBytes), String(files)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
-        .catch(() => null)
-      if (fullLook) fullLooks += 1
-      if (result?.exitCode !== 0) lookFailures.push(`${fullLook ? 'full' : 'recent'} ${result ? `exit ${result.exitCode}` : 'stopped'}`)
-      if (result?.exitCode === 0) {
-        if (fullLook) this.fullLookFailed.delete(folder)
-        handovers.push(...transcriptHandoversOf(result.stdout))
-      } else if (fullLook) {
-        // One failure may be passing: the next look is full again, so a buried hand-over is still found within seconds.
-        // Failing again in a row: leave the deep scan for a while, and read only recent records so a fresh hand-over is still found.
-        const inARow = (failed?.inARow ?? 0) + 1
-        const retryAt = inARow >= TRANSCRIPT_CONTINUED_IN_FULL_FAILS_MAX ? now + TRANSCRIPT_CONTINUED_IN_FULL_RETRY_MS : Number.NEGATIVE_INFINITY
-        this.fullLookFailed.set(folder, { inARow, retryAt })
+      const known = this.scans.get(folder) ?? new Map<string, TranscriptScanFile>()
+      if (budget <= 0) {
+        complete = false
+        handovers.push(...transcriptFolderHandoversOf(known, [...known.keys()], TRANSCRIPT_CONTINUED_IN_READ_BYTES))
+        continue
       }
+      const argv = shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [
+        folder,
+        String(TRANSCRIPT_CONTINUED_IN_READ_BYTES),
+        String(TRANSCRIPT_CONTINUED_IN_FILES_MAX),
+        String(budget),
+        String(TRANSCRIPT_CONTINUED_IN_PASS_SECONDS),
+      ])
+      const result = await this.host.run(argv, { stdin: transcriptScanInputOf(known), timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS }).catch(() => null)
+      if (result?.exitCode !== 0) {
+        // Failed: what was known stands, and the look counts as one that found nothing new there.
+        lookFailures.push(result ? `exit ${result.exitCode}` : 'stopped')
+        handovers.push(...transcriptFolderHandoversOf(known, [...known.keys()], TRANSCRIPT_CONTINUED_IN_READ_BYTES))
+        continue
+      }
+      const pass = transcriptFolderPassOf(result.stdout, known)
+      this.scans.set(folder, pass.files)
+      budget -= pass.spent
+      if (!pass.complete) complete = false
+      handovers.push(...transcriptFolderHandoversOf(pass.files, pass.order, TRANSCRIPT_CONTINUED_IN_READ_BYTES))
     }
     const line = transcriptContinuedLineOf(handovers, this.sessionId)
+    // Not every file read yet: the next look goes on with the rest a moment later, and only a look that read them all
+    // counts toward the looks' waits or settles what was found (the line may still grow).
+    if (complete) this.looks += 1
+    this.retryAt =
+      now + (!complete ? TRANSCRIPT_CONTINUED_IN_RETRY_MS : this.looks >= TRANSCRIPT_CONTINUED_IN_LOOKS_MAX ? TRANSCRIPT_CONTINUED_IN_LOOK_AGAIN_MS : TRANSCRIPT_CONTINUED_IN_RETRY_MS * 2 ** (this.looks - 1))
     // Debug log only (#4208): whether this session found the one handed over to it, and if not, whether a look failed.
     // Ids and counts, never a path or a transcript's words.
     if (this.host.debug) {
       const took = (await this.host.now()) - now
       const outcome = line.length > 0 ? `continues ${line.join(', ')}` : 'nothing found'
       const failures = lookFailures.length > 0 ? `, ${lookFailures.length} failed (${lookFailures.join(', ')})` : ''
-      this.host.debug(`inbox: continued-in look ${this.looks} for ${this.sessionId}: ${outcome}; ${folders.length} folders (${fullLooks} full, ${folders.length - fullLooks} recent)${failures}; ${took} ms`)
+      const read = `${TRANSCRIPT_CONTINUED_IN_PASS_BYTES - budget} bytes read${complete ? '' : ', more to read'}`
+      this.host.debug(`inbox: continued-in look ${this.passes} for ${this.sessionId}: ${outcome}; ${folders.length} folders (${read})${failures}; ${took} ms`)
     }
-    if (line.length === 0) return
+    this.found = line
+    if (line.length === 0 || !complete) return
     this.settled = line
     this.folders = folders
     for (const handover of handovers) if (line.includes(handover.from)) this.latest.set(handover.from, handover)
