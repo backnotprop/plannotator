@@ -40,9 +40,10 @@ interface GuideViewProps {
    */
   threadHeading?: boolean;
   /**
-   * Each file's box as tall as its diff (an estimate from the hunks' rows, then the height the renderer reports;
-   * capped as before). Opt-in for a host whose renderer reports it (the Inbox's AllFilesCodeView). Default: on in
-   * `bare`, off otherwise (the fixed estimate the review app, guides.show and VS Code use).
+   * Each file's box as tall as its diff (an estimate from the hunks' rows, then the height the renderer reports), with
+   * no scroller of its own: the page scrolls. Opt-in for a host whose renderer reports it (AllFilesCodeView: the Inbox
+   * and the review app pass it). Default: on in `bare`, off otherwise (the fixed estimate, at most 620 px with a
+   * scroller inside, that guides.show and VS Code use).
    */
   fitFileHeights?: boolean;
   /** Given the guide's root element, for a host's own listeners on it (the Inbox's link hover cards). */

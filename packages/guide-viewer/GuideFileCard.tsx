@@ -6,7 +6,7 @@ import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { renderInlineMarkdown } from './renderInlineMarkdown';
 import { useGuideFileWindow } from './GuideViewportManager';
 
-/** The tallest a file's box grows: a longer diff scrolls inside it. */
+/** The tallest a fixed-estimate box grows (guides.show, VS Code): a longer diff scrolls inside it. */
 const MAX_DIFF_HEIGHT = 620;
 /** A fitted box's border and padding around the viewer's own height. */
 const FIT_BOX_CHROME = 2 + 16;
@@ -97,7 +97,7 @@ interface GuideFileCardProps {
   revealTarget: GuideFileScrollTarget | null;
   onActivate: (filePath: string) => void;
   /**
-   * Size the box to the diff's content (GuideView `fitFileHeights`: the Inbox), with no limit and no scroller of its
+   * Size the box to the diff's content (GuideView `fitFileHeights`: the Inbox, the review app), with no limit and no scroller of its
    * own: the page scrolls. An estimate from the hunks' rows holds the space, then the height the renderer reports.
    * Off: the fixed estimate, as before.
    */
