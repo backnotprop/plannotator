@@ -5,7 +5,7 @@
  * Proved on the real list with rows a real store gives: the buttons exist only while a mouse
  * is on the row or focus is in it (a long list holds none), a touch or a phone's row never draws them, picking rows
  * draws none, each button does what the row menu's item does (Archive is the menu's write; the clock opens the menu at
- * its Snooze times and snoozes nothing until a time is picked), and a Tab from the row reaches them by name.
+ * its Snooze times and snoozes nothing until a time is picked), and a Tab from the row reaches its own action alone.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -74,7 +74,8 @@ function mount(node: ReactNode): HTMLElement {
   return host;
 }
 
-function drawList(sections: InboxListSection[], opts: { phone?: boolean; selected?: string; tinted?: string } = {}): { el: HTMLElement; calls: Calls } {
+function drawList(sections: InboxListSection[], opts: { phone?: boolean; selected?: string; tinted?: string; own?: boolean } = {}): { el: HTMLElement; calls: Calls } {
+  const own = opts.own ?? true;
   const calls: Calls = { read: [], unread: [], sendNow: [], menu: [], snoozed: [] };
   const el = mount(
     <SidebarProvider>
@@ -90,9 +91,9 @@ function drawList(sections: InboxListSection[], opts: { phone?: boolean; selecte
         notice={null}
         onShowNew={() => {}}
         onOpen={() => {}}
-        onMarkRead={(row) => calls.read.push(row.thread_id)}
-        onMarkUnread={(row) => calls.unread.push(row.thread_id)}
-        onSendNow={(row) => calls.sendNow.push(row.thread_id)}
+        onMarkRead={own ? (row) => calls.read.push(row.thread_id) : undefined}
+        onMarkUnread={own ? (row) => calls.unread.push(row.thread_id) : undefined}
+        onSendNow={own ? (row) => calls.sendNow.push(row.thread_id) : undefined}
         onRowAction={(row, action) => calls.menu.push([row.thread_id, action])}
         onSnooze={(row, until) => calls.snoozed.push([row.thread_id, until])}
       />
@@ -210,19 +211,19 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(names(el, ids.read)).toEqual([]);
   });
 
-  test('a Tab from the focused row reaches the first action by name, and focus draws them with no pointer', () => {
+  test("a Tab from the focused row reaches only its own action: one extra Tab stop, as the row's one pill was", () => {
     const { store, ids } = seed();
     const { el } = drawList(inboxListSections(store.listRows()));
     const row = rowButton(el, ids.read);
     act(() => row.focus());
     expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    // The row's Tab stops: the row and its own action. Archive and Snooze are the pointer's.
+    const stops = [...wrapper(el, ids.read).querySelectorAll<HTMLElement>('button, [tabindex]')].filter((b) => b.tabIndex >= 0);
+    expect(stops).toEqual([row, button(el, ids.read, 'data-row-mark-unread')!]);
     act(() => {
       row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     });
-    expectFocusOn(button(el, ids.read, 'data-row-archive'), 'the Archive button');
-    expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
-    // Focus moves on among the actions: they stay drawn and shown.
-    act(() => button(el, ids.read, 'data-row-snooze')!.focus());
+    expectFocusOn(button(el, ids.read, 'data-row-mark-unread'), 'the Mark unread button');
     expect(wrapper(el, ids.read).hasAttribute('data-action-focus')).toBe(true);
     expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
     // Focus leaves the row: they go.
@@ -231,18 +232,31 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(names(el, ids.read)).toEqual([]);
   });
 
-  test('Archive by keyboard beside an open thread: the row leaves and focus goes to the row in its slot, not the page', () => {
+  test('a row with no action of its own keeps the one Tab stop: Tab is the browser\'s, never Archive', () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()), { own: false });
+    const row = rowButton(el, ids.read);
+    act(() => row.focus());
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze']);
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    act(() => {
+      row.dispatchEvent(tab);
+    });
+    expect(tab.defaultPrevented).toBe(false);
+    expectFocusOn(row, 'the row');
+  });
+
+  test('Archive by its button beside an open thread: the row leaves and focus goes to the row in its slot, not the page', () => {
     const { store, ids } = seed(3);
     const rows = store.listRows();
     const { el, calls } = drawList(inboxListSections(rows), { selected: ids.asked });
     const order = [...el.querySelectorAll<HTMLElement>('.ib-lbody .ib-rw[data-row]')].map((w) => w.dataset.row!);
     const at = order.findIndex((id, i) => id !== ids.asked && i + 1 < order.length);
     const target = order[at]!;
-    act(() => rowButton(el, target).focus());
-    act(() => {
-      rowButton(el, target).dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-    });
+    hover(rowButton(el, target));
+    // A click focuses the button it presses (Chromium), and the button leaves with the row.
     const archive = button(el, target, 'data-row-archive')!;
+    act(() => archive.focus());
     expectFocusOn(archive, 'the Archive button');
     act(() => archive.click());
     expect(calls.menu).toEqual([[target, 'archive']]);

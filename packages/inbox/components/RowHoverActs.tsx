@@ -4,7 +4,8 @@
  * over its time and `?N` (the owner's pick, look A "Plain icons", PR "Inbox rows: icon actions on hover"). Drawn only
  * while the row is pointed at or has focus, so a long list holds none. Each button's name is its words and the row's
  * name; its tooltip is the project's `Tip` (through `RowTip`), with no key in it: E, Shift+E and H act on the row the
- * keyboard is on, else the open thread, never on the row the pointer is on.
+ * keyboard is on, else the open thread, never on the row the pointer is on. Only the row's own action is a Tab stop, as
+ * its one pill was, so Tab costs a row what it did; Archive and Snooze are the pointer's (keys: E, H and the row menu).
  *
  * Mark read and Mark unread use Pierre icons (`@pierre/icons` 0.9.0, Apache-2.0, already the Inbox's: IconCheckCircle,
  * IconEnvelope). Pierre has no archive box, clock or paper plane, and its inbox tray (IconInbox) is filled, heavier
@@ -36,7 +37,7 @@ function primaryTip(primary: RowPrimary, recipient: string): ReactNode {
   return 'Unarchive: back to the Inbox';
 }
 
-function ActButton({ tip, label, data, onClick, children }: { tip: ReactNode; label: string; data: string; onClick: (button: HTMLElement) => void; children: ReactNode }) {
+function ActButton({ tip, label, data, tab = true, onClick, children }: { tip: ReactNode; label: string; data: string; tab?: boolean; onClick: (button: HTMLElement) => void; children: ReactNode }) {
   // Armed from the start: the buttons mount with the row's hover or focus, so focus never lands on a trigger drawn again.
   return (
     <RowTip armed content={tip}>
@@ -44,6 +45,7 @@ function ActButton({ tip, label, data, onClick, children }: { tip: ReactNode; la
         type="button"
         className="ib-racti"
         aria-label={label}
+        tabIndex={tab ? undefined : -1}
         {...{ [data]: '' }}
         onClick={(event) => {
           event.stopPropagation();
@@ -65,12 +67,12 @@ export function RowHoverActs({ row, label, recipient, primary, tint, onPrimary }
     // A tag-coloured row's tint (its fills are the `data-tint` element's own): the ground matches the row's fill.
     <div className="ib-ract ib-racts" data-row-actions="" {...tintProps(tint)}>
       {offers.archive && (
-        <ActButton tip="Archive" label={`Archive: ${label}`} data="data-row-archive" onClick={() => acts!.archive(row)}>
+        <ActButton tip="Archive" label={`Archive: ${label}`} data="data-row-archive" tab={false} onClick={() => acts!.archive(row)}>
           <Icon name="archive" size={16} className="ib-racts-ic" />
         </ActButton>
       )}
       {offers.snooze && (
-        <ActButton tip="Snooze…" label={`Snooze: ${label}`} data="data-row-snooze" onClick={(button) => acts!.snooze(row, button)}>
+        <ActButton tip="Snooze…" label={`Snooze: ${label}`} data="data-row-snooze" tab={false} onClick={(button) => acts!.snooze(row, button)}>
           <Icon name="clock" size={16} className="ib-racts-ic" />
         </ActButton>
       )}

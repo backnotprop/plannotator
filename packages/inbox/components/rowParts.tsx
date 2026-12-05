@@ -511,15 +511,15 @@ export function RowWithAction({
           event.currentTarget.removeAttribute(TOUCH);
           setOn((f) => f | FOCUS);
         }
-        // Tab from the row onto its first action (focus fix 1): the actions show only while the row has keyboard focus,
-        // and focus leaves the row before it reaches them, so the browser's own Tab finds them gone and drops
-        // focus on the page. The wrapper holds them shown (`data-action-focus`) until focus leaves them; Tab between
-        // them and Shift+Tab back are the browser's.
+        // Tab from the row onto its own action, its one Tab stop (Archive and Snooze are not: Tab costs a row what its
+        // one pill did) (focus fix 1): the actions show only while the row has keyboard focus, and focus leaves the
+        // row before it reaches them, so the browser's own Tab finds them gone and drops focus on the page. The
+        // wrapper holds them shown (`data-action-focus`) until focus leaves them; Shift+Tab back is the browser's.
         if (event.key !== 'Tab' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
         if (!(event.target instanceof HTMLElement) || !event.target.matches('[data-thread-id]')) return;
         const wrapper = event.currentTarget;
         const actions = wrapper.querySelector<HTMLElement>(':scope > .ib-racts');
-        const first = actions?.querySelector<HTMLElement>('button');
+        const first = actions?.querySelector<HTMLElement>('button:not([tabindex="-1"])');
         if (!actions || !first) return;
         event.preventDefault();
         wrapper.setAttribute('data-action-focus', '');
