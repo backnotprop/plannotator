@@ -47,6 +47,14 @@ export function personRenamesHere(prev: InboxMessage | undefined, next: InboxMes
 }
 
 /**
+ * An agent renamed a thread at this line (`renameThreadByAgent`, `rename_thread` tool): a later root line whose name
+ * an agent changed from what it had before.
+ */
+export function agentRenamesHere(prev: InboxMessage | undefined, next: InboxMessage): boolean {
+  return !!prev && next.thread_id === next.id && !!next.thread_name && next.named_by?.kind === "agent" && prev.thread_name !== next.thread_name;
+}
+
+/**
  * The name a root's FIRST line gives it, or null: an agent's thread routes by it; a thread the person started
  * only keeps another open thread from taking it (`routes: false`).
  */

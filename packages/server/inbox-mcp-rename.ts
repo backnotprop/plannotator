@@ -1,0 +1,61 @@
+/**
+ * Rename for agents: the `rename_thread` tool (the `plannotator_inbox` action of
+ * that name, and `plannotator inbox call rename_thread`). Lets an agent rename an
+ * existing thread or update its one-line subject through `InboxStore.renameThreadByAgent`,
+ * keeping previous thread names routable so in-flight agents using an old name still
+ * join the same thread.
+ */
+
+import type { McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { guarded, okComplete } from "./inbox-mcp-result";
+
+export const INBOX_RENAME_DESCRIPTION = "Rename an existing thread or update its one-line subject. Previous thread names keep routing to the same thread.";
+
+export interface InboxRenameMcpContext {
+  store: InboxStore;
+}
+
+function summaryLine(result: { thread_id: string; thread_name: string | null; subject: string | null; changed: boolean }): string {
+  const parts: string[] = [];
+  if (result.thread_name) parts.push(`name "${result.thread_name}"`);
+  if (result.subject) parts.push(`subject "${result.subject}"`);
+  const desc = parts.length > 0 ? `: ${parts.join(", ")}` : "";
+  return result.changed ? `Thread ${result.thread_id} updated${desc}.` : `Thread ${result.thread_id} unchanged${desc}.`;
+}
+
+export function registerInboxRenameTool(server: McpServer, context: InboxRenameMcpContext): void {
+  server.registerTool(
+    "rename_thread",
+    {
+      title: "Rename a thread",
+      description: INBOX_RENAME_DESCRIPTION,
+      inputSchema: z
+        .object({
+          thread_id: z.string().describe("Thread or message id."),
+          name: z.string().optional().describe("New thread name (1-120 characters, one line). Previous names keep routing here."),
+          subject: z.string().optional().describe("New one-line subject / scope summary for the thread."),
+          agent_session: z.string().optional().describe("Session id (filled by the connection)."),
+          agent_host: z.string().optional().describe("Agent host (filled by the connection)."),
+        })
+        .strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) =>
+      guarded(async () => {
+        if (!input.thread_id.trim()) throw new InboxError("validation_error", "thread_id: required.", { field: "thread_id" });
+        const result = context.store.renameThreadByAgent(input.thread_id, {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.subject !== undefined ? { subject: input.subject } : {}),
+          actor: { host: input.agent_host ?? null, session: input.agent_session ?? null },
+        });
+        return okComplete(summaryLine(result), {
+          thread_id: result.thread_id,
+          thread_name: result.thread_name,
+          subject: result.subject,
+        });
+      }),
+  );
+}

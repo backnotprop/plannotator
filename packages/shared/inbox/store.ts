@@ -264,7 +264,7 @@ import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } fr
 import { personWords } from "./person-words";
 import { InboxError, inboxDir } from "./schema";
 import type { InboxLog, InboxLogFactory } from "./store-log/log";
-import { agentNamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
+import { agentNamesHere, agentRenamesHere, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
 
@@ -669,11 +669,12 @@ function isUnlistedNote(message: InboxMessage): boolean {
 }
 
 /**
- * The person renamed this root after it was written (`renameThread`; compose's own name has the root's time): its
- * `thread_name` is no longer the one the first call sent, so a retry of that call does not compare names.
+ * The person or an agent renamed this root after it was written (`renameThread` / `renameThreadByAgent`; compose's own
+ * name has the root's time): its `thread_name` is no longer the one the first call sent, so a retry of that call does
+ * not compare names.
  */
 function renamedSince(message: InboxMessage): boolean {
-  return message.named_by?.kind === "person" && message.named_by.at !== message.created_at;
+  return (message.named_by?.kind === "person" || message.named_by?.kind === "agent") && message.named_by.at !== message.created_at;
 }
 
 /** Two tray reactions are the same emoji with the same name (null is 👍 Looks good). */
@@ -1269,6 +1270,7 @@ export class InboxStore {
         // too, and keeps answering to every name it had (the index only grows), so an agent's later send with an
         // old name still joins it. A thread that never routed only keeps others from taking the new name.
         if (personRenamesHere(prev, record)) this.indexThreadName(record.project_id, { name: record.thread_name!, routes: this.routedRoots.has(record.id) || record.author.kind === "agent" }, record.id);
+        if (agentRenamesHere(prev, record)) this.indexThreadName(record.project_id, { name: record.thread_name!, routes: true }, record.id);
         const first = !this.messageSeq.has(record.id);
         this.placeMessage(record, line.seq, first);
         // The person's 👍 and review ticks are later lines of a message (acted.ts): "Recent activity".
@@ -4862,6 +4864,85 @@ export class InboxStore {
     const at = this.stamp();
     this.appendMessage({ ...root, thread_name: checked.name, named_by: { kind: "person", at } }, at);
     return { thread_id: threadId, thread_name: checked.name };
+  }
+
+  /**
+   * An agent's rename or subject update (`rename_thread` tool): updates `thread_name` and/or `subject` on the thread's
+   * root. Accepts either the root `thread_id` or any message id in the thread. Reuses the same `checkInboxThreadName`
+   * and `thread_name_taken` rules as `renameThread`; every previous name keeps routing to the same thread. Writing the
+   * exact values already stored is a no-op.
+   */
+  renameThreadByAgent(
+    threadIdOrMessageId: string,
+    input: { name?: unknown; subject?: unknown; actor?: { host?: string | null; session?: string | null } },
+  ): { thread_id: string; thread_name: string | null; subject: string | null; changed: boolean } {
+    const target = this.messages.get(threadIdOrMessageId);
+    const rootId = target?.thread_id ?? threadIdOrMessageId;
+    const root = this.messages.get(rootId);
+    if (!root || root.thread_id !== rootId || root.taken_back_at) throw new InboxError("thread_not_found", `No thread ${threadIdOrMessageId}.`);
+    if (input.name === undefined && input.subject === undefined) {
+      throw new InboxError("validation_error", "Provide name, subject, or both.");
+    }
+
+    let nextName: string | null = root.thread_name ?? null;
+    let nameChanged = false;
+    if (input.name !== undefined) {
+      const checked = checkInboxThreadName(input.name);
+      if (!checked.ok) throw new InboxError("validation_error", `name: ${checked.message}`, { field: "name" });
+      if (root.thread_name !== checked.name) {
+        const holders = this.openThreadsNamed(root.project_id, checked.name, rootId);
+        if (holders.length > 0) {
+          const shown = holders.length === 1 ? (this.messages.get(holders[0]!)?.thread_name ?? null) : null;
+          const message =
+            shown === null || inboxThreadNameKey(shown) === inboxThreadNameKey(checked.name)
+              ? `Another open thread in this project is already named "${shown ?? checked.name}".`
+              : `Another open thread in this project, "${shown}", still answers to "${checked.name}".`;
+          throw new InboxError("thread_name_taken", message, { field: "name", ...(holders.length === 1 ? { thread_id: holders[0] } : {}) });
+        }
+        nextName = checked.name;
+        nameChanged = true;
+      }
+    }
+
+    let nextSubject: string | null = root.subject ?? null;
+    let subjectChanged = false;
+    if (input.subject !== undefined) {
+      if (typeof input.subject !== "string" || input.subject.trim() === "") {
+        throw new InboxError("validation_error", "subject: must be a non-empty one-line string.", { field: "subject" });
+      }
+      const checked = checkInboxSubject(input.subject);
+      if (!checked.ok || checked.subject === null) {
+        throw new InboxError("validation_error", `subject: ${checked.ok ? "must be a non-empty one-line string." : checked.message}`, { field: "subject" });
+      }
+      if ((root.subject ?? null) !== checked.subject) {
+        nextSubject = checked.subject;
+        subjectChanged = true;
+      }
+    }
+
+    if (!nameChanged && !subjectChanged) {
+      return { thread_id: rootId, thread_name: root.thread_name ?? null, subject: root.subject ?? null, changed: false };
+    }
+
+    const at = this.stamp();
+    const updated: InboxMessage = {
+      ...root,
+      ...(nameChanged
+        ? {
+            thread_name: nextName!,
+            named_by: {
+              kind: "agent" as const,
+              host: input.actor?.host ?? null,
+              session: input.actor?.session ?? "",
+              message_id: root.id,
+              at,
+            },
+          }
+        : {}),
+      ...(subjectChanged ? { subject: nextSubject! } : {}),
+    };
+    this.appendMessage(updated, at);
+    return { thread_id: rootId, thread_name: updated.thread_name ?? null, subject: updated.subject ?? null, changed: true };
   }
 
   /**

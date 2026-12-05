@@ -185,6 +185,12 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- A linked machine's thread works the same, by its thread id. If that machine is away, it applies when it is back. One too old answers `machine_needs_update`.",
     ],
   },
+  rename_thread: {
+    args: ["thread_id", "name", "subject"],
+    lines: [
+      "Rename an existing thread or update its one-line subject (`thread_id` may be any message id in the thread). Pass `name` (1–120 characters, one line), `subject` (one line), or both. Previous names keep routing to the same thread, and another open thread's name is refused with `thread_name_taken`. Sends nothing.",
+    ],
+  },
   // A thread's PRs (approval "inbox-pr-binding"): always on.
   thread_pulls: {
     args: ["thread_id", "add", "remove", "ship"],
