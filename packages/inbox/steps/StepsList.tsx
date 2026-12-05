@@ -4,6 +4,7 @@
  * popover, the phone's sheet and the Board's opened card. Read only: nothing here changes a step.
  */
 
+import { useRef } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListFolds, stepsListLabels, stepsName } from './model';
@@ -144,11 +145,15 @@ export function StepsLists({
 }) {
   // Two sessions of one agent each get a number, so the person can tell the lists apart.
   const labels = stepsListLabels(lists);
+  // Whether each list started folded while this panel shows (it is drawn only while open): a session that ends, or
+  // starts, under the person's eyes leaves every list as it is until the panel opens again.
+  const started = useRef(new Map<string, boolean>()).current;
   return (
     <>
       {lists.map((list, index) => {
-        const folding = !!onFold && stepsListFolds(list, lists);
-        const open = !folding || folds[list.id] === true;
+        if (!started.has(list.id)) started.set(list.id, stepsListFolds(list, lists));
+        const folding = !!onFold && (stepsListFolds(list, lists) || started.get(list.id)!);
+        const open = !folding || (folds[list.id] ?? !started.get(list.id));
         return (
           <section key={list.id} className={`ib-st-group ${presenceClass(list.presence)}`} data-steps-group={list.agent.session ?? ''} data-presence={list.presence} aria-label={stepsName(labels[index]!, list)}>
             <StepsHead
