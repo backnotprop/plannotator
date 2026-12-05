@@ -18,6 +18,7 @@ import { PickBar, PickBox, PickSheet, type PickActions } from './PickBar';
 import { PickTidy } from './PickTidy';
 import { CombineDialog } from './CombineDialog';
 import { listNudgeRule, type NudgeItem } from '../nudgeWrites';
+import { listRowOrder } from './phoneRowMount';
 
 const NONE: readonly InboxListRow[] = [];
 
@@ -87,8 +88,8 @@ export function useListPicks(input: ListPicksInput) {
     scope.current = input.scope;
     leave();
   }, [input.scope, leave]);
-  /** The rows as drawn that can be picked, for a Shift press's range. */
-  const order = () => [...(body.current?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!).filter((id) => listed.has(id));
+  /** The rows that can be picked in the list's order, those a phone has not drawn yet too (phoneRowMount.tsx), for a Shift press's range. */
+  const order = () => listRowOrder(body.current).filter((id) => listed.has(id));
   const drawnIds = [...(input.drawn ?? []), ...sections.filter((section) => isOpen(section.id)).flatMap((section) => section.threads.map((row) => row.thread_id))];
   const rows = [...sections.flatMap((section) => section.threads), ...archived].filter((row, i, all) => picks.picked.has(row.thread_id) && all.findIndex((r) => r.thread_id === row.thread_id) === i);
   // Nudge (nudgeWrites.ts): read from the agents and the outbox as they are when a menu asks, made once per draw.

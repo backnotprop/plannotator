@@ -715,7 +715,7 @@ export function InboxList(props: InboxListProps) {
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && id !== 'snoozed') || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
-  const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: asList ? 'list' : 'groups' }); // A phone draws rows as they are scrolled to; a computer every row.
+  const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: asList ? 'list' : asAgents ? 'agents' : 'groups' }); // A phone draws rows as they are scrolled to; a computer every row.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
     when: (event: KeyboardEvent) => {
@@ -1195,7 +1195,6 @@ export function InboxList(props: InboxListProps) {
                     // Focus in a row of the group that closes goes to its header, not to the page.
                     const active = document.activeElement;
                     if (open && active !== band && band.parentElement?.contains(active)) band.focus({ preventScroll: true });
-                    if (open) mount.fold(section.id); // Opened again, it draws its first rows again.
                     groups.toggle(section.id);
                   }}
                 >

@@ -6,6 +6,8 @@
  *  - scrolling down a screen at a time reaches the very last row, the right thread, and every one of the 600 is drawn
  *    by then; after each step the rows drawn reach past the view's foot (nothing but rows in view), Quiet holds rows
  *    only, and no row is ever taken away;
+ *  - Quiet folded and opened again starts at its first rows; one move to the bottom of what is drawn (a drag of the
+ *    scroll indicator) ends at the very last row, with nothing more from the person;
  *  - a thread opened near the bottom and closed with Back leaves the list where it was (scrollTop within 2 px), that
  *    thread's row in view and every row still drawn.
  *
@@ -138,6 +140,28 @@ test('unfolded Quiet draws its first rows, then every row as the list is scrolle
   await expect(last).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
   await expect(last).toContainText(`Quiet ${QUIET - 1}`);
   await expect(last).toBeInViewport();
+});
+
+test('the scroll indicator dragged to the bottom in one move ends at the very last row', async () => {
+  const band = page.locator('.ib-lbody [data-section-id="quiet"] button.ib-band');
+  await body().evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  // Folded and opened again, Quiet starts at its first rows.
+  await band.tap();
+  await expect(quietRows()).toHaveCount(0);
+  await band.tap();
+  await expect.poll(() => quietRows().count()).toBeGreaterThanOrEqual(FIRST_ROWS);
+  await page.waitForTimeout(1000);
+  expect(await quietRows().count()).toBeLessThan(QUIET);
+  // One move to the bottom of what is drawn, where a drag of the indicator lands; nothing more from the test.
+  await body().evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(quietRows()).toHaveCount(QUIET);
+  await expect.poll(() => body().evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+  await expect(quietRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+  await expect(quietRows().last()).toBeInViewport();
 });
 
 test('a thread opened near the bottom, then Back: the list is where it was, its row in view, every row still drawn', async () => {
