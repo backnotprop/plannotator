@@ -63,13 +63,20 @@ test("inbox_help answers the guide `plannotator inbox --help` prints, whole and 
   expect(off.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment }));
   // The guide once: no structured copy of it beside the text.
   expect(off.result?.structuredContent).toBeUndefined();
-  expect(off.result?.content?.[0]?.text).not.toMatch(/^### steps$/m);
+  // The Checklist's steps are every agent's (on for everybody, 2026-12-04): in the guide by default.
+  expect(off.result?.content?.[0]?.text).toMatch(/^### steps$/m);
+  expect(off.result?.content?.[0]?.text).not.toMatch(/^### card$/m);
 
-  // The person turns the Checklist on while the Inbox runs: the next call's guide has it, as the CLI's would.
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxSteps: true }));
+  // The person turns the Board on while the Inbox runs: the next call's guide has it, as the CLI's would.
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxBoard: true }));
   const on = await rpc({ help: help() }, "tools/call", { name: "inbox_help", arguments: {} });
-  expect(on.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment, steps: true }));
-  expect(on.result?.content?.[0]?.text).toMatch(/^### steps$/m);
+  expect(on.result?.content?.[0]?.text).toBe(formatInboxHelp({ command: COMMAND, dataDir, agentEnvironment, board: true }));
+  expect(on.result?.content?.[0]?.text).toMatch(/^### card$/m);
+
+  // The person hides the Checklist in the window: the guide keeps steps.
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxSteps: false }));
+  const hidden = await rpc({ help: help() }, "tools/call", { name: "inbox_help", arguments: {} });
+  expect(hidden.result?.content?.[0]?.text).toBe(off.result?.content?.[0]?.text);
 });
 
 test("a topic answers what `plannotator inbox --help <topic>` prints; a topic there is none of is refused", async () => {

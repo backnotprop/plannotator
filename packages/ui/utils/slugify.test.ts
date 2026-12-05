@@ -30,8 +30,11 @@ describe('slugifyHeading', () => {
     expect(slugifyHeading('   Leading and trailing   ')).toBe('leading-and-trailing');
   });
 
-  test('preserves unicode letters', () => {
+  test('preserves unicode letters and combining marks', () => {
     expect(slugifyHeading('Café & résumé')).toBe('café-résumé');
+    expect(slugifyHeading('Cafe\u0301 & re\u0301sume\u0301')).toBe('café-résumé');
+    expect(slugifyHeading('مُحَمَّدٌ يَبْنِي نِظَامَ الذَّكَاءِ')).toBe('مُحَمَّدٌ-يَبْنِي-نِظَامَ-الذَّكَاءِ');
+    expect(slugifyHeading('नमस्ते हिंदी')).toBe('नमस्ते-हिंदी');
   });
 
   test('returns empty string for empty input', () => {

@@ -198,6 +198,7 @@ packages/inbox/threadPickerField.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
 packages/inbox/soundSettings.test.tsx
+packages/inbox/pressLooks.test.ts
 packages/inbox/notifyHook.test.tsx
 packages/inbox/notificationStates.test.tsx
 packages/inbox/attachmentStepping.test.tsx
@@ -262,6 +263,7 @@ packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx
 packages/inbox/listRecentView.test.tsx
 packages/inbox/listSentView.test.tsx
+packages/inbox/listViewSwitch.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
@@ -322,6 +324,7 @@ packages/inbox/tour.test.tsx
 packages/inbox/tailnetOwner.test.tsx
 packages/inbox/sentReply.test.tsx
 packages/inbox/skillHighlightSent.test.ts
+packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
 packages/inbox/footLine.test.tsx
 packages/inbox/replyDrafts.test.tsx
@@ -395,6 +398,8 @@ packages/inbox/tagSort.test.tsx
 packages/inbox/updateStuck.test.tsx
 packages/inbox/palettePicker.test.tsx
 packages/inbox/textSize.test.tsx
+packages/inbox/inboxFont.test.tsx
+packages/inbox/fontRefit.test.tsx
 packages/inbox/agentNoteDialog.test.tsx
 packages/inbox/connectLine.test.tsx
 packages/inbox/agentsSettings.test.tsx
@@ -404,6 +409,7 @@ packages/inbox/accountsSection.test.tsx
 packages/inbox/promptsSettings.test.tsx
 packages/inbox/connectNextStep.test.tsx
 packages/inbox/settingsSections.test.tsx
+packages/inbox/settingsAppearance.test.tsx
 packages/inbox/searchPalette.test.tsx
 packages/inbox/searchPaletteMachines.test.tsx
 packages/inbox/searchShortcut.test.tsx
@@ -1147,3 +1153,5 @@ packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
 packages/inbox/compose/draftsPageRows.test.tsx
+packages/inbox/rowHoverActs.test.tsx
+packages/inbox/listFlipRenders.test.tsx

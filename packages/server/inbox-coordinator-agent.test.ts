@@ -39,7 +39,7 @@ const row = (id: string, extra: Partial<InboxListRow> = {}) =>
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
-  const state = { on: start.on ?? true, now: T0, owner: "ses_coord" };
+  const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>() };
   const coordinators = createInboxCoordinators(dir);
   const c = coordinators.make({ thread_id: "msg_chat", name: null });
   coordinators.add(c.id, { thread_id: "msg_led", how: "started", from_message_id: null });
@@ -54,6 +54,7 @@ function setup(start: { on?: boolean } = {}) {
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
     steps: () => null,
+    stopped: (id) => state.stopped.has(id),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     now: () => state.now,
   });
@@ -128,6 +129,18 @@ describe("see", () => {
     expect((await call({ verb: "list", state: "merged" }))?.json).toMatchObject({ json: { threads: [] }, text: "No thread you coordinate is merged." });
     // No release fact is kept, so no thread can be shipped: the state is refused, not answered with an empty list.
     expect(await call({ verb: "list", state: "shipped" })).toMatchObject({ status: 422, json: { code: "validation_error", field: "state" } });
+  });
+
+  test("a stopped agent's thread reads stuck in list and stopped in agent, never working; a question still needs the person first", async () => {
+    const { call, state } = setup();
+    state.stopped.add("msg_fern");
+    state.stopped.add("msg_led");
+    const list = await call({ verb: "list" });
+    expect(list?.json.json.threads.map((t: { id: string; state: string }) => [t.id, t.state])).toEqual([
+      ["msg_led", "needs_person"],
+      ["msg_fern", "stuck"],
+    ]);
+    expect((await call({ verb: "agent", thread: "msg_fern" }))?.json.json).toMatchObject({ doing: "stopped", blocked_on: null });
   });
 
   test("show, agent, person: its own threads; another thread only with show --any, read only", async () => {

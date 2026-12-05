@@ -71,7 +71,7 @@ export function useCoordinatorLines(coordinator: InboxCoordinator | null): Coord
       const row = rowOf.get(entry.thread_id);
       if (!thread || !row) continue;
       const machine = rowMachine(row, machines);
-      lines.push({ id: entry.thread_id, entry, row, thread, place: coordinatorPlaceOf(thread, now, { done: !!entry.done_at }), machine: machine ? (machines.names.get(machine) ?? null) : null });
+      lines.push({ id: entry.thread_id, entry, row, thread, place: coordinatorPlaceOf(thread, now, { done: !!entry.done_at, stopped: coordinator?.stopped_threads?.includes(entry.thread_id) === true }), machine: machine ? (machines.names.get(machine) ?? null) : null });
     }
     return { lines, groups: coordinatorGroupsOf(lines), byId: new Map(lines.map((l) => [l.id, l])) };
   }, [coordinator, sections, groups, machines, labels, now]);

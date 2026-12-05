@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { COORDINATOR_PASS_STALE_MS, coordinatorPassState } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_PASS_STALE_MS, coordinatorPassState, passOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { COORDINATOR_CLEARED_MAX, summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
@@ -190,6 +190,12 @@ describe("its pass", () => {
 
     // A new pass reads as checking again; a pass on the file that is not one reads as none.
     expect(coordinatorPassState(store.setPass(c.id, { threads: 2 }, end).pass, end.getTime() + 1000)).toEqual({ kind: "checking", threads: 2 });
+    // It keeps when the last one ended: never ended, once stale it reads as that last look, never as checking.
+    const again = createInboxCoordinators(dir).get(c.id)!.pass!;
+    expect(again.last_ended_at).toBe(end.toISOString());
+    expect(coordinatorPassState(again, end.getTime() + COORDINATOR_PASS_STALE_MS + 60_000)).toEqual({ kind: "checked", at: end.getTime() });
+    // A last end after this pass began is not believed.
+    expect(passOf({ ...again, last_ended_at: new Date(end.getTime() + 1000).toISOString() }, end.getTime())).toEqual({ started_at: again.started_at, threads: 2, ended_at: null });
     expect(coordinatorPassState(null, end.getTime())).toBeNull();
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...store.get(c.id)!, pass: { started_at: "soon", threads: 3 } }] }));
     expect(createInboxCoordinators(dir).get(c.id)!.pass).toBeUndefined();

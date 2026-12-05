@@ -99,16 +99,17 @@ test("off: the settings read and a Checklist save's event carry Code review off 
   for (const config of [null, { inboxCodeReview: false, inboxShape: false }, { inboxShape: true }]) {
     const w = await world(config);
     const read = await w.read();
-    expect(read.steps).toEqual({ on: false });
+    // The Checklist is on unless turned off (2026-12-04); the save that tells the windows turns it off.
+    expect(read.steps).toEqual({ on: true });
     expect(read.code_review).toEqual({ on: false });
     expect("shape" in read).toBe(false);
 
     const stream = await windowCapabilities(w.base);
-    const saved = await w.save({ steps: { on: true } });
+    const saved = await w.save({ steps: { on: false } });
     expect(saved.code_review).toEqual({ on: false });
     expect("shape" in saved).toBe(false);
     await stream.next(1);
-    expect(stream.frames).toEqual([{ board: { on: false }, steps: { on: true }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } }]);
+    expect(stream.frames).toEqual([{ board: { on: false }, steps: { on: false }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } }]);
     await stream.stop();
   }
 });
@@ -124,7 +125,7 @@ test("on, with an old inboxShape: true: Code review's row is there and turns off
   expect(saved.code_review).toEqual({ on: false });
   expect("shape" in saved).toBe(false);
   await stream.next(1);
-  expect(stream.frames).toEqual([{ board: { on: false }, steps: { on: false }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } }]);
+  expect(stream.frames).toEqual([{ board: { on: false }, steps: { on: true }, bro: { on: false }, code_review: { on: false }, canvas: { on: true } }]);
   await stream.stop();
 
   // `shape` is not a setting: alone it saves nothing, beside a setting it is ignored.

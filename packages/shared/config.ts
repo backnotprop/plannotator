@@ -42,6 +42,15 @@ export interface CCLabelConfig {
   blocking: boolean;
 }
 
+/** Single Quick Label entry stored in config.json (mirrors QuickLabel in packages/ui) */
+export interface QuickLabelConfig {
+  id: string;
+  emoji: string;
+  text: string;
+  color: string;
+  tip?: string;
+}
+
 export type PromptSectionOverrides = Record<string, string | undefined>;
 
 export type PromptRuntime =
@@ -192,6 +201,8 @@ export interface PlannotatorConfig {
   conventionalComments?: boolean;
   /** null = explicitly cleared (use defaults), undefined = not set */
   conventionalLabels?: CCLabelConfig[] | null;
+  /** null = explicitly cleared (use defaults), undefined = not set */
+  quickLabels?: QuickLabelConfig[] | null;
   /**
    * Where the annotate-mode Agent TUI docks: "left" (the historic default),
    * "right", or "hidden" to keep it out of the layout until the user opens it
@@ -434,6 +445,13 @@ export interface PlannotatorConfig {
    * `{ text_size }`.
    */
   inboxTextSize?: number;
+  /**
+   * The Plannotator Inbox window's font: '' (unset) the theme's, `serif`,
+   * `sans-serif`, `monospace`, or an installed family's name. Written by the
+   * Inbox's Settings → General → Appearance through POST /api/inbox/settings
+   * `{ font }`.
+   */
+  inboxFont?: string;
   /**
    * The Inbox reaction tray's saved emoji (approval "inbox-reaction-tray"):
    * up to 5, each with the person's name for it (optional), in the order
@@ -799,6 +817,7 @@ export interface PlannotatorConfig {
     /** The welcome to the code review Inbox (reveals.ts `review_welcome`): claimed once, as the Board's. */
     review_welcome?: { shownAt?: string; key?: string };
     board?: { shownAt?: string; key?: string };
+    /** The Checklist's dialog, retired (the checklist is on for everybody, 2026-12-04): kept as written, read by nothing. */
     steps?: { shownAt?: string; key?: string };
     agent_rules?: { shownAt?: string; key?: string };
     /** The personal agents dialog (core/inbox-personal-agents.ts): claimed once, as the Board's; nothing to turn on. */
@@ -1952,6 +1971,7 @@ export function getServerConfig(
   gitUser?: string;
   conventionalComments?: boolean;
   conventionalLabels?: CCLabelConfig[] | null;
+  quickLabels?: QuickLabelConfig[] | null;
   agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
   agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
@@ -1992,6 +2012,7 @@ export function getServerConfig(
     gitUser: gitUser ?? undefined,
     ...(cfg.conventionalComments !== undefined && { conventionalComments: cfg.conventionalComments }),
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
+    ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
     ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
       cfg.agentTerminalDefaultAgent !== "" && {

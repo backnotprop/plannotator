@@ -1,5 +1,5 @@
 /**
- * What counts as the person's send, and its line (inbox-last-sent.ts), for the list's "Show last sent" view. Failures
+ * What counts as the person's send, and its line (inbox-last-sent.ts), for the list's Last sent view. Failures
  * to catch: an Inbox note (the 👍's carrier, Mark read's, a Tidy, a routine's skip line), an action item's report, a run
  * divider or a skill emoji's reply counted as a send, or a newer one of them hiding the real send before it; the
  * store's "Answered N questions." line dropped or the answers section read as words; a "You:" on the line.

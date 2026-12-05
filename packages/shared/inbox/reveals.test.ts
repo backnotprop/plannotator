@@ -2,14 +2,14 @@
  * The reveals' queue (approval "inbox-feature-reveal", 2026-11-03), by a clock the test moves. What regresses: the
  * order (Snooze, then the Board); the one-day spacing moving or letting two through; a stuck Snooze holding the Board
  * back for ever, or patience skipping an entry with nothing behind it; the Board's tenure (3 days, the owner's
- * change) or its 5 threads moving; a dev build or a feature the person decided being revealed; the Checklist (approval
- * "inbox-checklist-reveal", 2026-11-04) leaving its place after Snooze and the Board, its 5 days or 5 threads moving, or
- * it needing the Board on; the "Star the repo" ask (approval "star-ask", 2026-11-06) showing on the first day of Inbox
+ * change) or its 5 threads moving; a dev build or a feature the person decided being revealed; the Checklist's retired
+ * dialog (the checklist is on for everybody, 2026-12-04) coming back, or an old open mark for it holding anyone back;
+ * the "Star the repo" ask (approval "star-ask", 2026-11-06) showing on the first day of Inbox
  * use, waiting for more days or a number of threads (the owner: "2nd day of inbox use"), becoming `next` (so passing or
  * being passed by an offer), or showing while the line is not free.
  */
 import { describe, expect, test } from "bun:test";
-import { INBOX_REVEALS, REVEAL_PATIENCE_MS, REVEAL_SPACING_MS, revealAsideNow, revealLastShown, revealMayClaim, revealNext, type RevealState } from "./reveals";
+import { INBOX_REVEALS, REVEAL_PATIENCE_MS, REVEAL_SPACING_MS, revealAsideNow, revealLastShown, revealMayClaim, revealNext, revealNotNowAllowed, type RevealId, type RevealState } from "./reveals";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -26,7 +26,7 @@ describe("the order", () => {
   test("Snooze first, then the Board once Snooze is no longer open; nothing once both are spent", () => {
     // Code review's day-0 offer (approval "code-review-offer-card"), the update-day dialogs (approval
     // "inbox-one-time-dialogs"), then the offers. The code-review-only welcome ahead of all: due the day `--review` ran.
-    expect(INBOX_REVEALS.map((entry) => entry.id)).toEqual(["review_welcome", "code_review", "tab_icon", "theme_chooser", "view_choice", "list_intro", "sound", "voice", "snooze", "personal_agents", "priority", "board", "routines", "steps", "bro", "agent_rules", "grill_me_tip", "star"]);
+    expect(INBOX_REVEALS.map((entry) => entry.id)).toEqual(["review_welcome", "code_review", "tab_icon", "theme_chooser", "view_choice", "list_intro", "sound", "voice", "snooze", "personal_agents", "priority", "board", "routines", "bro", "agent_rules", "grill_me_tip", "star"]);
     expect(revealNext(state(), NOW)).toBe("snooze");
     expect(revealNext(state({ open: { snooze: false, board: true } }), NOW)).toBe("board");
     expect(revealNext(state({ open: { snooze: false, board: false } }), NOW)).toBeNull();
@@ -38,20 +38,15 @@ describe("the order", () => {
     expect(revealMayClaim("board", state({ open: { board: true } }), NOW)).toBe(true);
   });
 
-  test("the Checklist comes after Snooze and the Board: last in line while either is still open", () => {
-    const day6 = { firstUseAt: ago(6 * DAY) };
-    expect(revealNext(state({ ...day6, open: { snooze: true, board: true, steps: true } }), NOW)).toBe("snooze");
-    expect(revealNext(state({ ...day6, open: { snooze: false, board: true, steps: true } }), NOW)).toBe("board");
-    expect(revealNext(state({ ...day6, open: { snooze: false, board: false, steps: true } }), NOW)).toBe("steps");
-    // A tab that armed the Checklist while the Board is next is refused.
-    expect(revealMayClaim("steps", state({ ...day6, open: { board: true, steps: true } }), NOW)).toBe(false);
-    expect(revealMayClaim("steps", state({ ...day6, open: { steps: true } }), NOW)).toBe(true);
-  });
-
-  test("the Checklist keeps the 40-minute gap after the Board", () => {
-    const after = (ms: number) => revealNext(state({ firstUseAt: ago(6 * DAY), lastShownAt: ago(ms), open: { steps: true } }), NOW);
-    expect(after(40 * MINUTE - 1)).toBeNull();
-    expect(after(40 * MINUTE)).toBe("steps");
+  test("the Checklist's dialog is retired: an open mark or a wait for it (an older Inbox's) is never next, never claimed, and holds no one back", () => {
+    const retired = "steps" as RevealId;
+    const day6 = { firstUseAt: ago(6 * DAY), waitingSince: { [retired]: ago(20 * DAY) } };
+    const open = (over: Partial<Record<RevealId, boolean>>) => ({ [retired]: true, ...over }) as RevealState["open"];
+    expect(revealNext(state({ ...day6, open: open({}) }), NOW)).toBeNull();
+    expect(revealNext(state({ ...day6, open: open({ snooze: false, board: true }) }), NOW)).toBe("board");
+    expect(revealNext(state({ ...day6, open: open({ snooze: false, board: false, bro: true }), heavy: true }), NOW)).toBe("bro");
+    expect(revealMayClaim(retired, state({ ...day6, open: open({}) }), NOW)).toBe(false);
+    expect(revealNotNowAllowed(retired)).toBe(false);
   });
 
   test("the list dialog waits for five threads, fresh installs included (no day count); below that the line passes it", () => {
@@ -85,30 +80,6 @@ describe("the Board's who", () => {
   test("Snooze keeps its own 2 days and needs no threads", () => {
     expect(revealNext(state({ firstUseAt: ago(2 * DAY), threads: 0, open: { snooze: true } }), NOW)).toBe("snooze");
     expect(revealNext(state({ firstUseAt: ago(2 * DAY - 1), threads: 0, open: { snooze: true } }), NOW)).toBeNull();
-  });
-});
-
-describe("the Checklist's who", () => {
-  const steps = (over: Partial<RevealState>) => revealNext(state({ firstUseAt: ago(5 * DAY), open: { steps: true }, ...over }), NOW);
-
-  test("tenure: exactly 5 days of first use, not a millisecond before", () => {
-    expect(INBOX_REVEALS.find((entry) => entry.id === "steps")).toMatchObject({ tenureMs: 5 * DAY, minThreads: 5, enabled: true });
-    expect(steps({ firstUseAt: ago(5 * DAY) })).toBe("steps");
-    expect(steps({ firstUseAt: ago(5 * DAY - 1) })).toBeNull();
-  });
-
-  test("threads: 5 or more", () => {
-    expect(steps({ threads: 5 })).toBe("steps");
-    expect(steps({ threads: 4 })).toBeNull();
-  });
-
-  test("the Board need not be on: a Board switched off (no longer open) leaves the Checklist next", () => {
-    expect(steps({ open: { board: false, steps: true } })).toBe("steps");
-  });
-
-  test("a Checklist the person decided (not open), or a dev build, is never next", () => {
-    expect(steps({ open: { steps: false } })).toBeNull();
-    expect(steps({ release: false })).toBeNull();
   });
 });
 
@@ -172,11 +143,11 @@ describe("the star ask's who (approval \"star-ask\")", () => {
   test("outside the line's order: never next, never in the way of an offer, claimable beside whichever offer is next", () => {
     const week = { firstUseAt: ago(7 * DAY), threads: 10 };
     expect(revealNext(state({ ...week, open: { star: true } }), NOW)).toBeNull();
-    expect(revealNext(state({ ...week, open: { steps: true, star: true } }), NOW)).toBe("steps");
+    expect(revealNext(state({ ...week, open: { board: true, star: true } }), NOW)).toBe("board");
     // A stuck Snooze past its patience is still the one that goes (the star ask never takes its turn).
     expect(revealNext(state({ ...week, open: { snooze: true, star: true }, waitingSince: { snooze: ago(5 * DAY) } }), NOW)).toBe("snooze");
-    expect(revealMayClaim("star", state({ ...week, open: { steps: true, star: true } }), NOW)).toBe(true);
-    expect(revealAsideNow(state({ ...week, open: { steps: true, star: true } }), NOW)).toEqual(["star"]);
+    expect(revealMayClaim("star", state({ ...week, open: { board: true, star: true } }), NOW)).toBe(true);
+    expect(revealAsideNow(state({ ...week, open: { board: true, star: true } }), NOW)).toEqual(["star"]);
   });
 
   test("only while the line is free: not within 40 minutes of a dialog, not after a Not now", () => {
@@ -200,7 +171,7 @@ describe("the star ask's who (approval \"star-ask\")", () => {
   });
 
   test("on day 1, beside offers not due yet (Snooze waits for day 2)", () => {
-    expect(star({ open: { snooze: true, board: true, steps: true, star: true }, threads: 20 })).toBe("star");
+    expect(star({ open: { snooze: true, board: true, star: true }, threads: 20 })).toBe("star");
   });
 
   test("closed once shown or answered on any surface (not open), or a dev build: never next", () => {

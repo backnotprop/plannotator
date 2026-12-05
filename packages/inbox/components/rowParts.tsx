@@ -3,10 +3,9 @@
  * marks, its hover action. Moved out of InboxList.tsx unchanged so the Agents view's one-line row (agentsView/) draws
  * them the same.
  */
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type Dispatch, type PointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice } from '../letterMarks';
-import { withShortcut } from '../shortcuts/hint';
-import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
+import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
 import { fullTime, shortTime, whenTime } from '../format';
@@ -30,7 +29,7 @@ import { TimeWithTick } from './DeliveryTick';
 import { ActionBadge, QuestionMark, WaitCard, badgeDescription, rowHasBadge, rowMarks, type RowMarks } from './RowBadge';
 import { StatusMark, rowStatus } from './RowStatus';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
-import { InArchivedGroup, UnarchiveAction } from './ArchivedGroup';
+import { InArchivedGroup } from './ArchivedGroup';
 
 /**
  * Whom a row is about: the agent that wrote the thread, or, for a thread the
@@ -93,7 +92,7 @@ export function SnoozedUntil({ row }: { row: InboxListRow }) {
 export const RowTimeBy = createContext<((row: InboxListRow) => string) | null>(null);
 
 /**
- * The grey preview a list's rows show in place of their own, or null. Show last sent's (listSentView.ts): the person's
+ * The grey preview a list's rows show in place of their own, or null. Last sent's (listSentView.ts): the person's
  * last message, under the list sorted by it. A row it gives none (an Archived group's row never sent in) keeps its own.
  */
 const RowPreviewBy = createContext<((row: InboxListRow) => string | null) | null>(null);
@@ -409,12 +408,18 @@ export function ClipText({ className, text }: { className: string; text: string 
   );
 }
 
+/** The row the pointer is on now (`RowWithAction`), known by its state's setter: at most one row holds actions for the pointer. */
+let pointedRow: Dispatch<SetStateAction<number>> | null = null;
+/** What draws a row's actions (`RowWithAction`'s one state): the pointer on it, focus in it, a menu the pointer opened. */
+const HOVER = 1;
+const FOCUS = 2;
+const HELD = 4;
+
 /**
- * A row and its quiet hover action: Mark read on a bold row that waits on the
- * person, Mark unread on a read row (markRead.ts `canMarkUnread`), shown on
- * hover or keyboard focus where the count and time are. It
- * never opens the thread. The action is the row's sibling (a button cannot
- * hold a button).
+ * A row and its quiet hover actions (RowHoverActs.tsx): Archive and Snooze where the row's menu offers them, and its
+ * own action, Mark read on a bold row that waits on the person, Mark unread on a read row (markRead.ts
+ * `canMarkUnread`), Send now, or Unarchive, shown on hover or keyboard focus where the count and time are. They
+ * never open the thread. They are the row's siblings (a button cannot hold a button).
  */
 export function RowWithAction({
   row,
@@ -424,12 +429,18 @@ export function RowWithAction({
   onMarkUnread,
   onSendNow,
   onUnarchive,
+  picking = false,
+  tint,
   children,
 }: {
   row: InboxListRow;
   /** The group the row sits in on screen (markRead.ts `seenHeldInNew`). */
   drawn: InboxListGroupId;
   menu: boolean;
+  /** Picking rows (rowPicks.ts): a click picks, so the row draws no actions. */
+  picking?: boolean;
+  /** A wide or three-line row's tag colour (threadTags.css): the actions' ground is its fill. */
+  tint?: string;
   onMarkRead?: (row: InboxListRow) => void;
   onMarkUnread?: (row: InboxListRow) => void;
   onSendNow?: (row: InboxListRow) => void;
@@ -444,9 +455,32 @@ export function RowWithAction({
   const offer = !onUnarchive && !unread && onMarkRead && offersRowMarkRead(row, drawn);
   // A reply waiting on a busy agent that can take it now: Send now, on hover and keyboard focus as Mark read.
   const sendNow = onSendNow && !offer && !unread && row.delivery?.send_now === true && rowWait(row.delivery) !== null;
-  // The action's tooltip mounts when the pointer or focus first comes into the row (RowTip.tsx), before the action
-  // shows: a Tab moves focus onto it, and focus must never land on a trigger that is about to be drawn again.
-  const [actionTip, setActionTip] = useState(false);
+  const primary: RowPrimary | null = onUnarchive ? 'unarchive' : sendNow ? 'send' : offer ? 'read' : unread ? 'unread' : null;
+  // The actions are drawn only while a pointer that hovers is on the row or focus is in it (a list holds thousands of
+  // rows; none of them holds a button it does not show). A touch never draws them: on iPadOS a tap's hover that makes
+  // a button appear takes the tap (rowActionTouch.test.ts), and a phone's row has its swipe. A press already down
+  // (a pen's first touch, a drag) draws nothing either: a button drawn under it would take its click.
+  // ONE hook and no effect per row (rowWatchers.test.tsx counts them): the flags. A row gone while pointed leaves
+  // `pointedRow` a setter that does nothing, until the next row.
+  const [on, setOn] = useState(0);
+  // A menu opened while the pointer was on the row (the clock's Snooze times, a right-click) keeps them drawn until
+  // it closes, as it keeps the row's hover fill (`data-menu`): the pointer leaving then holds them.
+  if (on & HELD && !menu) setOn(on & ~HELD);
+  const unpoint = () => {
+    setOn((f) => (f & FOCUS) | (f & (HOVER | HELD) && menu ? HELD : 0));
+    if (pointedRow === setOn) pointedRow = null;
+  };
+  const pointed = (event: PointerEvent<HTMLDivElement>) => {
+    if (on & HOVER || picking || event.buttons !== 0 || !opensTips(event)) return;
+    // One row is pointed at: the one before lets its actions go, even if it never heard the pointer leave.
+    if (pointedRow && pointedRow !== setOn) pointedRow((f) => f & ~HOVER);
+    pointedRow = setOn;
+    setOn((f) => (f | HOVER) & ~HELD);
+  };
+  // Focus a touch gave (Chromium focuses a tapped button, after the lift) draws nothing: with the tap's `:hover` that
+  // sticks on a touch screen that also hovers, the buttons would stay up. The press is marked on the element
+  // (`data-touch-focus`, no state), cleared when focus leaves the row or a key is pressed in it.
+  const TOUCH = 'data-touch-focus';
   return (
     <div
       className="ib-rw"
@@ -454,81 +488,66 @@ export function RowWithAction({
       // Archived, waiting for the list to settle without it (approval "inbox-list-view", R7): faded in place.
       data-archived={inboxRowArchived(row) && drawn !== 'archived' ? '' : undefined}
       data-menu={menu ? '' : undefined}
-      onPointerEnter={(event) => {
-        if (!actionTip && opensTips(event)) setActionTip(true);
+      onPointerEnter={pointed}
+      onPointerMove={pointed}
+      onPointerLeave={unpoint}
+      // A scroll under a pointer at rest moves the row away with only the mouse's boundary events (Chrome sends no
+      // pointerleave then), or none at all: the row lets its actions go on either, and on the next row's entry.
+      onMouseLeave={unpoint}
+      onPointerDown={(event) => {
+        event.currentTarget.toggleAttribute(TOUCH, event.pointerType === 'touch');
       }}
-      onFocus={() => {
-        if (!actionTip) setActionTip(true);
+      onFocus={(event) => {
+        if (!event.currentTarget.hasAttribute(TOUCH)) setOn((f) => f | FOCUS);
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        event.currentTarget.removeAttribute(TOUCH);
+        setOn((f) => f & ~FOCUS);
       }}
       onKeyDown={(event) => {
-        // Tab from the row onto its action (focus fix 1): the action shows only while the row has keyboard focus,
-        // and focus leaves the row before it reaches the action, so the browser's own Tab finds it gone and drops
-        // focus on the page. The wrapper holds it shown (`data-action-focus`) while focus moves; Shift+Tab back is
-        // the browser's.
+        // A key on a row a touch focused: the keyboard's now.
+        if (event.currentTarget.hasAttribute(TOUCH)) {
+          event.currentTarget.removeAttribute(TOUCH);
+          setOn((f) => f | FOCUS);
+        }
+        // Tab from the row onto its own action, its one Tab stop (Archive and Snooze are not: Tab costs a row what its
+        // one pill did) (focus fix 1): the actions show only while the row has keyboard focus, and focus leaves the
+        // row before it reaches them, so the browser's own Tab finds them gone and drops focus on the page. The
+        // wrapper holds them shown (`data-action-focus`) until focus leaves them; Shift+Tab back is the browser's.
         if (event.key !== 'Tab' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
         if (!(event.target instanceof HTMLElement) || !event.target.matches('[data-thread-id]')) return;
         const wrapper = event.currentTarget;
-        const action = wrapper.querySelector<HTMLElement>(':scope > .ib-ract');
-        if (!action) return;
+        const actions = wrapper.querySelector<HTMLElement>(':scope > .ib-racts');
+        const first = actions?.querySelector<HTMLElement>('button:not([tabindex="-1"])');
+        if (!actions || !first) return;
         event.preventDefault();
         wrapper.setAttribute('data-action-focus', '');
-        action.addEventListener('blur', () => wrapper.removeAttribute('data-action-focus'), { once: true });
-        action.focus();
-        if (document.activeElement !== action) wrapper.removeAttribute('data-action-focus');
+        const left = (out: FocusEvent) => {
+          if (actions.contains(out.relatedTarget as Node | null)) return;
+          wrapper.removeAttribute('data-action-focus');
+          actions.removeEventListener('focusout', left);
+        };
+        actions.addEventListener('focusout', left);
+        first.focus();
+        if (document.activeElement !== first) left(new FocusEvent('focusout'));
       }}
     >
       {children}
-      {onUnarchive && <UnarchiveAction row={row} label={`Unarchive: ${rowLabel(row, titleOf(row))}`} onUnarchive={onUnarchive} />}
-      {sendNow && (
-        <RowTip armed={actionTip} content={`Send now: put your reply into ${rowRecipient(row)}'s running turn without waiting for it to end`}>
-          <button
-            type="button"
-            className="ib-ract"
-            data-row-send-now=""
-            aria-label={`Send now: ${rowLabel(row, titleOf(row))}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onSendNow(row);
-            }}
-          >
-            <Icon name="send" size={15} />
-            Send now
-          </button>
-        </RowTip>
-      )}
-      {offer && (
-        <RowTip armed={actionTip} content={withShortcut(`Mark read / quiet: out of the top until ${rowRecipient(row)} writes again`, { scope: inboxThreadShortcuts, action: 'markRead' })}>
-          <button
-            type="button"
-            className="ib-ract"
-            data-row-mark-read=""
-            aria-label={`Mark read: ${rowLabel(row, titleOf(row))}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onMarkRead(row);
-            }}
-          >
-            <Icon name="checkCircle" size={15} />
-            Mark read
-          </button>
-        </RowTip>
-      )}
-      {unread && (
-        <RowTip armed={actionTip} content="Mark unread: back to New, bold. Nothing is sent.">
-          <button
-            type="button"
-            className="ib-ract"
-            data-row-mark-unread=""
-            aria-label={`Mark unread: ${rowLabel(row, titleOf(row))}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onMarkUnread(row);
-            }}
-          >
-            <Icon name="envelope" size={15} />
-            Mark unread
-          </button>
-        </RowTip>
+      {((on & (HOVER | FOCUS)) !== 0 || (menu && (on & HELD) !== 0)) && !picking && (
+        <RowHoverActs
+          row={row}
+          label={rowLabel(row, titleOf(row))}
+          recipient={rowRecipient(row)}
+          primary={primary}
+          tint={tint}
+          onPrimary={() => {
+            if (primary === 'unarchive') onUnarchive?.(row);
+            else if (primary === 'send') onSendNow?.(row);
+            else if (primary === 'read') onMarkRead?.(row);
+            else if (primary === 'unread') onMarkUnread?.(row);
+          }}
+        />
       )}
     </div>
   );
