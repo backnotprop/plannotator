@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { inboxAgentsNow, setInboxAgents } from '../agentsList';
 import { useMarkHost } from './ohMyPiMark';
 import { RowAgentTiles, RowAgents } from '../components/RowAgents';
+import { ListRows } from '../components/rowParts';
 import { OH_MY_PI_MARK_DATA_URI } from '@plannotator/ui/components/icons/ohMyPiMark';
 
 /** Pi's own mark's fill (inbox-thread/hostMarkBrands.test.tsx). */
@@ -65,6 +66,25 @@ test("a list row of an ended Oh My Pi session that replied draws Oh My Pi's mark
       expect(row).not.toContain(PI_FILL);
     }
     const pi = html({ participants: undefined, agent: { ...addressee, session: 'pi-1' } });
+    expect(pi).toContain(PI_FILL);
+    expect(pi).not.toContain(OH_MY_PI_MARK_DATA_URI);
+  } finally {
+    setInboxAgents(was);
+  }
+});
+
+// In a list the icons read the Oh My Pi sessions once for every row (`ListOhMyPiScope`), not one listener per row: a
+// live session whose row carries no name (a thread the person started, before its first reply) still draws its mark.
+test("a list row of a live Oh My Pi session draws Oh My Pi's mark from the list's own read of the agents list", () => {
+  const was = inboxAgentsNow();
+  try {
+    setInboxAgents([{ agents: [agent({ id: 'omp-1', session: 'omp-1', runtime: 'oh-my-pi' }), agent({ id: 'pi-1', session: 'pi-1' })] }]);
+    const listed = (session: string) =>
+      renderToStaticMarkup(createElement(ListRows, { children: createElement(RowAgentTiles, { participants: undefined, agent: { kind: 'agent', host: 'pi', session, name: null }, tip: false }) }));
+    const omp = listed('omp-1');
+    expect(omp).toContain(`src="${OH_MY_PI_MARK_DATA_URI}"`);
+    expect(omp).not.toContain(PI_FILL);
+    const pi = listed('pi-1');
     expect(pi).toContain(PI_FILL);
     expect(pi).not.toContain(OH_MY_PI_MARK_DATA_URI);
   } finally {
