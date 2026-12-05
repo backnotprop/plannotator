@@ -31,6 +31,11 @@ export interface InboxListDelta {
   sections: InboxListDeltaSection[];
   /** `snoozed` and `pins` by thread id, in order; absent when the full model has no such list. */
   lists: Partial<Record<InboxListDeltaList, string[]>>;
+  /**
+   * The model's other fields left out because they are as the list at `since` has them (the
+   * session labels, the tags, the agents...): taken from that list. Only to a read that asks (`same=1`).
+   */
+  same?: string[];
 }
 
 /** What a list model needs for a delta: its sections, and the other lists of rows when it has them. */
@@ -82,7 +87,10 @@ export function applyInboxListDelta<M extends InboxListDeltaModel>(base: M, answ
       return row!;
     });
   const { delta, ...rest } = answer;
-  const model = { ...rest, sections: delta.sections.map((section) => ({ ...section, threads: take(section.threads) })) } as Record<string, unknown>;
+  // The fields left out (`delta.same`), from the list held.
+  const kept: Record<string, unknown> = {};
+  for (const name of delta.same ?? []) if (name in base) kept[name] = (base as unknown as Record<string, unknown>)[name];
+  const model = { ...kept, ...rest, sections: delta.sections.map((section) => ({ ...section, threads: take(section.threads) })) } as Record<string, unknown>;
   for (const list of INBOX_LIST_DELTA_LISTS) {
     const ids = delta.lists[list];
     if (ids) model[list] = take(ids);
