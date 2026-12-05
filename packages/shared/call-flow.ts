@@ -27,6 +27,7 @@ import {
 } from "./call-flow-languages";
 import type { CallFlowLanguageDefinition, CallFlowLanguageId } from "./call-flow-languages";
 import { getPlannotatorDataDir } from "./data-dir";
+import { childTrustingThisComputer, fetchTrustingThisComputer } from "./system-trusted-ca";
 import { gitColorFreeEnvironment } from "./review-core";
 import { indexCallFlowImpacts, parseCallDiffWorkerResult } from "./call-flow-types";
 import type {
@@ -402,7 +403,8 @@ async function downloadVerifiedCallDiffArchive(
   onStage: (stage: CallFlowInstallStage) => void,
 ): Promise<void> {
   onStage("downloading");
-  const response = await fetch(CALLDIFF_SOURCE_SPEC, {
+  // A company proxy's root is trusted on a retry; the archive is still checked against its pinned hash.
+  const response = await fetchTrustingThisComputer()(CALLDIFF_SOURCE_SPEC, {
     redirect: "follow",
     signal: AbortSignal.timeout(120_000),
   });
@@ -457,8 +459,9 @@ async function downloadVerifiedLockArtifacts(
   onStage("downloading");
   const downloaded: VerifiedLockArtifact[] = [];
   let totalBytes = 0;
+  const download = fetchTrustingThisComputer();
   for (const spec of specs.values()) {
-    const response = await fetch(spec.url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
+    const response = await download(spec.url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
     if (!response.ok || !response.body) {
       throw new Error(`Pinned grammar download failed with HTTP ${response.status}.`);
     }
@@ -873,32 +876,35 @@ async function installCallFlowRuntimeUnlocked(
   mkdirSync(runtimeParent, { recursive: true });
   const installDir = await mkdtemp(join(runtimeParent, ".calldiff-install-"));
   const backupDir = `${runtimeDir}.previous-${process.pid}-${Date.now()}`;
+  // npm fetches from the registry with Node's roots only: behind a company
+  // proxy it gets this computer's roots after a certificate error (#2701).
+  const npm = childTrustingThisComputer();
   try {
     writeRuntimeManifest(installDir);
     await downloadVerifiedCallDiffArchive(join(installDir, CALLDIFF_ARCHIVE_FILE), onStage);
 
     onStage("installing-deps");
-    const install = await runCommand(npmPath, [
+    const install = await npm.run((env) => runCommand(npmPath, [
       "ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--legacy-peer-deps",
-    ], { cwd: installDir, timeoutMs: 240_000, maxOutputBytes: 4 * 1024 * 1024 });
+    ], { cwd: installDir, timeoutMs: 240_000, maxOutputBytes: 4 * 1024 * 1024, env }));
     if (install.exitCode !== 0) {
       throw new Error(install.stderr.trim() || install.stdout.trim() || "npm ci failed");
     }
 
     // npm ci intentionally ran with every lifecycle script disabled. Only the
     // integrity-locked parser packages are rebuilt, as one explicit step.
-    const rebuild = await runCommand(npmPath, [
+    const rebuild = await npm.run((env) => runCommand(npmPath, [
       "rebuild", "--no-audit", "--no-fund", "--legacy-peer-deps",
       "tree-sitter", ...CORE_GRAMMAR_PACKAGES,
     ], {
       cwd: installDir,
       timeoutMs: 240_000,
       maxOutputBytes: 4 * 1024 * 1024,
-      env: {
-        ...process.env,
-        npm_config_ignore_scripts: "false",
-        NPM_CONFIG_IGNORE_SCRIPTS: "false",
-      },
+      env,
+    }), {
+      ...process.env,
+      npm_config_ignore_scripts: "false",
+      NPM_CONFIG_IGNORE_SCRIPTS: "false",
     });
     if (rebuild.exitCode !== 0) {
       throw new Error(rebuild.stderr.trim() || rebuild.stdout.trim() || "grammar rebuild failed");
@@ -955,6 +961,7 @@ async function installCallFlowRuntimeUnlocked(
       message: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
     };
   } finally {
+    npm.dispose();
     removeDirectoryBestEffort(installDir);
   }
 }

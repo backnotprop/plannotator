@@ -21,6 +21,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -625,7 +626,7 @@ test.if(hasDom)('the dialog: a refused Undo stops offering it, the others still 
   expect(error()).toBe('There is already a tag named Memory.');
   expect(dialog.querySelector('.ib-toast')).toBeNull();
   expect(changed).toBeGreaterThan(before);
-  expect(document.activeElement).toBe(dialog.querySelector('[data-initiative-new-name]'));
+  expectFocusOn(dialog.querySelector('[data-initiative-new-name]'), 'the name field');
 
   // Refused first, with another waiting behind it: that one is still restored.
   await del(MEMORY);

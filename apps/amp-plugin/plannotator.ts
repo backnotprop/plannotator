@@ -185,6 +185,23 @@ export default function plannotatorAmpPlugin(amp: PluginAPI) {
       await ctx.ui.notify(inboxOpenedMessage(result));
     },
   );
+
+  for (const word of ["off", "on"] as const) {
+    amp.registerCommand(
+      `plannotator-inbox-${word}`,
+      { title: word === "off" ? "Inbox off" : "Inbox on", category: CATEGORY },
+      async (ctx) => {
+        const result = await runPlannotator(amp, ctx, ["inbox", word]);
+        const [notice, ...rest] = result.stdout.trim().split("\n");
+        if (result.error || result.status !== 0 || !notice || rest.length === 0) {
+          await ctx.ui.notify(inboxOpenedMessage(result));
+          return;
+        }
+        await ctx.ui.notify(notice);
+        if (ctx.thread) await ctx.thread.append([{ type: "user-message", content: rest.join("\n") }]);
+      },
+    );
+  }
 }
 
 /** What /plannotator-inbox shows for the CLI's answer. */

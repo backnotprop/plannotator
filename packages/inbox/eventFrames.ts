@@ -6,9 +6,13 @@ import { parseRestartAgents } from './restartAgents';
 import { readHello, type RestartHello } from './sessionAdopt';
 import { scheduledFrame, scheduledMachineFrame } from './scheduled/store';
 import { readRunStateFrame, runEvents } from './data/runEvents';
+import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
+import { coordinatorEvents } from './coordinator/coordinatorEvents';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
+import { settingsHeard } from './data/settingsTurn';
+import { learnWhatsNewSeen } from './whatsNewSeen';
 
 
 export interface MachineRecordFrame {
@@ -24,7 +28,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'ships', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -50,7 +54,7 @@ export interface InboxEventHandlers {
   /** A thread's steps changed, on this Inbox or a linked machine: only that thread's checklist reads them again. */
   onSteps?: (threadId: string) => void;
   /** Show a thread, or (`page`, with no thread) a capability's page: `plannotator plans` shows the Plans page. */
-  onShow?: (threadId: string, windowId: string, page?: 'plans') => void;
+  onShow?: (threadId: string, windowId: string, page?: 'plans' | 'reviews') => void;
   onSnoozes?: () => void;
   onThreadPulls?: (threadIds: string[]) => void;
   onRows?: (rows: unknown, rev: unknown, last: { prev: unknown; by: unknown }) => void;
@@ -61,8 +65,10 @@ export interface InboxEventHandlers {
   onShowArchived?: (value: unknown) => void;
   onAgentFaces?: (data: unknown) => void;
   onReactions?: (reactions: unknown, rev: unknown) => void;
-  onCapabilities?: (capabilities: { board?: { on: boolean }; decision_mode?: { on: boolean }; steps?: { on: boolean }; bro?: { on: boolean }; float_drafts?: { on: boolean }; mark_read_warning?: { on: boolean }; split_view?: { on: boolean }; code_review?: { on: boolean }; system?: { on: boolean }; chapter_diagrams?: { on: boolean }; scheduled_threads?: { on: boolean }; plans?: { on: boolean }; experimental?: InboxExperimentalSettings }) => void;
+  onCapabilities?: (capabilities: { board?: { on: boolean }; decision_mode?: { on: boolean }; steps?: { on: boolean }; bro?: { on: boolean }; float_drafts?: { on: boolean }; mark_read_warning?: { on: boolean }; split_view?: { on: boolean }; thread_ticks?: { on: boolean }; code_review?: { on: boolean }; full_inbox?: { on: boolean; chosen?: true }; system?: { on: boolean }; chapter_diagrams?: { on: boolean }; scheduled_threads?: { on: boolean }; plans?: { on: boolean }; experimental?: InboxExperimentalSettings; canvas?: { on: boolean } }) => void;
   onTailscale?: (tailscale: TailscaleSettings) => void;
+  /** A thread's canvas changed (`canvas`), or the Inbox asks this window to draw for an agent (`canvas-job`): canvas/canvasApi.ts. */
+  onCanvas?: (name: 'canvas' | 'canvas-job', data: string) => void;
   onMachine?: (frame: MachineRecordFrame) => void;
   onMachines?: (machines: MachineView[]) => void;
   onOutbox?: (entry: OutboxView) => void;
@@ -75,6 +81,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'heartbeat':
       return;
     case 'hello':
+      observePinReceipts();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
       return;
@@ -139,7 +146,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'show':
       try {
         const data = JSON.parse(frame.data) as { thread_id?: unknown; window?: unknown; page?: unknown };
-        if (data.page === 'plans' && typeof data.window === 'string') handlers.onShow?.('', data.window, 'plans');
+        if ((data.page === 'plans' || data.page === 'reviews') && typeof data.window === 'string') handlers.onShow?.('', data.window, data.page);
         else if (typeof data.thread_id === 'string' && typeof data.window === 'string') handlers.onShow?.(data.thread_id, data.window);
       } catch {
       }
@@ -156,6 +163,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'ships':
       // A ship here changed: the Reviews rows read the ships again (data/ships.ts).
       shipEvents.emit();
+      return;
+    case 'coordinators':
+      // The `coordinator` switch's record changed: it is read again (coordinator/coordinatorStore.ts).
+      coordinatorEvents.emit();
       return;
     case 'thread-pulls':
       try {
@@ -175,6 +186,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       }
       return;
     case 'sound':
+      // A frame carrying a setting's new value: a settings read asked before it is read again (data/settingsTurn.ts).
+      settingsHeard(['sound']);
       try {
         const data = JSON.parse(frame.data) as { sound?: unknown; rev?: unknown };
         handlers.onSound?.(data.sound, typeof data.rev === 'number' ? data.rev : undefined);
@@ -209,8 +222,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'capabilities':
       try {
-        const data = JSON.parse(frame.data) as { board?: { on?: unknown }; decision_mode?: { on?: unknown }; steps?: { on?: unknown }; bro?: { on?: unknown }; float_drafts?: { on?: unknown }; mark_read_warning?: { on?: unknown }; split_view?: { on?: unknown }; code_review?: { on?: unknown }; system?: { on?: unknown }; chapter_diagrams?: { on?: unknown }; scheduled_threads?: { on?: unknown }; plans?: { on?: unknown }; experimental?: unknown };
+        const data = JSON.parse(frame.data) as { board?: { on?: unknown }; decision_mode?: { on?: unknown }; steps?: { on?: unknown }; bro?: { on?: unknown }; float_drafts?: { on?: unknown }; mark_read_warning?: { on?: unknown }; split_view?: { on?: unknown }; thread_ticks?: { on?: unknown }; code_review?: { on?: unknown }; full_inbox?: { on?: unknown; chosen?: unknown }; system?: { on?: unknown }; chapter_diagrams?: { on?: unknown }; scheduled_threads?: { on?: unknown }; plans?: { on?: unknown }; experimental?: unknown; canvas?: { on?: unknown } };
+        // The `coordinator` switch rides in `experimental`: the settings take it, and the store reads (or not) from there.
         const experimental = experimentalOfFrame(data.experimental);
+        settingsHeard(data && typeof data === 'object' ? Object.keys(data) : []);
         handlers.onCapabilities?.({
           ...(typeof data.board?.on === 'boolean' ? { board: { on: data.board.on } } : {}),
           ...(typeof data.decision_mode?.on === 'boolean' ? { decision_mode: { on: data.decision_mode.on } } : {}),
@@ -219,23 +234,35 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
           ...(typeof data.float_drafts?.on === 'boolean' ? { float_drafts: { on: data.float_drafts.on } } : {}),
           ...(typeof data.mark_read_warning?.on === 'boolean' ? { mark_read_warning: { on: data.mark_read_warning.on } } : {}),
           ...(typeof data.split_view?.on === 'boolean' ? { split_view: { on: data.split_view.on } } : {}),
+          ...(typeof data.thread_ticks?.on === 'boolean' ? { thread_ticks: { on: data.thread_ticks.on } } : {}),
           ...(typeof data.code_review?.on === 'boolean' ? { code_review: { on: data.code_review.on } } : {}),
+          // Code review only (reviewOnly.ts): off while the person uses the Inbox for code review only.
+          ...(typeof data.full_inbox?.on === 'boolean' ? { full_inbox: { on: data.full_inbox.on, ...(data.full_inbox.chosen === true ? { chosen: true as const } : {}) } } : {}),
           ...(typeof data.system?.on === 'boolean' ? { system: { on: data.system.on } } : {}),
           ...(typeof data.chapter_diagrams?.on === 'boolean' ? { chapter_diagrams: { on: data.chapter_diagrams.on } } : {}),
           ...(typeof data.scheduled_threads?.on === 'boolean' ? { scheduled_threads: { on: data.scheduled_threads.on } } : {}),
           ...(typeof data.plans?.on === 'boolean' ? { plans: { on: data.plans.on } } : {}),
           ...(experimental ? { experimental } : {}),
+          ...(typeof data.canvas?.on === 'boolean' ? { canvas: { on: data.canvas.on } } : {}),
         });
       } catch {
       }
       return;
     case 'tailscale':
+      settingsHeard(['tailscale']);
       try {
         const data = JSON.parse(frame.data) as { tailscale?: unknown };
         const tailscale = data.tailscale as TailscaleSettings | null | undefined;
         if (tailscale && typeof tailscale === 'object' && typeof tailscale.on === 'boolean') handlers.onTailscale?.(tailscale);
       } catch {
       }
+      return;
+    case 'canvas':
+    case 'canvas-job':
+      // A thread's canvas changed, or the Inbox asks this window for a drawing (sent only while the canvas is on):
+      // the canvas's own module takes it, loaded on the first such frame (canvas/canvasApi.ts).
+      if (handlers.onCanvas) handlers.onCanvas(frame.name, frame.data);
+      else void import('./canvas/canvasApi').then((mod) => (frame.name === 'canvas' ? mod.onCanvasFrame(frame.data) : mod.onCanvasJob(frame.data))).catch(() => {});
       return;
     case 'machine':
       try {
@@ -249,7 +276,13 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
             if (typeof threadId === 'string') handlers.onSteps?.(threadId);
             return;
           }
-          if (machineKind === 'thread_pull') return;
+          // Its PR line: that thread's PR button and an open card read again (its PRs are read on that machine), as for
+          // this Inbox's own `thread-pulls`; never the list, a thread or a notification.
+          if (machineKind === 'thread_pull') {
+            const threadId = (data.record as { thread_id?: unknown }).thread_id;
+            if (typeof threadId === 'string') handlers.onThreadPulls?.([threadId]);
+            return;
+          }
           rememberMachine(idsIn(data.record), data.machine);
           handlers.onMachine?.({ machine: data.machine, seq: data.seq, live: data.live === true, record: (data.record as InboxEvent | undefined) ?? null });
           scheduledMachineFrame((data.record as InboxEvent | undefined) ?? null);
@@ -267,7 +300,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'outbox':
       try {
         const data = JSON.parse(frame.data) as OutboxView;
-        if (typeof data.key === 'string' && typeof data.machine === 'string') handlers.onOutbox?.(data);
+        if (typeof data.key === 'string' && typeof data.machine === 'string') {
+          observePinReceipts(data);
+          handlers.onOutbox?.(data);
+        }
       } catch {
       }
       return;
@@ -290,7 +326,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
           restart_claude_code?: unknown;
           restart_agents?: unknown;
           update_check_failing?: UpdateCheckFailing | null;
+          whats_new_seen?: string | null;
         };
+        // What's new looked at in another window: this one's Help menu dot goes at once (whatsNewSeen.ts).
+        learnWhatsNewSeen(data);
         handlers.onStatus(
           data.update,
           'updated' in data ? (data.updated ?? null) : undefined,

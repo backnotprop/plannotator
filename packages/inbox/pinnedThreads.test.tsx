@@ -269,7 +269,7 @@ test.skipIf(!hasDom)('no section when nothing is pinned; Star thread leads the r
   });
   await until(() => rowMenu()?.getAttribute('data-row-menu') === ids.stopped, 'the row menu');
   const items = [...rowMenu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim());
-  expect(items.slice(0, 4)).toEqual(['Select', 'Star thread', 'Add to Priority', 'Add tag']);
+  expect(items.slice(0, 5)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag']);
   // Its own group with Add to Priority and Add tag: a separator right after them.
   expect(rowMenu()!.querySelector('[data-row-action="pin"] + [data-row-action="priority-add"] + [data-add-tag-item] + [role="separator"]')).not.toBeNull();
   await act(async () => {
@@ -333,7 +333,7 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   // In its own group with Add to Priority and Add tag, after the read actions and Snooze (which lead the menu), with a separator on each side.
   // The thread is open, so its questions still wait but it was looked at: it offers Mark unread too (owner, 2026-11-25).
   const first = await openThreadMenu();
-  expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 7).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Copy thread']);
+  expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 8).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread']);
   expect(first.previousElementSibling?.getAttribute('role')).toBe('separator');
   expect(first.nextElementSibling?.hasAttribute('data-thread-priority-item')).toBe(true);
   expect(first.nextElementSibling?.nextElementSibling?.hasAttribute('data-add-tag-item')).toBe(true);
@@ -458,9 +458,8 @@ test.skipIf(!hasDom)('an archived thread stays pinned, shown archived, and opens
   await act(async () => {
     rowMenu()!.querySelector<HTMLElement>('[data-row-action="archive"]')!.click();
   });
-  // The list holds still (approval "inbox-list-view", R7): the row stays where it was, archived and faded, until the
-  // list next settles.
-  await until(() => document.querySelector(`.ib-lbody [data-row="${ids.same}"]`)?.hasAttribute('data-archived') === true, 'the row archived in place');
+  // The list's row leaves at once (the owner, 2026-11-29); the pin stays, shown archived.
+  await until(() => !document.querySelector(`.ib-lbody [data-row="${ids.same}"]`), 'the list row to leave');
   await until(() => pinnedRow(ids.same)?.getAttribute('data-state') === 'archived', 'the pinned row shown archived');
   expect(pinnedRow(ids.same)!.getAttribute('aria-label')).toMatch(/Archived$/);
   expect(pinnedRow(ids.same)!.classList.contains('ib-calm')).toBe(true);

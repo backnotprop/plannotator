@@ -143,6 +143,22 @@ stderr visible shows exactly what happened.
 
 Codex hooks are currently disabled on Windows in the official Codex docs, so the Windows installer prints manual guidance instead of changing Codex config automatically.
 
+## Blank plan review in Kilo Code
+
+If `submit_plan` opens a blank page in Kilo Code but the standalone Plannotator CLI opens a review normally, try forcing the plugin to use the CLI. Kilo's Bun runtime can expose the API that makes Plannotator choose its embedded server automatically.
+
+Set `runtime` to `cli` in the Plannotator plugin options in your Kilo configuration. If your current entry is a package string, use the array form below. Keep your existing package version, other options, and plugin entries.
+
+```json
+{
+  "plugin": [
+    ["@plannotator/opencode@latest", { "runtime": "cli" }]
+  ]
+}
+```
+
+Check that `plannotator --version` works in the same shell, then restart Kilo and run `submit_plan` again. If the CLI is missing, follow the [Plannotator installation guide](/docs/getting-started/installation/). This workaround was reported on Windows in [issue #4477](https://github.com/backnotprop/plannotator/issues/4477).
+
 ## OpenCode build agent cannot call `submit_plan`
 
 This is expected with the default OpenCode workflow. Plannotator now defaults to `plan-agent`, which keeps `submit_plan` available to OpenCode's `plan` agent and hides or denies it for `build` and other non-planning primary agents.

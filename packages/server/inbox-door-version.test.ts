@@ -74,7 +74,7 @@ function concrete(row: { route: string; pattern: string }): string | null {
 
 describe("the route table: one source for health.door.routes", () => {
   test("every row is plain words that the door answers with the entry it came from, for the token the row names", () => {
-    const own = new Set(["POST pair", "POST revoke", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads", "GET taggable-agents", "POST far-wake", "POST agent-reply", "POST far-delivered", "GET update", "POST update", "POST link-back", "POST unlink", "POST link-through-ask", "POST link-through-offer", "POST link-through-introduce"]);
+    const own = new Set(["POST pair", "POST revoke", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads", "GET taggable-agents", "POST far-wake", "POST agent-reply", "POST far-delivered", "POST swarm", "GET update", "POST update", "POST link-back", "POST unlink", "POST link-through-ask", "POST link-through-offer", "POST link-through-introduce"]);
     const rows = doorRouteTable();
     expect(new Set(rows.map((row) => row.name)).size).toBe(rows.length);
     for (const row of rows) {
@@ -101,7 +101,8 @@ describe("the route table: one source for health.door.routes", () => {
   });
 
   test("relay: false exactly where the sealed relay path refuses, true where it hands the command in", async () => {
-    expect(doorRouteTable().filter((row) => !row.relay).map((row) => row.name).sort()).toEqual(["GET events", "POST markups", "POST pair", "POST uploads"]);
+    // The canvas's byte routes are a linked computer's alone (it calls the door, never the relay).
+    expect(doorRouteTable().filter((row) => !row.relay).map((row) => row.name).sort()).toEqual(["GET events", "POST canvas/jobs/:id", "POST markups", "POST pair", "POST threads/:id/canvas/files", "POST threads/:id/canvas/picture", "POST uploads"]);
     const d = door();
     const phone = await d.phone();
     for (const row of doorRouteTable()) {

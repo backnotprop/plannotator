@@ -8,7 +8,6 @@ import { diagramShadowAmount } from '../utils/diagramShadow';
 import { getIdentity } from '../utils/identity';
 import { createRuntimeRetryEpoch } from '../utils/runtimeRetry';
 import { copyTextToClipboard } from '../utils/clipboard';
-import { DiagramSourceVerdictContext, useDiagramSourceVerdict } from './diagramSourceAccept';
 import { DiagramAnchorClaims, DiagramAnchorClaimsContext } from './diagram/anchorClaims';
 import { DiagramPending, DiagramInlineSource } from './diagram/DiagramPending';
 import { DiagramViewer, type DiagramAskAI } from './diagram/DiagramViewer';
@@ -40,11 +39,15 @@ import { LazyBlockBoundary, LazyLoadNotice } from './LazyBlockBoundary';
 const RETRY_EPOCHS: Record<DiagramKind, ReturnType<typeof createRuntimeRetryEpoch>> = {
   mermaid: createRuntimeRetryEpoch(),
   graphviz: createRuntimeRetryEpoch(),
+  excalidraw: createRuntimeRetryEpoch(),
 };
 
 /** The pop-out's title and the heading of the panel shown when a diagram cannot be drawn (a Mermaid fence may be drawn by Pele, so it names no engine). */
-const POPOUT_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram', graphviz: 'Graphviz diagram' };
-const ERROR_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram error', graphviz: 'Graphviz Error' };
+const POPOUT_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram', graphviz: 'Graphviz diagram', excalidraw: 'Diagram' };
+const ERROR_TITLES: Record<DiagramKind, string> = { mermaid: 'Diagram error', graphviz: 'Graphviz Error', excalidraw: 'Diagram error' };
+
+/** The diagram kind an anchor's family belongs to: a comment is only ever claimed by a block of its own kind. */
+const familyKind = (family: string | undefined): DiagramKind => (family === 'graphviz' ? 'graphviz' : family === 'excalidraw' ? 'excalidraw' : 'mermaid');
 
 /** The full-size popout is only ever reached by pressing Expand, so it loads
  * then and not with the document. Its fallback is null: the overlay simply
@@ -137,6 +140,11 @@ export interface DiagramBlockProps {
    * closes (`where`: the inline diagram's or the popout's composer). Reads
    * only. Absent: nothing changes. */
   onComposerAnchor?: (blockId: string, where: 'inline' | 'popout', anchor: DiagramAnchor | null) => void;
+  /** Opt-out: `false` leaves the page where it is when one of this diagram's
+   * comments is selected. Absent or `true`: the block scrolls into view
+   * (`block: 'nearest'`), as before. The diagram still pans its part into
+   * view inside its own frame either way. */
+  scrollOnSelect?: boolean;
 }
 
 const NO_ANNOTATIONS: readonly Annotation[] = [];
@@ -155,6 +163,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
   sourceOnError = false,
   reopenComment,
   onComposerAnchor,
+  scrollOnSelect = true,
 }) => {
   const onComposerAnchorRef = useRef(onComposerAnchor);
   onComposerAnchorRef.current = onComposerAnchor;
@@ -207,18 +216,6 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
     setIsExpanded(false);
   }, [block.content]);
 
-  // A fence the host's source check refuses shows what a fresh refusal shows, whatever was there before: no
-  // controls, no "Show source" view, no pop-out (it closes, as when the fence's content changes). Read here, in the
-  // same render as the viewers' answer (they get this one through DiagramSourceVerdictContext, so the host is asked
-  // once per mounted block), so no frame keeps the old controls.
-  const sourceVerdict = useDiagramSourceVerdict(kind, block.content);
-  const sourceAccepted = sourceVerdict.accepted;
-  useEffect(() => {
-    if (sourceAccepted) return;
-    setIsExpanded(false);
-    setShowSource(false);
-  }, [sourceAccepted]);
-
   // Comments that name no diagram block of the document (an external POST
   // carries `blockId: "external"`; a deleted fence leaves a dead id) belong
   // to whichever diagram resolves their anchor first: see anchorClaims.
@@ -242,8 +239,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
           ann.diagramAnchor != null &&
           ann.blockId !== block.id &&
           !claims.blockIds.includes(ann.blockId) &&
-          // A Graphviz anchor names a DOT part; it is never a Mermaid one.
-          (ann.diagramAnchor?.family === 'graphviz') === (kind === 'graphviz'),
+          ann.diagramAnchor.family !== 'plannotator-diagram' &&
+          // A Graphviz anchor names a DOT part; it is never a Mermaid one (nor an Excalidraw one).
+          familyKind(ann.diagramAnchor?.family) === kind,
       ),
     [annotations, block.id, claims, kind],
   );
@@ -268,8 +266,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
     () => (selectedAnnotationId !== null && comments.some((c) => c.id === selectedAnnotationId) ? selectedAnnotationId : null),
     [comments, selectedAnnotationId],
   );
+  const scrollOnSelectRef = useRef(scrollOnSelect);
+  scrollOnSelectRef.current = scrollOnSelect;
   useEffect(() => {
-    if (selectedCommentId === null) return;
+    if (selectedCommentId === null || !scrollOnSelectRef.current) return;
     rootRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedCommentId]);
 
@@ -323,7 +323,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
   }, [handleAskAI]);
 
   const [resolution, setResolution] = useState<ReadonlyMap<string, boolean> | null>(null);
-  const svgReady = sourceAccepted && renderState?.svgNode != null;
+  const svgReady = renderState?.svgNode != null;
   const renderFailed = renderState !== null && renderState.error !== null && !svgReady;
 
   // This block's verdicts for the unowned comments. A diagram that failed
@@ -433,7 +433,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
   };
 
   return (
-    <DiagramSourceVerdictContext.Provider value={sourceVerdict}>
+    <>
       {/* `annotation-exclude`: the text highlighter never enters a diagram,
           so a text restore (a reply that lost its anchor, a quote that also
           appears in a node label) can never wrap a <mark> inside the svg. */}
@@ -466,7 +466,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
             </button>
           </div>
         )}
-        {showSource && sourceAccepted ? (
+        {showSource ? (
           <div className="relative">
             <div data-print-hide="" className="absolute top-2 right-2 z-10 flex items-center gap-1">
               <CopySourceButton source={block.content} />
@@ -531,6 +531,6 @@ export const DiagramBlock: React.FC<DiagramBlockProps & { kind: DiagramKind }> =
           </Suspense>
         </LazyBlockBoundary>
       )}
-    </DiagramSourceVerdictContext.Provider>
+    </>
   );
 };

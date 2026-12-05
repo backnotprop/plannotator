@@ -59,7 +59,8 @@ export interface PRProvider<R extends PRRef = PRRef> {
   ): Promise<PRReviewSubmissionResult>;
   /** Server-side per-file viewed state. Absent: no viewed sync. */
   fetchViewedFiles?(runtime: PRRuntime, ref: R): Promise<Record<string, boolean>>;
-  markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<void>;
+  /** Resolves with the files the platform did not change; throws when none changed. */
+  markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<{ failed: string[] }>;
   /** Stack discovery. Absent: the client falls back to a branch-inferred stack. */
   fetchStack?(runtime: PRRuntime, ref: R, metadata: PRMetadata): Promise<PRStackTree | null>;
   /** Recent PRs for the switcher. Absent: an empty list. */
@@ -264,9 +265,10 @@ export async function markPRFilesViewed(
   prNodeId: string,
   filePaths: string[],
   viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
   const provider = getPRProvider(ref);
   if (provider.markFilesViewed) return provider.markFilesViewed(runtimeFor(runtime, ref), ref, prNodeId, filePaths, viewed);
+  return { failed: [] };
 }
 
 /**

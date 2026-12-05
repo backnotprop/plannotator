@@ -28,7 +28,8 @@ interface Common {
 
 const stay = (event: MouseEvent) => event.preventDefault();
 
-const Chevron = () => (
+/** The pill's small chevron (also New message's several-agents button on a phone, swarm/SwarmToButton.tsx). */
+export const Chevron = () => (
   <svg className="ib-apill-c" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
     <path d="m19.5 8.25-7.5 7.5-7.5-7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
   </svg>

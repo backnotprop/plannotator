@@ -211,7 +211,7 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
 };
 
 /** Oh My Pi's host: the Pi launcher with its flavor, its sessions as host `pi`, and no menus or Rex start (not yet). */
-export function createOhMyPiLaunchHost(ctx: LaunchHostContext, options: Parameters<typeof createPiLaunchHost>[1] = {}): LaunchHost {
+export function createOhMyPiLaunchHost(ctx: LaunchHostContext, options: Parameters<typeof createPiLaunchHost>[1] = {}) {
   const { choices: _choices, rexCommand: _rex, runsSession: _runs, sessionPids: _pids, ...host } = createPiLaunchHost(ctx, options, OMP_FLAVOR);
-  return { ...host, sessionHost: "pi" };
+  return { ...host, sessionHost: "pi" } satisfies LaunchHost;
 }

@@ -5,11 +5,12 @@ import { DocumentContents } from '@plannotator/ui/components/DocumentContents';
 import { Icon } from '../icons';
 import { peekSheetHost } from './AttachmentStepper';
 import { Tip } from './Tip';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /**
  * The Contents button over an open document, when ui's contents rail is not on screen (contents.ts):
  * - `show`: the rail fits but was hidden; the button shows it again;
- * - `sheet`: the rail does not fit (a gutter under 68 px, a pane under 480 px), has not measured yet, or the
+ * - `sheet`: the rail does not fit (a gutter under its 30 px band, a pane under 480 px), has not measured yet, or the
  *   window is a phone; the button opens the rail's headings (ui's DocumentContents) as a sheet over the window.
  */
 export type ContentsButtonMode = 'show' | 'sheet';
@@ -89,7 +90,7 @@ function ContentsSheet(props: Props) {
     // The window's capture phase runs before the pane's ladder and the shortcut scopes (AnnotationsChip's way).
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (event.defaultPrevented) return;
+        if (event.defaultPrevented || isImeCompositionKey(event)) return;
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);

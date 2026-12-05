@@ -10,9 +10,11 @@
  * file's try can come to:
  * - it lands: its id saved on the entry (`sent_files`) before the next leaves;
  * - the request failed (the line went down, the lid closed): nothing counted, it waits for the link (`unreachable`);
+ *   a person's file whose request failed while the link stayed up (`stayedUp`) was not cut off by the line, so that
+ *   failure counts as a stall does, judged at its next try;
  * - it stalled, the held file could not be read here (`local`), or that computer answered a 5xx: counted as a 5xx is
  *   (`filesFailed`), the next try under a new key (`files_try`, so it never waits behind a stuck upload there),
- *   refused after the outbox's tries;
+ *   refused after the outbox's tries, a person's words and files then back in Drafts (`keepUnsentInDrafts`);
  * - a 4xx: the answer is refused, a notice (`filesRefused`);
  * - the entry ended while its file went (taken back, its computer unlinked): the upload is stopped at once (`taken`).
  * An entry whose try failed waits out its own pause before the next, however often the lane is run (`PeerLink.request`
@@ -24,6 +26,7 @@ import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { readInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { classifyAnswer, GATEWAY_STATUSES, outboxWaitsForFiles, type DrainResult, type InboxOutbox } from "./inbox-outbox";
 import { outboxFileKey } from "./inbox-outbox-files";
+import { keepUnsentInDrafts } from "./inbox-outbox-keep-unsent";
 
 /**
  * How long one file's upload may go with no byte moving (and, once its bytes are all sent, with no answer). A slow
@@ -156,6 +159,13 @@ export interface FileLaneDeps {
   retryMinMs?: number;
   retryMaxMs?: number;
   now?: () => number;
+  /**
+   * Whether the link to that computer stayed up from before `at` to after it (one connection, heard from since): a
+   * person's file whose request failed then was not cut off by the line, so that failure is counted. Absent: never.
+   */
+  stayedUp?: (at: number) => boolean;
+  /** A person's write the lane gave up on was put back in Drafts (`keepUnsentInDrafts`). */
+  onKept?: () => void;
 }
 
 const isPending = (state: string) => state === "queued" || state === "sending";
@@ -168,6 +178,8 @@ export class OutboxFileLane {
   private running: Promise<DrainResult> | null = null;
   private again = false;
   private readonly paused = new Map<string, Pause>();
+  /** A person's entry whose file's request last failed by itself, and when: judged at its next try (`stayedUp`). */
+  private readonly lineFailed = new Map<string, number>();
 
   constructor(private readonly deps: FileLaneDeps) {}
 
@@ -246,6 +258,7 @@ export class OutboxFileLane {
     const { outbox } = this.deps;
     for (;;) {
       const entry = outbox.get(key);
+      if (!entry || !isPending(entry.state) || !outboxWaitsForFiles(entry)) this.lineFailed.delete(key);
       if (!entry || !isPending(entry.state)) return "settled";
       if (!outboxWaitsForFiles(entry)) return "ready";
       const sent = entry.sent_files ?? [];
@@ -259,6 +272,16 @@ export class OutboxFileLane {
         return "settled";
       }
       const failed = { code: "upload_failed", error: `${file.name} could not be sent to ${this.deps.machineName()}.` };
+      // The person's file whose last request failed by itself while the link stayed up: not the line (that request
+      // fails the same way every time), so it is counted as a stall is, and the person's later writes in that thread
+      // do not wait behind it for ever. The next try takes a new key.
+      const lineAt = this.lineFailed.get(key);
+      this.lineFailed.delete(key);
+      if (lineAt !== undefined && this.deps.stayedUp?.(lineAt) === true) {
+        outbox.noteSentFiles(key, sent, attempt + 1);
+        if (this.failed(key, { status: 503, body: failed })) return "settled";
+        continue;
+      }
       // Taken back, or its computer unlinked, while its file goes: the upload stops at once, and no other file starts.
       const taken = new AbortController();
       const unwatch = outbox.onChange(({ entry: changed }) => {
@@ -271,12 +294,12 @@ export class OutboxFileLane {
         unwatch();
       }
       if (tried.kind === "taken") return "settled";
-      if (tried.kind === "failed") return "unreachable";
+      if (tried.kind === "failed") return this.lineDown(key, entry.auto);
       if (tried.kind === "stalled" || tried.kind === "local") {
         // A stuck or cut-short upload there may hold this key: the next try takes a new one; the stuck one is left to
         // its sweep. A file that cannot be read here fails every try, so it ends as a stall does, never retried for ever.
         outbox.noteSentFiles(key, sent, attempt + 1);
-        outbox.filesFailed(key, { status: tried.kind === "stalled" ? 408 : 500, body: failed });
+        this.failed(key, { status: tried.kind === "stalled" ? 408 : 500, body: failed });
         return "failed";
       }
       const { response, answer } = tried;
@@ -291,15 +314,33 @@ export class OutboxFileLane {
         return "revoked";
       }
       // A proxy's answer for an Inbox that never got the request: the line, not counted.
-      if (GATEWAY_STATUSES.has(response.status)) return "unreachable";
+      if (GATEWAY_STATUSES.has(response.status)) return this.lineDown(key, entry.auto);
       const words = { code: typeof answer.code === "string" ? answer.code : failed.code, error: typeof answer.error === "string" ? answer.error : failed.error };
       if (verdict === "retry") {
-        outbox.filesFailed(key, { status: response.status, body: words });
+        this.failed(key, { status: response.status, body: words });
         return "failed";
       }
       // A 4xx, or a 2xx without an id: that computer's refusal of the file, never a retry that could go on for ever.
       outbox.filesRefused(key, { status: response.ok ? 422 : response.status, body: words });
       return "settled";
     }
+  }
+
+  /** The request failed by itself (or a proxy answered for it): it waits for the link; a person's is judged at its next try. */
+  private lineDown(key: string, auto: boolean | undefined): "unreachable" {
+    if (!auto) this.lineFailed.set(key, this.now());
+    return "unreachable";
+  }
+
+  /**
+   * A counted failure of the entry's file (`filesFailed`). True when it was the last of the outbox's tries: the write
+   * ends refused with its notice, and a person's words and files go back in Drafts.
+   */
+  private failed(key: string, answer: { status: number; body: unknown }): boolean {
+    const { outbox } = this.deps;
+    if (!outbox.filesFailed(key, answer)) return false;
+    const ended = outbox.get(key);
+    if (ended && keepUnsentInDrafts(outbox.storeDir, ended, new Date(this.now()).toISOString())) this.deps.onKept?.();
+    return true;
   }
 }

@@ -14,7 +14,8 @@ You already keep skills in your global folders (`~/.claude/skills`,
 { "version": 1, "enabled": ["security-review", "api-contracts"] }
 ```
 
-The names are the skill folder names. Run a code review, pick the skill, run it.
+The names are the skill folder names, or `plugin:skill` for a skill that came
+with a plugin (see below). Run a code review, pick the skill, run it.
 Findings come back the way they do today.
 
 No `review-skills.json`? You get the default review, unchanged.
@@ -33,12 +34,22 @@ demand from where they already live.
 
 ## What counts as a skill
 
-The name is the folder name. The instructions are the `SKILL.md` body with the
-leading frontmatter block stripped off. Plannotator does not read the
-frontmatter: no `name`, no `description`, no YAML.
+A skill in one of your global folders is named by its folder name. So is a
+skill Claude Code synced from claude.ai (`~/.claude/skills/synced/<account>/`).
 
-Global skills only. A skill checked into a repo is ignored. (A pull request from
-a fork could otherwise drop instructions straight into your reviewer.)
+Skills from plugins you installed and enabled for your user are listed too.
+A Claude Code or Codex plugin's skill, or a Qwen Code extension's, is named
+`plugin:skill`, for example `github:pr-comments`. A Gemini CLI extension's
+skill, and a skill in a folder your OpenCode config lists, keep their folder
+name. A plugin you turned off, or installed for one project, is not listed.
+
+The instructions are the `SKILL.md` body with the leading frontmatter block
+stripped off. Plannotator does not read the frontmatter: no `name`, no
+`description`, no YAML.
+
+Nothing from the project under review is ever read: a skill or plugin checked
+into a repo is ignored. (A pull request from a fork could otherwise drop
+instructions straight into your reviewer.)
 
 ## Coming from JSON profiles
 

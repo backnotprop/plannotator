@@ -145,6 +145,22 @@ execute the unreviewed edits (to keep them, the user returns to plan mode and
 the agent resubmits). Auto-approved plans (no UI) keep the file as their
 source.
 
+**A model the user picks mid-plan is kept (#4111).** Only the host's word
+counts, never a comparison of models: Pi's `model_select` during plan mode,
+except for Plannotator's own `setModel` calls, replaces `savedState.model`
+and sets `savedState.userSelectedModel`, persisted with the state. Every
+later restore of that state (completion, plan mode off, external hand-off,
+`/tree` out of plan mode, resume) brings back the pick, and the phase
+profile's model is not applied over it. A `/tree` jump to a point saved
+before the pick loads that point's `savedState`, so the pick is forgotten on
+that branch (as before): later restores give that state's model. Pi gives an
+extension's `pi.setModel` the same `source` as the user's `/model`, so
+another extension's switch counts too. oh-my-pi has
+no `model_select`, so there the pre-plan model always comes back. Thinking
+level is not tracked. Whether a planning pick beats `phases.executing.model`
+at approval is the constant `USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL`
+(owner decision pending). Tests: `apps/pi-extension/phase-tools-runtime.test.ts`.
+
 ### Pi: the `plannotator` tool
 
 The extension registers the shared tool contract
@@ -188,6 +204,8 @@ models both activation rules and fails on any request without the tool or any
 description/parameters to the shared constants, no `promptSnippet` /
 `promptGuidelines` on any Plannotator tool, and no `systemPrompt` from
 `before_agent_start`.
+
+**Diagram authoring.** `apps/skills/core/diagram/SKILL.md` travels with the CLI's agent installs and the Pi and OpenCode packages. After editing `packages/core/diagram-skill.ts`, run `bun run gen:diagram-skill`. Use `bun run gen:diagram-skill --check` to verify the release copy. The Effective HTML skill mirrors the same body. Inbox includes that body in its composer even on machines without an installed authoring skill. On Pi, use `/skill:diagram`.
 
 **The bundled knowledge skill is user-invoked only.** `vendor.sh` adds
 `disable-model-invocation: true` to the vendored copy's frontmatter (the

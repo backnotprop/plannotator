@@ -231,6 +231,9 @@ describe("WSL configured browser launch", () => {
   });
 });
 
+// The Windows opener (#1893) is proven on real Windows in
+// browser-windows.test.ts.
+
 describe("tryVscodeIpc, module imported before PLANNOTATOR_DATA_DIR is set (#1502)", () => {
   const dataDirEnv = createTestEnvironment(["PLANNOTATOR_DATA_DIR"], "plannotator-browser-ipc-");
 

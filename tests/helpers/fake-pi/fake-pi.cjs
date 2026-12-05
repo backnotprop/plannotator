@@ -478,7 +478,9 @@ async function extension() {
     registry = read();
   }
   const startedAt = Date.now();
-  let idleSince = new Date().toISOString();
+  // As agent-link (InboxWake.noteBusy): ms, set when the session goes idle (first seen idle at start), and sent with
+  // every poll and state event, busy or not.
+  let idleSince = Date.now();
   const post = (p, body) =>
     fetch(`http://127.0.0.1:${registry.port}${p}`, {
       method: "POST",
@@ -492,7 +494,7 @@ async function extension() {
     const context = messageCount();
     busy = true;
     out({ type: "agent_start" });
-    await post("/api/inbox/bridge/event", { type: "state", busy: true }).catch(() => {});
+    await post("/api/inbox/bridge/event", { type: "state", busy: true, idle_since: idleSince }).catch(() => {});
     writeLine({ type: "message", role: "user", text: command.body.split("\n")[0] });
     const generation = turnGeneration;
     const asked = terminal ? null : await askDialog();
@@ -509,8 +511,8 @@ async function extension() {
     }
     if (!terminal && config().turnError) {
       // The provider refused the turn: no answer through the Inbox, only the run's end on RPC.
-      idleSince = new Date().toISOString();
-      await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+      idleSince = Date.now();
+      await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
       await errorEnd();
       return;
     }
@@ -524,8 +526,8 @@ async function extension() {
     }).catch(() => {});
     writeLine({ type: "message", role: "assistant", text: body }, true);
     busy = false;
-    idleSince = new Date().toISOString();
-    await post("/api/inbox/bridge/event", { type: "state", busy: false }).catch(() => {});
+    idleSince = Date.now();
+    await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
     out({ type: "agent_end", willRetry: false });
     out({ type: "agent_settled" });
   };
@@ -537,7 +539,7 @@ async function extension() {
       continue;
     }
     const continues = continuesLine();
-    const polling = post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: cwd, started_at: startedAt, busy, idle_since: busy ? null : idleSince, ...(continues.length > 0 ? { continues } : {}) }).catch(() => null);
+    const polling = post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: cwd, started_at: startedAt, busy, idle_since: idleSince, ...(continues.length > 0 ? { continues } : {}) }).catch(() => null);
     // The extension's `session_start` returns once its poll is under way.
     extensionStarted();
     const response = await polling;

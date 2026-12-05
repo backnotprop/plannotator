@@ -153,6 +153,24 @@ test("a picture page's type comes from its bytes, never its name", () => {
   expect(planPictureTypeOf(new TextEncoder().encode("tier,rate"))).toBeNull();
 });
 
+test("an SVG is known after its declaration, comments and doctype, in any mix", () => {
+  const typeOf = (text: string) => planPictureTypeOf(new TextEncoder().encode(text));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg">';
+  for (const head of ["", "<!-- a -->", "<!-- a -->\n<!---->  ", '<?xml version="1.0"?>', '<?xml version="1.0"?>\n<!-- a --><!-- b -->\n', '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN">\n', '<?xml version="1.0"?><!-- a --><!DOCTYPE svg>']) {
+    expect(typeOf(head + svg)).toBe("image/svg+xml");
+    expect(typeOf(head + "<svg>")).toBe("image/svg+xml");
+  }
+  for (const text of ["<svgx>", "<!-- a --><html><svg>", "<!-- open <svg>", "<!DOCTYPE html><svg>", "<!-- a --> text <svg>"]) {
+    expect(typeOf(text)).toBeNull();
+  }
+});
+
+test("many comments with no SVG after them finish quickly", () => {
+  const started = performance.now();
+  expect(planPictureTypeOf(new TextEncoder().encode("<!---->".repeat(30) + "x"))).toBeNull();
+  expect(performance.now() - started).toBeLessThan(1000);
+}, 20_000);
+
 test("a picture's size comes from its header, never a decode; a header that does not say is null", () => {
   const bytes = (...parts: (number | string)[]) => Uint8Array.from(parts.flatMap((p) => (typeof p === "number" ? [p] : [...p].map((c) => c.charCodeAt(0)))));
   const png = bytes(0x89, "PNG\r\n\x1a\n", 0, 0, 0, 13, "IHDR", 0, 0, 0x27, 0x10, 0, 0, 0x4e, 0x20);

@@ -17,8 +17,9 @@
  *  - the generic forward `/api/inbox/m/<machine>/<door route>`: reads pass
  *    through with the far door's own safety headers (and `sandbox` when it
  *    sent none); a write is held or passed by its route in rule 8's table
- *    (`doorWriteKind`), never by its Content-Type: files go straight through
- *    while the machine is online, every other write through the outbox;
+ *    (`doorWrite`: its kind, and its policy for what more the forward does),
+ *    never by its Content-Type: files go straight through while the machine
+ *    is online, every other write through the outbox;
  *  - the window's routes (`/api/inbox/machines…`, `/api/inbox/outbox…`), the
  *    CLI's control routes, and the two door routes only a machine may call
  *    (`link-back`, `unlink`).
@@ -43,8 +44,9 @@ import { createMachineAgentRead, FAR_READ_REFUSALS } from "./inbox-machine-agent
 import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-reader";
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
-import { doorWriteKind, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, type OutboxEntry } from "./inbox-outbox";
-import type { OutboxFile } from "./inbox-outbox-files";
+import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
+import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
+import { foldCanvasSave } from "./inbox-canvas-fold";
 import { inboxForwardedPlace } from "./inbox-sent-from";
 import { createMachineBranches } from "./inbox-machine-branches";
 import { createMachineDrafts, heldReplyState, lostDraftParts, MACHINE_DRAFT_ROUTE, type LostDraft } from "./inbox-machine-drafts";
@@ -52,21 +54,24 @@ import { createMachineShips } from "./inbox-machine-ships";
 import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
 import { installCommandFor, isNewerStableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
-import { checkTailnetAddress } from "./inbox-transport-tailnet";
+import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "./inbox-transport-tailnet";
+import { isLoopbackHostHeader } from "@plannotator/shared/loopback-host";
 import { sameTailnetRefusal } from "./inbox-same-tailnet";
 import type { TailscaleRunResult } from "@plannotator/shared/tailscale";
 import type { FarArchived } from "./inbox-archived-merged";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import { createFarRoutines } from "./inbox-scheduled-machines";
+import { createFarDecisions } from "./inbox-decisions-merged";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
+import { gridNudgeHeld } from "./inbox-grid-nudge";
 import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE, LINK_THROUGH_OFFER_ROUTE, LINK_THROUGH_ROUTES, LINK_THROUGH_WINDOW_ONLY, linkThroughAsks } from "./inbox-link-through";
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
-const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE]);
+const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "swarm"]);
 
 /** The most rows a linked machine's door gives in one archived page (its `INBOX_ARCHIVED_PAGE_MAX`). */
 const FAR_ARCHIVED_LIMIT_MAX = 200;
@@ -119,6 +124,8 @@ export interface InboxMachineDoor {
   tailnetStatus?: () => Promise<TailscaleRunResult>;
   /** Why the door is not published while it should be (its port held, Tailscale stopped), or null. */
   tailnetError: () => string | null;
+  /** A machine unlinked over the tailnet is still owed its refusal, so the door stays for it; absent, never. */
+  owesRefusal?: () => boolean;
   /** Publish the door on the tailnet now (the tailnet switch's own path). */
   publishTailnet: () => { ok: true; address: string } | { ok: false; message: string };
   /** Phones off: take the tailnet door down once no machine is linked and no machine offer is open. */
@@ -166,8 +173,12 @@ export interface InboxMachinesContext {
   reactionsSaid?: (value: SharedReactions) => void;
   /** A linked computer's list was read, one that keeps the one set (mark `capability-set`): this Inbox takes each newer flip. */
   capabilitySetSaid?: (value: CapabilitySet) => void;
-  /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks, and `clock_ms` shown. */
+  /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks. */
   gridOn?: () => boolean;
+  /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
+  canvasOn?: () => boolean;
+  /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
   sentFrom?: (req: Request, via: "local" | "tailnet") => InboxSentFrom | null;
   /** Tests: the links' clocks. */
@@ -175,13 +186,31 @@ export interface InboxMachinesContext {
   now?: () => Date;
   /** Where the same-tailnet check of an introduction's link reads the test sandbox flag (inbox-same-tailnet.ts). Default `process.env`. */
   tailnetCheckEnv?: Record<string, string | undefined>;
+  /** Where the address checks read the test sandbox flag (inbox-transport-tailnet.ts: loopback from anywhere there). Default `process.env`. */
+  addressCheckEnv?: Record<string, string | undefined>;
+  /**
+   * This Inbox's own window port: the way back it gives an Inbox on this computer (`http://localhost:<port>`). Absent,
+   * a link to one takes its way back as a link over the tailnet does.
+   */
+  windowPort?: () => number;
+  /**
+   * The hostname of this Inbox's own window address (inbox-canonical.ts `inboxCanonicalBaseUrl`): `localhost`, or the
+   * configured `*.localhost` name the window is moved to. That one name counts as this computer's for a typed address;
+   * no other `*.localhost` and no PLANNOTATOR_ALLOWED_HOSTS name does. Absent, only the plain loopback names.
+   */
+  windowHost?: () => string | null;
+  /** The test sandbox's stand-in for the way back's port (PLANNOTATOR_TEST_WAY_BACK_PORT); `windowPort` otherwise. */
+  wayBackPort?: () => number;
 }
+
+/** Who gave a link's address (`link`): the person on this computer, or anything else; see `AddressSource`. */
+export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere">;
 
 /** The links' clocks, and `accountsMs`: how long a read of a machine's accounts waits. */
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -413,8 +442,31 @@ export const outboxView = (entry: OutboxEntry): OutboxView => ({
 const FORWARD = /^\/api\/inbox\/m\/(ibx_[0-9A-HJKMNP-TV-Z]{26})\/(.+)$/;
 const SNOOZE_ROUTE = /^threads\/[^/]+\/snooze$/;
 const REPLY_ROUTE = /^messages\/[^/]+\/reply$/;
-/** Another machine's folder names, for "Another folder on <machine>…" (remote launch), and where it would clone a URL. */
-const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check"]);
+/** A drawing job's id, as that machine's canvas makes it (inbox-canvas.ts). */
+const CANVAS_JOB = /^job_[a-f0-9]{32}$/;
+
+/**
+ * A linked machine's drawing job that no window here can draw: answered `none` at once, so that machine stops waiting
+ * on this Inbox's stream (its own window, if one is open, still draws it; inbox-canvas.ts `Job.left`).
+ */
+async function noDrawing(peer: PeerLink, job: string, mermaid: boolean): Promise<void> {
+  const key = `canvas-job-${crypto.randomUUID()}`;
+  try {
+    const answer = await peer.request(`canvas/jobs/${job}`, `?none=1&idempotency_key=${key}`, {
+      method: "POST",
+      headers: { "Content-Type": mermaid ? "application/json" : "image/png" },
+      body: mermaid ? "{}" : new Uint8Array(0),
+    });
+    await answer.body?.cancel().catch(() => {});
+  } catch {
+    // Away again: its job runs out on its own.
+  }
+}
+/**
+ * Another machine's folder names, for "Another folder on <machine>…" (remote launch), where it would clone a URL, and
+ * the places its runtimes list for "Starts in" (read there, by that machine's Orca, Rex or git).
+ */
+const FOLDERS_ROUTES = new Set(["launch/folders", "launch/clone", "launch/clone-check", "launch/places"]);
 /** A file a message names, read on another machine (approval "inbox-file-refs-open-viewer"): its view, its bytes. */
 const FILE_READ_ROUTE = /^open-in\//;
 /**
@@ -447,12 +499,12 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
   const window = site === "same-origin" && (origin === null || originHost === (req.headers.get("host") ?? ""));
   return window ? null : { status: 403, body: INBOX_MACHINE_FILE_WINDOW_ONLY_BODY };
 }
-/** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete. */
-const LAUNCH_ROUTE = /^launch\/[^/]+\/(stop|retry|trust|delete)$/;
+/** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; the saved line's Resume. */
+const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|messages\/[^/]+\/resume)$/;
 /** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
-/** A routine's write there (make, edit, turn, run, stop, delete, bring back): that computer takes it only from a window. */
-const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore))?)?$/;
+/** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
+const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|seen))?)?$/;
 
 /**
  * Remote launch: a write that starts, stops or trusts an agent on another machine, which is code run there. Only a
@@ -513,6 +565,15 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const outbox = InboxOutbox.open(context.dataDir, context.now);
   const peers = new Map<string, PeerLink>();
   const machinePulls = createMachinePulls({ peers: () => peers.values() });
+  const addressEnv = context.addressCheckEnv ?? process.env;
+  /**
+   * A link to an Inbox on this computer (loopback). In a test sandbox loopback stands in for another machine, so
+   * never, unless PLANNOTATOR_TEST_SAME_COMPUTER=1 asks for a release's reading (e2e and pictures).
+   */
+  const sameComputer = (url: string): boolean =>
+    (!addressEnv.PLANNOTATOR_TEST_SANDBOX || addressEnv.PLANNOTATOR_TEST_SAME_COMPUTER === "1") && isSameComputerAddress(url);
+  /** Whether a link goes over the tailnet (the tailnet door then publishes at start even with Phones off); one to an Inbox on this computer does not. */
+  const tailnetLinked = (): boolean => links.list().some((link) => !sameComputer(link.transport.url));
   // A linked machine's thread's reply draft (mark `reply-drafts`): kept there, held here while it is away. Every window
   // hears a change as it hears this Inbox's own (`event: drafts`).
   // The machines block says how many are held for each (`drafts_held`, for Unlink); it is sent only when that moved.
@@ -551,6 +612,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const heldOn = (machine: string) => outbox.list(machine, "pending").filter((entry) => !entry.auto);
   /** Each linked computer's routines (mark `routines`), for the Routines page's merged read (inbox-scheduled-machines.ts). */
   const farRoutines = createFarRoutines(() => peers.values(), heldOn);
+  /** Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts). */
+  const farDecisions = createFarDecisions(() => peers.values());
   // An agent here reads a linked machine's thread, and saves its files here (inbox-machine-agent-read.ts).
   const agentRead = createMachineAgentRead({ peers: () => peers.values(), nameOf: (id) => links.get(id)?.name ?? "A linked machine" });
   // ...and finds them: its search and read_thread's list ask every linked machine too (inbox-machine-agent-find.ts).
@@ -582,7 +645,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       else peer.poke();
     },
     held: () => links.list().flatMap((record) => linkThroughAsks(outbox.list(record.id), record)),
-    link: (input) => link(input, { introduced: true }),
+    // A broker's introduction: every address in it came from another computer.
+    link: (input) => link(input, { address: "elsewhere", introduced: true }),
     introOffer: (forId, by) => {
       const opened = context.door.openIntroductionOffer(forId, by);
       links.keepSelf();
@@ -619,7 +683,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       state: "online",
       since: startedAt,
       // This Inbox's door, when it cannot be published (its port held by another mapping): the window and `link --list` say why.
-      reason: context.door.tailnetError(),
+      // Only while something reaches this Inbox over the tailnet (a link there, or a refusal owed to a machine unlinked there):
+      // with no link, or links only to Inboxes on this computer, nothing is cut off, and a failed "Show link code" says so in its card.
+      reason: tailnetLinked() || context.door.owesRefusal?.() ? context.door.tailnetError() : null,
       version: null,
       address: context.door.tailnetAddress(),
       both_ways: true,
@@ -653,7 +719,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         update: peer ? updateView(peer) : null,
         launch: peer?.launch ?? null,
         message_deletions: peer?.messageDeletions ?? false,
-        ...(context.gridOn?.() && peer?.list?.clock_ms ? { clock_ms: peer.list.clock_ms } : {}),
+        // Grid on or off: the Inbox list's Nudge reads a linked thread's quiet length on this computer's clock.
+        ...(peer?.list?.clock_ms ? { clock_ms: peer.list.clock_ms } : {}),
       } satisfies MachineView;
     }),
   ];
@@ -729,6 +796,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.
       onReread: (event) => emit({ event, data: {} }),
+      // Its canvas frames and drawing jobs, said to be its: the window reads its canvas and answers its job through the forward.
+      // A job no window here can draw (the canvas off, or no window open) is answered at once, so its agent is not
+      // kept waiting: that machine falls back to the last picture a window stored, or says no window is open.
+      onCanvas: (event, data) => {
+        const drawable = context.canvasOn?.() === true && listeners.size > 0;
+        if (drawable) return emit({ event, data: { ...data, machine: link.id } });
+        if (event === "canvas-job" && typeof data.id === "string" && CANVAS_JOB.test(data.id)) void noDrawing(peer, data.id, data.kind === "mermaid");
+      },
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
       onDrafts: (threadId, refreshed) => {
@@ -737,7 +812,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       onDeliveries: ({ sessions, agents, labels }) => emit({ event: "deliveries", data: { ...(sessions ? { sessions: true } : {}), ...(agents ? { agents: true } : {}), ...(labels ? { labels: true } : {}) } }),
       onRevoked: () => forget(link.id),
+      onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,
+      canvasOn: context.canvasOn,
     });
     peers.set(link.id, peer);
     peer.start();
@@ -759,7 +836,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machineShips.forget(id);
     launchReads.forget(id);
     const link = links.remove(id);
-    if (link?.device_id) context.door.revokeDevice(link.device_id, { oweRefusal: closeDoor === "after_refusal" });
+    // An Inbox on this computer never comes over the tailnet: no door is kept up for its refusal.
+    if (link?.device_id) context.door.revokeDevice(link.device_id, { oweRefusal: closeDoor === "after_refusal" && !sameComputer(link.transport.url) });
     // What it introduced and is not complete yet goes with it: its open codes here, the devices they made, the introductions it sent.
     context.door.dropIntroductions(id);
     linkThrough.forgetBroker(id);
@@ -811,7 +889,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         signal: AbortSignal.timeout(PAIR_MS),
       });
     } catch (error) {
-      throw new InboxError("machine_unreachable", `Could not reach ${transport.describe()}: ${error instanceof Error ? error.message : String(error)}. Is its Inbox running, and is this computer on the same tailnet?`);
+      const ask = sameComputer(spec.url) ? "Is its Inbox running?" : "Is its Inbox running, and is this computer on the same tailnet?";
+      throw new InboxError("machine_unreachable", `Could not reach ${transport.describe()}: ${error instanceof Error ? error.message : String(error)}. ${ask}`);
     }
     // With Phones off, a door with no machine offer open is the unknown route: the code was used, expired or replaced.
     if (paired.status === 404) throw new InboxError("offer_expired", "This link code is no longer open. Make a new one on the other machine.");
@@ -863,26 +942,36 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * door's tailnet address, published now when it is not yet: linking both
    * ways is the person's consent to it). When it cannot be published, the
    * link is refused unless `one_way` says the person wants it that way.
+   *
+   * `how.address`, required: who gave `address` and `back` (`typed_here` only for Settings' field in this Inbox's own
+   * window on its own port, and the CLI). A code's own address is always `elsewhere`. An Inbox on this computer
+   * (a loopback address, typed here) gets this Inbox's own window port as its way back, with nothing published.
    */
-  const link = async (input: { link?: unknown; address?: unknown; code?: unknown; back?: unknown; one_way?: unknown }, how: { introduced?: boolean } = {}) => {
+  const link = async (input: { link?: unknown; address?: unknown; code?: unknown; back?: unknown; one_way?: unknown }, how: { address: LinkAddressSource; introduced?: boolean }) => {
     const parsed = typeof input.link === "string" && input.link.trim() ? parseLinkOffer(input.link) : null;
     if (typeof input.link === "string" && input.link.trim() && !parsed) throw new InboxError("validation_error", "link: not a plannotator://link code.", { field: "link" });
     const secret = parsed?.secret ?? null;
     const code = parsed?.code ?? (typeof input.code === "string" ? input.code.trim() : null);
     if (!secret && !code) throw new InboxError("validation_error", "link or code: paste the other machine's link code, or type its address and six digits.", { field: "link" });
     if (parsed?.id === links.selfId) throw new InboxError("link_to_self", "That is this Inbox's own link code: open the code on the other machine.");
-    const rawAddress = typeof input.address === "string" && input.address.trim() ? input.address : parsed?.tailnet;
+    const typedAddress = typeof input.address === "string" && input.address.trim() ? input.address : null;
+    const rawAddress = typedAddress ?? parsed?.tailnet;
     if (!rawAddress) {
       throw new InboxError("validation_error", "address: the other machine's tailnet address. Make its code with --tailscale, or give --address <name>.ts.net:8443.", { field: "address" });
     }
-    const url = checkTailnetAddress(rawAddress);
-    if (!url) throw new InboxError("validation_error", "address: an https address on your tailnet, like mini.tail1234.ts.net:8443.", { field: "address" });
+    const url = checkTailnetAddress(rawAddress, typedAddress ? how.address : "elsewhere", addressEnv);
+    if (!url) throw new InboxError("validation_error", "address: an https address on your tailnet, like mini.tail1234.ts.net:8443, or localhost:<port> on this computer.", { field: "address" });
     const oneWay = input.one_way === true;
     const givenBack = typeof input.back === "string" && input.back.trim() ? input.back : null;
-    if (givenBack && !checkTailnetAddress(givenBack)) {
+    if (givenBack && !checkTailnetAddress(givenBack, how.address, addressEnv)) {
       throw new InboxError("validation_error", "back: this machine's address on your tailnet, like laptop.tail1234.ts.net:8443.", { field: "back" });
     }
-    let backRaw = oneWay ? null : (givenBack ?? context.door.tailnetAddress());
+    // An Inbox on this computer reaches this one on its own window port (it listens on 127.0.0.1 only): nothing to
+    // publish (inbox-same-computer.ts). When it cannot reach that port (WSL 2's default networking cannot reach
+    // Windows' loopback), the link is kept one way: see the link-back below.
+    const windowPort = (context.wayBackPort ?? context.windowPort)?.();
+    const localBack = !oneWay && !givenBack && sameComputer(url) && windowPort ? `http://127.0.0.1:${windowPort}` : null;
+    let backRaw = oneWay ? null : (givenBack ?? localBack ?? context.door.tailnetAddress());
     if (!backRaw && !oneWay) {
       const published = context.door.publishTailnet();
       if (!published.ok) {
@@ -895,7 +984,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       }
       backRaw = published.address;
     }
-    const back = backRaw ? checkTailnetAddress(backRaw) : null;
+    // The way back is this Inbox's own (its window port, its tailnet door) or the person's `back`.
+    const back = backRaw ? checkTailnetAddress(backRaw, backRaw === givenBack ? how.address : "kept", addressEnv) : null;
     try {
       // A code a linked computer handed over (inbox-link-through.ts): only for one of this person's own computers on
       // this tailnet, checked before its secret leaves here (inbox-same-tailnet.ts). A code pasted by hand is not.
@@ -908,6 +998,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (back) {
         const backOffer = context.door.openMachineOffer();
         const backLink = buildLinkOffer({ id: links.selfId, name: context.computerName(), tailnet: back, secret: backOffer.secret, code: backOffer.code });
+        let keptOneWay = false;
         try {
           await doorAnswer(
             await target.transport.request("link-back", "", {
@@ -922,11 +1013,16 @@ export function createInboxMachines(context: InboxMachinesContext) {
           // Nothing half-made: the device this pairing made over there goes, and so does any the other side made here.
           const orphan = context.door.closeMachineOffer(backOffer.secret);
           if (orphan) context.door.revokeDevice(orphan);
-          await tellUnlink(target.transport, target.token);
-          throw error;
+          // An Inbox on this computer that cannot reach this one's port: linked one way, as `--one-way` does (this
+          // Inbox shows its threads; its device over there stays, nothing is saved there).
+          keptOneWay = localBack !== null && backRaw === localBack && error instanceof InboxError && error.code === "machine_unreachable";
+          if (!keptOneWay) {
+            await tellUnlink(target.transport, target.token);
+            throw error;
+          }
         }
-        deviceId = context.door.offerDevice(backOffer.secret);
-        if (!deviceId) {
+        deviceId = keptOneWay ? null : context.door.offerDevice(backOffer.secret);
+        if (!deviceId && !keptOneWay) {
           // Its way back was taken, but the offer that names the device it made is gone: a link saved without it could
           // not revoke that device at Unlink. Nothing half-made: the other machine forgets its side.
           await tellUnlink(target.transport, target.token);
@@ -978,20 +1074,25 @@ export function createInboxMachines(context: InboxMachinesContext) {
     peers.get(id)?.stop();
     const told = await tellUnlink(openTransport(record.transport), record.token);
     forget(id, told ? "now" : "after_refusal");
-    return { unlinked: { id, name: record.name }, told };
+    // `door_kept`: this door stays on the tailnet until that machine hears (never for an Inbox on this computer).
+    return { unlinked: { id, name: record.name }, told, door_kept: !told && !sameComputer(record.transport.url) };
   };
 
   // ── The two door routes only a machine may call (inbox-devices.ts hands them here) ──
 
-  /** The other machine's half of a both-way link: it handed this Inbox a code for its door. */
-  const linkBack = async (deviceId: string, body: Record<string, unknown>): Promise<Response> => {
+  /**
+   * The other machine's half of a both-way link: it handed this Inbox a code for its door. `fromThisComputer`: this
+   * request and its device's pairing both came from this computer (inbox-same-computer.ts), the only way the code's
+   * address may be loopback outside a test sandbox. An introduction's device never takes one.
+   */
+  const linkBack = async (deviceId: string, body: Record<string, unknown>, fromThisComputer: boolean): Promise<Response> => {
     const parsed = typeof body.link === "string" ? parseLinkOffer(body.link) : null;
     if (!parsed?.secret || !parsed.tailnet || !parsed.id) return json({ error: "link: a plannotator://link code with an address.", code: "validation_error" }, 422);
-    const url = checkTailnetAddress(parsed.tailnet);
-    if (!url) return json({ error: "link: its address is not usable.", code: "validation_error" }, 422);
     // A device an introduction's code made (inbox-link-through.ts) is completed only by the computer it was made for,
     // however many link-backs came before; it stays bound until its link is saved.
     const introduced = context.door.introduction(deviceId);
+    const url = checkTailnetAddress(parsed.tailnet, fromThisComputer && !introduced ? "this_computer" : "elsewhere", addressEnv);
+    if (!url) return json({ error: "link: its address is not usable.", code: "validation_error" }, 422);
     if (introduced && introduced.for !== parsed.id) {
       context.door.revokeDevice(deviceId);
       return json({ error: "This link code was made for another computer.", code: "introduction_mismatch" }, 403);
@@ -1116,8 +1217,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
     // Rule 8's table decides, by route: a write it has not classified, or calls `local`, never reaches another machine.
-    const kind = doorWriteKind(route);
-    if (!kind) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
+    const write = doorWrite(route);
+    if (!write) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
+    const { kind, policy } = write;
     if (kind === "file") {
       // A file (an upload, a drawing): never held. It goes now, or not at all.
       if (peer.state !== "online") return offline();
@@ -1210,6 +1312,23 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // This Inbox's page session means nothing to the other machine's Inbox, and its drafts stay on this computer.
     delete body.serverSession;
     if (route === "messages") delete body.draft_id;
+    // A write too large for the outbox to hold that may go now (`oversizeDirect`: a canvas save of one thing past its
+    // bound, a long stroke, a page of pasted words; the window sends a larger save in parts) goes while that machine is
+    // online, as a file does, once nothing of its thread is queued for it: it never passes an Undo or a save still on its
+    // way. Otherwise it waits in the window (503) and goes later.
+    const raw = policy.oversizeDirect ? JSON.stringify(body) : "";
+    if (raw.length > OUTBOX_MAX_BODY_BYTES) {
+      if (peer.state !== "online") return offline();
+      const thread = routeThread(route);
+      if (thread && outbox.list(machine, "pending").some((e) => writeOfThread(e, thread))) {
+        return json({ error: `Earlier changes to this thread are still on their way to ${links.get(machine)?.name ?? "that machine"}.`, code: "thread_queued" }, 503);
+      }
+      try {
+        return passAnswer(await peer.request(route, "", { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}) }, body: raw, signal: req.signal, timeoutMs: UPLOAD_MS }));
+      } catch {
+        return offline();
+      }
+    }
     // Rule 11: a reply held for another machine says what the person saw, so a late one is refused there.
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
@@ -1217,10 +1336,21 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // A time already gone when it is asked for is the asker's to hear now. One that goes by in the queue is for that machine to settle.
     if (SNOOZE_ROUTE.test(route) && !outbox.get(String(body.idempotency_key)) && inboxSnoozeRefusal(body.until) === "past") throw new InboxError("snooze_past", "That time has passed.", { field: "until" });
     // The window names the thread a write is about, so a held answer shows even where that thread cannot open.
-    const named = req.headers.get("X-Plannotator-Thread")?.trim() ?? "";
+    // Grid's Nudge names its thread in its key (inbox-grid-nudge.ts); one for a thread already waiting for that machine is
+    // the answer to a second (another window, a later turn, a reload): a thread is nudged once while its computer is away.
+    const nudge = body.nudge !== undefined && REPLY_ROUTE.test(route) ? gridNudgeHeld(outbox.list(machine, "pending"), String(body.idempotency_key ?? "")) : null;
+    if (nudge?.held) return outboxAnswer(nudge.held, false);
+    const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);
-    const { entry, fresh } = outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place);
+    // A write that folds (`fold`: a canvas save) while one of its route waits and never left: folded into that one
+    // (inbox-canvas-fold.ts), so what the person draws while that machine is away is one entry, from any window.
+    const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
+    const folded = policy.fold && key !== "" && !outbox.get(key) ? foldIntoWaiting(machine, route, body) : null;
+    // Files New message uploaded here (it does whatever its To says) go with its write, as a held answer's do: through
+    // that machine's `uploads` route with this link's token, held with the write while it is away (inbox-outbox-files.ts).
+    const files = folded ? [] : windowOutboxFiles(outbox.storeDir, route, body);
+    const { entry, fresh } = folded ? { entry: folded, fresh: true } : outbox.submit(machine, route, body, THREAD_HINT.test(named) ? named : null, window, place, false, { files });
     // A reply that carries a draft still waiting to land there: the draft shown here settles with it.
     if (fresh && REPLY_ROUTE.test(route) && THREAD_HINT.test(named)) drafts.afterReply(peer, named, body, entry.key);
     if (peer.state === "online") peer.flush();
@@ -1228,8 +1358,24 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const settled = (await outbox.waitSettled(entry.key, peer.state === "online" ? MACHINE_WRITE_WAIT_MS : 0)) ?? entry;
     // A state that landed is in that machine's list now: read it before answering, so the window's next read shows it.
     // A card's write reads its Board and its list both: a tag named there may be new, and the merged tags come from the list.
-    if (settled.state === "delivered" && kind === "set") await (segments[0] === "cards" ? Promise.all([peer.refreshList(), peer.refreshCards()]) : peer.refreshList());
+    // A write that changes no list there (`refreshList: false`, a canvas save or Undo): nothing to read again (it would cost a list read for each save).
+    if (settled.state === "delivered" && kind === "set" && policy.refreshList !== false) await (segments[0] === "cards" ? Promise.all([peer.refreshList(), peer.refreshCards()]) : peer.refreshList());
     return outboxAnswer(settled, fresh);
+  };
+
+  /**
+   * The newest write of `route` (a canvas save) waiting for `machine` that never left, with nothing of its thread
+   * queued behind it (an Undo, a delete, a reply sent from the canvas: by route, or the thread the window named), given
+   * `body` too. Null when there is none, or the two together are past the bound.
+   */
+  const foldIntoWaiting = (machine: string, route: string, body: Record<string, unknown>): OutboxEntry | null => {
+    const thread = routeThread(route);
+    const waiting = outbox.list(machine, "pending");
+    const at = waiting.map((e) => e.route).lastIndexOf(route);
+    const held = waiting[at];
+    if (!thread || !held || held.state !== "queued" || held.left || waiting.slice(at + 1).some((e) => writeOfThread(e, thread))) return null;
+    const merged = foldCanvasSave(held.body, body);
+    return merged ? outbox.amend(held.key, merged) : null;
   };
 
   /** The owner's own answer when there is one (status and body as its door gave them); otherwise 202 and the entry ("Sending…"). */
@@ -1359,6 +1505,12 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const waiting = links.list().flatMap((l) => (machine && l.id !== machine ? [] : outbox.list(l.id, "pending").filter((e) => !e.auto)));
       return json({ waiting: waiting.map(outboxView), notices: outbox.notices().map(outboxView) });
     }
+    const receipt = /^\/api\/inbox\/outbox\/([^/]+)$/.exec(path);
+    if (receipt && req.method === "GET") {
+      const key = decodePathSegment(receipt[1]!);
+      const entry = key && outbox.get(key);
+      return entry && !entry.auto ? json({ entry: outboxView(entry) }) : json({ error: "No such outbox entry.", code: "not_found" }, 404);
+    }
     // Cancel a write still waiting that never left (a launch held for a machine that is asleep): it is never sent.
     // Any window's, as the write itself was; a held launch only from a window, as the forward took it.
     const cancel = /^\/api\/inbox\/outbox\/([^/]+)\/cancel$/.exec(path);
@@ -1483,7 +1635,12 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (stale) return stale;
       if (unlinkMatch) return json(await unlink(unlinkMatch[1]!));
       if (path === "/api/inbox/machines/offer") return json(offer({ tailscale: body.tailscale === true }), 201);
-      return json(await link(body), 201);
+      // Typed here only by this page's own press on this computer's own port; the owner's window over the tailnet, or
+      // any other caller, gives an address as from elsewhere (never loopback). The Host must be a loopback name, or the
+      // configured name the window is moved to (`windowHost`), with this port: no name PLANNOTATOR_ALLOWED_HOSTS adds counts.
+      const typedHere =
+        via === "local" && isLoopbackHostHeader(req.headers.get("host"), context.windowPort?.(), context.windowHost?.()) && isWindowRequest(req, body, context.serverSession);
+      return json(await link(body, { address: typedHere ? "typed_here" : "elsewhere" }), 201);
     }
     return null;
   };
@@ -1495,7 +1652,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
     const body = await context.readBody(req);
     if (path === "/api/inbox/control/machines/offer") return json(offer({ tailscale: body.tailscale === true }), 201);
-    if (path === "/api/inbox/control/machines/link") return json(await link(body), 201);
+    // The CLI's `--address` and `--back`: the person typed them on this computer (the registry's token is this computer's).
+    if (path === "/api/inbox/control/machines/link") return json(await link(body, { address: "typed_here" }), 201);
     // `plannotator inbox call fetch_file` of a linked machine's message: its bytes streamed on to the command, which
     // saves them in its own process. Nothing is written here, and a body's other fields (a folder) are not read.
     if (path === "/api/inbox/control/machines/fetch-file") {
@@ -1607,13 +1765,19 @@ export function createInboxMachines(context: InboxMachinesContext) {
 
   return {
     selfId: links.selfId,
-    /** Whether any link exists (the tailnet door then publishes at start even with Phones off). */
+    /** Whether any link exists. */
     hasLinks: () => links.list().length > 0,
+    /** Whether a link goes over the tailnet (the tailnet door then publishes at start even with Phones off); one to an Inbox on this computer does not. */
+    hasTailnetLinks: tailnetLinked,
     /** A linked machine's name, or null when it is not linked. */
     nameOf: (machine: string): string | null => links.get(machine)?.name ?? null,
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
     linkedIds: (): string[] => links.list().map((link) => link.id),
     machinesView,
+    /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */
+    canvasChanged: () => {
+      for (const peer of peers.values()) peer.canvasChanged();
+    },
     /** Grid was turned on or off here: every link asks its machine again (inbox-peer-link.ts `gridChanged`). */
     gridChanged: () => {
       for (const peer of peers.values()) peer.gridChanged();
@@ -1634,6 +1798,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     cardLists,
     archivedPages,
     farRoutines,
+    farDecisions,
     /** Pinned artifacts and the Wall on linked machines (mark `artifact-pins`, inbox-artifacts-merged.ts). */
     artifactPins,
     showArchivedCopies,

@@ -43,7 +43,7 @@
  * - Selecting lines offers Comment · Ask. Ask opens the Inbox's Ask window
  *   with the lines named.
  *
- * No new keyboard shortcuts: Escape and "Thread" go back to the thread.
+ * No new keyboard shortcuts: "Thread" goes back to the thread.
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -164,13 +164,13 @@ function chapterOf(chapters: readonly { diffs: readonly { file: string }[] }[], 
 }
 
 export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted, onAsk, codeReview: codeReviewHere, chapterDiagrams = true, onWriteReply, at = null, onLanded, outbox }: ReviewPaneProps) {
-  const state = useGuideState(thread, message);
+  const state = useGuideState(thread, message, outbox);
   // Moves when a linked machine's marks arrive: a review opened before the merged list was read gets its reads then.
   const linkedRev = useLinkedReadsRev();
   // The Inbox that holds the review decides: a linked machine's, as it answered with the snapshot (an older one says
   // nothing: this computer's, as before), so nothing shows that its Inbox would refuse.
   const codeReview = ownerSwitch(message.id, codeReviewHere, state.codeReviewThere ?? codeReviewHere);
-  const { snapshot, error, reviewed, saveError, setSaveError, records, setRecords, commentsRead, comments, selectedId, setSelectedId, readOnly, changeReviewed, remove, edit, showComment, readerComments: stateComments, fileContents } = state;
+  const { snapshot, error, reviewed, saveError, setSaveError, held, records, setRecords, commentsRead, comments, selectedId, setSelectedId, readOnly, changeReviewed, remove, edit, showComment, readerComments: stateComments, fileContents } = state;
   // Code review's own review: the agent sent it as one (`review: true`) while Code review is on. A guide, or a review
   // while Code review is off, reads with none of it: no verdict, Viewed ticks or Post. With Code review off the server
   // refuses the verdict, Viewed ticks and posting; the rest is the window's choice.
@@ -257,6 +257,8 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
   const fileOpenIn = useCallback((path: string) => <OpenInFile scope={{ thread: thread.thread_id, message: message.id, from: 'root' }} path={path} />, [thread.thread_id, message.id]);
   const [mode, setMode] = useState<RailMode>('walkthrough');
   const [reveal, setReveal] = useState<{ path: string; token: number } | null>(null);
+  // A jump to a chapter unfolds it (GuideView), also a chapter with no file to reveal.
+  const [chapterJump, setChapterJump] = useState<{ index: number; token: number } | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -362,6 +364,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
       bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    setChapterJump((was) => ({ index, token: (was?.token ?? 0) + 1 }));
     const first = chapters[index]?.diffs.find((ref) => files.some((file) => file.path === ref.file));
     if (first) move(first.file);
     else bodyRef.current?.querySelector(`[data-guide-section="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -461,6 +464,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
       else {
         jumped.current = true;
         setCurrent(index);
+        setChapterJump((was) => ({ index, token: (was?.token ?? 0) + 1 }));
         let tries = 0;
         const look = () => {
           const heading = bodyRef.current?.querySelector(`[data-guide-section="${index}"]`);
@@ -953,11 +957,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
               )}
             </div>
           )}
-          {(saveError || sendError) && (
-            <div className="ib-error ib-gerror" role="alert">
-              {sendError ?? saveError}
-            </div>
-          )}
+          {held.view(sendError ?? saveError, (text) => <div className="ib-error ib-gerror" role="alert">{text}</div>, 'ib-rv-held')}
           {heldLine && viewedProp && (
             <div className="ib-rv-held" data-review-held="">
               <OutboxStateLine line={heldLine} machine={viewedMachine as Pick<MachineView, 'state'> | null} />
@@ -983,6 +983,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
                 comments={readerComments}
                 mode={mode}
                 reveal={reveal}
+                revealChapter={chapterJump}
                 viewed={viewedProp}
                 fileContents={fileContents}
                 {...(codeReview ? { fileOpenIn } : {})}

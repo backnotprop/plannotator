@@ -132,6 +132,7 @@ export const SLICE_RULES: SliceRule[] = [
   },
 
   // --- Smaller areas named by their specs ---
+  { name: 'Grid', paths: ['packages/inbox/grid/**', 'packages/shared/inbox/grid*', 'packages/server/inbox-grid*'], specs: ['inbox-grid-*.spec.ts'] },
   { name: 'ref cards', paths: ['packages/server/ref-cards*', 'packages/shared/ref-cards*', 'packages/core/forge-ref*', 'packages/ui/components/RefHoverCard*', 'packages/ui/utils/refCard*', 'packages/inbox/pulls/refCardReviews*'], specs: ['ref-cards-review.spec.ts', 'inbox-ref-cards.spec.ts', 'inbox-open-in-refs.spec.ts', 'ref-card-click.spec.ts'] },
   { name: 'question card', paths: ['packages/ui/components/blocks/Question*', 'packages/ui/components/Question*'], specs: ['question-*.spec.ts'] },
   { name: 'chat window and Ask AI', paths: ['packages/ui/components/chat/**', 'packages/ai/**'], specs: ['chat-window.spec.ts', 'ask-ai-sanitize.spec.ts', 'annotate-ai-history.spec.ts'] },
@@ -258,11 +259,16 @@ export const SLICE_RULES: SliceRule[] = [
       'packages/server/inbox-machine-files*',
       'packages/inbox/linkedReads*',
     ],
-    specs: ['inbox-machines.spec.ts', 'inbox-machine-update.spec.ts', 'inbox-phones.spec.ts', 'inbox-accounts*.spec.ts', 'inbox-snooze-machines.spec.ts', 'inbox-reply-drafts-machines.spec.ts', 'inbox-machines-agent-read.spec.ts', 'inbox-cloud-*.spec.ts', 'inbox-routines-machines.spec.ts', 'inbox-artifact-pins-machines.spec.ts', 'inbox-linked-reads-machines.spec.ts'],
+    specs: ['inbox-machines.spec.ts', 'inbox-machine-update.spec.ts', 'inbox-phones.spec.ts', 'inbox-accounts*.spec.ts', 'inbox-snooze-machines.spec.ts', 'inbox-reply-drafts-machines.spec.ts', 'inbox-machines-agent-read.spec.ts', 'inbox-cloud-*.spec.ts', 'inbox-routines-machines.spec.ts', 'inbox-artifact-pins-machines.spec.ts', 'inbox-linked-reads-machines.spec.ts', 'inbox-canvas-machines.spec.ts'],
   },
   { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts'] },
   { name: 'Inbox: Ask window', stopgap: true, paths: ['packages/inbox/ask/**', 'packages/server/inbox-ask*'], specs: ['inbox-ask-window.spec.ts', 'inbox-reask.spec.ts'] },
   { name: 'Inbox: search', stopgap: true, paths: ['packages/inbox/search/**'], specs: ['inbox-search*.spec.ts', 'inbox-feedback-search*.spec.ts'] },
+  {
+    name: 'Inbox: swarm',
+    paths: ['packages/inbox/swarm/**', 'packages/server/inbox-swarm*', 'packages/shared/inbox/swarm*', 'packages/core/inbox-swarm*', 'packages/core/swarm-skill*'],
+    specs: ['inbox-swarm*.spec.ts'],
+  },
   {
     // Every Inbox spec reads the store and the server; these are the short ones that walk a message's life
     // (an agent writes through `plannotator inbox mcp`, the window shows, reads, archives, acks, replies, restarts).

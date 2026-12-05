@@ -7,7 +7,7 @@
  *
  * In the line, in this order (the owner's, 2026-11-10): Code review's day-0 offer (`CODE_REVIEW_OFFER`, while `CODE_REVIEW_OFFER_SHOWN`), the
  * same-day group (the tab icon, themes, the view choice, list options "Rows", the sound, voice: no tenure, the
- * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, the Checklist, Bro mode,
+ * gap apart), then the later group, later only by tenure (Snooze, personal agents, Priority, the Board, Bro mode,
  * "Set the rules"). The agent note is a setup dialog: never in the queue, but it keeps the gap
  * (`revealLineFree("setup")`). The tour and the notification ask are not in the line: day 0 is theirs.
  *
@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "code_review" | "sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "steps" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "personal_agents" | "priority" | "routines";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -124,6 +124,10 @@ export const CODE_REVIEW_OFFER_SHOWN: boolean = CODE_REVIEW_OFFER.enabled;
 
 /** The queue, in order. */
 export const INBOX_REVEALS: readonly RevealEntry[] = [
+  // The welcome to the code review Inbox (docs/agent-guides/inbox-review-only.md; the owner's mocks, rounds 2-3,
+  // 2026-11-23): open only while code review only and `plannotator inbox --review` asked for it on a first run, so it
+  // is the person's first dialog; an update-day dialog (no tenure, never retires), claimed and spaced as every other.
+  { id: "review_welcome", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
   // Code review's offer (while `CODE_REVIEW_OFFER_SHOWN`; off since 0.29.6): first, ahead of the owner's order below.
   CODE_REVIEW_OFFER,
   // The order below is the owner's (2026-11-10, "Alright, let's ship it"). First the same-day group: no tenure, so each
@@ -180,13 +184,12 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // them 20min or so"; it had a local day of its own). Opt-in, as the Board: the claim only stamps it, `RoutinesIntro`
   // opens, and only its "Turn on" writes inboxScheduledThreads.
   { id: "routines", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, enabled: true },
-  // 11. The Checklist (thread steps), approval "inbox-checklist-reveal" (2026-11-04): 5 days ("lands around day 6") and
-  // the Board's 5 threads; the Board need not be on. Opt-in, as the Board: the claim only stamps it, `ChecklistIntro`
-  // opens, and only its "Turn it on" writes inboxSteps (unset -> true). Until then no word of it reaches an agent.
-  { id: "steps", kind: "offer", tenureMs: 5 * DAY_MS, minThreads: 5, enabled: true },
+  // 11. The Checklist's dialog (`steps`, approval "inbox-checklist-reveal") is retired: the checklist is on for everybody
+  // (the owner, 2026-12-04), so there is nothing to offer. Its old `inboxReveals.steps` and `waitingSince.steps` stamps
+  // stay in config.json, read by nothing.
   // 12. Bro mode (approval "bro-mode"; its moment, approval "inbox-one-time-dialogs"): only for heavy use
   // (`revealHeavyUse`: 10 or more threads read in 7 days, on 2 or more days), never on day 0 or 1 (2 days' tenure).
-  // After the Checklist in order since 2026-11-10 (it was after Snooze). Opt-in, as the Board: the claim only stamps
+  // After the Checklist's retired place in order since 2026-11-10 (it was after Snooze). Opt-in, as the Board: the claim only stamps
   // it, `BroIntro` opens, and only its "Turn it on" writes inboxBro (unset -> true).
   { id: "bro", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 0, heavyUse: true, enabled: true },
   { id: "agent_rules", kind: "offer", tenureMs: 2 * DAY_MS, minThreads: 10, enabled: true },

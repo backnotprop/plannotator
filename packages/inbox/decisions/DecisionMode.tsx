@@ -25,10 +25,14 @@ import type { InboxDecision, InboxInlineImage, InboxListRow, InboxMessageWire, I
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import { whenTime } from '@plannotator/core/inbox-format';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { InboxApiError, inboxApi } from '../api';
+import { InboxApiError, InboxHeldError, inboxApi, type OutboxView } from '../api';
+import { sendReadMs } from '../apiWrite';
+import { awayThreadRead, farMachine, heldSendLine, outboxNotApplied, type HeldMark } from './farThread';
+import { machineOf } from '../inboxUrl';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
 import { agentName, formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
+import { outboxLine } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
@@ -37,9 +41,10 @@ import { choiceName } from '../optionSets';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
 import { useInboxQueryClient } from '../data/client';
-import { changeThread } from '../data/queries/thread';
+import { changeThread, putThread, readThread } from '../data/queries/thread';
 import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
+import { QUESTION_CHANGED_WORDS, changedCard, changedLeft, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
 import { DecisionCard, attachmentPictureUrl, type CardBody, type CardPicture } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
@@ -74,6 +79,8 @@ import {
 } from './model';
 import { newUuid } from '../uuid';
 import { useOtherFieldVoice } from '../components/FieldVoice';
+import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { useImeCancelHold } from '../shortcuts/imeCancelHold';
 
 /** The answer lands as a stamp before the card leaves (brief §7). */
 const STAMP_MS = 350;
@@ -90,6 +97,8 @@ export interface DecisionModeProps {
   scope?: string | null;
   /** The list rows, by thread id: where a sent reply is (Delivered, Replied). */
   rows: ReadonlyMap<string, InboxListRow>;
+  /** The writes held for linked computers, by key: a thread there gets its answers and Send through them (farThread.ts). */
+  outbox?: ReadonlyMap<string, OutboxView>;
   /** Start on this decision. */
   start?: string | null;
   /** A new start: moves to `start` again. */
@@ -101,10 +110,11 @@ export interface DecisionModeProps {
   subscribeQuestions: (listener: (question: InboxQuestion) => void) => () => void;
   /**
    * Open the thread behind the dialog: decision mode tucks into a pill. A card's "Open the thread" names its question
-   * (`<message id>`, `key`): the thread scrolls to that question's card and puts focus on its prompt. `file`: an
-   * attached file's id, or a file the message names; the dialog comes back once it closes.
+   * (`<message id>`, `key`): the thread scrolls to that question's card and puts focus on its prompt; with no `key`
+   * (the card's "N files in this message") it lands on the message itself. `file`: an attached file's id, or a file
+   * the message names; the dialog comes back once it closes.
    */
-  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key: string }) => void;
+  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }) => void;
   /** The sitting ends. */
   onClose: () => void;
   /** Tells the pill how many are left. */
@@ -140,8 +150,8 @@ interface Banner {
   withdrawn: boolean;
 }
 
-/** What one group's Send came to. */
-type SendResult = 'sent' | 'draft' | 'failed';
+/** What one group's Send came to (`changed`: refused because a question changed after the window read it). */
+type SendResult = 'sent' | 'draft' | 'failed' | 'changed';
 
 /**
  * What a reply carries, for its key (`replyKeysToRenew`): each pick with its revision, so a changed answer (a new
@@ -213,6 +223,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const pendingPicks = useRef(new Set<string>());
   const fieldOpenRef = useRef<(() => boolean) | null>(null);
   const escapedAt = useRef(0);
+  const imeHold = useImeCancelHold();
   const reduced = prefersReducedMotion();
   const pickSave = usePickSave();
   const pickSaveRef = useRef(pickSave);
@@ -265,13 +276,84 @@ export function DecisionMode(props: DecisionModeProps) {
           return known ? { ...current, cache: new Map(current.cache).set(id, { ...known, question: saved }) } : current;
         });
       },
-      onFailed: (_id, message) => {
+      onFailed: (id, message, refused) => {
+        // A held pick refused there because the question changed: said plainly (heldPicks.ts), and Try again or Send
+        // shows that card again before anything of its group is sent.
+        if (questionChanged(refused)) refusedPicks.current.add(id);
         if (awayRef.current) away('save');
         else setError(message);
       },
       onChanged: () => propsRef.current.refresh(),
+      // A thread on a linked computer that is away: the answer waits for it, and saying so goes once it applied there.
+      onHeld: (_id, words) => sayHeld(words),
+      outbox: () => propsRef.current.outbox?.values() ?? [],
+      machine: farMachine,
     }),
   );
+  /** Held picks refused on the linked computer because the question changed there (`<message id>/<key>`). */
+  const refusedPicks = useRef(new Set<string>());
+  /** What waits for a linked computer ("Waiting for Laptop: …"): a status, not an error; it goes once nothing waits. */
+  const [heldNote, setHeldNote] = useState<string | null>(null);
+  const sayHeld = (words: string) => {
+    if (!awayRef.current) setHeldNote(words);
+  };
+  /** Action items' marks held for the linked computer, by outbox key: a Send made while it is away carries them. */
+  const heldMarks = useRef(new Map<string, HeldMark>());
+  /** An action item's mark: true when it is held for the linked computer the thread lives on (it settles later). */
+  const markHeldAsSaved = async (held: HeldMark, write: Promise<unknown>): Promise<boolean> => {
+    try {
+      await write;
+      return false;
+    } catch (cause) {
+      if (!(cause instanceof InboxHeldError)) throw cause;
+      heldMarks.current.set(cause.outbox.key, held);
+      sayHeld(cause.message);
+      return true;
+    }
+  };
+  // The outbox's frames settle held answers. A held mark delivered there: its reason's draft goes now (never before, so
+  // a mark refused there keeps it). Refused or never applied: the card is open again with its reason, and says why.
+  const settleHeldMarks = (entries: ReadonlyMap<string, OutboxView>) => {
+    for (const [key, entry] of entries) {
+      const held = heldMarks.current.get(key);
+      if (!held || entry.state === 'queued' || entry.state === 'sending') continue;
+      heldMarks.current.delete(key);
+      const thread = queueRef.current.cache.get(held.id)?.thread.id;
+      if (entry.state === 'delivered') {
+        if (held.mark?.outcome === 'cant' && thread) reasons.clear(thread, held.id);
+        continue;
+      }
+      if (held.mark) reopenAction(held.id);
+      if (held.mark?.note && thread && !reasons.text(held.id)) reasons.type(thread, held.id, held.mark.note);
+      setError(questionChanged(entry) ? QUESTION_CHANGED_WORDS : `Not saved. ${outboxLine(entry, farMachine(entry.machine))?.text ?? 'Not delivered.'}`);
+      props.refresh();
+    }
+  };
+  useEffect(() => {
+    if (!props.outbox) return;
+    saves.settleHeld(props.outbox.values());
+    settleHeldMarks(props.outbox);
+    // A Send held for that computer and refused there (or never sent): its chip says so with Try again, whatever the
+    // notice does after, and its answers count as not sent again.
+    for (const [group, state] of sendsRef.current) {
+      const lost = state.kind === 'sent' ? state.held?.map((key) => props.outbox!.get(key)).find(outboxNotApplied) : undefined;
+      if (!lost) continue;
+      if (questionChanged(lost)) {
+        setSend(group, { kind: 'failed', error: QUESTION_CHANGED_WORDS, changed: true });
+        if (!awayRef.current) setError(QUESTION_CHANGED_WORDS);
+      } else {
+        setSend(group, { kind: 'failed', error: outboxLine(lost, farMachine(lost.machine))?.text ?? 'Not sent.' });
+      }
+      setCarried((current) => {
+        const next = new Map(current);
+        next.delete(group);
+        return next;
+      });
+    }
+    const machine = threadIdRef.current ? machineOf(threadIdRef.current) : null;
+    const waiting = [...props.outbox.values()].some((entry) => entry.machine === machine && (entry.state === 'queued' || entry.state === 'sending'));
+    if (!waiting) setHeldNote(null);
+  }, [props.outbox, saves]);
   /** The reasons typed under "Can't do it…", drafts like every answer (reasonDrafts.ts). */
   const { reasons, texts: reasonTexts } = useReasonDrafts((message) => {
     if (awayRef.current) away('reason');
@@ -463,10 +545,15 @@ export function DecisionMode(props: DecisionModeProps) {
       let draft: { draft: unknown };
       let model: Awaited<ReturnType<typeof inboxApi.thread>>;
       try {
-        [draft, model] = await Promise.all([inboxApi.replyDraft(first.thread.id), inboxApi.thread(first.thread.id)]);
-      } catch {
-        setSend(key, { kind: 'failed', error: "Couldn't check the thread for a draft reply, so nothing was sent." });
-        return 'failed';
+        [draft, model] = await Promise.all([inboxApi.replyDraft(first.thread.id), inboxApi.thread(first.thread.id, sendReadMs())]);
+      } catch (cause) {
+        // Its linked computer away: sent from the thread as held here, and the reply waits for it (farThread.ts).
+        const kept = awayThreadRead(cause, first.thread.id, heldRef.current, { picks: saves.heldPicks(), marks: [...heldMarks.current.values()] }, rowsRef.current.get(first.thread.id)?.unsent?.reply_at ?? null);
+        if (!kept) {
+          setSend(key, { kind: 'failed', error: "Couldn't check the thread for a draft reply, so nothing was sent." });
+          return 'failed';
+        }
+        [draft, model] = kept;
       }
       const reply = draft.draft !== null && draft.draft !== undefined;
       // The thread's own row is the fresh count; an older Inbox without it falls back to the list's row.
@@ -484,13 +571,19 @@ export function DecisionMode(props: DecisionModeProps) {
         return 'sent';
       }
       let sentAt: string | null = null;
+      /** Replies held for the linked computer the thread lives on, by outbox key: its chip says so until they land. */
+      const held: string[] = [];
       replies = { went: 0, of: targets.length };
       for (const target of targets) {
         const keyId = `${key}\u0002${target.message.id}`;
         const contents: SentContents = { value: target.message.id, answers: answersOf(target) };
         const last = sendContents.current.get(keyId);
         // A replay of a key answers the reply it wrote: a changed answer (a new revision) takes a new key.
-        const renew = !sendKeys.current.has(keyId) || (last !== undefined && replyKeysToRenew(new Map([[keyId, last]]), new Map([[keyId, contents]])).length > 0);
+        // A reply held for another computer that surely never applied there (refused, cancelled, unlinked before it
+        // went) takes a new key too, so Try again sends it; one that may have applied keeps its key.
+        // The outbox as it is now (`sendGroup` keeps the first render's `sendOnce`, so never this render's props).
+        const heldBefore = propsRef.current.outbox?.get(sendKeys.current.get(keyId) ?? '');
+        const renew = !sendKeys.current.has(keyId) || outboxNotApplied(heldBefore) || (last !== undefined && replyKeysToRenew(new Map([[keyId, last]]), new Map([[keyId, contents]])).length > 0);
         if (renew) sendKeys.current.set(keyId, newUuid());
         sendContents.current.set(keyId, contents);
         const result = await inboxApi.reply(target.message.id, {
@@ -503,21 +596,23 @@ export function DecisionMode(props: DecisionModeProps) {
         });
         const created = (result.reply as { created_at?: unknown } | null)?.created_at;
         if (typeof created === 'string') sentAt = created;
+        if (result.held) held.push(result.held.key);
         // What this reply took, so a follow-up answered later is told apart from it.
         const ids = contents.answers.map(answerIdOf);
         setCarried((current) => new Map(current).set(key, new Set([...(current.get(key) ?? []), ...ids])));
         replies.went += 1;
       }
-      setSend(key, { kind: 'sent', at: sentAt ?? new Date().toISOString() });
+      setSend(key, { kind: 'sent', at: sentAt ?? new Date().toISOString(), ...(held.length > 0 ? { held } : {}) });
       setSaid(`Sent ${agentLabel(first)} your answers.`);
       props.refresh();
       return 'sent';
     } catch (cause) {
-      // One reply went and another did not: the chip says how much went, never "Not sent".
-      const part = replies.went > 0 ? { sent: replies.went, of: replies.of } : {};
-      setSend(key, { kind: 'failed', error: cause instanceof InboxApiError ? cause.message : 'The reply was not sent.', ...part });
+      // One reply went and another did not: the chip says how much went, never "Not sent". A question changed after
+      // the window read it (another window answered it) and nothing went: said plainly; Try again shows it.
+      const failure = sendFailure(cause, replies.went, replies.of);
+      setSend(key, failure.send);
       props.refresh();
-      return 'failed';
+      return failure.result;
     }
   };
 
@@ -551,14 +646,79 @@ export function DecisionMode(props: DecisionModeProps) {
     } finally {
       release();
     }
-    const failed = results.filter((r) => r === 'failed').length;
+    const failed = results.filter((r) => r === 'failed' || r === 'changed').length;
     // A reply draft waiting in the thread (`draft`) sends from there: the chip says so, the toast once away.
     if (awayRef.current) {
       if (failed > 0 || results.includes('draft')) away('send');
-    } else if (failed > 0) setError(`${failed === 1 ? 'A reply was' : `${formatCount(failed)} replies were`} not sent. Your answers wait as drafts in the thread.`);
+    } else if (failed > 0 && !results.includes('failed')) setError(QUESTION_CHANGED_WORDS);
+    else if (failed > 0) setError(`${failed === 1 ? 'A reply was' : `${formatCount(failed)} replies were`} not sent. Your answers wait as drafts in the thread.`);
   };
-  /** The Send button: what is answered goes, one reply per agent; what is not stays open. */
-  const sendAnswered = () => sendGroups(sendableKeys);
+  /**
+   * A group whose send would carry an answer the person has not seen: its Send was refused because a question changed,
+   * or a held pick of it was refused there for that. Try again and Send show that question again and send nothing of it.
+   */
+  const mustShow = (key: string): boolean => {
+    const state = sendsRef.current.get(key);
+    if (state?.kind === 'failed' && state.changed) return true;
+    return groupIds(queueRef.current, key).some((id) => refusedPicks.current.has(id));
+  };
+  /** A chip's Try again: sends again, except after "This question changed", where it shows that question first. */
+  const tryAgain = (key: string) => {
+    if (mustShow(key)) void showChanged(key);
+    else void sendGroups([key]);
+  };
+  /** Groups whose changed question is being read again (a second press waits for it). */
+  const reading = useRef(new Set<string>());
+  /**
+   * Try again after "This question changed": nothing is sent. The thread is read again (this window's copy is stale),
+   * and that question's card comes back with the answer the thread holds now; the person keeps it or picks another,
+   * and only their Send sends. A read that fails changes nothing: the chip keeps its Try again.
+   */
+  const showChanged = async (key: string) => {
+    const ids = groupIds(queueRef.current, key);
+    const threadId = ids.length > 0 ? queueRef.current.cache.get(ids[0]!)?.thread.id : undefined;
+    if (!threadId || reading.current.has(key)) return;
+    reading.current.add(key);
+    try {
+      const model = await readThread(threadId, sendReadMs());
+      putThread(client, threadId, model);
+      const sent = sentRevisions([...sendContents.current].flatMap(([keyId, contents]) => (keyId.startsWith(`${key}\u0002`) ? contents.answers : [])));
+      const id = changedCard(ids, refusedPicks.current, sent, model.thread) ?? ids[0]!;
+      for (const m of model.thread.messages) {
+        for (const q of m.questions ?? []) {
+          const qid = `${m.id}/${q.key}`;
+          revisions.current.set(qid, Math.max(revisions.current.get(qid) ?? 0, q.revision));
+        }
+      }
+      const waiting = saves.pending();
+      setQueue((current) => withThreadQuestions(current, model.thread, ids.filter((i) => !waiting.has(i))));
+      // Only the card shown is seen: the group's other changed questions stay marked, so the next Send shows the next.
+      // (A refused reply's own revisions count only while its chip says so: once a card was shown, the marks do.)
+      const state = sendsRef.current.get(key);
+      const left = changedLeft(ids, id, refusedPicks.current, state?.kind === 'failed' && state.changed ? sent : new Map(), model.thread);
+      for (const i of ids) refusedPicks.current.delete(i);
+      for (const i of left) refusedPicks.current.add(i);
+      // A chip that failed is waiting again; any other keeps what it says.
+      if (sendsRef.current.get(key)?.kind === 'failed') setSend(key, { kind: 'waiting' });
+      setError(null);
+      goTo(id);
+      props.refresh();
+    } catch {
+      // Not read: nothing changes, and Try again stays.
+    } finally {
+      reading.current.delete(key);
+    }
+  };
+  /**
+   * The Send button: what is answered goes, one reply per agent; what is not stays open. A group that must show its
+   * changed question first (`mustShow`) sends nothing: its card comes back, as Try again does, and the rest go.
+   */
+  const sendAnswered = async () => {
+    const shown = sendableKeys.filter(mustShow);
+    const rest = sendableKeys.filter((key) => !shown.includes(key));
+    await Promise.all(shown.map((key) => showChanged(key)));
+    if (rest.length > 0 || shown.length === 0) await sendGroups(rest);
+  };
 
   // ── After a Send: is the agent working on it? (its connection, every 3 s while open) ──
   useEffect(() => {
@@ -586,8 +746,16 @@ export function DecisionMode(props: DecisionModeProps) {
   const advance = (from: string) => {
     setQueue((current) => (current.current === from ? { ...current, current: nextId(current, from) } : current));
   };
+  /** An answer's move to the next card, while its stamp shows. */
+  const landing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The person moved since (Undo, another card, the card open again): that answer's move never comes. */
+  const stopLanding = () => {
+    if (landing.current !== null) clearTimeout(landing.current);
+    landing.current = null;
+  };
   /** Move to another card: the words waiting are saved first. */
   const goTo = (id: string) => {
+    stopLanding();
     flushTyped();
     setBanner(null);
     setStamp(null);
@@ -599,8 +767,10 @@ export function DecisionMode(props: DecisionModeProps) {
     setBanner(null);
     const left = leftCount(queueRef.current) - (isHandled(queueRef.current, id) ? 0 : 1);
     setSaid(`Answered: ${words}. ${left === 0 ? 'Nothing left.' : `${formatCount(Math.max(0, left))} left.`} It waits as a draft until you send.`);
-    setTimeout(
+    stopLanding();
+    landing.current = setTimeout(
       () => {
+        landing.current = null;
         setStamp((current) => (current?.id === id ? null : current));
         advance(id);
       },
@@ -625,11 +795,27 @@ export function DecisionMode(props: DecisionModeProps) {
     if (id !== decision.id || sendingNow(decision)) return;
     const onThread = messageOf(decision.message.id)?.questions?.find((q) => q.key === key);
     const { before, typed } = saves.change(id, answer, onThread?.answer ?? decision.question.answer ?? null, onThread?.suggested_text ?? decision.question.suggested_text);
+    // Answered again on its card: a refusal of its earlier pick no longer stands for it.
+    refusedPicks.current.delete(id);
     drawAnswer(id, answer);
     if (typed) return;
     setUndo((stack) => [...stack, { id, kind: 'pick', before, at: Date.now() }]);
     // A pick-one choice or a Skip by a click or a tap answers the card: the next one rises, as before.
     if (pointer && settlesAtOnce(decision, before, answer)) land(id, answer!, answerWords(answer));
+  };
+
+  /** An action item's card open again (Undo, or its mark refused on the computer the thread lives on). */
+  const reopenAction = (id: string) => {
+    stopLanding();
+    setQueue((current) => {
+      const known = current.cache.get(id);
+      if (!known) return current;
+      const cache = new Map(current.cache).set(id, { ...known, question: { ...known.question, state: 'open', action_result: null } });
+      const gone = new Map(current.gone);
+      gone.delete(id);
+      return { ...current, cache, gone, current: id };
+    });
+    setStamp(null);
   };
 
   /** An action item's Done or Can't do it: it waits in the thread's draft, as the thread's own checklist does. */
@@ -646,10 +832,11 @@ export function DecisionMode(props: DecisionModeProps) {
     pendingPicks.current.add(id);
     pickChain.current = pickChain.current.then(async () => {
       try {
-        await inboxApi.markAction(decision.message.id, decision.question.key, mark, true);
+        const held = await markHeldAsSaved({ id, mark }, inboxApi.markAction(decision.message.id, decision.question.key, mark, true));
         // The reason now waits as the mark's note: its own draft goes (Undo puts it back). That write failing is
         // never told and never stops a reload: the reason already went with the mark (it is tried again quietly).
-        if (mark.outcome === 'cant' && reasons.text(id)) reasons.clear(decision.thread.id, id);
+        // Held for another computer, it goes once the mark lands there (settleHeldMarks).
+        if (!held && mark.outcome === 'cant' && reasons.text(id)) reasons.clear(decision.thread.id, id);
       } catch (cause) {
         setError(cause instanceof InboxApiError ? cause.message : 'That was not saved.');
         props.refresh();
@@ -683,6 +870,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const undoLast = () => {
     const entry = undo.at(-1);
     if (!canUndo(entry)) return;
+    stopLanding();
     flushTyped();
     setUndo((stack) => stack.slice(0, -1));
     const decision = queueRef.current.cache.get(entry!.id)!;
@@ -690,21 +878,13 @@ export function DecisionMode(props: DecisionModeProps) {
       // The mark waits in the draft: taking it back is one more save.
       pickChain.current = pickChain.current.then(async () => {
         try {
-          await inboxApi.markAction(decision.message.id, decision.question.key, null, true);
+          await markHeldAsSaved({ id: entry!.id, mark: null }, inboxApi.markAction(decision.message.id, decision.question.key, null, true));
           // A Can't do it taken back: its reason is the card's draft again, never lost with the mark.
           if (entry!.note && !reasons.text(entry!.id)) {
             reasons.type(decision.thread.id, entry!.id, entry!.note);
             reasons.flush();
           }
-          setQueue((current) => {
-            const cache = new Map(current.cache);
-            const known = cache.get(entry!.id) ?? decision;
-            cache.set(entry!.id, { ...known, question: { ...known.question, state: 'open', action_result: null } });
-            const gone = new Map(current.gone);
-            gone.delete(entry!.id);
-            return { ...current, cache, gone, current: entry!.id };
-          });
-          setStamp(null);
+          reopenAction(entry!.id);
           setError(null);
           setSaid('Undone.');
         } catch (cause) {
@@ -804,11 +984,12 @@ export function DecisionMode(props: DecisionModeProps) {
       onCancel={(event) => {
         // The browser's own cancel (Escape, a phone's back): one layer, once (the keydown below may have taken it).
         event.preventDefault();
-        if (Date.now() - escapedAt.current > 100) escape();
+        if (!imeHold.held(event) && Date.now() - escapedAt.current > 100) escape();
       }}
+      onKeyDownCapture={imeHold.onKeyDownCapture}
       onKeyDown={(event) => {
         // The prototype window and the viewer over the dialog take their own Escape.
-        if (event.key !== 'Escape' || event.defaultPrevented || proto || lightbox) return;
+        if (event.key !== 'Escape' || event.defaultPrevented || isImeCompositionKey(event) || proto || lightbox) return;
         event.preventDefault();
         event.stopPropagation();
         escapedAt.current = Date.now();
@@ -852,7 +1033,8 @@ export function DecisionMode(props: DecisionModeProps) {
         rows={props.rows}
         busy={busy}
         queue={queue}
-        onSendNow={(key) => void sendGroups([key])}
+        outbox={props.outbox}
+        onSendNow={tryAgain}
         onOpenThread={(key) => {
           const first = queue.cache.get(groupIds(queue, key)[0]!);
           if (first) props.onTuck(first.thread.id);
@@ -864,6 +1046,17 @@ export function DecisionMode(props: DecisionModeProps) {
           {error}
         </div>
       )}
+      {/* What waits for a linked computer: a status (polite), drawn as the thread's held writes are. */}
+      <div className="ib-dm-held" role="status" aria-live="polite" data-decision-held={heldNote ? '' : undefined}>
+        {heldNote && (
+          <span className="ib-delivered" data-delivery="queued">
+            <span className="ib-dl-main">
+              <Icon name="clock" size={14} />
+              <span className="ib-dl-text">{heldNote}</span>
+            </span>
+          </span>
+        )}
+      </div>
       <div className="ib-dm-stage">
         {overview ? (
           <Overview
@@ -874,7 +1067,7 @@ export function DecisionMode(props: DecisionModeProps) {
             }}
           />
         ) : done ? (
-          <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} unsent={answeredCount} onClose={close} />
+          <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} outbox={props.outbox} unsent={answeredCount} onClose={close} />
         ) : current ? (
           <div className="ib-dm-deck" data-reduced={reduced ? '' : undefined}>
             {/* The next card peeks behind this one: an edge, nothing to read. */}
@@ -906,6 +1099,10 @@ export function DecisionMode(props: DecisionModeProps) {
               onOpenThread={(fileId) => {
                 flushTyped();
                 props.onTuck(current.thread.id, fileId, fileId ? undefined : { messageId: current.message.id, key: current.question.key });
+              }}
+              onOpenMessage={() => {
+                flushTyped();
+                props.onTuck(current.thread.id, undefined, { messageId: current.message.id });
               }}
               onOpenFileRef={(ref) => {
                 flushTyped();
@@ -1009,7 +1206,7 @@ function agentLabel(decision: InboxDecision): string {
 }
 
 /** What a chip says about its session's reply. */
-function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend>, rows: ReadonlyMap<string, InboxListRow>, busy: ReadonlyMap<string, boolean>, queue: QueueState):
+function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend>, rows: ReadonlyMap<string, InboxListRow>, busy: ReadonlyMap<string, boolean>, queue: QueueState, outbox?: ReadonlyMap<string, OutboxView>):
   | { kind: 'none' }
   | { kind: 'draft'; key: string }
   | { kind: 'failed'; key: string; error: string; words: string }
@@ -1018,6 +1215,13 @@ function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend>, rows
     const state = sends.get(key);
     if (state?.kind === 'draft') return { kind: 'draft', key };
     if (state?.kind === 'failed') return { kind: 'failed', key, error: state.error, words: failedWords(state) };
+  }
+  // A reply held for the linked computer the thread lives on: "Will send when Laptop is back" until it lands there.
+  for (const key of chip.groups) {
+    const state = sends.get(key);
+    const line = state?.kind === 'sent' ? heldSendLine(state.held, outbox) : null;
+    if (line?.tone === 'failed') return { kind: 'failed', key, error: line.text, words: line.text };
+    if (line) return { kind: 'words', text: line.text, tone: 'quiet' };
   }
   const sent = chip.groups.map((key) => ({ key, state: sends.get(key) })).filter((g) => g.state?.kind === 'sent' || g.state?.kind === 'sending');
   if (sent.length === 0) return { kind: 'none' };
@@ -1036,6 +1240,7 @@ function Strip(props: {
   rows: ReadonlyMap<string, InboxListRow>;
   busy: ReadonlyMap<string, boolean>;
   queue: QueueState;
+  outbox?: ReadonlyMap<string, OutboxView>;
   onSendNow: (key: string) => void;
   onOpenThread: (key: string) => void;
   /** Chips named by agent (a sitting scoped to one thread), else by project. */
@@ -1044,7 +1249,7 @@ function Strip(props: {
   return (
     <ol className="ib-dm-strip" aria-label="Agents waiting" data-decision-strip="">
       {props.chips.map((chip) => {
-        const send = chipSend(chip, props.sends, props.rows, props.busy, props.queue);
+        const send = chipSend(chip, props.sends, props.rows, props.busy, props.queue, props.outbox);
         const on = chip.dots.some((d) => d.state === 'current');
         const handled = chip.dots.filter((d) => d.state === 'done').length;
         return (
@@ -1125,7 +1330,7 @@ function answerWordsOf(decision: InboxDecision): string {
 }
 
 /** The end: nothing waits, and what each agent did with its reply. */
-function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupSend>; rows: ReadonlyMap<string, InboxListRow>; busy: ReadonlyMap<string, boolean>; unsent: number; onClose: () => void }) {
+function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupSend>; rows: ReadonlyMap<string, InboxListRow>; busy: ReadonlyMap<string, boolean>; outbox?: ReadonlyMap<string, OutboxView>; unsent: number; onClose: () => void }) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => ref.current?.focus({ preventScroll: true }), []);
   const chips = sessionChips(props.queue);
@@ -1148,7 +1353,7 @@ function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupS
       {chips.length > 0 && (
         <ul className="ib-dm-endlist">
           {chips.map((chip) => {
-            const send = chipSend(chip, props.sends, props.rows, props.busy, props.queue);
+            const send = chipSend(chip, props.sends, props.rows, props.busy, props.queue, props.outbox);
             const words =
               send.kind === 'words'
                 ? send.text

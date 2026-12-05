@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { CodeAnnotation, SelectedLineRange, CodeAnnotationType, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
 import { useDismissOnOutsideAndEscape } from '@plannotator/ui/hooks/useDismissOnOutsideAndEscape';
+import { countToolbarAction } from '@plannotator/ui/utils/usageCount';
 import {
   hasPrimaryCoarsePointer,
   shouldUseExpandedComposer,
@@ -253,6 +254,10 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
       // Edit path: pass null explicitly so a cleared label is removed from the annotation
       onEditAnnotation(editingAnnotationId, text, code, original, conventionalLabel, decorations);
     } else {
+      // The anonymous usage totals (packages/ui/utils/usageCount.ts): a new comment, and what it carries.
+      countToolbarAction('comment');
+      if (hasCode) countToolbarAction('suggestion');
+      if (conventionalLabel) countToolbarAction('conventional_label');
       const tokenSel = toolbarState.tokenSelection;
       const tokenMeta = tokenSel ? {
         charStart: tokenSel.anchor.charStart,

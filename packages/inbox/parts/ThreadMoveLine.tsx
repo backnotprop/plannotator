@@ -5,6 +5,7 @@
  * "inbox-remove-agent-from-thread"). In a thread of several agents an add and a removal take the quiet form: no icon
  * and no mark ("You added Retry worker · 4:20 PM", the header's names).
  */
+import type { ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
 import type { ThreadMove } from '../thread/threadMoves';
 
@@ -22,8 +23,8 @@ export function ThreadMoveLine({
   quiet: boolean;
   /** A hand-off still inside its Undo window. */
   held?: boolean;
-  /** A held hand-off's Undo: busy while it goes, and why it failed. */
-  undo?: { busy: boolean; error: string | null; onUndo: () => void } | null;
+  /** A held hand-off's Undo: busy while it goes, and why it failed (`view`: drawn as a status while it waits for the thread's linked computer). */
+  undo?: { busy: boolean; error: string | null; view?: (line: string | null, error: (text: string) => ReactNode) => ReactNode; onUndo: () => void } | null;
 }) {
   const plain = quiet && move.kind !== 'handoff';
   return (
@@ -46,11 +47,17 @@ export function ThreadMoveLine({
           </button>
         </>
       )}
-      {undo?.error && (
-        <span className="ib-error" role="alert">
-          {undo.error}
-        </span>
-      )}
+      {undo?.view
+        ? undo.view(undo.error, (text) => (
+            <span className="ib-error" role="alert">
+              {text}
+            </span>
+          ))
+        : undo?.error && (
+            <span className="ib-error" role="alert">
+              {undo.error}
+            </span>
+          )}
     </div>
   );
 }

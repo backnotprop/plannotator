@@ -1,6 +1,7 @@
 export {
   loadConfig,
   saveConfig,
+  saveFirstRunSeen,
   detectGitUser,
   getServerConfig,
   resolveAIEnabled,

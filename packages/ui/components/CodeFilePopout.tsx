@@ -2,9 +2,10 @@ import React, { useState, useEffect, useId, useLayoutEffect, useMemo, useRef, us
 import { File, type LineAnnotation } from '@pierre/diffs/react';
 import type { SelectedLineRange as PierreSelectedLineRange, LineEventBaseProps } from '@pierre/diffs';
 import { normalizeBrowserPath } from '@plannotator/core/browser-paths';
+import { PIERRE_LONG_LINE_OPTIONS, prerenderHasCutLine } from '@plannotator/core/pierre-long-lines';
 import { basenameFromPath } from '@plannotator/core/source-save';
 import { PopoutDialog } from './PopoutDialog';
-import { isCommentSubmitKey } from '../utils/commentSubmitKey';
+import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { extendThemeSwitch, useTheme } from './ThemeProvider';
 import { CommentPopover, type CommentExtraAction } from './CommentPopover';
@@ -302,6 +303,7 @@ const CodeInlineAnnotation: React.FC<{
             onChange={(e) => setEditText(e.target.value)}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (holdsImeEscape(e)) return;
               if (e.key === 'Escape') {
                 e.preventDefault();
                 setIsEditing(false);
@@ -869,7 +871,11 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
   }, [revealLine?.token, revealLine?.line]);
   // Another file drops the mark (cleanups run before the next jump sets one).
   useEffect(() => () => setRevealedLine(null), [filepath]);
-  const effectivePrerenderedHTML = lineAnnotations.length === 0 ? prerenderedHTML : undefined;
+  // A prerender with a cut line (an unpatched Pierre on the server, e.g. Pi's
+  // npm copy) is dropped: hydrate would keep it as it is. The page draws the
+  // file itself, whole (pierre-long-lines.ts).
+  const prerenderIsCut = useMemo(() => prerenderHasCutLine(prerenderedHTML), [prerenderedHTML]);
+  const effectivePrerenderedHTML = lineAnnotations.length === 0 && !prerenderIsCut ? prerenderedHTML : undefined;
 
   useEffect(() => {
     if (!selectedAnnotationId || !fileAreaRef.current) return;
@@ -1100,6 +1106,8 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
             themeType: pierreTheme.type,
             unsafeCSS: extraCss ? `${themeCss}\n${extraCss}` : themeCss,
             overflow,
+            // Long lines drawn whole, never cut (pierre-long-lines.ts); the servers' prerender takes the same.
+            ...PIERRE_LONG_LINE_OPTIONS,
             disableFileHeader: true,
             enableLineSelection: true,
             enableGutterUtility: !!onAddAnnotation,

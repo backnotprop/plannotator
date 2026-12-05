@@ -4,16 +4,18 @@ import { cn } from '../../lib/utils';
 import type { ScreenRect } from '../../utils/diagram-projection';
 import { SparklesIcon } from '../SparklesIcon';
 import { Button } from '../ui/button';
-import { isCommentSubmitKey } from '../../utils/commentSubmitKey';
+import { holdsImeEscape, isCommentSubmitKey } from '../../utils/commentSubmitKey';
 import type { DiagramComposerDraft } from './useDiagramComments';
 import { getCommentCardEnabled } from '../../utils/commentCardPolicy';
 import { Icon } from '../inbox-thread/icons';
 import { CommentDraftScopeContext } from '../../utils/commentDraftScope';
+import { commentDraftEpoch, diagramCardDrafts, onCommentDraftsReset } from '../../utils/commentDraftStore';
 
 // The comment card (opt-in): the words typed on a part outlive a close, one draft per part of one document (the
 // Viewer's draft scope, the part's id and ends, and the diagram's line), as the text box's draft store keeps them.
-// The bin, a Comment that went, and a question Ask AI took drop them.
-const cardDrafts = new Map<string, string>();
+// The bin, a Comment that went, and a question Ask AI took drop them. (`utils/commentDraftStore`: this window's
+// memory, or the host's `commentDraftStore`; cleared by `resetCommentDrafts()`.)
+const cardDrafts = diagramCardDrafts;
 
 /**
  * The inline composer beside the ring: the part's label as the context
@@ -76,15 +78,22 @@ export function DiagramComposer({
   const cardKey = [scope, draft.sourceLine?.[0] ?? '', part.id ?? '', part.from ?? '', part.to ?? '', part.kind ?? '', diagramTargetText(part)].join('\u0000');
   // Words the host put back (a comment kept as the file's draft) win over the card's own draft, and become it: the
   // card then has one store, so a chevron after a reopen keeps them as any other draft.
+  const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
+  // `resetCommentDrafts()` (a host's change of person) while the card is open: the last person's words go from the
+  // screen, and what is typed next is kept as the new session's.
+  useEffect(() => onCommentDraftsReset(() => {
+    setTextState('');
+    setOpenedAt(commentDraftEpoch());
+  }), []);
   const [text, setTextState] = useState(() => initialText ?? (card ? cardDrafts.get(cardKey) ?? '' : ''));
   useEffect(() => {
-    if (card && initialText !== undefined && initialText.trim() !== '') cardDrafts.set(cardKey, initialText);
+    if (card && initialText !== undefined && initialText.trim() !== '') cardDrafts.set(cardKey, initialText, openedAt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const setText = (value: string) => {
     setTextState(value);
     if (!card) return;
-    if (value.trim() !== '') cardDrafts.set(cardKey, value);
+    if (value.trim() !== '') cardDrafts.set(cardKey, value, openedAt);
     else cardDrafts.delete(cardKey);
   };
   const [asking, setAsking] = useState(false);
@@ -137,6 +146,7 @@ export function DiagramComposer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (holdsImeEscape(event)) return;
     if (event.key === 'Escape') {
       // Ours: the canvas and whatever holds it (a popout) must not also
       // act on this Escape.

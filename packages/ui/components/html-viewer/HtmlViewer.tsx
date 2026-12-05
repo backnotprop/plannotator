@@ -60,8 +60,10 @@ import {
   type HtmlLiveSession,
   type HtmlScrollClear,
 } from "./useHtmlAnnotation";
+import { globalCommentLabel, hasGlobalCommentLabel } from "../../utils/globalCommentLabels";
 import {
   THEME_TOKENS,
+  applySelfContainedPolicy,
   buildSrcdocInjection,
   buildThemeTokenPayload,
   hasHostThemeOptIn,
@@ -217,6 +219,8 @@ function parseVimBridgeCopy(value: unknown): string | null {
     : null;
 }
 
+export type HtmlResourcePolicy = "self-contained";
+
 /** Inputs for the sandboxed raw-HTML viewer and its parent-side annotation UI. */
 /** The fewest milliseconds between two honored `step` messages from the page. */
 export const STEP_MESSAGE_MIN_INTERVAL_MS = 150;
@@ -225,6 +229,10 @@ export const STEP_MESSAGE_MIN_INTERVAL_MS = 150;
 const REOPEN_ANSWER_MS = 3000;
 
 export interface HtmlViewerProps {
+  /** Restrict srcdoc resources to inline code/styles and data images/fonts.
+   * Requires the inline bridge and sandbox="allow-scripts"; conflicts throw.
+   * Changing this option reloads the frame. Navigation is not blocked. */
+  resourcePolicy?: HtmlResourcePolicy;
   rawHtml: string;
   /**
    * Optional: a `sandbox` for the live (`src`) frame. Absent: no sandbox, as
@@ -699,6 +707,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
   (
     {
       rawHtml,
+      resourcePolicy,
       liveSandbox,
       src,
       liveSession,
@@ -755,7 +764,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onPageTap,
       touchSelection = false,
       hostNavigates = false,
-      sandbox = HTML_VIEWER_SANDBOX,
+      sandbox,
       allowCommentImages = true,
       frameUrl,
       pageNavigation = false,
@@ -765,6 +774,18 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     },
     ref,
   ) => {
+    if (resourcePolicy) {
+      const conflicts = { src, liveSession, liveSandbox, bridgeScriptUrl, frameUrl };
+      for (const [prop, value] of Object.entries(conflicts)) {
+        if (value !== undefined) {
+          throw new Error(`HtmlViewer resourcePolicy is incompatible with ${prop}`);
+        }
+      }
+      if (hostNavigates) throw new Error("HtmlViewer resourcePolicy is incompatible with hostNavigates");
+      if (sandbox !== undefined && sandbox !== "allow-scripts") {
+        throw new Error('HtmlViewer resourcePolicy requires sandbox="allow-scripts"');
+      }
+    }
     const iframeRef = useRef<HTMLIFrameElement>(null);
     const globalCommentButtonRef = useRef<HTMLButtonElement>(null);
     const [iframeHeight, setIframeHeight] = useState(600);
@@ -873,10 +894,11 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       // scripts run, and the link guard runs before every script (the shim
       // too). The URL path gets both from the bridge asset.
       const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey);
-      // A page its server opened outside the session's roots gets no network.
-      const html = hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
+      // The opt-in policy already covers the server marker's connection restrictions.
+      const html = resourcePolicy ? applySelfContainedPolicy(framed)
+        : hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
       return { html, linkKey };
-    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode]);
+    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy]);
     const srcdoc = framedDocument?.html;
 
     useLayoutEffect(() => {
@@ -1823,7 +1845,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
               setGlobalCommentPopover({ anchorEl, contextText: "", draftKey });
             }}
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors cursor-pointer"
-            title="Add global comment"
+            title={globalCommentLabel("addTitle", "Add global comment")}
+            // print.css hides this button by today's title; a host's title keeps it hidden through this mark.
+            data-print-hide={hasGlobalCommentLabel("addTitle") ? "" : undefined}
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 011.037-.443 48.282 48.282 0 005.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" />
@@ -1916,13 +1940,14 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 (`frameUrl`) keeps the srcdoc frame's sandbox. Srcdoc mode is
                 unchanged. */}
             <iframe
+              key={resourcePolicy ?? "default"}
               ref={iframeRef}
               allowFullScreen
               {...(src
                 ? { src, ...(liveSandbox ? { sandbox: liveSandbox } : {}) }
                 : servesFrame
                   ? { src: frameSrc, sandbox: srcdocSandbox(sandbox, hostNavigates) }
-                  : { srcDoc: srcdoc, sandbox: srcdocSandbox(sandbox, hostNavigates) })}
+                  : { srcDoc: srcdoc, sandbox: resourcePolicy ? "allow-scripts" : srcdocSandbox(sandbox, hostNavigates) })}
               style={{
                 width: "100%",
                 height: fullViewport ? "100%" : `${inlineFrame ? inlineFrame.height : iframeHeight}px`,
