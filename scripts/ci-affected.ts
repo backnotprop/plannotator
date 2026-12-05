@@ -885,17 +885,24 @@ export function plan(g: Graph, input: PlanInput): Plan {
     const rev = new Map<string, string[]>();
     const byLit = new Map<string, string[]>();
     const push = (m: Map<string, string[]>, k: string, v: string) => { const a = m.get(k); if (a) a.push(v); else m.set(k, [v]); };
+    // A file that names a test file by its path (a lane list, an allowlist)
+    // reads that name, not what the test imports: it is reached when that test
+    // file itself changes, not when something the test reaches does.
+    const namedTest = new Map<string, string[]>();
     for (const [f, n] of Object.entries(g.graph)) {
-      for (const d of [...n.imports, ...n.refs]) push(rev, d, f);
+      for (const d of n.imports) push(rev, d, f);
+      for (const d of n.refs) push(TEST_RE.test(d) ? namedTest : rev, d, f);
       if (n.vendored) push(rev, n.vendored, f);
       for (const l of n.lits) push(byLit, l, f);
     }
     for (const [s, from] of [...seeds]) if (!CODE_RE.test(s)) for (const f of byLit.get(s.split('/').pop()!) ?? []) if (!seeds.has(f)) seeds.set(f, from);
+    const named = new Set(changes.map((c) => c.path));
     const via = new Map(seeds);
     const stack = [...seeds.keys()];
     while (stack.length) {
       const cur = stack.pop()!;
-      for (const d of rev.get(cur) ?? []) if (!via.has(d)) { via.set(d, via.get(cur)!); stack.push(d); }
+      const up = [...(rev.get(cur) ?? []), ...(named.has(cur) ? namedTest.get(cur) ?? [] : [])];
+      for (const d of up) if (!via.has(d)) { via.set(d, via.get(cur)!); stack.push(d); }
     }
     const changedSet = new Set(changes.map((c) => c.path));
     for (const t of all) {

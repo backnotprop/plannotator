@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import {
+  basename,
   dirname,
   isAbsolute,
   join,
@@ -141,6 +142,7 @@ const PURGE_OWNED_TOP_LEVEL = [
   "feedback",
   "inbox",
   "t3-code",
+  "zcode-last",
   "drafts",
   "review-progress",
   "active",
@@ -782,6 +784,7 @@ function resolveOwnedPaths(environment: UninstallEnvironment) {
   const copilotDir = env.COPILOT_HOME || join(homeDir, ".copilot");
   const vibeDir = env.VIBE_HOME || join(homeDir, ".vibe");
   const qwenDir = resolveQwenDir(env.QWEN_HOME, homeDir);
+  const zcodeDir = resolveZcodeDir(env.ZCODE_HOME, homeDir);
   const xdgConfigDir = env.XDG_CONFIG_HOME || join(homeDir, ".config");
   const xdgCacheDir = env.XDG_CACHE_HOME || join(homeDir, ".cache");
   const configDirs = uniquePaths([
@@ -806,6 +809,7 @@ function resolveOwnedPaths(environment: UninstallEnvironment) {
     copilotDir,
     vibeDir,
     qwenDir,
+    zcodeDir,
     configDirs,
     xdgCacheDir,
     windowsInstallDir,
@@ -1061,6 +1065,14 @@ function removeHostConfigEntries(
 
   cleanupVibeHooks(join(paths.vibeDir, "hooks.toml"), paths.binaryPaths, environment.platform, request, state);
 
+  cleanupZcodeConfig(
+    join(paths.zcodeDir, "cli", "config.json"),
+    paths.binaryPaths,
+    environment.platform,
+    request,
+    state,
+  );
+
   for (const configDir of paths.configDirs) {
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       cleanupOpenCodeConfig(
@@ -1163,6 +1175,27 @@ function removeInstalledFiles(
 
   for (const skill of QWEN_SKILLS) {
     removePath(join(paths.qwenDir, "skills", skill), request, state);
+  }
+
+  // ZCode commands are recognizable by the marker zcode-install writes; a
+  // same-named file the person wrote (or edited past recognition) stays. The
+  // installer copies any plannotator-*.md, so this scans the folder instead of
+  // naming today's commands.
+  const zcodeCommandsDir = join(paths.zcodeDir, "commands");
+  try {
+    for (const name of readdirSync(zcodeCommandsDir)) {
+      if (!/^plannotator-.*\.md$/.test(name)) continue;
+      const file = join(zcodeCommandsDir, name);
+      try {
+        if (readFileSync(file, "utf8").includes("plannotator-managed")) {
+          removePath(file, request, state);
+        }
+      } catch {
+        // An unreadable file is left for the person to inspect.
+      }
+    }
+  } catch {
+    // A missing or unreadable folder has nothing of ours to remove.
   }
 
   for (const command of LEGACY_COMMAND_NAMES) {
@@ -1326,6 +1359,10 @@ function removeInstallerData(
   // only to install or update); the extension itself goes with `qwen
   // extensions uninstall` above.
   removePath(join(state.dataDir, "qwen-code"), request, state);
+  // The ZCode plugin source zcode-install keeps for marketplace installs and
+  // updates; a plugin installed through ZCode's UI lives under ~/.zcode and is
+  // removed there, not here.
+  removePath(join(state.dataDir, "zcode-plugin"), request, state);
 }
 
 function purgeLocalData(
@@ -1888,6 +1925,144 @@ function cleanupGeminiSettings(
   );
 }
 
+/**
+ * ZCode's config.json holds hooks under `hooks.events.<Event>` (the same inner
+ * matcher groups as Claude Code) and MCP servers under `mcp.servers`. Only a
+ * hook or server run by the plannotator binary with the zcode origin is ours;
+ * `hooks.enabled` and every unrelated key stay.
+ */
+function isZcodePlannotatorCommand(
+  command: unknown,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+): boolean {
+  if (typeof command !== "string" || !command) return false;
+  const normalized = command.replace(/\\/g, "/");
+  const name = basename(normalized).toLowerCase();
+  if (name === "plannotator" || name === "plannotator.exe") return true;
+  return binaryPaths.some((path) => {
+    const candidate = path.replace(/\\/g, "/");
+    return platform === "win32"
+      ? candidate.toLowerCase() === normalized.toLowerCase()
+      : candidate === normalized;
+  });
+}
+
+function isManagedZcodeHook(
+  value: unknown,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+): boolean {
+  const hook = asRecord(value);
+  if (!hook || !isZcodePlannotatorCommand(hook.command, binaryPaths, platform)) return false;
+  // Exactly the args `plannotator zcode-install` writes
+  // (ZCODE_MANAGED_HOOKS in apps/hook/server/zcode-install.ts): a Plannotator
+  // hook the person wrote with other args is theirs and stays.
+  const args = hook.args;
+  if (!Array.isArray(args)) return false;
+  return ZCODE_MANAGED_HOOK_ARGS.some((managed) =>
+    managed.length === args.length && managed.every((argument, index) => argument === args[index]),
+  );
+}
+
+const ZCODE_MANAGED_HOOK_ARGS: readonly (readonly string[])[] = [
+  ["--origin", "zcode", "improve-context"],
+  ["--origin", "zcode"],
+  ["--origin", "zcode", "zcode-session-start"],
+  ["--origin", "zcode", "zcode-stop-cache"],
+];
+
+function isManagedZcodeMcp(
+  value: unknown,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+): boolean {
+  const server = asRecord(value);
+  if (!server || !isZcodePlannotatorCommand(server.command, binaryPaths, platform)) return false;
+  // Exactly the args `plannotator zcode-install` writes; a plannotator-inbox
+  // server the person wrote with other args (`inbox mcp --t3`, say) stays.
+  const args = server.args;
+  return Array.isArray(args) && args.length === 2 && args[0] === "inbox" && args[1] === "mcp";
+}
+
+function cleanupZcodeConfig(
+  filePath: string,
+  binaryPaths: readonly string[],
+  platform: NodeJS.Platform,
+  request: UninstallRequest,
+  state: MutableUninstallResult,
+): void {
+  const recovery = {
+    manualCleanup: `Make ${filePath} a readable, writable strict JSON object. Remove only Plannotator entries from hooks.events (commands run by the plannotator binary with --origin zcode) and the mcp.servers.plannotator-inbox server, then save the file.`,
+  };
+  // An empty file (0 bytes, or whitespace) holds nothing of ours and is not
+  // corrupt input: nothing to clean, and no manual-cleanup warning.
+  try {
+    if (readFileSync(filePath, "utf8").trim() === "") return;
+  } catch {
+    // Missing is fine; unreadable is reported by readJsonRecord.
+  }
+  const parsed = readJsonRecord(
+    "ZCode",
+    filePath,
+    "managed ZCode hooks",
+    recovery,
+    request,
+    state,
+  );
+  if (!parsed) return;
+
+  let changed = false;
+  const hooks = asRecord(parsed.hooks);
+  const events = asRecord(hooks?.events);
+  if (hooks && events) {
+    for (const [eventName, value] of Object.entries(events)) {
+      if (!Array.isArray(value)) continue;
+      const kept: unknown[] = [];
+      for (const group of value) {
+        const record = asRecord(group);
+        if (!record || !Array.isArray(record.hooks)) {
+          kept.push(group);
+          continue;
+        }
+        const remaining = record.hooks.filter((hook) => !isManagedZcodeHook(hook, binaryPaths, platform));
+        if (remaining.length === record.hooks.length) {
+          kept.push(group);
+          continue;
+        }
+        changed = true;
+        const extraKeys = Object.keys(record).filter((key) => key !== "matcher" && key !== "hooks");
+        if (remaining.length === 0 && extraKeys.length === 0) continue;
+        kept.push({ ...record, hooks: remaining });
+      }
+      if (kept.length === 0) delete events[eventName];
+      else events[eventName] = kept;
+    }
+    if (changed) {
+      if (Object.keys(events).length === 0) delete hooks.events;
+      if (Object.keys(hooks).length === 0) delete parsed.hooks;
+      else parsed.hooks = hooks;
+    }
+  }
+
+  const mcp = asRecord(parsed.mcp);
+  const servers = asRecord(mcp?.servers);
+  if (mcp && servers && isManagedZcodeMcp(servers["plannotator-inbox"], binaryPaths, platform)) {
+    delete servers["plannotator-inbox"];
+    changed = true;
+    if (Object.keys(servers).length === 0) delete mcp.servers;
+    if (Object.keys(mcp).length === 0) delete parsed.mcp;
+    else parsed.mcp = mcp;
+  }
+
+  if (!changed) return;
+  if (request.dryRun) {
+    state.planned.push(`managed ZCode hooks and MCP server in ${filePath}`);
+    return;
+  }
+  writeJson(filePath, parsed, "managed ZCode hooks", recovery, request, state);
+}
+
 function cleanupOpenCodeConfig(
   filePath: string,
   request: UninstallRequest,
@@ -2416,6 +2591,14 @@ function isPlannotatorOpenCodePlugin(value: unknown): boolean {
 function resolveQwenDir(qwenHome: string | undefined, homeDir: string): string {
   const value = qwenHome?.trim();
   if (!value) return join(homeDir, ".qwen");
+  if (value === "~") return homeDir;
+  if (value.startsWith("~/") || value.startsWith("~\\")) return join(homeDir, value.slice(2));
+  return resolve(value);
+}
+
+function resolveZcodeDir(zcodeHome: string | undefined, homeDir: string): string {
+  const value = zcodeHome?.trim();
+  if (!value) return join(homeDir, ".zcode");
   if (value === "~") return homeDir;
   if (value.startsWith("~/") || value.startsWith("~\\")) return join(homeDir, value.slice(2));
   return resolve(value);
