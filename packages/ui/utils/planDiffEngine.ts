@@ -14,8 +14,10 @@ import { Diff, diffLines, type Change } from "diff";
 import { parseMarkdownToBlocks } from "./parser";
 import type { Block } from "../types";
 
+// Scripts written without spaces between words (Han, Kana, Thai, Lao, Khmer, Burmese) stay one token per
+// character (its combining marks kept with it), as on main, never one token for a whole run.
 const UNICODE_WORD_TOKEN_RE =
-  /(\r?\n)|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]\p{M}*|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{M}\p{N}_])+|[^\S\n\r]+|[\s\S]/gu;
+  /(\r?\n)|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*|(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])[\p{L}\p{M}\p{N}_])+|[^\S\n\r]+|[\s\S]/gu;
 const unicodeWordsWithSpaceDiff = new Diff();
 unicodeWordsWithSpaceDiff.tokenize = (value: string) => value.match(UNICODE_WORD_TOKEN_RE) || [];
 const diffUnicodeWordsWithSpace = (oldStr: string, newStr: string): Change[] =>
