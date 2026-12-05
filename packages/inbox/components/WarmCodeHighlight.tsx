@@ -5,7 +5,7 @@
  * A thread read waits for its fences' grammars before it draws
  * (threadDrawReady.ts), so no fence paints plain; this keeps that wait short
  * and keeps a light/dark switch from painting the fences on screen plain.
- * Once the window is idle it attaches one small grammar (JSON) in the palette's
+ * Once the window is idle after the first list read (`warm`, firstListGate.tsx) it attaches one small grammar (JSON) in the palette's
  * light and dark fence themes, which brings the highlighter and both themes; a
  * thread with code in another language then waits only for its own grammar,
  * and a switch finds its theme already in. It runs again when the palette
@@ -23,7 +23,7 @@ import { setDiffThemes, setThreadFenceTheme } from '../threadDrawReady';
 /** The grammar attached with the themes: small, and common in agents' messages. */
 const WARM_LANG = 'json';
 
-export function WarmCodeHighlight() {
+export function WarmCodeHighlight({ warm }: { warm: boolean }) {
   const theme = useFenceTheme();
   const { colorTheme, resolvedMode } = useTheme();
   const mode = resolvedMode ?? 'dark';
@@ -34,18 +34,19 @@ export function WarmCodeHighlight() {
     setDiffThemes(resolveSyntaxTheme(colorTheme, mode));
   }, [theme, colorTheme, mode]);
   useEffect(() => {
-    const warm = () => {
+    if (!warm) return;
+    const run = () => {
       // The theme on screen first: the one the next thread draws in.
       void ensureHighlight(WARM_LANG, theme).then(() => {
         for (const mode of ['light', 'dark'] as const) void ensureHighlight(WARM_LANG, resolveFenceTheme(colorTheme, mode));
       });
     };
     if (typeof requestIdleCallback === 'function') {
-      const id = requestIdleCallback(warm, { timeout: 2000 });
+      const id = requestIdleCallback(run, { timeout: 2000 });
       return () => cancelIdleCallback(id);
     }
-    const id = setTimeout(warm, 500);
+    const id = setTimeout(run, 500);
     return () => clearTimeout(id);
-  }, [theme, colorTheme]);
+  }, [theme, colorTheme, warm]);
   return null;
 }

@@ -37,8 +37,11 @@ export function useDecideSitting({
   refreshDecisions,
   refreshList,
   route,
+  listShown,
 }: {
   route: Pick<Route, 'page' | 'thread' | 'file' | 'ref'>;
+  /** The first list read was tried (firstListGate.tsx): the read at load waits for it unless a thread already asked. */
+  listShown: boolean;
   settings: SettingsModel | null;
   decisions: InboxDecision[] | null;
   setDecisions: Dispatch<SetStateAction<InboxDecision[] | null>>;
@@ -54,13 +57,17 @@ export function useDecideSitting({
   // Decision mode is on unless Settings → Capabilities turned it off; with it off, nothing of it renders and nothing is read.
   const decisionModeOn = settings?.decision_mode?.on === true;
   decisionWatch.current.on = decisionModeOn;
+  // The read at load waits for the list (it lists every open decision in the store), unless a thread on screen or a
+  // sitting already needs it: then at once, as before.
+  const readNow = listShown || decisionWatch.current.threads.size > 0 || decide !== null;
   useEffect(() => {
-    if (decisionModeOn) void refreshDecisions();
-    else {
+    if (decisionModeOn) {
+      if (readNow) void refreshDecisions();
+    } else {
       setDecisions(null);
       setDecide(null);
     }
-  }, [decisionModeOn, refreshDecisions]);
+  }, [decisionModeOn, readNow, refreshDecisions]);
   // A file a card opened beside the thread: once it closes (the thread on screen, no file), the dialog is back on the
   // same card. Opened elsewhere since (another thread), the pill's Resume is the way back.
   const fileSeen = useRef(false);
