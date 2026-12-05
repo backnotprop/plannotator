@@ -56,6 +56,25 @@ function tookRecommendation(question: InboxQuestionRecord): { offered: boolean; 
   return { offered: true, took: picked.size === recommended.length && recommended.every((label) => picked.has(label)) };
 }
 
+/** The fields a question's fate reads: a stored record and the wire's `InboxQuestion` both carry them. */
+export type DecisionFateFields = Pick<InboxQuestionRecord, "answer" | "revision" | "sent_revision"> & {
+  superseded_by?: unknown;
+  answered_in_reply?: unknown;
+};
+
+/**
+ * A question's fate (Decision data's rule). `setAside`: the person's Mark read closed it (a record's `set_aside`, the
+ * wire's `set_aside_at`). `closedByArchive` is asked only when nothing before it decided. An answer sent wins over an
+ * archive that came after it; `answered_in_reply` reads `archived` here (the export calls it `answered_in_words`).
+ */
+export function decisionFateOf(question: DecisionFateFields, setAside: boolean, closedByArchive: () => boolean): DecisionFate {
+  if (question.superseded_by) return "replaced";
+  if (setAside) return "set_aside";
+  if (question.answer && question.revision > 0 && question.sent_revision === question.revision) return question.answer.skipped ? "skipped" : "answered";
+  if (question.answered_in_reply || closedByArchive()) return "archived";
+  return question.answer ? "picked_unsent" : "open";
+}
+
 /** The row of one stored question, or null when it is not a question an agent asked. */
 export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
   if (question.kind === "action") return null;
@@ -64,12 +83,7 @@ export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<s
   const asked = ms(message.created_at);
   if (asked === null) return null;
   const sent = question.sent_reply_id ? ms(byId.get(question.sent_reply_id)?.created_at) : null;
-  let fate: DecisionFate;
-  if (question.superseded_by) fate = "replaced";
-  else if (question.set_aside) fate = "set_aside";
-  else if (question.answer && question.revision > 0 && question.sent_revision === question.revision) fate = question.answer.skipped ? "skipped" : "answered";
-  else if (question.answered_in_reply || closedByArchive(message)) fate = "archived";
-  else fate = question.answer ? "picked_unsent" : "open";
+  const fate = decisionFateOf(question, question.set_aside != null, () => closedByArchive(message));
   const decided = fate === "answered" || fate === "skipped";
   const { offered, took } = tookRecommendation(question);
   return {

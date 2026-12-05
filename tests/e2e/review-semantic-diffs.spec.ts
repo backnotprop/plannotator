@@ -79,12 +79,32 @@ const CONFIG_BEFORE = `export const config = {
 };
 `;
 
+// Only its import changes: a module-level edit the Semantic diff tab counts as an orphan and never lists, so its chip reads sem 0.
+const ENV_BEFORE = `import { defaults } from './defaults';
+
+export const env = { ...defaults };
+`;
+
 function git(cwd: string, ...args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
 }
 
-function makeRepo(root: string): string {
+// A long function moved from the top of the file to its end, past twelve short ones: the engine
+// pairs the short ones as moved, so the removed run starts on a blank line no operation covers
+// (drawn as context) just above twelve closed moved blocks, and the file is taller than the view.
+// Thirty edited lines above it put the split rows behind the unified ones from there on (the review
+// draws split by default), so a closed block is only found by the old lines it hides.
+const MOOR_STEPS = Array.from({ length: 40 }, (_, i) => `  if (berth.lines > ${i + 1}) log('mooring line ${i + 1}', berth.id);`).join('\n');
+const MOOR = `export function moorVessel(berth: { id: string; lines: number }) {\n${MOOR_STEPS}\n  return { berth: berth.id, moored: true };\n}\n`;
+const SLACK = Array.from({ length: 12 }, (_, i) => `export function slackLine${i + 1}(metres: number) {\n  return metres - ${i + 1};\n}\n`).join('\n');
+const KNOTS_BEFORE = Array.from({ length: 30 }, (_, i) => `export const knot${i} = ${i};`).join('\n');
+const KNOTS_AFTER = Array.from({ length: 30 }, (_, i) => `export const knot${i} = ${i * 7 + 100};`).join('\n');
+const MOORINGS_BEFORE = `import { log } from './log';\n${KNOTS_BEFORE}\n\n${MOOR}\n${SLACK}`;
+const MOORINGS_AFTER = `import { log } from './log';\n${KNOTS_AFTER}\n\n${SLACK}\n${MOOR}`;
+
+/** `extra`: more files, path -> [before, after], for a case that needs them (the others' counts stay). */
+function makeRepo(root: string, extra: Record<string, [string, string]> = {}): string {
   const dir = join(root, 'repo');
   mkdirSync(join(dir, 'src'), { recursive: true });
   git(dir, 'init', '-q', '-b', 'main');
@@ -93,19 +113,23 @@ function makeRepo(root: string): string {
   writeFileSync(join(dir, 'src/users.ts'), USERS_BEFORE);
   writeFileSync(join(dir, 'src/tax.ts'), TAX_BEFORE);
   writeFileSync(join(dir, 'src/config.ts'), CONFIG_BEFORE);
+  writeFileSync(join(dir, 'src/env.ts'), ENV_BEFORE);
+  for (const [path, [before]] of Object.entries(extra)) writeFileSync(join(dir, path), before);
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'base');
   writeFileSync(join(dir, 'src/users.ts'), USERS_AFTER);
   writeFileSync(join(dir, 'src/tax.ts'), TAX_BEFORE.replace(/\brate\b/g, 'taxRate'));
   writeFileSync(join(dir, 'src/config.ts'), CONFIG_BEFORE.replace('retries: 3', 'retries: 5'));
+  writeFileSync(join(dir, 'src/env.ts'), ENV_BEFORE.replace("'./defaults'", "'./settings'"));
+  for (const [path, [, after]] of Object.entries(extra)) writeFileSync(join(dir, path), after);
   return dir;
 }
 
-async function review(): Promise<{ url: string; close: () => Promise<void> }> {
+async function review(extra: Record<string, [string, string]> = {}): Promise<{ url: string; close: () => Promise<void> }> {
   const root = inboxScratch('review-semantic');
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
-  const cwd = makeRepo(root);
+  const cwd = makeRepo(root, extra);
   const readyFile = join(root, 'ready.jsonl');
   const env = {
     PATH: process.env.PATH ?? '',
@@ -241,6 +265,13 @@ test('the Semantic diff row opens its own tab that lists what the diff labels, p
     await expect(page.locator('[data-review-sidebar-tab="changes"]')).toHaveCount(0);
     const tab = page.locator('[data-pane] .semantic-diff-panel');
     await expect(tab.getByText('rate -> taxRate')).toBeVisible({ timeout: 15_000 });
+    // A file with only an ordinary edit is listed too; the import-only file is counted, not listed.
+    // Each row reads the engine's kind, the container and the name, and the change.
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'config.ts' }).locator('.semantic-diff-row')).toHaveText([/^variable\s*config\s*modified$/]);
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'tax.ts' }).locator('.semantic-diff-row')).toHaveText([/^variable\s*addTax\.rate -> taxRate\s*renamed$/]);
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'users.ts' }).locator('.semantic-diff-row')).toHaveText([/^function\s*saveUser\s*moved$/, /^function\s*deleteUser\s*moved, edited$/]);
+    await expect(tab.locator('.semantic-diff-file').filter({ hasText: 'env.ts' })).toHaveCount(0);
+    await expect(tab.locator('.semantic-diff-summary')).toHaveText('Summary: 0 added, 1 modified, 0 deleted, 1 renamed, 1 moved, 1 moved & edited, 1 orphans across 4 files');
     const entry = tab.locator('.semantic-diff-row').filter({ hasText: 'saveUser' }).first();
     await entry.hover();
     const preview = page.locator('[data-code-snippet-preview="src/users.ts"]');
@@ -298,6 +329,87 @@ test("the diff display switch and a file's switch in its sem chip each bring bac
     await expect(note(page, 'off')).toHaveCount(0);
     await expect(note(page, 'semantic')).toHaveCount(0);
     await expect(page.getByText('Moved 4 lines')).toHaveCount(0);
+    await context.close();
+  } finally {
+    await session.close();
+  }
+});
+
+test("a file's own tab draws its moves as All changes does, and its switch is the one All changes has", async () => {
+  const session = await review();
+  try {
+    const { context, page } = await open(browser, session.url);
+    await expect(note(page, 'semantic')).toHaveCount(2, { timeout: 30_000 });
+    await page.getByRole('treeitem', { name: /users\.ts/ }).first().click();
+    const fileTab = page.locator('[data-pane-tab="review-diff"]').filter({ hasText: 'users.ts' }).first();
+    await expect(fileTab).toHaveAttribute('aria-selected', 'true');
+    const chip = page.locator('[data-semantic-note]:visible');
+    await expect(chip).toHaveAttribute('data-semantic-note', 'semantic', { timeout: 30_000 });
+    await expect(chip).toHaveAttribute('aria-label', /1 moved, 1 moved & edited$/);
+    await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines').first()).toBeVisible();
+    await shot(page, 'file-tab-semantic');
+
+    // Off in the tab: the tab is plain, and so is the file in All changes.
+    await flip(page, chip);
+    await expect(chip).toHaveAttribute('data-semantic-note', 'off');
+    await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-pane-tab="review-all-files"]').first().click();
+    const usersChip = page.locator('[data-file-header]').filter({ hasText: 'users.ts' }).first().locator('[data-semantic-note]');
+    await expect(usersChip).toHaveAttribute('data-semantic-note', 'off');
+
+    // On again in All changes: on in the tab.
+    await flip(page, usersChip);
+    await expect(usersChip).toHaveAttribute('data-semantic-note', 'semantic');
+    await page.keyboard.press('Escape');
+    await fileTab.click();
+    await expect(chip).toHaveAttribute('data-semantic-note', 'semantic');
+    await expect(page.locator('[data-diff-content]:visible').getByText('Moved 4 lines').first()).toBeVisible();
+    await context.close();
+  } finally {
+    await session.close();
+  }
+});
+
+test("N and Shift+N in a file's own tab drawn semantically reach the removed run of closed moved blocks and come back", async () => {
+  const session = await review({ 'src/moorings.ts': [MOORINGS_BEFORE, MOORINGS_AFTER] });
+  try {
+    const { context, page } = await open(browser, session.url);
+    await page.getByRole('treeitem', { name: /moorings\.ts/ }).first().click();
+    const chip = page.locator('[data-semantic-note]:visible');
+    await expect(chip).toHaveAttribute('data-semantic-note', 'semantic', { timeout: 30_000 });
+    const content = page.locator('[data-diff-content]:visible');
+    await expect(content.getByText(/^Moved \d+ lines?$/).first()).toBeAttached();
+    // The tree's type-ahead takes letters while it has focus.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const scrollTop = () => content.first().evaluate((start) => {
+      let el: HTMLElement | null = start as HTMLElement;
+      while (el && !(el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+      return el ? Math.round(el.scrollTop) : -1;
+    });
+    expect(await scrollTop()).toBe(0);
+    // The edited lines at the top, the moved-in functions below them, then the removed run below the
+    // first screen, then nothing further.
+    await page.keyboard.press('n');
+    await page.keyboard.press('n');
+    await page.keyboard.press('n');
+    await expect.poll(scrollTop).toBeGreaterThan(300);
+    const end = await scrollTop();
+    const foldsInView = () => content.first().evaluate((el) => {
+      const view = (el as HTMLElement).getBoundingClientRect();
+      return [...el.querySelectorAll('*')].flatMap((n) => (n.shadowRoot ? [...n.shadowRoot.querySelectorAll('[data-semantic-fold]')] : []))
+        .filter((fold) => { const r = fold.getBoundingClientRect(); return r.height > 0 && r.bottom > Math.max(view.top, 0) && r.top < Math.min(view.bottom, window.innerHeight); }).length;
+    });
+    expect(await foldsInView()).toBeGreaterThan(0);
+    await page.keyboard.press('n');
+    await page.waitForTimeout(300);
+    expect(await scrollTop()).toBe(end);
+    // Back to the moved-in functions, then the edited lines at the top.
+    await page.keyboard.press('Shift+N');
+    await expect.poll(scrollTop).toBeLessThan(end);
+    await expect.poll(scrollTop).toBeGreaterThan(0);
+    await page.keyboard.press('Shift+N');
+    await expect.poll(scrollTop).toBe(0);
     await context.close();
   } finally {
     await session.close();

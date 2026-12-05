@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection, InboxRexMark } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
@@ -369,7 +370,7 @@ test.skipIf(!hasDom)('a waiting tooltip on a control that takes keyboard focus s
   await settle();
   const probe = host.querySelector<HTMLElement>('[data-probe]')!;
   // The trigger drawn again as the tip mounted has the focus back.
-  expect(document.activeElement).toBe(probe);
+  expectFocusOn(probe, 'the Pin button');
   expect(openTooltips()).toEqual(['Pin this thread']);
   act(() => void probe.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await settle();

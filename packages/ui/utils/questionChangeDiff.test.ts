@@ -144,9 +144,15 @@ describe('writing systems and size', () => {
       setQuestionChangeDiffClock(previous);
     }
     // Given up quickly (the edit cap, not the time): the same answer every time, so it is kept.
-    const [before, after] = pair(2);
-    const kept = diffQuestionChange(before, after);
-    expect(diffQuestionChange(before, after)).toBe(kept);
+    // The clock stands still here: on a slow machine the real one runs out, and then nothing is kept.
+    const still = setQuestionChangeDiffClock(() => 0);
+    try {
+      const [before, after] = pair(2);
+      const kept = diffQuestionChange(before, after);
+      expect(diffQuestionChange(before, after)).toBe(kept);
+    } finally {
+      setQuestionChangeDiffClock(still);
+    }
   });
 });
 

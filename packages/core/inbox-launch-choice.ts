@@ -52,7 +52,12 @@ export const inboxLaunchTokenOk = (value: unknown): value is string => typeof va
 
 /** Claude Code 2.1.322's and Pi 1.5's lists, for when the installed CLI's help can't be read. */
 export const CLAUDE_CHOICES_FALLBACK = { models: ["fable", "opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"], effort_word: "Effort" } as const;
-export const PI_CHOICES_FALLBACK = { models: [] as string[], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], effort_word: "Thinking" } as const;
+/**
+ * Claude Code aliases its help's "e.g." list leaves out but the CLI takes (`--model opusplan`: Opus while planning,
+ * Sonnet after): always offered, after the help's own, once. The menu only filters, so a model it lacks can't be typed.
+ */
+export const CLAUDE_EXTRA_MODELS = ["opusplan"] as const;
+export const PI_CHOICES_FALLBACK ={ models: [] as string[], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], effort_word: "Thinking" } as const;
 
 const words = (list: string) =>
   list
@@ -67,8 +72,9 @@ export function parseClaudeChoices(help: string): Omit<InboxLaunchChoices, "last
   const effort = /--effort <level>[^(]*\(([^)]*)\)/.exec(text);
   const models = model ? words(model[1]!) : [];
   const efforts = effort ? words(effort[1]!) : [];
+  const listed = models.length > 0 ? models : [...CLAUDE_CHOICES_FALLBACK.models];
   return {
-    models: models.length > 0 ? models : [...CLAUDE_CHOICES_FALLBACK.models],
+    models: [...listed, ...CLAUDE_EXTRA_MODELS.filter((extra) => !listed.includes(extra))],
     efforts: efforts.length > 0 ? efforts : [...CLAUDE_CHOICES_FALLBACK.efforts],
     effort_word: CLAUDE_CHOICES_FALLBACK.effort_word,
   };
@@ -305,3 +311,7 @@ export function launchChoiceLine(choice: InboxLaunchChoice | null | undefined, s
   if (!choice?.model && !choice?.effort && !choice?.primary_agent) return null;
   return [choice.model ? shortModel(choice.model) : null, choice.effort ?? null, choice.primary_agent ?? null].filter(Boolean).join(" · ");
 }
+
+// Orca as a place new agents start (inbox-orca.ts), through this subpath: core 0.25.37 is published, and a new
+// subpath would need a core release (packages/ui smoke:package).
+export * from "./inbox-orca";

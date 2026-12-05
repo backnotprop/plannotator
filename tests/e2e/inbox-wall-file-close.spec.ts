@@ -447,3 +447,31 @@ test("a file opened from the thread's own Artifacts grid, reached from a file op
   }
   await context.close();
 });
+
+test('in a short window with motion on, the Wall comes back at the exact scroll it was left at, near its end too', async () => {
+  test.setTimeout(120_000);
+  const context = await world.browser.newContext({ viewport: { width: 1440, height: 560 } });
+  for (const way of ['escape', 'close', 'header', 'back'] as const) {
+    const page = await context.newPage();
+    await openWall(page, '#artifacts', 60, true);
+    await showDocuments(page);
+    await loadAll(page, DOCUMENTS);
+    const top = await wallOf(page).evaluate((el) => {
+      el.scrollTo(0, el.scrollHeight - el.clientHeight - 20);
+      return el.scrollTop;
+    });
+    const tile = tilesOf(page).nth(DOCUMENTS - 2);
+    const name = (await tile.locator('[data-wall-name]').getAttribute('data-wall-name'))!;
+    await tile.locator('.ib-wall-tile').click();
+    const pane = page.locator('[data-attachment-pane]');
+    await expect(pane).toBeVisible({ timeout: 20_000 });
+    if (way === 'escape') await page.keyboard.press('Escape');
+    else if (way === 'close') await pane.getByRole('button', { name: `Close ${name}` }).click();
+    else if (way === 'header') await page.locator('[data-file-back]').click();
+    else await page.goBack();
+    await expect(pane).toHaveCount(0);
+    await expectBackOnWall(page, `1440x560 ${way}`, '#artifacts', top, tile);
+    await page.close();
+  }
+  await context.close();
+});

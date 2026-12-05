@@ -64,6 +64,8 @@ export function scheduledSwitch(deps: {
     on,
     wire,
     syncLogin,
+    /** At an Inbox's start: the login item is written only while this data dir's own routines are on, never for the start alone. */
+    syncLoginAtStart: (): Promise<void> => (on() ? syncLogin() : Promise.resolve()),
     check(body: { scheduled_threads?: unknown }): void {
       if (body.scheduled_threads === undefined) return;
       if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });
@@ -146,7 +148,11 @@ export async function scheduledRoute(
       return json({ scheduled: scheduled.rowOf((await scheduled.update(id, { ...body, enabled: undefined }, person)).record) });
     case "on":
     case "off":
-      return json({ scheduled: scheduled.rowOf((await scheduled.setOn(id, action === "on", person)).record) });
+      // `changed_at`: the cloud agent's change the window showed as it was turned on (a newer one is refused).
+      return json({ scheduled: scheduled.rowOf((await scheduled.setOn(id, action === "on", person, typeof body.changed_at === "string" ? body.changed_at : undefined)).record) });
+    case "seen":
+      // The person looked at a cloud agent's change (`at`): its notice goes.
+      return json({ scheduled: scheduled.rowOf(scheduled.seen(id, typeof body.at === "string" ? body.at : "")) });
     case "run": {
       const { message } = await scheduled.runNow(id, person);
       return json({ scheduled: scheduled.get(id).scheduled, message_id: message.id, ...(message.scheduled_run?.failed ? { failed: message.scheduled_run.failed } : {}) }, 202);

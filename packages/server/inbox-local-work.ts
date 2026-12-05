@@ -284,10 +284,11 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
     },
     /**
      * One row's diff, read now: `branch` its whole diff against the default branch, by ref; null the folder's
-     * uncommitted changes. Null: the folder is not a repository here. Throws a sentence when git could not read it,
-     * `BranchDiffTooLarge` past `BRANCH_DIFF_MAX_BYTES`.
+     * uncommitted changes; `last` (no branch) the checked-out commit's own diff, as `plannotator review`'s Last commit.
+     * Null: the folder is not a repository here. Throws a sentence when git could not read it, `BranchDiffTooLarge` past
+     * `BRANCH_DIFF_MAX_BYTES`.
      */
-    async diff(project: InboxProject, branch: string | null): Promise<InboxLocalDiffAnswer | null> {
+    async diff(project: InboxProject, branch: string | null, last = false): Promise<InboxLocalDiffAnswer | null> {
       const git = localWorkGit(runtime);
       const repo = await repoOf(git, project.root);
       if (!repo) return null;
@@ -304,10 +305,10 @@ export function createInboxLocalWork(options: InboxLocalWorkOptions) {
         return { project_id: project.id, kind: "branch", branch, base, patch, ahead };
       }
       const capped = cappedDiffGit(git);
-      const result = await runGitDiff(capped.git, "uncommitted", "HEAD", repo.top);
+      const result = await runGitDiff(capped.git, last ? "last-commit" : "uncommitted", "HEAD", repo.top);
       if (capped.over() || new TextEncoder().encode(result.patch).byteLength > BRANCH_DIFF_MAX_BYTES) throw new BranchDiffTooLarge();
-      if (result.error) throw new Error("git couldn't read the uncommitted changes.");
-      return { project_id: project.id, kind: "uncommitted", branch: await checkedOut(git, repo.top), base: "HEAD", patch: result.patch, ahead: null };
+      if (result.error) throw new Error(last ? "git couldn't read the last commit." : "git couldn't read the uncommitted changes.");
+      return { project_id: project.id, kind: last ? "last" : "uncommitted", branch: await checkedOut(git, repo.top), base: last ? "HEAD~1" : "HEAD", patch: result.patch, ahead: null };
     },
   };
 }

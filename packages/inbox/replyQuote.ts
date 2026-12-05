@@ -7,8 +7,10 @@
  * The person-facing words are all in REPLY_QUOTE_WORDS (not yet approved word for word: one place, one edit).
  */
 
+import { agentWhenTime } from '@plannotator/core/inbox-format';
 import { inboxReplyQuoteExcerpt } from '@plannotator/core/inbox-reply-quote';
 import type { InboxMessageWire, InboxReplyQuote } from '@plannotator/core/inbox-types';
+import { diagramPartQuoteShown } from './ask/diagramPartQuote';
 
 /** The person-facing words of the quote (tooltips and what a screen reader hears). */
 export const REPLY_QUOTE_WORDS = {
@@ -25,8 +27,13 @@ export const REPLY_QUOTE_WORDS = {
 /** The most characters of selected words a quote keeps (the Inbox refuses more: INBOX_MESSAGE_COMMENT_QUOTE_MAX). */
 const SELECTED_MAX = 20_000;
 
-/** The quote's text as its line shows it: the selected words in quotes, else the message's first words. */
+/**
+ * The quote's text as its line shows it: a diagram's part as "Part · Drawing" (its words, ids and file, go to the
+ * agent: ask/diagramPartQuote.ts), the selected words in quotes, else the message's first words.
+ */
 export function quoteLineText(message: Pick<InboxMessageWire, 'author' | 'body'>, words: string | undefined): string {
+  const part = words === undefined ? null : diagramPartQuoteShown(words);
+  if (part) return part;
   if (words !== undefined) return `“${words.replace(/\s+/g, ' ').trim()}”`;
   return inboxReplyQuoteExcerpt(message);
 }
@@ -76,12 +83,16 @@ export function arrowReply(
   return { quote, aim: message.author.kind === 'agent' ? (message.author.session ?? null) : null };
 }
 
-/** The quote the reply carries to the Inbox, with the quoted message's time as this window shows it. */
-export function quoteToSend(quote: InboxReplyQuote | null, messages: readonly InboxMessageWire[], time: (iso: string) => string): { of: string; words?: string; time?: string } | undefined {
+/**
+ * The quote the reply carries to the Inbox, with the quoted message's time on this computer's clock. The time goes
+ * into the lead the agent reads ("Replying to your message from 8:22 PM"), so it is the agent's fixed en-US form
+ * (`agentWhenTime`), never the person's locale.
+ */
+export function quoteToSend(quote: InboxReplyQuote | null, messages: readonly InboxMessageWire[], now: Date = new Date()): { of: string; words?: string; time?: string } | undefined {
   if (!quote) return undefined;
   const message = messages.find((m) => m.id === quote.of);
   if (!message) return undefined;
-  const at = time(message.created_at);
+  const at = agentWhenTime(message.created_at, now);
   return { of: quote.of, ...(quote.words !== undefined ? { words: quote.words } : {}), ...(at ? { time: at } : {}) };
 }
 

@@ -45,6 +45,7 @@ import {
 import { getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, parsePRUrl, type PRRef } from "@plannotator/shared/pr-types";
 import { parseRemoteUrl } from "@plannotator/shared/repo";
 import { loadConfig, resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
+import { reviewGuideCommand } from "@plannotator/shared/review-guide-open";
 import { validateGuideOutput } from "./guide-review";
 import { GuideShareError, shareGuide, unshareGuide } from "./guide-share";
 
@@ -561,7 +562,12 @@ export async function runGuideImport(argv: string[], cwd = process.cwd(), io: Gu
     omitHeadSha: argUrl !== undefined && !ownRef,
   });
   if (!saved.ok) return { code: 1, stderr: `Could not save the guide: ${saved.error}\n` };
-  return { code: 0, stdout: `${saved.id}\n`, stderr: `${caseWarning}Saved ${snapshot.guide.title} for ${label} (${repoKey}). The next \`plannotator review\` of that repository lists it under Guides.\n` };
+  return {
+    code: 0,
+    stdout: `${saved.id}\n`,
+    stderr: `${caseWarning}Saved ${snapshot.guide.title} for ${label} (${repoKey}). The next \`plannotator review\` of that repository lists it under Guides.\n`
+      + `Open the review on it: ${reviewGuideCommand(saved.id, prUrl)}\n`,
+  };
 }
 
 /**

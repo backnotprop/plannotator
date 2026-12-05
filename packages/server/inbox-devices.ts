@@ -67,6 +67,7 @@ import { INBOX_DEVICE_MARKUP_MAX_BYTES } from "@plannotator/shared/inbox/markups
 import { inboxDiskFullError, INBOX_UPLOAD_MAX_BYTES } from "@plannotator/shared/inbox/uploads";
 import { describeTailscaleFailure, runTailscale, serveStatusProxy, TAILSCALE_CLI_TIMEOUT_MS, TAILSCALE_SERVE_TIMEOUT_MS, type TailscaleRunner, type TailscaleRunResult } from "@plannotator/shared/tailscale";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
+import { cameFromThisComputer } from "./inbox-same-computer";
 import { INBOX_SENT_FROM_HEADER, inboxSentFromPlaceOf, type InboxSentFromPlace } from "@plannotator/core/inbox-types";
 import { formatInboxAppHeader } from "@plannotator/core/inbox-door-version";
 import { APP_HEADER, APP_UPGRADE, appBelowFloor, parseAppHeader, type DoorDeviceApp } from "./inbox-door-version";
@@ -230,6 +231,12 @@ interface DoorRoute {
    * it `draft` (inbox-outbox.ts; inbox-draft-routes.test.ts holds the two tables together).
    */
   carries?: "draft";
+  /**
+   * `rev`: its answer can hold a whole canvas. The command log, and the answer a replay gets, keep only its status, its
+   * `rev` and an Undo's `already` and `kept_count` (no drawing, no words). A window given an answer with no canvas does
+   * not count itself at that `rev`: it reads the canvas (farSave.ts `answerRev`).
+   */
+  logs?: "rev";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
   requires?: readonly string[];
 }
@@ -251,6 +258,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/seen$/, window: (m) => `/api/inbox/threads/${m[1]}/seen` },
   // Grid's look at this Inbox's threads (approval "inbox-agent-grid", inbox-grid-seen.ts): a phone's or a linked machine's.
   { method: "POST", route: /^grid\/seen$/, window: () => "/api/inbox/grid/seen" },
+  // Grid's Hide and Unhide of this Inbox's threads (inbox-grid-hidden.ts): a phone's or a linked machine's.
+  { method: "POST", route: /^grid\/hidden$/, window: () => "/api/inbox/grid/hidden" },
   // Mark read, its Undo (`unread`: Move back) and Mark unread (`mark-unread`).
   { method: "POST", route: /^threads\/([^/]+)\/(read|unread|mark-unread)$/, window: (m) => `/api/inbox/threads/${m[1]}/${m[2]}` },
   // Snooze and Unsnooze (approval "inbox-snooze"): a snooze lives on the thread's home machine.
@@ -258,6 +267,12 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Star and Unstar (`threads/:id/pin`), and the stars' order or Unstar's Undo (`pins`): contract 7.65, approval
   // "inbox-starred-pills". A linked machine sends the same two for this Inbox's threads (approval "inbox-linked-marks").
   { method: "POST", route: /^threads\/([^/]+)\/pin$/, window: (m) => `/api/inbox/threads/${m[1]}/pin` },
+  // Swarm's ghost pane (inbox-swarm-route.ts): the phone's ghost page, and a linked computer's window, read the ghost
+  // thread and write the person's words to the agents on the thread's own computer.
+  { method: "GET", route: /^threads\/([^/]+)\/swarm$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm` },
+  { method: "POST", route: /^threads\/([^/]+)\/swarm$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm` },
+  // Swarm's Add an agent: the person's message to one more agent, on the thread's own computer.
+  { method: "POST", route: /^threads\/([^/]+)\/swarm\/add$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/add` },
   { method: "POST", route: /^pins$/, window: () => "/api/inbox/pins" },
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
@@ -290,6 +305,19 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^pulls$/, window: () => "/api/inbox/pulls", machineOnly: true },
   // Branch reviews (mark `branches`): a linked machine's Reviews lists the branches agents reported here.
   { method: "GET", route: /^reviews\/branches$/, window: () => "/api/inbox/reviews/branches", machineOnly: true },
+  // A thread's canvas (inbox-canvas.ts; mark `canvas`): a linked machine's window reads and draws on the canvas of a
+  // thread that lives here, as this computer's window does. Only while the canvas is on (one set of switches; off,
+  // `409 canvas_off`). A save names only what changed (`partial`) and an Undo one revision, so either may wait in that
+  // machine's outbox; pictures' files go first, now (`files`), as do the board's picture and its answers to this
+  // computer's drawing jobs (`canvas/jobs/:id`, a picture or mermaid's shapes for an agent here).
+  { method: "GET", route: /^threads\/([^/]+)\/canvas$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas`, machineOnly: true },
+  { method: "GET", route: /^threads\/([^/]+)\/canvas\/files\/([^/]+)$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/files/${m[2]}`, machineOnly: true },
+  { method: "GET", route: /^canvases$/, window: () => "/api/inbox/canvases", machineOnly: true },
+  { method: "POST", route: /^threads\/([^/]+)\/canvas$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas`, machineOnly: true, logs: "rev" },
+  { method: "POST", route: /^threads\/([^/]+)\/canvas\/undo$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/undo`, machineOnly: true, logs: "rev" },
+  { method: "POST", route: /^threads\/([^/]+)\/canvas\/files$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/files`, machineOnly: true, raw: { max: 64 * 1024 * 1024, code: "canvas_files_too_large", what: "A canvas's pictures" } },
+  { method: "POST", route: /^threads\/([^/]+)\/canvas\/picture$/, window: (m) => `/api/inbox/threads/${m[1]}/canvas/picture`, machineOnly: true, raw: { max: 32 * 1024 * 1024, code: "canvas_picture_too_large", what: "A canvas's picture" } },
+  { method: "POST", route: /^canvas\/jobs\/([^/]+)$/, window: (m) => `/api/inbox/canvas/jobs/${m[1]}`, machineOnly: true, raw: { max: 32 * 1024 * 1024, code: "canvas_picture_too_large", what: "A canvas's picture" } },
   // `pull`: one PR for a page open on it after it left that window's board (merged or closed here): this Inbox's kept copy or the forge's answer.
   { method: "GET", route: /^pulls\/(risk|pull|details|diff|file|repo-files|repo-file|avatar|media|media\/sizes)$/, window: (m) => `/api/inbox/pulls/${m[1]}`, machineOnly: true },
   { method: "POST", route: /^pulls\/(close|reopen|merge|owner)$/, window: (m) => `/api/inbox/pulls/${m[1]}`, machineOnly: true },
@@ -316,6 +344,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^messages\/([^/]+)\/(picks|reply|resolve|to|ack|send-now|take-back|reask|reopen)$/, window: (m) => `/api/inbox/messages/${m[1]}/${m[2]}` },
   // A hand-off's Undo inside its window (approval "inbox-tag-handoff", contract 7.64): the reply goes as an Ask.
   { method: "POST", route: /^messages\/([^/]+)\/handoff\/undo$/, window: (m) => `/api/inbox/messages/${m[1]}/handoff/undo` },
+  // A thread's Rename… (mark `thread-name`): a linked machine's window and a phone rename this Inbox's threads here.
+  { method: "POST", route: /^threads\/([^/]+)\/name$/, window: (m) => `/api/inbox/threads/${m[1]}/name` },
   // Remove an agent from a thread, and its Undo (approval "inbox-remove-agent-from-thread", mark `remove-agent`).
   { method: "POST", route: /^threads\/([^/]+)\/remove-agent$/, window: (m) => `/api/inbox/threads/${m[1]}/remove-agent` },
   { method: "POST", route: /^threads\/([^/]+)\/remove-agent\/undo$/, window: (m) => `/api/inbox/threads/${m[1]}/remove-agent/undo` },
@@ -438,6 +468,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^launch\/folders$/, window: () => "/api/inbox/launch/folders", machineOnly: true },
   // Clone from a git URL: where a URL would be cloned on that machine, and whether its git can read it.
   { method: "GET", route: /^launch\/(clone|clone-check)$/, window: (m) => `/api/inbox/launch/${m[1]}`, machineOnly: true },
+  // New message's "Starts in" list: the places that machine's Orca, Rex or git lists for one of its projects, read there.
+  { method: "GET", route: /^launch\/places$/, window: () => "/api/inbox/launch/places", machineOnly: true },
   // Routines (mark `routines`): a linked computer's window lists, opens, previews, makes, edits, turns on or off, runs,
   // stops, deletes and brings back this Inbox's routines here, which run here as ever. The window's own routes, so the
   // same checks: a write only with the window's mark (`scheduledRoute`'s `farWindow`), Routines off answers
@@ -447,7 +479,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^scheduled$/, window: () => "/api/inbox/scheduled", machineOnly: true },
   { method: "POST", route: /^scheduled\/preview$/, window: () => "/api/inbox/scheduled/preview", machineOnly: true },
   { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})$/, window: (m) => `/api/inbox/scheduled/${m[1]}`, machineOnly: true },
-  { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})\/(on|off|run|stop|delete|restore)$/, window: (m) => `/api/inbox/scheduled/${m[1]}/${m[2]}`, machineOnly: true },
+  { method: "POST", route: /^scheduled\/(sch_[A-Za-z0-9_-]{1,80})\/(on|off|run|stop|delete|restore|seen)$/, window: (m) => `/api/inbox/scheduled/${m[1]}/${m[2]}`, machineOnly: true },
   // Settings → Capabilities' switches (mark `capabilities`, core inbox-capability-switches.ts): a linked computer's
   // window reads them, and turns one on or off through the settings route with those keys alone. No other setting.
   { method: "GET", route: /^capabilities$/, window: () => "/api/inbox/capabilities", machineOnly: true },
@@ -478,6 +510,8 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "far-wake", grant: "machine", needs: "machines" },
   { method: "POST", route: "agent-reply", grant: "machine", needs: "machines" },
   { method: "POST", route: "far-delivered", grant: "machine", needs: "machines" },
+  // Swarm (inbox-swarm-route.ts): a linked computer's agent's `plannotator inbox swarm` for a thread here.
+  { method: "POST", route: "swarm", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-back", grant: "machine", needs: "machines" },
   { method: "POST", route: "unlink", grant: "machine", needs: "machines" },
   // Link two computers through a third (inbox-link-through.ts, mark `link-through`): a linked computer asks this one to
@@ -722,6 +756,8 @@ export interface InboxDevicesContext {
     wake: (machine: string, body: Record<string, unknown>) => unknown;
     reply: (machine: string, body: Record<string, unknown>) => Promise<unknown>;
     delivered: (machine: string, body: Record<string, unknown>) => unknown;
+    /** Swarm: that computer's agent's swarm command for a thread here (inbox-swarm-route.ts `farSwarmAnswer`). */
+    swarm?: (machine: string, body: Record<string, unknown>) => unknown;
   };
   /** A linked machine's Update (inbox-updates.ts). */
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
@@ -746,12 +782,18 @@ export interface InboxDoorCaller {
 
 /** What the door hands to inbox-machines.ts. */
 export interface InboxDoorMachines {
-  /** The other machine handed this Inbox a code for its own door: link back (both ways). */
-  linkBack: (deviceId: string, body: Record<string, unknown>) => Promise<Response>;
+  /**
+   * The other machine handed this Inbox a code for its own door: link back (both ways). `sameComputer`: this request
+   * and the pairing of its device both reached the window's own port from this computer (inbox-same-computer.ts), the
+   * only way a code's loopback address is taken outside a test sandbox.
+   */
+  linkBack: (deviceId: string, body: Record<string, unknown>, fromThisComputer: boolean) => Promise<Response>;
   /** The other machine unlinked this one: forget it here too. */
   unlinkedBy: (deviceId: string) => Response;
   /** A machine is linked: publish the tailnet door at start even with Phones off. */
   hasLinks: () => boolean;
+  /** A machine is linked over the tailnet (not only Inboxes on this computer): what the door's publishing goes by. Absent: `hasLinks`. */
+  hasTailnetLinks?: () => boolean;
   /** The linked machine a door device belongs to, or null. */
   machineOfDevice?: (deviceId: string) => { machine: string; name: string } | null;
   /** Linking through a third (inbox-link-through.ts): one of its three door routes, with the machine's window mark. */
@@ -965,6 +1007,16 @@ export function createInboxDevices(context: InboxDevicesContext) {
   /** Machine offers (inbox-machines.ts), newest last, with the device each was redeemed for. */
   const machineOffers: (Offer & { deviceId: string | null; for?: string; by?: string })[] = [];
   /**
+   * Machine devices paired on the window's own port from this computer (inbox-same-computer.ts), this run only: their
+   * `link-back` may name a loopback address. Lost at a restart, which only refuses: a link-back follows its pairing at once.
+   */
+  const pairedHere = new Set<string>();
+  /** A machine is linked over the tailnet: the door's publishing goes by this, never by links to Inboxes on this computer. */
+  const tailnetLinked = (): boolean => {
+    const machines = context.machines?.();
+    return !!machines && (machines.hasTailnetLinks ?? machines.hasLinks)();
+  };
+  /**
    * Introductions' offers (inbox-link-through.ts), newest last, apart from `machineOffers`: each carries the computer it
    * is for and the one that introduced it (`for`, `by`), and no six digits (`code` empty).
    */
@@ -1069,7 +1121,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   };
 
   /** A machine redeems a machine offer: the same limits as a phone's (10 minutes, 5 wrong codes), its own slots. */
-  const redeemMachine = (name: string, secret: string | null, code: string | null): Response => {
+  const redeemMachine = (name: string, secret: string | null, code: string | null, here: boolean): Response => {
     // Six digits never reach an introduction's offer: it has none.
     const open = openMachineOffers().filter((o) => secret !== null || o.code !== "");
     const match = open.find((o) => (secret ? sameSecret(secret, o.secret) : code === o.code));
@@ -1088,6 +1140,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // A machine is never a phone: no relay carriage, no pushes.
     devices.setCarriage(device.id, false, at);
     match.deviceId = device.id;
+    // An introduction's device never takes a loopback way back, so it is never counted as paired here.
+    if (here && !introduced) pairedHere.add(device.id);
     if (introduced) {
       const timer = setTimeout(() => expireIntroduced(device.id), INTRODUCED_DEVICE_MS + 50);
       (timer as { unref?: () => void }).unref?.();
@@ -1128,7 +1182,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * Wi-Fi can publish) would let a listener in the middle relay the person's
    * own six digits. So the LAN takes the QR secret only (contract section 3).
    */
-  const redeem = async (req: Request, via: PairingVia): Promise<Response> => {
+  const redeem = async (req: Request, via: PairingVia, here: boolean): Promise<Response> => {
     const secretOnly = via === "wifi";
     const body = await context.readBody(req);
     const byName = checkInboxThreadName(body.name);
@@ -1141,7 +1195,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       // Machines link over the tailnet only: never by a code, or at all, over the Wi-Fi.
       if (via === "wifi") return refuse(403, "machine_not_accepted_here", "Machines link over the tailnet, not the Wi-Fi.");
       if (!secret && !code) throw new InboxError("validation_error", "secret or code: one is required.", { field: "secret" });
-      return redeemMachine(byName.name, secret, code);
+      return redeemMachine(byName.name, secret, code, here);
     }
     if (secretOnly && !secret && code) {
       attempt(openOffer() ?? lastOffer, { via, result: "code_over_wifi" });
@@ -1242,7 +1296,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const missing = rawCommandKeyRefusal(url.searchParams);
       if (missing) return finish(missing);
       const key = url.searchParams.get("idempotency_key")!;
-      return claim(req, device, doorPath, key, entry.carries, finish, async () => {
+      return claim(req, device, doorPath, key, entry, finish, async () => {
         const response = await toWindow(req, device, windowPath, url.search, metered?.stream ?? null, req.signal, true);
         const answer = await response.text();
         // Past the bound: the door's own refusal (nothing kept, nothing recorded), whatever the window made of the cut stream.
@@ -1277,7 +1331,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const { [entry.note]: _note, ...rest } = fields;
       text = JSON.stringify(rest);
     }
-    return claim(req, device, doorPath, key, entry.carries, async (response) => response, async () => {
+    return claim(req, device, doorPath, key, entry, async (response) => response, async () => {
       const response = await toWindow(req, device, windowPath, device.platform === MACHINE_PLATFORM ? (entry.fromMachine ?? "") : "", text, req.signal);
       if (note !== undefined && response.ok) context.noted?.(device, note, JSON.parse(text) as Record<string, unknown>);
       // A route that takes only some fields answers only those: the settings route's answer says every setting.
@@ -1293,14 +1347,15 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * (`finish` settles a raw body first); otherwise `apply` runs once, and an
    * answer under 500 is recorded. Replays match on method and door path, never
    * on the query or the body. A route that carries draft text (`carries`) is
-   * never recorded, on disk or in memory, whatever it answered.
+   * never recorded, on disk or in memory, whatever it answered; one whose
+   * answer can hold a canvas (`logs: "rev"`) is recorded with only its rev.
    */
   const claim = async (
     req: Request,
     device: InboxDevice,
     doorPath: string,
     key: string,
-    carries: DoorRoute["carries"],
+    { carries, logs }: Pick<DoorRoute, "carries" | "logs">,
     finish: (response: Response) => Promise<Response>,
     apply: () => Promise<{ response: Response; answer?: string; status?: number; record: boolean }>,
   ): Promise<Response> => {
@@ -1327,6 +1382,14 @@ export function createInboxDevices(context: InboxDevicesContext) {
           parsed = JSON.parse(result.answer ?? "");
         } catch {
           parsed = result.answer ?? null;
+        }
+        if (logs === "rev") {
+          const full = (parsed && typeof parsed === "object" ? parsed : {}) as { rev?: unknown; already?: unknown; kept_count?: unknown };
+          parsed = {
+            ...(Number.isInteger(full.rev) ? { rev: full.rev } : {}),
+            ...(typeof full.already === "boolean" ? { already: full.already } : {}),
+            ...(Number.isInteger(full.kept_count) ? { kept_count: full.kept_count } : {}),
+          };
         }
         const line: CommandLine = { v: 1, at: now().toISOString(), device_id: device.id, key, method: req.method, path: doorPath, status: result.status, body: parsed };
         commandLog.append(line);
@@ -1373,7 +1436,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   };
 
   /** A linked machine's own routes (`DOOR_OWN_ROUTES`), each answered only when `hasOwn` says so. */
-  const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice) => Promise<Response>> = {
+  const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice, here: boolean) => Promise<Response>> = {
     // Only this Inbox's own read, so it never passes on a third machine's. Of the query, only Refresh's `fresh`.
     "GET accounts": (req, url, device) => toWindow(req, device, "/api/inbox/accounts", url.searchParams.get("fresh") === "1" ? "?fresh=1" : "", null, req.signal),
     // read_thread's read of one of this Inbox's threads, and a file it lists: reads only, as a guest's.
@@ -1387,7 +1450,9 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "POST far-wake": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.wake) : routeNotFound(device)),
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),
-    "POST link-back": async (req, _url, device) => context.machines?.()?.linkBack(device.id, await context.readBody(req)) ?? routeNotFound(device),
+    "POST swarm": async (req, _url, device) => (context.farTags?.swarm ? await farTagWrite(device, () => context.readBody(req), context.farTags.swarm) : routeNotFound(device)),
+    // Loopback is taken only when this request and its device's pairing both came from this computer (inbox-same-computer.ts).
+    "POST link-back": async (req, _url, device, here) => context.machines?.()?.linkBack(device.id, await context.readBody(req), here && pairedHere.has(device.id)) ?? routeNotFound(device),
     "POST unlink": async (_req, _url, device) => context.machines?.()?.unlinkedBy(device.id) ?? routeNotFound(device),
     // Who asks is its token's linked computer only; a press in its window, its `X-Plannotator-Window` (a machine's word).
     "POST link-through-ask": (req, _url, device) => linkThroughOwn(req, device, "link-through-ask"),
@@ -1401,8 +1466,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
   /** `health.door` for a caller's platform, as this Inbox answers now. */
   const doorReach = (platform: string) => doorReachOf(platform, hasOwn);
 
-  /** One request from a known, live device: its own revoke, or an allowlisted route handed to the window. */
-  const serve = async (req: Request, url: URL, route: string, device: InboxDevice): Promise<Response> => {
+  /**
+   * One request from a known, live device: its own revoke, or an allowlisted route handed to the window. `here`: it
+   * reached the window's own port from this computer (inbox-same-computer.ts); never for a command up the relay.
+   */
+  const serve = async (req: Request, url: URL, route: string, device: InboxDevice, here: boolean): Promise<Response> => {
     const at = now().toISOString();
     devices.touch(device.id, at);
     // The app names itself (section 14); the header is never handed to the window. Below the floor: 426, but it
@@ -1425,7 +1493,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         if (!INTRODUCED_ROUTES.has(name)) return refuse(403, "introduction_pending", "This link is not complete yet.");
       }
       const own = DOOR_OWN_ROUTES.find((row) => row.grant === "machine" && `${row.method} ${row.route}` === name);
-      if (own && (!("needs" in own) || hasOwn(own.needs))) return await machineOwn[name as MachineOwnName](req, url, device);
+      if (own && (!("needs" in own) || hasOwn(own.needs))) return await machineOwn[name as MachineOwnName](req, url, device, here);
     }
     const door = doorRouteOf(req.method, route, device.platform === MACHINE_PLATFORM);
     if (door) {
@@ -1460,16 +1528,19 @@ export function createInboxDevices(context: InboxDevicesContext) {
     return token !== null && (via === "tailnet" || devices.list().some((d) => d.platform === MACHINE_PLATFORM));
   };
 
-  /** `via`: the listener the request reached (the window's own port when the caller says nothing). */
-  /** Null: Phones are off and this is no machine's request (the caller answers its unknown-route 404). */
-  const door = async (req: Request, url: URL, via: PairingVia = "local"): Promise<Response | null> => {
+  /**
+   * `via`, required: the listener the request reached ("local" is the window's own port). Null: Phones are off and
+   * this is no machine's request (the caller answers its unknown-route 404).
+   */
+  const door = async (req: Request, url: URL, via: PairingVia): Promise<Response | null> => {
     try {
       const route = url.pathname.startsWith(DOOR_PREFIX) ? url.pathname.slice(DOOR_PREFIX.length) : "";
       const token = bearer(req);
       const device = token ? devices.byToken(token) : null;
       if (!phonesOn && !answersWithPhonesOff(req, route, via, token, device)) return null;
       if (req.headers.get("origin") !== null) return refuse(403, "origin_not_allowed", "Browser requests are not accepted here.");
-      if (route === "pair" && req.method === "POST") return await redeem(req, via);
+      const here = via === "local" && cameFromThisComputer(req, context.port());
+      if (route === "pair" && req.method === "POST") return await redeem(req, via, here);
       if (!token) return refuse(401, "device_token_missing", "This request needs the phone's token.");
       if (!device) return refuse(401, "device_token_invalid", "This token does not belong to a paired phone.");
       if (device.revoked_at !== null) {
@@ -1480,7 +1551,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       if (device.platform === AGENT_PLATFORM) return refuse(403, "agent_not_accepted_here", "A cloud agent's pairing opens the agent door only.");
       // A machine reaches this door over the tailnet only, never the Wi-Fi's listener.
       if (device.platform === MACHINE_PLATFORM && via === "wifi") return refuse(403, "machine_not_accepted_here", "Machines reach this Inbox over the tailnet, not the Wi-Fi.");
-      return await serve(req, url, route, device);
+      return await serve(req, url, route, device, here);
     } catch (error) {
       return caught(error);
     }
@@ -1535,7 +1606,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         headers,
         body: input.method === "POST" ? JSON.stringify(input.body ?? {}) : undefined,
       });
-      return await serve(req, url, route, device);
+      return await serve(req, url, route, device, false);
     } catch (error) {
       return caught(error);
     }
@@ -1826,7 +1897,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
    * so nothing changes.
    */
   const closeTailnetIfUnused = () => {
-    if (phonesOn || openMachineOffers().length > 0 || context.machines?.()?.hasLinks() || owesRefusal()) return;
+    if (phonesOn || openMachineOffers().length > 0 || tailnetLinked() || owesRefusal()) return;
     if (tailnet.address === null && !doorServer && !context.registry().tailnet) return;
     const result = unpublish();
     if (result === "failed") return;
@@ -1874,7 +1945,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // Switched off while Tailscale was not running: the take-down still owed, by a look that never blocks.
     if (!kept) return afterDoorAttempt("soon");
     // Phones off: the door is published only for linked machines, and for one unlinked while it could not be told.
-    if (!phonesOn && !context.machines?.()?.hasLinks() && !owesRefusal()) {
+    if (!phonesOn && !tailnetLinked() && !owesRefusal()) {
       settleLapsedRefusals(kept);
       return;
     }
@@ -1902,7 +1973,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   let doorStopped = true;
   let doorLooking = false;
   /** The door should be up: the switch on, and Phones on, a machine linked, or a refusal owed. */
-  const doorWanted = () => !doorStopped && tailnet.on && (phonesOn || !!context.machines?.()?.hasLinks() || owesRefusal());
+  const doorWanted = () => !doorStopped && tailnet.on && (phonesOn || tailnetLinked() || owesRefusal());
   /**
    * A take-down still owed: the switch is off (saved), yet the record says a mapping of this Inbox's may exist (it was
    * switched off while Tailscale was not running). Looked at on the same waits until Tailscale runs, then taken down.
@@ -2207,6 +2278,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     tailnetStatus: () => readTailscale(["status", "--json"], TAILSCALE_CLI_TIMEOUT_MS),
     /** Why the door is not published, while it should be (a port held, Tailscale stopped), in the window's words. */
     tailnetError: () => tailnet.error,
+    owesRefusal,
     publishTailnet: (): { ok: true; address: string } | { ok: false; message: string } => {
       if (tailnet.address) return { ok: true, address: tailnet.address };
       const result = publish();

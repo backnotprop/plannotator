@@ -1,0 +1,46 @@
+/* The thread's tick rail and its one card (parts/ThreadTickRail.tsx). The pin is the scroller's first child, stuck
+   to its top (so the wheel over a tick scrolls the thread); the rail hangs from it into the right padding band, at
+   the text's edge. The component sets where (top, left, width) and each tick's length. Only the ticks take the pointer. */
+/* Above a message's own layers (the shared viewer sits at z 50 inside the scroller), under its popovers (100+). */
+.ib-ticks-pin { position: sticky; z-index: 60; pointer-events: none; }
+/* A message's reaction face reaches ~10 px into the band, over the ticks' inner end: shown (its message hovered), it
+   wins there, so a click on its edge opens reactions; hidden, it takes no pointer and the tick under it does. */
+.ib-pbody .ib-rface-slot { z-index: 61; }
+.ib-ticks { position: absolute; translate: 0 -50%; display: flex; flex-direction: column; pointer-events: auto; }
+.ib-ticks > button { display: flex; justify-content: flex-end; align-items: center; width: 100%; padding: 0; border: 0; border-radius: 3px; background: transparent; cursor: pointer; outline: none; }
+/* Keyboard focus: the window's focus ring round the focused tick (the resting look is unchanged). */
+.ib-ticks > button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media print { .ib-ticks-pin { display: none; } }
+.ib-ticks i { display: block; height: 2px; border-radius: 1px; background: var(--muted-foreground); opacity: 0.4; transition: width 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-ticks[data-hot] i { opacity: 0.6; }
+.ib-ticks > button[data-shown] i, .ib-ticks > button:focus-visible i { background: var(--foreground); opacity: 1; }
+/* A tick whose message still asks an open question: the waiting colour itself, as the card's open mark and the row's
+   ?N badge (inbox.css --ib-wait-fg, each theme's own primary and foreground). After the rule above: hovered or focused
+   it keeps its colour. No tick is coloured for where the person is. */
+.ib-ticks > button[data-q="open"] i { background: var(--ib-wait-fg, var(--primary)); opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .ib-ticks i { transition: none; } }
+.ib-tickcard { position: absolute; z-index: 4; width: 300px; max-width: calc(100% - 96px); padding: 10px 12px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 12px 30px -12px oklch(0 0 0 / 0.5)); pointer-events: none; font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
+.ib-tickcard-t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-tickcard-s { margin-top: 4px; color: var(--muted-foreground); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ib-tickcard-c { margin-top: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-tickcard-s + .ib-tickcard-c, .ib-tickcard-t + .ib-tickcard-c { margin-top: 8px; }
+/* The Inbox's own marks at the text's size, on its baseline: an open question or action item in the waiting colour,
+   a done or settled one muted. The last line's counts read as the row badges do (mark, number). */
+.ib-tickcard-m { display: inline-block; margin-right: 6px; vertical-align: -2px; line-height: 0; color: var(--muted-foreground); }
+.ib-tickcard-m[data-state="open"] { color: var(--ib-wait-fg, var(--primary)); }
+.ib-tickcard-m svg.ib-qbub, .ib-tickcard-n svg.ib-qbub { stroke-width: 1.8; }
+.ib-tickcard-last { display: flex; align-items: center; gap: 10px; }
+.ib-tickcard-n { flex: none; display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.ib-tickcard-n svg { flex: none; }
+/* Long file names give way; a merged tick's "+N" never does. */
+.ib-tickcard-f { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-tickcard-more { flex: none; font-variant-numeric: tabular-nums; }
+/* The rail's one-time tip (thread/tickRailTip.ts, parts/TickRailTipCard.tsx): the tips' coach card, left of the rail
+   in the pin, its arrow on its right edge pointing at the ticks. Under a tick's card (z 4), so a hover still reads. */
+/* Never wider than the thread's text column (the pin's width) less a margin: in a narrow split pane it wraps, not clips. */
+.ib-tour-coach.ib-ctip.ib-rtip { z-index: 3; pointer-events: auto; max-width: calc(100% - 16px); box-sizing: border-box; }
+.ib-ctip-arrow[data-side="right"] { right: -5px; top: calc(50% - 5px); box-shadow: 1px -1px 0 0 var(--ib-ctip-ring); }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-tour-coach.ib-ctip.ib-rtip:not([data-leaving]) { animation: ib-rtip-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+  @keyframes ib-rtip-in { from { opacity: 0; transform: translateX(4px); } to { opacity: 1; transform: none; } }
+}

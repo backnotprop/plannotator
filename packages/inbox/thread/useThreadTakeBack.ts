@@ -5,7 +5,7 @@ import type { HeldScope } from '../components/heldWrite';
 
 export interface ThreadTakeBackHost {
   threadId: string;
-  /** The thread's messages: a reply whose answers ride on their questions is not offered. */
+  /** The thread's messages: the first message is taken back only when it is the only one. */
   messages: readonly InboxMessageWire[];
   allowed: boolean;
   lastBlocked: (message: InboxMessageWire) => boolean;
@@ -25,6 +25,6 @@ export function useThreadTakeBack(host: ThreadTakeBackHost) {
   const takeBack = useTakeBack({ settle: host.settle, reload: host.reload, fill: (draft, late) => host.fill(draft.body, draft.files ?? [], late), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
   useEffect(() => takeBack.clear(), [host.threadId]);
   const takeBackOf = (message: InboxMessageWire) =>
-    host.allowed && message.author.kind === 'person' && takeBackOffered(message, host.messages.length === 1, host.messages) && !host.lastBlocked(message) ? () => void takeBack.take(message.id, host.nameOf(message)) : null;
+    host.allowed && message.author.kind === 'person' && takeBackOffered(message, host.messages.length === 1) && !host.lastBlocked(message) ? () => void takeBack.take(message.id, host.nameOf(message)) : null;
   return { takeBack, takeBackOf };
 }

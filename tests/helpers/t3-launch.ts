@@ -17,7 +17,7 @@ import { codexQueueMessage } from "../../packages/server/inbox-codex-wake";
 import { createInboxDebugLog } from "../../packages/server/inbox-debug-log";
 import { createInboxLaunch } from "../../packages/server/inbox-launch";
 import type { LaunchHost, LaunchHostContext } from "../../packages/server/inbox-launch-host";
-import type { InboxRexOpened } from "../../packages/server/inbox-rex";
+import type { InboxRexListedSession, InboxRexOpened, InboxRexOpenRequest } from "../../packages/server/inbox-rex";
 import { createT3Local } from "../../packages/server/inbox-t3-local";
 import { createInboxT3Wake } from "../../packages/server/inbox-t3-wake";
 import { makeFakeT3Home, startFakeT3, type FakeT3, type FakeT3UsedThread } from "./fake-t3";
@@ -71,11 +71,13 @@ export const CAPABILITIES = {
  * folders it trusts (absent: every one); its Trust folder offer warns on a folder that brings hooks, as Claude Code's
  * does, and trusts the folder once accepted.
  */
-function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent: string; launch: InboxLaunchRecord }[], trusted?: Set<string>): LaunchHost {
+function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent: string; launch: InboxLaunchRecord }[], trusted?: Set<string>, rex?: boolean): LaunchHost {
   const nothing = { exitCode: 0, text: "" };
   return {
     agent,
     name,
+    // An agent Rex can start in a tab (`rexCommands`): the command a tab would run, never run here.
+    ...(rex ? { rexCommand: async () => ({ ok: true as const, session: `rex-${agent}`, ref: `rex-${agent}`, command: "true" }) } : {}),
     shellNames: [],
     available: async () => ({ ok: true, version: "1.0.0" }),
     // What New message offers it: a model and an effort the person may pick ("retired": one T3 no longer has).
@@ -111,7 +113,9 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
 
 export interface T3LaunchOptions {
   /** "Start new agents in" (default "t3"). */
-  startIn?: "t3" | "rex" | "inbox";
+  startIn?: "t3" | "rex" | "inbox" | "orca";
+  /** A folder put first on PATH (the Orca stand-in's, tests/helpers/fake-orca.ts). */
+  pathFirst?: string;
   /** No T3 Code on this computer. */
   t3?: false;
   /** T3 doesn't know the project's folder yet. */
@@ -119,6 +123,10 @@ export interface T3LaunchOptions {
   /** The threads T3 already has in the project, newest first. */
   used?: FakeT3UsedThread[];
   startTimeoutMs?: number;
+  /** How long `orca agent launch` may take (the engine's `orcaStartTimeoutMs`). */
+  orcaStartTimeoutMs?: number;
+  /** The sessions that polled as an Orca chat (the engine's `orcaSessionsOf`: the Orca wake's `sessionsOf` in the Inbox). */
+  orcaSessionsOf?: (chat: string) => readonly string[];
   /** T3's MCP server answers `orchestrator_capabilities` with this (none: T3 lists nothing). */
   capabilities?: unknown;
   /** The token T3 issues (default: one the MCP stand-in takes). */
@@ -127,6 +135,16 @@ export interface T3LaunchOptions {
   origin?: string;
   /** Rex, standing in (only with `startIn` "rex", or to see that it is never asked). */
   rex?: boolean;
+  /** Claude Code, OpenCode and Pi stand-ins have a Rex tab command, as their real hosts do (Codex has none). */
+  rexCommands?: true;
+  /** What the Rex stand-in's last read said (`attachedKnown`, read with no read of its own; null: not known), or a real `attachedKnown` to ask; absent: it has no such answer. */
+  rexKnown?: boolean | null | (() => boolean | null);
+  /** What the Rex stand-in lists for "Starts in" (`sessions`, by the project's key; null: Rex didn't answer); absent: it has no list. */
+  rexSessions?: (key: string) => InboxRexListedSession[] | null;
+  /** What the Rex stand-in's `open` answers (default: a tab made): another answer, or a real Inbox Rex's against a fake Rex server. */
+  rexOpen?: (request: InboxRexOpenRequest) => Promise<InboxRexOpened>;
+  /** How long "Starts in"'s lists wait (a test makes it short). */
+  placesWaitMs?: number;
   /** T3's projects (default: the Inbox project's folder, unless `known` is false); `parent` names the folder holding it. */
   t3Projects?: (at: { shop: string; parent: string }) => string[];
   /** Linked git checkouts T3 sees (see fake-t3.ts `checkouts`), by the same names. */
@@ -164,7 +182,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
           ...(options.authToken ? { authToken: options.authToken } : {}),
           ...(options.origin ? { origin: options.origin } : {}),
         });
-  const path = "/usr/bin:/bin";
+  const path = options.pathFirst ? `${options.pathFirst}:/usr/bin:/bin` : "/usr/bin:/bin";
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "shop", root: shop });
   const bridge = stubBridge(dataDir, store);
@@ -201,15 +219,20 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       now: () => clock.now,
       firstTurn: (message) => codexQueueMessage(commandOf(message)),
       // Every agent T3 Code runs, standing in: no real Claude Code, Codex, OpenCode or Pi is ever asked anything.
-      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background), backgroundHost("pi", "Pi", background)],
+      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands), backgroundHost("pi", "Pi", background, undefined, options.rexCommands)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
+      ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
+      ...(options.placesWaitMs ? { placesWaitMs: options.placesWaitMs } : {}),
+      ...(options.orcaSessionsOf ? { orcaSessionsOf: options.orcaSessionsOf } : {}),
       ...(options.rex
         ? {
             rex: {
-              open: async (request) => (rexOpens.push(request), rexOpened),
+              open: async (request) => (rexOpens.push(request), options.rexOpen ? await options.rexOpen(request) : rexOpened),
               appAttachedNow: async () => true,
               paneGone: async () => false,
               closePane: async () => "closed" as const,
+              ...(options.rexKnown !== undefined ? { attachedKnown: typeof options.rexKnown === "function" ? options.rexKnown : () => (options.rexKnown as boolean | null) } : {}),
+              ...(options.rexSessions ? { sessions: async (key: string) => options.rexSessions!(key) } : {}),
             },
           }
         : {}),

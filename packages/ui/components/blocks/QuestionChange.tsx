@@ -378,7 +378,7 @@ function Picture({ value, label, name, caption, host }: {
           <img src={url} alt="" draggable={false} data-question-picture="" data-zoomable="" data-image-src={value.src} onError={() => host.onPictureError?.(url)} />
         </button>
       ) : (
-        <div className="qc-pic qc-pic-missing">{held ?? (failed ? 'Picture didn’t load' : value.alt || 'Picture')}</div>
+        <div className="qc-pic qc-pic-missing">{held || (failed ? 'Picture didn’t load' : value.alt || 'Picture')}</div>
       )}
       <figcaption className="qc-cap">{caption}{value.caption ? <span className="qc-cap-words" dir="auto">{value.caption}</span> : null}</figcaption>
     </figure>

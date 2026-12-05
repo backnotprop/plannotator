@@ -1,6 +1,6 @@
 /**
  * "Recent activity" (approval "inbox-recent-activity-filter"; since 2026-11-26 a view of the list, not a filter:
- * listRecentView.ts, the bar RecentViewBar.tsx) in a real Chromium against the compiled binary, agents writing
+ * listRecentView.ts, the views' bar ViewSwitchBar.tsx) in a real Chromium against the compiled binary, agents writing
  * through `plannotator inbox mcp` (scripts/inbox-sim.ts):
  *
  *  - before anything else, three threads seeded with the person's replies minutes apart (Ada Novak's 4 min ago, Bob
@@ -12,7 +12,7 @@
  *    a third a 👍 Looks good (Ada Novak's, which goes to Quiet), stars a fourth (tidying, which never counts) and
  *    leaves a fifth alone (only an agent wrote there);
  *  - the funnel's menu offers Recent activity right under Not seen, with a mark of its own (not Updated's clock), with
- *    no count and no tick; picking it closes the menu and the bar shows above the list ("Recent activity", Done);
+ *    no count and, while off, no tick; picking it closes the menu and the bar shows above the list ("Recent activity", Done);
  *  - on, the list holds those three only, as one list with no group bands, newest act first: Ada Novak's (the 👍, in
  *    Quiet), Bob Tully's, Charlie Dunn's (though Charlie Dunn's has the newest message); the funnel has no badge (it is
  *    not a filter); the Agents view keeps it; a reload ends it (it is kept nowhere), and so does leaving the list;
@@ -20,11 +20,14 @@
  *    look's list read, and a thread acted in meanwhile (a film played in another window) is not drawn yet; closing
  *    the thread settles the list, both now at the top, the view still on;
  *  - Escape, one layer at a time: with a thread open it closes the thread and the view stays; the next leaves the
- *    view; Done leaves it too: the Smart groups back as they were, every thread in the list's own order, no badge.
+ *    view; Done leaves it too: the Smart groups back as they were, every thread in the list's own order, no badge;
+ *  - a reply being typed, then the mouse resting on the funnel and a click on the short list's Recent activity: the
+ *    view switches and the reply box keeps focus, its words and caret, never blurred.
  *
- * What this catches: an open by the person that the server never records (the opening look without `opened`), a 👍
+ * What this catches: the funnel's short list taking focus from a reply on a click (a blur, a caret lost, focus left on
+ * the page), an open by the person that the server never records (the opening look without `opened`), a 👍
  * that does not count, a star that does, the view sorting by the newest message instead of the person's own act, a
- * view counted as a filter (a badge, a count or a tick), one that survives a reload or leaving the list, one that a
+ * view counted as a filter (a badge or a count), one that survives a reload or leaving the list, one that a
  * thread's open or close ends, an Escape that leaves it before the open thread closes or does not leave it after, the
  * row drawn with Updated's clock, a list that still draws groups (a fresh act in Quiet under an old one waiting), a view
  * that does not come back, the opened row jumping to the top under the pointer, a thread pushed in at the top while the
@@ -75,8 +78,9 @@ test.describe.configure({ mode: 'serial' });
 const rowButton = (page: Page, id: string) => page.locator(`.ib-lbody [data-thread-id="${id}"]`);
 const listFilter = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const recentPick = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-recent]');
-/** Recent activity's bar above the list (shown while its view is on). */
-const recentBar = (page: Page) => page.locator('.ib-listcol [data-recent-view]');
+/** The views' bar above the list with Recent activity the one on (shown while a view is on). */
+const recentBar = (page: Page) => page.locator('.ib-listcol [data-view-switch]', { has: page.locator('[data-view-switch-to="recent"][aria-pressed="true"]') });
+const doneButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-done]');
 
 /** The menu's Recent activity row: the menu closes, the bar shows, and the funnel stays at rest (not a filter). */
 async function viewOn(page: Page) {
@@ -313,7 +317,7 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await timesReadDown(page, seeded);
   await noOverflow(page);
   // Done is a thumb's target on a phone.
-  const done = await page.locator('[data-recent-view-done]').boundingBox();
+  const done = await doneButton(page).boundingBox();
   expect(done!.height).toBeGreaterThanOrEqual(44);
   await still(page);
   await shotBoth(page, '10-phone-act-times-dark.png', '11-phone-act-times-light.png');
@@ -328,7 +332,7 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
   // Done leaves it for what follows.
-  await page.locator('[data-recent-view-done]').click();
+  await doneButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
@@ -364,7 +368,7 @@ test('the person opens two threads, gives a third a 👍 and stars a fourth; onl
   expect(world.errors).toEqual([]);
 });
 
-test("the funnel's menu offers Recent activity right under Not seen, with its own mark, no count and no tick", async () => {
+test("the funnel's menu offers Recent activity right under Not seen, with its own mark, no count and, while off, no tick", async () => {
   const { page, threads } = world;
   // Back to the list with no thread open.
   await page.goto(world.url);
@@ -372,16 +376,16 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   await listFilter(page).click();
   await expect(recentPick(page)).toBeVisible();
   await expect(recentPick(page)).toHaveText(/Recent activity/);
-  // A view, not a pick: no count and no tick.
+  // A view, not a pick: no count; off, so no tick and unchecked.
   await expect(recentPick(page).locator('.ib-pmi-n')).toHaveCount(0);
   await expect(recentPick(page).locator('.ib-pc-tick svg')).toHaveCount(0);
-  expect(await recentPick(page).getAttribute('aria-checked')).toBeNull();
-  // It sits right under Not seen, before Updated (Filter by typing's row is alone above them).
+  expect(await recentPick(page).getAttribute('aria-checked')).toBe('false');
+  // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 4)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Today']);
+  expect(words.slice(0, 5)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today']);
   // Its mark is its own, not the clock the Updated rows under it draw.
-  const marks = await items.evaluateAll((all) => all.slice(2, 4).map((item) => item.querySelector('svg')?.innerHTML ?? ''));
+  const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
   expect(marks[0]).not.toBe(marks[1]);
   await shot(page, '01-menu-open.png');
@@ -496,5 +500,82 @@ test('Escape, one layer at a time: search closed first leaves no hold; the open 
   const order = await listOrder(page);
   expect(order.indexOf(threads.charlie)).toBeLessThan(order.indexOf(threads.bob));
   await shot(page, '03-filter-off.png');
+  expect(world.errors).toEqual([]);
+});
+
+test("the funnel's hover list leaves a reply being typed alone: a click on its row switches the view, the box keeps focus, words and caret, never blurred", async () => {
+  const { page, threads } = world;
+  const pane = page.locator('section.ib-pane');
+  await rowButton(page, threads.untouched).click();
+  await expect(pane.locator('[aria-label="Close the thread"]')).toBeVisible();
+  await pane.locator('[data-reply-button]').click();
+  const reply = pane.locator('.ib-rbox textarea');
+  await reply.click();
+  await page.keyboard.type('Ship the copy today');
+  // The caret after "Ship the copy", before " today".
+  for (let i = 0; i < ' today'.length; i += 1) await page.keyboard.press('ArrowLeft');
+  // Its blurs, counted (a blur saves the draft and fires the box's own handlers).
+  await reply.evaluate((el) => {
+    const counted = window as unknown as { replyBlurs: number };
+    counted.replyBlurs = 0;
+    el.addEventListener('blur', () => void (counted.replyBlurs += 1));
+  });
+  const box = () => reply.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd, (window as unknown as { replyBlurs: number }).replyBlurs]);
+  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
+  // The mouse rests on the funnel: the short list opens; a click on Recent activity switches the view and closes it.
+  await listFilter(page).hover();
+  const peekList = page.locator('[data-view-peek]');
+  await expect(peekList).toBeVisible();
+  await peekList.locator('[data-view-peek-to="recent"]').click();
+  await expect(peekList).toHaveCount(0);
+  await expect(recentBar(page)).toBeVisible();
+  // The same box still has focus, its words and caret as they were, and it was never blurred.
+  await expect(reply).toBeFocused();
+  expect(await box()).toEqual(['Ship the copy today', 13, 13, 0]);
+  // Typing goes on at the caret.
+  await page.keyboard.type(' now');
+  await expect(reply).toHaveValue('Ship the copy now today');
+  // Left as found: the view off, the box empty, the thread closed.
+  await doneButton(page).click();
+  await expect(recentBar(page)).toHaveCount(0);
+  await reply.fill('');
+  await pane.locator('[aria-label="Close the thread"]').click();
+  await expect(pane.locator('[aria-label="Close the thread"]')).toHaveCount(0);
+  expect(world.errors).toEqual([]);
+});
+
+// Last: it writes a hundred threads the person has not seen.
+test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its end, no button under Done', async () => {
+  const { page, claude, billing } = world;
+  for (let i = 0; i < 100; i += 1) await claude.send({ project_path: billing, subject: `Nightly check ${i + 1}`, thread: `nightly-${i + 1}`, body: 'All green.' });
+  await page.setViewportSize({ width: 320, height: 640 });
+  // The list holds threads that came while the person looked (its notice); a reload draws them all.
+  await page.reload();
+  await expect(listFilter(page)).toBeVisible();
+  await listFilter(page).click();
+  await page.locator('[data-list-filter-menu] [data-list-filter-not-seen]').click();
+  const notSeen = page.locator('.ib-listcol [data-view-switch-to="notSeen"]');
+  await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
+  await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
+  await noOverflow(page);
+  // Scrolled fully toward Done: each button showing is itself at its right edge, and ends before Done begins.
+  const ends = await page.evaluate(() => {
+    const set = document.querySelector<HTMLElement>('.ib-listcol .ib-vsw-set')!;
+    set.scrollLeft = set.scrollWidth;
+    const done = document.querySelector('.ib-listcol [data-view-switch-done]')!.getBoundingClientRect();
+    const shownFrom = set.getBoundingClientRect().left;
+    return [...set.querySelectorAll<HTMLElement>('[data-view-switch-to]')]
+      .map((button) => ({ button, box: button.getBoundingClientRect() }))
+      .filter(({ box }) => box.right - 1 > shownFrom)
+      .map(({ button, box }) => ({
+        key: button.getAttribute('data-view-switch-to'),
+        hit: button.contains(document.elementFromPoint(box.right - 1, box.top + box.height / 2)),
+        beforeDone: box.right <= done.left,
+      }));
+  });
+  expect(ends.map((end) => end.key)).toContain('sent');
+  for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
+  await doneButton(page).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

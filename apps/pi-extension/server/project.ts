@@ -82,7 +82,7 @@ export function getRepoInfo(cwd = process.cwd()): RepoInfo | null {
  * a remote. A folder outside any repo, or no source at all, keeps the repo the
  * session started from, so `#123` links still work there.
  */
-export function getSourceRepoInfo(sourceDir?: string): RepoInfo | null {
+export function getSourceRepoInfo(sourceDir?: string, fallbackCwd?: string): RepoInfo | null {
 	const sourceInfo = sourceDir ? getGitRepoInfo(sourceDir) : null;
-	return sourceInfo ?? getRepoInfo();
+	return sourceInfo ?? getRepoInfo(fallbackCwd);
 }

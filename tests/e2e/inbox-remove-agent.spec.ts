@@ -192,9 +192,11 @@ test('the "to" list: Remove on the hovered row and on keyboard focus, and the ci
   expect(shown.x + shown.width).toBeLessThanOrEqual(after.x + 1);
   await shot(page, '1-remove-on-hover-desktop');
 
-  // Keyboard: Tab from the row's name reaches Remove, which shows without a hover.
+  // Keyboard: Tab from the row's name reaches its ⋯ (Rename…), then Remove, which shows without a hover.
   await page.mouse.move(2, 2);
   await row.locator('.ib-rpick-name').focus();
+  await page.keyboard.press('Tab');
+  await expect(row.locator(`[data-recipient-more="${HOOKS}"]`)).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(remove).toBeFocused();
   await expect.poll(async () => (await remove.boundingBox())?.width ?? 0).toBeGreaterThan(30);

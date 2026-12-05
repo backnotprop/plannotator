@@ -169,6 +169,8 @@ export interface PeerLinkOptions {
   onChange: () => void;
   /** A no-record change there (`PEER_REREAD_EVENTS`) and its list was read again: the windows hear the same event. */
   onReread?: (event: PeerRereadEvent) => void;
+  /** A canvas of one of its threads changed (`canvas`), or it asks a window to draw for its agent (`canvas-job`). */
+  onCanvas?: (event: "canvas" | "canvas-job", data: Record<string, unknown>) => void;
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
@@ -184,8 +186,12 @@ export interface PeerLinkOptions {
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean }) => void;
   /** That machine removed this one (401 device_revoked): the owner of the link cleans up. */
   onRevoked: () => void;
+  /** A person's write whose file kept failing to go there ended, and its words and files were put in this Inbox's Drafts. */
+  onDraftsKept?: () => void;
   /** Grid is on here (experimental): only then does this Inbox ask that machine for Grid's fields and looks. */
   gridOn?: () => boolean;
+  /** The canvas is on here (Settings → Capabilities): only then does this Inbox ask that machine for its canvas frames and drawing jobs. */
+  canvasOn?: () => boolean;
   timings?: Partial<PeerLinkTimings>;
 }
 
@@ -279,6 +285,9 @@ export class PeerLink {
   /** Held answers' files, in their own lane (inbox-outbox-file-lane.ts): nothing in the write queue waits on one. */
   private readonly files: OutboxFileLane;
   private filesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the event stream now open said hello (null: none open), and when it last carried a byte. */
+  private upSince: number | null = null;
+  private heardAt = 0;
 
   constructor(private readonly options: PeerLinkOptions) {
     this.id = options.link.id;
@@ -292,6 +301,9 @@ export class PeerLink {
       onChange: () => this.flush(),
       retryMinMs: this.t.fileRetryMinMs,
       retryMaxMs: this.t.backoffMaxMs,
+      // One stream open from before the failure and heard from after it: the line was up all along.
+      stayedUp: (at) => this.state === "online" && this.upSince !== null && this.upSince <= at && this.heardAt > at,
+      onKept: () => this.options.onDraftsKept?.(),
     });
   }
 
@@ -362,6 +374,13 @@ export class PeerLink {
    */
   gridChanged(): void {
     void this.refreshList();
+    if (!this.stream) return;
+    this.redial = true;
+    this.stream.abort();
+  }
+
+  /** The canvas was turned on or off here: the stream asks again with or without `canvas` (a quiet redial). */
+  canvasChanged(): void {
     if (!this.stream) return;
     this.redial = true;
     this.stream.abort();
@@ -441,6 +460,7 @@ export class PeerLink {
     }
     const abort = new AbortController();
     this.stream = abort;
+    this.upSince = null;
     const headers = this.auth(this.cursor === null ? {} : { "Last-Event-ID": String(this.cursor) });
     // A machine that sleeps between its health answer and this one must not hang the line until TCP gives up:
     // the stream's headers get the same deadline as its silence.
@@ -454,7 +474,11 @@ export class PeerLink {
       // The reread events, `deliveries=1` and `drafts=1`: none writes a record, so the stream tells this machine when to read the list again.
       // `grid-seen` only while Grid is on here: off, nothing of Grid is asked for.
       const gridOn = this.options.gridOn?.() === true;
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts"].map((event) => `${event}=1`).join("&");
+      // `canvas`: its threads' canvases changing, and its drawing jobs, for the windows here (mark `canvas`; an older
+      // Inbox ignores the ask). Only while the canvas is on here: off, no window here could draw for its agents, and
+      // that machine would wait out each job for an answer that never comes.
+      const canvasOn = this.options.canvasOn?.() === true;
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -483,6 +507,7 @@ export class PeerLink {
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         lastByte = Date.now();
+        this.heardAt = lastByte;
         buffer += decoder.decode(chunk, { stream: true });
         let cut: number;
         while ((cut = buffer.indexOf("\n\n")) >= 0) {
@@ -495,6 +520,7 @@ export class PeerLink {
             helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
             if (this.cursor === null) this.cursor = helloCursor;
             wasOnline = true;
+            this.upSince = Date.now();
             this.setState("online");
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
@@ -529,6 +555,10 @@ export class PeerLink {
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
             this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
+          } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
+            // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
+            const data = JSON.parse(parsed.data) as Json;
+            if (data && typeof data === "object" && !Array.isArray(data)) this.options.onCanvas?.(parsed.event, data);
           }
         }
       }
@@ -537,6 +567,8 @@ export class PeerLink {
     } finally {
       clearInterval(watchdog);
       if (this.stream === abort) this.stream = null;
+      // No stream open now (a newer one keeps its own hello): the line is not known to be up.
+      if (this.stream === null) this.upSince = null;
     }
     if (silent) return "no heartbeat for 20 s";
     if (this.redial) {

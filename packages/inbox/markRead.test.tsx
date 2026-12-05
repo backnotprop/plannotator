@@ -22,7 +22,9 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
+import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -200,7 +202,7 @@ const press = (key: string, target: EventTarget = document.body) =>
 
 // The read actions live in the thread header's ⋯ More (the owner, 2026-11-11), not as a button in the bar.
 const more = (el: HTMLElement) => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!;
-const READ_ITEMS = '[data-thread-read-item], [data-thread-move-back-item], [data-thread-unread-item]';
+const READ_ITEMS = '[data-thread-read-item], [data-thread-unread-item]';
 async function openMore(el: HTMLElement): Promise<HTMLElement> {
   await until(() => el.querySelector('section.ib-pane [data-thread-more]') !== null, 'the header ⋯');
   await act(async () => more(el).click());
@@ -214,8 +216,11 @@ async function readItems(el: HTMLElement): Promise<string[]> {
   await until(() => document.querySelector('[data-thread-menu]') === null, 'the ⋯ menu shut');
   return labels;
 }
-/** Whether the open thread is marked read: its ⋯ offers Move back to the top. */
-const markedRead = async (el: HTMLElement) => (await readItems(el)).includes('Move back to the top');
+/** Whether the open thread (one whose questions wait) is marked read: its ⋯ offers Mark unread and no Mark read. */
+const markedRead = async (el: HTMLElement) => {
+  const items = await readItems(el);
+  return items.includes('Mark unread') && !items.includes('Mark read');
+};
 /** Choose a read action in the ⋯ menu (`[data-thread-read-item]` and so on). */
 async function chooseRead(el: HTMLElement, selector: string) {
   const item = (await openMore(el)).querySelector<HTMLElement>(selector)!;
@@ -278,7 +283,7 @@ test.skipIf(!hasDom)('words only: Keep open by default; the Send leaves the ques
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
   const mine = await personMessages(ids.stopped);
   expect(mine.map((m) => m.body)).toEqual([
-    "Thinking about it.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox.",
+    `Thinking about it.\n\nNo questions answered yet; all 2 are still open. Don't re-ask them; the person will answer in the Inbox. ${inboxStillOpenRevise(2)}`,
   ]);
   // Nothing was answered: the thread still waits on the person.
   expect(await serverSection(ids.stopped)).toBe('stopped');
@@ -298,8 +303,8 @@ test.skipIf(!hasDom)('a pick never turns the default to skip (approval "inbox-ex
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   const reply = posted.find((p) => p.path.endsWith('/reply'))!;
   expect(reply.body.skip).toBeUndefined();
-  expect((await personMessages(ids.stopped))[0]!.body).toContain(
-    "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.",
+  expect((await personMessages(ids.stopped))[0]!.body.split("\n")).toContain(
+    "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
   );
   expect((reply.body.questions as unknown[]).length).toBe(1);
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['sent', 'open']);
@@ -312,9 +317,9 @@ test.skipIf(!hasDom)('E marks the open thread read; a stopped thread warns with 
 
   press('e');
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${ids.stopped}/read`, 'the Mark read');
-  await until(() => markedRead(el), 'Move back in ⋯');
-  // The line under the header waits for the write and its reads, so it shows whole.
-  await until(() => el.querySelector('[data-read-line]')?.textContent?.includes('2 questions were closed unanswered') === true, 'the read line');
+  await until(() => markedRead(el), 'Mark unread alone in ⋯');
+  // A thread marked read draws no bar of its own (the owner, 2026-12-01): the way back is ⋯'s Mark unread.
+  expect(el.querySelector('section.ib-pane')!.textContent).not.toContain('It stays out of the top');
   const toast = document.querySelector('[data-inbox-toast]') as HTMLElement;
   expect(toast.querySelector('.ib-tlead')?.textContent).toBe('Marked read');
   expect(toast.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
@@ -365,23 +370,27 @@ test.skipIf(!hasDom)('the header has no full-screen or read button; ⋯ More (wh
   expect(head.querySelectorAll('.ib-vsep').length).toBe(1);
 });
 
-test.skipIf(!hasDom)('⋯ Move back to the top moves it back; the toast Undo does the same', async () => {
+test.skipIf(!hasDom)('the toast Undo moves a Mark read back; on a thread marked read ⋯ has no Move back, and its Mark unread brings the thread back to the top', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
   const last = () => posted.at(-1)?.path;
   const read = `/api/inbox/threads/${ids.stopped}/read`;
   const unread = `/api/inbox/threads/${ids.stopped}/unread`;
-  await chooseRead(el, '[data-thread-read-item]');
-  await until(() => last() === read, 'Read');
-  await until(() => markedRead(el), 'Move back in ⋯');
-  await chooseRead(el, '[data-thread-move-back-item]');
-  await until(() => last() === unread, 'Mark read again');
-  await until(async () => !(await markedRead(el)), 'Mark read in ⋯ again');
   await chooseRead(el, '[data-thread-read-item]');
   await until(() => document.querySelector('[data-toast-undo]') !== null && last() === read, 'the toast');
   act(() => (document.querySelector('[data-toast-undo]') as HTMLButtonElement).click());
   await until(() => last() === unread, 'Undo');
   await until(async () => !(await markedRead(el)), 'Mark read in ⋯ after Undo');
   expect(await serverSection(ids.stopped)).toBe('stopped');
+
+  await chooseRead(el, '[data-thread-read-item]');
+  await until(() => last() === read, 'Read');
+  await until(() => markedRead(el), 'Mark unread alone in ⋯');
+  expect(await readItems(el)).toEqual(['Mark unread']);
+  await chooseRead(el, '[data-thread-unread-item]');
+  await until(() => last() === `/api/inbox/threads/${ids.stopped}/mark-unread`, 'Mark unread');
+  // The Mark read no longer stands: its questions reopen and the thread is back on top.
+  await until(async () => (await serverSection(ids.stopped)) === 'stopped', 'back in Stopped');
+  expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
 }, 15_000);
 
 test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no longer undoes, and focus goes back where it was", async () => {
@@ -397,10 +406,9 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
   expect(close.getAttribute('aria-label')).toBe('Dismiss');
   // Tabbed onto the ×, then pressed: the toast goes, focus returns to the ⋯ that marked it read (never the page body).
   act(() => close.focus());
-  expect(document.activeElement).toBe(close);
   act(() => close.click());
   expect(document.querySelector('[data-inbox-toast]')).toBeNull();
-  expect(document.activeElement === more(el)).toBe(true);
+  expectFocusOn(more(el), 'the thread ⋯ button');
   // Closing never undoes, and Z has nothing left to undo.
   const before = posted.length;
   press('z');
@@ -553,7 +561,7 @@ test.skipIf(!hasDom)('one session, words only (Keep open by default): the words 
   // The reply the session gets (on its update) still says its question is open.
   const mine = await personMessages(ids.same);
   expect(mine.map((m) => [m.reply_to, m.body])).toEqual([
-    [ids.sameUpdate, "Still deciding.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox."],
+    [ids.sameUpdate, `Still deciding.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`],
   ]);
 });
 

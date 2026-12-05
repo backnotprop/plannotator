@@ -22,6 +22,7 @@ import type { BulkWrites } from './bulkWrites';
 import * as format from './format';
 import { filterListSections, NO_LIST_FILTER } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -343,7 +344,7 @@ test.skipIf(!hasDom)('after Unarchive, keyboard focus goes to the next row, and 
   expect(document.activeElement?.getAttribute('data-thread-id')).toBe('arc_1');
   unarchive('arc_1');
   await settle();
-  expect(document.activeElement).toBe(band());
+  expectFocusOn(band(), "the Archived group's header");
 });
 
 test.skipIf(!hasDom)("with machines linked, this Inbox's rows draw before a slow machine answers", async () => {

@@ -196,7 +196,7 @@ test.skipIf(!hasDom)("a tile's ⋯: the linked machine's file keeps Open as, Dow
   };
 
   const far = await open(farPlan);
-  expect(labelsOf(far)).toEqual(['Open side by side', 'Open full screen', 'Download', 'Copy path']);
+  expect(labelsOf(far)).toEqual(['Download', 'Open side by side', 'Open full screen', 'Copy path']);
   expect(itemsIn(far)).toEqual(['copy-path']);
   // Download still works across machines: through the forward.
   expect(far.querySelector<HTMLAnchorElement>('[data-tile-download]')!.getAttribute('href')).toBe(`/api/inbox/m/${OTHER}/attachments/${farPlan.id}/download`);
@@ -204,7 +204,7 @@ test.skipIf(!hasDom)("a tile's ⋯: the linked machine's file keeps Open as, Dow
 
   const here = await open(plan);
   await until(() => here.querySelector('[data-open-in-item="vscode"]') !== null, 'the apps in the list');
-  expect(labelsOf(here)).toEqual(['Open side by side', 'Open full screen', 'Download', 'VS Code', 'Default app', 'Finder', 'Copy path']);
+  expect(labelsOf(here)).toEqual(['Download', 'Open side by side', 'Open full screen', 'VS Code', 'Default app', 'Finder', 'Copy path']);
 });
 
 test.skipIf(!hasDom)("over the tailnet this computer's file has Copy path too (no server call), and a phone's full screen ⋯ lists it", async () => {

@@ -7,6 +7,7 @@ import { ReviewStateProvider, type ReviewState } from '../dock/ReviewStateContex
 import { buildPRArtifacts } from '../utils/prArtifacts';
 import { artifactContentProxyUrl } from '../dock/panels/artifactDocument';
 import { mediaArtifact } from '../utils/prMediaTarget';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -179,7 +180,7 @@ describe.if(hasDom)('PR text pictures and videos open in Artifacts (DOM)', () =>
     const row = host.querySelector<HTMLElement>(`[data-artifact-row="${idOf(CLIP)}"]`)!;
     expect(row).not.toBeNull();
     expect(row.getAttribute('aria-current')).toBe('true');
-    expect(document.activeElement).toBe(row);
+    expectFocusOn(row, 'the clicked item\'s row');
     expect(host.querySelector('video')).not.toBeNull();
     expect(onPRArtifactFocusHandled.mock.calls).toEqual([[7]]);
   });

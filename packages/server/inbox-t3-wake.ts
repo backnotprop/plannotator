@@ -203,6 +203,7 @@ export function createInboxT3Wake(options: {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   /** How the wake reaches T3 (tests pass a scripted one). Default: T3's MCP over HTTP. */
   connect?: T3Connect;
   /** T3 on this machine, tried before any grant (inbox-t3-local.ts). */
@@ -603,6 +604,10 @@ export function createInboxT3Wake(options: {
       // The mod's to deliver while T3 here runs: looked at again as soon as T3 stops.
       if (skipped.length > 0 && local?.installed() && local.running()) awaitStopped();
       for (const item of [...held, ...work]) pendingKeys.add(keyOf(item, session));
+      if (options.hold?.(session)) {
+        for (const item of work) waitOf(item, session, null);
+        continue;
+      }
       for (const item of held) {
         // A send that may have gone: this wake's alone, saved in the window until the thread is read back.
         checking.add(keyOf(item, session));
@@ -769,7 +774,8 @@ export function createInboxT3Wake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.author.host !== INBOX_T3_HOST || !isT3ThreadId(message.author.session)) return;
       sweptSessions().add(message.author.session);
       if (message.wakes === true) knownSessions().add(message.author.session);

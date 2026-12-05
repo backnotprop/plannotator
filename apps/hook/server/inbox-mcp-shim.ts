@@ -53,6 +53,7 @@
 import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
+  INBOX_ANTIGRAVITY_PRINT_META_KEY,
   antigravityConversationOfCall,
   isAntigravityConversationId,
   INBOX_CODEX_HOST,
@@ -67,6 +68,9 @@ import {
   INBOX_T3_HOST,
   INBOX_T3_NAME,
   INBOX_T3_THREAD_ENV,
+  INBOX_VIBE_HOST,
+  INBOX_VIBE_NAME,
+  INBOX_VIBE_SESSION_ENV,
   INBOX_WAKING_HOSTS,
   codexThreadOfCall,
   inboxId,
@@ -81,7 +85,8 @@ import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@p
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_LINE, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -123,6 +128,8 @@ export interface InboxHostSession {
  * `isT3ThreadId`); then
  * `PI_SESSION_ID`, which Pi sets on each bash tool call; then
  * `CODEX_THREAD_ID`, which Codex sets in the commands its shell runs; Qwen's;
+ * `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
  * `plannotator inbox call`). Anything
@@ -162,6 +169,8 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isQwenSessionId(qwen)) return { host: INBOX_QWEN_HOST, session: qwen, name: INBOX_QWEN_NAME };
   const muse = env[INBOX_MUSE_SESSION_ENV];
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
+  const vibe = env[INBOX_VIBE_SESSION_ENV];
+  if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
   // DeepSeek Harness sets DSH_SESSION_ID with DSH_SHELL=1 in every model shell. Only there: the person's own
   // terminal in DSH Web gets DSH_SESSION_ID without DSH_SHELL, and whatever runs in it is not that session.
   // Last, and only when no other agent's marker is there: every process started from a DSH shell inherits
@@ -451,6 +460,12 @@ export interface InboxMcpShimOptions {
    * starts or reaches the Inbox.
    */
   t3EntryIdle?: boolean;
+  startOff?: boolean;
+  /**
+   * Whether an agy print run (`agy -p`) is above this process (`agyPrintRunAbove`), asked once, at the first call
+   * from an Antigravity CLI conversation (`markAgyPrintRun`). Absent: never.
+   */
+  agyPrint?: () => boolean;
   /** Default: process stdin / stdout. */
   input?: ReadableStream<Uint8Array>;
   write?: (line: string) => void;
@@ -539,9 +554,22 @@ function adoptsHostSession(hostSession: Partial<InboxHostSession>, agentHost: un
   return hostSession.host === INBOX_T3_HOST && agentHost === "claude-code";
 }
 
+/**
+ * A `tools/call` from an Antigravity CLI conversation inside an agy print run carries INBOX_ANTIGRAVITY_PRINT_META_KEY:
+ * that run ends after its turn, so the Inbox never tells it to hand over and never says the person must link it.
+ * `printRun` is read only for such a call.
+ */
+export function markAgyPrintRun(message: JsonRpc, printRun: (() => boolean) | undefined): JsonRpc {
+  if (message.method !== "tools/call" || !message.params || !printRun) return message;
+  const meta = message.params._meta;
+  if (antigravityConversationOfCall(meta)?.product !== "cli" || !printRun()) return message;
+  return { ...message, params: { ...message.params, _meta: { ...(meta as Record<string, unknown>), [INBOX_ANTIGRAVITY_PRINT_META_KEY]: true } } };
+}
+
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";
+const METHOD_NOT_FOUND = "Method not found";
 
 /**
  * An entry added with `--t3` that runs outside a T3 Code thread: no
@@ -603,6 +631,9 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
   let negotiatedVersion: string | null = null;
   /** The MCP client's name, from its `initialize` (Codex: `codex-mcp-client`). */
   let clientName: string | null = null;
+  // Asked once: the processes above the shim do not change while it runs.
+  let printRun: boolean | null = null;
+  const agyPrint = options.agyPrint ? () => (printRun ??= options.agyPrint!()) : undefined;
 
   const entry = async (): Promise<InboxRegistryEntry> => {
     const status = await inboxStatus(options.dataDir, 1500);
@@ -616,6 +647,11 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       message = JSON.parse(raw) as JsonRpc;
     } catch {
       write(rpcError(null, "Parse error", -32700));
+      return;
+    }
+    if (options.startOff) {
+      const reply = toolessReply(message, METHOD_NOT_FOUND);
+      if (reply) write(reply);
       return;
     }
     // Until the person turns the Inbox on here (turned-on.ts): no tools, and a call gets the one line.
@@ -635,7 +671,11 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       message?.method === "tools/call"
         ? inboxShimCallSession(hostSession, inboxClaudeCallSession(inboxCallHostSession(hostSession, options.qwen, message.params?._meta, clientName), options.claude, clientName), options.piParent)
         : hostSession;
-    const outgoing = fillInboxToolArguments(message, options.cwd, own, callHost, clientName, options.sessionProject);
+    if (message?.method === "tools/call" && callHost && inboxOffRefuses({ action: message.params?.name }) && isInboxSessionOffOnFile(options.dataDir, callHost.session)) {
+      if (isRequest) write(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, result: { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true } }));
+      return;
+    }
+    const outgoing = markAgyPrintRun(fillInboxToolArguments(message, options.cwd, own, callHost, clientName, options.sessionProject), agyPrint);
     let target: InboxRegistryEntry;
     try {
       target = await entry();

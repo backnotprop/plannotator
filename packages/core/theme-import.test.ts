@@ -115,6 +115,19 @@ describe('VS Code', () => {
   test('the JSON-with-comments reader leaves strings alone', () => {
     expect(parseJsonc('{ "a": "x // y, }", /* c */ "b": [1, 2,], // d\n }')).toEqual({ a: 'x // y, }', b: [1, 2] });
   });
+
+  test('a trailing comma is dropped across any mix of comments; a comma before more values is kept', () => {
+    expect(parseJsonc('{ "a": 1, /* x */ // y\n /** z **/ }')).toEqual({ a: 1 });
+    expect(parseJsonc('[1, /* a */ /* b */\n]')).toEqual([1]);
+    expect(parseJsonc('[1, /* a */ 2 /* b */ ]')).toEqual([1, 2]);
+    expect(parseJsonc('{ "a": 1, /* x */ "b": 2 /* y */ }')).toEqual({ a: 1, b: 2 });
+  });
+
+  test('many comments after a comma, with a value next, finish quickly', () => {
+    const started = performance.now();
+    expect(parseJsonc('[1,' + '/**/'.repeat(28) + '2]')).toEqual([1, 2]);
+    expect(performance.now() - started).toBeLessThan(1000);
+  }, 20_000);
 });
 
 describe('surfaces', () => {
