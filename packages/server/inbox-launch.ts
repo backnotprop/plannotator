@@ -910,6 +910,25 @@ export function createInboxLaunch(options: {
     }
   };
 
+  /**
+   * A Codex started as an Orca chat (no mod there names the chat, as Claude Code's does): its first prompt names the
+   * message, and the chat's Codex reads it and answers as its own Codex thread. Once that thread wrote in the launch's
+   * thread (`t3WriterOf`, as a Codex started in T3 Code is found), the root, and what the person wrote to the chat
+   * meanwhile, move to that thread, delivered (it read the message to answer it), and the Codex wake takes the replies.
+   * Orca's id stays the launch's `session_ref`. Once per launch: a root already delivered or moved is left as it is.
+   */
+  const orcaWrote = (root: InboxMessage): void => {
+    const launch = root.launch;
+    if (!launch || launch.deleted_at || launch.agent === "claude-code" || !inboxLaunchInOrca(launch) || !launch.session_ref) return;
+    if (root.to?.host !== orca.agent || root.to.session !== launch.session_ref || root.delivery) return;
+    const writer = t3WriterOf(root);
+    if (!writer || writer.host !== launch.agent) return;
+    store.settleLaunch(root.id, { to: { host: writer.host, session: writer.session }, session_ref: launch.session_ref, rebind: true, delivered: true });
+    startLog(launch.id, `Orca chat ${launch.session_ref}: its ${writer.host} session ${writer.session} wrote in the thread; the message is that session's`);
+    log(`Inbox launch ${launch.id}: Orca chat ${launch.session_ref} is ${writer.host} ${writer.session}`);
+    options.onChange();
+  };
+
   /** It runs (or starts) in T3 Code or Orca: the Inbox can neither stop it nor start it again. */
   const isAppOwned = (launch: InboxLaunchRecord): boolean => inboxLaunchInT3(launch) || inboxLaunchInOrca(launch);
 
@@ -1020,7 +1039,8 @@ export function createInboxLaunch(options: {
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
-      connector: host.connector,
+      // In Orca the chat's agent reaches the Inbox as it does from the background (a Codex through its Inbox MCP server).
+      connector: host === orca && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]!.connector : host.connector,
       restartable: !isAppOwned(launch),
       // In Rex its tab is the way in: no command opens it elsewhere.
       attachCommand: inRex ? null : host.attach(launch),
@@ -1344,7 +1364,7 @@ export function createInboxLaunch(options: {
       // In T3 Code the agent is still the person's own: a folder it doesn't trust yet (a clone that brings hooks) waits
       // for its Trust folder, as its own start, or Rex's, would (decision 4a). Trust folder starts it again.
       const unTrusted = isAppHost(host) && !viaRex && !trustHostOf(launch, host).trusts(launch.folder);
-      let result = held ? { ok: false as const, ...held } : (viaRex ?? (adopted ? await adopt(adopted, host) : unTrusted ? { ok: false as const, code: "untrusted" as const, text: `${launch.folder} isn't a trusted folder yet.` } : await host.start(launch, { name, login, ...(firstTurn !== undefined ? { firstTurn } : {}), ...(host === t3 && t3WriterOf(store.message(root.id) ?? root) ? { wrote: true } : {}) })));
+      let result = held ? { ok: false as const, ...held } : (viaRex ?? (adopted ? await adopt(adopted, host) : unTrusted ? { ok: false as const, code: "untrusted" as const, text: `${launch.folder} isn't a trusted folder yet.` } : await host.start(launch, { name, login, ...(firstTurn !== undefined ? { firstTurn } : {}), ...(host === t3 && t3WriterOf(store.message(root.id) ?? root) ? { wrote: true } : {}), ...(host === orca ? { message: root.id } : {}) })));
       // T3 Code not open here, or it said no (it made nothing): the agent's own host starts it in the background, and
       // the line says why, as for Rex.
       let used = host;
@@ -1401,6 +1421,8 @@ export function createInboxLaunch(options: {
         // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
         // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
         if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
+        // A chat's Codex that wrote before this settled (a slow start and Try again) is linked here too.
+        if (used === orca) orcaWrote(store.message(root.id) ?? root);
       } else store.settleLaunch(root.id, { error: { code: result.code, text: result.text, at: new Date(now()).toISOString() }, ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}) });
       log(`Inbox launch ${launch.id}: ${result.ok ? `started ${result.ref}` : `did not start (${result.code})`}`);
     } catch (error) {
@@ -1864,6 +1886,8 @@ ${result.text}`);
       if (waits.size > 0) for (const root of roots()) if (root.to && waits.has(root.to.session)) queueMicrotask(() => maybeRespawn(store.message(root.id) ?? root));
       return;
     }
+    // An agent's words in a launched thread: a Codex chat in Orca may have answered its message (`orcaWrote`).
+    if (message.author.kind === "agent") for (const root of launchesOf(message.thread_id)) queueMicrotask(() => orcaWrote(store.message(root.id) ?? root));
     if (message.author.kind !== "person" || message.id === message.thread_id || message.delivery) return;
     const run = store.scheduledRunOf(message.thread_id);
     for (const root of [...launchesOf(message.thread_id), ...(run ? [run] : [])]) if (root.id !== message.id) queueMicrotask(() => maybeRespawn(store.message(root.id) ?? root));
@@ -3030,7 +3054,8 @@ ${result.text}`);
       if (!Object.hasOwn(hosts, agent)) return "queue";
       const host = hosts[agent]!;
       if (!host.deliver) return "queue";
-      const ofSession = roots().filter((m) => m.launch!.agent === agent && m.to?.host === agent && m.to.session === session && m.launch!.session_ref);
+      // A Codex thread an Orca chat runs (`orcaWrote`) is Orca's, not the background host's: the wake's own way.
+      const ofSession = roots().filter((m) => m.launch!.agent === agent && m.to?.host === agent && m.to.session === session && m.launch!.session_ref && !inboxLaunchInOrca(m.launch!));
       const root = ofSession.find((m) => !m.launch!.deleted_at) ?? ofSession[0];
       if (!root) return "queue";
       const launch = root.launch!;
