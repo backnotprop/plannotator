@@ -217,6 +217,22 @@ test.skipIf(!hasDom)('another Markdown file opened in the same pane keeps its ca
   expect(card()?.querySelector('[data-ref-card-title]')?.textContent).toContain('Retry the upload on a dropped socket');
 });
 
+test.skipIf(!hasDom)("a pinned or open card goes when another Markdown file replaces the one under it", async () => {
+  await openPane(notes);
+  await click(ref(ISSUE)!);
+  expect(card()?.hasAttribute('data-ref-card-pinned')).toBe(true);
+  await act(async () => root!.render(pane(plan)));
+  await settle(50);
+  await shown();
+  expect(card()).toBeNull();
+  await rest(ref(PR)!);
+  expect(card()).not.toBeNull();
+  await act(async () => root!.render(pane(notes)));
+  await settle(50);
+  await shown();
+  expect(card()).toBeNull();
+});
+
 test.skipIf(!hasDom)('a plain-text file draws no cards', async () => {
   await openPane(log);
   const a = host!.querySelector<HTMLAnchorElement>(`[data-attachment-pane] a[href="${PR}"]`);
