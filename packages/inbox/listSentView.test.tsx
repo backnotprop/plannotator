@@ -1,11 +1,11 @@
 /**
- * "Show last sent", a view of the list beside Recent activity (listSentView.ts; the bar components/SentViewBar.tsx; the
+ * "Last sent", a view of the list beside Recent activity (listSentView.ts; the bar components/ViewSwitchBar.tsx; the
  * menu's row components/ListFilter.tsx), through the window's own wiring: app/useListView.ts `useListShown`, which App
  * reads, drawn by the real InboxList with its real filter button.
  *
  * What this catches: the menu row missing, moved from under Recent activity, given a count or a tick, or the menu left
  * open after it; the list left in its groups, or a thread the person never sent anything in kept; the order not by
- * the last send; a row's preview still the thread's latest message (or a "You:" on it), or its time still the
+ * the last send; a row's preview still the thread's latest message (or a "You:" on it), also for a send with no line, or its time still the
  * thread's own; Done or Escape not leaving the view, or the rows not coming back as they were; the two views shown
  * together; a real filter that stops applying under it; no empty line when nothing was ever sent.
  *
@@ -195,8 +195,11 @@ async function press(target: HTMLElement) {
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const funnel = () => $('.ib-lhead [data-list-filter]')!;
 const menu = () => $('[data-list-filter-menu]');
-const sentBar = () => $('[data-sent-view]');
-const recentBar = () => $('[data-recent-view]');
+/** The views' bar (ViewSwitchBar.tsx) with Last sent, or Recent activity, the one on. */
+const barWith = (key: string) => $(`[data-view-switch] [data-view-switch-to="${key}"][aria-pressed="true"]`)?.closest<HTMLElement>('[data-view-switch]') ?? null;
+const sentBar = () => barWith('sent');
+const recentBar = () => barWith('recent');
+const done = () => $('[data-view-switch-done]')!;
 const rowIds = () => [...new Set([...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((n) => n.getAttribute('data-thread-id')))];
 const bands = () => [...host!.querySelectorAll('.ib-lbody .ib-band')].map((n) => n.closest('[data-section-id]')!.getAttribute('data-section-id'));
 const menuWords = () => [...menu()!.querySelectorAll('.ib-pmi')].map((n) => n.querySelector('.ib-pmi-l')?.textContent ?? '');
@@ -209,20 +212,21 @@ async function turnOn() {
   await press($('[data-list-filter-menu] [data-list-filter-sent]')!);
 }
 
-describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s sibling', () => {
-  test('its menu row sits right under Recent activity with no count and no tick; a pick closes the menu and shows the bar', async () => {
+describe.skipIf(!hasDom)('Last sent: a view of the list, Recent activity\'s sibling', () => {
+  test('its menu row sits right under Recent activity with no count, unticked while off; a pick closes the menu and shows the bar; ticked while on', async () => {
     draw();
     await press(funnel());
     const words = menuWords();
-    expect(words.indexOf('Show last sent')).toBe(words.indexOf('Recent activity') + 1);
+    expect(words.indexOf('Last sent')).toBe(words.indexOf('Recent activity') + 1);
     const sentRow = $('[data-list-filter-menu] [data-list-filter-sent]')!;
     expect(sentRow.querySelector('.ib-pmi-n')).toBeNull();
     expect(sentRow.querySelector('.ib-pc-tick svg')).toBeNull();
     await press(sentRow);
     expect(menu()).toBeNull();
-    expect(sentBar()?.querySelector('.ib-rview-t')?.textContent).toBe('Last sent');
-    expect(sentBar()?.querySelector('.ib-rview-note')?.textContent).toBe('· threads you wrote in, newest first');
-    expect(sentBar()?.querySelector('[data-sent-view-done]')?.getAttribute('aria-label')).toBe('Done, leave Last sent');
+    expect(sentBar()).not.toBeNull();
+    expect(done().getAttribute('aria-label')).toBe('Done, leave Last sent');
+    await press(funnel());
+    expect($('[data-list-filter-menu] [data-list-filter-sent]')?.getAttribute('aria-checked')).toBe('true');
   });
 
   test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew", async () => {
@@ -240,7 +244,7 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     // Turned on again after Done: said again.
-    await act(async () => $('[data-sent-view-done]')!.click());
+    await act(async () => done().click());
     await turnOn();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toContain('Last sent');
@@ -263,10 +267,21 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
     expect(host!.querySelector('.ib-lbody .ib-u[data-thread-id="t-ledger"], .ib-lbody [data-thread-id="t-ledger"].ib-u')).toBeNull();
   });
 
+  test("a send with no line of its own shows no preview while the view is on, never the agent's later words; off, the row's own", async () => {
+    // An older linked Inbox's row for a reply that only carried comments: the send is there, its line is empty.
+    latest = { ...SENT, sections: [{ id: 'sent', label: 'Sent', threads: [row('t-ledger', 'ledger', 'sent', { last: 1, sent: { ago: 3, text: '' } })] }] } as unknown as ListModel;
+    draw();
+    expect(previewIn('t-ledger')).toBe('Agent words in t-ledger');
+    await turnOn();
+    expect(rowIds()).toEqual(['t-ledger']);
+    expect(previewIn('t-ledger')).toBeNull();
+    expect(timeIn('t-ledger')).toContain(shortTime(hoursAgo(3)));
+  });
+
   test('Done leaves it: the groups, every thread and their own previews come back, focus on the funnel', async () => {
     draw();
     await turnOn();
-    await act(async () => $('[data-sent-view-done]')!.click());
+    await act(async () => done().click());
     expect(sentBar()).toBeNull();
     expect(bands()).toEqual(['waiting', 'sent']);
     expect(rowIds()).toEqual(['t-harbor', 't-fern', 't-ledger', 't-quill']);
@@ -294,11 +309,12 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
   test('a real filter keeps applying under it, and leaving the list for another place ends it', async () => {
     draw();
     await press(funnel());
-    await press($('[data-list-filter-menu] [data-list-filter-not-seen]')!);
+    await press($('[data-list-filter-menu] [data-list-filter-project="prj_harbor"]')!);
+    await press($('[data-list-filter-menu] [data-list-filter-project="prj_fern-api"]')!);
     await act(async () => void menu()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     await settle();
     await turnOn();
-    // Not seen keeps harbor's and fern-api's; fern-api's never had a send.
+    // The two picks keep harbor's and fern-api's; fern-api's never had a send.
     expect(rowIds()).toEqual(['t-harbor']);
     draw({ ...INBOX, project: 'prj_harbor' });
     expect(sentBar()).toBeNull();
@@ -319,7 +335,7 @@ describe.skipIf(!hasDom)('Show last sent: a view of the list, Recent activity\'s
       else act(() => showSentView(listPlaceOf(route)!));
       expect(previewIn('t-harbor')).toBe('Rotate the read-only keys first.');
       expect(previewIn('t-ledger')).toBe('Match the bank lines first.');
-      if (form === 'narrow') await act(async () => $('[data-sent-view-done]')!.click());
+      if (form === 'narrow') await act(async () => done().click());
       else act(() => leaveSentView());
       expect(rowEl('t-harbor').querySelector(line3)).toBeNull();
       expect(previewIn('t-harbor')).toBeNull();

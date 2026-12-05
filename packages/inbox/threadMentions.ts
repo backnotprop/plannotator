@@ -19,7 +19,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { inboxThreadMentionWords, remapReplyMentions, standingReplyMentions, type InboxThreadMentionReach } from '@plannotator/core/inbox-thread-mention';
-import type { InboxReplyDraft, InboxReplyMention } from '@plannotator/core/inbox-types';
+import { inboxHashtagMayFollow, type InboxReplyDraft, type InboxReplyMention } from '@plannotator/core/inbox-types';
 import { readRoute } from './app/route';
 import { writeRoute } from './app/writeRoute';
 import { linkedMachineFacts, machineOf, selfMachineId, selfMachineName } from './inboxUrl';
@@ -86,6 +86,9 @@ export function mentionReadable(threadId: string, mention: { machine?: string | 
   return mentionReach(threadId, mention) === true;
 }
 
+/** What a typed pick sits right before, with no space: the pairs of `inboxHashtagMayFollow`'s openers, and a sentence's marks. */
+const CLOSING = /[)\]}"'”’»*_~）」』】〉》〕.,;:!?]/u;
+
 /** A drop never splits a word: an offset inside one moves to its end. */
 export function snapToWordEnd(text: string, offset: number): number {
   let at = Math.max(0, Math.min(offset, text.length));
@@ -95,15 +98,16 @@ export function snapToWordEnd(text: string, offset: number): number {
 
 /**
  * The words with labels put in at `offset` (several are comma separated), with the spaces the spot needs: one before
- * unless it follows a space or starts the words, one after unless a space already follows. `caret`: just after them;
- * `starts`: where each label starts in the new words.
+ * unless it follows a space or starts the words, one after unless a space already follows. `typed` (the `[[` picker's
+ * pick, typed where it stands): no space after opening punctuation a `#` tag may follow, and none before closing
+ * punctuation, so "([[Ship)" becomes "(Shipping)". `caret`: just after them; `starts`: where each label starts.
  */
-export function withMentionsAt(text: string, offset: number, labels: readonly string[]): { text: string; caret: number; insert: string; at: number; starts: number[] } {
+export function withMentionsAt(text: string, offset: number, labels: readonly string[], typed = false): { text: string; caret: number; insert: string; at: number; starts: number[] } {
   const at = Math.max(0, Math.min(offset, text.length));
   const before = text[at - 1];
   const after = text[at];
-  const lead = before !== undefined && !/\s/.test(before) ? ' ' : '';
-  const trail = after !== undefined && /\s/.test(after) ? '' : ' ';
+  const lead = before !== undefined && !/\s/.test(before) && !(typed && inboxHashtagMayFollow(before)) ? ' ' : '';
+  const trail = after !== undefined && (/\s/.test(after) || (typed && CLOSING.test(after))) ? '' : ' ';
   const insert = `${lead}${labels.join(', ')}${trail}`;
   const starts: number[] = [];
   let next = at + lead.length;

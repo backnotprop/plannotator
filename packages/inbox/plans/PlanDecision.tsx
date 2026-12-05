@@ -19,6 +19,7 @@ import { whenWords } from '@plannotator/ui/components/frame';
 import { Icon, type IconName } from '../icons';
 import { approvalTone, approvalWords, type PlanDecisionTone } from './words';
 import { DecisionMark } from './parts';
+import { mediumDateTime } from '@plannotator/core/inbox-format';
 
 /** What the mark and its card say. */
 export interface PlanDecisionInfo {
@@ -50,10 +51,7 @@ export function planDecisionInfo(o: { state: PlanApprovalState; head: number; de
 /** How long after a card closes focus landing on the mark is the card handing it back (Base UI's return focus). */
 const PLAN_DECISION_RETURN_MS = 500;
 
-const fullDate = (iso: string) => {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? iso : at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-};
+const fullDate = (iso: string) => mediumDateTime(iso) || iso;
 
 export function PlanDecisionMark({ info, phone }: { info: PlanDecisionInfo; phone?: boolean }) {
   const [open, setOpen] = useState(false);

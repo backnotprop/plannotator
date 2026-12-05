@@ -79,8 +79,8 @@ describe('the fact', () => {
     const now = new Date(2026, 10, 16, 15).getTime();
     expect(spaceDate(new Date(2026, 10, 16, 8).toISOString(), now)).toBe('Today');
     expect(spaceDate(new Date(2026, 10, 15, 23).toISOString(), now)).toBe('Yesterday');
-    expect(spaceDate(new Date(2026, 10, 2, 12).toISOString(), now)).toBe('Nov 2');
-    expect(spaceDate(new Date(2025, 10, 2, 12).toISOString(), now)).toBe('Nov 2, 2025');
+    expect(spaceDate(new Date(2026, 10, 2, 12).toISOString(), now, 'en-US')).toBe('Nov 2');
+    expect(spaceDate(new Date(2025, 10, 2, 12).toISOString(), now, 'en-US')).toBe('Nov 2, 2025');
   });
 });
 

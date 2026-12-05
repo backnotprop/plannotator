@@ -12,8 +12,11 @@ import type { FieldVoiceParts } from '../ComposerFieldBase';
 import type { VoiceMicButton, VoiceStatusLine } from '../VoiceMic';
 import type { VoiceHandle } from '../../voice';
 
+/**
+ * Who gets the reply. In a swarm thread with Swarm on, its `many` is the Inbox's swarm wiring
+ * (swarm/useThreadSwarm.tsx `useSwarmReply`): a tap on a row ticks or unticks it, under "Select all".
+ */
 export type { ReplyBoxRecipients, ReplyBoxSkills } from '@plannotator/ui/components/inbox-thread/reply';
-
 /** The reply's voice. Absent from the box: no microphone, no voice line, and no voice code loaded. */
 export interface ReplyBoxVoice extends SharedReplyBoxVoice {
   /** The box's voice session; `others.busy`: another take Send waits for (an Other answer's on a question card). */

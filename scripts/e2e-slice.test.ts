@@ -325,7 +325,7 @@ describe('the real rules', () => {
     const files = [...new Bun.Glob('tests/{e2e,helpers}/**/*.{ts,tsx,mjs}').scanSync({ cwd: repoRoot })].filter((f) => !/\.test\.tsx?$/.test(f));
     const sources = Object.fromEntries(files.map((f) => [f, readFileSync(join(repoRoot, f), 'utf8')]));
     const cases: [string, string[]][] = [
-      ['tests/e2e/inbox-board-reveal-seed.ts', ['tests/e2e/inbox-board-reveal.spec.ts', 'tests/e2e/inbox-checklist-reveal.spec.ts']],
+      ['tests/e2e/inbox-board-reveal-seed.ts', ['tests/e2e/inbox-board-reveal.spec.ts']],
       ['tests/e2e/inbox-snooze-intro-seed.ts', ['tests/e2e/inbox-snooze-intro.spec.ts']],
       ['tests/e2e/stale-page-inbox.ts', ['tests/e2e/inbox-stale-page-webkit.spec.ts']],
       ['tests/e2e/voice-inbox.ts', ['tests/e2e/inbox-voice.spec.ts']],

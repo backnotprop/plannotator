@@ -170,7 +170,6 @@
     });
     F.pulses = F.pulses.filter(function (p) { return F.clock - p.t0 < PULSE; });
     F.lit.forEach(function (l) { if (l.fade) { l.amt = clamp(l.amt + dt / l.fade * l.dir, 0, 1); if (l.amt === 0 || l.amt === 1) l.fade = 0; } });
-    if (F.director) F.director(F.clock);
   };
   Field.prototype.busy = function () {
     /* a head counts once it is moving (or about to: within 120 ms); one set to start later is waited for by a nap */
@@ -228,8 +227,8 @@
     try { F.step(dt); busy = F.busy(); if (busy || F.dirty) F.draw(); } catch (e) { F.off = true; F.g = null; F.last = 0; return; }
     /* at rest no frames at all: with a timed event ahead, one timeout wakes the clock for it; with none, the field
        sleeps until something outside (its observer, the shelf's beat) calls go(). This holds before a field has started
-       too (in view below its start ratio); a director (FAN's beat keeper) keeps frames only once its field has started. */
-    if (!busy && !(F.director && F.started)) {
+       too (in view below its start ratio). */
+    if (!busy) {
       F.last = 0;
       var ats = F.timers.map(function (t) { return t.at; }).concat(F.heads.map(function (h) { return h.t0; }));
       if (!ats.length) return;
@@ -243,6 +242,10 @@
     if (!this.nap) return;
     clearTimeout(this.nap); this.nap = 0;
     this.clock += Math.max(0, Math.min(this.napFor, performance.now() - this.napAt));
+  };
+  /* the field's time now, napping or not, read without ending the nap */
+  Field.prototype.now = function () {
+    return this.nap ? this.clock + clamp(performance.now() - this.napAt, 0, this.napFor) : this.clock;
   };
   Field.prototype.go = function () {
     if (STILL || this.off || !this.g || !this.seen || document.hidden) return;
@@ -332,13 +335,18 @@
     [["/assets/spaces/r8/agents/claude-colour.svg", "Claude Code"], ["/assets/spaces/r8/agents/codex-colour.png", "Codex"], ["/assets/spaces/r8/agents/pi-colour.svg", "Pi"],
      ["/assets/spaces/r8/agents/grok-bot.svg", "Grok Bot"], ["/assets/spaces/r8/agents/opencode-dark.svg", "OpenCode"]]
       .forEach(function (a) { mark(F, a[0], a[1]); });
-    /* one event every 3 s, a different track each time: out to an agent (violet), and two events later back (teal) */
-    var order = [1, 3, 0, 4, 2], k = 0, outQ = [];
+    /* one event at a time, a different track each time: out to an agent (violet), and two events later back (teal).
+       The next event comes GIT_REST after this one has finished (its head drained, its ring faded), so between
+       events the field rests and asks for no frames. */
+    var GIT_REST = 1500, order = [1, 3, 0, 4, 2], k = 0, outQ = [];
     function event() {
-      if (outQ.length >= 2) { var i = outQ.shift(), m = F.g.tracks[i].m; flash(F.marks[i]); F.pulse(m.x, m.y, COL.t, 19, 27); F.run(F.g.tracks[i], COL.t, -1); }
-      else { var j = order[k++ % order.length]; outQ.push(j);
-        F.run(F.g.tracks[j], COL.v, 1, function () { var m = F.g.tracks[j].m; flash(F.marks[j]); F.pulse(m.x, m.y, COL.v, 19, 27); }); }
-      F.at(3000, event);
+      var busyFor;
+      if (outQ.length >= 2) { var i = outQ.shift(), m = F.g.tracks[i].m; flash(F.marks[i]); F.pulse(m.x, m.y, COL.t, 19, 27);
+        busyFor = Math.max(PULSE, F.run(F.g.tracks[i], COL.t, -1).dur); }
+      else { var j = order[k++ % order.length], tj = F.g.tracks[j]; outQ.push(j);
+        var h = F.run(tj, COL.v, 1, function () { var m = F.g.tracks[j].m; flash(F.marks[j]); F.pulse(m.x, m.y, COL.v, 19, 27); });
+        busyFor = Math.max(h.dur, solveArrive(tj) + PULSE); }
+      F.at(busyFor + GIT_REST, event);
     }
     F.onStart = function () { F.at(BUILD + 150, event); };
     F.still = function () { var h = F.run(F.g.tracks[1], COL.v, 1); h.frozen = F.g.tracks[1].len * 0.58; F.draw(); };
@@ -453,14 +461,23 @@
       if (k % 4 === 3) { var f = F.g.tracks[4 + (feed++ % 2)]; F.run(f, COL.t, 1); }
       k++;
     }
-    /* the beat is the shelf's own: each time the document card changes (every 2.5 s), the next card sends */
-    var lastBeat = -1e9, thumb = fanf.querySelector('.shf-thumb[data-cycle="docs"]');
+    /* the beat is the shelf's own: each time the document card changes (every 2.5 s), the next card sends.
+       A change that comes while the field rests reads its time with now() (the nap is not ended for a change
+       that is too early), and a send ends the nap so it is drawn at once. */
+    var FAN_EVERY = 3200, lastBeat = -1e9, thumb = fanf.querySelector('.shf-thumb[data-cycle="docs"]');
     if (thumb && !STILL) new MutationObserver(function () {
-      if (!F.g || !F.started || F.clock - F.buildAt < BUILD || F.clock - lastBeat < 1500) return;
-      lastBeat = F.clock; beat(); F.go();
+      if (!F.g || !F.started || !F.seen || document.hidden) return;
+      var now = F.now();
+      if (now - F.buildAt < BUILD || now - lastBeat < 1500) return;
+      F.wake(); lastBeat = F.clock; beat(); F.go();
     }).observe(thumb, { subtree: true, attributes: true, attributeFilter: ["class"] });
-    F.onStart = function () { F.at(BUILD + 100, function () { lastBeat = F.clock; beat(); }); };
-    F.director = function (clock) { if (F.started && clock - lastBeat > 3200 && clock - F.buildAt > BUILD) { lastBeat = clock; beat(); } };
+    /* without the shelf's beat, a card still sends FAN_EVERY after the last send: one timer, no frames while waiting.
+       Its first run, as the build-in ends, sends at once (nothing has been sent yet), and a second card follows 100 ms later. */
+    function tick() {
+      var wait = FAN_EVERY - (F.clock - lastBeat);
+      if (wait <= 0) { lastBeat = F.clock; beat(); F.at(FAN_EVERY, tick); } else F.at(wait, tick);
+    }
+    F.onStart = function () { F.at(BUILD, tick); F.at(BUILD + 100, function () { lastBeat = F.clock; beat(); }); };
     F.still = function () { var tr = F.g.tracks[1], h = F.run(tr, COL.v, 1); h.frozen = tr.len * 0.55; F.draw(); };
     fields.push(F); F.watch(fanf, 0.3);
   })();

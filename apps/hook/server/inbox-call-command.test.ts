@@ -187,8 +187,8 @@ describe("what a script gets", () => {
     expect(box.server.store.snoozes()).toEqual([]);
   });
 
-  // Review of #2567, finding 2: with thread steps off an agent reads no word of them, so the error's list leaves out
-  // `steps` (as the usage does); the action itself still goes through (the Inbox answers steps_off while off).
+  // Review of #2567, finding 2: the error's list leaves out `steps` (as the usage does; the guide names it), so code
+  // review only reads no word of it; the action itself still goes through (the Inbox answers steps_off then).
   test("an unknown action's list never names steps; steps itself is an action", () => {
     const unknown = parseCallCommand(["blorp"]);
     expect(unknown).toMatchObject({ ok: false, code: "unknown_action" });

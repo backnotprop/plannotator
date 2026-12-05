@@ -914,6 +914,49 @@ describe("the window's routes: settings, restart, favicon", () => {
     }
   });
 
+  test("the window's font saves into config.json `inboxFont`: '' (the theme's) unless chosen, a name kept clean, a non-string refused", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      // A value no build ever wrote reads as the default.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxFont: 7, theme: { mode: "dark" } }));
+      const server = await start(dataDir);
+      const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()).font;
+      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { inboxFont?: unknown; theme?: unknown };
+      expect(await read()).toBe("");
+      for (const bad of [13, null, true, { name: "serif" }, ["serif"]]) {
+        const refused = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: bad });
+        expect(refused.status).toBe(422);
+        expect((await refused.json()).code).toBe("validation_error");
+      }
+      const mixed = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" }, font: 3 });
+      expect(mixed.status).toBe(422);
+      expect(onDisk().theme).toEqual({ mode: "dark" });
+      const cross = await post(server, "/api/inbox/settings", { font: "serif" }, { Origin: "https://evil.example" });
+      expect(cross.status).toBe(403);
+      expect(onDisk().inboxFont).toBe(7);
+
+      for (const [sent, kept] of [["serif", "serif"], ["  Iowan Old Style\n", "Iowan Old Style"], ["x".repeat(300), "x".repeat(200)], ["", ""]] as const) {
+        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: sent });
+        expect(saved.status).toBe(200);
+        expect((await saved.json()).font).toBe(kept);
+        expect(onDisk().inboxFont).toBe(kept);
+        expect(await read()).toBe(kept);
+      }
+      await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: "monospace" });
+      // Another setting's save keeps the font and answers it.
+      const other = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, text_size: 13 });
+      expect((await other.json()).font).toBe("monospace");
+      expect(onDisk().inboxFont).toBe("monospace");
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
   test("the favicon saves into config.json `favicon`, glass unless chosen, and /favicon.png answers with it", async () => {
     const root = tempRoot();
     const dataDir = join(root, "data");

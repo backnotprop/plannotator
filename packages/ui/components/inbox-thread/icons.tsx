@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon } from '../icons/AgentIcons';
+import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import type { InboxAuthor } from '@plannotator/core/inbox-types';
@@ -328,6 +328,8 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
     case 'muse':
     case 'cloud-muse':
       return <MuseIcon />;
+    case 'mistral-vibe':
+      return <VibeIcon />;
     case 'grok':
       // Grok Build: a plain letter G, drawn here (no brand asset in the repo).
       return (

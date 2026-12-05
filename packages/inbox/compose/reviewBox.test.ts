@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { inboxPullStacks, type InboxPull, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
+import { inboxPullStacks, inboxReviewRows, type InboxPull, type InboxPullLink, type InboxReviewRow, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { composeActions, type ComposeTarget } from './model';
 import { pullHandoffMessage, pullHandoffThreadName } from '../pulls/model';
-import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxCommentsHere, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxComments, type ReviewBoxPull } from './reviewBox';
+import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxCommentsHere, reviewBoxPull, reviewBoxPullAsk, reviewBoxPulls, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewLinkWords, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxComments, type ReviewBoxPull } from './reviewBox';
 
 const pull = (number: number, over: Partial<InboxPull> = {}): InboxPull =>
   ({
@@ -86,6 +86,29 @@ describe('the picker', () => {
 
   test('a PR of a repository that is no project is left out: no agent could review it from this list', () => {
     expect(reviewBoxPulls(answerOf([row(one!)], {}), names)).toEqual([]);
+  });
+
+  test('a pick is let go while a live review thread holds any of its layers, so its Send never re-ties them to a new thread', () => {
+    // main ← #10 ← #11 ← #12, the stack page's whole-stack pick; Reviews' rows as the server makes them.
+    const layers = [pull(10), pull(11, { base: 'b10' }), pull(12, { base: 'b11' })];
+    const [stack] = inboxPullStacks(layers);
+    const link = (thread: string, via: InboxPullLink['via'] = 'owner', ended = false): InboxPullLink => ({ via, thread_id: thread, thread_subject: null, project_id: 'prj_1', agent: { ...agent, ended }, last: null, guide: null });
+    const listed = (links: Record<string, InboxPullLink>, pulls = layers) => reviewBoxPulls(answerOf(inboxReviewRows({ threads: [], stacks: inboxPullStacks(pulls), links, pulls })), names);
+    const pick = reviewBoxPull(stack!, row(stack!), {}, ['prj_1']);
+    expect(pick.label).toBe('#10 to #12');
+    // One live review thread on one layer, or two threads on different layers: in review, let go.
+    expect(reviewPickInReview(pick, listed({ [layers[1]!.key]: link('t_1') }))).toBe(true);
+    expect(reviewPickInReview(pick, listed({ [layers[0]!.key]: link('t_1'), [layers[1]!.key]: link('t_2'), [layers[2]!.key]: link('t_2') }))).toBe(true);
+    // No thread, a thread that only named a layer, an ended agent's thread: the pick stays.
+    expect(reviewPickInReview(pick, listed({}))).toBe(false);
+    expect(reviewPickInReview(pick, listed({ [layers[1]!.key]: link('t_1', 'url') }))).toBe(false);
+    expect(reviewPickInReview(pick, listed({ [layers[1]!.key]: link('t_1', 'owner', true) }))).toBe(false);
+    // A single PR: in review once its thread holds it.
+    const single = pull(20);
+    const one20 = reviewBoxPull(inboxPullStacks([single])[0]!, row(inboxPullStacks([single])[0]!), {}, ['prj_1']);
+    expect(reviewPickInReview(one20, listed({ [single.key]: link('t_3') }, [single]))).toBe(true);
+    expect(reviewPickInReview(one20, listed({}, [single]))).toBe(false);
+    expect(reviewPickInReview(one20, undefined)).toBe(false);
   });
 
   test('a stack listed by two rows is offered once, and nothing listed yet is an empty list', () => {

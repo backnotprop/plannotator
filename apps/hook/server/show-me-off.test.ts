@@ -77,7 +77,6 @@ async function agentTexts(codeReview: boolean, diagrams?: boolean, config: Recor
         platform: "linux",
         agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { HOME: home, PATH: "" } }),
         board: true,
-        steps: true,
         codeReview,
       }),
       "--help": formatTopLevelHelp(),

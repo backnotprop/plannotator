@@ -108,10 +108,11 @@ import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
+import { createVibeLaunchHost } from "./inbox-launch-vibe";
 import { createT3LaunchHost, t3LaunchWriterOf, t3TitleOf } from "./inbox-launch-t3";
 import { createOrcaLaunchHost } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
-import { launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
+import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchTrustOffer, LaunchTurnError } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
@@ -178,11 +179,21 @@ function trustOfTarget(value: Record<string, unknown>): { trust?: InboxLaunchTru
 /** How many `-N` names a scratch folder tries before it gives up. */
 const SCRATCH_TRIES = 999;
 
-/** What the Inbox remembers about a launch while it runs (never stored: a restart forgets it, and the line still reads right). */
+/** The Stop a launch record keeps over a restart (the person's, else a coordinator's), or null. */
+const stopOnRecord = (launch: InboxLaunchRecord): { at: string; by: "person" | "coordinator" } | null =>
+  launch.stopped_by_person_at ? { at: launch.stopped_by_person_at, by: "person" } : launch.stopped_by_coordinator_at ? { at: launch.stopped_by_coordinator_at, by: "coordinator" } : null;
+
+/**
+ * What the Inbox remembers about a launch while it runs (never stored: a restart forgets it, and the line still reads
+ * right). Except a Stop, whose it was, and the reply it held: the record keeps those (`stopped_by_person_at` or
+ * `stopped_by_coordinator_at`, `held_reply`).
+ */
 interface Memo {
   startedAt: number;
   again: boolean;
   stoppedAt: number | null;
+  /** The latest Stop was a coordinator's (`stopThread`), not the person's: the line never says "You stopped". */
+  stoppedByCoordinator?: boolean;
   waitingSince: number | null;
   /** The session's state was known here at least once (a host read had it). */
   known?: boolean;
@@ -429,7 +440,9 @@ export function createInboxLaunch(options: {
         // login read gets (`launchPlainEnv`: no PLANNOTATOR_*, no per-session Claude names), and nothing runs. Never `{}`:
         // a start with an empty env, or the Claude supervisor it starts, has no PATH, no USERPROFILE and no sign-in env.
         const login = options.platform === "win32" ? launchPlainEnv(options.ownEnv(), [], "win32") : await options.loginEnv();
-        if (login.PATH) loginPath = pathFoldersOf(login.PATH, options.platform);
+        // A stand-in from a login shell that did not answer (`LOGIN_ENV_FALLBACKS`) carries only the Inbox's own PATH:
+        // keep the last good one, or agents found only on the login PATH (Codex, Pi) read as missing until the next read.
+        if (login.PATH && !LOGIN_ENV_FALLBACKS.has(login)) loginPath = pathFoldersOf(login.PATH, options.platform);
         const kept: LaunchEnv = {};
         for (const name of hostList.flatMap((host) => host.shellNames)) if (login[name] !== undefined) kept[name] = login[name]!;
         // Only whether these are set (a sign-in token, a cloud provider's switch): never the value.
@@ -616,6 +629,7 @@ export function createInboxLaunch(options: {
     createPiLaunchHost(context),
     createCodexLaunchHost(context),
     createOpenCodeLaunchHost(context),
+    createVibeLaunchHost(context),
   ];
   /**
    * Start in T3 Code (Settings → Agents' "Start new agents in" T3 Code): it runs a launch that asked for T3 Code, as a
@@ -675,6 +689,11 @@ export function createInboxLaunch(options: {
   };
   /** The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root. */
   const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).at(-1) ?? store.message(threadId) ?? undefined;
+  /** The thread's root, when it was launched (not deleted) by a host of this Inbox. */
+  const rootLaunchOf = (threadId: string): InboxMessage | undefined => {
+    const root = store.message(threadId);
+    return root?.thread_id === threadId && root.launch && !root.launch.deleted_at && hostOf(root.launch) ? root : undefined;
+  };
   const states = new Map<LaunchHost, HostState>();
   const stateOf = (host: LaunchHost): HostState => states.get(host)!;
   /** The host's last word on a session (its cached `sessions`), or null when not read. */
@@ -744,10 +763,30 @@ export function createInboxLaunch(options: {
   const memoOf = (launch: InboxLaunchRecord): Memo => {
     let memo = memos.get(launch.id);
     if (!memo) {
-      memo = { startedAt: Date.parse(launch.started_at), again: false, stoppedAt: null, waitingSince: null, quietPolls: null, respawn: null, busySeen: false, heldReply: null };
+      // A Stop outlives a restart (the record keeps it, whose it was, and the reply it held). Poll counts start again
+      // with this Inbox, so any poll of the session here means it started again since.
+      const stop = stopOnRecord(launch);
+      const stopped = stop ? Date.parse(stop.at) || null : null;
+      memo = {
+        startedAt: Date.parse(launch.started_at),
+        again: false,
+        stoppedAt: stopped,
+        ...(stopped !== null && stop?.by === "coordinator" ? { stoppedByCoordinator: true } : {}),
+        waitingSince: null,
+        quietPolls: stopped !== null ? 0 : null,
+        respawn: null,
+        busySeen: false,
+        heldReply: stopped !== null ? (launch.held_reply ?? null) : null,
+      };
       memos.set(launch.id, memo);
     }
     return memo;
+  };
+
+  /** The session starts again: the kept Stop, and the reply it held, are no longer so. */
+  const forgetStop = (rootId: string) => {
+    const launch = store.message(rootId)?.launch;
+    if (launch && (stopOnRecord(launch) || launch.held_reply)) store.settleLaunch(rootId, { stopped: null });
   };
 
   /** The host's live state of a launched root's session, with Stop counted at once. */
@@ -760,6 +799,9 @@ export function createInboxLaunch(options: {
       // It polled since: started again (a respawn, or by hand in a terminal).
       memo.quietPolls = null;
       memo.stoppedAt = null;
+      memo.stoppedByCoordinator = false;
+      // Read while a line is drawn: the record is written after it.
+      queueMicrotask(() => forgetStop(root.id));
     }
     if (state && memo.respawn) memo.respawn.connected = true;
     if (state) memo.seenLive = true;
@@ -976,7 +1018,7 @@ export function createInboxLaunch(options: {
       respawnFailed: respawnFailedOf(memo),
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
-      stoppedByPersonAt: memo.stoppedAt,
+      stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
       connector: host.connector,
       restartable: !isAppOwned(launch),
@@ -1275,6 +1317,8 @@ export function createInboxLaunch(options: {
     memo.startedAt = now();
     memo.again = again;
     memo.stoppedAt = null;
+    memo.stoppedByCoordinator = false;
+    forgetStop(root.id);
     memo.respawn = null;
     memo.busySeen = false;
     memo.heldReply = null;
@@ -1557,6 +1601,8 @@ ${result.text}`);
     memo.startedAt = now();
     memo.again = true;
     memo.stoppedAt = null;
+    memo.stoppedByCoordinator = false;
+    forgetStop(root.id);
     memo.quietPolls = host.live(root.to!.session)?.polls ?? memo.quietPolls;
     memo.respawn = { for: forReply, connected: false, failed: null };
     memo.busySeen = false;
@@ -1812,6 +1858,12 @@ ${result.text}`);
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record;
+    // Words in a ghost thread (Swarm): a launched member that rests is started again, as the person's reply starts it.
+    if (store.ghostParentOf(message.thread_id)) {
+      const waits = new Set(line.at === message.created_at ? store.ghostWaitsFor(message) : []);
+      if (waits.size > 0) for (const root of roots()) if (root.to && waits.has(root.to.session)) queueMicrotask(() => maybeRespawn(store.message(root.id) ?? root));
+      return;
+    }
     if (message.author.kind !== "person" || message.id === message.thread_id || message.delivery) return;
     const run = store.scheduledRunOf(message.thread_id);
     for (const root of [...launchesOf(message.thread_id), ...(run ? [run] : [])]) if (root.id !== message.id) queueMicrotask(() => maybeRespawn(store.message(root.id) ?? root));
@@ -1842,7 +1894,7 @@ ${result.text}`);
   };
 
   /** Stop: the host's stop (or Cancel during a clone). The line it leaves. */
-  const stopLaunch = async (root: InboxMessage, host: LaunchHost): Promise<InboxRun | null> => {
+  const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" = "person"): Promise<InboxRun | null> => {
     const launch = root.launch!;
     const state = stateOf(host);
     // T3 Code runs it: nothing to stop from here, and the line stays as it is.
@@ -1885,7 +1937,12 @@ ${result.text}`);
       stopping.delete(launch.id);
     }
     startLog(launch.id, `stop ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
+    // A coordinator's stop never relabels the person's: theirs stands while the session stays stopped.
+    if (by === "person") memo.stoppedByCoordinator = false;
+    else if (memo.stoppedAt === null) memo.stoppedByCoordinator = true;
     memo.stoppedAt = now();
+    // Kept on the record, so after an Inbox restart it still reads stopped, as whose, and holds the same reply.
+    store.settleLaunch(root.id, { stopped: { at: new Date(memo.stoppedAt).toISOString(), by: memo.stoppedByCoordinator ? "coordinator" : "person", held_reply: memo.heldReply } });
     memo.startedAt = Math.min(memo.startedAt, now() - INBOX_RUN_START_GRACE_MS);
     // Nothing waits on a stopped session's prompt: its questions are withdrawn at once.
     state.permissions.withdrawAll(root);
@@ -2272,22 +2329,8 @@ ${result.text}`);
           deleting.delete(launch.id);
         }
       }
-      case "retry": {
-        if (starting.has(launch.id) || respawning.has(launch.id) || trusting.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
-        // A clone that failed or was cancelled (or cut off by a restart): clone again, then start.
-        if (launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled" || (launch.clone.state === "cloning" && !clones.has(launch.id)))) {
-          cloneAgain(root, host);
-          return json({ run: runOfRoot(store.message(root.id)!) });
-        }
-        if (!isFolder(launch.folder)) throw new InboxError("folder_missing", `${options.displayFolder(launch.folder)} isn't there any more.`);
-        // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
-        await refuseIfRexHeld(launch);
-        if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
-        // A saved reply's Resume a move or a take-back dropped meanwhile: nothing to try again.
-        if (store.message(root.id)?.launch?.id !== launch.id) return json({ run: null });
-        tryAgain(root, host);
-        return json({ run: runOfRoot(store.message(root.id)!) });
-      }
+      case "retry":
+        return json({ run: await retryLaunch(root, host) });
       case "trust": {
         if (!door?.window && !isWindowRequest(req, body, options.serverSession)) return json(INBOX_WINDOW_ONLY_BODY, 403);
         // A click under way (a double click): the same answer, once it is done.
@@ -2356,6 +2399,25 @@ ${result.text}`);
     const launch = root.launch;
     if (!launch || launch.deleted_at || starting.has(launch.id) || respawning.has(launch.id)) return false;
     return runOfRoot(root)?.untrusted === true;
+  };
+
+  /** Try again (the run line's, and a coordinator's `restart` of a failed start): the line it leaves. */
+  const retryLaunch = async (root: InboxMessage, host: LaunchHost): Promise<InboxRun | null> => {
+    const launch = root.launch!;
+    if (starting.has(launch.id) || respawning.has(launch.id) || trusting.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
+    // A clone that failed or was cancelled (or cut off by a restart): clone again, then start.
+    if (launch.clone && (launch.clone.state === "failed" || launch.clone.state === "cancelled" || (launch.clone.state === "cloning" && !clones.has(launch.id)))) {
+      cloneAgain(root, host);
+      return runOfRoot(store.message(root.id)!);
+    }
+    if (!isFolder(launch.folder)) throw new InboxError("folder_missing", `${options.displayFolder(launch.folder)} isn't there any more.`);
+    // In Rex: never a second process on the session (a tab still runs it, or may: this Inbox just started).
+    await refuseIfRexHeld(launch);
+    if (starting.has(launch.id) || respawning.has(launch.id)) throw new InboxError("validation_error", "It is starting already.");
+    // A saved reply's Resume a move or a take-back dropped meanwhile: nothing to try again.
+    if (store.message(root.id)?.launch?.id !== launch.id) return null;
+    tryAgain(root, host);
+    return runOfRoot(store.message(root.id)!);
   };
 
   /** Try again, for a launch that failed. */
@@ -2996,6 +3058,11 @@ ${result.text}`);
       return Object.hasOwn(hosts, agent) ? available(hosts[agent]!) : null;
     },
 
+    /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host. */
+    trustsFolder(agent: string, folder: string): boolean | null {
+      return Object.hasOwn(hosts, agent) ? hosts[agent]!.trusts(folder) : null;
+    },
+
     /** A folder a routine runs in, by a typed folder's rules (home, `/` and hidden folders refused): its real path. */
     async startFolder(typed: string): Promise<string> {
       const read = await resolveFolderAnywhere(typed);
@@ -3019,6 +3086,42 @@ ${result.text}`);
       const host = message?.launch ? hostOf(message.launch) : null;
       if (!message?.launch || !host || message.launch.deleted_at || (!message.launch.session_ref && !message.launch.clone)) return;
       await stopLaunch(message, host);
+    },
+
+    /**
+     * A coordinator's reach into a thread's launch (inbox-coordinator-stop.ts): the thread's newest launch, as its run
+     * line reads it (`run` null: its agent is live and idle); the person's own Stop, read on the line as not theirs; and
+     * their Try again. Null: no launch here.
+     */
+    threadRun(threadId: string): { run: InboxRun | null } | null {
+      const root = threadLaunch(threadId);
+      return root?.launch && !root.launch.deleted_at && hostOf(root.launch) ? { run: runOfRoot(root) } : null;
+    },
+    /**
+     * The launch of the thread's root itself (the message whose id is the thread's): the one a coordinator started.
+     * Never a later launch in the thread, such as a session the person started there with a reply: `taken_over` when
+     * one is the thread's newest launch. `to`: the root's own session.
+     */
+    rootRun(threadId: string): { run: InboxRun | null; taken_over: boolean; to: { host: string; session: string } | null } | null {
+      const root = rootLaunchOf(threadId);
+      if (!root) return null;
+      const to = root.to?.host && root.to.session && !root.to.session.startsWith("launch:") ? { host: root.to.host, session: root.to.session } : null;
+      return { run: runOfRoot(root), taken_over: threadLaunch(threadId)?.id !== root.id, to };
+    },
+    async stopThread(threadId: string): Promise<InboxRun | null> {
+      const root = rootLaunchOf(threadId);
+      const host = root ? hostOf(root.launch!) : null;
+      if (!root || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot stop it.");
+      // An app runs it (T3 Code, Orca): the Inbox cannot stop it, and saying "stopped" would be false.
+      if (isAppOwned(root.launch!)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(root.launch!) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
+      if (!root.launch!.session_ref && !root.launch!.clone && starting.has(root.launch!.id)) throw new InboxError("still_starting", "It is still starting; try again in a moment.");
+      return stopLaunch(root, host, "coordinator");
+    },
+    async retryThread(threadId: string): Promise<InboxRun | null> {
+      const root = rootLaunchOf(threadId);
+      const host = root ? hostOf(root.launch!) : null;
+      if (!root || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot start it again.");
+      return retryLaunch(root, host);
     },
 
     /** Whether a launch of this Inbox (not deleted) owns `session` of `agent`, so its host can take an item. */
