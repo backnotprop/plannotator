@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CollapseAllKeepsPlace } from './CollapseAllKeepsPlace';
+import { holdPagePlace, pagePlaceHeld } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 const VIEW = 900;
@@ -92,6 +93,24 @@ describe('Collapse all in a guide whose boxes fit their diff', () => {
     view.page.scrollTop = 5_000 + 3_600;
 
     await view.collapseAll({ collapsed: true, token: 1 }, [5_000, 50, 5_000]);
+    expect(view.topOf('b.ts')).toBe(0);
+  });
+
+  // Guards Collapse all from the keyboard while Whole file still holds the reader's line: that hold puts the page back
+  // after every resize, so left on it would undo this move in the same frame.
+  test.skipIf(!hasDom)('Whole file keeping the reader\'s line lets go before the move', async () => {
+    const view = await renderPage([5_000, 30_000, 5_000]);
+    view.page.scrollTop = 5_000 + 3_600;
+    const ended: number[] = [];
+    const release = holdPagePlace(view.page, () => {
+      ended.push(view.page.scrollTop);
+      release();
+    });
+
+    await view.collapseAll({ collapsed: true, token: 1 }, [5_000, 50, 5_000]);
+    expect(pagePlaceHeld(view.page)).toBe(false);
+    // Let go before the page was moved to the file.
+    expect(ended).toEqual([5_000 + 3_600]);
     expect(view.topOf('b.ts')).toBe(0);
   });
 });

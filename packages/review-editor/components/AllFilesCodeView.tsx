@@ -1,7 +1,7 @@
 import { CodeViewMinimap } from './minimap/CodeViewMinimap';
 import type { MinimapNote } from './minimap/DiffMinimapSlot';
 import { COMPACT_FILE_HEADER_HEIGHT, COMPACT_HUNK_SEPARATOR_HEIGHT, FILE_HEADER_HEIGHT, HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
-import React, { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ContextNoteAnchor } from '../utils/contextNoteAnchor';
 import { createPortal } from 'react-dom';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -48,6 +48,8 @@ import { keepArrowClicks } from '../utils/keepArrowClicks';
 import { joinReading, type Reading } from '../utils/readingEngaged';
 import { holdScrollLength, type LengthHold } from '../utils/holdScrollLength';
 import { scrollWithPage, type PageScroll } from '../utils/scrollWithPage';
+import { keepPlace, lineAtTop, type WholeFilePlace } from '../utils/wholeFileKeepsPlace';
+import { holdPagePlace } from '@plannotator/guide-viewer/pagePlace';
 import { newLineOf } from '../utils/newLineOf';
 import { fileKind } from '@plannotator/core/file-kind';
 import { packageFileKind } from '@plannotator/core/package-changes';
@@ -1096,6 +1098,27 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
             },
           };
   }, [engage]);
+  // Whole file's place (noted below, where the files are known), put back after CodeView has taken the change. Only a
+  // place noted for the value now drawn is used, and it is used once: a render never drawn leaves nothing behind.
+  const wholeFileRef = useRef<{ drawn: boolean | undefined; noted: { for: boolean | undefined; place: WholeFilePlace } | null; held: WholeFilePlace | null }>({
+    drawn: expandUnchanged,
+    noted: null,
+    held: null,
+  });
+  useLayoutEffect(() => {
+    const kept = wholeFileRef.current;
+    const place = kept.noted && kept.noted.for === expandUnchanged ? kept.noted.place : null;
+    kept.noted = null;
+    kept.drawn = expandUnchanged;
+    const view = viewerRef.current?.getInstance();
+    const root = scrollRef.current;
+    const page = pageScrollRef.current?.page;
+    if (!place || !view || !root || !page) return;
+    kept.held = place;
+    return keepPlace(view, root, page, place, expandUnchanged === true, () => {
+      if (kept.held === place) kept.held = null;
+    });
+  }, [expandUnchanged]);
   // Measured height of the leading content (commit description card) — becomes
   // CodeView's layout.paddingTop so the virtualized items start below it and
   // the card scrolls away with the content like normal document flow.
@@ -1336,6 +1359,31 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     [files, visualOrder, prUrl, prDiffScope, patchHashes, seedCollapsed, generatedKey],
   );
   const { filePathToItemId, filePathToItemIds, itemIdToFilePath, itemIdToFile } = identity;
+  // Whole file in a box that scrolls with the page: the reader stays on their line (wholeFileKeepsPlace.ts). Noted while
+  // rendering, before any file's CodeView takes the new option (each draws it in its layout effect, the files above this
+  // one first), afresh each render; a second change while the first is still being held keeps the first one's place.
+  // The page is held from here, so that none of them moves it; the layout effect above takes the hold over, and a frame
+  // later a render React never committed lets it go.
+  {
+    const kept = wholeFileRef.current;
+    kept.noted = null;
+    const page = expandUnchanged !== kept.drawn ? pageScrollRef.current?.page : undefined;
+    const root = scrollRef.current;
+    if (page && root) {
+      const view = viewerRef.current?.getInstance();
+      const id = kept.held ? null : identity.items.length === 1 ? identity.items[0].id : view?.getScrollAnchor(view.getScrollTop())?.id;
+      const place = kept.held ?? (id ? lineAtTop(root, page, id) : null);
+      if (place) {
+        kept.noted = { for: expandUnchanged, place };
+        let frame = 0;
+        const release = holdPagePlace(page, () => {
+          cancelAnimationFrame(frame);
+          release();
+        });
+        frame = requestAnimationFrame(release);
+      }
+    }
+  }
 
   // Items whose header slot carries an image preview (#1598). Only these get a
   // measured header height; without `renderImagePreview` (the guide chain,
@@ -3227,6 +3275,16 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     && hunklessItemIds.has(activeMatchItemId)
     && activeMatchItemId !== editSession.editingItemId;
 
+  // A match is brought into view once, when it becomes the active one (a new search, Enter / Shift+Enter), here or as
+  // soon as this view is shown. The effect below also re-runs when the view becomes active again (in a guide, the
+  // pointer entering the file's card) or re-renders, and must not then pull the reader back to the match. Brought only
+  // as far as its card (LFS lines hidden), it goes on to its line once that line is drawn.
+  const seenMatchRef = useRef<ReviewSearchMatch | null>(null);
+  const matchRevealedRef = useRef<'no' | 'card' | 'line'>('no');
+  if (activeSearchMatch !== seenMatchRef.current) {
+    seenMatchRef.current = activeSearchMatch;
+    matchRevealedRef.current = 'no';
+  }
   useEffect(() => {
     if (!isActive) return;
     if (activeSearchMatch == null) return;
@@ -3235,6 +3293,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     // A Git LFS image card's pointer lines are hidden under its preview: the hit
     // brings the card into view rather than scrolling to a line that is not drawn.
     const hiddenLfsLines = activeMatchPreviewed && !previewItemIdsRef.current.has(itemId);
+    const revealed = matchRevealedRef.current;
+    if (revealed === 'line' || (revealed === 'card' && hiddenLfsLines)) return;
     if (activeMatchPreviewed && !hiddenLfsLines) {
       markdownPreviewRef.current?.show(activeSearchMatch.filePath, 'source');
       return;
@@ -3260,6 +3320,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const raf = requestAnimationFrame(() => {
       const viewer = viewerRef.current;
       if (viewer == null) return;
+      matchRevealedRef.current = hiddenLfsLines ? 'card' : 'line';
       if (hiddenLfsLines) viewer.scrollTo({ type: 'item', id: itemId, align: 'start' });
       else viewer.scrollTo({ type: 'line', id: itemId, lineNumber, side, align: 'center' });
     });

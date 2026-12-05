@@ -1411,14 +1411,16 @@ export interface InboxAddressee {
 
 /**
  * Launch (start an agent from compose): the agents the Inbox can start a
- * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Codex
- * (`codex app-server`, owned by the Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe
- * (`vibe-acp`, owned by the Inbox). Each but Mistral Vibe can also start in Rex or in T3 Code instead of in the
- * background (Settings → Agents' "Start new agents in": `rex`, `t3`).
+ * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Oh My Pi
+ * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
+ * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox). Each but
+ * Oh My Pi and Mistral Vibe can also start in Rex or in T3 Code instead of in the background (Settings → Agents'
+ * "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
   | "pi"
+  | "oh-my-pi"
   | "codex"
   | "opencode"
   | "mistral-vibe";

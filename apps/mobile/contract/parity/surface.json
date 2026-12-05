@@ -675,6 +675,7 @@
       "InboxLaunchAgent.claude-code",
       "InboxLaunchAgent.codex",
       "InboxLaunchAgent.mistral-vibe",
+      "InboxLaunchAgent.oh-my-pi",
       "InboxLaunchAgent.opencode",
       "InboxLaunchAgent.pi",
       "InboxLaunchClone.error.auth",

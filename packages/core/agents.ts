@@ -48,6 +48,16 @@ export function getAgentBadge(origin: Origin | null | undefined): string {
   return 'bg-zinc-500/20 text-zinc-400';
 }
 
+/**
+ * The host whose mark an Inbox agent draws: `oh-my-pi` for a Pi session that runs in Oh My Pi (its `runtime`, as
+ * inbox-types `INBOX_OH_MY_PI_RUNTIME`, or the name "Oh My Pi" its messages are stored under, `inboxRuntimeAgentName`),
+ * else its host as it is. Here and not in inbox-types.ts so the shared UI's icons do not import that file's values.
+ */
+export function inboxMarkHost<H extends string | null | undefined>(host: H, runtime?: unknown, name?: unknown): H | 'oh-my-pi' {
+  if (host !== 'pi') return host;
+  return runtime === 'oh-my-pi' || name === AGENT_CONFIG['oh-my-pi'].name ? 'oh-my-pi' : host;
+}
+
 /** Resolve an origin to matching AI provider types, in preference order. */
 export function getAgentAIProviderTypes(origin: Origin | null | undefined): readonly string[] {
   if (origin && origin in AGENT_CONFIG) {

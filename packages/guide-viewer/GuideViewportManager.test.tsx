@@ -10,6 +10,7 @@ import {
   useGuideFileWindow,
 } from './GuideViewportManager';
 import { GuideView } from './GuideView';
+import { holdPagePlace, pagePlaceHeld } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -796,6 +797,26 @@ describe('a jump', () => {
     await view.frames(4);
     expect(view.top()).toBe(-23_000);
     expect(view.calls).toEqual(['instant']);
+  });
+
+  // Guards a file picked in the Inbox's side rail (or J/K, a chapter) while Whole file holds the reader's line: that hold
+  // puts the page back after every resize, and this jump runs in a frame callback before that frame's scroll event.
+  test.skipIf(!hasDom)('Whole file keeping the reader\'s line lets go before the jump moves the page', async () => {
+    const view = await setup(5_000);
+    const ended: string[] = [];
+    const release = holdPagePlace(view.scroller, () => {
+      ended.push('ended');
+      release();
+    });
+    const move = HTMLElement.prototype.scrollIntoView;
+    let heldWhenMoved: boolean | null = null;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: boolean | ScrollIntoViewOptions) {
+      heldWhenMoved ??= pagePlaceHeld(view.scroller);
+      move.call(this, options);
+    };
+    await view.jump();
+    expect(ended).toEqual(['ended']);
+    expect(heldWhenMoved).toBe(false);
   });
 
   test.skipIf(!hasDom)('once settled the jump lets go: a later height change is not pulled back', async () => {
