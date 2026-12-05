@@ -104,6 +104,39 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
         "priority": {
           "type": "boolean",
           "description": "`true` puts this thread in the person's Priority, the top of their list; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
+        },
+        "steps": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "doing",
+                  "done",
+                  "waiting",
+                  "dropped"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "step",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. No thread yet: send it with the send_message that starts one."
         }
       },
       "required": [
@@ -452,6 +485,70 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
       "type": "object",
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "steps",
+    "description": "The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "thread_id": {
+          "type": "string",
+          "description": "The thread (or a message id in it)."
+        },
+        "steps": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "doing",
+                  "done",
+                  "waiting",
+                  "dropped"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "step",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. No thread yet: send it with the send_message that starts one."
+        },
+        "agent_session": {
+          "description": "Your session id; the `plannotator inbox mcp` shim fills it. The list is your session's.",
+          "type": "string"
+        },
+        "agent_name": {
+          "description": "How the person sees you, e.g. \"Claude Code\".",
+          "type": "string"
+        },
+        "agent_host": {
+          "description": "Your agent host, e.g. claude-code, codex, cursor.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "steps"
+      ],
       "additionalProperties": false
     }
   }

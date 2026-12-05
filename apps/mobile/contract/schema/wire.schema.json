@@ -3983,6 +3983,15 @@
             }
           ]
         },
+        "stopped_by_person_at": {
+          "type": "string"
+        },
+        "stopped_by_coordinator_at": {
+          "type": "string"
+        },
+        "held_reply": {
+          "type": "string"
+        },
         "deleted_at": {
           "type": "string"
         },
@@ -4835,6 +4844,42 @@
           },
           "required": [
             "ship",
+            "kind"
+          ],
+          "additionalProperties": true
+        },
+        "coordinator_note": {
+          "type": "object",
+          "properties": {
+            "coordinator": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "start",
+                "tell"
+              ],
+              "x-open": true
+            }
+          },
+          "required": [
+            "coordinator",
+            "name",
+            "host",
             "kind"
           ],
           "additionalProperties": true

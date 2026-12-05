@@ -93,7 +93,7 @@ export function SnoozedUntil({ row }: { row: InboxListRow }) {
 export const RowTimeBy = createContext<((row: InboxListRow) => string) | null>(null);
 
 /**
- * The grey preview a list's rows show in place of their own, or null. Show last sent's (listSentView.ts): the person's
+ * The grey preview a list's rows show in place of their own, or null. Last sent's (listSentView.ts): the person's
  * last message, under the list sorted by it. A row it gives none (an Archived group's row never sent in) keeps its own.
  */
 const RowPreviewBy = createContext<((row: InboxListRow) => string | null) | null>(null);

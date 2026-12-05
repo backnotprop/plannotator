@@ -91,6 +91,8 @@ test.skipIf(!hasDom)('debug off: no measure, no frame asked for, no overlay', as
   marks.perfThreadOpenStart('msg_a');
   marks.perfThreadReadLanded('msg_a', 12, true);
   marks.perfUntilNextFrame('record-refresh', marks.perfStart());
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+  marks.perfListBack();
   expect(marks.perfStart()).toBeNull();
   await drawn();
   expect(measured).toEqual([]);
@@ -207,6 +209,27 @@ test.skipIf(!hasDom)('a second read of the thread being opened keeps its start; 
   marks.perfThreadReadLanded('msg_s', 4, true);
   await drawn();
   expect(named('pn:thread-open').map((m) => m.start >= reopened)).toEqual([true]);
+});
+
+test.skipIf(!hasDom)('a close is timed from its route change (the hashchange) to the next frame; with none heard, from the draw', async () => {
+  debugOn = true;
+  expect(marks.perfOn()).toBe(true);
+  measured.length = 0;
+  // The close's hashchange, then the commit that draws the list again a little later.
+  const change = new HashChangeEvent('hashchange');
+  window.dispatchEvent(change);
+  await new Promise((done) => setTimeout(done, 40));
+  marks.perfListBack();
+  await drawn();
+  expect(named('pn:list-back')).toHaveLength(1);
+  expect(named('pn:list-back')[0]!.start).toBe(change.timeStamp);
+  // The next close heard no route change of its own: the old one lends no start.
+  measured.length = 0;
+  const drawnAt = performance.now();
+  marks.perfListBack();
+  await drawn();
+  expect(named('pn:list-back')).toHaveLength(1);
+  expect(named('pn:list-back')[0]!.start).toBeGreaterThanOrEqual(drawnAt);
 });
 
 test.skipIf(!hasDom)('debug going off removes the overlay and the listeners, and drops what was in flight', async () => {

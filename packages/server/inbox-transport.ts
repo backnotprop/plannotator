@@ -11,7 +11,7 @@
  * more `kind` here; the link, the outbox and the routes do not change.
  */
 
-import { tailnetTransport, checkTailnetAddress } from "./inbox-transport-tailnet";
+import { tailnetTransport, checkTailnetAddress, type AddressSource } from "./inbox-transport-tailnet";
 
 /** How a link reaches its machine, as `machines.json` keeps it. */
 export type InboxTransportSpec = { kind: "tailnet"; url: string };
@@ -41,12 +41,15 @@ export function openTransport(spec: InboxTransportSpec): InboxPeerTransport {
   }
 }
 
-/** A spec read from disk or a request: checked before a link is made or opened. Null when it is not one. */
-export function parseTransportSpec(value: unknown): InboxTransportSpec | null {
+/**
+ * A spec checked before a link is opened; null when it is not one. `source` as `checkTailnetAddress` takes it: this
+ * Inbox's own `machines.json` is `kept`, so a link made on this computer to an Inbox on its loopback lasts a restart.
+ */
+export function parseTransportSpec(value: unknown, source: AddressSource): InboxTransportSpec | null {
   if (!value || typeof value !== "object") return null;
   const spec = value as Record<string, unknown>;
   if (spec.kind === "tailnet" && typeof spec.url === "string") {
-    const url = checkTailnetAddress(spec.url);
+    const url = checkTailnetAddress(spec.url, source);
     return url ? { kind: "tailnet", url } : null;
   }
   return null;
