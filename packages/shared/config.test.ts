@@ -1617,6 +1617,19 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
     expect(loadConfig().starAsk).toEqual({ shownAt: "2026-11-06T00:00:00.000Z" });
   });
 
+  test("a save of a record with machine-state fields replaces them: the sound dialog's claim leaves no dialogDueFor behind", () => {
+    writeFileSync(statePath(), JSON.stringify({ inboxSound: { dialogDueFor: "0.29.0" }, inboxNotifications: { allowedOrigin: "http://localhost:51234" } }));
+    // As the Inbox's claim saves it (claimSoundDialog in packages/server/inbox.ts).
+    const { dialogDueFor, ...rest } = loadConfig().inboxSound!;
+    expect(dialogDueFor).toBe("0.29.0");
+    expect(saveConfig({ inboxSound: { ...rest, dialogShownFor: dialogDueFor } })).toBe(true);
+    expect(json(statePath()).inboxSound).toEqual({ dialogShownFor: "0.29.0" });
+    // A notifications record saved without the origin no longer holds it.
+    expect(saveConfig({ inboxNotifications: { enabled: true } })).toBe(true);
+    expect(json(statePath()).inboxNotifications).toBeUndefined();
+    expect(loadConfig().inboxNotifications).toEqual({ enabled: true });
+  });
+
   test("records an older version left in config.json are read, never removed, and config.json is never rewritten for them", () => {
     const bytes = JSON.stringify({
       theme: { mode: "dark" },

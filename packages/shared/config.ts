@@ -1935,9 +1935,9 @@ function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: Plannot
       const par = (partial as Record<string, unknown>)[key];
       const cur = plainRecord((current as Record<string, unknown>)[key]);
       const parFields = plainRecord(par);
-      const curState = plainRecord(state[key]);
-      const stateUpdates = parFields ? pickFields(parFields, fields, true) : undefined;
-      state[key] = parFields ? withoutUndefined({ ...curState, ...stateUpdates }) : undefined;
+      // The saved record replaces state.json's fields, as it replaces config.json's settings: every writer saves from
+      // loadConfig's merged view, and a field it leaves out is dropped (the sound dialog's claim drops `dialogDueFor`).
+      state[key] = parFields && pickFields(parFields, fields, true);
       if (parFields || par === undefined) {
         // The settings fields from the save, each in its place; config.json's own dialog fields kept.
         const next: Record<string, unknown> = {};
