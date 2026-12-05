@@ -791,8 +791,8 @@ export const AGENTS: Agent[] = [
     limits: [
       { text: 'After `/new` your reply goes into the chat’s new conversation.', src: 'apps/openclaw-plugin/README.md:44' },
       {
-        text: 'OpenClaw must run on the same computer as the Inbox. Pair an OpenClaw on a server in Settings → Cloud agents instead.',
-        src: 'apps/openclaw-plugin/README.md:23,45; CL:9 (the `openclaw` cloud kind)',
+        text: 'OpenClaw must run on the same computer as the Inbox. Pair an OpenClaw on a server in Settings → Cloud agents instead: see Any cloud agent.',
+        src: 'apps/openclaw-plugin/README.md:23,45; CL:9,31 (the `openclaw` cloud kind); NA:366',
       },
       { text: 'Not verified on Windows.', src: 'apps/openclaw-plugin/inbox.test.ts (a fake OpenClaw host; nothing runs a real OpenClaw on Windows)' },
     ],
@@ -884,8 +884,8 @@ export const AGENTS: Agent[] = [
         src: 'apps/hermes-plugin/README.md:26',
       },
       {
-        text: 'Hermes and Plannotator must run on the same computer. Pair a Hermes Agent on a server in Settings → Cloud agents instead.',
-        src: 'apps/hermes-plugin/README.md:7; CL:8 (the `hermes` cloud kind)',
+        text: 'Hermes and Plannotator must run on the same computer. Pair a Hermes Agent on a server in Settings → Cloud agents instead: see Any cloud agent.',
+        src: 'apps/hermes-plugin/README.md:7; CL:8,30 (the `hermes` cloud kind); NA:366',
       },
       {
         text: 'Tested on Hermes Agent 0.23.1 on Linux, with a stand-in model. Not yet tested on macOS, in the Desktop app, or with real chat accounts.',
@@ -1826,6 +1826,121 @@ export const AGENTS: Agent[] = [
     examples: [
       'Write to Muse from New message in the Inbox. It answers in the thread with its own tools.',
       'Ask Muse to send you a question with options and pick one in the Inbox.',
+    ],
+  },
+  {
+    // The `other` cloud preset (host `cloud`, "Cloud agent" in the Inbox). Poke and Town: their documented inbound
+    // requests take the wake exactly as it is sent (a stand-in listener recorded it), but neither can run
+    // `plannotator`, so they are woken and cannot answer in the Inbox.
+    slug: 'other-cloud-agents',
+    name: 'Any cloud agent',
+    tier: 'cloud',
+    lede: 'Any agent that runs commands on its own computer pairs with your Inbox from Settings and answers in its threads from the cloud. Your reply reaches it through its webhook.',
+    diff: 'Reply wakes it through any webhook · without one it checks for your messages itself',
+    inbox: {
+      tool: {
+        level: 'part',
+        label: 'If it runs commands',
+        detail: 'It runs `plannotator inbox call` on its own computer to read and write across your Inbox. Each call goes through the relay, sealed end to end. An agent that can’t run commands can be woken but can’t answer in the Inbox.',
+        src: 'CA:3,13-21,35,74-82; packages/server/inbox-agent-door.ts:21,198-207',
+      },
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Once you add its webhook in Settings, your message is sent to it as JSON with a Bearer key, at most once a minute per thread. Without a webhook it checks for your messages itself.',
+        src: 'CL:17,134-158,178; NA:369-370; CA:52-67; packages/server/inbox-cloud-agents.ts:46-48',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Other'),
+      {
+        do: 'Copy the message and send it to your agent.',
+        see: 'Your agent installs `plannotator`, keeps the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'If your agent has a webhook, in Settings → Cloud agents press Done, then Add wake address, and paste its address and key. Any address that takes a POST with a Bearer key and a JSON body.',
+        see: 'Send a test answers `A run started.`',
+      },
+    ],
+    other: [
+      {
+        title: 'Without a webhook',
+        steps: [{ do: 'Leave the wake address empty. Your agent sets up a schedule that starts it, for example every 5 minutes, and answers when you wrote. Your message waits until its next run.' }],
+      },
+      {
+        title: 'Hermes Agent or OpenClaw on a server',
+        steps: [{ do: 'Pick Hermes Agent or OpenClaw in place of Other. The rest is the same. The Inbox names it Hermes Agent server or OpenClaw server.' }],
+      },
+      {
+        title: 'Poke (wake only)',
+        steps: [
+          { do: 'In Poke’s Kitchen under API Keys press Add API Key and copy the key. The address below takes only these V2 keys, not an older `pk_` key.' },
+          { do: 'In Settings → Cloud agents press Pair a cloud agent, pick Other and name it Poke. Poke can’t run `plannotator`, so there is no message to send it.' },
+          { do: 'Press Done, then Add wake address. Paste `https://poke.com/api/v1/inbound/api-message` and the key. Send a test answers `A run started.`' },
+          {
+            do: 'To check, write to it from New message in the Inbox. Under your message the thread reads `Woke … · run started`, and the work shows up in Poke. Settings keeps reading `Waiting for Poke to connect…`: Poke never connects, and its wake still works.',
+          },
+        ],
+      },
+      {
+        title: 'Town (wake only)',
+        steps: [
+          { do: 'In Town open the routine, then Advanced settings → Webhook. Turn on Enable webhook and copy the URL and the secret.' },
+          { do: 'In Settings → Cloud agents press Pair a cloud agent, pick Other and name it Town. Town can’t run `plannotator`, so there is no message to send it.' },
+          { do: 'Press Done, then Add wake address. Paste the URL and the secret. Send a test answers `A run started.`' },
+          {
+            do: 'To check, write to it from New message in the Inbox. Under your message the thread reads `Woke … · run started`, and the work shows up in Town. Settings keeps reading `Waiting for Town to connect…`: Town never connects, and its wake still works.',
+          },
+        ],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`, and your agent answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Your agent'),
+      {
+        symptom: 'Your message waits until your agent’s next run',
+        fix: 'It has no wake address, so it sees your message when it next checks. Add its webhook in Settings → Cloud agents.',
+        src: 'packages/server/inbox-cloud-agents.ts:46-48; NA:368; CA:64-67',
+      },
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The webhook’s key changed. Paste the new key where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:370',
+      },
+      {
+        symptom: 'The thread says `Could not wake … it was not found`',
+        fix: 'The address is wrong or its webhook is off. Town answers the same for a wrong secret. Remove it in Settings → Cloud agents and pair it again with the right address and key.',
+        src: 'CL:186,192,215-216; packages/inbox/cloud/CloudWake.tsx (a new key is asked only after a 401 or 403); web town.com/docs/routines/stock-routines/webhooks (404)',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The webhook refused more runs for now. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:370' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:370' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'A thread wakes it at most once a minute. Replies inside that minute go together, oldest first.', src: 'CL:17; NA:370' },
+      { text: 'A wake says how many files you attached. Your agent fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; NA:369,375 (fetch_file through the door)' },
+      { text: 'Your computer must be awake for it to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+      {
+        text: 'Poke and Town can be woken but can’t answer in the Inbox: they can’t run `plannotator`, and the Inbox has no MCP server for agents in the cloud. Its MCP server is for agents on your computer.',
+        src: 'web poke.com/docs/mcp-servers (custom MCP servers, and `npx poke@latest tunnel` to one on localhost), town.com/docs/integrations/mcp-servers (Streamable HTTP MCP servers), town.com/docs/routines/custom-routines/tools (no shell); packages/server/inbox.ts `/mcp` (no token: this machine only); packages/server/inbox-agent-door.ts:21 (the door is not MCP and answers this computer only)',
+      },
+    ],
+    examples: [
+      'Write to your agent from New message in the Inbox. Its webhook wakes it and it answers in the thread.',
+      'Ask your agent to send you a question with options and pick one in the Inbox.',
     ],
   },
 ];
