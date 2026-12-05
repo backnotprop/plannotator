@@ -1,6 +1,7 @@
 const scratch = useScratchHome();
 
 import { describe, expect, test } from "bun:test";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { codexPluginEnabled, codexPluginSkills } from "./plugin-skills-codex";
 import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
@@ -118,6 +119,22 @@ describe("codexPluginSkills", () => {
     writeSkill(join(codexHome, "plugins", "cache", "mk", "p", "1.0.0", "skills", "s"));
     writeSkill(join(cache(), "mk", "home", "1.0.0", "skills", "x"));
     expect(names(codexPluginSkills(scratch.home))).toEqual(["p:s"]);
+  });
+
+  test("a manifest name with a newline or odd characters falls back to the folder name", () => {
+    writeJson(join(cache(), "mk", "p", "1.0.0", ".codex-plugin", "plugin.json"), { name: "two\nlines" });
+    writeSkill(join(cache(), "mk", "p", "1.0.0", "skills", "s"));
+    writeJson(join(cache(), "mk", "q", "1.0.0", ".codex-plugin", "plugin.json"), { name: "q <b>" });
+    writeSkill(join(cache(), "mk", "q", "1.0.0", "skills", "t"));
+    expect(names(codexPluginSkills(scratch.home))).toEqual(["p:s", "q:t"]);
+  });
+
+  test("a skill folder linked from inside the plugin to somewhere else is not listed", () => {
+    const dir = join(cache(), "mk", "p", "1.0.0");
+    writeSkill(join(dir, "skills", "kept"));
+    writeSkill(join(scratch.base, "elsewhere", "out"));
+    symlinkSync(join(scratch.base, "elsewhere", "out"), join(dir, "skills", "linked-out"));
+    expect(names(codexPluginSkills(scratch.home))).toEqual(["p:kept"]);
   });
 
   test("a malformed manifest and a missing cache give no throw", () => {

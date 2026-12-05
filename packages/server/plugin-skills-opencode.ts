@@ -32,5 +32,6 @@ export function opencodeConfigSkills(home: string = userHome()): DiscoveredSkill
       if (dir) paths.push(dir, join(dir, "skill"), join(dir, "skills"));
     }
   }
-  return skillsAt(paths, "opencode", baseName);
+  // The person's own folders, listed in their own config: read as the global skill folders are.
+  return skillsAt(paths, "opencode", baseName, null);
 }

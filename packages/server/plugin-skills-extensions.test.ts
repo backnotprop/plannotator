@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { extensionEnabledAt, geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
@@ -49,6 +50,17 @@ describe("geminiExtensionSkills", () => {
     writeSkill(join(ext, "copied", "skills", "local"));
     writeJson(join(ext, "copied", ".gemini-extension-install.json"), { type: "local", source: join(scratch.base, "elsewhere") });
     expect(names(geminiExtensionSkills(scratch.home))).toEqual(["linked", "local"]);
+  });
+
+  test("a skill linked from inside an extension to somewhere else is not listed; a linked extension's own skills are", () => {
+    const ext = join(scratch.home, ".gemini", "extensions");
+    writeSkill(join(ext, "on", "skills", "kept"));
+    writeSkill(join(scratch.base, "elsewhere", "out"));
+    symlinkSync(join(scratch.base, "elsewhere", "out"), join(ext, "on", "skills", "linked-out"));
+    const source = join(scratch.base, "work", "my-ext");
+    writeSkill(join(source, "skills", "linked"));
+    writeJson(join(ext, "my-ext", ".gemini-extension-install.json"), { type: "link", source });
+    expect(names(geminiExtensionSkills(scratch.home))).toEqual(["kept", "linked"]);
   });
 
   test("ignores QWEN_HOME", () => {
@@ -102,6 +114,15 @@ describe("qwenExtensionSkills", () => {
     writeText(join(ext, "qwen-extension.json"), "{nope");
     writeSkill(join(ext, "skills", "one"));
     expect(names(qwenExtensionSkills(scratch.home))).toEqual(["m:one"]);
+  });
+
+  test("a manifest name with a newline or odd characters falls back to the folder name", () => {
+    const ext = join(scratch.home, ".qwen", "extensions");
+    writeJson(join(ext, "m", "qwen-extension.json"), { name: "two\nlines" });
+    writeSkill(join(ext, "m", "skills", "one"));
+    writeJson(join(ext, "n", "qwen-extension.json"), { name: "n:x" });
+    writeSkill(join(ext, "n", "skills", "two"));
+    expect(names(qwenExtensionSkills(scratch.home))).toEqual(["m:one", "n:two"]);
   });
 
   test("a manifest path outside the extension is ignored", () => {

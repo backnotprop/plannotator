@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { join } from "node:path";
+import { MAX_MANIFEST_BYTES } from "./plugin-skill-reads";
 import { claudePluginSkills, discoverPluginSkills } from "./plugin-skills";
+import { readReferenceSkillContent } from "./review-skill-loader";
 import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
 
 const scratch = useScratchHome();
@@ -128,6 +130,73 @@ describe("claudePluginSkills", () => {
     writeInstalled({ "w@market": [entry] });
     writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
     expect(names(claudePluginSkills(home, managed))).toEqual(["w:s"]);
+  });
+
+  test.each(["two\nlines", "has space", "a:b", "slash/name", ""])("a manifest name %j falls back to the key's plugin name", (bad) => {
+    writeInstalled({ "w@market": [install("w", "user", ["s"], { name: bad })] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["w:s"]);
+  });
+
+  test("a skill folder linked from inside a plugin to somewhere else is not listed", () => {
+    const entry = install("dockhand", "user", ["kept"]);
+    writeSkill(join(scratch.base, "elsewhere", "out"));
+    fs.symlinkSync(join(scratch.base, "elsewhere", "out"), join(entry.installPath, "skills", "linked-out"));
+    writeInstalled({ "dockhand@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
+  });
+
+  test("a SKILL.md linked to a file outside the plugin is neither listed nor served", () => {
+    const entry = install("dockhand", "user", ["kept"]);
+    writeText(join(scratch.base, "outside.md"), "---\nname: x\n---\nnot the plugin's words\n");
+    fs.mkdirSync(join(entry.installPath, "skills", "peek"), { recursive: true });
+    fs.symlinkSync(join(scratch.base, "outside.md"), join(entry.installPath, "skills", "peek", "SKILL.md"));
+    writeInstalled({ "dockhand@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "dockhand@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["dockhand:kept"]);
+    expect(readReferenceSkillContent("dockhand:peek")).toBeNull();
+    expect(readReferenceSkillContent("dockhand:kept")?.content).toBe("body");
+  });
+
+  test("links that stay inside the plugin, and a plugin folder that is itself a link, still list", () => {
+    // A local plugin linked in for development: the install path is a link to the real folder.
+    const real = join(scratch.base, "code", "local-plugin");
+    writeSkill(join(real, "skills", "own"));
+    writeSkill(join(real, "shared", "inner"));
+    fs.symlinkSync(join(real, "shared", "inner"), join(real, "skills", "alias"));
+    const installPath = join(claude, "plugins", "cache", "market", "local", "dev");
+    fs.mkdirSync(join(installPath, ".."), { recursive: true });
+    fs.symlinkSync(real, installPath);
+    writeInstalled({ "local@market": [{ scope: "user", installPath }] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "local@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["local:alias", "local:own"]);
+  });
+
+  test.skipIf(process.platform === "win32")("a named pipe where the manifest should be is skipped, not waited on", () => {
+    const entry = install("w", "user", ["s"]);
+    fs.mkdirSync(join(entry.installPath, ".claude-plugin"), { recursive: true });
+    expect(Bun.spawnSync(["mkfifo", join(entry.installPath, ".claude-plugin", "plugin.json")]).exitCode).toBe(0);
+    writeInstalled({ "w@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
+    // In a child process with a deadline: a read that blocks on the pipe would hold this test runner forever.
+    const script = `import { claudePluginSkills } from ${JSON.stringify(join(import.meta.dir, "plugin-skills.ts"))};
+console.log(JSON.stringify(claudePluginSkills(${JSON.stringify(home)}, ${JSON.stringify(managed)}).map((s) => s.name)));`;
+    const run = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env }, timeout: 10_000, stderr: "pipe" });
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.stdout.toString())).toEqual(["w:s"]);
+  });
+
+  test("a manifest over the size cap is skipped", () => {
+    const big = JSON.stringify({ name: "big", pad: "x".repeat(MAX_MANIFEST_BYTES) });
+    writeInstalled({ "w@market": [install("w", "user", ["s"], big)] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(names(claudePluginSkills(home, managed))).toEqual(["w:s"]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 

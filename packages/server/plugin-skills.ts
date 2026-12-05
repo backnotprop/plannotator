@@ -10,7 +10,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { baseName, errorText, isRecord, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
+import { baseName, errorText, isRecord, manifestName, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
 import { codexPluginSkills } from "./plugin-skills-codex";
 import { geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { opencodeConfigSkills } from "./plugin-skills-opencode";
@@ -67,15 +67,12 @@ export function claudePluginSkills(
       if (install.scope !== "user" && install.scope !== "managed") continue;
       const installPath = install.installPath;
       const manifest = readJson(join(installPath, ".claude-plugin", "plugin.json"));
-      const pluginName =
-        isRecord(manifest) && typeof manifest.name === "string" && manifest.name
-          ? manifest.name
-          : key.replace(/@.*$/, "");
+      const pluginName = manifestName(manifest, key.replace(/@.*$/, ""));
       const paths = [
         join(installPath, "skills"),
         ...manifestSkillPaths(installPath, isRecord(manifest) ? manifest.skills : undefined),
       ];
-      out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`));
+      out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`, installPath));
     }
   }
   return out;
