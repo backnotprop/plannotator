@@ -463,7 +463,6 @@ export async function startReviewServer(
   // every diff payload. Off where nothing can be read: a static patch has
   // no repository, and P4 drops binary files from its patch entirely.
   const imagePreviewSupported = !isStaticPatchMode && gitContext?.vcsType !== "p4";
-  const lfsImagePreviewSupported = imagePreviewSupported && (!gitContext?.vcsType || gitContext.vcsType === "git");
   // Markdown preview capability advert: the preview renders the full file, so
   // it is offered wherever /api/file-content can read one (never a static
   // patch). Its images (/api/review-markdown-image) follow imagePreviewSupported.
@@ -487,6 +486,10 @@ export async function startReviewServer(
   const isWorkspaceMode = !!workspace;
   const hasLocalAccess = !!gitContext;
   const sessionVcsType = gitContext?.vcsType;
+  // Git LFS previews read the local LFS object store: a PR checkout and a
+  // workspace's child repositories are always git, even when the launch repo
+  // is jj. Same condition as the Pi server.
+  const lfsImagePreviewSupported = imagePreviewSupported && (isPRMode || !!workspace || !sessionVcsType || sessionVcsType === "git");
   let clientGitContext = gitContext;
   const liveRoute = createReviewLiveRoute({
     ...(options.liveReviewDataDir ? { dataDir: options.liveReviewDataDir } : {}),
