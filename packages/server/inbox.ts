@@ -407,7 +407,7 @@ import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
-import { createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
+import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
 import { createInboxPullReviewed, createInboxPullReviewedRoute } from "./inbox-pull-reviewed";
 import { createInboxPullDocket, createInboxPullDocketRoute } from "./inbox-pull-docket";
 import { createShipReader } from "./inbox-ship-read";
@@ -1607,7 +1607,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A PR that left the list stays readable for an open page, unless the person hid it (inbox-pull-departed.ts).
   // A list read that fails writes one line to the Inbox's own log (inbox.log), never a PR's title.
   // `keepOn`: asked when a read ends, long after setup (`codeReviewOn` is defined further down).
-  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), repoHidden: (repo) => pullHidden.hasRepo(repo), dir: inboxDir(dataDir), log: (line) => process.stderr.write(`${line}\n`), keepOn: () => codeReviewOn(), kept: () => [...Object.keys(pullDocket.all()), ...pullOwnersNow().keys()] });
+  const pulls = createInboxPulls({ ...(options.refRunner ? { run: options.refRunner } : {}), hidden: (key) => pullHidden.has(key), repoHidden: (repo) => pullHidden.hasRepo(repo), dir: inboxDir(dataDir), log: (line) => process.stderr.write(`${line}\n`), keepOn: () => codeReviewOn(), kept: () => chosenPullKeys(pullDocket.all(), pullOwnersNow(), pullOwners.landings(), (threadId) => store.message(threadId) !== null) });
   // Code review turned off: the pull request lists kept past a restart leave the disk (also when it is off at start).
   capabilityListeners.add((changed) => {
     if (changed === "code_review" && !codeReviewOn()) pulls.forgetSaved();
@@ -1892,10 +1892,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return candidate;
   };
   // A repository the person forked is read through their own lists only (inbox-pull-upstream.ts). A read never waits
-  // for the fork check; one that lands with a fork reads the lists again.
+  // for the fork check; one that lands with a changed answer reads the lists again.
   const forkUpstreams = createForkUpstreams({
     parent: forkParentReader(options.refRunner ?? refCliRunner),
-    onFound: () => {
+    onChange: () => {
       lastReviewsRead = null;
       pullHiddenChanged();
     },
