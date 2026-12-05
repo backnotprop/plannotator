@@ -25,6 +25,10 @@
  * - Rows drawn stay drawn while the list shows the same project: by id when rows arrive above them, every row when a
  *   list that drew every row (a wider window) becomes a phone's, and a run's count across Simple list and back. A run
  *   starts again at its first rows when its group is folded (by any path) or the list shows another project.
+ * - Words typed in Filter by typing draw the matches as their own runs, from their first rows; a group they empty or
+ *   cut short keeps its count. Closed, every run is drawn to its count before the list's scroll goes back
+ *   (`scrollListTo`, drawing on until it is in reach after a reload), so the same rows are in view and nothing is taken
+ *   for a drag to the end. Other words or picks end a drag's keeping the view at the end.
  *
  * A computer's list draws every row, as before (`on` false), with no extra component.
  */
@@ -70,6 +74,16 @@ const driverOf = (body: ParentNode | null | undefined) => (body ? drivers.get(bo
 export function revealListRows(body: Element | null | undefined, ids: Iterable<string> | null, done?: () => void): boolean {
   const driver = driverOf(body);
   return driver ? driver.reach(ids, done) : true;
+}
+
+/**
+ * The list's own scroll to `top` (Filter by typing: its matches start at the top, its close puts the place back),
+ * never taken for the person's drag. On a phone the rows up to `top` are drawn first, so the same rows are in view.
+ */
+export function scrollListTo(body: HTMLElement, top: number): void {
+  const driver = driverOf(body);
+  if (driver) driver.scrollTo(top);
+  else body.scrollTop = top;
 }
 
 /** As `revealListRows`, every step now: for a key that goes to a row (J, K, ↑, ↓), which must be there to focus. */
@@ -199,13 +213,15 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     }
     if (pinned && now.paused) pinned = false;
     if (pinned) {
-      // Kept at the end; once every row is drawn, until the end stays put (rows coming into view take their own height).
+      // Kept at the end while steps draw, then until the end stays put (rows coming into view take their own height).
+      // A step at the end that draws nothing (every row drawn, or a run that cannot grow) ends it: nothing is scheduled,
+      // so a later step for something else must not pull the view to the end.
       const end = root.scrollHeight - root.clientHeight;
       if (rows > 0 || root.scrollTop < end - 1) {
         root.scrollTop = end;
         lastTop = root.scrollTop; // The list's own scroll.
         schedule();
-      } else if (!undrawn()) pinned = false;
+      } else pinned = false;
     }
     // A target is met once every run draws what it wants (the runs' counts are this step's, written as it committed).
     const met = targets.filter((target) => [...runs.values()].every((run) => run.n >= Math.min(run.ids.length, wantOf(run.ids, target.ids))));
@@ -230,17 +246,28 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     });
   };
 
+  /** Another project, view or filter, or the list just shown: a jump is measured from where it is now; the list's own scroll there is no person's jump. */
+  const forget = () => {
+    jump = 0;
+    lastTop = body.current?.scrollTop ?? null;
+    pinned = false;
+  };
+
   return {
     runs,
     kept,
     set(next: typeof now) {
       now = next;
     },
-    /** Another project or view, or the list just shown: a jump is measured from where it is now; the list's own scroll there is no person's jump. */
-    forget() {
-      jump = 0;
-      lastTop = body.current?.scrollTop ?? null;
-      pinned = false;
+    forget,
+    /** The list's own scroll to `top`: the rows above it drawn first until it is in reach (a reload drew only the first rows), and no jump of the person's. */
+    scrollTo(top: number) {
+      const root = body.current;
+      if (!root) return;
+      forget();
+      root.scrollTop = top;
+      while (root.scrollTop < top - 1 && step(AHEAD)) root.scrollTop = top;
+      forget();
     },
     schedule,
     /** A touch or a wheel: the person scrolls again, so the view is no longer kept at the end. */
@@ -295,17 +322,21 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
 }
 type Driver = ReturnType<typeof makeDriver>;
 
-/** One run of rows on a phone: its first rows, more as the driver asks; the elements of rows drawn are kept, so a step renders only the new ones. */
-function Run({ driver, name, items, idOf, draw, seed, carry }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number }) {
+/**
+ * One run of rows on a phone: its first rows, more as the driver asks; the elements of rows drawn are kept, so a step
+ * renders only the new ones. `keep` false (the rows narrowed by typed words): its count is not kept, so the whole run
+ * comes back with the count it had.
+ */
+function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number; keep: boolean }) {
   const ids = items.map(idOf);
-  const [mark, setMark] = useState<Mark>(() => markOf(seed ? ids.length : Math.min(ids.length, Math.max(FIRST_ROWS, driver.kept.get(name) ?? 0, carry)), ids));
+  const [mark, setMark] = useState<Mark>(() => markOf(seed ? ids.length : Math.min(ids.length, Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry)), ids));
   const n = capOf(mark, ids);
   const drawn = useRef<{ items: readonly unknown[]; draw: (item: unknown) => ReactNode; els: ReactNode[] } | null>(null);
   if (drawn.current?.items !== items || drawn.current.draw !== draw) drawn.current = { items, draw, els: [] };
   const els = drawn.current.els;
   for (let i = els.length; i < n; i++) els.push(draw(items[i]));
   useLayoutEffect(() => {
-    driver.kept.set(name, n);
+    if (keep) driver.kept.set(name, n);
     driver.runs.set(name, { ids, n, grow: (to) => setMark((was) => (to > capOf(was, ids) ? markOf(Math.min(to, ids.length), ids) : was)) });
   });
   useLayoutEffect(() => () => void driver.runs.delete(name), [driver, name]);
@@ -317,7 +348,7 @@ export interface PhoneRowMount {
   rows<T>(key: string, items: readonly T[], idOf: (item: T) => string, draw: (item: T) => ReactNode): ReactNode;
 }
 
-export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
+export function usePhoneRowMount({ body, on, open, paused, scope, view, filter = '', picks }: {
   body: RefObject<HTMLElement | null>;
   /** A phone's list. Off: every row is drawn. */
   on: boolean;
@@ -329,6 +360,13 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
   scope: string | null;
   /** Groups or Simple list (a sort draws Simple list): a switch keeps the list's place. The Agents view draws no run. */
   view: 'groups' | 'list' | 'agents';
+  /**
+   * The typed words narrowing the rows ('' none, TitleFilter.tsx). While they do, a run emptied or cut short keeps its
+   * count, and the narrowed runs start at their first rows: closed, every run draws what it drew, so the place comes back.
+   */
+  filter?: string;
+  /** The filter menu's picks: another pick, as other words, ends a drag's keeping the view at the end. */
+  picks?: unknown;
 }): PhoneRowMount {
   const [driver] = useState(() => makeDriver(body));
   // A list that drew every row turns into a phone's (a window narrowed): its runs start with every row.
@@ -336,6 +374,7 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
   const seed = on && !wasOn.current;
   const shownScope = useRef(scope);
   const shownView = useRef(view);
+  const shownFilter = useRef({ filter, picks });
   const newScope = shownScope.current !== scope;
   if (newScope) driver.kept.clear();
   // Groups and Simple list draw the same rows in another order: the runs of the view switched to draw, in order, as
@@ -346,13 +385,15 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
   const askedBefore = useRef<readonly string[]>([]);
   useLayoutEffect(() => {
     wasOn.current = on;
-    if (shownScope.current !== scope || shownView.current !== view) driver.forget();
-    // A run drawn before and not now, in the same view: its group was folded (its band, a key, another window) or
-    // emptied. Opened again, it starts at its first rows.
-    else for (const key of askedBefore.current) if (!asked.includes(key)) driver.kept.delete(key);
+    const refiltered = shownFilter.current.filter !== filter || shownFilter.current.picks !== picks;
+    if (shownScope.current !== scope || shownView.current !== view || refiltered) driver.forget();
+    // A run drawn before and not now, in the same view and filter: its group was folded (its band, a key, another
+    // window) or emptied. Opened again, it starts at its first rows. Not a group the typed words empty: it comes back.
+    else if (!filter) for (const key of askedBefore.current) if (!asked.includes(key)) driver.kept.delete(key);
     askedBefore.current = asked;
     shownScope.current = scope;
     shownView.current = view;
+    shownFilter.current = { filter, picks };
     driver.set({ on, open, paused });
   });
   // After every commit of the list: a look for what it needs now (a project switch, the list showing again, rows that moved).
@@ -387,7 +428,8 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
       // Runs are asked for in the order they are drawn: each takes what the runs above it leave of `carry`.
       const share = Math.min(items.length, carry);
       carry -= share;
-      return <Run key={`${scope ?? ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} />;
+      // Narrowed by typed words, a run is another one: the whole run comes back drawn to its kept count in one commit.
+      return <Run key={`${scope ?? ''}\n${filter ? 'narrowed' : ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} keep={!filter} />;
     },
   };
 }

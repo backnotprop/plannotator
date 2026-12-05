@@ -18,7 +18,7 @@ import { PickBar, PickBox, PickSheet, type PickActions } from './PickBar';
 import { PickTidy } from './PickTidy';
 import { CombineDialog } from './CombineDialog';
 import { listNudgeRule, type NudgeItem } from '../nudgeWrites';
-import { listRowOrder } from './phoneRowMount';
+import { drawListRows, listRowOrder } from './phoneRowMount';
 
 const NONE: readonly InboxListRow[] = [];
 
@@ -70,14 +70,16 @@ export function useListPicks(input: ListPicksInput) {
    * menu or nowhere moves to the list: the row after the last pick, else the first pick still drawn, else the first row.
    */
   const leave = useCallback(() => {
-    const drawn = [...(body.current?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!);
+    // The list's order, a phone's rows not drawn yet too: the row after the last pick, though a range ended at the last drawn row.
+    const ids = listRowOrder(body.current);
     const picked = picksRef.current.picked;
-    const last = drawn.reduce((at, id, i) => (picked.has(id) ? i : at), -1);
-    const order = [...drawn.slice(last + 1).filter((id) => !picked.has(id)), ...drawn.filter((id) => picked.has(id))];
+    const last = ids.reduce((at, id, i) => (picked.has(id) ? i : at), -1);
+    const order = [...ids.slice(last + 1).filter((id) => !picked.has(id)), ...ids.filter((id) => picked.has(id))];
     leavePicks();
     setTimeout(() => {
       const now = document.activeElement;
       if (now && now !== document.body && !now.closest('[data-pick-bar], [data-pick-sheet], [role="menu"]')) return;
+      if (order[0]) drawListRows(body.current, [order[0]]);
       const target = order.map((id) => body.current?.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`)).find(Boolean);
       (target ?? body.current?.querySelector<HTMLElement>('[data-thread-id]'))?.focus();
     });

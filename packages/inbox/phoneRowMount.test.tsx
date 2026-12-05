@@ -33,6 +33,8 @@ const { FIRST_ROWS, AROUND } = (hasDom ? await import('./components/phoneRowMoun
 const { listOrder, listStep } = (hasDom ? await import('./threadStep') : {}) as typeof import('./threadStep');
 const { LIST_GROUPS_COOKIE, resetListGroupsForTests } = (hasDom ? await import('./listGroups') : {}) as typeof import('./listGroups');
 const { setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
+const { openTitleFilter, resetTitleFilterForTests } = (hasDom ? await import('./listTitleFilterStore') : {}) as typeof import('./listTitleFilterStore');
+const { NO_LIST_FILTER } = (hasDom ? await import('./listFilter') : {}) as typeof import('./listFilter');
 
 const N = 1000;
 /** The most rows one step draws (phoneRowMount.tsx `MAX_STEP`). */
@@ -76,6 +78,8 @@ const SECTIONS: InboxListSection[] = [
 
 /** How far the list is scrolled; null: nothing laid out (every box empty). */
 let scrolledTo: number | null = null;
+/** The rows take no height (a run's last row cannot be measured), the list still laid out. */
+let flat = false;
 const realRect = hasDom ? Element.prototype.getBoundingClientRect : null;
 const realFromPoint = hasDom ? document.elementFromPoint : null;
 const box = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect;
@@ -83,9 +87,11 @@ const box = (top: number, height: number) => ({ top, bottom: top + height, heigh
 beforeEach(() => {
   if (!hasDom) return;
   scrolledTo = null;
+  flat = false;
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (scrolledTo === null || !host) return box(0, 0);
     if (this.classList.contains('ib-lbody')) return box(0, VIEW);
+    if (flat) return box(0, 0);
     if (this.matches('.ib-group > [data-thread-id]')) return box([...host.querySelectorAll('.ib-group > [data-thread-id]')].indexOf(this) * ROW - scrolledTo, ROW);
     return box(0, 0);
   };
@@ -104,6 +110,7 @@ afterEach(() => {
   Element.prototype.getBoundingClientRect = realRect!;
   document.elementFromPoint = realFromPoint!;
   resetListGroupsForTests();
+  resetTitleFilterForTests();
 });
 
 const bulk = {
@@ -115,6 +122,8 @@ const bulk = {
   priority: async () => {},
 } as unknown as BulkWrites;
 
+const NO_NAMES = new Map<string, string>();
+
 interface Lights {
   light: (ids: ReadonlySet<string>) => void;
 }
@@ -125,15 +134,18 @@ interface Props {
   sort?: ListSort;
   scope?: string | null;
   sections?: InboxListSection[];
+  /** The list has its filter (App): the funnel, and Filter by typing; `picks` the menu's picks. */
+  search?: boolean;
+  picks?: typeof NO_LIST_FILTER;
 }
 
-const List = forwardRef<Lights, Props>(function List({ phone, selected = null, covered = false, sort, scope = null, sections = SECTIONS }, ref) {
+const List = forwardRef<Lights, Props>(function List({ phone, selected = null, covered = false, sort, scope = null, sections = SECTIONS, search = false, picks = NO_LIST_FILTER }, ref) {
   const { lit, light } = useShowLight();
   useImperativeHandle(ref, () => ({ light: (ids) => light(ids, 0, host!.querySelector<HTMLElement>('.ib-lbody')) }), [light]);
   return (
     <SidebarProvider>
       <div className="pn-inbox">
-        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={selected} covered={covered} notice={null} onShowNew={() => {}} onOpen={() => {}} onRowAction={() => {}} bulk={bulk} pinned={new Set()} phone={phone} lit={lit} sort={sort} scope={scope} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={selected} covered={covered} notice={null} onShowNew={() => {}} onOpen={() => {}} onRowAction={() => {}} bulk={bulk} pinned={new Set()} phone={phone} lit={lit} sort={sort} scope={scope} listFilter={search ? { rows: [], scoped: false, names: NO_NAMES, filter: picks, onChange: () => {}, place: 'inbox' } : undefined} />
       </div>
     </SidebarProvider>
   );
@@ -154,12 +166,15 @@ const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
 /** A frame's time (the list draws at most one step a frame). */
 const frame = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-/** The list scrolled to `px` (the browser's scroll event comes before the frame paints). */
+/**
+ * The list scrolled to `px` (the browser's scroll event comes before the frame paints). The list's own `scrollTop =`
+ * is cut short at its end, as a browser's is, and fires no event here: a test sends it with `scrollTo(scrolledTo!)`.
+ */
 const scrollTo = (px: number) => {
   scrolledTo = px;
   const el = list();
   if (!Object.getOwnPropertyDescriptor(el, 'scrollTop')) {
-    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = px) });
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = Math.max(0, Math.min(px, el.scrollHeight - VIEW))) });
     Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => VIEW });
     Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => el.querySelectorAll('.ib-group > [data-thread-id]').length * ROW });
   }
@@ -581,4 +596,115 @@ test.skipIf(!hasDom)('a group folded by another path than its band (another wind
   } finally {
     resetStorageBackend();
   }
+});
+
+/** Waiting's 30 rows (the first titled Lighthouse), then New's 1,000. */
+const DEEP: InboxListSection[] = [
+  { id: 'waiting', label: 'Waiting on you', threads: Array.from({ length: 30 }, (_, i) => ({ ...row(`w${i}`, 'waiting'), subject: i === 0 ? 'Lighthouse' : `Waiting ${i}` })) },
+  { id: 'new', label: 'New', threads: ROWS },
+];
+/** Scrolled a screen a frame down to New's row 300 at the view's top. */
+async function deepInNew() {
+  draw({ phone: true, sections: DEEP, search: true });
+  for (let top = 0; top <= 330 * ROW; top += VIEW) {
+    scrollTo(top);
+    await frame();
+  }
+  scrollTo(330 * ROW);
+  await settle();
+}
+const atTop = () => document.elementFromPoint(0, 1)?.getAttribute('data-thread-id');
+/** Typed into Filter by typing, as a key does; the browser then says the list scrolled (the field sends it to its top). */
+async function typeWords(text: string) {
+  act(() => {
+    const input = host!.querySelector<HTMLInputElement>('[data-title-filter-input]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  scrollTo(scrolledTo!);
+  await settle();
+}
+/** The field's ×; the browser then says the list scrolled (back to its place). */
+async function closeWords() {
+  act(() => host!.querySelector<HTMLElement>('[data-title-filter-close]')!.click());
+  scrollTo(scrolledTo!);
+  await settle();
+}
+
+for (const [words, how] of [['zzz', 'nothing'], ['lighthouse', 'only a row in another group']] as const) {
+  test.skipIf(!hasDom)(`Filter by typing closed after words matching ${how} puts the list back where it was, the same row in view, nothing drawn to the end`, async () => {
+    await deepInNew();
+    expect(atTop()).toBe('msg_300');
+    act(() => openTitleFilter(list().scrollTop, 'inbox'));
+    await typeWords(words);
+    expect(drawnIds()).toEqual([]);
+    await closeWords();
+    expect(scrolledTo).toBe(330 * ROW);
+    expect(atTop()).toBe('msg_300');
+    expect(drawnIds().length).toBeLessThan(N);
+  });
+}
+
+test.skipIf(!hasDom)('Filter by typing closed after a reload with words in it draws the rows up to its place first, then puts it back', async () => {
+  await deepInNew();
+  act(() => openTitleFilter(list().scrollTop, 'inbox'));
+  await typeWords('zzz');
+  // A reload: a new page with the field and its words still there (this tab's storage), only the first rows drawn.
+  act(() => root!.unmount());
+  host!.remove();
+  host = null;
+  root = null;
+  scrolledTo = null;
+  draw({ phone: true, sections: DEEP, search: true });
+  scrollTo(0);
+  await settle();
+  await closeWords();
+  expect(list().scrollTop).toBe(330 * ROW);
+  expect(atTop()).toBe('msg_300');
+  expect(drawnIds().length).toBeLessThan(N);
+});
+
+test.skipIf(!hasDom)('another pick of the filter menu ends a drag’s keeping the view at the end', async () => {
+  draw({ phone: true, search: true });
+  scrollTo(0);
+  await settle();
+  scrollTo(drawnIds().length * ROW - VIEW);
+  await frame();
+  await frame();
+  expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
+  draw({ phone: true, search: true, picks: { ...NO_LIST_FILTER, notSeen: true } });
+  const left = scrolledTo;
+  await settle();
+  expect(scrolledTo).toBe(left);
+  expect(drawnIds().length).toBeLessThan(N);
+});
+
+test.skipIf(!hasDom)('a drag’s keeping the view at the end stops when a step there draws nothing, so a later step does not pull the view to the end', async () => {
+  draw({ phone: true });
+  scrollTo(0);
+  await settle();
+  scrollTo(drawnIds().length * ROW - VIEW);
+  await frame();
+  // The rows cannot be measured for a frame: the step at the end draws nothing.
+  flat = true;
+  await frame();
+  await frame();
+  flat = false;
+  expect(drawnIds().length).toBeLessThan(N);
+  // The list's own scroll (no event), then a step for something else (a resize).
+  act(() => void (list().scrollTop = 100 * ROW));
+  act(() => void window.dispatchEvent(new Event('resize')));
+  await settle();
+  expect(scrolledTo).toBe(100 * ROW);
+});
+
+test.skipIf(!hasDom)('leaving picking after a range that ends at the last row drawn focuses the row after it in the list’s order, drawn first', async () => {
+  draw({ phone: true, sections: TWO });
+  const click = (id: string, init: MouseEventInit) => act(() => void rowEl(id)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init })));
+  click('msg_5', { metaKey: true });
+  click(`msg_${FIRST_ROWS - 1}`, { shiftKey: true });
+  expect(rowEl(`msg_${FIRST_ROWS}`)).toBeNull();
+  act(() => host!.querySelector<HTMLElement>('[data-pick-done]')!.click());
+  await frame();
+  expectFocusOn(rowEl(`msg_${FIRST_ROWS}`), 'the row after the last pick');
 });
