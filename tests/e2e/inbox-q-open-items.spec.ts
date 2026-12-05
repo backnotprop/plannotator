@@ -597,10 +597,12 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     expect(back.outline, 'ring on the sent head when a key lands on it again').toMatch(/solid 2px/);
     await shot('after-shift-j-ring');
 
-    // Free text, typed fast and sent at once.
+    // Free text, typed fast and sent at once. From the row opened by keyboard, Tab passes the row's hover buttons
+    // (Archive, Snooze and its own action) before it reaches the thread.
+    const TAB_BUDGET = 30;
     await openThread(t.text);
     const text = card('Spot text').getByRole('textbox');
-    for (let i = 0; i < 20 && !(await text.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await text.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await focusOn(text, 'text field');
     await page.keyboard.type('Project Larch', { delay: 0 });
     await sendAndCheck('free-text field (typed, then Mod+Enter at once)', t.text, /Project Larch/);
@@ -608,7 +610,7 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     // Other.
     await openThread(t.other);
     const other = card('Spot other').getByRole('textbox', { name: /Other answer/ });
-    for (let i = 0; i < 20 && !(await other.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await other.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await focusOn(other, 'other field');
     await page.keyboard.type('Pistachio', { delay: 0 });
     await sendAndCheck('Other field', t.other, /Pistachio/);
@@ -616,7 +618,7 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     // Note.
     await openThread(t.note);
     const noteRadio = card('Spot note').getByRole('radio').first();
-    for (let i = 0; i < 20 && !(await noteRadio.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await noteRadio.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await page.keyboard.press('Space');
     await page.getByRole('button', { name: 'Add note' }).focus();
     await page.keyboard.press('Enter');
@@ -628,7 +630,7 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     // Skip.
     await openThread(t.skip);
     const skip = card('Spot skip').getByRole('button', { name: 'Skip' });
-    for (let i = 0; i < 20 && !(await skip.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await skip.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await focusOn(skip, 'skip button');
     await page.keyboard.press('Enter');
     await sendAndCheck('Skip control', t.skip, /skipped/);
@@ -636,7 +638,7 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     // Action row.
     await openThread(t.action);
     const done = page.locator(`${BODY} [data-action-card]`).first().getByRole('button').first();
-    for (let i = 0; i < 20 && !(await done.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await done.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await focusOn(done, 'action row control');
     await page.keyboard.press('Space');
     await sendAndCheck('action row', t.action, /"result"|done|Done/);
@@ -644,10 +646,10 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     // Action note typed fast (inside its 600 ms save pause).
     await openThread(t.actionNote);
     const doneN = page.locator(`${BODY} [data-action-card]`).first().getByRole('button').first();
-    for (let i = 0; i < 20 && !(await doneN.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await doneN.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await page.keyboard.press('Space');
     const actionNote = page.locator('[data-action-draft-note]').first();
-    for (let i = 0; i < 20 && !(await actionNote.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await actionNote.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await focusOn(actionNote, 'action note');
     await page.keyboard.type('done from the lobby', { delay: 0 });
     await sendAndCheck('action note (typed, then Mod+Enter inside the 600 ms pause)', t.actionNote, /done from the lobby/);
@@ -655,7 +657,7 @@ test('Mod+Enter sends from every place focus can be', async ({ browser }) => {
     // The page itself, with a pick made and focus on the thread's body; and a held key sends once.
     await openThread(t.page);
     const pageRadio = card('Spot page').getByRole('radio').first();
-    for (let i = 0; i < 20 && !(await pageRadio.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    for (let i = 0; i < TAB_BUDGET && !(await pageRadio.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
     await page.keyboard.press('Space');
     await page.locator('[data-reply-button]').focus();
     const was = sentCount();
