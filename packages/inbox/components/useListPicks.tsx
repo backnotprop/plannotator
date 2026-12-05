@@ -17,6 +17,7 @@ import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } fro
 import { PickBar, PickBox, PickSheet, type PickActions } from './PickBar';
 import { PickTidy } from './PickTidy';
 import { CombineDialog } from './CombineDialog';
+import { listNudgeRule, type NudgeItem } from '../nudgeWrites';
 
 const NONE: readonly InboxListRow[] = [];
 
@@ -90,11 +91,14 @@ export function useListPicks(input: ListPicksInput) {
   const order = () => [...(body.current?.querySelectorAll('[data-thread-id]') ?? [])].map((el) => el.getAttribute('data-thread-id')!).filter((id) => listed.has(id));
   const drawnIds = [...(input.drawn ?? []), ...sections.filter((section) => isOpen(section.id)).flatMap((section) => section.threads.map((row) => row.thread_id))];
   const rows = [...sections.flatMap((section) => section.threads), ...archived].filter((row, i, all) => picks.picked.has(row.thread_id) && all.findIndex((r) => r.thread_id === row.thread_id) === i);
+  // Nudge (nudgeWrites.ts): read from the agents and the outbox as they are when a menu asks, made once per draw.
+  let nudgeRule: ((row: InboxListRow) => NudgeItem | null) | null = null;
   const rules: PickRules = {
     drawn: (row) => sectionOf(row.thread_id) ?? (archivedIds.has(row.thread_id) ? 'archived' : null),
     snoozes: (row) => snoozesOf?.(row) ?? true,
     starred: (row) => (pinned && (!machines || machineTakes(row, machines, 'star')) ? pinned.has(row.thread_id) : null),
     prioritizes: (row) => !machines || machineTakes(row, machines, 'priority'),
+    ...(bulk?.nudge ? { nudge: (row: InboxListRow) => (nudgeRule ??= listNudgeRule(machines, bulk.host?.outbox))(row) } : {}),
   };
   const [tidyAt, setTidyAt] = useState<HTMLElement | null>(null);
   const [combining, setCombining] = useState(false);

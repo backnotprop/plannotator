@@ -47,9 +47,9 @@ test('Settings → Reviews: listed after Rows with Code review on; a change ther
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${url}#settings/general`);
     const links = page.locator('.ib-snav [data-settings-link]');
-    await expect(links.nth(1)).toHaveAttribute('data-settings-link', 'rows');
-    await expect(links.nth(2)).toHaveAttribute('data-settings-link', 'reviews');
-    await links.nth(2).click();
+    await expect(links.nth(2)).toHaveAttribute('data-settings-link', 'rows');
+    await expect(links.nth(3)).toHaveAttribute('data-settings-link', 'reviews');
+    await links.nth(3).click();
     await expect(page.locator('.ib-spg > h1')).toHaveText('Reviews');
     const reviews = page.locator('[data-settings-reviews]');
     await expect(reviews.locator('[data-review-settings-section="display"]')).toBeVisible();

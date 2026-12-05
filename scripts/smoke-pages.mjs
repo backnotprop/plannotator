@@ -289,7 +289,7 @@ async function probeFirstReadAfterReplacement() {
     writeFileSync(join(src, "probe.ts"), PROBE);
     writeFileSync(join(src, "asset.bin"), Buffer.alloc(size, fill));
     const out = join(dir, `probe-${name}${isWindows ? ".exe" : ""}`);
-    const r = spawnSync(bun, ["build", "probe.ts", "--compile", "--no-compile-autoload-bunfig", "--outfile", out], { cwd: src, encoding: "utf8" });
+    const r = spawnSync(bun, ["build", "probe.ts", "--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--no-compile-autoload-tsconfig", "--no-compile-autoload-package-json", "--outfile", out], { cwd: src, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`probe build: ${r.stderr}`);
     builds[name] = { out, digest: sha256(Buffer.alloc(size, fill)) };
   }

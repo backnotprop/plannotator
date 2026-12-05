@@ -80,29 +80,16 @@ html.light .sg .ws-pill.on {
   background: var(--sv);
 }
 
-/* Phones: the page's sheet hides the header links and "Book a call" under 900px, which left
-   only the home tile. Show Pricing at the right end; Open source and the header's "Book a call"
-   stay hidden ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
+/* Phones: the header shows only the home tile. Open source and the header's "Book a call" stay
+   hidden under 900px ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
 @media (max-width: 899px) {
-  div.sfd-r8 .nav .links {
-    display: flex;
-    margin-left: auto;
-  }
-  div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),
+  div.sfd-r8 .nav .links,
   div.sfd-r8 .nav .acts {
-    display: none;
-  }
-  div.sfd-r8 .nav .links a {
-    min-height: 44px;
-  }
-  /* The Open source drop-down stays off phones with the rest of the header's words
-     (.links outranks the drop-down's own rules further down). */
-  div.sfd-r8 .nav .links .lk-dd {
     display: none;
   }
 }
 
-/* The header's "Open source" drop-down: the pricing page's menu (the rows are SpacesOssList's, the
+/* The header's "Open source" drop-down: the Spaces header's menu (the rows are SpacesOssList's, the
    same words, counts and links; scripts/spaces/header.js opens and closes it), drawn in this
    header's dark look. It opens under the button, its text lined up with the button's. Rows are
    set apart by space; a pointer fills the row under it; focus is the only outline. */
@@ -277,4 +264,144 @@ div.sfd-r8 .nav .lk-p .os-all::before {
 div.sfd-r8 .nav .lk-p :is(.os-card, .os-row, .os-all):focus-visible {
   outline: 2px solid var(--v);
   outline-offset: -2px;
+}
+
+/* The hero's phone hand note keeps its two lines below 350px: its longer line is about 12.8
+   times the font size wide, and at 320px only 286px are left inside the 16px insets, so the
+   size follows the width there (21.8px at 320). From 350px up the page's own 24px applies.
+   The div raises the weight above the page's .sfd-r8 .hero .hnm, whatever the load order. */
+@media (max-width: 349px) {
+  div.sfd-r8 .hero .hnm {
+    font-size: min(24px, 6.8vw);
+  }
+}
+
+/* The pull request section's hand note, "Did we stick to the decisions?", is longer than the old
+   "...the plan?". At 1181px and up 36px keeps its "?" clear of the right rail (at 38px it touched it).
+   Below, the size follows the width so the down-arrow beside it stays on screen (33px at 390).
+   At every width, so it lives here and not in the desktop-only front-art.css. */
+@media (min-width: 1181px) {
+  div.sfd-r8 .sfd .g6b .ask .note {
+    font-size: 36px;
+  }
+}
+@media (max-width: 1180px) {
+  div.sfd-r8 .sfd .g6 .ask .note {
+    font-size: min(38px, calc((100vw - 84px) / 9.2));
+  }
+}
+
+/* The hero sentence's column at every width: wider than the page's 440px. Change the width here only.
+   On narrow windows the column is simply as wide as the window allows. */
+div.sfd-r8 .hero .lede {
+  --hero-lede-max: 560px;
+  max-width: var(--hero-lede-max);
+}
+
+/* "Spaces is built on Cloudflare Artifacts.": the row centres the sentence on the logo's whole
+   box, which left the sentence's baseline 6px above the bottom of the letters in CLOUDFLARE
+   (they sit on the logo's bottom edge; measured in the page). Lift the logo 6px, without
+   changing layout. Where the row is static (1180px and below) the sentence can wrap beside
+   the logo, so the logo starts at the top of the row: its letters then meet the first line. */
+div.sfd-r8 .sfd .cfl.id {
+  transform: translateY(-6px);
+}
+@media (max-width: 1180px) {
+  div.sfd-r8 .sfd .cfl.id {
+    align-self: flex-start;
+  }
+}
+/* Below 390px the sentence beside the logo broke into three or four short lines: put the logo
+   on its own row and the sentence under it, at the row's 16px inset. */
+@media (max-width: 389.98px) {
+  div.sfd-r8 .sfd .cf {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  div.sfd-r8 .sfd .cfl.id {
+    margin: 0 0 12px;
+    transform: none;
+  }
+}
+
+/* The hero ground's name tags hold the agent's mark as <i class="mk"><img></i> (front-r11.js).
+   The page's general .mk rule paints the box in currentColor through the mask in --m, which a
+   tag never sets, so the mask drops and the box shows as a dark square over the mark. A tag's
+   .mk is only a frame for its picture. The header's and other .mk/.lg (with --m) are untouched. */
+div.sfd-r8 .pin .mk {
+  flex: none;
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: none;
+  -webkit-mask: none;
+  mask: none;
+}
+div.sfd-r8 .pin .mk img {
+  display: block;
+  width: 14px;
+  height: 14px;
+  max-width: none;
+}
+
+/* The cycling "The plan" word (.pw, front-r11.js). Every number of its motion is here: the
+   script reads --pw-step and --pw-hold (milliseconds) and no longer sets the width's duration.
+   The leaving word fades and rises; the arriving one starts a little later and rises in from
+   below, so the two barely overlap. A word that is neither .on nor .out rests below, hidden,
+   and jumps there with no transition (that is the reset after .out, and it is invisible).
+   The slot clips only top and bottom (its padding-block included), so a word may overhang
+   left and right while the width (on .fit slots) makes its one move: earlier and shorter when the next word is wider.
+   overflow-y: clip needs Safari 16+; older Safari drops it and the words fade unclipped.
+   The hold may end before the arriving word does: by then the leaving word is at opacity 0. */
+div.sfd-r8 .sfd .pw {
+  --pw-leave-rise: 0.4em; /* the leaving word rises this far */
+  --pw-arrive-from: 0.2em; /* the arriving word starts this far below (less, so its descenders stay inside the bottom clip) */
+  --pw-out-ms: 260ms;
+  --pw-out-ease: cubic-bezier(.4, 0, 1, 1);
+  --pw-in-delay: 200ms;
+  --pw-in-ms: 520ms;
+  --pw-in-ease: cubic-bezier(.22, .61, .36, 1);
+  --pw-w-delay: 160ms; /* narrower next word */
+  --pw-w-ms: 240ms;
+  --pw-w-ease: ease-in-out;
+  --pw-grow-delay: 80ms; /* wider next word (data-w="grow") */
+  --pw-grow-ms: 200ms;
+  --pw-step: 2800;
+  --pw-hold: 700;
+  overflow: visible; /* both axes first: where clip is unknown, y must not stay the pack's hidden (x would turn auto) */
+  overflow-y: clip;
+}
+div.sfd-r8 .sfd .pw[data-w="grow"] {
+  --pw-w-delay: var(--pw-grow-delay);
+  --pw-w-ms: var(--pw-grow-ms);
+}
+div.sfd-r8 .sfd .pw.fit {
+  transition: width var(--pw-w-ms) var(--pw-w-ease) var(--pw-w-delay);
+}
+div.sfd-r8 .sfd .pw > span {
+  opacity: 0;
+  transform: translateY(var(--pw-arrive-from));
+  transition: none;
+}
+div.sfd-r8 .sfd .pw > span.on {
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--pw-in-ms) var(--pw-in-ease) var(--pw-in-delay),
+    transform var(--pw-in-ms) var(--pw-in-ease) var(--pw-in-delay);
+}
+div.sfd-r8 .sfd .pw > span.out {
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--pw-leave-rise)));
+  transition: opacity var(--pw-out-ms) var(--pw-out-ease), transform var(--pw-out-ms) var(--pw-out-ease);
+}
+/* Still mode and reduced motion stay without motion (the pack's own rules, at a weight above the ones above). */
+div.sfd-r8.still .sfd .pw.pw,
+div.sfd-r8.still .sfd .pw > span:is(*, .on, .out) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  div.sfd-r8 .sfd .pw.pw,
+  div.sfd-r8 .sfd .pw > span:is(*, .on, .out) {
+    transition: none;
+  }
 }

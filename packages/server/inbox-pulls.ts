@@ -10,21 +10,25 @@
  *   those the person's own `gh` or `glab` reports as signed in
  *   (`readSignedInHosts`), github.com and gitlab.com included. `--hostname`
  *   is always named, so neither GH_HOST nor a folder's remote picks it.
- * - GraphQL `query`s only (refused to load otherwise). The person's own lists,
- *   one query per host: the PRs whose review was requested from the person,
- *   the ones assigned to them, the ones they opened, the ones they merged in
- *   the last `INBOX_PULLS_MERGED_DAYS` (to put a stack's merged layers under
- *   it). Others, a separate optional read that never fails them: every open PR
- *   of the projects' repositories, the most active first, at most
- *   `INBOX_PULLS_OTHERS_CALLS_MAX` searches (GitHub, one request) or queries
- *   (GitLab), within `INBOX_PULLS_OTHERS_DEADLINE_MS`, every
+ * - GraphQL `query`s only (refused to load otherwise). The person's own lists:
+ *   the PRs whose review was requested from the person, the ones assigned to
+ *   them, the ones they opened, the ones they merged in the last
+ *   `INBOX_PULLS_MERGED_DAYS` (to put a stack's merged layers under it). Others,
+ *   a separate optional read that never fails them: every open PR of the
+ *   projects' repositories, the most active first, every
  *   `INBOX_PULLS_OTHERS_FRESH_MS` unless the Others view is open; never an
- *   unscoped search. Only PRs of the projects' repositories are kept. An
- *   answer with any GraphQL error is a failed read.
+ *   unscoped search. GitHub's are read in light pages, their costly fields
+ *   apart (inbox-pulls-github-pages.ts); every list call under
+ *   `INBOX_PULLS_LIST_TIMEOUT_MS`. Only PRs of the projects' repositories are
+ *   kept. A GraphQL error that names no search is a failed read; one that
+ *   names a search fails that search alone (its repositories keep their last
+ *   rows).
  * - Cache per host: fresh for `INBOX_PULLS_FRESH_MS`; a `refresh` (the window
  *   got its focus back, or the person asked) reads again what is older than
- *   `INBOX_PULLS_REFRESH_MS`; a failure is held `REF_FAILURE_MS` and the last
- *   answer stays on screen; a rate-limit answer holds the host for
+ *   `INBOX_PULLS_REFRESH_MS`; with an answer to show, a due read runs behind
+ *   it (never waited for); a failure backs off and is told only when
+ *   sustained, the last answer on screen (inbox-pulls-health.ts), and the last
+ *   answers are kept past a restart (inbox-pulls-saved.ts); a rate-limit answer holds the host for
  *   `REF_RATE_LIMIT_MS`; GitHub's GraphQL budget under
  *   `INBOX_PULLS_RATE_FLOOR` holds list reads (not diffs) until it fills. One
  *   read per host at a time, and one read for both of the person's own lists
@@ -50,6 +54,8 @@ import {
   INBOX_PULLS_SEARCH_MAX,
   inboxCardRefsOf,
   inboxPullRepoKey,
+  inboxPullRefOfKey,
+  inboxPullRepoOfKey,
   inboxPullStacks,
   inboxPullUrlsIn,
   splitPullThreadDetails,
@@ -83,8 +89,12 @@ import { compareRepoPaths, MAX_REVIEW_FILE_CONTENT_BYTES, prepareGitCommand, rea
 import { handleRepoFileRequest, handleRepoFilesRequest, type HandlerResult, type RepoFileRead } from "@plannotator/shared/repo-files";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { childEnv } from "@plannotator/shared/child-env";
+import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { killGitTree, runtime as gitRuntime, trackIsolatedGitGroup } from "./git";
-import { REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, readCliHosts, refCliRunner, refErrorOf, refRunnerKill, type RefCli, type RefCommandResult, type RefRunner } from "./ref-cards";
+import { createBunRefCliRunner, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, readCliHosts, refCliRunner, refErrorOf, refRunnerKill, type RefCli, type RefCommandResult, type RefRunner } from "./ref-cards";
+import { backoffAllows, failureKind, freshHealth, healthLogLine, noteFailure, noteSuccess, reportedAnswerAt, reportedError, type ReadHealth } from "./inbox-pulls-health";
+import { createDetailsKeep, githubPagedQuery, githubPager, hasGithubDetails, nodeIdOf, readGithubDetails, type GithubPager, type PagedSearch, type SearchPages } from "./inbox-pulls-github-pages";
+import { createSavedPullLists, SAVED_MAX_AGE_MS } from "./inbox-pulls-saved";
 import { cliAnsweredPlainly, createSignedKeep } from "./inbox-pull-signed-keep";
 import { createDepartedPulls } from "./inbox-pull-departed";
 import { type ForgePullRead, forgePullState, readForgePull, saysNotFound } from "./inbox-pull-forge";
@@ -208,64 +218,52 @@ function shaOf(value: unknown): string | null {
 
 const GH_WRITERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-const GH_PULL = `number title url state isDraft authorAssociation updatedAt mergedAt baseRefName headRefName headRefOid additions deletions changedFiles reviewDecision mergeable
-      repository { nameWithOwner } baseRepository { defaultBranchRef { name } } headRepository { nameWithOwner } author { login avatarUrl }
-      reviewRequests(first: 5) { nodes { requestedReviewer { __typename ... on User { login avatarUrl } ... on Team { slug } } } }
-      latestReviews(first: 5) { nodes { state author { login avatarUrl } } }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
+/**
+ * A list call's own deadline (the person's own lists, Others; GitHub and GitLab), apart from a hover card's 8 s
+ * (`REF_TIMEOUT_MS`): a light page of 25 is sized to answer in a few seconds (one PR's card answers in about 2), and
+ * this leaves room for a slow link without letting a stuck call hold the list.
+ */
+export const INBOX_PULLS_LIST_TIMEOUT_MS = 15_000;
+/** Each search's ceiling, in PRs read across its pages: the person's open lists, and their merged ones. */
+export const INBOX_PULLS_OWN_CEILING = 150;
+export const INBOX_PULLS_MERGED_CEILING = 50;
+/** Searches to one first-page call of the person's own lists (one repository group's four, or the everywhere four). */
+const OWN_SEARCHES_PER_CALL = 8;
 
-/** One query per GitHub host: the viewer, the rate limit, and the person's own searches (the open ones with their full count). */
-export const GITHUB_PULLS_QUERY = `query InboxPulls($requested: String!, $authored: String!, $merged: String!, $assigned: String!) {
-  viewer { login }
-  rateLimit { cost remaining resetAt }
-  requested: search(type: ISSUE, query: $requested, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  authored: search(type: ISSUE, query: $authored, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  assigned: search(type: ISSUE, query: $assigned, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  merged: search(type: ISSUE, query: $merged, first: 30) { nodes { ... on PullRequest { ${GH_PULL} } } }
-}`;
+const OWN_KINDS = ["requested", "authored", "assigned", "merged"] as const;
+const everyAlias = (kind: string) => `every${kind[0]!.toUpperCase()}${kind.slice(1)}`;
+
+/** The person's own lists' first page for one GitHub host: the viewer, the rate limit, and the four searches. */
+export const GITHUB_PULLS_QUERY = githubPagedQuery("InboxPulls", OWN_KINDS.map((alias) => ({ alias })));
 
 /**
  * Reviews' list and the Pull requests board in one call (the person's own lists, scoped to the projects' repositories,
  * and the same searches everywhere, `every…`): opening Reviews, which shows the board, is one read per host.
  */
-export const GITHUB_PULLS_BOTH_QUERY = `query InboxPulls($requested: String!, $authored: String!, $merged: String!, $assigned: String!, $everyRequested: String!, $everyAuthored: String!, $everyMerged: String!, $everyAssigned: String!) {
-  viewer { login }
-  rateLimit { cost remaining resetAt }
-  requested: search(type: ISSUE, query: $requested, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  authored: search(type: ISSUE, query: $authored, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  assigned: search(type: ISSUE, query: $assigned, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  merged: search(type: ISSUE, query: $merged, first: 30) { nodes { ... on PullRequest { ${GH_PULL} } } }
-  everyRequested: search(type: ISSUE, query: $everyRequested, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  everyAuthored: search(type: ISSUE, query: $everyAuthored, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  everyAssigned: search(type: ISSUE, query: $everyAssigned, first: ${INBOX_PULLS_SEARCH_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }
-  everyMerged: search(type: ISSUE, query: $everyMerged, first: 30) { nodes { ... on PullRequest { ${GH_PULL} } } }
-}`;
+export const GITHUB_PULLS_BOTH_QUERY = githubPagedQuery("InboxPulls", [...OWN_KINDS, ...OWN_KINDS.map(everyAlias)].map((alias) => ({ alias })));
 
 // --- Others: every open PR of the projects' repositories, a separate, optional, bounded read ---
 
-/** An Others search answers this many PRs at most. */
-export const INBOX_PULLS_OTHERS_MAX = 100;
-/** At most this many Others searches (GitHub) or queries (GitLab) per host per read: the most active repositories first. */
+/** At most this many GitLab Others queries per host per read: the most active projects first. */
 export const INBOX_PULLS_OTHERS_CALLS_MAX = 3;
+/** At most this many GitHub Others searches (repository groups under GitHub's length limit), the most active first. */
+export const INBOX_PULLS_OTHERS_GROUPS_MAX = 12;
+/** GitHub Others reads this many PRs at most, across its searches' pages, newest first. */
+export const INBOX_PULLS_OTHERS_CEILING = 300;
 /** Others is read again this often at most, unless the person has the Others view open (then as the list is). */
 export const INBOX_PULLS_OTHERS_FRESH_MS = 5 * 60_000;
-/** The whole Others read of one host gives up after this long (its last answer stays). */
-export const INBOX_PULLS_OTHERS_DEADLINE_MS = 12_000;
+/** One Others call is given up on after this long, whatever its runner does (the runner's own deadline is shorter). */
+export const INBOX_PULLS_OTHERS_DEADLINE_MS = INBOX_PULLS_LIST_TIMEOUT_MS + 2_000;
 
 /**
- * The Others query for one GitHub host: the viewer (whose PRs are the person's own), the rate limit, and `n` searches
- * (`others0`, …), each a share of the projects' repositories.
+ * The Others query for one GitHub host's first page: the viewer (whose PRs are the person's own), the rate limit, and
+ * `n` searches (`others0`, …), each a group of the projects' repositories.
  */
 export function githubOthersQuery(n: number): string {
-  const vars = Array.from({ length: n }, (_, i) => `$others${i}: String!`).join(", ");
-  const searches = Array.from(
-    { length: n },
-    (_, i) => `\n  others${i}: search(type: ISSUE, query: $others${i}, first: ${INBOX_PULLS_OTHERS_MAX}) { issueCount nodes { ... on PullRequest { ${GH_PULL} } } }`,
-  ).join("");
-  return `query InboxPullsOthers(${vars}) {
-  viewer { login }
-  rateLimit { cost remaining resetAt }${searches}
-}`;
+  return githubPagedQuery(
+    "InboxPullsOthers",
+    Array.from({ length: n }, (_, i) => ({ alias: `others${i}` })),
+  );
 }
 
 const GL_MR = `iid title webUrl state draft updatedAt mergedAt sourceBranch targetBranch diffHeadSha approved detailedMergeStatus conflicts
@@ -315,7 +313,7 @@ export function gitlabOthersQueries(projects: readonly string[]): { queries: str
   return { queries, covered };
 }
 
-for (const q of [GITHUB_PULLS_QUERY, GITHUB_PULLS_BOTH_QUERY, ...GITLAB_PULLS_QUERIES, githubOthersQuery(2), ...gitlabOthersQueries(["a/b"]).queries]) {
+for (const q of [GITHUB_PULLS_QUERY, GITHUB_PULLS_BOTH_QUERY, ...GITLAB_PULLS_QUERIES, githubOthersQuery(2), githubPagedQuery("InboxPulls", [{ alias: "authored", after: true }]), ...gitlabOthersQueries(["a/b"]).queries]) {
   if (!/^query\b/.test(q)) throw new Error("inbox-pulls: every query must be a query");
 }
 
@@ -347,13 +345,35 @@ export interface GithubPersonalSearches {
   merged: string;
 }
 
+/** At most this many repository groups for the person's own scoped searches (the everywhere searches cover the rest). */
+export const INBOX_PULLS_OWN_GROUPS_MAX = 6;
+
 /**
- * The person's own GitHub searches (the merged one goes back `INBOX_PULLS_MERGED_DAYS` from `now`), newest first. With
- * the projects' repositories (`owner/repo`) they are scoped to them (`repo:` qualifiers, as many as fit GitHub's
- * length limit in the longest search), so the 50-a-search cap is spent on the projects' PRs; past that the search
- * covers everything and the list keeps the projects' PRs.
+ * Repositories as `repo:` qualifier groups, each fitting beside `longest` characters under GitHub's limit, at most
+ * `max` groups (in the order given, each once). `covered`: the repositories in a group.
  */
-export function githubPullSearches(now: number, repos: readonly string[] = []): GithubPersonalSearches {
+function repoGroups(repos: readonly string[], longest: number, max: number): { groups: string[]; covered: string[] } {
+  const groups: string[] = [];
+  const covered: string[] = [];
+  for (const repo of [...new Set(repos.map((r) => r.toLowerCase()))]) {
+    const q = `repo:${repo}`;
+    const fits = groups.findIndex((g) => longest + 1 + g.length + 1 + q.length <= GITHUB_SEARCH_MAX_CHARS);
+    if (fits >= 0) groups[fits] = `${groups[fits]} ${q}`;
+    else if (groups.length < max && longest + 1 + q.length <= GITHUB_SEARCH_MAX_CHARS) groups.push(q);
+    else continue;
+    covered.push(repo);
+  }
+  return { groups, covered };
+}
+
+/**
+ * The person's own GitHub searches (the merged one goes back `INBOX_PULLS_MERGED_DAYS` from `now`), newest first, one
+ * set per group of the projects' repositories (`owner/repo`): `repo:` qualifiers that fit GitHub's length limit in
+ * the longest search, split across groups when they don't, so a search is never widened to all of GitHub while there
+ * are projects (at most `INBOX_PULLS_OWN_GROUPS_MAX` groups; the everywhere searches, read with them, find the
+ * person's PRs in any repository). No repositories: one unscoped set.
+ */
+export function githubPullSearches(now: number, repos: readonly string[] = []): GithubPersonalSearches[] {
   const since = new Date(now - INBOX_PULLS_MERGED_DAYS * 86_400_000).toISOString().slice(0, 10);
   const bare: GithubPersonalSearches = {
     requested: "is:pr is:open archived:false review-requested:@me sort:updated-desc",
@@ -361,35 +381,27 @@ export function githubPullSearches(now: number, repos: readonly string[] = []): 
     assigned: "is:pr is:open archived:false assignee:@me sort:updated-desc",
     merged: `is:pr is:merged author:@me merged:>=${since} sort:updated-desc`,
   };
-  const scope = [...new Set(repos.map((r) => r.toLowerCase()))].sort().map((r) => `repo:${r}`).join(" ");
   const longest = Math.max(...Object.values(bare).map((q) => q.length));
-  if (!scope || longest + 1 + scope.length > GITHUB_SEARCH_MAX_CHARS) return bare;
-  return {
+  const sorted = [...new Set(repos.map((r) => r.toLowerCase()))].sort();
+  const { groups } = repoGroups(sorted, longest, INBOX_PULLS_OWN_GROUPS_MAX);
+  if (groups.length === 0) return [bare];
+  return groups.map((scope) => ({
     requested: `${bare.requested} ${scope}`,
     authored: `${bare.authored} ${scope}`,
     assigned: `${bare.assigned} ${scope}`,
     merged: `${bare.merged} ${scope}`,
-  };
+  }));
 }
 
 /**
  * The Others searches for one GitHub host: every open PR of the repositories (`owner/repo`, the most active first),
- * packed into at most `INBOX_PULLS_OTHERS_CALLS_MAX` searches under GitHub's length limit. Never unscoped (that would
+ * packed into at most `INBOX_PULLS_OTHERS_GROUPS_MAX` searches under GitHub's length limit. Never unscoped (that would
  * search all of GitHub): no repositories, no search. `covered`: the repositories searched; the rest are not read.
  */
 export function githubOthersSearches(repos: readonly string[]): { searches: string[]; covered: string[] } {
   const bare = "is:pr is:open archived:false sort:updated-desc";
-  const searches: string[] = [];
-  const covered: string[] = [];
-  for (const repo of [...new Set(repos.map((r) => r.toLowerCase()))]) {
-    const q = `repo:${repo}`;
-    const fits = searches.findIndex((s) => s.length + 1 + q.length <= GITHUB_SEARCH_MAX_CHARS);
-    if (fits >= 0) searches[fits] = `${searches[fits]} ${q}`;
-    else if (searches.length < INBOX_PULLS_OTHERS_CALLS_MAX && bare.length + 1 + q.length <= GITHUB_SEARCH_MAX_CHARS) searches.push(`${bare} ${q}`);
-    else continue;
-    covered.push(repo);
-  }
-  return { searches, covered };
+  const { groups, covered } = repoGroups(repos, bare.length, INBOX_PULLS_OTHERS_GROUPS_MAX);
+  return { searches: groups.map((g) => `${bare} ${g}`), covered };
 }
 
 // --- reading the answers ---
@@ -694,6 +706,16 @@ interface HostAnswer {
   avatars: Record<string, string>;
   /** The repositories the searches were scoped to (lowercased, sorted, space-separated). */
   repos: string;
+  /** With `capped`: the forge's own page of the search that stopped at its ceiling. */
+  cut_url?: string;
+  /** Kept from before a restart: shown until this Inbox's first read answers, which runs whatever its age. */
+  restored?: true;
+  /** GitHub refused a search of this read by name: the forge's own page of it (the list says not every PR was read). */
+  refused_url?: string;
+  /** The rows kept from a refused search's earlier answers (`keptForFailed`), by key: when each was last read. */
+  carried?: Record<string, number>;
+  /** Hidden repositories whose rows this read read no details of: shown again, the answer is read again. */
+  undetailed?: string[];
 }
 
 /** A host's last good Others answer: every open PR of the repositories it searched. */
@@ -707,26 +729,44 @@ interface OthersAnswer {
   repos: string;
   /** The repositories (lowercased) whose every open PR this answer holds: none of a search that came back cut. */
   covered: string[];
+  /** The forge's own page of a search that stopped at the ceiling. */
+  cut_url?: string;
+  /** Its first pages only, the rest still being read: its counts say nothing yet. */
+  paging?: true;
+  /** Kept from before a restart (as `HostAnswer.restored`). */
+  restored?: true;
+  /** As `HostAnswer.refused_url` (its repositories also leave `covered`). */
+  refused_url?: string;
+  /** As `HostAnswer.carried`. */
+  carried?: Record<string, number>;
 }
 
 /** The Others read of a host: separate from the person's own lists, which never fail with it. */
 interface OthersState {
   answer: OthersAnswer | null;
-  failedAt: number;
-  error: InboxPullHost["error"] | null;
+  health: ReadHealth;
+  /** The whole read: its pages, then their details. */
   pending: Promise<void> | null;
+  /** Its first pages, after which its answer is on screen. */
+  first: Promise<void> | null;
 }
 
 /** One read of the person's own lists: scoped to the projects' repositories (the Reviews page), or everywhere. */
 interface OwnState {
   answer: HostAnswer | null;
-  failedAt: number;
-  error: InboxPullHost["error"] | null;
   pending: Promise<void> | null;
 }
 
 interface HostState extends OwnState {
   cli: RefCli;
+  /** The person's own lists' failures in a row (one read fills both, so one count). */
+  health: ReadHealth;
+  /** Their later pages and details, read after the first answer is on screen; no other read starts meanwhile. */
+  more: Promise<void> | null;
+  /** The answer on screen has no earlier rows standing in for the later pages: the window asks again until they land. */
+  moreTail?: boolean;
+  /** A read asked while `more` ran: it starts when they are in (with the newest repositories asked). */
+  again?: { cli: RefCli; repos: readonly string[] };
   /** GitLab: each of `GITLAB_PULLS_QUERIES`' last good answer and when it was read, in their order. */
   gitlabParts?: ({ stdout: string; at: number } | undefined)[];
   others: OthersState;
@@ -761,8 +801,12 @@ export interface InboxPulls {
      * `others`: the person has the Others view open, so Others is read as often as the list (else every 5 min at most).
      * `everywhere`: the Pull requests page: the person's own lists in any repository on any host a CLI here is signed in
      * to (requested of them, theirs, assigned to them), plus every open PR of the projects' repositories as always.
+     * `wait`: a read the person's own lists are due is waited for even with an answer to show (a caller that needs the
+     * forge's answer now, as a code hover needs a PR's head); else that answer is served at once and the read lands on
+     * a later list. `hosts`: hosts asked even with none of their repositories here (every one hidden): the host still
+     * answers, from the person's own lists, so the list never reads as signed out.
      */
-    options?: { refresh?: boolean; others?: boolean; everywhere?: boolean },
+    options?: { refresh?: boolean; others?: boolean; everywhere?: boolean; wait?: boolean; hosts?: readonly string[] },
   ): Promise<{ fetched_at: string | null; hosts: InboxPullHost[]; pulls: InboxPull[]; clis: Partial<Record<RefCli, InboxPullCliState>>; unsigned: string[] }>;
   /** The projects' repositories (`host/owner/repo`, lowercased) whose every open PR that list answer holds, Others' included. */
   othersCovered(listed: object): readonly string[];
@@ -785,10 +829,13 @@ export interface InboxPulls {
   /** Whether this CLI says it's signed in to the host: nothing is asked of a host it isn't. */
   signedInTo(cli: RefCli, host: string): Promise<boolean>;
   /**
-   * Waits for the Others reads in flight, each within its own deadline (at once when none is), so a caller that
-   * needs a key Others may hold (an Inbox just restarted) can list again after. Never throws.
+   * Waits for the reads in flight (the person's own lists' first pages, Others'), each within its own deadline (at once
+   * when none is), so a caller that needs a key a read may bring (an Inbox just restarted, its kept answer served while
+   * the read runs) can list again after. Never throws.
    */
   othersSettled(): Promise<void>;
+  /** Code review is off: the lists kept past a restart leave the disk (inbox-pulls-saved.ts). */
+  forgetSaved(): void;
   /** The profile pictures' URLs of the authors of the PRs the last list showed on this host, by login. */
   avatarUrls(host: string): Record<string, string>;
   /**
@@ -1040,8 +1087,10 @@ export const pullDiffCliRunner: PullDiffRunner = async (cli, args, maxBytes, rea
   const group = process.platform !== "win32";
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([cli, ...args], {
-      env: childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1" }),
+    // The CLI by absolute path, also from a folder the Inbox's PATH lacks (packages/shared/cli-lookup.ts).
+    const { command, env: forgeEnv } = forgeCliSpawn(cli, childEnv({ GH_PROMPT_DISABLED: "1", NO_COLOR: "1", NO_PROMPT: "1" }));
+    proc = Bun.spawn([command, ...args], {
+      env: forgeEnv,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -1112,8 +1161,144 @@ export function mergeListedPulls(own: readonly InboxPull[], others: readonly Inb
 /** A local clone's read of one object (`<sha>:<path>`) as bytes, capped (`readGitObjectBytes`). */
 export type PullFileBytesGitReader = (root: string, spec: string, maxBytes: number) => Promise<FileBytesRead>;
 
-export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffRunner; gitRead?: PullFileGitReader; gitBytes?: PullFileBytesGitReader; gitRun?: PullGitRunner; now?: () => number; hidden?: (key: string) => boolean; dir?: string } = {}): InboxPulls {
+/** The forge's own page for a search: one repository's pull requests, or the search across them. */
+export function searchPageUrl(host: string, cli: RefCli, query: string): string {
+  const repos = query.match(/(?:^|\s)repo:(\S+)/g)?.map((q) => q.trim().slice(5)) ?? [];
+  if (cli === "glab") return repos.length === 1 ? `https://${host}/${repos[0]}/-/merge_requests` : `https://${host}/dashboard/merge_requests`;
+  if (repos.length === 1) return `https://${host}/${repos[0]}/pulls?q=${encodeURIComponent(query.replace(/(?:^|\s)repo:\S+/, "").trim())}`;
+  return `https://${host}/pulls?q=${encodeURIComponent(query)}`;
+}
+
+/**
+ * The rows of an earlier answer a first page has not reached yet: not in the new rows, and older than the last row of
+ * a search still being paged (`cutoff`, ISO; "" when none is). They stay until the later pages answer for them.
+ */
+function notReachedYet(before: readonly InboxPull[] | undefined, rows: readonly InboxPull[], cutoff: string): InboxPull[] {
+  if (!before || !cutoff) return [];
+  const have = new Set(rows.map((p) => p.key));
+  return before.filter((p) => !have.has(p.key) && p.updated_at < cutoff);
+}
+
+/** The repositories (lowercased) a search is scoped to; `*` for one that is not (it may find any). */
+function searchRepos(search: { query: string }): string[] {
+  const repos = [...search.query.matchAll(/(?:^|\s)repo:(\S+)/g)].map((m) => m[1]!.toLowerCase());
+  return repos.length > 0 ? repos : ["*"];
+}
+
+/**
+ * The rows of an earlier answer in the repositories whose searches failed this time (`lost`, from `searchRepos`) that
+ * the new rows do not hold: they stay as last read, so one search GitHub refuses (a renamed or deleted repository)
+ * never empties the others' repositories or reads as "nothing open" in its own. Not for ever: a row last read longer
+ * ago than a kept answer lives (`SAVED_MAX_AGE_MS`) goes. `carried`: when each kept row was last read.
+ */
+function keptForFailed(
+  before: { at: number; pulls: readonly InboxPull[]; carried?: Record<string, number> } | null | undefined,
+  rows: readonly InboxPull[],
+  lost: ReadonlySet<string>,
+  at: number,
+): { rows: InboxPull[]; carried: Record<string, number> } {
+  const carried: Record<string, number> = {};
+  if (!before || lost.size === 0) return { rows: [], carried };
+  const have = new Set(rows.map((p) => p.key));
+  const kept = before.pulls.filter((p) => {
+    if (have.has(p.key) || !(lost.has("*") || lost.has(p.repo.toLowerCase()))) return false;
+    const read = before.carried?.[p.key] ?? before.at;
+    if (at - read > SAVED_MAX_AGE_MS) return false;
+    carried[p.key] = read;
+    return true;
+  });
+  return { rows: kept, carried };
+}
+
+/** The forge's own page of the first search GitHub refused by name, or nothing. */
+function refusedUrl(host: string, searches: readonly SearchPages[]): { refused_url?: string } {
+  const refused = searches.find((s) => s.refused);
+  return refused ? { refused_url: searchPageUrl(host, "gh", refused.query) } : {};
+}
+
+/**
+ * Whether a GitHub read's first pages failed it, and with which call's result: a rate limit in any failed call (it
+ * holds the host), a call with no answer at all (a timeout: as before the searches were split, it fails the read, so a
+ * call that never answers is told once sustained), or every search failed. Null: at most some searches were refused.
+ */
+function firstPagesFailed(first: { failed: RefCommandResult | null; unanswered: RefCommandResult | null; failures: readonly RefCommandResult[]; all: boolean }): { result: RefCommandResult | null } | null {
+  const limited = first.failures.find((f) => refErrorOf("gh", { ...f, exitCode: f.exitCode || 1 }) === "rate_limited");
+  if (limited) return { result: limited };
+  if (first.unanswered) return { result: first.unanswered };
+  return first.all ? { result: first.failed } : null;
+}
+
+/** Each PR once, the first row of it kept. */
+function oncePerKey(rows: readonly InboxPull[]): InboxPull[] {
+  const seen = new Set<string>();
+  return rows.filter((p) => !seen.has(p.key) && !!seen.add(p.key));
+}
+
+/** The keys of the open rows no details read of their head reached (none read now, none kept for it): their checks are not known. */
+function detailsUnknown(host: string, nodes: readonly Record<string, unknown>[]): Set<string> {
+  const keys = new Set<string>();
+  for (const node of nodes) {
+    if (node.state !== "OPEN" || hasGithubDetails(node)) continue;
+    const parts = splitPath(str(obj(node.repository).nameWithOwner));
+    const number = num(node.number);
+    if (parts && number > 0) keys.add(forgeRefKey({ platform: "github", host, owner: parts.owner, repo: parts.repo, number, kind: "pull" }));
+  }
+  return keys;
+}
+
+/**
+ * Rows whose details no read reached take the earlier answer's row of the same PR: its reviews, and its checks and
+ * conflicts only while the head is the same. With nothing to take, the checks read as running: a row is never "no
+ * checks, no review" (an approved PR of the person's never "ready") only because its details are not read yet.
+ */
+function carryDetails(rows: InboxPull[], unknown: ReadonlySet<string>, before: readonly InboxPull[] | undefined): InboxPull[] {
+  if (unknown.size === 0) return rows;
+  const earlier = new Map((before ?? []).map((p) => [p.key, p]));
+  return rows.map((row) => {
+    if (!unknown.has(row.key)) return row;
+    const was = earlier.get(row.key);
+    const sameHead = !!was && !!row.head_sha && was.head_sha === row.head_sha;
+    const { conflicts: _unknown, ...rest } = row;
+    return {
+      ...rest,
+      ...(was ? { review: was.review, approved_by: was.approved_by, reviewers: was.reviewers } : {}),
+      checks: sameHead ? was!.checks : "pending",
+      ...(sameHead && was!.conflicts !== undefined ? { conflicts: was!.conflicts } : {}),
+    };
+  });
+}
+
+export function createInboxPulls(
+  options: {
+    run?: RefRunner;
+    /** The list reads' runner (default: the real CLIs under `INBOX_PULLS_LIST_TIMEOUT_MS`; `run` when a test passes one). */
+    listRun?: RefRunner;
+    /** The Inbox's own log (inbox.log): one line per failed list read. */
+    log?: (line: string) => void;
+    diffRun?: PullDiffRunner;
+    gitRead?: PullFileGitReader;
+    gitBytes?: PullFileBytesGitReader;
+    gitRun?: PullGitRunner;
+    now?: () => number;
+    hidden?: (key: string) => boolean;
+    /**
+     * A repository the person hid (`inboxPullRepoKey`): the caller leaves it out of the repositories it lists, and the
+     * person's own PRs in it that the searches not scoped to any repository bring get no details read
+     * (inbox-pull-hidden-reads.ts).
+     */
+    repoHidden?: (repo: string) => boolean;
+    dir?: string;
+    /** Whether the lists may be kept on disk now (Code review is on): asked before each write, so a read still running when it is turned off never writes them back. */
+    keepOn?: () => boolean;
+  } = {},
+): InboxPulls {
   const run = options.run ?? refCliRunner;
+  const listRun = options.listRun ?? options.run ?? createBunRefCliRunner(INBOX_PULLS_LIST_TIMEOUT_MS);
+  const log = options.log ?? (() => {});
+  /** The lists' last good answers, kept past a restart (inbox-pulls-saved.ts). */
+  const saved = createSavedPullLists({ now: options.now ?? Date.now, ...(options.dir ? { file: joinPath(options.dir, "pull-lists.json") } : {}) });
+  /** Each PR's last details (reviews, checks), for its row until a read brings its own. */
+  const detailsKeep = createDetailsKeep();
   const gitRun = options.gitRun ?? createPullGitRunner();
   const diffRun = options.diffRun ?? (options.run ? cappedDiffRunner(options.run) : pullDiffCliRunner);
   const gitRead = options.gitRead ?? pullFileGitRead;
@@ -1125,7 +1310,8 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
   const fileHoldUntil = new Map<string, number>();
   /** GitHub's GraphQL budget nearly spent: list reads of the host wait until `resetAt` (diffs do not). */
   const budgetHold = new Map<string, number>();
-  const signed =new Map<RefCli, { at: number; ttl: number; set: Promise<Set<string>>; missing: boolean }>();
+  /** `out`: whether the CLI's last check said for certain it has no login for a host (inbox-pull-signed-keep.ts). */
+  const signed = new Map<RefCli, { at: number; ttl: number; set: Promise<Set<string>>; missing: boolean; out: (host: string) => boolean }>();
   const signedKeep = createSignedKeep(now);
   const diffs = new Map<string, { at: number; answer: InboxPullDiffAnswer }>();
   const diffsInFlight = new Map<string, Promise<InboxPullDiffAnswer>>();
@@ -1276,7 +1462,36 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
   const departedOf = (key: string): InboxPull | undefined => {
     const own = departed.get(key);
     if (own && lastRepos.has(inboxPullRepoKey(own.host, own.repo))) return own;
-    return departedWide.get(key);
+    return departedWide.get(key) ?? askedOf(key);
+  };
+  /**
+   * PRs of a hidden repository the person opened by hand (a thread's referenced file, a diff, its details): the lists no
+   * longer read that repository, so each is read on its own when asked, and its answer held `INBOX_PULLS_REFRESH_MS`.
+   * Only while the repository stays hidden; never from a list read.
+   */
+  const asked = new Map<string, { at: number; pull: InboxPull | null }>();
+  const inHiddenRepo = (key: string) => !!options.repoHidden?.(inboxPullRepoOfKey(key));
+  /** The last answer held, of any age: what a page open on the PR keeps. The reads the person starts go to `askHidden`. */
+  const askedOf = (key: string): InboxPull | undefined => (inHiddenRepo(key) ? (asked.get(key)?.pull ?? undefined) : undefined);
+  /**
+   * The person's reads (details, diff, file) ask here first: undefined unless the repository is hidden; the held answer
+   * while it is fresh; an older one is read again, so the PR's head and state move while the repository stays hidden.
+   */
+  const askHidden = async (key: string): Promise<InboxPull | undefined> => {
+    if (!inHiddenRepo(key)) return undefined;
+    const hit = asked.get(key);
+    const ref = inboxPullRefOfKey(key);
+    if ((hit && now() - hit.at < INBOX_PULLS_REFRESH_MS) || !ref) return hit?.pull ?? undefined;
+    const { host, repo, number, platform } = ref;
+    if (now() < (holdUntil.get(host) ?? 0)) return hit?.pull ?? undefined;
+    const cli: RefCli = hosts.get(host)?.cli ?? (platform === "gitlab" ? "glab" : "gh");
+    const read = await readForgePull(run, cli, cli === "glab" ? "gitlab" : "github", host, repo, number, hit?.pull ?? null);
+    if (read.limited) holdUntil.set(host, now() + REF_RATE_LIMIT_MS);
+    if (read.pull) noteState(key, read.pull.state, read.pull.merged_at);
+    asked.delete(key);
+    asked.set(key, { at: now(), pull: read.pull ?? hit?.pull ?? null });
+    while (asked.size > 50) asked.delete(asked.keys().next().value!);
+    return asked.get(key)!.pull ?? undefined;
   };
   /** A file's text at a PR's head, with its label and its address on the forge. */
   const headFileOf = (pull: InboxPull, sha: string, path: string, contents: string): InboxPullFile => {
@@ -1314,7 +1529,7 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
     const hit = signed.get(cli);
     if (hit && now() - hit.at < hit.ttl) return hit.set;
     // The same calls `readSignedInHosts` makes, watched: a CLI that is not installed is told apart from one signed out.
-    const entry = { at: now(), ttl: REF_AUTH_HOSTS_MS, set: Promise.resolve(new Set<string>()), missing: false };
+    const entry = { at: now(), ttl: REF_AUTH_HOSTS_MS, set: Promise.resolve(new Set<string>()), missing: false, out: (_host: string) => false };
     const results: RefCommandResult[] = [];
     const watched: RefRunner = async (c, args, env) => {
       const result = await run(c, args, env);
@@ -1326,8 +1541,9 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
     const set = readCliHosts(watched, cli)
       .then((found) => signedKeep.settle(cli, found, cliAnsweredPlainly(results)))
       .catch(() => signedKeep.settle(cli, null, false))
-      .then(({ set: hosts, kept }) => {
+      .then(({ set: hosts, kept, out }) => {
         if (hosts.size === 0 || kept) entry.ttl = REF_FAILURE_MS;
+        entry.out = (host) => entry.missing || out(host);
         return hosts;
       });
     entry.set = set;
@@ -1347,6 +1563,15 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
       if (set.has(host)) return cli;
     }
     return null;
+  };
+
+  /**
+   * The CLI whose lists of a host are kept said for certain it has no login there (not installed, or plainly none),
+   * whatever the other forge's CLI answered (a glab whose own check is unclear never keeps gh's lists on disk).
+   */
+  const signedOutForCertain = (host: string): boolean => {
+    const kept = saved.get(host, "gh") ? "gh" : saved.get(host, "glab") ? "glab" : null;
+    return !!kept && (signed.get(kept)?.out(host) ?? false);
   };
 
   // --- All files (the rail's "All files"): the forge's tree at a head this Inbox read ---
@@ -1459,7 +1684,7 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
    * none, or a rate limit, fails the read, as the single query did.
    */
   const readGitlabOwn = async (host: string, cli: RefCli, state: HostState): Promise<{ parsed: ParsedPulls; at: number; stale: RefCommandResult | null } | { failed: RefCommandResult }> => {
-    const results = await Promise.all(GITLAB_PULLS_QUERIES.map((query) => run(cli, ["api", "--hostname", host, "graphql", "-f", `query=${query}`])));
+    const results = await Promise.all(GITLAB_PULLS_QUERIES.map((query) => listCall(cli)(["api", "--hostname", host, "graphql", "-f", `query=${query}`])));
     const kept = (state.gitlabParts ??= []);
     const at = now();
     const failed = results.filter((result, i) => {
@@ -1490,75 +1715,39 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
    */
   const read = (host: string, cli: RefCli, state: HostState, repos: readonly string[]): Promise<void> => {
     if (state.pending) return state.pending;
+    // The last read's later pages still run: a new read now would be overwritten by them (an older answer landing on a
+    // newer one), so one is queued to start when they are in (`again`), and the window is told to ask again meanwhile.
+    // A caller that waits gets the queued read.
+    if (state.more) {
+      state.again = { cli, repos };
+      return state.more.then(() => state.pending ?? undefined);
+    }
     const wide = state.wide;
     const reposKey = [...repos].map((r) => r.toLowerCase()).sort().join(" ");
-    const failBoth = (error: InboxPullHost["error"]) => {
-      for (const own of [state, wide]) {
-        own.error = error;
-        own.failedAt = now();
-      }
-    };
+    const started = performance.now();
     const job = (async () => {
       if (listHeld(host)) {
-        failBoth("rate_limited");
+        fail(host, state.health, cli, { stdout: "", stderr: "held", exitCode: 1 }, "own", 0, "rate_limited");
         return;
       }
-      const searches = cli === "gh" ? githubPullSearches(now(), repos) : null;
-      // GitLab's own lists are the user's, never limited to the projects; GitHub's are while the repositories fit.
-      const scoped = !!searches && searches.authored.includes(" repo:");
-      const every = scoped ? githubPullSearches(now(), []) : null;
-      if (!searches) {
+      if (cli !== "gh") {
+        // GitLab's own lists are the user's, never limited to the projects: one answer serves both.
         const own = await readGitlabOwn(host, cli, state);
         if ("failed" in own) {
-          fail(host, state, cli, own.failed);
-          wide.error = state.error;
-          wide.failedAt = state.failedAt;
+          fail(host, state.health, cli, own.failed, "own", performance.now() - started);
           return;
         }
         state.answer = { at: own.at, login: own.parsed.login, pulls: own.parsed.pulls, avatars: own.parsed.avatars, scoped: false, repos: reposKey, ...(own.parsed.capped ? { capped: own.parsed.capped } : {}) };
         wide.answer = { ...state.answer, repos: "" };
-        state.error = null;
-        if (own.stale) fail(host, state, cli, own.stale);
-        wide.error = state.error;
-        wide.failedAt = state.failedAt;
+        // One list failed and its last good answer stands in: a failure in a row all the same.
+        if (own.stale) fail(host, state.health, cli, own.stale, "own", performance.now() - started);
+        else noteSuccess(state.health);
+        keep(host, state);
         return;
       }
-      const args = [
-        "api",
-        "graphql",
-        "--hostname",
-        host,
-        "-f",
-        `query=${every ? GITHUB_PULLS_BOTH_QUERY : GITHUB_PULLS_QUERY}`,
-        "-f",
-        `requested=${searches.requested}`,
-        "-f",
-        `authored=${searches.authored}`,
-        "-f",
-        `assigned=${searches.assigned}`,
-        "-f",
-        `merged=${searches.merged}`,
-        ...(every
-          ? ["-f", `everyRequested=${every.requested}`, "-f", `everyAuthored=${every.authored}`, "-f", `everyAssigned=${every.assigned}`, "-f", `everyMerged=${every.merged}`]
-          : []),
-      ];
-      const result = await run(cli, args);
-      const parsed = result.exitCode === 0 ? parseGithubPulls(result.stdout, host) : null;
-      const parsedWide = parsed && every ? parseGithubPulls(result.stdout, host, "every") : parsed;
-      if (!parsed || !parsedWide) {
-        fail(host, state, cli, result);
-        wide.error = state.error;
-        wide.failedAt = state.failedAt;
-        return;
-      }
-      spent(host, parsed);
-      const at = now();
-      state.answer = { at, login: parsed.login, pulls: parsed.pulls, avatars: parsed.avatars, scoped, repos: reposKey, ...(parsed.capped ? { capped: parsed.capped } : {}) };
-      wide.answer = { at, login: parsedWide.login, pulls: parsedWide.pulls, avatars: parsedWide.avatars, scoped: false, repos: "", ...(parsedWide.capped ? { capped: parsedWide.capped } : {}) };
-      state.error = null;
-      wide.error = null;
+      await readGithubOwn(host, state, repos, reposKey, started);
     })()
-      .catch(() => failBoth("unavailable"))
+      .catch(() => fail(host, state.health, cli, null, "own", performance.now() - started))
       .finally(() => {
         state.pending = null;
         wide.pending = null;
@@ -1568,16 +1757,167 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
     return job;
   };
 
+  /**
+   * Keep a host's answers past a restart. Others while it is still paging: the one kept before, else what it has so far
+   * (an Others answer is never left off the file only because a read of it runs).
+   */
+  const keep = (host: string, state: HostState) => {
+    // Code review turned off while this read ran: the file was cleared, and stays so.
+    if (options.keepOn && !options.keepOn()) return;
+    const current = state.others.answer;
+    const others = current && !current.paging ? current : (saved.get(host, state.cli)?.others ?? current ?? undefined);
+    saved.put(host, { cli: state.cli, ...(state.answer ? { own: state.answer } : {}), ...(state.wide.answer ? { wide: state.wide.answer } : {}), ...(others ? { others } : {}) });
+  };
+
+  /** A runner for list calls of `cli`; Others' calls also give up after `INBOX_PULLS_OTHERS_DEADLINE_MS` whatever the runner does. */
+  const listCall = (cli: RefCli, guard = false) => (args: string[]): Promise<RefCommandResult> => {
+    const call = listRun(cli, args);
+    if (!guard) return call;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<RefCommandResult>((done) => {
+      timer = setTimeout(() => done({ stdout: "", stderr: `${cli}: timed out`, exitCode: 1, timedOut: true }), INBOX_PULLS_OTHERS_DEADLINE_MS);
+    });
+    return Promise.race([call, late]).finally(() => clearTimeout(timer));
+  };
+
+  /**
+   * Read the details of the open rows these searches hold and lay them on (a row whose details fail keeps its last,
+   * else its earlier answer's row's: `carryDetails`). Details not read write one line to the log. A row of a hidden
+   * repository gets none read; its repository goes in `skipped`.
+   */
+  const layDetails = async (host: string, cli: RefCli, pages: GithubPager, list: "own" | "others", health: ReadHealth, from?: readonly number[], skipped?: Set<string>): Promise<void> => {
+    const rows = pages.searches.flatMap((s, i) => s.nodes.slice(from?.[i] ?? 0));
+    const hiddenRepo = (n: Record<string, unknown>) => {
+      const repo = inboxPullRepoKey(host, str(obj(n.repository).nameWithOwner));
+      if (!options.repoHidden?.(repo)) return false;
+      skipped?.add(repo);
+      return true;
+    };
+    const wanted = rows.filter((n) => n.state === "OPEN" && nodeIdOf(n) && !hiddenRepo(n));
+    const t = performance.now();
+    const { details, rate, failed, missing } = wanted.length > 0 ? await readGithubDetails(listCall(cli), host, wanted.map((n) => nodeIdOf(n)!)) : { details: new Map(), rate: null, failed: null, missing: 0 };
+    for (const node of rows) detailsKeep.lay(node, details.get(nodeIdOf(node) ?? ""));
+    if (rate) spent(host, { login: null, pulls: [], avatars: {}, rate: { remaining: Number(rate.remaining), reset_at: String(rate.resetAt ?? "") } });
+    if (failed || missing > 0) log(healthLogLine({ list, host, kind: failed ? failureKind(failed, "unavailable") : "not_answered", ms: performance.now() - t, health, details: { missing, of: wanted.length } }));
+  };
+
+  /**
+   * GitHub's own lists: every search's first page (one call for the first group and the everywhere searches, as one
+   * query always was; one more per further group), their details, and the answer; the later pages and theirs after it
+   * is on screen (`state.more`), rows an earlier answer had past the first page kept until then.
+   */
+  const readGithubOwn = async (host: string, state: HostState, repos: readonly string[], reposKey: string, started: number): Promise<void> => {
+    const wide = state.wide;
+    const groups = githubPullSearches(now(), repos);
+    const scoped = repos.length > 0;
+    const every = scoped ? githubPullSearches(now(), [])[0]! : null;
+    const ceiling = (kind: string) => (kind === "merged" ? INBOX_PULLS_MERGED_CEILING : INBOX_PULLS_OWN_CEILING);
+    const searchesOf = (set: GithubPersonalSearches, alias: (kind: string) => string): PagedSearch[] => OWN_KINDS.map((kind) => ({ alias: alias(kind), query: set[kind], ceiling: ceiling(kind) }));
+    const searches = [...searchesOf(groups[0]!, (k) => k), ...(every ? searchesOf(every, everyAlias) : []), ...groups.slice(1).flatMap((g, i) => searchesOf(g, (k) => `${k}${i + 1}`))];
+    const pages = githubPager({ call: listCall("gh"), host, name: "InboxPulls", searches, perCall: OWN_SEARCHES_PER_CALL });
+    // Whether the answer on screen has earlier rows to stand in for the later pages (`moreTail`).
+    const hadAnswer = !!state.answer && !!wide.answer;
+    const first = await pages.first();
+    // Every search failed, a call had no answer at all (a timeout), or GitHub asked to slow down: the read failed. Only
+    // a search GitHub refuses by name (a repository renamed, deleted or out of reach) fails alone: the others' rows are
+    // read, its repositories keep their last rows.
+    const firstFailed = firstPagesFailed(first);
+    if (firstFailed) {
+      fail(host, state.health, "gh", firstFailed.result, "own", performance.now() - started);
+      return;
+    }
+    const unanswered = pages.searches.filter((s) => s.failed);
+    if (first.failed) log(healthLogLine({ list: "own", host, kind: failureKind(first.failed, "unavailable"), ms: performance.now() - started, health: state.health, groups: unanswered.length }));
+    const lostOf = (mine: (s: SearchPages) => boolean) => new Set(unanswered.filter(mine).flatMap(searchRepos));
+    const undetailed = new Set<string>();
+    await layDetails(host, "gh", pages, "own", state.health, undefined, undetailed);
+    const isEvery = (alias: string) => alias.startsWith("every");
+    const kindOf = (alias: string) => OWN_KINDS.find((k) => alias.replace(/\d+$/, "").toLowerCase().endsWith(k)) ?? "merged";
+    /** The searches as one answer, each kind's groups together, for the parser: its rows, flags and counts as ever. */
+    const answerOf = () => {
+      const data: Record<string, unknown> = { viewer: { login: pages.viewer() }, ...(pages.rate() ? { rateLimit: pages.rate() } : {}) };
+      for (const s of pages.searches) {
+        const alias = isEvery(s.alias) ? everyAlias(kindOf(s.alias)) : kindOf(s.alias);
+        const was = (data[alias] ?? { issueCount: 0, nodes: [] }) as { issueCount: number; nodes: unknown[] };
+        data[alias] = { issueCount: was.issueCount + (s.issueCount ?? s.nodes.length), nodes: [...was.nodes, ...s.nodes] };
+      }
+      return JSON.stringify({ data });
+    };
+    const publish = (done: boolean) => {
+      const text = answerOf();
+      const parsed = parseGithubPulls(text, host);
+      const parsedWide = every ? parseGithubPulls(text, host, "every") : parsed;
+      if (!parsed || !parsedWide) return false;
+      spent(host, parsed);
+      const at = now();
+      const open = (s: (typeof pages.searches)[number]) => kindOf(s.alias) !== "merged";
+      const cutOf = (mine: (s: (typeof pages.searches)[number]) => boolean) => (done ? pages.searches.find((s) => mine(s) && open(s) && pages.cut(s)) : undefined);
+      // Rows not reached yet: past the pages read of a search still being paged, or of one whose later page failed.
+      const tailOf = (mine: (s: (typeof pages.searches)[number]) => boolean) =>
+        pages.searches.filter((s) => mine(s) && s.hasNext && (done ? s.failed : !s.failed)).reduce((max, s) => (String(s.nodes.at(-1)?.updatedAt ?? "") > max ? String(s.nodes.at(-1)?.updatedAt ?? "") : max), "");
+      const ownCut = cutOf((s) => !isEvery(s.alias));
+      const wideCut = every ? cutOf((s) => isEvery(s.alias)) : ownCut;
+      // The scoped list takes the everywhere rows too: a project past the groups' limit still has the person's PRs.
+      const unknown = detailsUnknown(host, pages.searches.flatMap((s) => s.nodes));
+      const scopedRows = carryDetails(every ? [...parsed.pulls, ...parsedWide.pulls.filter((p) => !parsed.pulls.some((q) => q.key === p.key))] : parsed.pulls, unknown, state.answer?.pulls);
+      const wideFresh = carryDetails(parsedWide.pulls, unknown, wide.answer?.pulls);
+      const wideOf = (s: SearchPages) => (every ? isEvery(s.alias) : true);
+      const ownKept = keptForFailed(state.answer, scopedRows, lostOf(() => true), at);
+      const wideKept = keptForFailed(wide.answer, wideFresh, lostOf(wideOf), at);
+      const ownRows = oncePerKey([...scopedRows, ...notReachedYet(state.answer?.pulls, scopedRows, tailOf(() => true)), ...ownKept.rows]);
+      const wideRows = oncePerKey([...wideFresh, ...notReachedYet(wide.answer?.pulls, wideFresh, tailOf(wideOf)), ...wideKept.rows]);
+      // A search GitHub refused: its rows are the last read, and the list says not every PR was read.
+      const refusedOf = (mine: (s: SearchPages) => boolean, kept: Record<string, number>) => ({ ...refusedUrl(host, pages.searches.filter(mine)), ...(Object.keys(kept).length > 0 ? { carried: kept } : {}) });
+      const skipped = undetailed.size > 0 ? { undetailed: [...undetailed] } : {};
+      state.answer = { at, login: parsed.login, pulls: ownRows, avatars: { ...parsedWide.avatars, ...parsed.avatars }, scoped, repos: reposKey, ...(ownCut && parsed.capped ? { capped: parsed.capped, cut_url: searchPageUrl(host, "gh", ownCut.query) } : {}), ...refusedOf(() => true, ownKept.carried), ...skipped };
+      wide.answer = { at, login: parsedWide.login, pulls: wideRows, avatars: parsedWide.avatars, scoped: false, repos: "", ...(wideCut && parsedWide.capped ? { capped: parsedWide.capped, cut_url: searchPageUrl(host, "gh", wideCut.query) } : {}), ...refusedOf(wideOf, wideKept.carried), ...skipped };
+      noteSuccess(state.health);
+      if (done) keep(host, state);
+      return true;
+    };
+    const more = pages.searches.some((s) => s.hasNext);
+    if (!publish(!more)) {
+      fail(host, state.health, "gh", { stdout: "", stderr: "", exitCode: 0 }, "own", performance.now() - started);
+      return;
+    }
+    if (!more) return;
+    const firstRead = pages.searches.map((s) => s.nodes.length);
+    // With earlier rows standing in for the later pages, the window need not ask again every 2 s until they land: the
+    // next list (on focus, on its tick) brings them.
+    state.moreTail = !hadAnswer;
+    const background = (async () => {
+      const t = performance.now();
+      const rest = await pages.more(Number.POSITIVE_INFINITY);
+      await layDetails(host, "gh", pages, "own", state.health, firstRead, undetailed);
+      publish(true);
+      if (rest.failed) log(healthLogLine({ list: "own", host, kind: failureKind(rest.failed, "unavailable"), ms: performance.now() - t, health: state.health, partial: true }));
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (state.more !== background) return;
+        state.more = null;
+        // A read asked while these pages ran (a refresh, a merge on the board): it starts now, on what GitHub says now.
+        const again = state.again;
+        state.again = undefined;
+        if (again) void read(host, again.cli, state, again.repos);
+      });
+    state.more = background;
+  };
+
   /** A list read (own or Others) is held: the forge asked to slow down, or GitHub's GraphQL budget is nearly spent. */
   const heldUntil = (host: string): number => Math.max(holdUntil.get(host) ?? 0, budgetHold.get(host) ?? 0);
   const listHeld = (host: string): boolean => now() < heldUntil(host);
 
-  /** A failed list read: a rate-limit answer holds the host (diffs too); anything else is "unavailable". */
-  const fail = (host: string, state: { error: InboxPullHost["error"] | null; failedAt: number }, cli: RefCli, result: RefCommandResult) => {
-    const error = refErrorOf(cli, { ...result, exitCode: result.exitCode || 1 });
-    if (error === "rate_limited") holdUntil.set(host, now() + REF_RATE_LIMIT_MS);
-    state.error = error === "rate_limited" ? "rate_limited" : "unavailable";
-    state.failedAt = now();
+  /**
+   * A failed list read: a rate-limit answer holds the host (diffs too); anything else is "unavailable". One more
+   * failure in a row (its backoff grows), and one line in the Inbox's own log: the list, the host, what went wrong and
+   * how long the read took, never anything it answered. `held`: the host was held, so nothing ran.
+   */
+  const fail = (host: string, health: ReadHealth, cli: RefCli, result: RefCommandResult | null, list: "own" | "others", ms: number, held?: "rate_limited") => {
+    const error = held ?? (result && refErrorOf(cli, { ...result, exitCode: result.exitCode || 1 }) === "rate_limited" ? "rate_limited" : "unavailable");
+    if (error === "rate_limited" && !held) holdUntil.set(host, now() + REF_RATE_LIMIT_MS);
+    noteFailure(health, now(), error);
+    log(healthLogLine({ list, host, kind: held ? "held" : failureKind(result, error), ms, health }));
   };
 
   /** GitHub's GraphQL budget nearly spent: no list read of this host until it fills again (diffs are REST: not held). */
@@ -1597,103 +1937,164 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
     const others = state.others;
     if (others.pending) return others.pending;
     const reposKey = [...repos].map((r) => r.toLowerCase()).sort().join(" ");
+    if (repos.length === 0) {
+      // No repositories (the board's host with no project): nothing to read, answered now, so no answer says a read runs.
+      others.answer = { at: now(), pulls: [], avatars: {}, total: 0, repos: reposKey, covered: [] };
+      noteSuccess(others.health);
+      return Promise.resolve();
+    }
+    const started = performance.now();
+    let firstDone: () => void = () => {};
+    others.first = new Promise<void>((done) => (firstDone = done));
     const job = (async () => {
+      const cli = state.cli;
       if (listHeld(host)) {
-        others.error = "rate_limited";
-        others.failedAt = now();
+        fail(host, others.health, cli, { stdout: "", stderr: "held", exitCode: 1 }, "others", 0, "rate_limited");
         return;
       }
       const ordered = byActivity(repos, [...(state.answer?.pulls ?? []), ...(others.answer?.pulls ?? [])]);
-      const cli = state.cli;
-      let calls: string[][];
-      let covered: string[];
-      let groups: string[][];
-      if (cli === "gh") {
-        const plan = githubOthersSearches(ordered);
-        covered = plan.covered;
-        groups = plan.searches.map((q) => q.split(" ").filter((t) => t.startsWith("repo:")).map((t) => t.slice(5)));
-        calls = plan.searches.length ? [["api", "graphql", "--hostname", host, "-f", `query=${githubOthersQuery(plan.searches.length)}`, ...plan.searches.flatMap((q, i) => ["-f", `others${i}=${q}`])]] : [];
-      } else {
-        const plan = gitlabOthersQueries(ordered);
-        covered = plan.covered;
-        groups = plan.covered.map((repo) => [repo]);
-        calls = plan.queries.map((query) => ["api", "--hostname", host, "graphql", "-f", `query=${query}`]);
-      }
-      if (calls.length === 0) {
+      if (cli === "gh") return await readGithubOthers(host, state, repos, ordered, reposKey, started, firstDone);
+      const plan = gitlabOthersQueries(ordered);
+      if (plan.queries.length === 0) {
         others.answer = { at: now(), pulls: [], avatars: {}, total: 0, repos: reposKey, covered: [] };
-        others.error = null;
+        noteSuccess(others.health);
         return;
       }
-      // One deadline for the whole read; no call starts past it.
-      let late = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<"late">((done) => {
-        timer = setTimeout(() => {
-          late = true;
-          done("late");
-        }, INBOX_PULLS_OTHERS_DEADLINE_MS);
-      });
-      const work = (async (): Promise<{ outputs: string[] } | { failed: RefCommandResult }> => {
-        const outputs: string[] = [];
-        for (const args of calls) {
-          if (late) return { failed: { stdout: "", stderr: "timed out", exitCode: 1 } };
-          const result = await run(cli, args);
-          if (result.exitCode !== 0) return { failed: result };
-          outputs.push(result.stdout);
+      // GitLab: its few queries in turn, each under the list deadline; any failure fails the read (its last answer stays).
+      const outputs: string[] = [];
+      for (const query of plan.queries) {
+        const result = await listCall(cli, true)(["api", "--hostname", host, "graphql", "-f", `query=${query}`]);
+        if (result.exitCode !== 0) {
+          fail(host, others.health, cli, result, "others", performance.now() - started);
+          return;
         }
-        return { outputs };
-      })();
-      const done = await Promise.race([work, deadline]).finally(() => clearTimeout(timer));
-      if (done === "late" || "failed" in done) {
-        fail(host, others, cli, done === "late" ? { stdout: "", stderr: "timed out", exitCode: 1 } : done.failed);
-        return;
+        outputs.push(result.stdout);
       }
-      const parsed = cli === "gh" ? parseGithubPulls(done.outputs[0]!, host, "others") : parseGitlabPulls(done.outputs, host, "others");
+      const parsed = parseGitlabPulls(outputs, host, "others");
       if (!parsed) {
-        fail(host, others, cli, { stdout: done.outputs.join("\n"), stderr: "", exitCode: 1 });
+        fail(host, others.health, cli, { stdout: "", stderr: "", exitCode: 0 }, "others", performance.now() - started);
         return;
       }
-      spent(host, parsed);
-      const all = covered.length >= new Set(repos.map((r) => r.toLowerCase())).size;
+      const all = plan.covered.length >= new Set(repos.map((r) => r.toLowerCase())).size;
       const cut = new Set(parsed.cut ?? []);
-      const whole = groups.flatMap((group, i) => (cut.has(i) ? [] : group.map((r) => r.toLowerCase())));
+      const whole = plan.covered.filter((_, i) => !cut.has(i)).map((r) => r.toLowerCase());
       others.answer = { at: now(), pulls: parsed.pulls, avatars: parsed.avatars, total: all ? (parsed.open_total ?? 0) : null, repos: reposKey, covered: whole };
-      others.error = null;
+      noteSuccess(others.health);
+      keep(host, state);
     })()
-      .catch(() => {
-        others.error = "unavailable";
-        others.failedAt = now();
-      })
+      .catch(() => fail(host, others.health, state.cli, null, "others", performance.now() - started))
       .finally(() => {
+        firstDone();
         others.pending = null;
+        others.first = null;
       });
     others.pending = job;
     return job;
   };
 
-  const due = (state: OwnState, refresh: boolean): boolean => {
-    if (state.error && now() - state.failedAt < REF_FAILURE_MS) return false;
-    if (!state.answer) return true;
-    return now() - state.answer.at >= (refresh ? INBOX_PULLS_REFRESH_MS : INBOX_PULLS_FRESH_MS);
+  /**
+   * GitHub's Others: each repository group's first page (two groups to a call), and the answer at once, rows an
+   * earlier answer had past those pages kept; then their details; then the later pages, newest first, up to
+   * `INBOX_PULLS_OTHERS_CEILING` PRs, and theirs. A first page that fails fails the read (the last answer stays); a
+   * later one ends the paging and keeps what came before it.
+   */
+  const readGithubOthers = async (host: string, state: HostState, repos: readonly string[], ordered: readonly string[], reposKey: string, started: number, firstDone: () => void): Promise<void> => {
+    const others = state.others;
+    const plan = githubOthersSearches(ordered);
+    if (plan.searches.length === 0) {
+      others.answer = { at: now(), pulls: [], avatars: {}, total: 0, repos: reposKey, covered: [] };
+      noteSuccess(others.health);
+      return;
+    }
+    const groups = plan.searches.map((q) => q.split(" ").filter((t) => t.startsWith("repo:")).map((t) => t.slice(5).toLowerCase()));
+    const pages = githubPager({ call: listCall("gh", true), host, name: "InboxPullsOthers", searches: plan.searches.map((query, i) => ({ alias: `others${i}`, query, ceiling: INBOX_PULLS_OTHERS_CEILING })), perCall: 2 });
+    const first = await pages.first();
+    // As the person's own lists: only a search GitHub refuses by name fails alone (its repositories keep their last
+    // rows and leave `covered`); every search failing, a call with no answer, or a rate limit fails the read.
+    const firstFailed = firstPagesFailed(first);
+    if (firstFailed) {
+      fail(host, others.health, "gh", firstFailed.result, "others", performance.now() - started);
+      return;
+    }
+    const lost = new Set(pages.searches.filter((s) => s.failed).flatMap(searchRepos));
+    if (first.failed) log(healthLogLine({ list: "others", host, kind: failureKind(first.failed, "unavailable"), ms: performance.now() - started, health: others.health, groups: pages.searches.filter((s) => s.failed).length }));
+    const all = plan.covered.length >= new Set(repos.map((r) => r.toLowerCase())).size;
+    const before = others.answer?.repos === reposKey ? others.answer : null;
+    const publish = (done: boolean) => {
+      const data: Record<string, unknown> = { viewer: { login: pages.viewer() }, ...(pages.rate() ? { rateLimit: pages.rate() } : {}) };
+      for (const s of pages.searches) data[s.alias] = { issueCount: s.issueCount ?? s.nodes.length, nodes: s.nodes };
+      const parsed = parseGithubPulls(JSON.stringify({ data }), host, "others");
+      if (!parsed) return false;
+      spent(host, parsed);
+      // Rows not reached yet: past the pages read of a search still being paged, or of one whose later page failed.
+      const tail = pages.searches.filter((s) => s.hasNext && (done ? s.failed : !s.failed)).reduce((max, s) => (String(s.nodes.at(-1)?.updatedAt ?? "") > max ? String(s.nodes.at(-1)?.updatedAt ?? "") : max), "");
+      const cut = pages.searches.map((s) => pages.cut(s));
+      const whole = groups.flatMap((group, i) => (cut[i] || pages.searches[i]!.failed || pages.searches[i]!.hasNext ? [] : group));
+      const cutSearch = pages.searches.find((_, i) => cut[i]);
+      const rows = carryDetails(parsed.pulls, detailsUnknown(host, pages.searches.flatMap((s) => s.nodes)), before?.pulls);
+      const at = now();
+      const kept = keptForFailed(before, rows, lost, at);
+      others.answer = {
+        at,
+        pulls: oncePerKey([...rows, ...notReachedYet(before?.pulls, rows, tail), ...kept.rows]),
+        ...refusedUrl(host, pages.searches),
+        ...(Object.keys(kept.carried).length > 0 ? { carried: kept.carried } : {}),
+        avatars: { ...(done ? {} : (before?.avatars ?? {})), ...parsed.avatars },
+        total: all ? (parsed.open_total ?? 0) : null,
+        repos: reposKey,
+        // An answer kept from before a restart covers nothing (as `othersCovered`), also while this read pages.
+        covered: done ? whole : before && !before.restored ? before.covered : [],
+        ...(done && cutSearch ? { cut_url: searchPageUrl(host, "gh", cutSearch.query) } : {}),
+        ...(done ? {} : { paging: true as const }),
+      };
+      noteSuccess(others.health);
+      if (done) keep(host, state);
+      return true;
+    };
+    const more = pages.searches.some((s) => s.hasNext);
+    const hasIds = pages.searches.some((s) => s.nodes.some((n) => nodeIdOf(n)));
+    // Until their own details are read, the rows take the ones last read (a row never loses its checks between reads).
+    for (const s of pages.searches) for (const node of s.nodes) detailsKeep.lay(node, undefined);
+    if (!publish(!more && !hasIds)) {
+      fail(host, others.health, "gh", { stdout: "", stderr: "", exitCode: 0 }, "others", performance.now() - started);
+      return;
+    }
+    firstDone();
+    if (!more && !hasIds) return;
+    await layDetails(host, "gh", pages, "others", others.health);
+    // The first pages' details on screen now, not only once every later page is read.
+    if (more) publish(false);
+    const read = pages.searches.map((s) => s.nodes.length);
+    const t = performance.now();
+    const rest = more ? await pages.more(INBOX_PULLS_OTHERS_CEILING) : { failed: null };
+    if (more) await layDetails(host, "gh", pages, "others", others.health, read);
+    publish(true);
+    if (rest.failed) log(healthLogLine({ list: "others", host, kind: failureKind(rest.failed, "unavailable"), ms: performance.now() - t, health: others.health, partial: true }));
+  };
+
+  /** The person's own lists need a read: none yet, a failure to try again, or an answer this old; the backoff allows it. */
+  const due = (answer: { at: number; restored?: true } | null, health: ReadHealth, refresh: boolean): boolean => {
+    const needs = !answer || !!answer.restored || health.failures > 0 || now() - answer.at >= (refresh ? INBOX_PULLS_REFRESH_MS : INBOX_PULLS_FRESH_MS);
+    return needs && backoffAllows(health, now(), refresh);
   };
 
   /** Others is read every `INBOX_PULLS_OTHERS_FRESH_MS` at most, or as the list is while the Others view is open (`eager`). */
   const othersDue = (others: OthersState, reposKey: string, refresh: boolean, eager: boolean): boolean => {
-    if (others.error && now() - others.failedAt < REF_FAILURE_MS) return false;
-    if (!others.answer || others.answer.repos !== reposKey) return true;
-    const age = now() - others.answer.at;
-    if (eager) return age >= (refresh ? INBOX_PULLS_REFRESH_MS : INBOX_PULLS_FRESH_MS);
-    return age >= INBOX_PULLS_OTHERS_FRESH_MS;
+    const answer = others.answer;
+    const age = answer ? now() - answer.at : 0;
+    const needs = !answer || !!answer.restored || answer.repos !== reposKey || others.health.failures > 0 || (eager ? age >= (refresh ? INBOX_PULLS_REFRESH_MS : INBOX_PULLS_FRESH_MS) : age >= INBOX_PULLS_OTHERS_FRESH_MS);
+    return needs && backoffAllows(others.health, now(), refresh);
   };
 
   return {
-    async list(repos, { refresh = false, others: eager = false, everywhere = false } = {}) {
+    async list(repos, { refresh = false, others: eager = false, everywhere = false, wait = false, hosts: alsoHosts = [] } = {}) {
       const wanted = new Set(repos.map((r) => inboxPullRepoKey(r.host, r.repo)));
       const byHost = new Map<string, InboxPullRepo[]>();
       for (const repo of repos) {
         const host = repo.host.toLowerCase();
         byHost.set(host, [...(byHost.get(host) ?? []), repo]);
       }
+      for (const host of alsoHosts) if (!byHost.has(host.toLowerCase())) byHost.set(host.toLowerCase(), []);
       const asked: { host: string; state: HostState; own: OwnState; reposKey: string }[] = [];
       const unsigned: string[] = [];
       const cliStates: Partial<Record<RefCli, InboxPullCliState>> = {};
@@ -1709,18 +2110,25 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
           const cli = await cliFor(host, cliStates);
           if (!cli) {
             unsigned.push(host);
+            // Signed out for certain: its lists kept past a restart leave the disk (never shown while it is signed out).
+            // A check that failed (offline right after a restart: `gh` cannot check the token) keeps them, so they are
+            // shown at once when the network is back.
+            if (signedOutForCertain(host)) saved.drop(host);
             return;
           }
           let state = hosts.get(host);
           if (!state || state.cli !== cli) {
+            // A restart: the answers kept from before are shown (with their time) while the first read runs.
+            const kept = saved.get(host, cli);
+            const restored = <T extends object>(answer: object | undefined): T | null => (answer ? ({ ...answer, restored: true } as T) : null);
             state = {
               cli,
-              answer: null,
-              failedAt: 0,
-              error: null,
+              answer: restored<HostAnswer>(kept?.own),
+              health: freshHealth(),
               pending: null,
-              others: { answer: null, failedAt: 0, error: null, pending: null },
-              wide: { answer: null, failedAt: 0, error: null, pending: null },
+              more: null,
+              others: { answer: restored<OthersAnswer>(kept?.others), health: freshHealth(), pending: null, first: null },
+              wide: { answer: restored<HostAnswer>(kept?.wide), pending: null },
             };
             hosts.set(host, state);
           }
@@ -1728,10 +2136,19 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
           // The searches are scoped to the projects' repositories: a new set of them reads again.
           const reposKey = [...repoNames].map((r) => r.toLowerCase()).sort().join(" ");
           const own: OwnState = everywhere ? state.wide : state;
-          // One read serves both lists (`read`): a list whose answer is fresh is answered from it, or waits for it.
-          if (everywhere) {
-            if (due(own, refresh)) await read(host, cli, state, repoNames);
-          } else if (due(state, refresh) || (state.answer && state.answer.repos !== reposKey && !(state.error && now() - state.failedAt < REF_FAILURE_MS))) await read(host, cli, state, repoNames);
+          // One read serves both lists (`read`). A read in its backoff is not tried (the last answer stands). An answer to
+          // show (this Inbox's, or one kept from before a restart) is served at once and the read lands on a later list
+          // (`others_pending` meanwhile): a slow or unreachable forge never holds the page. Only a list with nothing
+          // to show waits for its read.
+          // An answer that read no details of a repository hidden then, shown again now, is read again too.
+          const shownAgain = (answer: HostAnswer | null) => !!answer?.undetailed?.some((repo) => !options.repoHidden?.(repo));
+          const ownDue = everywhere
+            ? due(own.answer, state.health, refresh) || (shownAgain(own.answer) && backoffAllows(state.health, now(), false))
+            : due(state.answer, state.health, refresh) || (!!state.answer && (state.answer.repos !== reposKey || shownAgain(state.answer)) && backoffAllows(state.health, now(), false));
+          if (ownDue) {
+            const job = read(host, cli, state, repoNames);
+            if (!own.answer || wait) await job;
+          }
           // Others after the person's own lists (its order follows their activity), on its own path and clock, and never
           // waited for: this answer carries its last answer (and `others_pending`); a new one lands on the next list.
           if (othersDue(state.others, reposKey, refresh, eager)) void readOthers(host, state, repoNames);
@@ -1783,19 +2200,28 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
        * only Others left PRs out (the person's own lists are whole). An Others answer read for another set of
        * repositories counts nothing: no count from the old set until Others answers for this one.
        */
+      // An Others answer still being paged counts nothing yet: its first pages are not the whole.
       const cappedOfHost = (host: string, state: HostState, own: OwnState, reposKey: string): InboxPullHost["capped"] | undefined => {
         const { answer } = own;
-        const others = state.others.answer?.repos === reposKey ? state.others.answer : null;
-        if (!answer && !others) return undefined;
+        const others = state.others.answer?.repos === reposKey && !state.others.answer.paging ? state.others.answer : null;
         const shown = pulls.filter((p) => p.host.toLowerCase() === host && (p.state === "open" || p.state === "draft")).length;
+        // GitHub refused a search by name (a renamed or deleted repository): its rows are the last read, kept a while, so
+        // the list says not every PR was read (`partly`: of the person's own lists too, not only Others).
+        if (answer?.refused_url) return { shown, total: null, partly: true, url: answer.refused_url };
+        // Others' only once its paging has ended (as its counts: no "Not every" line while it is still being read).
+        if (others?.refused_url) return { shown, total: null, of: "others", url: others.refused_url };
+        if (!answer && !others) return undefined;
         const ownCut = !!answer?.capped && answer.capped.total > answer.capped.shown;
+        // The search that stopped at its ceiling, on the forge: the notice's link (the window's own default without one).
+        const ownUrl = answer?.cut_url ? { url: answer.cut_url } : {};
+        const othersUrl = others?.cut_url ? { url: others.cut_url } : {};
         // The person's own searches cut and not limited to the projects (and no whole Others count): the cut is theirs.
-        if (ownCut && !answer!.scoped && (!others || others.total === null)) return { shown, total: null };
+        if (ownCut && !answer!.scoped && (!others || others.total === null)) return { shown, total: null, ...ownUrl };
         const ownTotal = ownCut && answer!.scoped ? shown + (answer!.capped!.total - answer!.capped!.shown) : shown;
-        if (others && others.total === null) return ownTotal > shown ? { shown, total: ownTotal } : { shown, total: null, of: "others" };
+        if (others && others.total === null) return ownTotal > shown ? { shown, total: ownTotal, ...ownUrl } : { shown, total: null, of: "others", ...othersUrl };
         const othersTotal = others?.total ?? 0;
-        if (ownTotal >= othersTotal) return ownTotal > shown ? { shown, total: ownTotal } : undefined;
-        return othersTotal > shown ? { shown, total: othersTotal, of: "others" } : undefined;
+        if (ownTotal >= othersTotal) return ownTotal > shown ? { shown, total: ownTotal, ...ownUrl } : undefined;
+        return othersTotal > shown ? { shown, total: othersTotal, of: "others", ...othersUrl } : undefined;
       };
       const times = asked.map((a) => a.own.answer?.at).filter((t): t is number => typeof t === "number");
       const result = {
@@ -1803,16 +2229,23 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
         hosts: asked.map(({ host, state, own, reposKey }): InboxPullHost => {
           const capped = cappedOfHost(host, state, own, reposKey);
           const others = state.others;
+          // Said only when sustained, or when there is nothing at all to show (inbox-pulls-health.ts): a recent good
+          // answer is shown with no word of a failure since. An answer of another set of repositories (a new project's
+          // PRs are not in it), or one kept from before a restart and no longer recent, is told at the first failure.
+          const ownError = reportedError(state.health, reportedAnswerAt(own.answer, everywhere ? "" : reposKey, now()), now());
+          const othersError = reportedError(others.health, reportedAnswerAt(others.answer, reposKey, now()), now());
           return {
             cli: state.cli,
             host,
             login: own.answer?.login ?? null,
-            // A host that failed this time still shows its last answer, when there is one: the window says so.
-            ...(own.error ? { error: own.error, ...(own.answer ? { last_read: new Date(own.answer.at).toISOString() } : {}) } : {}),
+            // A host that failed still shows its last answer, when there is one: the window says so.
+            ...(ownError ? { error: ownError, ...(own.answer ? { last_read: new Date(own.answer.at).toISOString() } : {}) } : {}),
             // Others failed on its own: the person's own lists stand; the window says Others is the last read, or missing.
-            ...(others.error ? { others_error: others.error, ...(others.answer ? { others_last_read: new Date(others.answer.at).toISOString() } : {}) } : {}),
-            // Others is being read in the background (never waited for): the window asks again shortly.
-            ...(others.pending ? { others_pending: true as const } : {}),
+            ...(othersError ? { others_error: othersError, ...(others.answer ? { others_last_read: new Date(others.answer.at).toISOString() } : {}) } : {}),
+            // A read runs in the background whose answer the window waits for (Others; the person's own lists, served
+            // from their last answer meanwhile; their later pages when no earlier rows stand in, or when a read waits to
+            // start after them): it asks again shortly.
+            ...(others.pending || state.pending || (state.more && (state.moreTail || state.again)) ? { others_pending: true as const } : {}),
             ...(capped ? { capped } : {}),
           };
         }),
@@ -1820,7 +2253,10 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
         clis: { ...cliStates },
         unsigned: unsigned.sort(),
       };
-      coveredOf.set(result, asked.flatMap(({ host, state }) => (state.others.answer?.covered ?? []).filter((repo) => wanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo))));
+      // Covered: read whole by this Inbox. An answer kept from before a restart misses what opened since, and the
+      // risk pick's watermark (inbox-pull-risk-auto.ts) would take those PRs for new ones and start agents unasked.
+      const coveredNow = (answer: OthersAnswer | null) => (answer && !answer.restored ? answer.covered : []);
+      coveredOf.set(result, asked.flatMap(({ host, state }) => coveredNow(state.others.answer).filter((repo) => wanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo))));
       return result;
     },
     othersCovered(listed) {
@@ -1863,7 +2299,12 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
     },
     signedInTo: async (cli, host) => (await signedIn(cli)).has(host),
     async othersSettled() {
-      await Promise.all([...hosts.values()].map((state) => state.others.pending));
+      // The own lists' first pages (served from the last answer while they run) and Others' first pages: their rows are
+      // what a route waiting on a key needs; later pages and details may run on.
+      await Promise.all([...hosts.values()].flatMap((state) => [state.pending, state.others.first ?? state.others.pending]));
+    },
+    forgetSaved() {
+      saved.clear();
     },
     avatarUrls(host) {
       const named: Record<string, string> = {};
@@ -1879,7 +2320,7 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
       return { ...named, ...(avatars.get(asked) ?? {}) };
     },
     async details(key) {
-      const pull = readable(key);
+      const pull = (await askHidden(key)) ?? readable(key);
       if (!pull) throw new InboxPullsError("pull_unknown", "That pull request is not in the list.");
       const forge = pull.platform === "github" ? "GitHub" : "GitLab";
       const failed = () => new InboxPullsError("pull_details_failed", `${forge} did not answer. Try again in a minute.`);
@@ -1979,9 +2420,10 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
       return answer(await entry.pull);
     },
     async file(key, path, repos) {
-      // The PR may have moved since the last read of the list: its head is what the code is read at.
-      if (repos) await this.list(repos, { refresh: false }).catch(() => {});
-      const pull = findKnown(key) ?? departedOf(key);
+      // The PR may have moved since the last read of the list: its head is what the code is read at (a due read is
+      // waited for).
+      if (repos) await this.list(repos, { refresh: false, wait: true }).catch(() => {});
+      const pull = (await askHidden(key)) ?? findKnown(key) ?? departedOf(key);
       const sha = pull ? (pull.head_sha ?? readHeads.get(key)) : null;
       const parts = pull ? splitPath(pull.repo) : null;
       if (!pull || !sha || !parts) return null;
@@ -2085,7 +2527,7 @@ export function createInboxPulls(options: { run?: RefRunner; diffRun?: PullDiffR
     async diff(key, scope, from, pinnedHead, repos) {
       // Restarted, and a page open on a PR no list names reads its diff before any list read: read the list once first.
       if (repos && !reposRead) await this.list(repos, { refresh: false }).catch(() => {});
-      const pull = readable(key);
+      const pull = (await askHidden(key)) ?? readable(key);
       if (!pull) throw new InboxPullsError("pull_unknown", "That pull request is not in the list. Refresh the list and try again.");
       // Whole stack: from the branch the lowest open layer is based on (merged layers are not read again), and from
       // the stack's own base when that branch is gone (a merged layer's branch, deleted). A range likewise.

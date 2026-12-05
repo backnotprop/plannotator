@@ -1,14 +1,22 @@
 ---
 // The Spaces front page. The page is static markup with its own stylesheet and script under
-// public/assets/spaces/r8/ (front-r10-3.css scopes every rule under .sfd-r8; front-r10-2.js is one plain module,
-// kept because r10.3's script is byte-identical to it; the older front.css / front.js, front-r10.css /
-// front-r10.js, front-r10-1.css / front-r10-1.js and front-r10-2.css stay for cached pages).
+// public/assets/spaces/r8/ (front-r11.css scopes every rule under .sfd-r8; front-r11.js is one plain module;
+// the older front.css / front.js, front-r10.css / front-r10.js, front-r10-1.css / front-r10-1.js,
+// front-r10-2.css / front-r10-2.js and front-r10-3.css stay for cached pages). front-art.css / front-art.js,
+// loaded after front-r11, draw the dot fields beside the hero heading, behind three sections and round the
+// footer's tiles on desktop (>=1181px) only. The three picture sections carry data-fa in front.html, so their
+// desktop layout is final from the first paint (the hero and footer fields change no layout, so theirs is set by
+// the script alone).
+// The viewport meta adds viewport-fit=cover (for the phone safe-area paddings) on this page only.
 // The markup is injected as it is, so its braces are never read as Astro expressions.
 // Dark only. Every "Join the waitlist" button ([data-signup]) opens our SignupDialog.
-// The header's "Open source" drop-down is the pricing page's: the markup holds the button and an
+// The header's "Open source" drop-down is SpacesTopStrip's: the markup holds the button and an
 // empty panel marked <!--spaces-oss-rows-->, the rows come from SpacesOssList (the same component
 // and star snapshot SpacesTopStrip uses), scripts/spaces/header.js opens and closes it, and
 // r8-front.css styles it.
+// The button's star count and its label come from the same snapshot: front.html holds
+// <!--spaces-oss-count--> (after "Open source") and <!--spaces-oss-label--> (its aria-label), filled
+// here, so the button and the drop-down cannot disagree. Never type a count into front.html.
 import Base from '../../layouts/Base.astro';
 import SignupDialog from '../../components/spaces/SignupDialog.astro';
 import SpacesOssList from '../../components/spaces/SpacesOssList.astro';
@@ -17,30 +25,57 @@ import { OSS_ORG_URL, ossMenu, readOssStars } from '../../lib/oss-stars';
 import '../../styles/spaces/signup.css';
 import '../../styles/spaces/r8-front.css';
 
-const OSS_ROWS = '<!--spaces-oss-rows-->';
-const [frontHead, frontRest, ...extra] = front.split(OSS_ROWS);
-if (frontRest === undefined || extra.length) {
-  throw new Error(`front.html must hold ${OSS_ROWS} exactly once, inside the Open source drop-down.`);
-}
 const ossSnapshot = Object.values(
   import.meta.glob<string>('../../data/oss-stars.json', { query: '?raw', import: 'default', eager: true }),
 )[0];
 const oss = ossMenu(readOssStars(ossSnapshot));
+
+const STAR =
+  '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z"/></svg>';
+const escapeHtml = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+function fillOnce(html: string, placeholder: string, value: string) {
+  const parts = html.split(placeholder);
+  if (parts.length !== 2) throw new Error(`front.html must hold ${placeholder} exactly once, in the Open source button.`);
+  return parts.join(value);
+}
+const filled = fillOnce(
+  fillOnce(front, '<!--spaces-oss-label-->', escapeHtml(oss.label)),
+  '<!--spaces-oss-count-->',
+  oss.count === null ? '' : ` ${STAR} <b>${escapeHtml(oss.count)}</b>`,
+);
+
+const OSS_ROWS = '<!--spaces-oss-rows-->';
+const [frontHead, frontRest, ...extra] = filled.split(OSS_ROWS);
+if (frontRest === undefined || extra.length) {
+  throw new Error(`front.html must hold ${OSS_ROWS} exactly once, inside the Open source drop-down.`);
+}
 ---
 <Base
   title="Plannotator Spaces"
-  description="Where your team and your agents decide what to build, and check that what got built is what you decided. Plans, mock-ups, videos and guided reviews, in one place."
+  description="Where your team and your agents work and decide together, verify outcomes, and get smarter along the way."
+  viewport="width=device-width, initial-scale=1, viewport-fit=cover"
 >
   <Fragment slot="head">
     <!-- theme.css holds every transition at 0s until the html element has .transitions-ready. -->
     <script is:inline>document.documentElement.classList.add("transitions-ready");</script>
     <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0b0f2c" media="(max-width:899px)">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/spaces/r8/fonts/inter-latin-wght-normal.woff2">
     <link rel="preload" as="image" type="image/webp" media="(min-width:900px)" href="/assets/spaces/r8/pictures/surface-still-desktop-2880x1800.webp">
     <link rel="preload" as="image" type="image/webp" media="(max-width:899px)" href="/assets/spaces/r8/pictures/surface-still-phone-780x1688.webp">
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/spaces/r8/fonts/SpacesHandOne.woff2">
-    <link rel="stylesheet" href="/assets/spaces/r8/front-r10-3.css">
-    <script is:inline type="module" src="/assets/spaces/r8/front-r10-2.js"></script>
+    <link rel="stylesheet" href="/assets/spaces/r8/front-r11.css">
+    <script is:inline type="module" src="/assets/spaces/r8/front-r11.js"></script>
+    <!-- The dot fields (desktop only). front-art.css applies at 1181px and wider only, so the elements front-art.js adds
+         stay hidden by this rule when a desktop window is narrowed. The script is fetched only once the query matches. -->
+    <style is:inline>.sfd-r8 .sfd .fa-pan,.sfd-r8 .sfd .fa-cv,.sfd-r8 .sfd .fa-mk,.sfd-r8 .hero .fa-cv{display:none}</style>
+    <link rel="stylesheet" href="/assets/spaces/r8/front-art.css" media="(min-width: 1181px)">
+    <script is:inline type="module">
+      const wide = matchMedia("(min-width: 1181px)");
+      const load = () => { if (wide.matches) { wide.removeEventListener("change", load); import("/assets/spaces/r8/front-art.js"); } };
+      if (wide.matches) load(); else wide.addEventListener("change", load);
+    </script>
     <!-- Without scripts the Open source drop-down opens while pointed at or focused, so its links stay reachable. -->
     <noscript><style is:inline>div.sfd-r8 .nav .lk-dd:is(:hover,:focus-within) .lk-p{visibility:visible;opacity:1;transform:none;pointer-events:auto}</style></noscript>
   </Fragment>

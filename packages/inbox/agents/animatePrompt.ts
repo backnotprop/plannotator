@@ -10,9 +10,12 @@
 
 /** The new thread's name. */
 export const ANIMATE_THREAD_NAME = 'Animate an agent icon';
+/** The new thread's name for a project's icon (components/ProjectIconDialog.tsx). */
+export const ANIMATE_PROJECT_THREAD_NAME = 'Animate a project icon';
 
-export function animatePrompt(requestId: string): string {
-  return `Please animate the picture attached to this message. It is the icon of one of my agents in my Plannotator Inbox.
+/** `project`: the name of the project whose icon it is, in place of an agent's (the rest is the same words). */
+export function animatePrompt(requestId: string, project?: string): string {
+  return `Please animate the picture attached to this message. It is the icon of ${project === undefined ? 'one of my agents' : `my project "${project}"`} in my Plannotator Inbox.
 
 Make one animated SVG of it that is clearly alive: a little character you can see moving at a glance, with personality, like an idle animation in a game. Lively, but not frantic, and never in sync with itself.
 

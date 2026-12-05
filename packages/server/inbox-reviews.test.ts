@@ -319,14 +319,23 @@ describe("a teammate's PR assigned to the person, with no thread", () => {
     await w.setCodeReview(true);
     await w.call("send_message", { thread: "elsewhere", subject: "Something else", body: "So the Inbox knows this project." });
     expect(row891(await w.reviews())).toMatchObject({ move: "on_you", reason: "assigned" });
+    // An approval asks the forge for the PR's head first (as Merge does).
+    w.forge.prState.answer = { state: "open", head: { sha: "a".repeat(40) } };
     expect((await w.post("/api/inbox/pulls/review", { key: key(891), head_sha: "a".repeat(40), action: "approve", body: "Good." })).status).toBe(200);
+    w.forge.prState.answer = null;
     expect(row891(await w.reviews())).toMatchObject({ move: "waiting", reason: "others" });
     expect(createInboxPullLinks(w.dataDir).posted().get(key(891))?.head).toBe("a".repeat(40));
     assigned.nodes = [pullOf("b".repeat(40))];
     try {
       setSystemTime(new Date(Date.now() + 120_000));
-      const read = await fetch(`${w.base}/api/inbox/reviews?refresh=1`);
-      expect(row891((await read.json()) as InboxReviewsAnswer)).toMatchObject({ move: "on_you", reason: "assigned" });
+      expect((await fetch(`${w.base}/api/inbox/reviews?refresh=1`)).status).toBe(200);
+      // The last answer is served while the read runs; the push shows once it lands.
+      let row = row891(await w.reviews());
+      for (let i = 0; i < 100 && row?.move !== "on_you"; i++) {
+        await new Promise((done) => setTimeout(done, 10));
+        row = row891(await w.reviews());
+      }
+      expect(row).toMatchObject({ move: "on_you", reason: "assigned" });
     } finally {
       setSystemTime();
     }
@@ -359,7 +368,10 @@ describe("a teammate's PR assigned to the person, reviewed by their agent", () =
   test("posting Approve from here takes it off the person, kept across a restart of the store; a new review puts it back", async () => {
     const { w, thread_id } = await handed();
     expect(rowsOf(await w.reviews(), thread_id)).toMatchObject([{ move: "on_you", reason: "review_ready" }]);
+    // An approval asks the forge for the PR's head first (as Merge does).
+    w.forge.prState.answer = { state: "open", head: { sha: String(TEAMMATE).padStart(40, "a") } };
     const res = await postReview(w, "approve");
+    w.forge.prState.answer = null;
     expect(res.status).toBe(200);
     expect(w.posts.length).toBeGreaterThan(0);
     expect(rowsOf(await w.reviews(), thread_id)).toMatchObject([{ move: "waiting", reason: "others" }]);

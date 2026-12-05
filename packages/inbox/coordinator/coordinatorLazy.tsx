@@ -1,0 +1,28 @@
+/**
+ * The coordinator's chunk (CoordinatorParts.tsx) through the window's lazy pattern (lazyParts.tsx `lazyPart`): asked
+ * for only when the switch is on and a coordinator draws. A chunk that cannot arrive draws nothing beside the chat or in
+ * the sidebar, and the next draw asks for it again.
+ */
+import { Suspense, type ReactNode } from 'react';
+import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
+import { lazyPart } from '../lazyParts';
+
+const parts = () => import('./CoordinatorParts');
+export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
+export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
+export const CoordinatorNavPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNavEntries })));
+export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
+
+/** Its boundary: nothing while the chunk arrives or if it cannot. */
+export function CoordinatorBoundary({ children, retry }: { children: ReactNode; retry: () => void }) {
+  return (
+    <LazyBlockBoundary
+      fallback={() => {
+        retry();
+        return null;
+      }}
+    >
+      <Suspense fallback={null}>{children}</Suspense>
+    </LazyBlockBoundary>
+  );
+}

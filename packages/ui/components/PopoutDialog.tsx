@@ -40,6 +40,11 @@ interface PopoutDialogProps {
   children: React.ReactNode;
   /** Extra data attributes to spread onto the dialog popup */
   dataAttributes?: Record<string, string>;
+  /**
+   * Opt-in: whether focus goes back where it was when the popout closes. `false` from it leaves focus where the close
+   * put it (an action that took the person to the host's own box). Absent: it goes back, as before.
+   */
+  returnFocus?: () => boolean;
 }
 
 export const PopoutDialog: React.FC<PopoutDialogProps> = ({
@@ -51,6 +56,7 @@ export const PopoutDialog: React.FC<PopoutDialogProps> = ({
   className,
   children,
   dataAttributes,
+  returnFocus,
 }) => {
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent) => {
@@ -107,6 +113,7 @@ export const PopoutDialog: React.FC<PopoutDialogProps> = ({
           data-popout="true"
           ref={getPageMarks() ? markPopoutOpen : undefined}
           initialFocus={false}
+          {...(returnFocus ? { finalFocus: () => returnFocus() } : {})}
           {...dataAttributes}
         >
           <Dialog.Title className="sr-only">{title}</Dialog.Title>

@@ -38,6 +38,7 @@
  * text alone; an older one appends this trimmed JSON as well.
  */
 
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { INBOX_ROWS_ASK_BLOCK } from "@plannotator/core/inbox-types";
 import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardRequestBlock, inboxSentFromLine, isInboxNote, type InboxMessageWire, type InboxMovedTo, type InboxQuestion } from "@plannotator/core/inbox-types";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
@@ -751,6 +752,7 @@ export function windowedThread(
 
   const participants = new Map<string, { kind: "person" | "agent"; name: string; messages: number; you?: true }>();
   for (const message of all) {
+    if (message.author.kind === "agent" && isInboxPermissionSession(message.author.session)) continue;
     const author = agentAuthor(message.author, caller);
     const name = authorName(author);
     const you = author.kind === "agent" && author.you === true;

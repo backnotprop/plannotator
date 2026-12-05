@@ -3,8 +3,8 @@
  * persistent like little dot that I can't get rid of ... I clicked and clicked on the new version and it's still just a
  * purple little dot"). After an update the Help menu's "?" and its What's new row carry a dot (components/HelpMenu.tsx);
  * once the What's new page has shown that release (however it was opened: the menu's row, the "What's new in X" notice,
- * Settings → About, a `#whats-new=X` link), both dots go, and a newer release brings them back. The notice itself stays
- * for the run, a plain link with no dot (Updates.tsx UpdateButton).
+ * Settings → About, a `#whats-new=X` link), both dots go, and a newer release brings them back. The notice goes with
+ * them (Updates.tsx UpdateButton, given the update only while it is not looked at).
  *
  * Kept by the Inbox (update-state.json `whatsNewSeen`, packages/server/inbox-whats-new-seen.ts), so looking once clears
  * the dot in every window of this Inbox: the phone's, another computer's browser, another tab. The window learns it

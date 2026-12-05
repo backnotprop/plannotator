@@ -249,6 +249,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       reviewBase={state.reviewBase}
       reviewSnapshotId={state.feedbackDiffContext?.snapshotId}
       semDiffClient={state.semDiffClient}
+      semanticChoices={state.semanticChoices}
       lineTarget={state.allFilesLineTarget}
       powerUp={state.powerUp}
       onPowerUpStatus={state.onPowerUpStatus}

@@ -46,24 +46,102 @@ export function inboxStoredAgentName(raw: string | null | undefined): string | n
   return name ? name : null;
 }
 
-const TIME = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const DAY_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-const FULL = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+/*
+ * Dates and times. Two kinds of reader, two kinds of helper:
+ *  - a PERSON reads it in the window: the helpers below with no `agent` in their name. They use the platform's
+ *    Intl.DateTimeFormat in the runtime's own locale (the browser's), so the 12- or 24-hour clock, month names and
+ *    day-month order follow the person's setting ("2:20 PM" and "Oct 3" in en-US, "14:20" and "3 oct." in fr-FR).
+ *    `locale` pins one (tests pass it; nothing else should need to); absent, the runtime's default.
+ *  - an AGENT reads it (a message, a quote's lead, a wake, tool output, a nudge, an exported or archived file, anything
+ *    parsed back or compared): the `agent…` helpers, pinned to AGENT_DATE_LOCALE whatever the person's setting or the
+ *    server's. Never a person helper for these: a French window would send "20:22" where the store expects "8:22 PM".
+ * The runtime's default locale is read once per formatter. A browser tab keeps the locale it started with (a change
+ * in the system's language reaches the page on its next load), so caching per tab never shows a stale locale.
+ */
+export const AGENT_DATE_LOCALE = 'en-US';
+
+/** A date as the helpers take it: an ISO string, epoch milliseconds or a Date. */
+export type DateInput = string | number | Date;
+
+/**
+ * The cached Intl.DateTimeFormat for `options` in `locale`: building one per call is slow in lists. The key is the
+ * locale and the whole options object, so a `timeZone` (or any other option) gets its own formatter.
+ */
+const DATE_FORMATS = new Map<string, Intl.DateTimeFormat>();
+export function dateFormat(options: Intl.DateTimeFormatOptions, locale?: string): Intl.DateTimeFormat {
+  const key = `${locale ?? ''}\u0000${JSON.stringify(options)}`;
+  let format = DATE_FORMATS.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    DATE_FORMATS.set(key, format);
+  }
+  return format;
+}
+
+const dateOf = (at: DateInput): Date | null => {
+  const date = at instanceof Date ? at : new Date(at);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+/** `options` applied to `at` in `locale`; '' for a date that is not one. Private: callers use a named helper. */
+function formatWith(at: DateInput, options: Intl.DateTimeFormatOptions, locale?: string): string {
+  const date = dateOf(at);
+  return date ? dateFormat(options, locale).format(date) : '';
+}
+
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };
+const DAY_OPTIONS: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+const DAY_YEAR_OPTIONS: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+const DAY_TIME_OPTIONS: Intl.DateTimeFormatOptions = { ...DAY_OPTIONS, ...TIME_OPTIONS };
+const DAY_YEAR_TIME_OPTIONS: Intl.DateTimeFormatOptions = { ...DAY_YEAR_OPTIONS, ...TIME_OPTIONS };
+const FULL_OPTIONS: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' };
+// Counts stay en-US for now: this change is about dates and times; a count's separators are another change.
 const COUNT = new Intl.NumberFormat('en-US');
 
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
+/**
+ * Whether `locale` (absent: the runtime's) resolves to an English one ("en", "en-US", "en-GB" …): there a day and its
+ * time keep the Inbox's own ", " join rather than Intl's " at ".
+ */
+export function isEnglishDateLocale(locale?: string): boolean {
+  return /^en(?:-|$)/i.test(dateFormat(TIME_OPTIONS, locale).resolvedOptions().locale);
+}
+
 /** "Oct 3" this year, "Sep 2, 2025" another year: a day that never reads as this year's when it is not. */
-function dayOf(date: Date, now: Date): string {
-  return date.getFullYear() === now.getFullYear() ? DAY.format(date) : DAY_YEAR.format(date);
+function dayOf(date: Date, now: Date, locale?: string): string {
+  return dateFormat(date.getFullYear() === now.getFullYear() ? DAY_OPTIONS : DAY_YEAR_OPTIONS, locale).format(date);
+}
+
+/**
+ * "Oct 3, 10:42 AM" this year, "Sep 2, 2025, 10:42 AM" another: a day and its time together.
+ * Other languages: ONE Intl format with the date and time fields, so the locale joins them its own way ("10 oct. à
+ * 20:22", "10月10日 20:22"); a ", " between two separate formats reads wrongly there ("10月10日, 20:22").
+ * English: the day, ", ", the time, as the Inbox has always written it. Intl's own English join is " at " ("Oct 3 at
+ * 10:42 AM"), and English windows (and the agent-facing form, which is en-US) keep exactly what they showed before.
+ */
+function dayAndTime(date: Date, now: Date, locale?: string): string {
+  const thisYear = date.getFullYear() === now.getFullYear();
+  if (isEnglishDateLocale(locale)) return `${dayOf(date, now, locale)}, ${dateFormat(TIME_OPTIONS, locale).format(date)}`;
+  return dateFormat(thisYear ? DAY_TIME_OPTIONS : DAY_YEAR_TIME_OPTIONS, locale).format(date);
+}
+
+/**
+ * "Nov 2, 9:00 AM": a month, day and time, never a year, joined as `dateTime` joins them (English ", ", other
+ * languages the locale's own form: "2 nov., 09:00" or "11月2日 9:00").
+ */
+export function monthDayTime(at: DateInput, locale?: string): string {
+  const date = dateOf(at);
+  if (!date) return '';
+  if (isEnglishDateLocale(locale)) return `${dateFormat(DAY_OPTIONS, locale).format(date)}, ${dateFormat(TIME_OPTIONS, locale).format(date)}`;
+  return dateFormat(DAY_TIME_OPTIONS, locale).format(date);
 }
 
 /** "10:42 AM" today, "Oct 3" before, "Sep 2, 2025" in another year. */
-export function shortTime(iso: string, now: Date = new Date()): string {
+export function shortTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return sameDay(date, now) ? TIME.format(date) : dayOf(date, now);
+  return sameDay(date, now) ? dateFormat(TIME_OPTIONS, locale).format(date) : dayOf(date, now, locale);
 }
 
 /**
@@ -71,16 +149,29 @@ export function shortTime(iso: string, now: Date = new Date()): string {
  * "Oct 10, 8:22 PM" another day, "Sep 2, 2025, 8:22 PM" another year. A
  * yesterday's message and today's reply never both read "8:22 PM".
  */
-export function whenTime(iso: string, now: Date = new Date()): string {
+export function whenTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return sameDay(date, now) ? TIME.format(date) : `${dayOf(date, now)}, ${TIME.format(date)}`;
+  return sameDay(date, now) ? dateFormat(TIME_OPTIONS, locale).format(date) : dayAndTime(date, now, locale);
+}
+
+/**
+ * `whenTime` for words an AGENT reads (a reply quote's lead, a file's "in your 8:47 PM message", the viewing line):
+ * always en-US, "8:22 PM", "Oct 10, 8:22 PM", "Sep 2, 2025, 8:22 PM", whatever the person's locale. The store checks
+ * this shape (uploads.ts INBOX_VIEWING_TIME).
+ */
+export function agentWhenTime(iso: string, now: Date = new Date()): string {
+  return whenTime(iso, now, AGENT_DATE_LOCALE);
+}
+
+/** `clockTime` for words an AGENT reads (a nudge's "since 8:05 PM"): always en-US. */
+export function agentClockTime(at: DateInput): string {
+  return formatWith(at, TIME_OPTIONS, AGENT_DATE_LOCALE);
 }
 
 /** "Friday, October 10, 2026 at 8:22 PM": the whole moment, for a time's hover text. */
-export function fullTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : FULL.format(date);
+export function fullTime(iso: string, locale?: string): string {
+  return formatWith(iso, FULL_OPTIONS, locale);
 }
 
 /** "1,284": a count with its thousands separated. */
@@ -89,26 +180,75 @@ export function formatCount(n: number): string {
 }
 
 /** "today", "yesterday", else "Oct 3": a day in a sentence ("Asked by Claude Code, today"). */
-export function dayWords(iso: string, now: Date = new Date()): string {
+export function dayWords(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((start(now) - start(date)) / 86_400_000);
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
-  return dayOf(date, now);
+  return dayOf(date, now, locale);
 }
 
 /** "Oct 3, 10:42 AM": a day and a time ("Sep 2, 2025, 10:42 AM" in another year). */
-export function dateTime(iso: string, now: Date = new Date()): string {
+export function dateTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : `${dayOf(date, now)}, ${TIME.format(date)}`;
+  return Number.isNaN(date.getTime()) ? '' : dayAndTime(date, now, locale);
 }
 
-/** Always the clock time ("10:42 AM"), for lines that say when within a thread. */
-export function clockTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : TIME.format(date);
+/** Always the clock time ("10:42 AM"), for lines that say when within a thread. `timeZone`: in that zone, not the computer's. */
+export function clockTime(at: DateInput, locale?: string, timeZone?: string): string {
+  return formatWith(at, timeZone ? { ...TIME_OPTIONS, timeZone } : TIME_OPTIONS, locale);
+}
+
+/** "Oct 3" this year, "Sep 2, 2025" another year: the day alone. */
+export function dayDate(at: DateInput, now: Date = new Date(), locale?: string): string {
+  const date = dateOf(at);
+  return date ? dayOf(date, now, locale) : '';
+}
+
+/** "Oct 3": a month and day, never a year. */
+export function monthDay(at: DateInput, locale?: string): string {
+  return formatWith(at, DAY_OPTIONS, locale);
+}
+
+/** "Oct 3, 2026": a month, day and year. */
+export function monthDayYear(at: DateInput, locale?: string): string {
+  return formatWith(at, DAY_YEAR_OPTIONS, locale);
+}
+
+/**
+ * "Oct 3, 10:42 AM" as ONE Intl format (en-US: "Oct 3 at 10:42 AM" in current browsers): for the places that always
+ * wrote it with toLocaleString's own join, so they read as before. A new place wants `dateTime`.
+ */
+export function monthDayClock(at: DateInput, locale?: string): string {
+  return formatWith(at, DAY_TIME_OPTIONS, locale);
+}
+
+/** "Fri, Oct 3". `timeZone`: in that zone, not the computer's. */
+export function weekdayMonthDay(at: DateInput, locale?: string, timeZone?: string): string {
+  const options: Intl.DateTimeFormatOptions = { weekday: 'short', ...DAY_OPTIONS };
+  return formatWith(at, timeZone ? { ...options, timeZone } : options, locale);
+}
+
+/** "Friday" (long), "Fri" (short), "F" (narrow): the day of the week alone. */
+export function weekdayName(at: DateInput, width: 'long' | 'short' | 'narrow' = 'short', locale?: string): string {
+  return formatWith(at, { weekday: width }, locale);
+}
+
+/** "3" (the 3rd): the day of the month alone. */
+export function dayOfMonth(at: DateInput, locale?: string): string {
+  return formatWith(at, { day: 'numeric' }, locale);
+}
+
+/** "3 PM": the hour alone, as a chart's axis says it. */
+export function hourOfDay(at: DateInput, locale?: string): string {
+  return formatWith(at, { hour: 'numeric' }, locale);
+}
+
+/** "Oct 3, 2026, 10:42 AM": the medium date and short time styles together, for a moment's hover text. */
+export function mediumDateTime(at: DateInput, locale?: string): string {
+  return formatWith(at, { dateStyle: 'medium', timeStyle: 'short' }, locale);
 }
 
 /** "2 questions" from two up (the count in plain words); nothing for one or none. */

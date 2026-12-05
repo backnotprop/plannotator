@@ -66,7 +66,7 @@ export interface Route {
   reviews?: { project: string | null; view: PullFilter } | null;
   /** `#reviews&new`: open the New review box (a link from outside, Workspaces among them). Taken off the address as it opens. */
   new?: boolean;
-  /** Reviews' view (`&view=mine|review|others`; absent: All), beside `project`. */
+  /** Reviews' view (`&view=docket|mine|review|others`; absent: All), beside `project`; the board's page keeps it too. */
   view?: PullFilter;
   /**
    * System in Reviews (approval "system-inbox", screens 4a and 4b): the project whose drawing is open in the pane
@@ -163,6 +163,9 @@ export function layerClosed(route: Route): Route {
   return { ...route, layer: null, scope: 'layer', backLayer: route.layer ?? null };
 }
 
+/** Where a PR page's lines go (madeRoutes.ts). */
+export { guideRoute, pictureRoute } from './madeRoutes';
+
 export function readRoute(): Route {
   return routeOf(window.location.hash);
 }
@@ -210,8 +213,9 @@ export function routeOf(fullHash: string): Route {
     const layer = stack ? params.get('layer') || null : null;
     return {
       page: 'prs',
-      // Reviews' project filter, which the board follows (`boardInProject`).
+      // Reviews' project filter and view, which the board follows (`boardInProject`, `boardInDocket`).
       project: params.get('project') || null,
+      view: pullFilterOf(params.get('view')),
       thread: null,
       prsView: params.get('state') === 'merged' ? 'merged' : 'open',
       prsLayout: sheetLayoutOf(params.get('layout')),

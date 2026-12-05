@@ -52,6 +52,7 @@
 import { isRemoteThread, keepRemoteWords, remoteKept, remoteWords, remoteWordsToSave, resetRemoteThreadsForTests, setRemoteThreads } from './remoteReplyWords';
 import { clearLateVoiceMiss, noteLateVoiceMiss } from './lateVoice';
 import { resetLostDraftFilesForTests } from './lostDraftFiles';
+import { countUsage } from './usageApi';
 import { heldOffered, heldOfferEnds, heldSettling, offerHeld, resetHeldOffersForTests, settleHeld } from './replyDraftHeldOffer';
 import { spaced } from './voiceField';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -1175,6 +1176,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     const shown = base !== null || stateRef.current.draft !== null;
     // A file still landing from an earlier Cancel or thread switch was thrown away with the rest.
     replyDraftDiscarded(target);
+    if (shown) countUsage('inbox.drafts.discarded');
     setConflict(target, null);
     takeCarried(target);
     held.current.set(target, []);

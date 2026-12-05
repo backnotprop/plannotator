@@ -26,7 +26,7 @@ const tip = (hasDom ? await import('./sidebarTip') : {}) as typeof import('./sid
 const cardModule = (hasDom ? await import('./components/SidebarTipCard') : {}) as typeof import('./components/SidebarTipCard');
 
 const TIMES = { pageAgeMs: 120, readMs: 60, settledMs: 60, momentMs: 600, recheckMs: 20, claimRetryMs: 30, broReadMs: 120 };
-const TIP_TIMES = { yieldMs: 80, leaveMs: 20 };
+const TIP_TIMES = { yieldMs: 80, leaveMs: 20, seenMs: 5_000 };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -36,6 +36,15 @@ let savedTipTimes: typeof tip.SIDEBAR_TIP_TIMES;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
 let answerShow = true;
 let said: string[] = [];
+/** The page as the person has it: hidden (another tab) or not in front (another app's window). */
+let pageHidden = false;
+let pageFocused = true;
+const restore: (() => void)[] = [];
+function stub<T extends object>(target: T, key: string, descriptor: PropertyDescriptor) {
+  const saved = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, ...descriptor });
+  restore.push(() => (saved ? Object.defineProperty(target, key, saved) : delete (target as Record<string, unknown>)[key]));
+}
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
@@ -50,6 +59,11 @@ beforeEach(() => {
   posts = [];
   said = [];
   answerShow = true;
+  pageHidden = false;
+  pageFocused = true;
+  sessionStorage.removeItem(tip.SIDEBAR_TIP_KEY);
+  stub(document, 'visibilityState', { get: () => (pageHidden ? 'hidden' : 'visible') });
+  stub(document, 'hasFocus', { value: () => pageFocused });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^https?:\/\/[^/]+/, '');
     if (init?.method === 'POST') posts.push({ path, body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown> });
@@ -69,6 +83,7 @@ afterEach(() => {
   Object.assign(reveal.REVEAL_TIMES, savedTimes);
   Object.assign(tip.SIDEBAR_TIP_TIMES, savedTipTimes);
   reveal.resetOneTimeDialogShownForTests();
+  for (const undo of restore.splice(0).reverse()) undo();
 });
 
 const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -76,7 +91,10 @@ async function until(done: () => boolean, ms = 2_000): Promise<void> {
   const end = Date.now() + ms;
   while (!done() && Date.now() < end) await wait(10);
 }
-const claims = () => posts.filter((p) => p.path.endsWith('/api/inbox/reveal'));
+/** The tip's claims (not its "seen"). */
+const claims = () => posts.filter((p) => p.path.endsWith('/api/inbox/reveal') && p.body.step !== 'seen');
+/** The page saying the tip was seen: its keys. */
+const seens = () => posts.filter((p) => p.path.endsWith('/api/inbox/reveal') && p.body.step === 'seen').map((p) => p.body.key);
 const card = () => document.querySelector<HTMLElement>('[data-sidebar-tip]');
 /** Long enough for a moment to settle, the tip to yield and a claim to come back. */
 const settle = () => wait(TIMES.settledMs + TIP_TIMES.yieldMs + 120);
@@ -312,6 +330,87 @@ describe.skipIf(!hasDom)('the Sidebar tip', () => {
     render({ ...BASE, thread: null, customizing: true });
     await until(() => card() === null);
     expect(card()).toBeNull();
+  });
+
+  test('a window too narrow for the card beside the docked sidebar: no claim, so no hold is taken or counted', async () => {
+    stub(window, 'innerWidth', { get: () => 200 });
+    const render = await readThread();
+    render({ ...BASE, thread: null });
+    await settle();
+    await wait(TIMES.momentMs);
+    expect(claims()).toHaveLength(0);
+    expect(card()).toBeNull();
+  });
+
+  test('shown means seen: the claim only holds it; on screen the dwell in a visible, focused page, it is seen', async () => {
+    tip.SIDEBAR_TIP_TIMES.seenMs = 80;
+    await shown();
+    expect(claims().map((c) => c.body.step)).toEqual(['hold']);
+    expect(seens()).toEqual([]);
+    await until(() => seens().length === 1);
+    expect(seens()).toEqual([claims()[0]!.body.key]);
+    // The card stays up until the person closes it, and nothing more is sent.
+    await wait(120);
+    expect(card()).not.toBeNull();
+    expect(seens()).toHaveLength(1);
+  });
+
+  test('Got it is seen at once, whatever the time on screen', async () => {
+    await shown();
+    act(() => document.querySelector<HTMLButtonElement>('[data-sidebar-tip-ok]')!.click());
+    await until(() => seens().length === 1);
+    expect(seens()).toEqual([claims()[0]!.body.key]);
+  });
+
+  test('a page hidden or behind another window never counts as seen; back in front, the hold is renewed and then it is', async () => {
+    tip.SIDEBAR_TIP_TIMES.seenMs = 80;
+    pageFocused = false;
+    await shown();
+    await wait(150);
+    act(() => {
+      pageHidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await wait(150);
+    expect(seens()).toEqual([]);
+    act(() => {
+      pageHidden = false;
+      pageFocused = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await until(() => seens().length === 1);
+    expect(claims().map((c) => c.body.step)).toEqual(['hold', 'keep']);
+  });
+
+  test('back in front after another window took it (the renewal refused): the card goes, unseen', async () => {
+    tip.SIDEBAR_TIP_TIMES.seenMs = 80;
+    pageFocused = false;
+    await shown();
+    answerShow = false;
+    act(() => {
+      pageFocused = true;
+      window.dispatchEvent(new Event('focus'));
+    });
+    await until(() => card() === null);
+    expect(card()).toBeNull();
+    await wait(150);
+    expect(seens()).toEqual([]);
+  });
+
+  test('taken away unseen (the sidebar closed): still owed, and the next load of the tab draws it again with the same key', async () => {
+    const render = await shown();
+    render({ ...BASE, thread: null, sidebar: false });
+    await until(() => card() === null);
+    await wait(60);
+    expect(seens()).toEqual([]);
+    // A reload of the same tab: the hook starts again, the tab's sessionStorage stays.
+    act(() => root!.unmount());
+    host!.remove();
+    reveal.resetOneTimeDialogShownForTests();
+    await shown();
+    const holds = claims().map((c) => [c.body.step, c.body.key]);
+    expect(holds.map(([step]) => step)).toEqual(['hold', 'hold']);
+    expect(holds[1]![1]).toBe(holds[0]![1]);
   });
 });
 
