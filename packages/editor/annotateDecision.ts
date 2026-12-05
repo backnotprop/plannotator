@@ -66,8 +66,10 @@ export function resolveAnnotateDecisionAction(
  */
 export function compactRowIdForDecisionItem(
   id: DecisionMenuItem["id"],
-): Extract<CompactPlanAction["id"], "note" | "feedback" | "approve" | "discard-finish"> {
+): Extract<CompactPlanAction["id"], "note" | "feedback" | "approve" | "approve-in-dialog" | "discard-finish"> {
   switch (id) {
+    case "approve-in-host-dialog":
+      return "approve-in-dialog";
     case "note-with-approval":
     case "note-with-feedback":
       return "note";

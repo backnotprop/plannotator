@@ -175,6 +175,7 @@ export function compactRowIdForReviewDecisionItem(
     case 'request-changes':
       return 'feedback';
     case 'approve-with-notes':
+    case 'approve-in-host-dialog': // plan review only; a review spec never has it
       return 'approve';
     case 'discard-and-finish':
       return 'discard-finish';

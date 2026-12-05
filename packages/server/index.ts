@@ -170,6 +170,17 @@ export interface ServerOptions {
    * Default false, so an unknown host is never offered a row that loses text.
    */
   approvalNotesSupported?: boolean;
+  /**
+   * Claude Code's classic PermissionRequest hook only: the host can leave an
+   * approval to Claude Code's own plan dialog by giving no decision (where
+   * the person can also clear the context). Advertised on /api/plan as
+   * `hostDialogApproval: true`, which offers "Approve in Claude Code’s
+   * dialog"; /api/approve then takes `inHostDialog: true` and resolves the
+   * decision with `inHostDialog`. Absent reads as false (every other host,
+   * and the Pi server, which never hosts Claude Code), so the body field is
+   * ignored and the row is never offered.
+   */
+  hostDialogApproval?: boolean;
 }
 
 /** What `updatePlan` did with a revised plan pushed into the open review. */
@@ -200,6 +211,9 @@ export interface ServerResult {
      *  (`answersOnly: true` on /api/deny). Consumers pick the
      *  `plan.answered` prompt through `composePlanDeniedMessage`. */
     answersOnly?: boolean;
+    /** Approved, to be confirmed in Claude Code's own plan dialog
+     *  (`hostDialogApproval`): the hook gives no decision. */
+    inHostDialog?: boolean;
   }>;
   /** Wait for user to close (archive mode only) */
   waitForDone?: () => Promise<void>;
@@ -250,6 +264,7 @@ export async function startPlannotatorServer(
 ): Promise<ServerResult> {
   const { origin, htmlContent, permissionMode, sharingEnabled = true, shareBaseUrl, pasteApiUrl, onReady, mode, customPlanPath, planFilePath } = options;
   const approvalNotesSupported = options.approvalNotesSupported === true;
+  const hostDialogApproval = options.hostDialogApproval === true;
   // `plan`, its slug, file trust and version diff are `let`: a host with
   // `planRevisions` pushes revised plans into the open review (updatePlan).
   let plan = options.plan;
@@ -353,6 +368,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    inHostDialog?: boolean;
   }) => void;
   let decisionPromise: Promise<{
     approved: boolean;
@@ -361,6 +377,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    inHostDialog?: boolean;
   }>;
 
   if (mode !== "archive") {
@@ -552,7 +569,7 @@ export async function startPlannotatorServer(
                 ...getUpdateAdvert(origin, { exposed: isRemote }),
               });
             }
-            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
+            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, ...(hostDialogApproval ? { hostDialogApproval: true } : {}), sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
           }
 
           // API: The live plan revision (open reviews that receive revised plans)
@@ -842,6 +859,7 @@ export async function startPlannotatorServer(
             let planSaveEnabled = true; // default to enabled for backwards compat
             let planSaveCustomPath: string | undefined;
             let draftGeneration: number | undefined;
+            let inHostDialog = false;
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
@@ -857,8 +875,10 @@ export async function startPlannotatorServer(
                 planSave?: { enabled: boolean; customPath?: string };
                 permissionMode?: string;
                 draftGeneration?: number;
+                inHostDialog?: boolean;
               };
               draftGeneration = readDraftGenerationFromBody(body);
+              if (hostDialogApproval && body.inHostDialog === true) inHostDialog = true;
 
               // Capture feedback if provided (for "approve with notes")
               if (body.feedback) {
@@ -932,7 +952,9 @@ export async function startPlannotatorServer(
             // Use permission mode from client request if provided, otherwise fall back to hook input
             const effectivePermissionMode = requestedPermissionMode || permissionMode;
             decisionSettled = true;
-            resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode });
+            // Claude Code's dialog takes no notes: an approval carrying feedback is never left to it.
+            const toHostDialog = inHostDialog && !(typeof feedback === "string" && feedback.trim());
+            resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode, ...(toHostDialog ? { inHostDialog: true } : {}) });
             return Response.json({ ok: true, savedPath });
           }
 

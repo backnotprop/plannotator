@@ -25,6 +25,14 @@ export type DecisionActionId =
   | 'approve-with-notes'   // review + gate-annotate; capability-gated
   | 'discard-and-finish';  // "Done/Approve, discard n annotations…"
 
+/**
+ * Rows only one host offers, so the other hosts' handler maps stay as they
+ * are (`DecisionControlProps.handlers` takes them optionally).
+ * `approve-in-host-dialog`: plan review on Claude Code's classic hook,
+ * "Approve in Claude Code’s dialog" (`DecisionPlanInput.hostDialogApproval`).
+ */
+export type DecisionExtraActionId = 'approve-in-host-dialog';
+
 export type DecisionTone = 'success' | 'primary' | 'neutral' | 'destructive';
 
 export interface DecisionPrimary {
@@ -60,7 +68,7 @@ export interface DecisionConfirm {
 }
 
 export interface DecisionMenuItem {
-  id: Exclude<DecisionActionId, 'primary'>;
+  id: Exclude<DecisionActionId, 'primary'> | DecisionExtraActionId;
   label: string;
   subtitle: string;
   tone: DecisionTone;
@@ -149,6 +157,14 @@ export interface DecisionPlanInput {
    * is already on disk. The agent won't be told about it.").
    */
   savedFilesOnly?: string;
+  /**
+   * The host can leave this approval to its own plan dialog (Claude Code's
+   * classic hook gives no decision, so Claude Code shows its dialog, where
+   * the person can also clear the context): one more row, "Approve in
+   * Claude Code’s dialog", with nothing to send only. That dialog takes no
+   * notes, so with feedback the row is not offered.
+   */
+  hostDialogApproval?: boolean;
 }
 
 export interface DecisionPlatformInput {
@@ -540,9 +556,26 @@ function buildPlanSpec(input: DecisionSpecInput): DecisionSpec {
 
   if (!input.hasFeedback) {
     const empty = buildEmptySpec(input, true);
+    let items = empty.items;
+    if (plan.hostDialogApproval) {
+      const dialog: DecisionMenuItem = {
+        id: 'approve-in-host-dialog',
+        label: `Approve in ${plan.agentName}’s dialog`,
+        subtitle: '',
+        tone: 'success',
+        icon: 'check',
+      };
+      // After "Approve with a note…" when there is one; the divider stays before "Request changes…".
+      const changes = items.findIndex((item) => item.id === 'request-changes');
+      items = [
+        ...items.slice(0, changes),
+        dialog,
+        ...items.slice(changes).map((item) => (item.id === 'request-changes' ? { ...item, dividerBefore: true } : item)),
+      ];
+    }
     return {
       primary: target ? { ...empty.primary, label: `${empty.primary.label}${target}` } : empty.primary,
-      items: empty.items,
+      items,
     };
   }
 

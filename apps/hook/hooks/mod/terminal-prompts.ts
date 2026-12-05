@@ -5,6 +5,8 @@
  *  - `tool.check` answered `ask` for a Bash call: a permission prompt (Claude Code's rules, a hook or a plugin asked).
  *    Bash alone: the mod reads verdicts only through its Bash-matched hook, never a wildcard or a hook on another
  *    tool's permission, so another tool's prompt is never seen;
+ *  - an ExitPlanMode approved with "Approve in Claude Code's dialog" that the mod passes on to Claude Code's own plan
+ *    dialog (`onPlanPermission` in controller.ts): a permission prompt;
  *  - `tool.call` of `AskUserQuestion`: a question;
  *  - the call runs (`tool.run`, 2.1.326+) or settles (its `tool.call` returns): a permission is over; a question is
  *    over when its call settles (its answer is the tool's result);
