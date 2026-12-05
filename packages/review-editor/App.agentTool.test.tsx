@@ -18,6 +18,10 @@ import {
 } from "@plannotator/ui/utils/storage";
 import { configStore } from "@plannotator/ui/config";
 
+// The store's own server writes (the dialogs seen this browser's cookies know, firstRunSeen.ts) go nowhere here: this
+// file guards the agent tool's own POST /api/config.
+configStore.setServerSync(() => {});
+
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
   useIsWorkerPoolReadyOrDisabled: () => true,

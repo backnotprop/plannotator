@@ -32,7 +32,7 @@ import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './a
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
-import { parseAnnotateView, type AnnotateView } from '@plannotator/core/config-types';
+import { parseAnnotateView, parseFirstRunSeen, type AnnotateView, type FirstRunSeen } from '@plannotator/core/config-types';
 export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
 
 /** Single conventional comment label entry stored in config.json */
@@ -203,6 +203,8 @@ export interface PlannotatorConfig {
   conventionalLabels?: CCLabelConfig[] | null;
   /** null = explicitly cleared (use defaults), undefined = not set */
   quickLabels?: QuickLabelConfig[] | null;
+  /** The one-time dialogs seen (#1052; machine state, in state.json): saveFirstRunSeen, packages/ui/utils/firstRunSeen.ts. */
+  firstRunSeen?: FirstRunSeen;
   /**
    * Where the annotate-mode Agent TUI docks: "left" (the historic default),
    * "right", or "hidden" to keep it out of the layout until the user opens it
@@ -1249,7 +1251,7 @@ function getStatePath(): string {
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
   "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
-  "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess",
+  "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess", "firstRunSeen",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
 /** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`, `inboxNotifications.enabled` / `dismissed`). */
@@ -1374,6 +1376,7 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
  * | inboxCloudflareAccess                   | state.json wins (one machine's tunnel/app/zone)                         |
+ * | firstRunSeen                            | per dialog: seen in either file stays seen (state.json's version first) |
  */
 function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState: unknown): unknown {
   const a = plainRecord(fromConfig);
@@ -1889,6 +1892,21 @@ export function saveConfigIf(decide: (current: PlannotatorConfig) => Partial<Pla
   return saveConfigLocked(decide);
 }
 
+/**
+ * `POST /api/config`'s `firstRunSeen` (#1052): the one-time dialogs a browser saw, added to the ones kept (never
+ * replacing them: another browser's stay). Nothing well-formed, or nothing new: nothing is written. False only when a
+ * write did not land.
+ */
+export function saveFirstRunSeen(value: unknown): boolean {
+  const incoming = parseFirstRunSeen(value);
+  if (!incoming) return true;
+  return saveConfigIf((current) => {
+    const kept = parseFirstRunSeen(current.firstRunSeen) ?? {};
+    if (Object.entries(incoming).every(([key, seen]) => kept[key] === seen)) return null;
+    return { firstRunSeen: { ...kept, ...incoming } };
+  }) !== "failed";
+}
+
 function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: PlannotatorConfig) => Partial<PlannotatorConfig> | null)): "saved" | "declined" | "failed" {
   let lockPath: string | null = null;
   let locked = false;
@@ -2021,6 +2039,7 @@ export function getServerConfig(
   conventionalComments?: boolean;
   conventionalLabels?: CCLabelConfig[] | null;
   quickLabels?: QuickLabelConfig[] | null;
+  firstRunSeen?: FirstRunSeen;
   agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
   agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
@@ -2044,6 +2063,7 @@ export function getServerConfig(
   const agentToolEnv = parseAgentToolEnv();
   const agentToolHost = agentToolHostOf(agentToolIntegration);
   const annotateView = parseAnnotateView(cfg.annotateView);
+  const firstRunSeen = parseFirstRunSeen(cfg.firstRunSeen);
   return {
     displayName: cfg.displayName,
     diffOptions: cfg.diffOptions,
@@ -2062,6 +2082,7 @@ export function getServerConfig(
     ...(cfg.conventionalComments !== undefined && { conventionalComments: cfg.conventionalComments }),
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
+    ...(firstRunSeen && { firstRunSeen }),
     ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
     ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
       cfg.agentTerminalDefaultAgent !== "" && {

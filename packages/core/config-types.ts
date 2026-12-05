@@ -32,6 +32,30 @@ export function parseAnnotateView(value: unknown): AnnotateView | undefined {
   return (ANNOTATE_VIEWS as readonly unknown[]).includes(value) ? (value as AnnotateView) : undefined;
 }
 
+/**
+ * The one-time dialogs of plan review, annotate and code review that were seen (#1052): each dialog's own storage
+ * key (`plannotator-announce-inbox-seen`) and the version seen (`"1"`). Kept by the server (state.json), beside each
+ * dialog's cookie, so a browser that keeps no cookies (a temporary profile, another browser) never shows one again.
+ */
+export type FirstRunSeen = Record<string, string>;
+
+const FIRST_RUN_SEEN_KEY = /^plannotator-[a-z0-9-]{1,80}$/;
+const FIRST_RUN_SEEN_MAX = 64;
+
+/** The well-formed entries (a known key shape, a short string version), or undefined when there are none. */
+export function parseFirstRunSeen(value: unknown): FirstRunSeen | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: FirstRunSeen = {};
+  let count = 0;
+  for (const [key, seen] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= FIRST_RUN_SEEN_MAX) break;
+    if (!FIRST_RUN_SEEN_KEY.test(key) || typeof seen !== 'string' || seen.length === 0 || seen.length > 32) continue;
+    out[key] = seen;
+    count += 1;
+  }
+  return count > 0 ? out : undefined;
+}
+
 export interface DiffOptions {
   diffStyle?: 'split' | 'unified';
   overflow?: 'scroll' | 'wrap';

@@ -30,7 +30,7 @@ import {
   handleServerReady,
   handleUpload,
 } from "./shared-handlers";
-import { detectGitUser, getServerConfig, parseDisplayOptionsConfig, saveConfig } from "./config";
+import { detectGitUser, getServerConfig, parseDisplayOptionsConfig, saveConfig, saveFirstRunSeen } from "./config";
 import { agentToolHostForServer } from "./ai-runtime";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
 import { isWSL } from "./browser";
@@ -185,6 +185,10 @@ export async function startGoalSetupServer(
               }
               if (body.quickLabels !== undefined) {
                 toSave.quickLabels = body.quickLabels;
+              }
+              // The one-time dialogs seen (#1052): their own write, added to the ones kept.
+              if (!saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen)) {
+                return Response.json({ error: "Could not save the dialogs seen." }, { status: 500 });
               }
               if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) {
                 return Response.json({ error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, { status: 500 });

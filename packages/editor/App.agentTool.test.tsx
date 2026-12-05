@@ -23,6 +23,11 @@ import { createRoot, type Root } from "react-dom/client";
 const hasDom = typeof document !== "undefined";
 
 const storageModule = hasDom ? await import("@plannotator/ui/utils/storage") : null;
+const configModule = hasDom ? await import("@plannotator/ui/config") : null;
+// The page's one store outlives each mount here: its server writes go nowhere (the dialogs seen, firstRunSeen.ts, are
+// guarded in packages/ui/utils/firstRunSeen.test.ts), and each test starts from "the server keeps none" (forgetSeen).
+configModule?.configStore.setServerSync(() => {});
+const forgetSeen = () => configModule?.configStore.seed("firstRunSeen", {});
 const appModule = hasDom ? await import("./App") : null;
 const App = appModule?.default as typeof import("./App")["default"];
 
@@ -183,6 +188,7 @@ describe.if(hasDom)("agent tool offer in the plan editor", () => {
     memory.clear();
     configPosts = [];
     storageModule?.setStorageBackend(memoryBackend);
+    forgetSeen();
   });
 
   afterEach(async () => {
@@ -290,6 +296,17 @@ describe.if(hasDom)("agent tool offer in the plan editor", () => {
     expect(document.querySelector(DIALOG)).not.toBeNull();
   });
 
+  // #1052: a browser that keeps no cookies (Glimpse's temporary profile) showed the dialogs it had seen again on every
+  // launch. The server's answer (firstRunSeen) retires them before any opens, so this load goes on to the offer.
+  test("a browser with no cookies: the dialogs the server says were seen stay closed, and the next one shows", async () => {
+    memory.set("plannotator-plan-look-choice-resolved", "true");
+    memory.set("plannotator-permission-mode-configured", "true");
+    const firstRunSeen = { "plannotator-announce-tui-herdr-seen": "1", "plannotator-announce-inbox-seen": "1", [ASK_KEY]: "1" };
+    await mountApp({ origin: "pi", agentTool: { ...offByDefault("pi"), firstRunSeen } });
+    expect(document.querySelector("[data-terminal-tools-announcement-dialog]")).toBeNull();
+    expect(document.querySelector(DIALOG)?.getAttribute("data-agent-tool-host")).toBe("pi");
+  });
+
   test("Mod+Enter over the offer does not reach the plan behind it", async () => {
     seedEarlierChainSeen();
     await mountApp({ origin: "pi", agentTool: offByDefault("pi") });
@@ -314,6 +331,7 @@ describe.if(hasDom)("agent tool switch in plan and annotate Settings", () => {
     memory.clear();
     configPosts = [];
     storageModule?.setStorageBackend(memoryBackend);
+    forgetSeen();
     // Every first-run dialog retired, the offer included, so Settings is reachable.
     seedEarlierChainSeen();
     memory.set(AGENT_TOOL_KEY, "1");

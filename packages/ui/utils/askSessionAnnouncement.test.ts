@@ -9,6 +9,10 @@ import {
 } from './askSessionAnnouncement';
 import { markTerminalToolsAnnouncementSeen } from './terminalToolsAnnouncement';
 import { resetStorageBackend, setStorageBackend, type StorageBackend } from './storage';
+import { configStore } from '../config/configStore';
+
+// A mark also tells the server (firstRunSeen.ts): its writes go nowhere here, and each case forgets them.
+configStore.setServerSync(() => {});
 
 const memory = new Map<string, string>();
 const memoryBackend: StorageBackend = {
@@ -31,6 +35,7 @@ function showable(overrides: Partial<AskSessionAnnouncementGateState> = {}) {
 }
 
 afterEach(() => {
+  configStore.seed('firstRunSeen', {});
   memory.clear();
   resetStorageBackend();
 });

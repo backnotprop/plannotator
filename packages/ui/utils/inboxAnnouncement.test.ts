@@ -7,6 +7,10 @@ import {
   type InboxAnnouncementGateState,
 } from './inboxAnnouncement';
 import { resetStorageBackend, setStorageBackend, type StorageBackend } from './storage';
+import { configStore } from '../config/configStore';
+
+// A mark also tells the server (firstRunSeen.ts): its writes go nowhere here, and each case forgets them.
+configStore.setServerSync(() => {});
 
 const memory = new Map<string, string>();
 const memoryBackend: StorageBackend = {
@@ -28,6 +32,7 @@ function eligible(overrides: Partial<InboxAnnouncementGateState> = {}) {
 }
 
 afterEach(() => {
+  configStore.seed('firstRunSeen', {});
   memory.clear();
   resetStorageBackend();
 });
