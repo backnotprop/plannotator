@@ -23,6 +23,7 @@ import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorUnder } from './CoordinatorChat';
 import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { CoordinatorPage } from './CoordinatorPage';
+import { coordinatorFaceOf } from './CoordinatorPeek';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { useCoordinatorLines } from './useCoordinatorLines';
@@ -88,7 +89,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
             <Icon name={listOpen ? 'chevU' : 'chevD'} size={14} />
             {`Threads ${lines.lines.length}`}
           </button>
-          {listOpen && <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} />}
+          {listOpen && <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} face={coordinatorFaceOf(thread)} />}
         </div>
       )}
       <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
@@ -112,7 +113,7 @@ export function CoordinatorSide({ coordinator, thread, phone, open }: Coordinato
   const agent = root?.launch?.agent ?? null;
   const name = coordinatorName(coordinator, thread);
   if (pageOpen) return <CoordinatorPage coordinator={coordinator} name={name} agent={agent} lines={lines} onOpen={open} />;
-  return phone ? null : <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} />;
+  return phone ? null : <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} face={coordinatorFaceOf(thread)} />;
 }
 
 function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {

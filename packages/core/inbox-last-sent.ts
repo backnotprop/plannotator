@@ -1,5 +1,5 @@
 /**
- * The list's "Show last sent" view (packages/inbox/listSentView.ts; the owner, 2026-12-01: "order the list by last
+ * The list's Last sent view ("Show last sent" until 2026-12-04; packages/inbox/listSentView.ts; the owner, 2026-12-01: "order the list by last
  * message I sent and then show those details"): the person's latest send in a thread, as `InboxListRow.last_sent`.
  *
  * A send is a message the person wrote: a reply or a New message, a Re-ask, a reply with answers. These are not:

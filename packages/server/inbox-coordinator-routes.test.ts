@@ -214,15 +214,16 @@ describe("the person's parts", () => {
   test("settings: each field checked, the rest kept, defaults until changed", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
-    const one = await call(at(id, "settings"), { body: { settings: { max_open: 2, before_start: "proposes" } } });
-    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, max_open: 2, before_start: "proposes", looks_after: "all" });
+    const one = await call(at(id, "settings"), { body: { settings: { max_open: 2 } } });
+    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, max_open: 2, looks_after: "all" });
     const two = await call(at(id, "settings"), { body: { settings: { starts_with: "codex", looks_after: ["prj_a", "prj_a", " prj_b "] } } });
-    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", max_open: 2, before_start: "proposes", looks_after: ["prj_a", "prj_b"] });
+    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", max_open: 2, looks_after: ["prj_a", "prj_b"] });
     for (const settings of [
       { max_open: 0 },
       { max_open: 13 },
       { max_open: 2.5 },
-      { before_start: "asks" },
+      // A retired setting is no field any more.
+      { before_start: "proposes" },
       { starts_with: "Claude Code" },
       { starts_with: "x".repeat(41) },
       { looks_after: [] },

@@ -1,9 +1,9 @@
 /**
- * "Show last sent", a view of the list, Recent activity's sibling (listRecentView.ts; the owner, 2026-12-01: "order
- * the list by last message I sent and then show those details"; approved with these words).
+ * "Last sent" ("Show last sent" until 2026-12-04), a view of the list, Recent activity's sibling (listRecentView.ts;
+ * the owner, 2026-12-01: "order the list by last message I sent and then show those details"; approved with these words).
  *
- * - Turned on from the filter menu's "Show last sent" row, right under Recent activity (ListFilter.tsx: no count, no
- *   tick; the menu closes). The two views never show together: turning one on leaves the other.
+ * - Turned on as one of the list's three views (listViewSwitch.ts: the funnel's hover list, the views' bar, the filter
+ *   menu's row right under Recent activity, no count, ticked while on). One view on turns the others off.
  * - While on, the list keeps its own rows as one list (no groups, List's own drawing: `ListSort.by`), newest first by
  *   when the person last sent something in the thread (`InboxListRow.last_sent`, core inbox-last-sent.ts), within
  *   whatever the filter's picks keep. A thread they never sent anything in is left out, the folded Snoozed band's
@@ -46,7 +46,7 @@ export function showSentView(place: string): void {
   emit();
 }
 
-/** This turn of the view (RecentViewBar.tsx `RecentViewSaid`: announced once per turn). */
+/** This turn of the view (components/ListViewSaid.tsx: announced once per turn). */
 export function sentViewTurn(): number {
   return turns;
 }

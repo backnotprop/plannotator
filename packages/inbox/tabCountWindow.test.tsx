@@ -247,7 +247,7 @@ test.skipIf(!hasDom)('a favicon picked in Settings is the tab icon at once, the 
   expect(decodeURIComponent(iconHref())).not.toContain(FACE_FAVICON_PNG_DATA_URL);
 
   act(() => {
-    window.location.hash = '#settings/general';
+    window.location.hash = '#settings/appearance';
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   });
   const choice = () => document.querySelector<HTMLInputElement>('input[name="ib-favicon"][value="totman"]');

@@ -9,6 +9,8 @@
  */
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
+export { COORDINATOR_START_AGENTS, isCoordinatorStartAgent } from "./coordinator-agents";
+
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */
   status_line: 120,
@@ -36,16 +38,20 @@ export const COORDINATOR_CAPS = {
   project: 200,
   /** Characters in `starts_with`. */
   agent: 40,
+  /**
+   * Threads it let go of (released or done) kept per coordinator: past it the ones let go longest ago fall off (adopt
+   * and release over and over never grows the file), except a start of the last 24 hours, which the day's cap counts.
+   */
+  released: 100,
 } as const;
 
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({
   starts_with: null,
   max_open: 4,
-  before_start: "starts",
   looks_after: "all",
 }) as InboxCoordinatorSettings;
 
-export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note"];
+export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted"];
 
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
 // C0 and C1 controls but tab and line feed, line/paragraph separators, and the bidirectional embeddings, overrides and isolates.
@@ -109,22 +115,32 @@ export function passOf(value: unknown, now = Date.now()): Pass | null {
   const ended = isIso(v.ended_at) ? v.ended_at : null;
   if (ended !== null && Date.parse(ended) < started) return null;
   const threads = typeof v.threads === "number" && Number.isInteger(v.threads) ? Math.min(Math.max(v.threads, 0), COORDINATOR_PASS_THREADS_MAX) : 0;
-  return { started_at: v.started_at, threads, ended_at: ended };
+  // The pass before this one: it ended no later than this one began.
+  const last = isIso(v.last_ended_at) && Date.parse(v.last_ended_at) <= started ? v.last_ended_at : null;
+  return { started_at: v.started_at, threads, ended_at: ended, ...(last ? { last_ended_at: last } : {}) };
+}
+
+/** A pass still running: begun under `COORDINATOR_PASS_STALE_MS` ago and not ended. */
+export function passRunning(pass: Pass | null, now: number): boolean {
+  if (!pass || pass.ended_at) return false;
+  const started = Date.parse(pass.started_at);
+  return Number.isFinite(started) && now - started < COORDINATOR_PASS_STALE_MS;
 }
 
 /**
- * What the screen says of its last pass: checking while one runs (begun under `COORDINATOR_PASS_STALE_MS` ago, not
- * ended); checked, with when, once one ended; nothing before any pass, or for one that never ended.
+ * What the screen says of its last pass: checking while one runs (`passRunning`); checked, with when, once one ended.
+ * A pass that never ended reads, once stale, as the last one that did (`last_ended_at`); with none, as nothing.
  */
 export function coordinatorPassState(raw: InboxCoordinator["pass"], now: number): { kind: "checking"; threads: number } | { kind: "checked"; at: number } | null {
   const pass = passOf(raw, now);
   if (!pass) return null;
-  if (pass.ended_at) {
-    const at = Date.parse(pass.ended_at);
-    return Number.isFinite(at) ? { kind: "checked", at } : null;
+  // A look over no threads is never "checking 0 threads": the screen reads as before it began, then up to date.
+  if (passRunning(pass, now)) {
+    if (pass.threads > 0) return { kind: "checking", threads: pass.threads };
   }
-  const started = Date.parse(pass.started_at);
-  return Number.isFinite(started) && now - started < COORDINATOR_PASS_STALE_MS ? { kind: "checking", threads: pass.threads } : null;
+  const ended = pass.ended_at ?? pass.last_ended_at ?? null;
+  const at = ended === null ? Number.NaN : Date.parse(ended);
+  return Number.isFinite(at) ? { kind: "checked", at } : null;
 }
 
 /** A settings refusal: the field and its words. */
@@ -157,10 +173,6 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
     }
     patch.max_open = n;
   }
-  if ("before_start" in raw) {
-    if (raw.before_start !== "starts" && raw.before_start !== "proposes") return { field: "before_start", message: 'before_start: "starts" or "proposes".' };
-    patch.before_start = raw.before_start;
-  }
   if ("looks_after" in raw) {
     const scope = raw.looks_after;
     if (scope === "all") patch.looks_after = "all";
@@ -180,12 +192,19 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
 export const isFieldRefusal = (value: unknown): value is CoordinatorFieldRefusal =>
   !!value && typeof value === "object" && typeof (value as CoordinatorFieldRefusal).field === "string" && typeof (value as CoordinatorFieldRefusal).message === "string";
 
-/** Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not know is kept. */
+/** Settings an earlier build kept and this one has not: dropped when read, never kept as a newer build's field. */
+const RETIRED_SETTINGS: ReadonlySet<string> = new Set(["before_start"]);
+
+/**
+ * Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not
+ * know is kept, but a retired one is dropped.
+ */
 export function settingsOf(value: unknown): InboxCoordinatorSettings {
   const settings: InboxCoordinatorSettings = { ...COORDINATOR_DEFAULT_SETTINGS };
   if (!value || typeof value !== "object" || Array.isArray(value)) return settings;
   const unknown: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    if (RETIRED_SETTINGS.has(key)) continue;
     if (!(key in COORDINATOR_DEFAULT_SETTINGS)) unknown[key] = field;
     else {
       const patch = settingsPatchOf({ [key]: field });

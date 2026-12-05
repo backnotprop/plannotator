@@ -18,6 +18,8 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxToastModel } from '../components/Toast';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorUp } from './coordinatorUp';
+import { useCoordinatorTags } from './coordinatorTags';
+import type { TagOption } from '../tags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 
 interface ScreenProps {
@@ -27,7 +29,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null; onToast?: (toast: Omit<InboxToastModel, 'id'>) => void };
+type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null; tagSeam?: ((options: TagOption[]) => TagOption[]) | null; onToast?: (toast: Omit<InboxToastModel, 'id'>) => void };
 
 function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
@@ -35,6 +37,8 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
   // Its presence gone up: the header carries its face and name, so a phone's header gives way again. A plain pane: no subscription.
   const up = useCoordinatorUp(thread.thread_id, coordinator !== null);
+  // `@` names the agent to use; the message goes to the coordinator only (coordinatorTags.ts). A plain pane: no read.
+  const tagSeam = useCoordinatorTags(coordinator !== null);
   if (!coordinator) return <>{pane}{null}</>;
   const props = { coordinator, thread, phone, open };
   const notice = (
@@ -55,7 +59,7 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
   );
   return (
     <>
-      {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers })}
+      {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers, tagSeam })}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part {...props} />
       </CoordinatorBoundary>
