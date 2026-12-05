@@ -194,7 +194,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     const view = now.paused ? null : root.getBoundingClientRect();
     // Rows not on screen yet take the height the rows in view measure, so rows drawn now and rows first brought into
     // view do not change the list's height (phoneRowEstimate.ts).
-    if (view && view.height > 0 && estimate.note(root, view)) lastTop = root.scrollTop; // The list's own scroll.
+    const lookAgain = !!view && view.height > 0 && estimate.note(root, view);
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
     let rows = 0;
@@ -226,6 +226,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       // Not timed across a forced layout: in WebKit that made each step cost about 0.1 ms per row already drawn, so steps
       // fell to their least and a drag to the bottom took three times as long, with more long frames, not fewer.
       if (hold) {
+        estimate.rowsChanged(); // Rows not laid out yet above the view.
         const moved = hold.el.getBoundingClientRect().top - hold.top;
         if (moved !== 0) {
           root.scrollTop += moved;
@@ -254,8 +255,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       targets = targets.filter((target) => !met.includes(target));
       met.forEach((target) => target.done?.());
     }
-    if (rows > 0 || more) schedule();
-    else if (horizon > URGENT) jump = 0;
+    if (rows > 0 || more || lookAgain) schedule();
+    if (rows === 0 && !more && horizon > URGENT) jump = 0;
     return rows > 0;
   };
 
@@ -305,6 +306,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       forget();
     },
     schedule,
+    /** A run's rows came, went or moved (a run shown or folded too): rows above the view may not be laid out. */
+    rowsChanged: estimate.rowsChanged,
     /** A touch or a wheel: the person scrolls again, so the view is no longer kept at the end. */
     unpin() {
       pinned = false;
@@ -381,11 +384,21 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: D
   if (drawn.current?.items !== items || drawn.current.draw !== draw) drawn.current = { items, draw, els: [] };
   const els = drawn.current.els;
   for (let i = els.length; i < n; i++) els.push(draw(items[i]));
+  const shownIds = useRef<string | null>(null);
   useLayoutEffect(() => {
+    const shown = ids.join('\n');
+    if (shownIds.current !== shown) driver.rowsChanged();
+    shownIds.current = shown;
     if (keep) driver.kept.set(name, n);
     driver.runs.set(name, { ids, n, grow: (to) => setMark((was) => (to > capOf(was, ids) ? markOf(Math.min(to, ids.length), ids) : was)) });
   });
-  useLayoutEffect(() => () => void driver.runs.delete(name), [driver, name]);
+  useLayoutEffect(
+    () => () => {
+      driver.runs.delete(name);
+      driver.rowsChanged();
+    },
+    [driver, name],
+  );
   return els;
 }
 

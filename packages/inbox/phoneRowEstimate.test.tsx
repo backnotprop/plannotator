@@ -5,9 +5,13 @@
  * scroll. The estimate is now what the list's own rows measure (components/phoneRowEstimate.ts), so such a scroll
  * moves the rows by what the finger moved and nothing more.
  *
+ * A new estimate is set only while no row above the view can move: never while a drag of the indicator to the bottom
+ * draws on (the list shrank under it by every row's change), never by moving the list's scroll (that stopped a drag
+ * to the bottom short of the last row), and not when the phone is turned (that moved the row in view).
+ *
  * happy-dom has no layout, so this file lays the rows out as a browser with `content-visibility: auto` does: a row is
- * 64 px once it has been in view at a frame, and before that the estimate the list sets (`--ib-mrow-est`), else the
- * guess. The list's scroller is 800 px tall.
+ * its own height (64 px; some tests make the first rows taller) once it has been in view at a frame, and before that
+ * the estimate the list sets for its shape (`--ib-mrow-est` here), else the guess. The list's scroller is 800 px tall.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. The inbox.css check runs everywhere.
  */
@@ -69,8 +73,18 @@ const box = (top: number, height: number) => ({ top, bottom: top + height, heigh
 
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
 const rows = () => [...host!.querySelectorAll<HTMLElement>('.ib-lbody .ib-group > .ib-mrow')];
-/** A row's height: its own once laid out, else the estimate the list set, else the guess. */
-const heightOf = (el: Element) => (laid.has(el) ? REAL : parseFloat(list().style.getPropertyValue('--ib-mrow-est')) || GUESS);
+/** A row's own height, once laid out (a test may make some rows taller). */
+let realOf: (el: Element) => number = () => REAL;
+/** The list's width (turning the phone changes it). */
+let width = 390;
+/** The estimate inbox.css gives a row of this shape: the list's measured one, else the guess. */
+const estimateOf = (el: Element) => {
+  const name = el.querySelector(':scope > .ib-m3 > .ib-pv') ? '--ib-mrow-pv-est' : el.querySelector(':scope > .ib-m3:not(:empty)') ? '--ib-mrow-bd-est' : '--ib-mrow-est';
+  return parseFloat(list().style.getPropertyValue(name)) || GUESS;
+};
+const estimates = () => ['--ib-mrow-est', '--ib-mrow-bd-est', '--ib-mrow-pv-est'].map((name) => list().style.getPropertyValue(name)).join('|');
+/** A row's height: its own once laid out, else its estimate. */
+const heightOf = (el: Element) => (laid.has(el) ? realOf(el) : estimateOf(el));
 /** Each row's top in the list's content, one after another. */
 function tops(): Map<Element, number> {
   const at = new Map<Element, number>();
@@ -87,6 +101,8 @@ beforeEach(() => {
   if (!hasDom) return;
   scrolledTo = null;
   laid = new WeakSet();
+  realOf = () => REAL;
+  width = 390;
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (scrolledTo === null || !host) return box(0, 0);
     if (this.classList.contains('ib-lbody')) return box(0, VIEW);
@@ -131,6 +147,7 @@ function draw(): void {
   const el = list();
   Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = Math.max(0, Math.min(px, contentHeight() - VIEW))) });
   Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => VIEW });
+  Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => width });
   Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => contentHeight() });
 }
 
@@ -195,17 +212,77 @@ test.skipIf(!hasDom)('a row never on screen takes the height the rows in view ha
   expect(far.every((el) => heightOf(el) === REAL)).toBe(true);
 });
 
-test.skipIf(!hasDom)('when the estimate changes, the row in view stays where it is (rows never on screen above it take the new height)', async () => {
+/** The first rows taller than the rest (rows at the top with more on them), so the rows further down measure less. */
+const tallFirst = () => {
+  const tall = new Set<Element>(rows().slice(0, 20));
+  realOf = (el) => (tall.has(el) ? 80 : REAL);
+};
+
+test.skipIf(!hasDom)('a drag of the indicator to the bottom changes no estimate on its way: the list never shrinks by it, and the drag reaches the last row', async () => {
   draw();
-  // The list's first look is deep in it: the rows above the view were never on screen and take the guess.
+  tallFirst();
+  await scrollTo(0);
+  await settle();
+  const before = estimates();
+  expect(before).not.toBe('||');
+  // The indicator dragged to the bottom; every frame until the last row is drawn, the estimate and the list's height.
+  list().scrollTop = contentHeight();
+  act(() => void list().dispatchEvent(new Event('scroll')));
+  const seen = new Set<string>();
+  let shrank = 0;
+  for (let i = 0, same = 0, n = 0; i < 400 && same < 6; i++) {
+    const height = contentHeight();
+    layOut();
+    await frame();
+    seen.add(estimates());
+    // What the rows that came into view gave back is the browser's own; what a change of estimate takes is not.
+    if (estimates() !== before) shrank = Math.max(shrank, height - contentHeight());
+    same = rows().length === n ? same + 1 : 0;
+    n = rows().length;
+  }
+  expect([...seen]).toEqual([before]);
+  expect(shrank).toBe(0);
+  expect(rows().length).toBe(N);
+  expect(list().scrollTop).toBeGreaterThan(contentHeight() - VIEW - 2);
+});
+
+test.skipIf(!hasDom)('a list first looked at deep in it keeps its guesses, and its scroll, until it is back at its top', async () => {
+  draw();
+  // The first look is deep in the list: the rows above the view were never on screen, so a new estimate would move them.
   scrolledTo = 0;
   list().scrollTop = 3000;
   act(() => void list().dispatchEvent(new Event('scroll')));
   layOut();
   const held = middle();
+  for (let i = 0; i < 4; i++) await frame();
+  expect(estimates()).toBe('||');
+  expect(list().scrollTop).toBe(3000);
+  expect(held.el.getBoundingClientRect().top).toBe(held.top);
+  // At the top every row above the view is laid out (there are none): the measured height is set, for rows below.
+  await scrollTo(0);
   await frame();
-  expect(heightOf(rows()[0]!)).toBe(REAL);
-  expect(Math.abs(held.el.getBoundingClientRect().top - held.top)).toBeLessThanOrEqual(0.5);
+  expect(heightOf(rows()[rows().length - 1]!)).toBe(REAL);
+});
+
+test.skipIf(!hasDom)('turning the phone while deep in the list changes no estimate and moves no row', async () => {
+  draw();
+  tallFirst();
+  await scrollTo(0);
+  await settle();
+  // Down into rows never on screen (a drag of the indicator), where the rows measure less than the first ones.
+  await scrollTo(6000);
+  await settle();
+  const before = estimates();
+  const held = middle();
+  const top = list().scrollTop;
+  for (const w of [844, 390]) {
+    width = w;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    for (let i = 0; i < 3; i++) await frame();
+    expect(estimates()).toBe(before);
+  }
+  expect(list().scrollTop).toBe(top);
+  expect(held.el.getBoundingClientRect().top).toBe(held.top);
 });
 
 test('every phone row estimate in inbox.css takes the measured height over its guess', () => {

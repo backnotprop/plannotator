@@ -1108,9 +1108,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    accessibility tree and the scrollbar are unchanged). `auto` keeps the size a row last rendered at, so
    only a row never on screen uses the estimate: a wide row is 50px, a three-line row about 84px, a phone's about
    90px (the estimate is the content box: the phone row's 24px of padding and border are added to its 66px).
-   A phone's list measures its rows in view and sets their mean as --ib-mrow-est, and that of rows with a preview
-   as --ib-mrow-pv-est (components/phoneRowEstimate.ts), which every phone row's estimate takes over its guess: the
-   guesses are only for the first paint.
+   A phone's list measures its rows and sets their mean as --ib-mrow-est, that of rows with something on line 3 as
+   --ib-mrow-bd-est and that of rows with a preview as --ib-mrow-pv-est (components/phoneRowEstimate.ts), which
+   every phone row's estimate takes over its guess: a guess stays until enough rows of its shape were measured.
    The containment is on the row's wrapper: everything a row draws (its pill, focus ring, hover action) is
    inside its box, and its tooltips are portaled. Containment clips painting to the row's box, so the clip
    reaches 48px past it: the hover Mark read's floating shadow (Soft's 0 16px 40px -10px, 46px below the button)
@@ -1118,6 +1118,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
 .ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; contain-intrinsic-size: auto none auto var(--ib-mrow-est, 66px); overflow-clip-margin: 48px; }
+.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)) { --ib-mrow-est: var(--ib-mrow-bd-est); }
 .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3 > .ib-pv) { --ib-mrow-est: var(--ib-mrow-pv-est); }
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--ib-band); font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
