@@ -12,21 +12,26 @@ export function extractLinesFromPatch(
 
   let oldLine = 0;
   let newLine = 0;
+  let inHunk = false;
 
   for (const line of lines) {
+    if (line.startsWith('diff ')) {
+      inHunk = false;
+      continue;
+    }
+
     // Parse hunk header: @@ -oldStart,oldCount +newStart,newCount @@
     const hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
     if (hunkMatch) {
       oldLine = parseInt(hunkMatch[1], 10) - 1;
       newLine = parseInt(hunkMatch[2], 10) - 1;
+      inHunk = true;
       continue;
     }
 
-    // Skip diff headers
-    if (line.startsWith('diff ') || line.startsWith('index ') ||
-        line.startsWith('--- ') || line.startsWith('+++ ')) {
-      continue;
-    }
+    // Skip the file header before the first hunk. Inside one, a removed line
+    // such as "-- comment" is "--- comment" and is content, not a header.
+    if (!inHunk) continue;
 
     const prefix = line[0];
     const content = line.substring(1);
