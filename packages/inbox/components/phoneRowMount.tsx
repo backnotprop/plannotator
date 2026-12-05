@@ -231,10 +231,10 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     set(next: typeof now) {
       now = next;
     },
-    /** Another project or view: the list's own scroll there is no person's jump. */
+    /** Another project or view, or the list just shown: a jump is measured from where it is now; the list's own scroll there is no person's jump. */
     forget() {
       jump = 0;
-      lastTop = null;
+      lastTop = body.current?.scrollTop ?? null;
       pinned = false;
     },
     schedule,
@@ -358,6 +358,7 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view }: {
     const root = body.current;
     if (!root || !on) return;
     drivers.set(root, driver);
+    driver.forget(); // So the first scroll, a drag of the indicator on a list just shown, is measured too.
     root.addEventListener('scroll', driver.onScroll, { passive: true });
     root.addEventListener('touchstart', driver.unpin, { passive: true });
     root.addEventListener('wheel', driver.unpin, { passive: true });

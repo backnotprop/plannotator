@@ -464,7 +464,8 @@ test.skipIf(!hasDom)("a computer's list draws every row at once, as before: no r
 
 test.skipIf(!hasDom)('the scroll indicator dragged to the bottom at once: the list draws on in bounded steps, the view kept at its growing end, to the last row', async () => {
   draw({ phone: true });
-  scrollTo(0);
+  // Laid out at its top, never scrolled: the drag is the list's first scroll.
+  scrolledTo = 0;
   await settle();
   const ahead = drawnIds().length;
   const watch = watchSteps();
