@@ -5,6 +5,8 @@ import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { withoutInboxReplyQuoteLead } from '@plannotator/core/inbox-reply-quote';
 import { linkInboxThreadMentions } from '@plannotator/core/inbox-thread-mention';
+import { threadRefLook } from '../../threadRefs/look';
+import { markThreadRefs } from '../../threadRefs/text';
 import { linkReplyFeedback } from '../../replyFileLinks';
 import { splitReplyFeedback, withoutElementDetails } from '../../replyFeedback';
 import { sentReplyParts } from '../../sentReply';
@@ -23,13 +25,15 @@ export function useBodyText({ message, sentActions, sentAnswers, replyFiles, pro
   // (`PullDetailsLine`).
   const pullDetails = useMemo(() => (message.author.kind === 'person' ? splitPullThreadDetails(skills ? skills.before : message.body) : null), [message.author.kind, message.body, skills]);
   const actionsSent = (sentActions?.length ?? 0) > 0;
+  const refLook = threadRefLook();
   const sent = useMemo(() => {
     const raw = pullDetails ? pullDetails.words : skills ? skills.before : message.body;
     const unquoted = message.author.kind === 'person' && message.quote ? withoutInboxReplyQuoteLead(raw) : raw;
     // A mentioned thread is a link to it; the list the agent reads after the words is left out (inbox-thread-mention.ts).
-    const words = message.author.kind === 'person' ? linkInboxThreadMentions(unquoted) : unquoted;
+    // An agent's links to threads are drawn as the threads, behind the temporary look switch (threadRefs/).
+    const words = message.author.kind === 'person' ? linkInboxThreadMentions(unquoted) : markThreadRefs(unquoted, refLook, typeof location === 'undefined' ? 'http://localhost' : location.origin);
     return actionsSent ? withoutInboxActionsSection(words) : words;
-  }, [skills, pullDetails, message.body, message.author.kind, message.quote, actionsSent]);
+  }, [skills, pullDetails, message.body, message.author.kind, message.quote, actionsSent, refLook]);
   const replyParts = useMemo(() => sentReplyParts(message, sent, sentAnswers ?? []), [message, sent, sentAnswers]);
   // The files the reply's feedback names, as links (display only; replyFileLinks.ts).
   // Only the person's own message: an agent's text is drawn as it wrote it, whatever its headings say.

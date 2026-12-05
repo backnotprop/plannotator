@@ -1,0 +1,45 @@
+/* A link to a thread in an agent's message, drawn as the thread (packages/inbox/threadRefs/ThreadRef.tsx; temporary
+   look switch `?threadref=chip|card`). The chip's paint is the sent mention's (inbox.css, its href ends `&mention`);
+   these rules add its state mark and its quiet forms. The card is the starred pills' raised face, one compact row. */
+
+/* ── The chip ── */
+.pn-inbox .ib-body a.ib-tref { white-space: normal; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; padding: 0 5px 0 4px; height: 16px; vertical-align: 1px; border-radius: 999px; font-size: var(--ib-fs-11-5, 11.5px); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 70%, transparent); }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="wait"], .pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="stop"], .pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="hold"] { color: var(--ib-wait-fg); background: var(--ib-wait-bg); }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="new"] { padding: 0 2px; background: transparent; }
+.pn-inbox .ib-body a.ib-tref .ib-tref-st svg { flex: none; }
+/* Archived, looked up, not found: the same chip in grey, as the composer greys an archived mention. */
+.pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]) { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]):hover { background: color-mix(in oklch, var(--foreground) 11%, transparent); }
+.pn-inbox .ib-body a.ib-tref[data-tref-state="missing"] { text-decoration-line: line-through; text-decoration-color: color-mix(in oklch, currentColor 55%, transparent); }
+
+/* The state marks, shared by chip and card. */
+.pn-inbox .ib-tref-ring { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid color-mix(in oklch, currentColor 30%, transparent); border-top-color: currentColor; animation: ib-tref-turn 1.4s linear infinite; }
+.pn-inbox .ib-tref-dot { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: 0.8; }
+@keyframes ib-tref-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .pn-inbox .ib-tref-ring { animation: none; } }
+
+/* ── The card ── */
+.pn-inbox .ib-body a.ib-tref-card { container-type: inline-size; display: flex; align-items: center; gap: 10px; width: 100%; max-width: 560px; box-sizing: border-box; margin: 2px 0; padding: 8px 10px 8px 9px; border-radius: 10px; color: var(--foreground); text-decoration: none; background: linear-gradient(to bottom, var(--ib-pill-top), var(--ib-pill-bot)); box-shadow: var(--ib-pill-shadow); transition: box-shadow 120ms ease-out, background 120ms ease-out; -webkit-tap-highlight-color: transparent; }
+.pn-inbox .ib-body a.ib-tref-card:hover { background: linear-gradient(to bottom, var(--ib-pill-hover-top), var(--ib-pill-hover-bot)); box-shadow: var(--ib-pill-shadow-hover); }
+.pn-inbox .ib-body a.ib-tref-card:active { background: var(--ib-pill-down); box-shadow: var(--ib-pill-shadow-down); transition-duration: 60ms; }
+.pn-inbox .ib-body a.ib-tref-card:focus-visible { outline-offset: 2px; }
+.ib-tref-cmark { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
+.ib-tref-cmark::before { content: ""; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--ib-thread-mark) center / contain no-repeat; mask: var(--ib-thread-mark) center / contain no-repeat; }
+.ib-tref-cmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ib-tref-cl1 { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 1.3; }
+.ib-tref-cname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); }
+.pn-inbox a.ib-tref-card[data-unread] .ib-tref-cname { font-weight: 650; }
+.ib-tref-cstate { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12, 12px); font-weight: 550; color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ib-tref-cstate:is([data-k="wait"], [data-k="stop"], [data-k="hold"]) { color: var(--ib-wait-fg); }
+.ib-tref-cstate[data-k="working"] { color: var(--primary); }
+.ib-tref-cl2 { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12, 12px); line-height: 1.35; color: var(--muted-foreground); }
+.ib-tref-cgo { flex: none; display: inline-flex; color: color-mix(in oklch, var(--muted-foreground) 70%, transparent); }
+/* Archived, looked up, not found: the card steps back. */
+.pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]) .ib-tref-cmark { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="missing"]) .ib-tref-cname { color: var(--muted-foreground); }
+/* A narrow card (a phone, a slim pane): the state goes under the name, so the name keeps its room. */
+@container (max-width: 380px) {
+  .ib-tref-cl1 { flex-wrap: wrap; row-gap: 1px; }
+  .ib-tref-cl1 .ib-tref-cname { flex-basis: 100%; }
+}
