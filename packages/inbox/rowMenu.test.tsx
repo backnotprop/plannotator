@@ -13,7 +13,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,6 +25,12 @@ import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 
 const hasDom = typeof document !== 'undefined';
+
+// Every test draws the whole window against a real Inbox in another process and waits on its answers many times: 2 to
+// 3.5 s each on a CI runner, more for the two tidies of Mark read. Bun's 5 s default timed one out there (dom-4, job
+// 145601245768), and a timed-out test's body is not stopped: its act() calls ran on into the next tests, which never
+// drew their list ("timed out waiting for the list") and timed out in turn. Each `until` still gives up after about 5 s.
+setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
