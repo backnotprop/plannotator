@@ -321,7 +321,7 @@ describe("the skills catalog", () => {
   const catalog = async (codeReview: boolean, discovered: { name: string; root: string; description: string }[]) =>
     ((await inboxSkillCatalog(codeReview, () => discovered as never).json()) as { skills: { name: string; root: string; humanOnly?: boolean }[] }).skills;
 
-  test("off: no review skill; on: the offered review skills after /picture-it, /canvas and /diagram, review-guide left out", async () => {
+  test("off: no review skill; on: the offered review skills after /picture-it, /canvas, /diagram, /bro and /show-me, review-guide left out", async () => {
     const own = [{ name: "deploy", root: "agents-project", description: "Ship it" }];
     const w = await world();
     const offList = ((await (await fetch(`${w.base}/api/inbox/skills`)).json()) as { skills: { root: string }[] }).skills;
@@ -332,7 +332,7 @@ describe("the skills catalog", () => {
     expect(onList.some((s) => s.name === "review-guide")).toBe(false);
 
     const on = await catalog(true, own);
-    expect(on.map((s) => `${s.root}:${s.name}`)).toEqual(["plannotator:picture-it", "plannotator:canvas", "plannotator:diagram", "plannotator:review-curate", "plannotator:review-walkthrough", "plannotator:review-recheck", "agents-project:deploy"]);
+    expect(on.map((s) => `${s.root}:${s.name}`)).toEqual(["plannotator:picture-it", "plannotator:canvas", "plannotator:diagram", "plannotator:bro", "plannotator:show-me", "plannotator:review-curate", "plannotator:review-walkthrough", "plannotator:review-recheck", "agents-project:deploy"]);
     expect(on[0]!.humanOnly).toBe(true);
   });
 
