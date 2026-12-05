@@ -12,9 +12,9 @@
  * stays byte-for-byte today's; when the owner settles on one, the other goes.
  */
 
-import { useEffect, useRef, useState, useCallback, type RefObject } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import Highlighter from '@plannotator/web-highlighter';
-import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../types';
+import type { Annotation, EditorMode, ImageAttachment } from '../types';
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
