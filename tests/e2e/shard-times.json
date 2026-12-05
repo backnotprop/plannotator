@@ -17,6 +17,7 @@
   "folder-session-header.spec.ts": 4,
   "grid-paper-fill.spec.ts": 15,
   "html-print-defaults.spec.ts": 1,
+  "html-viewer-resource-policy.spec.ts": 30,
   "image-region-comments.spec.ts": 21,
   "inbox-accounts-machines.spec.ts": 13,
   "inbox-accounts-peek.spec.ts": 16,
