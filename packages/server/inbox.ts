@@ -416,6 +416,7 @@ import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@pl
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
+import { tellCoordinatorMade } from "./inbox-coordinator-made";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
@@ -6244,6 +6245,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     serverSession,
+    // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
+    onMade: (c) => tellCoordinatorMade(store, c),
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
