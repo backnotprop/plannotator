@@ -18,6 +18,4 @@ Every command runs the CLI through the Bash tool and waits for the person's deci
 
 Run `plannotator --help` for the complete CLI surface (archive, guides, sessions, updates) and `plannotator inbox --help` for the Inbox's MCP tools and question format.
 
-When a question must block the work, use the Plannotator `:::question` block; `plannotator inbox --help` prints the full authoring guide. Keep each question's options concrete, and ask only what blocks the work.
-
 A rejected plan ends the turn with the reviewer's feedback in the deny message. Apply it before calling `ExitPlanMode` again, and do not resubmit the same plan unchanged.
