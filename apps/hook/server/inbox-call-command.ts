@@ -92,7 +92,7 @@ const SESSIONLESS_HOSTS: readonly { variable: string; name: string; host?: strin
 
 /**
  * The agent a shell that names no session belongs to, by its marker (`SESSIONLESS_HOSTS`: GEMINI_CLI, COPILOT_CLI,
- * CURSOR_AGENT, OPENCODE, CLAUDECODE, OMPCODE, QWEN_CODE, DSH_SHELL): its name, and its host when it has one. A
+ * CURSOR_AGENT, OPENCODE, CLAUDECODE, OMPCODE, QWEN_CODE, VIBE_SESSION, VIBE_CLI, DSH_SHELL): its name, and its host when it has one. A
  * message it sends then reads as that agent's, never as a script's (`inboxSessionlessSend`). With two markers the
  * shell was started inside another agent: Claude Code's `CLAUDECODE` is taken as the outer one, then the table's
  * order decides, so the post still carries a name. Null for a shell with no marker (cron, launchd, a plain terminal).
