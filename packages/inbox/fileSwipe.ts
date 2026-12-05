@@ -37,7 +37,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import type { InboxAttachmentKind } from '@plannotator/core/inbox-types';
+import type { InboxViewKind } from './attachments';
 import { usePhone } from './phone';
 import { startsAtEdge } from './rowSwipe';
 import { useTouchTablet } from './touchStepBar';
@@ -71,7 +71,7 @@ export {
 /** How a file takes a sideways swipe: follows the finger here, or none. */
 export type FileSwipeMode = 'follow' | 'none';
 
-export function fileSwipeMode(kind: InboxAttachmentKind, tooLarge: boolean): FileSwipeMode {
+export function fileSwipeMode(kind: InboxViewKind, tooLarge: boolean): FileSwipeMode {
   // A text file too large to show is the download card: it follows the finger like any card.
   if (tooLarge) return 'follow';
   switch (kind) {
@@ -89,6 +89,7 @@ export function fileSwipeMode(kind: InboxAttachmentKind, tooLarge: boolean): Fil
     case 'mermaid':
     case 'plannotator-diagram':
     case 'graphviz':
+    case 'excalidraw':
     case 'video':
     case 'audio':
       return 'none';

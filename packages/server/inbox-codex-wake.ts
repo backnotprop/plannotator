@@ -330,13 +330,14 @@ const BODY_SLOT = "\u0000PLANNOTATOR_BODY\u0000";
  * The wake text as Codex reads it: `inboxWakeText`, with the tools named as
  * Codex lists them (`send_message`, `read_thread` of the plannotator-inbox
  * MCP server, not the `plannotator_inbox` tool of Plannotator's own
- * connections). The person's words are never touched.
+ * connections). The person's words are never touched; the Inbox's own lines that open a body (`lead`) are worded too.
  */
 export function codexWakeText(command: InboxReplyCommand): string {
   const { body } = inboxWakeCommand(command);
+  const lead = command.moved && typeof command.lead === "string" && command.lead !== "" && body.startsWith(`${command.lead}\n\n`) ? `${command.lead}\n\n` : "";
   // Worded now and held by the host from here (Codex, Qwen, T3 Code): `queued`, so it never says "nothing open".
-  const template = inboxWakeText({ ...command, body: BODY_SLOT }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
-  return template.replace(BODY_SLOT, () => body);
+  const template = inboxWakeText({ ...command, body: `${lead}${BODY_SLOT}` }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
+  return template.replace(BODY_SLOT, () => body.slice(lead.length));
 }
 
 /** The wake text, cut to INBOX_CODEX_MESSAGE_MAX_BYTES with a pointer to the thread when the reply is longer. */
@@ -871,7 +872,8 @@ export function createInboxCodexWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       // A Codex message that wakes: also a moment to look again (a reply that waited for a Codex CLI to appear).
       if (message.wakes !== true || message.author.host !== INBOX_CODEX_HOST || !message.author.session) return;
       knownSessions().add(message.author.session);

@@ -2,7 +2,8 @@
  * The reply box's recipient control from plain data (`ReplyBoxRecipients`): the list in, who gets the reply out
  * (`onChange(to)`). A row picked alone sends to it and closes the list; a tick adds or removes a row, up to
  * `maxRecipients`; with 1 there are no ticks and the list picks one. The control is ReplyRecipientControl.tsx: a
- * phone's is the host's part in the box's row, a computer's the chip leading the words.
+ * phone's is the host's part in the box's row, a computer's the chip leading the words. With `many` (and more than one
+ * to pick), a tap on a row ticks it in or out by the host's rules and the list stays open (`RecipientPicks`).
  *
  * One row, chosen, and nothing else to pick (no "Tag another agent", no Remove, no Rename…): the chip is only words, with no
  * chevron and no list. The Inbox never passes such a list (its threads with one agent have no control).
@@ -50,6 +51,7 @@ export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { 
       labels={labels}
       folderOf={folderOf}
       max={max}
+      many={max > 1 ? recipients.many : undefined}
     />
   );
 }

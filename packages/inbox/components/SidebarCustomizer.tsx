@@ -3,7 +3,7 @@
  * sidebar (a bottom sheet on a phone) that lists the sidebar's items in two groups, Top and Bottom, as they stand.
  * Each row: a grip, the item's icon and name, and a switch (a lock for Inbox and Settings, which never hide). The
  * logo heads Top and the Help ("?") and light/dark buttons sit under Settings: they hide, they do not move. Between
- * the groups, the sections that scroll there (Starred, Tags, Agents, Projects): they hide, they do not move.
+ * the groups, the sections that scroll there (Starred, Agents, Tags, Projects): they hide, they do not move.
  *
  * Moving: drag a grip (within a group or across), or press it (a click, Enter, Space) for Move up, Move down and
  * Move to top / bottom; no arrow keys, no new shortcut. "Start from" applies Default, All at top or Minimal ("Custom"
@@ -226,8 +226,8 @@ export function SidebarCustomizer({
         <div className="ib-sbc-body">
           {group('top')}
           <FixedRow item="starred" layout={layout} />
-          {drawn.has('tags') && <FixedRow item="tags" layout={layout} />}
           {drawn.has('agents') && <AgentsRow layout={layout} machines={machines === true} />}
+          {drawn.has('tags') && <FixedRow item="tags" layout={layout} />}
           <FixedRow item="projects" layout={layout} />
           {group('bottom')}
         </div>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { isContested, machineOf } from '../inboxUrl';
@@ -13,6 +13,15 @@ interface QuestionRoutes {
   canReply?: (source: string) => boolean;
   subscribe?: (listener: () => void) => () => void;
   replyFor?: (source: string) => DiagramThreadReply;
+  /** The thread view's reply box (`useDiagramQuoteHost`): whether a part of a diagram in `source` can be quoted into it now. */
+  canQuote?: (source: string) => boolean;
+  quoteIn?: (source: string, words: string) => void;
+  registerQuote?: (host: QuoteHost) => () => void;
+}
+/** What the thread view lends the diagrams in it: ↩'s quote, for a diagram's part (diagramPartActions.tsx). */
+interface QuoteHost {
+  can: (messageId: string) => boolean;
+  quote: (messageId: string, words: string) => void;
 }
 const DiagramQuestions = createContext<QuestionRoutes>({});
 const NO_SUBSCRIBE = () => () => {};
@@ -21,10 +30,20 @@ const NO_SUBSCRIBE = () => () => {};
  * route opens or closes, not on every arrival (messageRedraws.test.tsx).
  */
 export function useDiagramQuestionRoutes(source: string) {
-  const { replyFor, side, threadId, canReply, subscribe } = useContext(DiagramQuestions);
+  const { replyFor, side, threadId, canReply, subscribe, canQuote, quoteIn } = useContext(DiagramQuestions);
   const open = useSyncExternalStore(subscribe ?? NO_SUBSCRIBE, () => canReply?.(source) ?? false, () => false);
   const reply = useMemo(() => (open ? replyFor?.(source) : undefined), [open, replyFor, source]);
-  return { side, threadId, reply };
+  const quotable = useSyncExternalStore(subscribe ?? NO_SUBSCRIBE, () => canQuote?.(source) ?? false, () => false);
+  const quote = useMemo(() => (quotable && quoteIn ? (words: string) => quoteIn(source, words) : undefined), [quotable, quoteIn, source]);
+  return { side, threadId, reply, quote };
+}
+
+/** The thread view lends its reply box to the diagrams in it: `can` (a message ↩ may quote), `quote` (↩ with these words). */
+export function useDiagramQuoteHost(can: QuoteHost['can'], quote: QuoteHost['quote']) {
+  const { registerQuote } = useContext(DiagramQuestions);
+  const latest = useRef<QuoteHost>({ can, quote });
+  latest.current = { can, quote };
+  useLayoutEffect(() => registerQuote?.({ can: (id) => latest.current.can(id), quote: (id, words) => latest.current.quote(id, words) }), [registerQuote]);
 }
 
 /** The owning pane supplies the thread author and transport, including its linked-machine outbox. */
@@ -42,6 +61,16 @@ export function DiagramThreadScope({ scope, thread, showToast, afterWrite, side,
   useLayoutEffect(() => {
     for (const listener of listeners.current) listener();
   }, [thread]);
+  const quoteHost = useRef<QuoteHost | null>(null);
+  const registerQuote = useCallback((host: QuoteHost) => {
+    quoteHost.current = host;
+    for (const listener of listeners.current) listener();
+    return () => {
+      if (quoteHost.current !== host) return;
+      quoteHost.current = null;
+      for (const listener of listeners.current) listener();
+    };
+  }, []);
   const threadId = thread?.thread_id;
   const send = useMemo(() => diagramThreadReply(inboxApi.reply, held => {
     latest.current.showToast({ icon: held ? 'clock' : 'check', lead: held ? 'Question waiting in the outbox' : 'Question sent to thread' });
@@ -70,8 +99,11 @@ export function DiagramThreadScope({ scope, thread, showToast, afterWrite, side,
         if (id !== source || !target) return Promise.resolve(false);
         return send(target, question, detail, revision);
       },
+      canQuote: (source) => !!threadId && latest.current.thread?.thread_id === threadId && (quoteHost.current?.can(source) ?? false),
+      quoteIn: (source, words) => quoteHost.current?.quote(source, words),
+      registerQuote,
     };
-  }, [threadId, side, send]);
+  }, [threadId, side, send, registerQuote]);
   return <PaneScopeContext.Provider value={scope}>
     <DiagramQuestions.Provider value={routes}>{children}</DiagramQuestions.Provider>
   </PaneScopeContext.Provider>;

@@ -48,19 +48,27 @@
   gap: 0.375rem;
   margin-left: auto;
 }
+/* The review's pressed pill (the file tree's Changes / All): a quiet grey fill
+   from the text colour when on, muted words when off. Not --muted: in dark
+   palettes it is about the panel's own colour, so on and off looked the same.
+   Hovering off only brightens the words, never fills: a fill near on's made it
+   still read as on after a click turned it off (and hover sticks on touch). */
 .call-tree-filter {
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 6px;
   padding: 0.125rem 0.5rem;
   background: transparent;
   color: var(--muted-foreground);
   font: 500 0.6875rem/1.5 var(--font-sans);
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.call-tree-filter:hover { color: var(--foreground); }
+@media (hover: hover) and (pointer: fine) {
+  .call-tree-filter:not([aria-pressed='true']):hover { color: var(--foreground); }
+}
 .call-tree-filter[aria-pressed='true'] {
   color: var(--foreground);
-  background: var(--muted);
+  background: color-mix(in oklab, var(--foreground) 9%, transparent);
 }
 .call-tree-trail {
   flex-basis: 100%;

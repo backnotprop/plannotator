@@ -212,7 +212,8 @@ describe("parsing", () => {
     expect(d).toMatchObject({ platform: "gitlab", kind: "pull", number: 7, repo: "acme/sub/tools", state: "draft", comments: 2, linked: [] });
     expect(d.pull).toMatchObject({ base: "main", head: "fast", additions: 40, deletions: 5, files: 4, review: "review_required", checks: { state: "failure", passed: 2, failed: 1, total: 3 } });
     expect(d.author?.avatarUrl).toBe("https://gitlab.com/uploads/-/system/user/avatar/1/a.png");
-    expect(d.assignees[0].avatarUrl).toBe("https://secure.gravatar.com/avatar/abc?s=80");
+    // A photo at Gravatar is never fetched (the card draws the initial).
+    expect(d.assignees[0].avatarUrl).toBeNull();
     expect(d.lastComment).toMatchObject({ body: "Please rebase", author: { login: "rev", avatarUrl: null } });
     expect(d.labels).toEqual([{ name: "ci", color: "6699cc" }]);
     const merged = parseGitlabRefAnswer(JSON.stringify(gitlabMR({ state: "merged", draft: false, approved: true, detailedMergeStatus: "NOT_OPEN", headPipeline: { status: "SUCCESS", jobs: { nodes: [] } } })), "gitlab.com", "pull");
@@ -501,7 +502,7 @@ describe("Bitbucket Cloud", () => {
       url: BB_URL,
       title: "Ship it",
       state: "open",
-      author: { login: "Ada", avatarUrl: "https://secure.gravatar.com/avatar/0" },
+      author: { login: "Ada", avatarUrl: "https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/0/a/128" },
       createdAt: "2026-10-01T00:00:00Z",
       updatedAt: "2026-10-02T00:00:00Z",
       closedAt: null,

@@ -6,8 +6,45 @@ import { getIdentity } from '../../utils/identity';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 import type { CommentAskAIHandler } from '../CommentPopover';
 import { PopoutDialog } from '../PopoutDialog';
-import { NativeDiagramReview, type NativeDiagramAskContext } from './NativeDiagramReview';
+import { NativeDiagramReview, type NativeDiagramAskContext, type NativeDiagramPartAction, type NativeDiagramPartContext } from './NativeDiagramReview';
 import type { NativeDiagramAnchor, NativeDiagramFileReference } from './nativeDiagramDrawing';
+
+/** A part as a question about it names it (`onAskAI`'s context), and the drawing it is in. */
+export interface NativeDiagramPartScope extends NativeDiagramPartContext {
+  label: string;
+  text: string;
+  diagramScope: string;
+  detail: string;
+  sourcePath?: string;
+}
+
+/** A host's own action on a part (`NativeDiagramReview`'s `partActions`), given the part as `onAskAI` would name it. */
+export interface NativeDiagramBlockPartAction {
+  label: string;
+  icon: ReactNode;
+  iconOnly?: boolean;
+  /**
+   * The selector of the surface the action opens over the drawing (a chat window): the card and the drawing opened
+   * large stay, and a press in that surface does not close the pop-out. Absent: both close, for the host's own surface.
+   */
+  relatedSurface?: string;
+  onPart: (scope: NativeDiagramPartScope) => void;
+}
+
+function diagramPartScope(context: Omit<NativeDiagramAskContext, 'question'>) {
+  return {
+    label: context.part ? `Diagram ${context.part.kind}` : 'Diagram',
+    text: context.part?.title ?? context.title,
+    diagramScope: [`Diagram: ${context.title.slice(0, 160)}`, context.assetId && `Asset: ${context.assetId.slice(0, 160)}`,
+      context.part && `${context.part.kind}: ${context.part.title.slice(0, 160)} (${context.part.id.slice(0, 160)})`,
+      context.part?.from && context.part.to && `Connection: ${context.part.from.slice(0, 160)} → ${context.part.to.slice(0, 160)}`,
+    ].filter(Boolean).join('\n'),
+    detail: [context.title, context.assetId && `Asset: ${context.assetId}`, context.part && JSON.stringify({
+      kind: context.part.kind, id: context.part.id, title: context.part.title, from: context.part.from, to: context.part.to,
+      refs: context.part.refs.slice(0, 12),
+    }).slice(0, 6000), context.description.slice(0, 6000)].filter(Boolean).join('\n'),
+  };
+}
 
 export function nativeReviewAnchor(part: NativeDiagramAnchor): DiagramAnchor {
   const kind = part.kind === 'link' ? 'edge' : part.kind === 'group' ? 'cluster' : 'node';
@@ -26,6 +63,8 @@ interface NativeDiagramBlockProps {
   onDeleteAnnotation?: (id: string) => void | boolean | Promise<void | boolean>;
   onEditAnnotation?: (id: string, updates: Partial<Annotation>) => void | boolean | Promise<void | boolean>;
   onAskAI?: CommentAskAIHandler & { destination?: 'thread'; relatedSurface?: string };
+  /** Opt-in: the host's own actions on a part, in its card after Comment (a thread's Reply that quotes it). */
+  partActions?: readonly NativeDiagramBlockPartAction[];
   onOpenFile?: (ref: NativeDiagramFileReference) => void;
   /** Supplied by an Inbox message when a newer edition has been sent. */
   onOpenLatest?: () => void;
@@ -61,12 +100,19 @@ interface NativeDiagramBlockProps {
    * window), with its own scroll. `close` closes the pop-out. Absent: the pop-out is the drawing alone.
    */
   renderExpandedAside?: (close: () => void) => ReactNode;
+  /**
+   * Opt-in: on the page the drawing is a poster (`NativeDiagramReview`'s `poster`): one clean picture, one button that
+   * opens the pop-out, where all of the drawing's work happens. Absent: the interactive frame, as before.
+   */
+  poster?: boolean;
+  /** Opt-in: a part's card is a small popover (`NativeDiagramReview`'s `compactCard`), on the page and in the pop-out. */
+  compactCard?: boolean;
 }
 
 export function NativeDiagramBlock({
   block, annotations, selectedAnnotationId, onSelectAnnotation, onAddAnnotation,
-  onEditAnnotation, onDeleteAnnotation, onAskAI, onOpenFile, onOpenLatest, latestEdition, expandedOnly, renderExpandedFile, sourcePath, onRestoreReport, onHostDraft, embedded = false,
-  match, notes, onPinsMove, popoutContainer, renderExpandedAside,
+  onEditAnnotation, onDeleteAnnotation, onAskAI, partActions, onOpenFile, onOpenLatest, latestEdition, expandedOnly, renderExpandedFile, sourcePath, onRestoreReport, onHostDraft, embedded = false,
+  match, notes, onPinsMove, popoutContainer, renderExpandedAside, poster, compactCard,
 }: NativeDiagramBlockProps) {
   const [expanded, setExpanded] = useState(false);
   const [showLatest, setShowLatest] = useState(false);
@@ -133,37 +179,43 @@ export function NativeDiagramBlock({
       },
     });
   });
+  // The part a click had just handed over was let go (a double click zooms to it): the draft ends, as any viewer's does
+  // (`onHostDraft(null)`). What the host's box does then is the host's.
+  const cancelRequest = onHostDraft && (() => {
+    hostDraftId.current = null;
+    onHostDraft(null);
+  });
   const ask = onAskAI && (async (context: NativeDiagramAskContext) => {
-    const accepted = await onAskAI(context.question, {
-      kind: 'selection', label: context.part ? `Diagram ${context.part.kind}` : 'Diagram',
-      text: context.part?.title ?? context.title, sourcePath,
-      diagramScope: [`Diagram: ${context.title.slice(0, 160)}`, context.assetId && `Asset: ${context.assetId.slice(0, 160)}`,
-        context.part && `${context.part.kind}: ${context.part.title.slice(0, 160)} (${context.part.id.slice(0, 160)})`,
-        context.part?.from && context.part.to && `Connection: ${context.part.from.slice(0, 160)} → ${context.part.to.slice(0, 160)}`,
-      ].filter(Boolean).join('\n'),
-      detail: [context.title, context.assetId && `Asset: ${context.assetId}`, context.part && JSON.stringify({
-        kind: context.part.kind, id: context.part.id, title: context.part.title, from: context.part.from, to: context.part.to,
-        refs: context.part.refs.slice(0, 12),
-      }).slice(0, 6000), context.description.slice(0, 6000)].filter(Boolean).join('\n'),
-    });
+    const accepted = await onAskAI(context.question, { kind: 'selection', ...diagramPartScope(context), sourcePath });
     // A thread send stays on the drawing. A side chat can stay above it when the host supplies its selector.
     if (expanded && accepted !== false && !onAskAI.relatedSurface && onAskAI.destination !== 'thread') closeExpanded();
     return accepted;
   });
+  // A host's part action takes the person to the host's own surface: the drawing opened large closes first, unless the
+  // action opens its surface over the drawing.
+  // Such an action puts the focus in the host's box: the pop-out's close leaves it there, not back on the drawing.
+  const handedOff = useRef(false);
+  const actions = partActions?.map((action): NativeDiagramPartAction => ({ label: action.label, icon: action.icon, iconOnly: action.iconOnly,
+    stays: !!action.relatedSurface,
+    onPart: (context) => {
+      if (expanded && !action.relatedSurface) { handedOff.current = true; closeExpanded(); }
+      action.onPart({ ...context, ...diagramPartScope(context), sourcePath });
+    } }));
+  const relatedSurface = onAskAI?.relatedSurface ?? partActions?.find(action => action.relatedSurface)?.relatedSurface;
   const resolved = useCallback((map: ReadonlyMap<string, boolean>) => {
     if (map.size) onRestoreReport?.({ attempted: [...map.keys()], unanchored: [...map].filter(([, found]) => !found).map(([id]) => id) });
   }, [onRestoreReport]);
   const viewer = {
-    source: block.content, comments, onCreateComment: create, onRequestComment: request,
+    source: block.content, comments, onCreateComment: create, onRequestComment: request, onCancelRequest: cancelRequest,
     onDeleteComment: onDeleteAnnotation,
     onEditComment: onEditAnnotation && ((id: string, text: string) => onEditAnnotation(id, { text })),
     selectedCommentId: selectedAnnotationId, onSelectComment: onSelectAnnotation,
-    selectedPart: part, onSelectPart: setPart, onAskAI: ask, askDestination: onAskAI?.destination,
+    selectedPart: part, onSelectPart: setPart, onAskAI: ask, askDestination: onAskAI?.destination, partActions: actions,
     onOpenFile: onOpenFile && ((ref: NativeDiagramFileReference) => {
       if (expanded && !renderExpandedFile) closeExpanded();
       onOpenFile(ref);
     }),
-    onResolutionChange: resolved, onOpenLatest, notes,
+    onResolutionChange: resolved, onOpenLatest, notes, compactCard,
   };
   const inline = embedded || block.diagramSourceLineOffset !== 0;
   const expandedView = <ExpandedView viewer={viewer} renderFile={renderExpandedFile}
@@ -172,12 +224,13 @@ export function NativeDiagramBlock({
   if (expandedOnly) return expandedView;
   return (
     <div className="annotation-exclude my-5 relative" data-block-id={block.id} data-pinpoint-ignore="" data-diagram-block="plannotator-diagram" {...sourceLineAttrs(block)}>
-      <div className="flex justify-end pb-1" data-print-hide="">
-        <button type="button" className="px-2 py-1 text-xs rounded text-muted-foreground hover:text-foreground" data-diagram-expand="" onClick={() => setExpanded(true)}>Expand diagram</button>
-      </div>
       {/* The frame hugs the drawing at its width: in a message up to the old height, else up to the room left on screen. */}
-      <NativeDiagramReview {...viewer} inline={inline} frame={inline ? 'inline' : 'page'} className={inline ? "min-h-48 max-h-[min(65vh,32rem)]" : "min-h-48"} onPinsMove={onPinsMove && inlinePinsMove} />
-      {expanded && <PopoutDialog open title="Diagram" relatedSurface={onAskAI?.relatedSurface} onClose={closeExpanded} container={popoutContainer}
+      {poster
+        ? <NativeDiagramReview {...viewer} inline={inline} poster={() => setExpanded(true)} />
+        : <NativeDiagramReview {...viewer} inline={inline} frame={inline ? 'inline' : 'page'} className={inline ? "min-h-48 max-h-[min(65vh,32rem)]" : "min-h-48"} onPinsMove={onPinsMove && inlinePinsMove}
+          onExpand={() => setExpanded(true)} />}
+      {expanded && <PopoutDialog open title="Diagram" relatedSurface={relatedSurface} onClose={closeExpanded} container={popoutContainer}
+        returnFocus={partActions ? () => { const back = !handedOff.current; handedOff.current = false; return back; } : undefined}
         className="h-[calc(var(--pn-viewport-height,100dvh)-2rem)] w-[calc(100vw-2rem)] max-w-none"
         dataAttributes={{ 'data-diagram-popout': '', 'data-block-id': block.id }}>
         {showLatest && latestEdition ? latestEdition : expandedView}

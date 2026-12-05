@@ -1,0 +1,220 @@
+import { cloneElement, isValidElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { HostMark, Icon } from '../icons';
+import { hostLabel, type ComposeStart, type ComposeTarget } from '../compose/model';
+import { toSessionWords, toStartWords } from '../compose/toName';
+import { AgentPill } from '../components/AgentPill';
+import { ToPicker } from '../compose/ToPicker';
+import { PhoneToSheet } from '../compose/PhoneToSheet';
+import type { ToMachine } from '../compose/toMachines';
+import type { StartThreadInput } from '../api';
+import { SwarmBadge } from './SwarmBadge';
+import { SwarmToButton } from './SwarmToButton';
+import { carriesSwarm, swarmWordsFor } from './swarmSkillWords';
+import { useSwarmTip } from './useSwarmTip';
+
+/** One more agent in New message's To: the session and the computer it is on (To's machine key). */
+export interface SwarmPick {
+  target: ComposeTarget;
+  machineKey: string;
+}
+
+/** New message's other agents as Send carries them: each `{ host, session }`, with `machine` when it runs on another computer than the thread's. */
+export function swarmPickTags(picks: readonly SwarmPick[], machines: readonly ToMachine[], threadMachine: string | null, selfId: string | null): NonNullable<StartThreadInput['tags']> {
+  return picks.map((p) => {
+    const on = machines.find((m) => m.key === p.machineKey)?.machine ?? null;
+    // The thread's own computer needs no `machine`; this computer, seen from a linked one, is named by its id.
+    const machine = on === threadMachine ? null : (on ?? selfId);
+    return { host: p.target.host, session: p.target.session, ...(machine ? { machine } : {}) };
+  });
+}
+
+/**
+ * New message's other agents and the Swarm badge (docs/agent-guides/inbox-swarm.md, "Starting a swarm"), while Swarm
+ * is on (swarmOn.ts; off, ComposeDialog draws none of this). After the first pick a `+` (Add an agent) opens the same
+ * picker over every computer To reaches (an agent on a linked computer works in the thread too), each picked row
+ * checked; a pick adds or removes an agent, and the chip of one opens the picker again. Send carries `tags`: one thread
+ * with every agent in it, each handed it with its own delivery.
+ *
+ * A phone (layout B, the owner's pick 2026-11-28) has none of that in its row: To's one button there says who gets
+ * the words (`phoneTo`: the agent's name, or the marks and "N agents"), and it opens To's own list with every agent
+ * picked checked and the badge at its head. With one agent and Swarm off a pick changes To, as To's list does, and a
+ * `+` at a row's end adds it; with Swarm on or several agents a pick adds or takes out an agent and the list stays
+ * open; taking out To's first makes the next one To. A start row starts a new session in To, as To's list does, in
+ * the same project. Swarm on, the button wears the badge's look.
+ *
+ * The badge is there, quiet, once To has an agent. A second agent added, or (on a computer) a new agent being started,
+ * plays its Gather once; then it rests off. Its state IS "the words carry the `/swarm` skill": a press puts `/swarm` in the words
+ * or takes it out, and typing `/swarm` turns it on the same way (swarmSkillWords.ts). The Send pastes the approved
+ * skill text, and the server makes the thread a swarm from it.
+ */
+export function useSwarmPicks(input: {
+  /** Swarm is on (swarmOn.ts); off, nothing is drawn and Send adds nothing. */
+  on: boolean;
+  /** The first pick in To, if it is a running session (and the linked computer's name it is on, if it is). */
+  first: { session: string; machineKey: string; target: ComposeTarget; machineName: string | null } | null;
+  /** A new session To starts at Send, on that computer: its agent's name. */
+  starting: { machineKey: string; name: string } | null;
+  machines: readonly ToMachine[];
+  /** The computer the thread is made on (a linked computer's id; null: this one), and this computer's id. */
+  threadMachine: string | null;
+  selfId: string | null;
+  home: string | null;
+  phone: boolean;
+  host: HTMLElement | null;
+  /** Back to the words after a pick. */
+  after: () => void;
+  /** The words being written, and how to change them (the badge's press). */
+  words: string;
+  setWords: (change: (words: string) => string) => void;
+  /** A phone's one list is To's own too: the row To names (or a start's key), To's own picks, and what To can start where. */
+  to: { selected: string | null; start: (start: ComposeStart) => void; pick: (target: ComposeTarget) => void; launch: ComponentProps<typeof PhoneToSheet>['start'] };
+}) {
+  const [picks, setPicks] = useState<SwarmPick[]>([]);
+  const [open, setOpen] = useState(false);
+  const firstSession = input.first?.session ?? null;
+  const anchor = input.on && (!!input.first || !!input.starting);
+  const on = carriesSwarm(input.words);
+
+  // To emptied, or its pick is one of the others now: that one leaves the others.
+  useEffect(() => {
+    setPicks((had) => {
+      const kept = anchor ? had.filter((p) => p.target.session !== firstSession) : [];
+      return kept.length === had.length ? had : kept;
+    });
+  }, [firstSession, anchor]);
+
+  // The Gather once for a second agent added, and once for a new agent being started; then the badge rests. A phone's
+  // To list changes its one agent too (a new session among them): only a second agent plays it there.
+  const [highlight, setHighlight] = useState(0);
+  const had = useRef({ several: false, starting: false });
+  const several = picks.length > 0;
+  const starting = anchor && !!input.starting && !input.phone;
+  // Before paint, so the badge never shows a frame of rest before its Gather.
+  useLayoutEffect(() => {
+    const before = had.current;
+    had.current = { several, starting };
+    if ((several && !before.several) || (starting && !before.starting)) setHighlight((n) => n + 1);
+  }, [several, starting]);
+
+  // The picker lists running agents only: nothing starts from Add an agent.
+  const machines = useMemo(() => input.machines.map((m) => ({ ...m, launch: null })), [input.machines]);
+  const checked = useMemo(() => new Set(picks.map((p) => p.target.session)), [picks]);
+
+  /** Adds the agent beside To, or takes it out; To's own first is never one of them. */
+  const flip = (target: ComposeTarget, machine: string | null) => {
+    const machineKey = input.machines.find((m) => (m.machine ?? null) === (machine ?? null))?.key ?? input.first?.machineKey ?? '';
+    if (target.session !== firstSession) setPicks((was) => (was.some((p) => p.target.session === target.session) ? was.filter((p) => p.target.session !== target.session) : [...was, { target, machineKey }]));
+  };
+  const toggle = (target: ComposeTarget, machine: string | null) => {
+    flip(target, machine);
+    setOpen(false);
+    input.after();
+  };
+
+  // A phone's badge is in the list: its first-time note waits for the list, and a Gather it missed plays there once
+  // (counted as seen when the list closes, so the badge mounts with it still due).
+  const [gathered, setGathered] = useState(0);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) setGathered(highlight);
+    wasOpen.current = open;
+  }, [open, highlight]);
+  const tip = useSwarmTip(anchor && highlight > 0 && (!input.phone || open), on);
+  const asIs = (pill: ReactNode) => pill;
+  if (!anchor) return { row: null, phoneTo: asIs, picker: null, send: {}, picks, on: false };
+
+  const chips = picks.map((p) => (
+    <button key={p.target.session} type="button" className="ib-cp-tobtn ib-swarm-also" data-compose-also={p.target.session} aria-label={`${hostLabel(p.target.host, p.target.runtime)}, ${p.target.project.name}. Change the other agents`} onClick={() => setOpen(true)}>
+      <HostMark host={p.target.host} agent={p.target.session} />
+      <b>{hostLabel(p.target.host, p.target.runtime)}</b>
+      <span className="ib-cp-tod">· {p.target.label ?? p.target.project.name}</span>
+    </button>
+  ));
+  const add = (
+    <button type="button" className="ib-swarm-add" data-compose-add-agent="" aria-label="Add an agent" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+      <Icon name="plus" size={16} />
+    </button>
+  );
+  const badge = (
+    <span className="ib-swarm-end">
+      <SwarmBadge
+        on={on}
+        appear={input.phone && highlight > gathered}
+        highlight={highlight}
+        onToggle={(next) => {
+          tip.close();
+          input.setWords((words) => swarmWordsFor(words, next));
+        }}
+        tip={tip.node}
+      />
+    </span>
+  );
+
+  /** A computer: after To's button, in To's row. */
+  const row: ReactNode = input.phone ? null : (
+    <>
+      {chips}
+      {add}
+      {badge}
+    </>
+  );
+  /**
+   * A phone's list. One agent in To and Swarm off: a row is To's own list's, a tap puts it in To and closes the list
+   * (a `+` at a row's end adds it instead). Swarm on, or two or more agents: a tap adds or takes out, the list stays
+   * open; To's first taken out, the next is To; the last one stays.
+   */
+  const one = picks.length === 0 && !on;
+  const phonePick = (target: ComposeTarget, machine: string | null) => {
+    if (one) {
+      setOpen(false);
+      input.to.pick(target);
+      return input.after();
+    }
+    if (target.session !== firstSession) return flip(target, machine);
+    if (picks[0]) input.to.pick(picks[0].target);
+  };
+  /** A linked computer's name, as To names the computer its agent is on; null for this one. */
+  const machineNameOf = (key: string) => {
+    const m = input.machines.find((x) => x.key === key);
+    return m && !m.self ? m.name : null;
+  };
+  /** A phone: To's own pill (one agent) or the several agents' button, each opening the one list. */
+  const phoneTo = (pill: ReactNode): ReactNode => {
+    if (!input.phone || !isValidElement(pill) || pill.type !== AgentPill) return pill;
+    const props = (pill as ReactElement<ComponentProps<typeof AgentPill>>).props;
+    const attrs = { ...props.attrs, 'data-swarm': on ? 'on' : 'off' };
+    const tap = () => setOpen((was) => !was);
+    if (picks.length === 0) return cloneElement(pill as ReactElement<ComponentProps<typeof AgentPill>>, { open: open || props.open, onClick: tap, attrs });
+    // Said as To says one agent (its project, its computer, "a new … session"), so two of one agent stay apart.
+    const firstWords = input.first ? toSessionWords(input.first.target, input.first.machineName) : input.starting ? toStartWords(input.starting.name) : (props.label ?? '');
+    const names = [firstWords, ...picks.map((p) => toSessionWords(p.target, machineNameOf(p.machineKey)))];
+    const marks = [{ host: props.host ?? '', agent: props.agent ?? null, key: 'to' }, ...picks.map((p) => ({ host: p.target.host, agent: p.target.session, key: p.target.session }))];
+    return <SwarmToButton marks={marks} on={on} open={open} onClick={tap} buttonRef={props.buttonRef} attrs={props.attrs} ariaLabel={`To: ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. Change`} />;
+  };
+  const opensOn = input.first?.machineKey ?? input.starting?.machineKey ?? machines[0]?.key;
+  const picker: ReactNode = input.phone ? (
+    <PhoneToSheet
+      open={open}
+      host={input.host}
+      groups={[]}
+      selected={input.to.selected}
+      start={input.to.launch}
+      checked={checked}
+      onPick={phonePick}
+      onAdd={one ? flip : undefined}
+      onStart={(start) => {
+        setOpen(false);
+        input.to.start(start);
+      }}
+      onClose={() => setOpen(false)}
+      machines={input.machines}
+      opensOn={opensOn}
+      aside={badge}
+    />
+  ) : (
+    open && <ToPicker groups={[]} selected={firstSession} checked={checked} home={input.home} phone={false} onPick={toggle} onClose={() => setOpen(false)} machines={machines} opensOn={opensOn} />
+  );
+  /** What Send adds to the new thread. */
+  const send: Pick<StartThreadInput, 'tags'> = picks.length > 0 ? { tags: swarmPickTags(picks, input.machines, input.threadMachine, input.selfId) } : {};
+  return { row, phoneTo, picker, send, picks, on };
+}
