@@ -632,8 +632,8 @@ test('on a touch tablet (820 by 1180, no hover) a row shows no hover action and 
     const row = page.locator(`.ib-lbody [data-row="${threads.news}"]`);
     const button = row.locator('[data-thread-id]');
     await expect(button).toHaveClass(/\bib-u\b/);
-    // The row offers Mark read (the action is drawn), but a hover does not show it.
-    await expect(row.locator('[data-row-mark-read]')).toHaveCount(1);
+    // The row offers Mark read, but its actions are drawn only for a pointer that hovers: none before, none on a hover.
+    await expect(row.locator('[data-row-mark-read]')).toHaveCount(0);
     await row.hover();
     expect(await row.evaluate((el) => el.matches(':hover'))).toBe(true);
     await expect(row.locator('[data-row-mark-read]')).toBeHidden();

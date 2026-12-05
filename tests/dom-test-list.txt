@@ -324,6 +324,7 @@ packages/inbox/tour.test.tsx
 packages/inbox/tailnetOwner.test.tsx
 packages/inbox/sentReply.test.tsx
 packages/inbox/skillHighlightSent.test.ts
+packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
 packages/inbox/footLine.test.tsx
 packages/inbox/replyDrafts.test.tsx
@@ -1152,4 +1153,5 @@ packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
 packages/inbox/compose/draftsPageRows.test.tsx
+packages/inbox/rowHoverActs.test.tsx
 packages/inbox/listFlipRenders.test.tsx

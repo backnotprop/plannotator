@@ -80,6 +80,14 @@ export function stepsName(agent: string, list: Pick<InboxStepsWire, 'steps'>): s
   return `${agent}'s checklist: ${done} of ${total} steps done`;
 }
 
+/**
+ * An ended session's list starts folded to its head while a live session keeps a list beside it, so the person
+ * sees the current one first (#4271). With no live list beside it, every list shows in full, as before.
+ */
+export function stepsListFolds(list: Pick<InboxStepsWire, 'presence'>, lists: readonly Pick<InboxStepsWire, 'presence'>[]): boolean {
+  return list.presence === 'ended' && lists.some((other) => other.presence !== 'ended');
+}
+
 /** Where "Waiting on you ›" goes: an open question, or else an open action item, of that session first. */
 export type StepsWaitTarget = { kind: 'question' | 'action'; messageId: string; key: string };
 
