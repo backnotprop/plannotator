@@ -22,7 +22,7 @@ import { createT3Local } from "@plannotator/server/inbox-t3-local";
 import { DECISION_SEND_TIMEOUT_MS } from "@plannotator/ui/utils/sendFailure";
 import { createFakeAgents } from "../../../tests/helpers/fake-agents";
 import { makeFakeT3Home, type FakeT3Home } from "../../../tests/helpers/fake-t3";
-import { modLeaseAgentWatch, MOD_AGENT_GONE_AFTER_MS } from "./review-agent-watch";
+import { AGENT_GONE_EXIT_CODE, endReviewWhenAgentGone, modLeaseAgentWatch } from "./review-agent-watch";
 import { REVIEW_T3_WAKE_MESSAGE, reviewT3ThreadOf, reviewT3Wake } from "./review-t3-wake";
 
 const THREAD = "thread:project:5b1d2c3e-0f1a-4b2c-8d3e-4f5a6b7c8d9e:7c6d5e4f-3a2b-4c1d-9e0f-1a2b3c4d5e6f";
@@ -65,7 +65,16 @@ const APPROVAL = { approved: true, feedback: "", annotations: [] };
  * A review opened in a T3 thread's Claude: `alive` names the processes that run (the lease's
  * holder among them while the thread's Claude runs). Budgets default to the real ones.
  */
-async function world(options: { holderRunning: boolean; t3State?: Parameters<FakeT3Home["setState"]>[0]; sendMs?: number; returnWaitMs?: number }) {
+async function world(options: {
+  holderRunning: boolean;
+  t3State?: Parameters<FakeT3Home["setState"]>[0];
+  sendMs?: number;
+  returnWaitMs?: number;
+  /** The review's environment (default: a T3 thread's own Claude). */
+  env?: Record<string, string>;
+  /** The Claude's lease released at its end (owner null), rather than held. */
+  released?: boolean;
+}) {
   const agents = createFakeAgents("plannotator-review-t3-wake-");
   cleanup.push(() => agents.remove());
   const t3Home = makeFakeT3Home(agents.home, {}, { t3Threads: [THREAD] });
@@ -75,7 +84,7 @@ async function world(options: { holderRunning: boolean; t3State?: Parameters<Fak
   cleanup.push(() => t3.stop());
   const leaseFile = join(agents.root, "watcher.json");
   const alive = new Set<number>(options.holderRunning ? [OLD_PID] : []);
-  writeFileSync(leaseFile, JSON.stringify({ owner: "claude-old", at: 1, pid: OLD_PID }));
+  writeFileSync(leaseFile, JSON.stringify({ owner: options.released ? null : "claude-old", at: 1, pid: OLD_PID }));
   const watch = modLeaseAgentWatch({
     readLease: () => {
       try {
@@ -87,14 +96,15 @@ async function world(options: { holderRunning: boolean; t3State?: Parameters<Fak
     now: Date.now,
     pidAlive: (pid) => alive.has(pid),
   });
-  const wake = reviewT3Wake(watch, { env: T3_ENV, t3, ...(options.sendMs ? { sendMs: options.sendMs } : {}), ...(options.returnWaitMs ? { returnWaitMs: options.returnWaitMs } : {}) })!;
-  expect(wake).not.toBeNull();
+  const wake = reviewT3Wake(watch, { env: options.env ?? T3_ENV, t3, ...(options.sendMs ? { sendMs: options.sendMs } : {}), ...(options.returnWaitMs ? { returnWaitMs: options.returnWaitMs } : {}) });
+  // As index.ts wires it: no wake, and the mod's watch decides as before.
+  const agentWatch = wake?.watch ?? watch;
   const server = await startReviewServer({
     rawPatch: patch(),
     gitRef: "HEAD",
     htmlContent: MINIMAL_HTML,
-    agentPresence: () => wake.watch.presence(),
-    reviveAgent: wake.revive,
+    agentPresence: () => agentWatch.presence(),
+    reviveAgent: wake?.revive,
   });
   cleanup.push(() => server.stop());
   let decided = false;
@@ -122,6 +132,7 @@ async function world(options: { holderRunning: boolean; t3State?: Parameters<Fak
   return {
     t3Home,
     server,
+    hasWake: wake !== null,
     decided: () => decided,
     comeBack,
     resumeOnWake,
@@ -186,7 +197,8 @@ describe("Send on a review from a T3 thread", () => {
   }, 40_000);
 
   test("Retry after a wake that failed puts no second turn in; it goes through once the Claude is back", async () => {
-    const w = await world({ holderRunning: false, t3State: "taken-then-hang", sendMs: 400, returnWaitMs: 400 });
+    // Budgets long enough for the fake `t3` (a script that starts Bun) to take the turn on a loaded runner.
+    const w = await world({ holderRunning: false, t3State: "taken-then-hang", sendMs: 2_000, returnWaitMs: 2_000 });
     expect((await w.saveDraft()).ok).toBe(true);
     expect((await w.send()).status).toBe(409);
     w.t3Home.setState("up");
@@ -212,6 +224,54 @@ describe("Send on a review from a T3 thread", () => {
     expect((await w.send()).status).toBe(200);
     expect(w.wakeTurns()).toBe(1);
   }, 20_000);
+
+  test("a deleted thread: Send is refused at once, not after the wait; each Retry asks T3 again, and one goes through once T3 has the thread", async () => {
+    // The real budgets: the 12 s wait for the Claude must not be spent.
+    const w = await world({ holderRunning: false, t3State: "gone" });
+    expect((await w.saveDraft()).ok).toBe(true);
+    let started = Date.now();
+    const reply = await w.send();
+    expect(reply.status).toBe(409);
+    expect(((await reply.json()) as { code: string }).code).toBe("agent_away");
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(w.t3Home.turns()).toEqual([]);
+    // Nothing was taken, so the one wake is not spent: the Retry asks again, and is refused as fast.
+    started = Date.now();
+    expect((await w.send()).status).toBe(409);
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(w.sendCalls()).toBe(2);
+    expect(await w.draft()).toEqual(DRAFT);
+    expect(w.decided()).toBe(false);
+    w.t3Home.setState("up");
+    w.resumeOnWake(100);
+    expect((await w.send()).status).toBe(200);
+    expect(w.wakeTurns()).toBe(1);
+  }, 30_000);
+
+  test("T3's command errs after taking the turn: Send is refused at once; the Retry waits for the Claude and puts no second turn in", async () => {
+    const w = await world({ holderRunning: false, t3State: "taken-then-fail" });
+    const started = Date.now();
+    expect((await w.send()).status).toBe(409);
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(w.wakeTurns()).toBe(1);
+    // The Claude T3 started for that turn takes the lease a moment after the Retry arrives.
+    const retry = w.send();
+    w.resumeOnWake(1_000);
+    expect((await retry).status).toBe(200);
+    expect(await w.server.waitForDecision()).toMatchObject({ feedback: "Round before summing." });
+    expect(w.sendCalls()).toBe(1);
+    expect(w.wakeTurns()).toBe(1);
+  }, 30_000);
+
+  test("a review from a `claude` started inside the thread (tagged as its own session): no wake, and Send is refused as before", async () => {
+    // T3's two variables are inherited; the mod of that Claude tags it `claude-code:<id>`.
+    const w = await world({ holderRunning: false, released: true, env: { ...T3_ENV, PLANNOTATOR_SESSION_TAG: "claude-code:5f0e8d1c" } });
+    expect(w.hasWake).toBe(false);
+    const reply = await w.send();
+    expect(reply.status).toBe(410);
+    expect(((await reply.json()) as { code: string }).code).toBe("agent_gone");
+    expect(w.t3Home.calls()).toEqual([]);
+  });
 });
 
 describe("which reviews have a T3 wake", () => {
@@ -226,25 +286,71 @@ describe("which reviews have a T3 wake", () => {
     expect(reviewT3Wake(watch, { env: { ...T3_ENV, CLAUDE_CODE_ENTRYPOINT: "cli" }, t3: installed(true) })).toBeNull();
     expect(reviewT3Wake(watch, { env: { ...T3_ENV, T3CODE_THREAD_ID: "launch:abc" }, t3: installed(true) })).toBeNull();
     expect(reviewT3Wake(watch, { env: { ...T3_ENV, PLANNOTATOR_SESSION_TAG: "t3:another-thread" }, t3: installed(true) })).toBeNull();
+    expect(reviewT3Wake(watch, { env: { ...T3_ENV, PLANNOTATOR_SESSION_TAG: "claude-code:5f0e8d1c" }, t3: installed(true) })).toBeNull();
+    expect(reviewT3Wake(watch, { env: { CLAUDE_CODE_ENTRYPOINT: "t3-code", T3CODE_THREAD_ID: THREAD }, t3: installed(true) })).toBeNull();
     expect(reviewT3Wake({ kind: "parent", presence: () => "gone", ended: () => true }, { env: T3_ENV, t3: installed(true) })).toBeNull();
     expect(reviewT3Wake(null, { env: T3_ENV, t3: installed(true) })).toBeNull();
   });
 
-  test("the page is never told the agent is gone while T3 can start it again", () => {
+});
+
+describe("how a review from a T3 thread whose Claude stopped ends", () => {
+  /** The mod's watch over a lease nobody renews; every look is 5 s later (a longer gap counts as sleep). */
+  const stoppedWatch = () => {
     let t = 1_000_000;
-    const now = () => t;
-    const watch = watchOf(now, false);
-    const wake = reviewT3Wake(watch, { env: T3_ENV, t3: installed(true) })!;
-    const noT3 = reviewT3Wake(watchOf(now, false), { env: T3_ENV, t3: installed(false) })!;
-    // Looked at every 5 s, as the end timer does (a longer gap counts as sleep).
-    for (const end = t + MOD_AGENT_GONE_AFTER_MS + 5_000; t <= end; t += 5_000) {
-      for (const one of [watch, wake.watch, noT3.watch]) one.ended();
-    }
-    expect(watch.ended()).toBe(true);
-    expect(wake.watch.ended()).toBe(false);
-    expect(wake.watch.presence()).toBe("away");
-    // No `t3` command here: as before.
-    expect(noT3.watch.ended()).toBe(true);
-    expect(noT3.watch.presence()).toBe("gone");
+    return modLeaseAgentWatch({ readLease: () => JSON.stringify({ owner: "claude-old", at: 1, pid: OLD_PID }), now: () => (t += 5_000), pidAlive: () => false });
+  };
+  const installed = (yes: boolean) => ({ installed: () => yes, send: async () => ({ sent: true as const }) });
+  /** The end timer as index.ts starts it, over a stand-in for the review server. */
+  function ending(options: { t3: boolean; tabs: () => number; decided?: () => boolean }) {
+    const wake = reviewT3Wake(stoppedWatch(), { env: T3_ENV, t3: installed(options.t3) })!;
+    const told: boolean[] = [];
+    const events: string[] = [];
+    const exits: number[] = [];
+    const server = {
+      setAgentGone: (gone: boolean) => {
+        if (options.decided?.()) return false;
+        told.push(gone);
+        return true;
+      },
+      openTabs: options.tabs,
+      stop: () => events.push("stop"),
+    };
+    const stop = endReviewWhenAgentGone(wake.watch, wake.endServer(server), { everyMs: 5, noTabMs: 50, exit: (code) => exits.push(code) });
+    cleanup.push(stop);
+    return { wake, told, events, exits };
+  }
+  const until = async (done: () => boolean, ms = 5_000) => {
+    for (const end = Date.now() + ms; !done() && Date.now() < end; ) await Bun.sleep(10);
+  };
+
+  test("stays while a tab has it (Send can still wake the thread), the page never told; ends once no tab has it, with the agent-gone code", async () => {
+    let tabs = 1;
+    const e = ending({ t3: true, tabs: () => tabs });
+    // Well past the lease's two minutes (24 looks) on the review's clock.
+    await until(() => e.told.length > 0);
+    await Bun.sleep(300);
+    expect(e.told.length).toBeGreaterThan(0);
+    expect(e.exits).toEqual([]);
+    expect(e.wake.watch.presence()).toBe("away");
+    tabs = 0;
+    await until(() => e.exits.length > 0);
+    expect(e.exits).toEqual([AGENT_GONE_EXIT_CODE]);
+    expect(e.events).toEqual(["stop"]);
+    expect(e.told).not.toContain(true);
+  });
+
+  test("a decision taken: never ended", async () => {
+    const e = ending({ t3: true, tabs: () => 0, decided: () => true });
+    await Bun.sleep(600);
+    expect(e.exits).toEqual([]);
+    expect(e.events).toEqual([]);
+  });
+
+  test("no `t3` command here: the page is told the agent is gone, as before", async () => {
+    const e = ending({ t3: false, tabs: () => 1 });
+    await until(() => e.told.includes(true));
+    expect(e.told).toContain(true);
+    expect(e.wake.watch.presence()).toBe("gone");
   });
 });
