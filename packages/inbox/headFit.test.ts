@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BACK_LABEL_FLOOR, PHONE_HEAD_FITS, phoneHeadFits, subjectHasRoom, SUBJECT_FLOOR } from './headFit';
+import { BACK_LABEL_FLOOR, headFitsFor, PHONE_HEAD_FITS, phoneHeadFits, subjectHasRoom, SUBJECT_FLOOR } from './headFit';
 
 describe("a phone's thread header", () => {
   test('"Inbox" fits only whole: one pixel short of its words is "I…" on an iPhone', () => {
@@ -25,9 +25,17 @@ describe("a phone's thread header", () => {
     const first = (step: string) => PHONE_HEAD_FITS.findIndex((fit) => fit.includes(step as never));
     expect(first('count')).toBeGreaterThan(-1);
     expect(first('count')).toBeLessThan(first('back'));
+    // The thread pane's button leaves the bar after the count and before "Inbox" does: at 320 px "‹ Inbox" stays whole.
+    expect(first('pane')).toBeGreaterThan(first('count'));
+    expect(first('pane')).toBeLessThan(first('back'));
     // The way back keeps its label in every way but the last.
     expect(PHONE_HEAD_FITS.filter((fit) => fit.includes('back'))).toHaveLength(1);
     expect(PHONE_HEAD_FITS.at(-1)).toContain('back');
+  });
+
+  test('a bar with no Work and decisions button (its switch off) tries the ways it tried before the button came, so its data-fit is the same', () => {
+    expect(headFitsFor(false)).toEqual([[], ['tight'], ['tight', 'count'], ['tight', 'count', 'back']]);
+    expect(headFitsFor(true)).toBe(PHONE_HEAD_FITS);
   });
 
   // The approval "inbox-thread-header": the subject is in the bar at every width with room, so a way that leaves it

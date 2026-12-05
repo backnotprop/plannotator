@@ -100,7 +100,7 @@ function seedScaleWorld(dataDir: string): string[] {
  * first) and each key or pointer press, from the page's first script.
  */
 const RECORDER = `(() => {
-  const s = (window.__scale = { long: [], marks: [], inputs: [] });
+  const s = (window.__scale = { long: [], marks: [], inputs: [], keys: [] });
   try {
     new PerformanceObserver((list) => { for (const e of list.getEntries()) s.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true });
   } catch {}
@@ -108,9 +108,16 @@ const RECORDER = `(() => {
     new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.name.startsWith('pn:')) s.marks.push([e.name, e.startTime, e.startTime + e.duration]); }).observe({ type: 'measure' });
   } catch {}
   for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, (e) => s.inputs.push([type, e.timeStamp]), true);
+  // Each key once its dispatch is over: whether something used it up, and the layers on screen as it came (read
+  // before any listener of the app's could close one; read by a failure message only). A layer can take an Escape.
+  const layers = ['[data-sidebar-tip]', '.ib-ctip', '.ib-edge-tip', '[data-pn-tooltip]:not([data-closed])', '[role=dialog]'];
+  window.addEventListener('keydown', (e) => {
+    const open = layers.filter((sel) => [...document.querySelectorAll(sel)].some((el) => el.getClientRects().length > 0));
+    setTimeout(() => s.keys.push([e.key, e.defaultPrevented, e.target && e.target.tagName, open]));
+  }, true);
 })();`;
 
-type Recorded = { long: [number, number][]; marks: [string, number, number][]; inputs: [string, number][] };
+type Recorded = { long: [number, number][]; marks: [string, number, number][]; inputs: [string, number][]; keys: [string, boolean, string | null, string[]][] };
 
 let world: { url: string; env: Record<string, string>; root: string; order: string[] };
 let context: BrowserContext;
@@ -370,7 +377,22 @@ test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Esc
 
     // Back: Escape, the list drawn again beside no thread.
     await page.keyboard.press('Escape');
-    await expect(pane()).toHaveCount(0, { timeout: SLOWED_MS });
+    // Once on CI the thread stayed open the whole 90 s after this Escape, with its row focused and no dialog shown
+    // (job 145593586981): the one-time Sidebar tip took it (inbox-scratch.ts now marks the tip seen). If it happens
+    // again, say what held the key: the last keys carry the layers on screen as each came.
+    await expect(pane()).toHaveCount(0, { timeout: SLOWED_MS }).catch(async (error: Error) => {
+      const held = await page.evaluate(() => {
+        const active = document.activeElement as HTMLElement | null;
+        return {
+          hash: location.hash,
+          focus: active ? `${active.tagName.toLowerCase()}${active.className ? `.${String(active.className).split(' ').join('.')}` : ''} ${active.getAttribute('aria-label') ?? ''}`.trim() : null,
+          tooltips: [...document.querySelectorAll<HTMLElement>('[data-sidebar-tip], .ib-ctip, [data-pn-tooltip]:not([data-closed]), .ib-edge-tip, [role="tooltip"]')].filter((el) => el.getClientRects().length > 0).map((el) => el.textContent?.slice(0, 80)),
+          selection: String(getSelection() ?? '').slice(0, 80),
+          keys: (window as unknown as { __scale: Recorded }).__scale.keys.slice(-3),
+        };
+      });
+      throw new Error(`${error.message}\nafter Escape: ${JSON.stringify(held)}`);
+    });
     const escapeAt = await lastInput('keydown');
     const [, backStart, backEnd] = await markAfter('pn:list-back', escapeAt - 1);
     await page.waitForTimeout(2_000);

@@ -4871,7 +4871,8 @@
               "type": "string",
               "enum": [
                 "start",
-                "tell"
+                "tell",
+                "watch"
               ],
               "x-open": true
             }

@@ -35,6 +35,27 @@ describe('parseTableContent', () => {
     expect([buildCsv(table!.content), buildCsvFromRows(headers, rows)]).toEqual([csv, csv]);
   });
 
+  test('keeps a literal pipe at the end of a header or body row without a closing delimiter', () => {
+    const markdown = [
+      String.raw`| Name | Value\|`,
+      '| --- | ---',
+      String.raw`| alpha | A\|`,
+      String.raw`| beta | B\| |`,
+    ].join('\n');
+    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+    expect(table).toBeDefined();
+    expect(parseTableContent(table!.content)).toEqual({
+      headers: ['Name', 'Value|'],
+      rows: [['alpha', 'A|'], ['beta', 'B|']],
+    });
+    expect(buildCsv(table!.content)).toBe('Name,Value|\nalpha,A|\nbeta,B|');
+  });
+
+  test('a closing delimiter after an even number of backslashes is still stripped', () => {
+    const { rows } = parseTableContent(['| Name | Value |', '| --- | --- |', String.raw`| alpha | A\\|`].join('\n'));
+    expect(rows).toEqual([['alpha', String.raw`A\\`]]);
+  });
+
   test('an indented table keeps its header cells over their columns', () => {
     const { headers, rows } = parseTableContent(
       ['  | Name | Value |', '  | --- | --- |', '  | alpha | 1 |'].join('\n'),

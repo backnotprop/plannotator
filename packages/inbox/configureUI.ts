@@ -53,6 +53,8 @@ configurePlannotatorUI({
   // On a phone the selection toolbar sits below the selection, clear of iOS's own edit menu, inside the screen,
   // with thumb-sized buttons (utils/touchToolbarPlacement).
   touchSelectionToolbar: true,
+  // The hidden `?touch-select=new|today` switch for the second way to select with a finger (off by default).
+  touchSelectionAddressSwitch: true,
   // Hover cards for issue, PR and MR links: the server fetches with this computer's gh or glab, and Bitbucket Cloud
   // pull requests with the review app's Bitbucket token (ref-cards.ts). Given up after REF_CARD_READ_MS (the card then shows what the Inbox knows), so no read holds a connection for good.
   refCardBitbucket: true,

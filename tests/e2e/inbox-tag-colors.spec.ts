@@ -221,3 +221,53 @@ test('a vivid pick on the square gives a row clearly stronger than a calm tag’
   }
   expect(world.errors).toEqual([]);
 });
+
+test('beside an open thread, a tagged row’s hover buttons cut no word: the tag and the time they cover go whole and come back', async () => {
+  const { page, threads } = world;
+  await page.emulateMedia({ colorScheme: 'light' });
+  await rowButton(page, threads.calm).click();
+  const row = rowButton(page, threads.vivid);
+  // Three lines beside the thread: the tag's name sits on line 1, just before the time.
+  const tag = row.locator('.ib-l1 > .ib-rtag');
+  await expect(tag).toHaveText('Onboarding');
+  // Where the tag sits in its row, and the row in its group, never on the page: headless Chromium's "blocks
+  // notifications" line can arrive above the list at any moment (it waits for the load's one-time offers to settle)
+  // and push every row down about 124 px. A hover moving anything still changes these.
+  const place = () =>
+    page.evaluate((id) => {
+      const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
+      const r = rw.getBoundingClientRect();
+      const t = rw.querySelector('.ib-l1 > .ib-rtag')!.getBoundingClientRect();
+      const group = rw.closest('[role="group"]')!.getBoundingClientRect();
+      return {
+        tag: { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height },
+        row: { x: r.x, y: r.y - group.y, width: r.width, height: r.height },
+      };
+    }, threads.vivid);
+  const before = await place();
+  await row.hover();
+  const buttons = page.locator(`[data-row="${threads.vivid}"] > .ib-racts`);
+  await expect(buttons.locator('[data-row-archive]')).toBeVisible();
+  // Nothing on line 1 that the buttons cover is drawn under them: each piece is gone whole or ends before them.
+  const cut = await page.evaluate((id) => {
+    const rw = document.querySelector(`.ib-lbody [data-row="${id}"]`)!;
+    const left = rw.querySelector('.ib-racts')!.getBoundingClientRect().left;
+    return [...rw.querySelectorAll('.ib-l1 > *')]
+      .filter((el) => {
+        const style = getComputedStyle(el);
+        return style.visibility !== 'hidden' && style.opacity !== '0' && el.getBoundingClientRect().right > left;
+      })
+      .map((el) => el.className);
+  }, threads.vivid);
+  expect(cut, 'line 1 pieces drawn under the buttons').toEqual([]);
+  await expect(tag).toHaveCSS('opacity', '0');
+  // Nothing moved, and the row still says its tag.
+  expect(await place()).toEqual(before);
+  await expect(row).toHaveAccessibleName(/Onboarding/);
+  // The pointer leaves: the buttons go and the tag and the time are back.
+  await page.mouse.move(5, 890);
+  await expect(buttons).toHaveCount(0);
+  await expect(tag).toHaveCSS('opacity', '1');
+  await expect(row.locator('.ib-l1 > .ib-t')).toBeVisible();
+  expect(world.errors).toEqual([]);
+});

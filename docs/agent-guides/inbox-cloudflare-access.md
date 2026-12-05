@@ -3,7 +3,7 @@
 Opt-in reach for the Inbox and for `--cloudflare-access` sessions through the person's own Cloudflare account (Tunnel + Access), for people who do not use Tailscale. It follows the tailnet's model: one owner gets everything, and nobody else gets in. Off and invisible until `plannotator inbox cloudflare-access setup` runs. Bun only: the Inbox has no Pi twin, and Pi sessions have no `--cloudflare-access` (they have no `--tailscale` either).
 
 **Files.**
-- `packages/shared/inbox/cf-access.ts`: settings (config.json `inboxCloudflareAccess`, `PLANNOTATOR_INBOX_CF_ACCESS`), Host, edge headers, the door's `Sec-Fetch-Site` rule.
+- `packages/shared/inbox/cf-access.ts`: machine state in `state.json` (#3779; loaded merged into config `inboxCloudflareAccess`, `PLANNOTATOR_INBOX_CF_ACCESS`), Host, edge headers, the door's `Sec-Fetch-Site` rule.
 - `cf-access-verify.ts`: the token check.
 - `cf-access-door.ts`: session registrations and routing.
 - `door-base-shim.ts`: the base for a session page.
@@ -47,7 +47,7 @@ After the checks, `Cf-*`, `Tailscale-*`, `X-Forwarded-*`, `Plannotator-Door*` an
 **Setup, teardown, tunnel.**
 - `setup` checks for `cloudflared` first (otherwise the install hint and nothing is touched). It verifies the token and finds the account, the zone and the Zero Trust team domain. It checks both hostnames for DNS and Access-app conflicts before editing Cloudflare resources. It then creates the one-time-PIN provider, the tunnel (token to `<dataDir>/cloudflare-access/tunnel-token`, 0600), the ingress (Host pinned for each name, `http_status:404` fallback) and the Access app (24 h, PIN only, one allow policy for the typed e-mail), and only then the two proxied CNAMEs. The ids go to config with `on: false`.
 - The outside checks (a recording listener on the port, its own `cloudflared`) send to each name: no login (it must redirect to the team), a forged token, a forged cookie and a wrong Host. Any 2xx, any Plannotator-marked answer, or anything reaching the recorder keeps it off. Only then is `on: true` set and the running Inbox told.
-- `teardown` turns it off, then deletes both DNS records, the app, the tunnel's connections and the tunnel, in that order; it stops at the first refusal and is safe to re-run. `--local-only` lists what is left.
+- `teardown` turns it off, then deletes both DNS records, the app, the tunnel's connections and the tunnel, in that order; it stops at the first refusal and is safe to re-run. `--local-only` lists what is left. Successful removal records `inboxCloudflareAccess: null` in this machine's `state.json`, so a copy synced into `config.json` later cannot turn it back on, and removes an older copy from `config.json` (it names the deleted tunnel, so an older version reading it would try to start it). Setting up again replaces the local removal marker.
 - `cloudflared tunnel --no-autoupdate run` gets `TUNNEL_TOKEN` in its environment, restarts with backoff (1 s doubling to 60 s, reset after a minute up), and reads its health from `cloudflared`'s own `/ready` on a `--metrics 127.0.0.1:<free port>` listener, with the "Registered tunnel connection" log line as a fallback (`cf-ready.ts`). A failed outside check names what was seen (the status code and where a no-login visit went, or `cloudflared`'s last log line) and what to check.
 - State: `inbox.json` `cloudflare_access` (`inbox status`, `--json`), Settings.
 

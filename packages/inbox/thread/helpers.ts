@@ -52,6 +52,28 @@ export function topVisibleMessage(body: HTMLElement | null): string | null {
 }
 
 /**
+ * Shift+J / Shift+K (Thread.tsx): focus the next or previous message head (or the middle fold) in the thread's view
+ * (`body`), from the one holding focus, else from the first whose top is in view.
+ */
+export function moveMessageFocus(body: HTMLElement | null, step: 1 | -1): void {
+  if (!body) return;
+  const heads = [...body.querySelectorAll<HTMLElement>('[data-fold-head]')];
+  if (heads.length === 0) return;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const home = active?.closest('[data-message-article], [data-middle-fold]') ?? null;
+  let index = body.contains(active) ? heads.findIndex((h) => h === active || (home !== null && h.closest('[data-message-article], [data-middle-fold]') === home)) : -1;
+  if (index < 0) {
+    const top = body.getBoundingClientRect().top;
+    index = heads.findIndex((h) => h.getBoundingClientRect().top >= top) - (step === 1 ? 1 : 0);
+  }
+  const next = heads[Math.max(0, Math.min(heads.length - 1, index + step))];
+  if (next) {
+    next.focus({ preventScroll: true });
+    next.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
+/**
  * "Today, 9:12 AM" or "Oct 3, 9:12 AM": a moment in the thread's meta line. A dated day goes through `dateTime`, so
  * the locale joins its day and time its own way ("12月1日 11:03", never "12月1日, 11:03"); English reads as before.
  * `now` and `locale`: tests pin them; absent, the clock and the runtime's locale.

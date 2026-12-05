@@ -391,9 +391,10 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
       const b = button.getBoundingClientRect();
       const pin = rw.querySelector('[data-pin-mark]')!.getBoundingClientRect();
       const hit = (x: number, y: number) => button.contains(document.elementFromPoint(x, y));
-      return { gap: b.left - pin.right, painted: hit(b.left + 2, (b.top + b.bottom) / 2) && hit((b.left + b.right) / 2, (b.top + b.bottom) / 2) && hit(b.right - 2, (b.top + b.bottom) / 2) };
+      // The row's actions (Archive, Snooze, Mark read) all start right of the pin.
+      return { gap: rw.querySelector('.ib-racts')!.getBoundingClientRect().left - pin.right, painted: hit(b.left + 2, (b.top + b.bottom) / 2) && hit((b.left + b.right) / 2, (b.top + b.bottom) / 2) && hit(b.right - 2, (b.top + b.bottom) / 2) };
     }, pins.short);
-    expect(wide.gap, 'Mark read starts right of the pin').toBeGreaterThan(0);
+    expect(wide.gap, 'the actions start right of the pin').toBeGreaterThan(0);
     expect(wide.painted, 'Mark read is on top across its width').toBe(true);
     await page.screenshot({ path: join(proofDir, 'wide-hover-mark-read.png') });
 

@@ -32,7 +32,7 @@ import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './a
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
-import { parseAnnotateView, type AnnotateView } from '@plannotator/core/config-types';
+import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, type AnnotateView, type FirstRunSeen } from '@plannotator/core/config-types';
 export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
 
 /** Single conventional comment label entry stored in config.json */
@@ -203,6 +203,8 @@ export interface PlannotatorConfig {
   conventionalLabels?: CCLabelConfig[] | null;
   /** null = explicitly cleared (use defaults), undefined = not set */
   quickLabels?: QuickLabelConfig[] | null;
+  /** The one-time dialogs seen (#1052; machine state, in state.json): saveFirstRunSeen, packages/ui/utils/firstRunSeen.ts. */
+  firstRunSeen?: FirstRunSeen;
   /**
    * Where the annotate-mode Agent TUI docks: "left" (the historic default),
    * "right", or "hidden" to keep it out of the layout until the user opens it
@@ -397,6 +399,15 @@ export interface PlannotatorConfig {
    */
   inboxTool?: boolean | Partial<Record<InboxToolHost, boolean>>;
   /**
+   * The stdio command the Inbox writes as each agent's `plannotator-inbox`
+   * entry, in place of `<this CLI> inbox mcp`: a wrapper that starts
+   * `plannotator inbox mcp` itself (a sandbox, a devcontainer, Nix, or an app
+   * that hosts the agents). Argv of 1 to 4 strings, the first an absolute
+   * path (parseInboxMcpCommand). PLANNOTATOR_INBOX_MCP_COMMAND wins over this
+   * key. Unset or invalid: `<this CLI> inbox mcp`.
+   */
+  inboxMcpCommand?: string[];
+  /**
    * The Plannotator Inbox's one-line reminder at session start
    * (INBOX_REMINDER_TEXT), on the hosts that register `plannotator_inbox`
    * (the Claude Code mod, Pi, OpenCode), set in this file or by the Inbox's Settings → Agents: `true` / `false`
@@ -417,7 +428,8 @@ export interface PlannotatorConfig {
    * The Plannotator Inbox's browser notifications, set from the Inbox page
    * (its one-time ask and its Settings), kept here rather than in the page's
    * localStorage so they survive the Inbox moving to another port (another
-   * origin). `enabled`: notify at all (unset: on). `dismissed`: the person answered the ask with "Not now". `allowedOrigin`:
+   * origin). `enabled` / `dismissed` are settings (config.json); `allowedOrigin`
+   * is machine state (state.json). `enabled`: notify at all (unset: on). `dismissed`: the person answered the ask with "Not now". `allowedOrigin`:
    * the page origin where the person last turned them on, so a page on a new
    * port asks again with "The Inbox moved to a new address".
    */
@@ -538,9 +550,10 @@ export interface PlannotatorConfig {
    * (approval "inbox-agent-grid"). `decisionMode`: the old place of Decision
    * mode's switch, now `inboxDecisionMode`; read only as its fallback
    * (`inboxDecisionModeOn`), never written. `coordinator`: this computer's
-   * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one.
+   * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
+   * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -953,6 +966,13 @@ export interface PlannotatorConfig {
    * when the Inbox starts. Default: none (nothing may frame it).
    */
   inboxFrameAncestors?: string[];
+  /**
+   * Exact HTTPS origins with DNS hosts that may frame the Inbox, merged with
+   * inboxFrameAncestors. No IP literals, wildcards, paths or credentials.
+   * Applies only to the window's own port, never the tailnet or device door.
+   * Config only, read once at start. Default: none.
+   */
+  inboxFrameAncestorsRemote?: string[];
   gitlabHosts?: string[];
   /**
    * Launch agents from the Inbox (New message's "New session" rows;
@@ -1231,11 +1251,14 @@ function getStatePath(): string {
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
   "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
-  "inboxNoteSectionsKept", "inboxSidebarConnectOff",
+  "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess", "firstRunSeen",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
-/** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`). */
-const MACHINE_STATE_FIELDS: Readonly<Record<string, readonly string[]>> = { inboxSound: ["dialogDueFor", "dialogShownFor"] };
+/** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`, `inboxNotifications.enabled` / `dismissed`). */
+const MACHINE_STATE_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  inboxSound: ["dialogDueFor", "dialogShownFor"],
+  inboxNotifications: ["allowedOrigin"],
+};
 
 function pickFields(value: Record<string, unknown>, fields: readonly string[], keep: boolean): Record<string, unknown> | undefined {
   return withoutUndefined(Object.fromEntries(Object.entries(value).filter(([field]) => fields.includes(field) === keep)));
@@ -1352,6 +1375,8 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | launch                                  | stamps per campaign: shown anywhere stays shown                         |
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
+ * | inboxCloudflareAccess                   | state.json wins (one machine's tunnel/app/zone)                         |
+ * | firstRunSeen                            | per dialog: the higher counted version, else state.json's               |
  */
 function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState: unknown): unknown {
   const a = plainRecord(fromConfig);
@@ -1367,6 +1392,10 @@ function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState
     const vb = recordVersion(b, none);
     if (va !== undefined && vb !== undefined && va !== vb) return va > vb ? a : b;
   }
+  if (key === "inboxCloudflareAccess") {
+    return Object.keys(b).length > 0 ? b : a;
+  }
+  if (key === "firstRunSeen") return mergeFirstRunSeen(parseFirstRunSeen(a) ?? {}, parseFirstRunSeen(b) ?? {});
   const merged = mergeStamps(a, b) as Record<string, unknown>;
   if (key === "inboxTour") merged.notify_again = b.notify_again;
   if (key === "inboxAgentNotes") merged.auto = b.auto;
@@ -1403,17 +1432,35 @@ function soundDialog(fromConfig: Record<string, unknown>, fromState: Record<stri
   return order > 0 ? { dialogDueFor: due } : { dialogShownFor: shown };
 }
 
+/**
+ * One key's machine-state fields from both files.
+ * `inboxSound`: soundDialog compares version strings.
+ * Other keys (e.g. `inboxNotifications.allowedOrigin`): state.json's field wins, falling back to config.json's.
+ */
+function mergeMachineFields(key: string, fromConfig: Record<string, unknown>, fromState: Record<string, unknown>): Record<string, unknown> {
+  if (key === "inboxSound") return soundDialog(fromConfig, fromState);
+  return withoutUndefined({ ...fromConfig, ...fromState }) ?? {};
+}
+
 /** config.json's settings with state.json's machine state merged in (mergeMachineRecord). */
 function withMachineState(config: Record<string, unknown>, state: Record<string, unknown>): PlannotatorConfig {
   const merged: Record<string, unknown> = { ...config };
   for (const key of MACHINE_STATE_KEYS) {
+    // An explicit local removal must not revive another machine's legacy tunnel.
+    if (key === "inboxCloudflareAccess" && state[key] === null) {
+      delete merged[key];
+      continue;
+    }
     if (state[key] !== undefined) merged[key] = config[key] === undefined ? state[key] : mergeMachineRecord(key, config[key], state[key]);
   }
   for (const [key, fields] of Object.entries(MACHINE_STATE_FIELDS)) {
     const saved = plainRecord(state[key]);
     if (!saved) continue;
     const kept = plainRecord(config[key]) ?? {};
-    merged[key] = withoutUndefined({ ...pickFields(kept, fields, false), ...soundDialog(pickFields(kept, fields, true) ?? {}, saved) });
+    merged[key] = withoutUndefined({
+      ...pickFields(kept, fields, false),
+      ...mergeMachineFields(key, pickFields(kept, fields, true) ?? {}, saved),
+    });
   }
   return merged as PlannotatorConfig;
 }
@@ -1846,6 +1893,28 @@ export function saveConfigIf(decide: (current: PlannotatorConfig) => Partial<Pla
   return saveConfigLocked(decide);
 }
 
+/**
+ * `POST /api/config`'s `firstRunSeen` (#1052): the one-time dialogs a browser saw, added to the ones kept (never
+ * replacing them: another browser's stay). Nothing well-formed, or nothing new: nothing is written. False only when a
+ * write did not land.
+ */
+export function saveFirstRunSeen(value: unknown): boolean {
+  const incoming = parseFirstRunSeen(value);
+  if (!incoming) return true;
+  try {
+    return saveConfigIf((current) => {
+      const kept = parseFirstRunSeen(current.firstRunSeen) ?? {};
+      // Per dialog the higher version seen stays (mergeFirstRunSeen): an older install never undoes a newer one's.
+      const next = mergeFirstRunSeen(kept, incoming);
+      if (Object.entries(next).every(([key, seen]) => kept[key] === seen)) return null;
+      return { firstRunSeen: next };
+    }) !== "failed";
+  } catch (e) {
+    process.stderr.write(`[plannotator] Warning: could not save the dialogs seen: ${e}\n`);
+    return false;
+  }
+}
+
 function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: PlannotatorConfig) => Partial<PlannotatorConfig> | null)): "saved" | "declined" | "failed" {
   let lockPath: string | null = null;
   let locked = false;
@@ -1907,8 +1976,12 @@ function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: Plannot
     for (const key of MACHINE_STATE_KEYS) {
       if (!(key in partial)) continue;
       stateNamed = true;
-      state[key] = (partial as Record<string, unknown>)[key];
-      merged[key] = (current as Record<string, unknown>)[key];
+      const value = (partial as Record<string, unknown>)[key];
+      // Cloudflare Access removed: its tunnel, app and DNS records are gone from the account, so a copy in
+      // config.json names deleted resources and goes too (older versions reading config.json then see it off).
+      const cfRemoved = key === "inboxCloudflareAccess" && value === undefined;
+      state[key] = cfRemoved ? null : value;
+      merged[key] = cfRemoved ? undefined : (current as Record<string, unknown>)[key];
     }
     for (const [key, fields] of Object.entries(MACHINE_STATE_FIELDS)) {
       if (!(key in partial)) continue;
@@ -1916,6 +1989,8 @@ function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: Plannot
       const par = (partial as Record<string, unknown>)[key];
       const cur = plainRecord((current as Record<string, unknown>)[key]);
       const parFields = plainRecord(par);
+      // The saved record replaces state.json's fields, as it replaces config.json's settings: every writer saves from
+      // loadConfig's merged view, and a field it leaves out is dropped (the sound dialog's claim drops `dialogDueFor`).
       state[key] = parFields && pickFields(parFields, fields, true);
       if (parFields || par === undefined) {
         // The settings fields from the save, each in its place; config.json's own dialog fields kept.
@@ -1972,6 +2047,7 @@ export function getServerConfig(
   conventionalComments?: boolean;
   conventionalLabels?: CCLabelConfig[] | null;
   quickLabels?: QuickLabelConfig[] | null;
+  firstRunSeen?: FirstRunSeen;
   agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
   agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
@@ -1995,6 +2071,7 @@ export function getServerConfig(
   const agentToolEnv = parseAgentToolEnv();
   const agentToolHost = agentToolHostOf(agentToolIntegration);
   const annotateView = parseAnnotateView(cfg.annotateView);
+  const firstRunSeen = parseFirstRunSeen(cfg.firstRunSeen);
   return {
     displayName: cfg.displayName,
     diffOptions: cfg.diffOptions,
@@ -2013,6 +2090,7 @@ export function getServerConfig(
     ...(cfg.conventionalComments !== undefined && { conventionalComments: cfg.conventionalComments }),
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
+    ...(firstRunSeen && { firstRunSeen }),
     ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
     ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
       cfg.agentTerminalDefaultAgent !== "" && {
@@ -2575,6 +2653,66 @@ export function parseInboxToolEnv(env: NodeJS.ProcessEnv = process.env): boolean
 }
 
 /**
+ * An Inbox MCP command (`inboxMcpCommand`, PLANNOTATOR_INBOX_MCP_COMMAND) as it
+ * must be: 1 to 4 non-empty strings with no control characters, the first an
+ * absolute path. Anything else: null.
+ */
+export function parseInboxMcpCommand(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4) return null;
+  if (!value.every((word) => typeof word === "string" && word !== "" && !/[\u0000-\u001f\u007f]/.test(word))) return null;
+  return isAbsolute(value[0]) ? [...value] : null;
+}
+
+/**
+ * The PLANNOTATOR_INBOX_MCP_COMMAND override: a JSON array of strings
+ * (`["/opt/wrap/bin/inbox", "--sandbox"]`), or one absolute path on its own
+ * (`/opt/wrap/bin/inbox`, spaces and all). Unset, empty or invalid: undefined
+ * (it does not decide).
+ */
+export function parseInboxMcpCommandEnv(env: Readonly<Record<string, string | undefined>> = process.env): string[] | undefined {
+  const raw = env.PLANNOTATOR_INBOX_MCP_COMMAND?.trim();
+  if (!raw) return undefined;
+  let value: unknown = [raw];
+  if (raw.startsWith("[")) {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      value = null;
+    }
+  }
+  const command = parseInboxMcpCommand(value);
+  if (!command) warnInvalidInboxMcpCommand("PLANNOTATOR_INBOX_MCP_COMMAND", raw);
+  return command ?? undefined;
+}
+
+/** Each invalid Inbox MCP command is said once per process, on one line; it is then ignored. */
+const warnedInvalidInboxMcpCommands = new Set<string>();
+function warnInvalidInboxMcpCommand(source: string, value: unknown): void {
+  const shown = (JSON.stringify(value) ?? String(value)).slice(0, 300);
+  if (warnedInvalidInboxMcpCommands.has(`${source} ${shown}`)) return;
+  warnedInvalidInboxMcpCommands.add(`${source} ${shown}`);
+  process.stderr.write(
+    `[plannotator] Warning: ignoring ${source} ${shown}: expected a list of 1 to 4 strings whose first is an absolute path${source.startsWith("PLANNOTATOR_") ? ", or one absolute path" : ""}\n`,
+  );
+}
+
+/**
+ * The command that replaces `<this CLI> inbox mcp` in the agents' entries, and
+ * where it comes from: PLANNOTATOR_INBOX_MCP_COMMAND → config.inboxMcpCommand.
+ * Null: neither is set (or valid), so the Inbox writes its own command.
+ */
+export function resolveInboxMcpCommand(
+  config: PlannotatorConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { command: string[]; source: "env" | "config" } | null {
+  const fromEnv = parseInboxMcpCommandEnv(env);
+  if (fromEnv) return { command: fromEnv, source: "env" };
+  const fromConfig = parseInboxMcpCommand(config.inboxMcpCommand);
+  if (!fromConfig && config.inboxMcpCommand !== undefined) warnInvalidInboxMcpCommand("config.json inboxMcpCommand", config.inboxMcpCommand);
+  return fromConfig ? { command: fromConfig, source: "config" } : null;
+}
+
+/**
  * `inboxTool` with `changes` applied, for saving. Every per-host entry already
  * there is kept, a host this version does not know included (a newer
  * Plannotator's), so saving one switch never drops another's. One boolean for
@@ -2880,6 +3018,7 @@ export const EXPERIMENTAL_FEATURES = {
   grid: "grid",
   swarm: "swarm",
   coordinator: "coordinator",
+  "thread-pane": "threadPane",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

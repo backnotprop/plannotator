@@ -563,24 +563,32 @@ export interface ReviewImageSideSize {
   bytes: number;
   width?: number;
   height?: number;
+  /** On the `new` side only: byte-for-byte the `old` side (the card shows one picture, "contents unchanged"). */
+  same?: true;
 }
 
 export type ReviewImageSizes = Record<string, Partial<Record<DiffSide, ReviewImageSideSize>>>;
 
-async function sideSize(request: Pick<ReviewImageRequest, "signal" | "readSide">, entry: PatchFileEntry, side: DiffSide): Promise<ReviewImageSideSize | null> {
+async function sideSize(request: Pick<ReviewImageRequest, "signal" | "readSide">, entry: PatchFileEntry, side: DiffSide): Promise<{ size: ReviewImageSideSize; bytes?: Uint8Array } | null> {
   const sidePath = side === "old" ? entry.oldPath : entry.newPath;
   if (!sidePath) return null;
   try {
     validateFilePath(sidePath);
     const read = await request.readSide(side, entry.newPath ?? sidePath, entry.oldPath, MAX_REVIEW_IMAGE_PREVIEW_BYTES, request.signal);
-    if (read.kind === "too-large") return { bytes: read.size };
+    if (read.kind === "too-large") return { size: { bytes: read.size } };
     if (read.kind !== "ok") return null;
     const contentType = sniffImageContentType(read.bytes);
     const dims = contentType ? readImageDimensions(read.bytes, contentType) : null;
-    return { bytes: read.bytes.byteLength, ...(dims ? { width: dims.width, height: dims.height } : {}) };
+    return { size: { bytes: read.bytes.byteLength, ...(dims ? { width: dims.width, height: dims.height } : {}) }, bytes: read.bytes };
   } catch {
     return null;
   }
+}
+
+function sameBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
+  if (!a || !b || a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 export const REVIEW_IMAGE_SIZES_BUDGET_MS = 250;
@@ -600,7 +608,8 @@ export async function collectReviewImageSizes(source: ReviewImageSizesSource): P
   await Promise.all(
     eligibleImageEntries(source.patch).map(async (entry) => {
       const [old, next] = await Promise.all([sideSize(source, entry, "old"), sideSize(source, entry, "new")]);
-      if (old || next) sizes[entry.path] = { ...(old ? { old } : {}), ...(next ? { new: next } : {}) };
+      const same = sameBytes(old?.bytes, next?.bytes);
+      if (old || next) sizes[entry.path] = { ...(old ? { old: old.size } : {}), ...(next ? { new: same ? { ...next.size, same: true as const } : next.size } : {}) };
     }),
   );
   return sizes;
