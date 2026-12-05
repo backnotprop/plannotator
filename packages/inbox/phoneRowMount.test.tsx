@@ -225,6 +225,18 @@ test.skipIf(!hasDom)('a row Show lights far down is drawn and lit', async () => 
   expectFocusOn(lit, 'the lit row');
 });
 
+test.skipIf(!hasDom)('↓ on the last row drawn moves to the next row, drawn for it; End draws every row and goes to the last', async () => {
+  draw({ phone: true });
+  const key = (el: Element, k: string) => act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })));
+  const last = rowEl(`msg_${FIRST_ROWS - 1}`)!;
+  act(() => last.focus());
+  key(last, 'ArrowDown');
+  expectFocusOn(rowEl(`msg_${FIRST_ROWS}`), 'the row after the last one drawn');
+  key(document.activeElement!, 'End');
+  expect(drawnIds().length).toBe(N);
+  expectFocusOn(rowEl(`msg_${N - 1}`), 'the last row');
+});
+
 test.skipIf(!hasDom)('Select all picks all 1,000 threads, not only the rows drawn', () => {
   draw({ phone: true });
   act(() => void rowEl('msg_0')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));

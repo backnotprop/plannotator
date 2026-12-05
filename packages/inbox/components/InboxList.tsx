@@ -727,7 +727,7 @@ export function InboxList(props: InboxListProps) {
     handle: (event: KeyboardEvent) => {
       const body = bodyRef.current;
       if (!body) return;
-      if (move === 'last') mount.all(); // End reaches the last row on a phone too, every row drawn first.
+      if (move === 'last') mount.all(); else mount.near(keyTarget(event)?.getAttribute('data-thread-id')); // A phone draws the rows a key moves to first.
       // ↓ ↑ stop on the groups' headers too; Home End go to the first or last thread (listKeys.ts).
       const key = move === 'next' ? 'down' : move === 'previous' ? 'up' : move;
       const next = listKeyTarget(body, keyTarget(event), key);

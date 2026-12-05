@@ -51,6 +51,8 @@ export interface PhoneRowMount {
   fold(key: string): void;
   /** Every run drawn whole, now (End). */
   all(): void;
+  /** The rows past `id` drawn, now (↓, J: the next row is there to move to). */
+  near(id: string | null | undefined): void;
 }
 
 export function usePhoneRowMount({ body, on, open, paused, scope }: {
@@ -90,23 +92,24 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
     if (state.scope !== scope) setState({ scope, counts: Object.fromEntries(raised) });
     else raise(raised, false);
   });
+  const reveal = useCallback((ids: Iterable<string>) => {
+    const want = new Set(ids);
+    const next = new Map<string, number>();
+    for (const [key, run] of drawn.current) {
+      let last = -1;
+      run.forEach((id, i) => {
+        if (want.has(id)) last = i;
+      });
+      if (last >= 0) next.set(key, last + 1 + AROUND);
+    }
+    raise(next, true);
+  }, [raise]);
   useLayoutEffect(() => {
     const el = body.current;
     if (!el || !live) return;
-    reveals.set(el, (ids) => {
-      const want = new Set(ids);
-      const next = new Map<string, number>();
-      for (const [key, run] of drawn.current) {
-        let last = -1;
-        run.forEach((id, i) => {
-          if (want.has(id)) last = i;
-        });
-        if (last >= 0) next.set(key, last + 1 + AROUND);
-      }
-      raise(next, true);
-    });
+    reveals.set(el, reveal);
     return () => void reveals.delete(el);
-  }, [body, live, raise]);
+  }, [body, live, reveal]);
   const more = useCallback((key: string, from: number, rows: number) => raise(new Map([[key, from + Math.max(MORE_ROWS, rows)]]), true), [raise]);
   return {
     rows(key, items, idOf, draw) {
@@ -133,6 +136,9 @@ export function usePhoneRowMount({ body, on, open, paused, scope }: {
     all() {
       if (!live) return;
       raise(new Map([...drawn.current].map(([key, run]) => [key, run.length])), true);
+    },
+    near(id) {
+      if (live && id) reveal([id]);
     },
   };
 }
