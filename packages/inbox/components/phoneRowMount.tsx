@@ -36,6 +36,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { makeRowEstimate } from './phoneRowEstimate';
 
 /** The rows a run draws at first: about six screens of phone rows (70 to 90 px each on an 844 px screen). */
 export const FIRST_ROWS = 60;
@@ -152,6 +153,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
    * step a frame, the view kept at its growing end, to the last row. Any scroll up, touch or wheel ends it at once.
    */
   let pinned = false;
+  const estimate = makeRowEstimate();
   const undrawn = () => [...runs.values()].some((run) => run.n < run.ids.length);
   /**
    * The view went up from where it was left and is no longer at the end: the person scrolled up (the indicator, a key).
@@ -190,6 +192,9 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     // A scroll up whose event has not come yet: the view is not pulled back to the end.
     if (pinned && leftEnd(root)) pinned = false;
     const view = now.paused ? null : root.getBoundingClientRect();
+    // Rows not on screen yet take the height the rows in view measure, so rows drawn now and rows first brought into
+    // view do not change the list's height (phoneRowEstimate.ts).
+    if (view && view.height > 0 && estimate.note(root, view)) lastTop = root.scrollTop; // The list's own scroll.
     let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
     let rows = 0;
