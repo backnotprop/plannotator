@@ -10,13 +10,13 @@
  * - `stale`: nothing moved in it for three hours (Grid's `GRID_STALE_MS`) while not finished and not waiting.
  *
  * `stopped` (its agent stopped, by the person or the coordinator), `running` and `unknown` are never news. Each state
- * has a `key`, what made it so (the oldest open question's time, the newest agent message, the failure's time, the last
+ * has a `key`, what made it so (the newest question still waiting, the newest agent message, the failure's time, the last
  * movement), so one state is told once and a new one (a new question, a new turn ended) is told again. A coordinator's
  * own words in a thread (a `tell`, an Inbox note) are not movement.
  */
 import { INBOX_HOST_NAMES, isInboxNote, type InboxRun } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "./coordinator-types";
-import { doingOf, listLineOf, stateOf, threadName, type CoordinatorThreadIn } from "./coordinator-view";
+import { doingOf, listLineOf, questionId, stateOf, threadName, type CoordinatorThreadIn } from "./coordinator-view";
 import type { CoordinatorRecapState, CoordinatorWatchChange, CoordinatorWatchThread } from "./coordinator-watch-words";
 import { GRID_STALE_MS } from "./grid";
 
@@ -77,7 +77,9 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
   if (t.stopped || run?.state === "stopped" || run?.state === "clone_cancelled") return read("stopped", run?.since ?? "");
   const line = listLineOf(t, now);
   if (line.state === "needs_person" || (run && WAITING.has(run.state))) {
-    return read("needs_person", t.row?.waiting_since ?? run?.since ?? "", { kind: "needs_person", asks: line.question });
+    // Its newest question still waiting: the person answering an older one is not news; a new one is.
+    const newest = (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []).filter((q) => q.state === "open" || q.state === "picked").at(-1);
+    return read("needs_person", newest ? questionId(newest) : (t.row?.waiting_since ?? run?.since ?? ""), { kind: "needs_person", asks: line.question });
   }
   const { doing } = doingOf(t);
   if (!(run && RUNNING.has(run.state)) && doing !== "working" && (doing === "idle" || doing === "ended" || t.row?.session_ended === true)) {

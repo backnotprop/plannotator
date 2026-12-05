@@ -20,7 +20,7 @@ const PERSON = { kind: "person" } as const;
 
 type Msg = { id: string; seq: number; author: object; body: string; created_at: string; questions?: object[]; coordinator_note?: object };
 const message = (id: string, seq: number, author: object, body: string, hoursAgo: number, extra: Partial<Msg> = {}): Msg => ({ id, seq, author, body, created_at: at(hoursAgo), ...extra });
-const openQuestion = (messageId: string) => ({ message_id: messageId, key: "q1", kind: "single", prompt: "Round half up or half even?", state: "open", answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null });
+const openQuestion = (messageId: string, state = "open") => ({ message_id: messageId, key: "q1", kind: "single", prompt: "Round half up or half even?", state, answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null });
 const threadOf = (messages: Msg[]): InboxThread => ({ thread_id: "msg_led", project: { name: "ledger" }, subject: null, thread_name: "Ledger rounding bug", messages: messages.map((m) => ({ thread_id: "msg_led", ...m })) }) as unknown as InboxThread;
 const rowOf = (extra: Partial<InboxListRow> = {}): InboxListRow =>
   ({
@@ -46,12 +46,18 @@ const run = (state: InboxRun["state"], extra: Partial<InboxRun> = {}) => ({ stat
 function held(messages: Msg[], more: Partial<CoordinatorThreadIn> = {}, row: Partial<InboxListRow> = {}): CoordinatorThreadIn {
   return { entry: entry(), thread: threadOf(messages), row: rowOf(row), owner: { host: "codex", session: "ses_worker" }, agent: agentIn("idle"), agentHere: true, steps: null, ...more };
 }
-const asking = (waitingSince: string) => held([message("msg_led", 1, PERSON, "Fix it.", 5), message("msg_q", 2, AGENT, "Which rounding?", 1, { questions: [openQuestion("msg_q")] })], {}, { waiting_since: waitingSince, questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 } as unknown as InboxListRow["questions"] });
+/** Asking the person: the questions in `ids` (oldest first; the first one answered when `firstAnswered`). */
+const asking = (ids: string[] = ["msg_q"], firstAnswered = false) =>
+  held(
+    [message("msg_led", 1, PERSON, "Fix it.", 5), ...ids.map((id, i) => message(id, i + 2, AGENT, "Which rounding?", 1, { questions: [openQuestion(id, firstAnswered && i === 0 ? "sent" : "open")] }))],
+    {},
+    { waiting_since: at(1), questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 } as unknown as InboxListRow["questions"] },
+  );
 
 describe("what a held thread is now", () => {
   test("each state the watch tells, and the ones it never does", () => {
-    const needs = coordinatorWatchRead(asking(at(1)), null, NOW);
-    expect([needs.state, needs.key, needs.change]).toEqual(["needs_person", at(1), { kind: "needs_person", asks: "Round half up or half even?" }]);
+    const needs = coordinatorWatchRead(asking(), null, NOW);
+    expect([needs.state, needs.key, needs.change]).toEqual(["needs_person", "msg_q/q1", { kind: "needs_person", asks: "Round half up or half even?" }]);
 
     const failed = coordinatorWatchRead(held([message("msg_led", 1, PERSON, "Fix it.", 1)]), run("failed", { cause: "codex is not signed in" }), NOW);
     expect([failed.state, failed.change]).toEqual(["failed", { kind: "failed", why: "codex is not signed in" }]);
@@ -83,11 +89,13 @@ describe("what a held thread is now", () => {
 });
 
 describe("news: each state told once", () => {
-  const needs = coordinatorWatchRead(asking(at(1)), null, NOW);
-  test("never told: news; told this state for the same reason: not; a new question (another key): news again", () => {
+  const needs = coordinatorWatchRead(asking(["msg_q1", "msg_q2"]), null, NOW);
+  test("never told: news; told this state for the same reason: not; a new question: news again; an older one answered: not", () => {
     expect(coordinatorWatchNews(needs, null)).toBe(true);
-    expect(coordinatorWatchNews(needs, { state: "needs_person", key: at(1), at: at(0.5) })).toBe(false);
-    expect(coordinatorWatchNews(coordinatorWatchRead(asking(at(0.2)), null, NOW), { state: "needs_person", key: at(1), at: at(0.5) })).toBe(true);
+    const told = { state: "needs_person", key: needs.key, at: at(0.5) };
+    expect(coordinatorWatchNews(needs, told)).toBe(false);
+    expect(coordinatorWatchNews(coordinatorWatchRead(asking(["msg_q1", "msg_q2", "msg_q3"]), null, NOW), told)).toBe(true);
+    expect(coordinatorWatchNews(coordinatorWatchRead(asking(["msg_q1", "msg_q2"], true), null, NOW), told)).toBe(false);
     // Running or stopped are never news, whatever was told before.
     expect(coordinatorWatchNews(coordinatorWatchRead(held([], { stopped: true }), run("stopped"), NOW), { state: "needs_person", key: "x", at: at(1) })).toBe(false);
   });

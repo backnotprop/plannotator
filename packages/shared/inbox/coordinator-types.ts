@@ -15,7 +15,7 @@ export interface InboxCoordinatorThread {
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state
-   * (`CoordinatorWatchState`) and what made it that state (`key`: the oldest open question's time, the newest agent
+   * (`CoordinatorWatchState`) and what made it that state (`key`: the newest question still waiting, the newest agent
    * message, the failure), so the same state is told once and a new one is told again.
    */
   told?: { state: string; at: string; key?: string } | null;
