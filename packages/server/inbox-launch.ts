@@ -2723,7 +2723,7 @@ ${result.text}`);
       if (target.choice?.effort && lists && !lists.efforts.includes(target.choice.effort)) {
         const message =
           lists.efforts.length === 0
-            ? `${host.name} takes no ${lists.effort_word.toLowerCase()} from the Inbox. Nothing was sent.`
+            ? `${host.name} has no ${lists.effort_word.toLowerCase()} level to set from the Inbox. Nothing was sent.`
             : `${host.name} takes ${lists.effort_word.toLowerCase()} ${lists.efforts.join(", ")}. Nothing was sent.`;
         throw new InboxError("validation_error", message, { field: "to.launch.effort" });
       }

@@ -11,8 +11,9 @@
  * - Replying to Run 1 delivers to Run 1's session (and reloads it via `session/load` after Stop).
  * - Run 2 stops the idle Run 1 process, starts a fresh `vibe-acp` in the same thread, delivers Run 2's prompt to Run 2's
  *   session, and refuses a reply to Run 1 (`routine_run_ended`).
- * - A `mistral-vibe` routine with `effort` fails cleanly ("Vibe takes no thinking from the Inbox.") instead of a broken
- *   empty list message.
+ * - An effort for Vibe is refused with "Vibe has no thinking level to set from the Inbox. Nothing was sent." (New
+ *   message), and a `mistral-vibe` routine with `effort` fails with that sentence less "Nothing was sent.", instead of a
+ *   broken empty list message.
  * - Stop and Delete during an active Vibe routine run cancel and stop the `vibe-acp` process.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -280,6 +281,12 @@ describe("Mistral Vibe routines", () => {
       { kind: "person" },
     );
     const { message } = await t.scheduled.runNow(record.id, { kind: "person" });
-    expect(message.scheduled_run?.failed).toBe("Vibe takes no thinking from the Inbox.");
+    // A run's thread already says the run didn't start, so it drops New message's "Nothing was sent."
+    expect(message.scheduled_run?.failed).toBe("Vibe has no thinking level to set from the Inbox.");
+    const refused = t.launch.target({ launch: { agent: "mistral-vibe", project_id: t.project.id, effort: "high" } })!;
+    await expect(t.launch.prepare(refused, { name: "Effort test", body: "Say hi.", resolveProject: async () => t.project })).rejects.toMatchObject({
+      code: "validation_error",
+      message: "Vibe has no thinking level to set from the Inbox. Nothing was sent.",
+    });
   });
 });
