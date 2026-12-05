@@ -180,6 +180,26 @@ describe.if(hasDom)("a list row's hover actions", () => {
     expect(calls.menu).toEqual([[ids.asked, 'archive']]);
   });
 
+  test("the clock's menu holds the buttons while the pointer goes to it, and they go when it closes", async () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()));
+    hover(rowButton(el, ids.read));
+    act(() => button(el, ids.read, 'data-row-snooze')!.click());
+    await settle(50);
+    expect(document.querySelector(`[data-row-menu="${ids.read}"]`)).not.toBeNull();
+    // The pointer leaves the row for the menu (twice: the pointer's and the mouse's boundary events).
+    unhover(wrapper(el, ids.read));
+    expect(names(el, ids.read)).toEqual(['Archive', 'Snooze', 'Mark unread']);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await settle(50);
+    expect(document.querySelector(`[data-row-menu="${ids.read}"]`)).toBeNull();
+    // Focus went back to the row (the menu's close): blur it, as a click elsewhere would.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(names(el, ids.read)).toEqual([]);
+  });
+
   test('a Tab from the focused row reaches the first action by name, and focus draws them with no pointer', () => {
     const { store, ids } = seed();
     const { el } = drawList(inboxListSections(store.listRows()));

@@ -3,7 +3,7 @@
  * marks, its hover action. Moved out of InboxList.tsx unchanged so the Agents view's one-line row (agentsView/) draws
  * them the same.
  */
-import { createContext, useContext, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { createContext, useContext, useState, type Dispatch, type PointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice } from '../letterMarks';
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
@@ -408,11 +408,12 @@ export function ClipText({ className, text }: { className: string; text: string 
   );
 }
 
-/** The row the pointer is on now (`RowWithAction`): at most one row holds actions for the pointer. */
-interface PointedRow {
-  drop: () => void;
-}
-let pointedRow: PointedRow | null = null;
+/** The row the pointer is on now (`RowWithAction`), known by its state's setter: at most one row holds actions for the pointer. */
+let pointedRow: Dispatch<SetStateAction<number>> | null = null;
+/** What draws a row's actions (`RowWithAction`'s one state): the pointer on it, focus in it, a menu the pointer opened. */
+const HOVER = 1;
+const FOCUS = 2;
+const HELD = 4;
 
 /**
  * A row and its quiet hover actions (RowHoverActs.tsx): Archive and Snooze where the row's menu offers them, and its
@@ -459,30 +460,27 @@ export function RowWithAction({
   // rows; none of them holds a button it does not show). A touch never draws them: on iPadOS a tap's hover that makes
   // a button appear takes the tap (rowActionTouch.test.ts), and a phone's row has its swipe. A press already down
   // (a pen's first touch, a drag) draws nothing either: a button drawn under it would take its click.
-  const [hover, setHover] = useState(false);
-  const [focus, setFocus] = useState(false);
-  const me = useRef<PointedRow | null>(null);
-  me.current ??= { drop: () => setHover(false) };
-  const unpoint = () => {
-    setHover(false);
-    if (pointedRow === me.current) pointedRow = null;
-  };
-  // No effect per row: a row gone while pointed leaves `pointedRow` a drop that does nothing, until the next row.
-  // Focus a touch gave (Chromium focuses a tapped button, after the lift) draws nothing: with the tap's `:hover` that
-  // sticks on a touch screen that also hovers, the buttons would stay up. Reset when focus leaves the row.
-  const touched = useRef(false);
+  // ONE hook and no effect per row (rowWatchers.test.tsx counts them): the flags. A row gone while pointed leaves
+  // `pointedRow` a setter that does nothing, until the next row.
+  const [on, setOn] = useState(0);
   // A menu opened while the pointer was on the row (the clock's Snooze times, a right-click) keeps them drawn until
-  // it closes, as it keeps the row's hover fill (`data-menu`).
-  const keep = useRef(false);
-  if (hover) keep.current = true;
-  else if (!menu) keep.current = false;
-  const pointed = (event: PointerEvent<HTMLDivElement>) => {
-    if (hover || picking || event.buttons !== 0 || !opensTips(event)) return;
-    // One row is pointed at: the one before lets its actions go, even if it never heard the pointer leave.
-    if (pointedRow && pointedRow !== me.current) pointedRow.drop();
-    pointedRow = me.current;
-    setHover(true);
+  // it closes, as it keeps the row's hover fill (`data-menu`): the pointer leaving then holds them.
+  if (on & HELD && !menu) setOn(on & ~HELD);
+  const unpoint = () => {
+    setOn((f) => (f & FOCUS) | (f & (HOVER | HELD) && menu ? HELD : 0));
+    if (pointedRow === setOn) pointedRow = null;
   };
+  const pointed = (event: PointerEvent<HTMLDivElement>) => {
+    if (on & HOVER || picking || event.buttons !== 0 || !opensTips(event)) return;
+    // One row is pointed at: the one before lets its actions go, even if it never heard the pointer leave.
+    if (pointedRow && pointedRow !== setOn) pointedRow((f) => f & ~HOVER);
+    pointedRow = setOn;
+    setOn((f) => (f | HOVER) & ~HELD);
+  };
+  // Focus a touch gave (Chromium focuses a tapped button, after the lift) draws nothing: with the tap's `:hover` that
+  // sticks on a touch screen that also hovers, the buttons would stay up. The press is marked on the element
+  // (`data-touch-focus`, no state), cleared when focus leaves the row or a key is pressed in it.
+  const TOUCH = 'data-touch-focus';
   return (
     <div
       className="ib-rw"
@@ -497,21 +495,21 @@ export function RowWithAction({
       // pointerleave then), or none at all: the row lets its actions go on either, and on the next row's entry.
       onMouseLeave={unpoint}
       onPointerDown={(event) => {
-        touched.current = event.pointerType === 'touch';
+        event.currentTarget.toggleAttribute(TOUCH, event.pointerType === 'touch');
       }}
-      onFocus={() => {
-        if (!touched.current) setFocus(true);
+      onFocus={(event) => {
+        if (!event.currentTarget.hasAttribute(TOUCH)) setOn((f) => f | FOCUS);
       }}
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-        touched.current = false;
-        setFocus(false);
+        event.currentTarget.removeAttribute(TOUCH);
+        setOn((f) => f & ~FOCUS);
       }}
       onKeyDown={(event) => {
         // A key on a row a touch focused: the keyboard's now.
-        if (touched.current) {
-          touched.current = false;
-          setFocus(true);
+        if (event.currentTarget.hasAttribute(TOUCH)) {
+          event.currentTarget.removeAttribute(TOUCH);
+          setOn((f) => f | FOCUS);
         }
         // Tab from the row onto its first action (focus fix 1): the actions show only while the row has keyboard focus,
         // and focus leaves the row before it reaches them, so the browser's own Tab finds them gone and drops
@@ -536,7 +534,7 @@ export function RowWithAction({
       }}
     >
       {children}
-      {(hover || focus || (menu && keep.current)) && !picking && (
+      {((on & (HOVER | FOCUS)) !== 0 || (menu && (on & HELD) !== 0)) && !picking && (
         <RowHoverActs
           row={row}
           label={rowLabel(row, titleOf(row))}
