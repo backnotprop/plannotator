@@ -7,6 +7,10 @@
 </p>
 
 <p align="center">
+  <sub>本文为社区翻译，最新内容以英文版 <a href="README.md">README</a> 为准。</sub>
+</p>
+
+<p align="center">
   <strong>批注所需一应俱全，随时掌握智能体的工作进展</strong><br/>
   <strong>Inbox 界面 • 产物 • 代码审阅</strong><br/>
   <sub>为计划、规格说明、Markdown、HTML 和其他交互式产物添加批注。审阅差异和 PR。向智能体发送反馈。</sub>
@@ -53,8 +57,6 @@ Plannotator 是面向 AI 编程智能体的本地浏览器审阅界面，支持 
 
 为计划、规格说明、消息、HTML 添加批注，然后将反馈发送给智能体。
 
-<p><strong>演示：</strong> <a href="https://youtu.be/XqFun9XCXPw">使用 Pi 审阅计划</a></p>
-
 </td>
 <td width="60%">
 
@@ -69,6 +71,8 @@ Plannotator 是面向 AI 编程智能体的本地浏览器审阅界面，支持 
 
 审阅本地更改或远程 PR。在差异上发表评论、提出代码建议。你的评论会返回给智能体。支持 Git、GitButler、Jujutsu（`jj`）、Perforce（`p4`）、GitHub 和 GitLab。
 
+对于较大的更改，可以发起[引导式审阅](https://plannotator.ai/code-review#guided-review)：智能体会将差异按章节整理，最重要的内容排在最前面。
+
 </td>
 <td width="60%">
 
@@ -78,25 +82,19 @@ Plannotator 是面向 AI 编程智能体的本地浏览器审阅界面，支持 
 </tr>
 </table>
 
-<p align="center">
-  <sub><strong>内置 AI：</strong>就正在审阅的任何内容向 AI 提问，<br/>或发起 AI 审阅，将评论添加到差异中。</sub>
-</p>
-
-## 为 HTML 产物添加批注
-
-<p align="center">
-  <img src=".github/assets/html.webp" alt="为渲染后的 HTML 产物添加批注" width="720" />
-</p>
-
 ## Plannotator Inbox
 
 <p align="center">
   <a href="https://plannotator.ai/inbox/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.webp" />
-      <img src=".github/assets/inbox-light.webp" alt="Plannotator Inbox：多个智能体的对话按所需处理事项分组，列表旁打开了一个问题及其附带的截图" width="720" />
+      <img src=".github/assets/inbox-light.webp" alt="桌面端和手机上的 Plannotator Inbox：多个智能体的对话按所需处理事项分组，列表旁打开了一个带图片选项的问题，手机上显示一个附带图表的问题" width="720" />
     </picture>
   </a>
+</p>
+
+<p align="center">
+  <a href="https://plannotator.ai/assets/inbox-film.mp4"><strong>观看演示</strong></a> · <a href="https://plannotator.ai/inbox/">了解 Inbox</a> · <a href="https://plannotator.ai/docs/reference/inbox/">文档</a>
 </p>
 
 Plannotator Inbox 是一个本地窗口：智能体继续工作的同时，可以在这里给你留下消息、问题、文件和引导式审阅。点击即可回答问题，也可以为文件添加批注，有空时按下 Send（发送）。在此期间，智能体会话无需保持打开；你的回复会返回到提出问题的会话。
@@ -105,7 +103,7 @@ Plannotator Inbox 是一个本地窗口：智能体继续工作的同时，可�
 plannotator inbox
 ```
 
-Claude Code、Pi 和 OpenCode 通过 Plannotator 插件连接，你的回复会作为它们的下一轮消息到达。其他智能体均可使用 `plannotator inbox mcp` 通过 MCP 接入，智能体可阅读 `plannotator inbox --help` 了解用法。[观看演示](https://plannotator.ai/assets/inbox-film.mp4) · [了解 Inbox](https://plannotator.ai/inbox/) · [文档](https://plannotator.ai/docs/reference/inbox/)
+Claude Code、Pi 和 OpenCode 通过 Plannotator 插件连接，你的回复会作为它们的下一轮消息到达。其他智能体均可使用 `plannotator inbox mcp` 通过 MCP 接入，智能体可阅读 `plannotator inbox --help` 了解用法。
 
 ## Herdr Annotate：终端中的 Plannotator
 
@@ -125,6 +123,41 @@ herdr plugin install plannotator/herdr-annotate
 
 希望独立使用？[Plannotator TUI](https://github.com/plannotator/plannotator-tui) 提供文档审阅能力，无需 Herdr 即可运行：`brew install plannotator/tap/plannotator-tui`。
 
+## HTML 产物、运行中的网站和引导式审阅
+
+<table>
+<tr>
+<td width="40%" valign="middle">
+
+### 为 HTML 产物和运行中的网站添加批注
+
+为渲染后的 HTML 文件或本机上运行的任何网站添加批注。本地地址会通过本地代理实时打开你的应用：你在真实页面上发表评论，热重载照常工作。
+
+`plannotator annotate http://localhost:5173`
+
+</td>
+<td width="60%">
+
+<img src=".github/assets/html.webp" alt="为渲染后的 HTML 产物添加批注" width="100%" />
+
+</td>
+</tr>
+<tr>
+<td width="40%" valign="middle">
+
+### 引导式审阅
+
+在代码审阅中，按下 **Guide**（或 `Cmd/Ctrl+Shift+G`），智能体会将差异按章节整理：先是更改的核心，然后是它带来的影响，最后是衔接部分。每个章节都会在真实差异旁附上一段简短概述。你在那里留下的评论会与审阅中的其他内容一起返回给智能体。[了解引导式审阅](https://plannotator.ai/code-review#guided-review)
+
+</td>
+<td width="60%">
+
+<img src=".github/assets/guided-review.webp" alt="引导式审阅的一个章节：左侧是更改概述，右侧是可批注的差异" width="100%" />
+
+</td>
+</tr>
+</table>
+
 ---
 
 ## 命令
@@ -134,11 +167,11 @@ herdr plugin install plannotator/herdr-annotate
 ### 批注
 
 ```
-/plannotator-annotate README.md                  # 本地 Markdown 文件
-/plannotator-annotate src/                       # 浏览文件夹中的文件并添加批注
-/plannotator-annotate https://docs.rs/…          # 获取任意 URL 的内容并添加批注
-/plannotator-annotate report.html --render-html  # 按原样渲染 HTML，不进行转换
-/plannotator-last                                # 为智能体的最后一条消息添加批注
+/plannotator-annotate README.md                  # Local markdown file
+/plannotator-annotate src/                       # Browse and annotate files in a folder
+/plannotator-annotate https://docs.rs/…          # Fetch and annotate any URL
+/plannotator-annotate report.html --render-html  # Render HTML as-is instead of converting
+/plannotator-last                                # Annotate the agent's last message
 ```
 
 想用一份真实文档试试？将[产品需求文档模板及填写示例](https://docs.plannotator.ai/templates/product-requirements-document)复制为 Markdown 即可。
@@ -146,11 +179,11 @@ herdr plugin install plannotator/herdr-annotate
 ### 代码审阅
 
 ```
-/plannotator-review                    # 审阅尚未提交的更改
-/plannotator-review <github-pr-url>    # 审阅 GitHub pull request
-/plannotator-review <gitlab-mr-url>    # 审阅 GitLab merge request
-plannotator review --gitbutler         # 审阅活动的 GitButler 工作区
-plannotator review --patch-file reading.diff # 审阅调用方提供的静态 unified diff
+/plannotator-review                    # Review uncommitted changes
+/plannotator-review <github-pr-url>    # Review a GitHub pull request
+/plannotator-review <gitlab-mr-url>    # Review a GitLab merge request
+plannotator review --gitbutler         # Review an active GitButler workspace
+plannotator review --patch-file reading.diff # Review a static caller-supplied unified diff
 ```
 
 GitButler 用户可以审阅整个工作区、单个堆栈或单个分支层。参见 [GitButler 工作流指南](https://docs.plannotator.ai/open-source/workflows/gitbutler)。
@@ -162,62 +195,37 @@ GitButler 用户可以审阅整个工作区、单个堆栈或单个分支层。�
 ### CLI
 
 ```
-plannotator sessions                   # 列出活动的 Plannotator 会话
-plannotator sessions --open 1          # 在浏览器中重新打开会话
-plannotator archive                    # 以只读方式浏览已保存的计划决策
+plannotator sessions                   # List active Plannotator sessions
+plannotator sessions --open 1          # Reopen a session in the browser
+plannotator archive                    # Browse saved plan decisions read-only
 ```
 
 ---
 
-## 隐私与网络行为
+## 内置 AI
 
-Plannotator 不收集使用遥测或分析数据。计划、差异、批注、草稿、历史记录和配置默认保留在本地。
-
-计划审阅、批注、归档、分享门户和代码审阅界面每次加载时，都会向 GitHub 检查最新的 Plannotator 版本。此请求不发送计划或审阅内容，也不会向 Plannotator 项目所有者提供使用分析数据，但 GitHub 会收到一次普通请求。目前没有关闭版本检查的设置。本地 Git 代码审阅还可以通过 `git ls-remote` 查询已配置的 `origin`，以检测默认分支和过时的比较基准；此查询不会发送本地差异。远程查询会在打开审阅、页面加载差异、切换差异类型或基准（包括点击“Diff out of date &middot; Refresh”按钮），以及按下 Fetch 时运行；它从不定时运行，因此闲置的审阅页面不会发起网络调用。可以通过 `plannotator review --no-git-remote-check`、`PLANNOTATOR_GIT_REMOTE_CHECK=0`，或在 `~/.plannotator/config.json` 中设置 `{ "gitRemoteCheck": false }` 来完全关闭这项远程查询；此时比较目标仅来自本地引用，且不会出现“behind GitHub”横幅。
-
-只有网络功能需要内容时，内容才会离开本地工作流：
-
-- URL 批注会获取所请求的网站；对于公开页面，默认通过 Jina Reader 获取，禁用 Jina 或 Jina 不可用时则直接获取。
-- GitHub 和 GitLab 审阅使用你已认证的 CLI 和 Git 远程仓库获取 PR 或 MR 数据。
-- Ask AI 和审阅智能体会将所选问题及相关的计划、文档、仓库或差异上下文发送到你配置的服务提供方。当 Ask AI 由打开 Plannotator 的智能体会话回答时（“Ask this session”），问题会发送给该会话。
-- 分享会将完整链接发送给你用于传递它的接收者或服务。加密短链接会将密文上传到粘贴服务。
-- Workspaces 是独立的托管产品，因此开源应用的本地存储模式不适用于放入其中的内容。
-
-[隐私政策](https://plannotator.ai/privacy)说明了这些边界，以及托管网站和候补名单的数据处理方式。
+就正在审阅的任何内容向 AI 提问，或发起 AI 审阅，将评论添加到差异中。
 
 ---
 
-## 链接分享
+## 分享
 
-开源版异步链接分享为保持兼容仍然可用，但正转入弃用支持阶段。Workspaces 是团队分享的主要发展方向。目前尚未公布移除日期。
+以链接形式发送计划。队友为它添加批注后，你可以导入他们的反馈，交给你的智能体。
 
-<p align="center">
-  <a href="https://room.plannotator.ai/">
-    <img src=".github/assets/sharing.png" alt="带有上传选项的分享门户" width="720" />
-  </a>
-</p>
-
-<p align="center">
-  <sub>旧版链接分享演示：<a href="https://room.plannotator.ai/">room.plannotator.ai</a></sub>
-</p>
+小型分享直接保存在链接本身中。大型分享会在上传前加密，并在 7 天后过期。任何获得完整链接的人都能读取内容。设置 `PLANNOTATOR_SHARE=disabled` 可以关闭分享。[分享的工作原理](https://docs.plannotator.ai/open-source/workflows/sharing)
 
 <p align="center">
   <a href="https://plannotator.ai/workspaces">
-    <img src=".github/assets/workspaces-cta.svg" alt="Workspaces 是团队分享的发展方向。加入候补名单。" height="44" />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/workspaces-dark.png" />
+      <img src=".github/assets/workspaces-light.png" alt="Plannotator Workspaces：多个光标在同一个共享空间中协作" width="720" />
+    </picture>
   </a>
 </p>
 
-将计划分享给队友，他们就可以自行添加批注。导入他们的反馈后，即可直接发送给你的智能体。
-
-**小型 Markdown 分享**会压缩到 URL 片段中。浏览器向分享门户发送的请求不包含该片段，但片段本身未加密。任何获得完整链接的人或消息服务都能读取分享内容。门户主机仍会收到普通请求的元数据。
-
-**大型 Markdown 和原始 HTML 分享**使用短链接服务。分享载荷在上传前通过 AES-256-GCM 加密，服务器仅存储密文，密钥保留在 URL 片段中，不会在粘贴请求中发送。任何获得完整链接的人都能解密。托管的粘贴内容会在 7 天后过期。
-
-其模式与 [PrivateBin](https://privatebin.info/) 相同。粘贴服务支持[自行托管](https://docs.plannotator.ai/open-source/workflows/sharing)。
-
-设置 `PLANNOTATOR_SHARE=disabled` 可以完全关闭分享功能。
-
-[Workspaces](https://plannotator.ai/workspaces) 是托管式团队协作的主要途径。
+<p align="center">
+  面向团队：<a href="https://plannotator.ai/workspaces"><strong>加入 Workspaces 候补名单</strong></a>
+</p>
 
 ---
 
@@ -235,7 +243,7 @@ curl -fsSL https://plannotator.ai/install.sh | bash
 irm https://plannotator.ai/install.ps1 | iex
 ```
 
-安装程序从 GitHub Releases 下载二进制文件。完整安装还可能访问 GitHub，以解析发布版本并获取智能体文件；访问 Ataraxy-Labs/sem，以获取可选的 `sem` 配套程序；以及访问 npm，以获取 Pi、所选的额外技能或托管的智能体终端运行时。通过 `--version` 固定版本只会跳过 GitHub API 的版本解析，仍然会下载发布文件。完整的网络边界见[隐私政策](https://plannotator.ai/privacy)。
+安装程序从 GitHub Releases 下载二进制文件。完整安装还可能访问 GitHub，以解析发布版本并获取智能体文件，以及访问 npm，以获取 Pi、所选的额外技能或托管的智能体终端运行时。通过 `--version` 固定版本只会跳过 GitHub API 的版本解析，仍然会下载发布文件。完整的网络边界见[隐私政策](https://plannotator.ai/privacy)。
 
 只想安装二进制文件？传入 `--minimal`（或导出 `PLANNOTATOR_MINIMAL=1`），即可仅将 `plannotator` 二进制文件安装到 `~/.local/bin`，跳过所有技能、钩子、斜杠命令和各智能体配置：
 
@@ -257,7 +265,7 @@ curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal
 | **Kiro CLI** | 无需额外操作。技能和一个示例智能体会自动安装。可以尝试 `kiro-cli chat --agent plannotator`。 | [README](apps/kiro-cli/README.md) |
 | **OpenCode** | 将 `"plugin": ["@plannotator/opencode@latest"]` 添加到 `opencode.json`。重启 OpenCode。 | [README](apps/opencode-plugin/README.md) |
 | **Pi** | 跳过安装程序。只需执行 `pi install npm:@plannotator/pi-extension`。使用 `--plan` 启动 Pi，或通过 `/plannotator-plan-mode` 切换。 | [README](apps/pi-extension/README.md) |
-| **T3 Code** | 对于 T3 中的 Claude 对话：运行 `plannotator t3 --help`，并按照其中的两个步骤操作（登录 T3 一次，添加 `--t3` MCP 条目）。随后，你的 Inbox 回复会作为新一轮消息到达对话。 | [README](packages/t3-code/README.md) |
+| **T3 Code** | 对于 T3 中的 Claude 对话：运行 `plannotator t3 --help`，并按照其中的两个步骤操作（登录 T3 一次，添加 `--t3` MCP 条目）。随后，你的 Inbox 回复会作为新一轮消息到达对话。当 T3 在同一台计算机上运行时，T3 中的 Codex 对话也会收到这些回复，无需额外设置。 | [README](packages/t3-code/README.md) |
 
 **更新：** 再次运行安装程序以更新二进制文件和斜杠命令。当 PATH 中存在 `claude` 命令时，它也会更新已安装的 Claude Code 插件（可通过 `--skip-claude-plugin` 跳过）；否则，依次运行 `claude plugin marketplace update plannotator` 和 `claude plugin update plannotator@plannotator`，然后重启 Claude Code（仅刷新 marketplace 不会更新插件）。Pi：执行 `pi update --extensions`（单独执行 `pi update` 只会更新 Pi）。
 
@@ -279,6 +287,9 @@ plannotator uninstall
 plannotator uninstall --purge
 ```
 
+<details>
+<summary>卸载会移除什么、保留什么，以及何时停止</summary>
+
 清除数据时，需要在提示处输入 `purge`。提示会说明数据仅保存在本地：Plannotator 服务器上没有存储这些数据，删除后无法恢复。
 用于自动化时，传入 `--yes`（或 `-y`）；非交互式卸载在未传入该参数时会拒绝运行。使用 `--dry-run` 可以预览可识别的卸载操作，而不作更改。
 宿主集成始终属于卸载范围。如果宿主损坏或不可用，导致无法安全清理，命令会指出造成阻塞的插件管理器或配置，给出准确的手动清理步骤，并在删除二进制文件之前停止。完成清理后重新运行卸载即可。
@@ -292,6 +303,8 @@ plannotator uninstall --purge
 现有路径按文件系统身份进行比较，因此大小写别名、符号链接、硬链接和绑定挂载都无法绕过根目录、主目录及祖先目录检查。
 等待宿主命令完成后、执行同步数据删除代码块之前，系统会重新验证这些身份及所有包含关系保护条件；如果数据目录已被替换，操作会拒绝继续，原数据和替换后的数据均不会被触碰。
 如果专用数据目录是符号链接，请将 `PLANNOTATOR_DATA_DIR` 指向其解析后的目标，再重试。
+
+</details>
 
 如果仅安装了独立 Pi 扩展，且没有 `plannotator` CLI，请使用 `pi remove npm:@plannotator/pi-extension`。
 
@@ -339,9 +352,9 @@ curl -fsSL https://plannotator.ai/install.sh | bash -s -- --version vX.Y.Z
 了解 Plannotator 功能最快的方式，就是现在从智能体中亲自调用它：
 
 ```
-/plannotator-last                   # 为智能体的最后一条回复添加批注
-/plannotator-review                 # 以 PR 风格审阅当前差异
-/plannotator-annotate report.html   # 为任意文件、文件夹或 URL 添加批注
+/plannotator-last                   # annotate the agent's last reply
+/plannotator-review                 # review your current diff, PR-style
+/plannotator-annotate report.html   # annotate any file, folder, or URL
 ```
 
 （大多数智能体中使用斜杠命令；Codex 中使用 `$plannotator-*` 技能，Amp 中使用命令面板。）
@@ -355,25 +368,25 @@ curl -fsSL https://plannotator.ai/install.sh | bash -s -- --version vX.Y.Z
 ### 计划审阅
 
 ```
-智能体调用 ExitPlanMode
-  -> 触发 PermissionRequest 钩子
-  -> 本地服务器从钩子输入读取计划
-  -> 浏览器打开审阅界面
-  -> 你添加批注并批准或拒绝
-  -> 批准：智能体继续执行
-  -> 拒绝：向智能体发送结构化反馈
-  -> 智能体修改计划，计划差异视图显示更改内容
+Agent calls ExitPlanMode
+  -> PermissionRequest hook fires
+  -> Local server reads plan from hook input
+  -> Browser opens with review UI
+  -> You annotate and approve/deny
+  -> Approve: agent proceeds
+  -> Deny: structured feedback sent to agent
+  -> Agent revises, plan diff shows what changed
 ```
 
 ### 代码审阅
 
 ```
-你运行 /plannotator-review
-  -> git diff 捕获更改（或通过 URL 获取 PR）
-  -> 浏览器打开差异查看器
-  -> 为代码行添加批注，暂存或取消暂存文件
-  -> Send feedback：反馈返回到智能体会话
-  -> Approve：发送 "LGTM"
+You run /plannotator-review
+  -> git diff captures changes (or PR fetched by URL)
+  -> Browser opens with diff viewer
+  -> Annotate lines, stage/unstage files
+  -> Send feedback: returned to agent session
+  -> Approve: "LGTM" sent
 ```
 
 ---
@@ -398,7 +411,7 @@ Plannotator 会自动检测 SSH 会话，并切换到固定端口 `19432`。如�
 
 ```bash
 export PLANNOTATOR_REMOTE=1
-export PLANNOTATOR_PORT=9999  # 转发此端口
+export PLANNOTATOR_PORT=9999  # forward this port
 ```
 
 VS Code devcontainer 会自动转发端口（查看 Ports 标签页）。直接使用 SSH 时，将以下内容添加到 `~/.ssh/config`；如果设置了 `PLANNOTATOR_PORT`，请使用对应端口值：
@@ -505,21 +518,21 @@ export PLANNOTATOR_DATA_DIR=~/.local/share/plannotator
 ```bash
 bun install
 
-bun run dev:hook       # 计划审阅服务器
-bun run dev:review     # 代码审阅编辑器
-bun run dev:marketing  # 营销网站（plannotator.ai）
-bun run dev:vscode     # VS Code 扩展（监视模式）
+bun run dev:hook       # Plan review server
+bun run dev:review     # Code review editor
+bun run dev:marketing  # Marketing site (plannotator.ai)
+bun run dev:vscode     # VS Code extension (watch mode)
 ```
 
 ### 构建
 
 ```bash
-bun run build          # 主要构建目标（hook + opencode + dsh）
-bun run build:hook     # 钩子服务器的单文件 HTML
-bun run build:review   # 代码审阅编辑器
-bun run build:opencode # OpenCode 插件
-bun run build:dsh      # DeepSeek Harness 插件
-bun run build:vscode   # VS Code 扩展
+bun run build          # Main targets (hook + opencode + dsh)
+bun run build:hook     # Single-file HTML for the hook server
+bun run build:review   # Code review editor
+bun run build:opencode # OpenCode plugin
+bun run build:dsh      # DeepSeek Harness plugin
+bun run build:vscode   # VS Code extension
 ```
 
 构建顺序很重要。hook 构建会从 `apps/review/dist/` 复制预先构建的 HTML。如果更改了 `packages/ui/`、`packages/editor/` 或 `packages/review-editor/` 中的界面代码，请先重新构建 review 应用：
@@ -538,7 +551,8 @@ claude --plugin-dir ./apps/hook
 
 ```bash
 bun run --cwd apps/review build && bun run build:hook && \
-  bun build apps/hook/server/index.ts --compile --outfile ~/.local/bin/plannotator
+  bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --no-compile-autoload-tsconfig --no-compile-autoload-package-json --outfile ~/.local/bin/plannotator
 ```
 
 
