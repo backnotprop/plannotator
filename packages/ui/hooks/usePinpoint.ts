@@ -19,6 +19,26 @@ const HOLD_RELEASE_CLICK_MS = 800;
 /** A hold's release never seen (the bridge's `HOLD_SWALLOW_MAX_MS`). */
 const HOLD_SWALLOW_MAX_MS = 10000;
 
+/**
+ * Every mounted document's touch-hold start, behind ONE window touchstart
+ * listener (capture): a thread mounts one document per message, so a listener
+ * per document would grow with the thread.
+ */
+const touchStartHandlers = new Set<(e: TouchEvent) => void>();
+const dispatchTouchStart = (e: TouchEvent) => {
+  for (const handler of [...touchStartHandlers]) handler(e);
+};
+function onWindowTouchStart(handler: (e: TouchEvent) => void): () => void {
+  if (touchStartHandlers.size === 0) {
+    window.addEventListener('touchstart', dispatchTouchStart, { capture: true, passive: true });
+  }
+  touchStartHandlers.add(handler);
+  return () => {
+    touchStartHandlers.delete(handler);
+    if (touchStartHandlers.size === 0) window.removeEventListener('touchstart', dispatchTouchStart, true);
+  };
+}
+
 /** Inputs for pointer Pinpoint targeting within one rendered document. */
 export interface UsePinpointOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -167,6 +187,7 @@ export function usePinpoint({
     const handleMouseMove = (e: MouseEvent) => {
       modifierHeld = e.metaKey || e.ctrlKey;
       lastPointer = { clientX: e.clientX, clientY: e.clientY, target: e.target as HTMLElement };
+      watchKeys(true);
       updateHover(e.clientX, e.clientY, e.target as HTMLElement);
     };
 
@@ -181,6 +202,7 @@ export function usePinpoint({
       // Touch has no modifier: a tap on a link follows it, so it gets no hover.
       modifierHeld = false;
       lastPointer = null;
+      watchKeys(false);
       const touch = e.touches[0];
       const target = document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement;
       if (target) updateHover(touch.clientX, touch.clientY, target);
@@ -188,6 +210,7 @@ export function usePinpoint({
 
     const handleMouseLeave = () => {
       lastPointer = null;
+      watchKeys(false);
       clearHover();
     };
 
@@ -199,15 +222,30 @@ export function usePinpoint({
       if (lastPointer) updateHover(lastPointer.clientX, lastPointer.clientY, lastPointer.target);
     };
 
+    // The keys and blur matter only while the pointer is over this document,
+    // so the window listens for them only then: a thread mounts one document
+    // per message, and listeners per message would grow with the thread.
+    let keysWatched = false;
+    const watchKeys = (on: boolean) => {
+      if (on === keysWatched) return;
+      keysWatched = on;
+      if (on) {
+        window.addEventListener('keydown', handleModifierKey);
+        window.addEventListener('keyup', handleModifierKey);
+        window.addEventListener('blur', handleBlur);
+      } else {
+        window.removeEventListener('keydown', handleModifierKey);
+        window.removeEventListener('keyup', handleModifierKey);
+        window.removeEventListener('blur', handleBlur);
+      }
+    };
+
     // Armed: on a screen without hover, theme.css turns off the link callout so
     // a press-and-hold on a link can pin it (the touch hold below).
     container.setAttribute('data-pinpoint-armed', '');
     container.addEventListener('mousemove', handleMouseMove);
     container.addEventListener('mouseleave', handleMouseLeave);
     container.addEventListener('touchstart', handleTouchStart, { passive: true });
-    window.addEventListener('keydown', handleModifierKey);
-    window.addEventListener('keyup', handleModifierKey);
-    window.addEventListener('blur', handleBlur);
 
     return () => {
       observer.disconnect();
@@ -217,9 +255,7 @@ export function usePinpoint({
       container.removeEventListener('mousemove', handleMouseMove);
       container.removeEventListener('mouseleave', handleMouseLeave);
       container.removeEventListener('touchstart', handleTouchStart);
-      window.removeEventListener('keydown', handleModifierKey);
-      window.removeEventListener('keyup', handleModifierKey);
-      window.removeEventListener('blur', handleBlur);
+      watchKeys(false);
     };
   }, [clearHover, isActive, containerRef]);
 
@@ -257,10 +293,12 @@ export function usePinpoint({
       clearTimeout(hold.timer);
       hold.link.removeAttribute('data-pinpoint-link-hold');
       hold = null;
+      syncGesture();
     };
     const endHeld = () => {
       held?.link.removeAttribute('data-pinpoint-link-hold');
       held = null;
+      syncGesture();
     };
     const releaseHeld = () => {
       if (!held || held.released) return;
@@ -283,6 +321,7 @@ export function usePinpoint({
         : null;
       if (!resolved) {
         pending.link.removeAttribute('data-pinpoint-link-hold');
+        syncGesture();
         return;
       }
       held = { link: pending.link, released: false, until: Date.now() + HOLD_SWALLOW_MAX_MS };
@@ -312,6 +351,7 @@ export function usePinpoint({
         link,
         timer: setTimeout(fireHold, LINK_HOLD_PIN_MS),
       };
+      syncGesture();
     };
 
     const handleTouchMove = (e: TouchEvent) => {
@@ -373,28 +413,41 @@ export function usePinpoint({
       e.stopImmediatePropagation();
     };
 
-    window.addEventListener('touchstart', handleTouchStart, { capture: true, passive: true });
-    container.addEventListener('touchmove', handleTouchMove, { capture: true, passive: true });
-    container.addEventListener('touchend', handleTouchEnd, { capture: true, passive: false });
-    container.addEventListener('touchcancel', handleTouchCancel, true);
-    container.addEventListener('contextmenu', handleContextMenu, true);
-    window.addEventListener('scroll', cancelHold, true);
-    window.addEventListener('pointerdown', handlePointerDown, true);
-    window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('click', handleClick, true);
+    // The rest of a gesture's listeners are on only while a hold is in
+    // progress or its release is still owed a swallow (every handler below is
+    // a no-op otherwise), so an idle document holds none of them.
+    let gestureWatched = false;
+    const syncGesture = () => {
+      const on = hold !== null || held !== null;
+      if (on === gestureWatched) return;
+      gestureWatched = on;
+      if (on) {
+        container.addEventListener('touchmove', handleTouchMove, { capture: true, passive: true });
+        container.addEventListener('touchend', handleTouchEnd, { capture: true, passive: false });
+        container.addEventListener('touchcancel', handleTouchCancel, true);
+        container.addEventListener('contextmenu', handleContextMenu, true);
+        window.addEventListener('scroll', cancelHold, true);
+        window.addEventListener('pointerdown', handlePointerDown, true);
+        window.addEventListener('keydown', handleKeyDown, true);
+        window.addEventListener('click', handleClick, true);
+      } else {
+        container.removeEventListener('touchmove', handleTouchMove, true);
+        container.removeEventListener('touchend', handleTouchEnd, true);
+        container.removeEventListener('touchcancel', handleTouchCancel, true);
+        container.removeEventListener('contextmenu', handleContextMenu, true);
+        window.removeEventListener('scroll', cancelHold, true);
+        window.removeEventListener('pointerdown', handlePointerDown, true);
+        window.removeEventListener('keydown', handleKeyDown, true);
+        window.removeEventListener('click', handleClick, true);
+      }
+    };
+
+    const stopTouchStart = onWindowTouchStart(handleTouchStart);
 
     return () => {
+      stopTouchStart();
       cancelHold();
       endHeld();
-      window.removeEventListener('touchstart', handleTouchStart, true);
-      container.removeEventListener('touchmove', handleTouchMove, true);
-      container.removeEventListener('touchend', handleTouchEnd, true);
-      container.removeEventListener('touchcancel', handleTouchCancel, true);
-      container.removeEventListener('contextmenu', handleContextMenu, true);
-      window.removeEventListener('scroll', cancelHold, true);
-      window.removeEventListener('pointerdown', handlePointerDown, true);
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('click', handleClick, true);
     };
   }, [clearHover, containerRef]);
 
