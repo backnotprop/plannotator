@@ -4,6 +4,7 @@ import { GRILL_ME_NOTE_TEXT, isGrillMeSkill } from './grill-me';
 import { createRoutineSkill } from './create-routine-skill';
 import { INBOX_BUILTIN_SKILL_ROOT, inboxReviewSkill } from './inbox-review';
 import { pictureItSkill } from './picture-it-skill';
+import { swarmSkill } from './swarm-skill';
 import { inboxSkillNoteSection, type SkillBlockAudience } from './skill-reference-block';
 import { renderSkillReferencesBlock, type SkillCatalogEntry, type SkillExportContent } from './skill-references-render';
 
@@ -48,6 +49,6 @@ export function inboxBuiltinSkillContent(ref: SkillCatalogEntry, diagrams: boole
   if (ref.root !== INBOX_BUILTIN_SKILL_ROOT) return undefined;
   const skill = ref.name === DIAGRAM_SKILL.name
     ? DIAGRAM_SKILL
-    : inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name) ?? canvasSkill(ref.name, threadId);
+    : inboxReviewSkill(ref.name, { diagrams }) ?? createRoutineSkill(ref.name) ?? pictureItSkill(ref.name) ?? canvasSkill(ref.name, threadId) ?? swarmSkill(ref.name);
   return skill ? { content: skill.body, truncated: false, dir: '', path: '' } : undefined;
 }

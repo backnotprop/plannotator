@@ -386,7 +386,7 @@ jobs:
 
       - name: Compile the binary
         run: >-
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       - name: Get the shard plan
@@ -406,7 +406,7 @@ jobs:
       - name: Run the update specs on a release-numbered binary
         if: matrix.shard == 1
         run: |
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-bunfig \
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
             --define '__CLI_VERSION__="0.28.10"' --outfile .local/plannotator-0.28.10
           PLANNOTATOR_E2E_RELEASE_BINARY="$PWD/.local/plannotator-0.28.10" \
             bunx playwright test -c tests/e2e/playwright.config.ts inbox-update-notice inbox-updates.spec

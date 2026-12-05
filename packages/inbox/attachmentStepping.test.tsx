@@ -565,9 +565,9 @@ test.skipIf(!hasDom)('on a linked thread the inline drawing and old pane read th
     expect(reads).toEqual([sent(first.id), sent(next.id), sent(first.id)]);
     const oldInline = host.querySelector(`[data-inline-diagram-attachment="${first.id}"]`)!;
     // The native review block loads lazily inside Suspense.
-    for (let i = 0; i < 30 && !oldInline.querySelector('[data-native-latest]'); i++) await settle();
-    expect(oldInline.textContent).toContain('Open latest');
-    expect(host.querySelector(`[data-inline-diagram-attachment="${next.id}"]`)?.textContent).not.toContain('Open latest');
+    // In a thread the drawing is a poster: no controls on it; "Open latest" is in the drawing opened large.
+    for (let i = 0; i < 30 && !oldInline.querySelector('[data-diagram-expand]'); i++) await settle();
+    expect(oldInline.textContent).not.toContain('Open latest');
     await act(async () => oldInline.querySelector<HTMLButtonElement>('[data-diagram-expand]')!.click());
     const expanded = document.querySelector('[data-diagram-popout]')!;
     const openLatest = (element: Element) => [...element.querySelectorAll('button')].find((button) => button.textContent === 'Open latest');

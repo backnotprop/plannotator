@@ -1,6 +1,6 @@
 {
   "name": "plannotator",
-  "version": "0.29.12",
+  "version": "0.29.18",
   "private": true,
   "description": "Interactive Plan Review for Claude Code - annotate plans visually, share with team, automatically send feedback",
   "author": "backnotprop",
@@ -62,7 +62,7 @@
     "@pierre/diffs": "1.7.2",
     "diff": "^8.0.4",
     "dockview-react": "^5.2.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "marked": "^17.0.6",
     "sonner": "^2.0.8"
   },
@@ -78,12 +78,13 @@
   },
   "overrides": {
     "lodash-es": "4.18.1",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "sharp": "0.35.5",
     "source-map-js": "1.2.2",
     "proxy-addr": "2.0.8",
     "katex": "^0.19.0",
-    "nanoid": "3.3.20"
+    "nanoid": "3.3.20",
+    "cross-spawn": "7.1.2"
   },
   "patchedDependencies": {
     "@opencode-ai/sdk@1.19.3": "patches/@opencode-ai%2Fsdk@1.19.3.patch",

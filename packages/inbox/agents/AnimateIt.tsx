@@ -3,7 +3,7 @@ import { isInboxMarkFace } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { openComposer } from '../compose/openComposer';
 import { keepAgentFace, type AgentFaceRef } from './agentFaces';
-import { ANIMATE_THREAD_NAME, animatePrompt } from './animatePrompt';
+import { ANIMATE_PROJECT_THREAD_NAME, ANIMATE_THREAD_NAME, animatePrompt } from './animatePrompt';
 import type { FaceSources } from './FaceFan';
 import { useAgentFaceSources } from './faceArtLoad';
 import { isAgentFace, isOwnFace, type AgentFace } from './faceChoices';
@@ -17,6 +17,14 @@ export const ANIMATE_WORDS = {
   undo: 'Use the original',
   failed: 'Couldn’t reach the Inbox. Nothing was sent; try again.',
 } as const;
+
+/** A project whose icon is animated: its id, folder and name, and how a face is kept as its icon ("Use the original"). */
+export interface AnimateProject {
+  id: string;
+  root?: string | null;
+  name: string;
+  keep: (face: AgentFace) => unknown;
+}
 
 /** A step on a poor link never spins for ever: past this it says so, and the button is back. */
 const STEP_MS = 20_000;
@@ -82,9 +90,10 @@ const isOurs = (face: AgentFace) => !isOwnFace(face) && !isSetFace(face) && !isI
  * (packages/server/inbox-icon-animate.ts) and opens New message filled in (compose/openComposer.ts): the words
  * (animatePrompt.ts), the picture attached, To open on the running agents and "New <agent> session". The person sends
  * it. The agent's hand-back changes this icon in every window by itself; a picture an agent handed back offers "Use the
- * original" in its place.
+ * original" in its place. `project`: the same for a project's icon (components/ProjectIconDialog.tsx), in place of an
+ * agent: the request names the project, and its words name it (animatePrompt.ts).
  */
-export function AnimateIt({ agent, face, onDone, beforeStart }: { agent: AgentFaceRef; face: AgentFace; onDone: () => void; beforeStart?: () => void }) {
+export function AnimateIt({ agent, project, face, onDone, beforeStart, compact = false }: { agent?: AgentFaceRef; project?: AnimateProject; face: AgentFace; onDone: () => void; beforeStart?: () => unknown; compact?: boolean }) {
   const originals = useAnimatedOriginals();
   const original = isOwnFace(face) ? originals.get(face.slice(4)) : undefined;
   const back = original && (!isOwnFace(original) || ownFaceShows(original)) ? original : null;
@@ -100,33 +109,37 @@ export function AnimateIt({ agent, face, onDone, beforeStart }: { agent: AgentFa
     if (busy || !source) return;
     setBusy(true);
     setFailed(false);
-    beforeStart?.();
     try {
+      // A project's previewed icon is kept first: its hand-back is taken only while the project shows it.
+      if ((await beforeStart?.()) === false) throw new Error('not kept');
       const ref = typeof agent === 'string' ? { id: agent, session: agent, continues: [] as string[] } : agent;
-      const sessions = [...new Set([ref.session, ...(ref.continues ?? [])].filter((id): id is string => !!id && id !== ref.id))];
+      const sessions = ref ? [...new Set([ref.session, ...(ref.continues ?? [])].filter((id): id is string => !!id && id !== ref.id))] : [];
       const [picture, answer] = await within(
         Promise.all([
           fetch(source.src).then((r) => {
             if (!r.ok) throw new Error(String(r.status));
             return r.blob();
           }),
-          inboxApi.askIconAnimate({ icon: source.icon, agent: ref.id, sessions }),
+          inboxApi.askIconAnimate(project ? { icon: source.icon, project: project.id } : { icon: source.icon, agent: ref!.id, sessions }),
         ]),
       );
       if (typeof answer.request !== 'string') throw new Error('no request');
-      const file = new File([picture], `agent-icon.${EXT[picture.type] ?? 'png'}`, { type: picture.type });
+      const file = new File([picture], `${project ? 'project' : 'agent'}-icon.${EXT[picture.type] ?? 'png'}`, { type: picture.type });
       onDone();
-      openComposer({ subject: ANIMATE_THREAD_NAME, body: animatePrompt(answer.request), files: [file], to: 'pick' });
+      // A project's message is that project's (To's order, the no-agent line), whatever thread is open.
+      const about = project ? { project: { id: project.id, root: project.root ?? null, name: project.name } } : {};
+      openComposer({ subject: project ? ANIMATE_PROJECT_THREAD_NAME : ANIMATE_THREAD_NAME, body: animatePrompt(answer.request, project?.name), files: [file], to: 'pick', ...about });
     } catch {
       setFailed(true);
       setBusy(false);
     }
   };
 
+  // `compact` (a project's Set icon…, one line at its foot): the words are the button's tooltip; a failure still shows.
   return (
-    <div className="ib-agi-anim" data-animate-it="">
+    <div className="ib-agi-anim" data-animate-it="" data-compact={compact ? '' : undefined} title={compact ? (back ? ANIMATE_WORDS.done : ANIMATE_WORDS.line) : undefined}>
       <div className="ib-agi-anim-t">
-        <span className="ib-agi-anim-l">{back ? ANIMATE_WORDS.done : ANIMATE_WORDS.line}</span>
+        {!compact && <span className="ib-agi-anim-l">{back ? ANIMATE_WORDS.done : ANIMATE_WORDS.line}</span>}
         {failed && (
           <span className="ib-agi-anim-e" role="status">
             {ANIMATE_WORDS.failed}
@@ -139,7 +152,8 @@ export function AnimateIt({ agent, face, onDone, beforeStart }: { agent: AgentFa
           className="ib-btn ib-sm ib-agi-anim-b"
           data-animate-undo=""
           onClick={() => {
-            keepAgentFace(agent, back);
+            if (project) void project.keep(back);
+            else keepAgentFace(agent!, back);
             onDone();
           }}
         >

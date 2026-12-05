@@ -52,7 +52,8 @@ export const unansweredLine = (names: string, shown: boolean, many = false): str
  */
 export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'unsigned'>, filter: PullFilter = 'all'): PullsNotice[] {
   // Mine and To review come from the person's own lists: what Others left out is not theirs to say.
-  const othersShown = filter === 'all' || filter === 'others';
+  // The docket holds whatever PRs the person put in it, others' too.
+  const othersShown = filter === 'all' || filter === 'others' || filter === 'docket';
   const out: PullsNotice[] = [];
   for (const error of ['unavailable', 'rate_limited'] as const) {
     for (const shown of [false, true]) {

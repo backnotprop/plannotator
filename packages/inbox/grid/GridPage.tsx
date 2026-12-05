@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { countUsage } from '../usageApi';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { agentClockTime, clockTime } from '@plannotator/core/inbox-format';
 import type { OutboxView } from '../api';
 import { createGridModel, GRID_GROUPS, GRID_HOUR, gridLandedWord, type GridGroup, type GridLine } from '../../shared/inbox/grid';
 import { useListModel } from '../data/queries/list';
@@ -49,7 +50,7 @@ import type { PickPress } from '../rowPicks';
 export { useGridOn };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const hm = (ms: number) => clockTime(ms);
 const day = (ms: number) => DAYS[new Date(ms).getDay()]!;
 /** More than this many lines in Landed, Not started or Dropped: the rest behind "N more". */
 const CAP: Partial<Record<GridGroup, number>> = { land: 5, plan: 3, drop: 5 };
@@ -144,7 +145,9 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
   // A line that changes group slides there from where the last draw left it (gridMotion.ts).
   useGridMotion(page, model);
   // Nudge (gridNudge.ts): one press, the reply in the work's own thread.
-  const nudge = useGridNudge(clock.at, clockOf);
+  // The nudge's words go to the agent: its times in the agent's fixed en-US form, not the person's locale the page shows.
+  const nudgeAt = useCallback((ms: number) => (now - ms >= 20 * GRID_HOUR ? `${day(ms)} ` : '') + agentClockTime(ms), [now]);
+  const nudge = useGridNudge(nudgeAt, clockOf);
   const onHide = useCallback(
     (line: GridLine) => {
       // From the keyboard, focus goes on to the next line (or the page's heading), as the line it was on leaves. From

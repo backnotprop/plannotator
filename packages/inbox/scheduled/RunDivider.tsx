@@ -26,8 +26,13 @@ export function runEnded(message: InboxMessageWire, messages: readonly InboxMess
   return { replied, didntFinish: !replied && !going };
 }
 
-/** The thread header's start: "You started Claude Code in acme-api", or "Routine · Claude Code in acme-api". */
-export const startedWords = (root: InboxMessageWire | undefined) => (root?.scheduled_run || root?.scheduled_change ? 'Routine · ' : 'You started ');
+/**
+ * The thread header's start: "You started Claude Code in acme-api", or "Routine · Claude Code in acme-api"; a thread a
+ * coordinator started (its root's stored `coordinator_note`, never its words): "Release desk started Claude Code in …",
+ * by the name the server wrote there (the person's name for it, else "Coordinator").
+ */
+export const startedWords = (root: InboxMessageWire | undefined) =>
+  root?.scheduled_run || root?.scheduled_change ? 'Routine · ' : root?.coordinator_note?.kind === 'start' ? `${root.coordinator_note.name || 'Coordinator'} started ` : 'You started ';
 
 /** The fold over earlier runs: "6 earlier runs, Nov 2 to Nov 9", or null when it hides no run. */
 export function earlierRunsLabel(ids: readonly string[], messages: readonly InboxMessageWire[]): string | null {

@@ -161,9 +161,9 @@ const sidebar = (page: Page) => page.locator('.pn-inbox .ib-sb');
 
 /**
  * A window where the list and two panes fit only with the docked sidebar folded, with a wide margin both ways
- * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1200 px): 1330 less the
+ * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1196 px): 1330 less the
  * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px left gutter and two
- * 8 px gaps 1440 does not fold: 1208 px beside the sidebar is 8 px more than the two panes need.)
+ * 6 px gaps 1440 does not fold: 1208 px beside the sidebar is 12 px more than the two panes need.)
  */
 const FOLDS_FOR_TWO = 1330;
 
@@ -290,10 +290,10 @@ test('with the switch off there is no Open to the side; the Settings switch turn
   await expect(page.locator('[data-row-menu]')).toBeVisible();
   await expect(besideItem(page)).toHaveCount(0);
   await page.keyboard.press('Escape');
-  // Settings → General → Appearance: the switch, off by default. On, and back to the thread in the same page.
+  // Settings → Appearance: the switch, off by default. On, and back to the thread in the same page.
   // This writes `inboxSplitView: true` into the "off" Inbox's config.json: a test added after this one on `off` finds
   // the switch on (give it its own Inbox, or turn the switch off first).
-  await page.goto(`${off.url}#settings`);
+  await page.goto(`${off.url}#settings/appearance`);
   const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await toggle.click();

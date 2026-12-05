@@ -362,6 +362,9 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
+    // The row's ⋯ › Add a PR: the row becomes the field.
+    await click(popover()!.querySelector('[data-pr-more]'));
+    await click(popover()!.querySelector('[data-pr-menu-add]'));
     const input = popover()!.querySelector<HTMLInputElement>('[data-pr-add-input]')!;
     await type(input, '#5');
     await click(popover()!.querySelector('[data-pr-add]'));
@@ -371,29 +374,32 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     await click(popover()!.querySelector('[data-pr-add]'));
     expect(posts.at(-1)!.body).toEqual({ add: ['acme/api!3'] });
     expect(popover()!.querySelector('[data-pr-error]')).toBeNull();
-    expect(input.value).toBe('');
     expect(popover()!.querySelectorAll('[data-pr-row]')).toHaveLength(2);
+    // Added: the row is back in the field's place (two PRs now: Add a PR in it).
+    expect(popover()!.querySelector('[data-pr-add-input]')).toBeNull();
+    expect(popover()!.querySelector('[data-pr-actions="several"] [data-pr-act-add]')).not.toBeNull();
   });
 
-  test('Post decisions: a row on each PR, only on a thread with decisions', async () => {
+  test('Post decisions with several PRs: one Post decisions › in the row asks which PR, only on a thread with decisions', async () => {
     answer = answerOf([pull('o/r#1', 'open', 'main', 'a'), pull('o/web#2', 'open', 'main', 'b')]);
     const posted: string[] = [];
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={(ref) => posted.push(ref)} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
-    const rows = [...popover()!.querySelectorAll('[data-pr-post]')];
-    expect(rows.map((b) => [b.getAttribute('data-pr-post'), b.getAttribute('aria-label')])).toEqual([
-      ['o/r#1', 'Post decisions on o/r#1'],
-      ['o/web#2', 'Post decisions on o/web#2'],
-    ]);
+    // No Post decisions on the list's rows: the row's one choice.
+    expect(popover()!.querySelector('[data-pr-row] [data-pr-post], [data-pr-row] [data-pr-post-choice]')).toBeNull();
+    await click(popover()!.querySelector('[data-pr-actions="several"] [data-pr-post-choice]'));
+    const rows = [...popover()!.querySelectorAll('[data-decision-post]')];
+    expect(rows.map((b) => b.getAttribute('data-decision-post'))).toEqual(['o/r#1', 'o/web#2']);
     await click(rows[1]!);
     expect(posted).toEqual(['o/web#2']);
     act(() => root!.render(<ThreadPullsButton threadId={THREAD} summary={undefined} />));
     await settle();
-    expect(popover()!.querySelector('[data-pr-post]')).toBeNull();
+    expect(popover()!.querySelector('[data-pr-post-choice]')).toBeNull();
+    expect(popover()!.querySelector('[data-pr-act-add]')).not.toBeNull();
   });
 
-  test('Post decisions with one PR: an action under its card', async () => {
+  test('Post decisions with one PR: an action in its row', async () => {
     answer = answerOf([pull('o/r#1', 'open', 'main', 'a')]);
     const posted: string[] = [];
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={(ref) => posted.push(ref)} />);
@@ -403,14 +409,15 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     expect(posted).toEqual(['o/r#1']);
   });
 
-  test('Post decisions is never offered on a Bitbucket PR (the server refuses it): its row has none, the others keep theirs', async () => {
+  test('Post decisions is never offered on a Bitbucket PR (the server refuses it): the choice leaves it out, the others stay', async () => {
     const bbUrl = 'https://bitbucket.org/acme/billing/pull-requests/7';
     answer = answerOf([pull('o/r#1', 'open', 'main', 'a'), pull(bbUrl, 'open', 'main', 'b')]);
     render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={() => undefined} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     expect(popover()!.querySelector(`[data-pr-row="${bbUrl}"]`)).not.toBeNull();
-    expect([...popover()!.querySelectorAll('[data-pr-post]')].map((b) => b.getAttribute('data-pr-post'))).toEqual(['o/r#1']);
+    await click(popover()!.querySelector('[data-pr-post-choice]'));
+    expect([...popover()!.querySelectorAll('[data-decision-post]')].map((b) => b.getAttribute('data-decision-post'))).toEqual(['o/r#1']);
   });
 
   test('one PR, a Bitbucket one: no Post decisions button under its card', async () => {
@@ -494,7 +501,9 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
     const card = popover()!;
     expect(card.querySelector('[data-pr-one] [data-pr-row="o/r#7"] .ib-prpop-sub')!.textContent).toBe('Open · checks running');
     expect(card.textContent).not.toContain('comments');
-    expect(card.querySelector('[data-pr-remove="o/r#7"]')!.textContent).toBe('Remove o/r#7 from this thread');
+    // Its row still offers Remove, under ⋯.
+    await click(card.querySelector('[data-pr-more]'));
+    expect(card.querySelector('[data-pr-remove="o/r#7"]')!.textContent).toBe('Remove from this thread');
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
     setRefCardTransport(async (href) => ({
@@ -524,7 +533,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
       const card = popover()!;
       // What is known (the row) stays above why; a self-hosted MR with no title yet is named short, never by its URL.
       expect(card.querySelector('[data-pr-row] .ib-prpop-title')!.textContent).toBe('gitlab.example.dev/acme/api!45');
-      expect(card.querySelector('.ib-prpop-rm1')!.textContent).toBe('Remove gitlab.example.dev/acme/api!45 from this thread');
+      expect(card.querySelector('[data-pr-actions="one"] [data-pr-forge="gitlab"]')!.getAttribute('aria-label')).toBe('Open on GitLab');
       expect(card.querySelector('[data-problem="tool.signed_out"] [data-problem-title]')!.textContent).toBe(problem.title);
       await click(card.querySelector('[data-problem-copy]'));
       expect(copied).toEqual(['glab auth login --hostname gitlab.example.dev']);
@@ -665,8 +674,9 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     expect(line(withThread.ref)!.getAttribute('data-pr-review')).toBe('thread');
     expect(line(withThread.ref)!.textContent).toBe('Open review thread · with Claude Code');
     expect(line(noThread.ref)!.getAttribute('data-pr-review')).toBe('launchpad');
-    expect(line(noThread.ref)!.textContent).toBe('Open review thread');
+    expect(line(noThread.ref)!.textContent).toBe('Start a review');
     expect(line(draft.ref)!.getAttribute('data-pr-review')).toBe('launchpad');
+    expect(line(draft.ref)!.textContent).toBe('Start a review');
     expect(line(merged.ref)).toBeNull();
     expect(line(elsewhere.ref)).toBeNull();
     // A button (Tab reaches it, Enter opens it), apart from the row's own link, which still goes to the forge.
@@ -688,7 +698,7 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     await click(line(withThread.ref));
-    expect(opened).toEqual([{ kind: 'thread', threadId: REVIEW, agent: { host: 'claude-code', name: 'Claude Code' } }]);
+    expect(opened).toEqual([{ kind: 'thread', threadId: REVIEW, agent: { host: 'claude-code', session: 'ses_a', name: 'Claude Code' } }]);
     expect(popover()).toBeNull();
     await click(host!.querySelector('[data-pr-button]'));
     await click(line(noThread.ref));
@@ -705,35 +715,25 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     expect(line(withThread.ref)!.textContent).toBe('Open in Reviews');
-    expect(line(noThread.ref)!.textContent).toBe('Open review thread');
+    expect(line(noThread.ref)!.textContent).toBe('Start a review');
     await click(line(withThread.ref));
     const stack = inboxPullStacks(model.pulls).find((s) => s.layers.some((l) => l.key === withThread.pull))!;
     expect(opened).toEqual([{ kind: 'launchpad', stackId: stack.id, here: true }]);
   });
 
-  test("Post decisions sits on the row's last line beside Open review thread, never on the title's line; Tab order: title, line, Post, ×; a click posts", async () => {
+  test("several PRs with decisions to post: each row keeps its own line (Tab as drawn: title, the × at its end, line), Post decisions is the card's one row under the list", async () => {
     answer = answerOf([withThread, merged]);
-    const posted: string[] = [];
-    render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={(ref) => posted.push(ref)} review={{ linkOf: reviewsList().linkOf, onOpen: () => undefined }} />);
+    render(<ThreadPullsButton threadId={THREAD} summary={undefined} onPost={() => undefined} review={{ linkOf: reviewsList().linkOf, onOpen: () => undefined }} />);
     await settle();
     await click(host!.querySelector('[data-pr-button]'));
     const row = popover()!.querySelector<HTMLElement>(`[data-pr-row="${withThread.ref}"]`)!;
-    const post = row.querySelector<HTMLButtonElement>(`[data-pr-post="${withThread.ref}"]`)!;
-    expect(post.getAttribute('aria-label')).toBe(`Post decisions on ${withThread.ref}`);
-    // One line with the review link, apart from the title's line (the row's link and the ×).
-    expect(post.parentElement).toBe(line(withThread.ref)!.parentElement);
-    expect(post.parentElement).not.toBe(row);
-    expect(row.querySelector('a.ib-prpop-link')!.contains(post)).toBe(false);
     const focusable = [...row.querySelectorAll<HTMLElement>('a[href], button')];
-    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-post') ? 'post' : el.hasAttribute('data-pr-remove') ? 'remove' : '?'))).toEqual(['title', 'line', 'post', 'remove']);
-    // A row with no review link (merged): Post decisions alone on that line.
-    const alone = popover()!.querySelector<HTMLElement>(`[data-pr-row="${merged.ref}"]`)!;
-    expect(alone.querySelector('[data-pr-review]')).toBeNull();
-    const alonePost = alone.querySelector<HTMLElement>(`[data-pr-post="${merged.ref}"]`)!;
-    expect(alonePost.parentElement).not.toBe(alone);
-    expect(alone.querySelector('a.ib-prpop-link')!.contains(alonePost)).toBe(false);
-    await click(post);
-    expect(posted).toEqual([withThread.ref]);
+    expect(focusable.map((el) => (el.matches('a') ? 'title' : el.hasAttribute('data-pr-review') ? 'line' : el.hasAttribute('data-pr-remove') ? 'remove' : '?'))).toEqual(['title', 'remove', 'line']);
+    expect(popover()!.querySelector(`[data-pr-row="${merged.ref}"] [data-pr-review]`)).toBeNull();
+    // The bottom row, in Tab order after the list: Post decisions ›, then Add a PR.
+    const actions = [...popover()!.querySelectorAll<HTMLElement>('[data-pr-actions="several"] button')];
+    expect(actions.map((el) => (el.hasAttribute('data-pr-post-choice') ? 'post' : el.hasAttribute('data-pr-act-add') ? 'add' : '?'))).toEqual(['post', 'add']);
+    expect(row.compareDocumentPosition(actions[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test('Code review off (no review links given): no line on any row', async () => {
@@ -746,7 +746,7 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
     expect(popover()!.querySelector('[data-rv]')).toBeNull();
   });
 
-  test("one PR: the line follows the forge's hover card", async () => {
+  test("one PR: Open review thread is the first action of the row under the forge's hover card", async () => {
     answer = answerOf([withThread]);
     const { setRefCardTransport } = await import('@plannotator/ui/utils/refCard');
     setRefCardTransport(async (href) => ({
@@ -760,7 +760,10 @@ describe.skipIf(!hasDom)('Open review thread (Code review on)', () => {
       await settle();
       await click(host!.querySelector('[data-pr-button]'));
       expect(popover()!.textContent).toContain('Cache the manifest');
-      await click(popover()!.querySelector('[data-pr-one] [data-pr-review="thread"]'));
+      expect(popover()!.querySelector('[data-pr-one] [data-pr-review]')).toBeNull();
+      const first = popover()!.querySelector('[data-pr-actions="one"]')!.querySelector('button, a');
+      expect(first!.getAttribute('data-pr-review')).toBe('thread');
+      await click(first);
       expect(opened.map((l) => l.kind)).toEqual(['thread']);
     } finally {
       setRefCardTransport(null);

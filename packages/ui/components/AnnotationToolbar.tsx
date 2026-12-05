@@ -243,6 +243,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     setRichCopied(false);
     const build = getRichCopy;
     if (!build) return;
+    countToolbarAction('copy');
     const fallback = copyText || element.querySelector('code')?.textContent || element.textContent || '';
     const result = await copyRichSelection(build, fallback);
     const current = richCopySelectionRef.current;

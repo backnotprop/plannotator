@@ -549,7 +549,7 @@
     "@agentclientprotocol/sdk": "1.9.0",
     "@plannotator/acp-client": "workspace:*",
     "@vscode/codicons": "0.0.45",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.0",
     "marked": "17.0.6",
     "zod": "4.6.7"
   },

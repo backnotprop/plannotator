@@ -18,6 +18,9 @@
  * With `rename` (the owner's pick "Rename in the thread", 2026-11-30), each agent row has a ⋯ before its Remove, whose
  * one item, Rename…, puts the host's field in the name's place (RecipientRowMenu.tsx, useRowRename.ts).
  *
+ * With `many` (`RecipientPicks`; the Inbox's swarm thread), a tap on a row that `ticks` ticks it in or out and the list
+ * stays open, the row the checkbox and its circle only showing it, under the host's `head` row.
+ *
  * The rules are recipientRules.ts; the host owns the choice and Send (in the
  * Inbox, ThreadPane). The rows are named as a phone's sheet names them
  * (recipientNames.ts). Agent marks are the host's (hostMarks.tsx); every
@@ -27,7 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
 import { Icon } from '../../icons';
-import type { RecipientRename, RecipientRow, SessionLabels } from '../types';
+import type { RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
 import { namesList } from './agentNames';
 import { skillMenuHost } from '../../field/ComposerFieldBase';
 import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
@@ -436,6 +439,7 @@ export function ReplyRecipient({
   max,
   plain = false,
   words,
+  many,
 }: {
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -466,6 +470,8 @@ export function ReplyRecipient({
   plain?: boolean;
   /** The words it says (words.ts). Absent: the Inbox's. */
   words?: Partial<RecipientWords>;
+  /** A row's tap ticks it in or out, under the host's `head` (`RecipientPicks`; needs `onToggle`). Absent: as ever. */
+  many?: RecipientPicks;
 }) {
   const w = recipientWords(words);
   const Mark = useHostMark();
@@ -524,6 +530,7 @@ export function ReplyRecipient({
 
   const list = listOpen ? (
     <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} style={spot}>
+      {many?.head?.(false)}
       {rows.map((row) => {
         const on = chosenIds.includes(row.session);
         const { title, agent, added } = named.get(row.session)!;
@@ -591,10 +598,21 @@ export function ReplyRecipient({
             </div>
           );
         }
+        // `many`: a row that can be ticked is a checkbox; any other (ended, on an older Plannotator) is as ever.
+        const tick = many?.ticks(row) ? many : undefined;
         return (
           <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-on={on ? '' : undefined} data-menu={renames.menuFor === row.session ? '' : undefined}>
             {field ?? (
-              <button type="button" className="ib-rpick-name" disabled={row.alone === false} onClick={() => onOnly(row)}>
+              <button
+                type="button"
+                className="ib-rpick-name"
+                // `many`: the row ticks its agent in or out, a checkbox named by the row's words.
+                role={tick ? 'checkbox' : undefined}
+                aria-checked={tick ? on : undefined}
+                data-recipient-pick={tick ? row.session : undefined}
+                disabled={tick ? !tick.can(row) : row.alone === false}
+                onClick={() => (tick ? tick.onRow(row) : onOnly(row))}
+              >
                 <span className="ib-atile">
                   <Mark host={row.host} agent={row.session} />
                 </span>
@@ -619,11 +637,14 @@ export function ReplyRecipient({
               type="button"
               role="checkbox"
               aria-checked={on}
-              aria-label={w.recipientAlso(nameOf(row))}
+              aria-label={tick ? undefined : w.recipientAlso(nameOf(row))}
+              // `many`: the circle only shows the row's tick (the row is the checkbox), and taps as the row does.
+              aria-hidden={tick ? 'true' : undefined}
+              tabIndex={tick ? -1 : undefined}
               className="ib-rpick-tick"
               data-recipient-tick={row.session}
-              disabled={!canAddRecipient(row, chosenIds, rows, max)}
-              onClick={() => onToggle!(row)}
+              disabled={tick ? !tick.can(row) : !canAddRecipient(row, chosenIds, rows, max)}
+              onClick={() => (tick ? tick.onRow(row) : onToggle!(row))}
             >
               <span>
                 <Icon name="check" size={12} />

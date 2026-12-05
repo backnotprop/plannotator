@@ -68,6 +68,16 @@ function send(): void {
   }
 }
 
+/**
+ * Tests only: drop the counts waiting to go, and their timer. A test that counts (a list filter written) would
+ * otherwise send its batch five seconds later, into whatever fake `fetch` another test file has put in by then.
+ */
+export function resetUsageCountsForTests(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  batch = {};
+}
+
 /** Count one use of a fact only the window sees. Cheap: an in-memory add; the batch goes a few seconds later. */
 export function countUsage(fact: UsageWindowFact): void {
   try {

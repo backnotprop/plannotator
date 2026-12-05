@@ -14,7 +14,7 @@
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
 import { useCallback, useState } from 'react';
-import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
 import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
 import { canAddRecipient, type RecipientRow } from '../replyRecipients';
@@ -25,6 +25,7 @@ import { AgentMark, AgentPill } from './AgentPill';
 import { BottomSheet } from './BottomSheet';
 import { SheetLine, SheetRow } from './SheetRow';
 import { SwipeToRemove } from './SwipeToRemove';
+import { SwarmToButton } from '../swarm/SwarmToButton';
 
 
 const AtSign = () => (
@@ -48,6 +49,7 @@ export function PhoneReplyRecipient({
   folderOf,
   noun = 'reply',
   max,
+  many,
 }: {
   /** Every agent the sheet offers, live first, ended last. */
   rows: readonly RecipientRow[];
@@ -74,6 +76,12 @@ export function PhoneReplyRecipient({
   noun?: 'reply' | 'message';
   /** The most the reply goes to (default: what a draft holds, `RECIPIENTS_MAX`). */
   max?: number;
+  /**
+   * A swarm thread (swarm/useThreadSwarm.tsx `useSwarmReply`, its rules swarm/swarmReplyPicks.ts): a row's tap ticks it
+   * in or out and the sheet stays open, under its `head` ("Select all"); several agents show as New message's
+   * several-agents button (swarm/SwarmToButton.tsx). Absent: as ever.
+   */
+  many?: RecipientPicks;
 }) {
   const titleOf = (row: RecipientRow) => labelOf(labels, row.session);
   const names = recipientNames(rows, labels, folderOf);
@@ -99,12 +107,15 @@ export function PhoneReplyRecipient({
         <AgentPill {...control} label="Choose an agent" ask />
       ) : chosen.length === 1 ? (
         <AgentPill {...control} host={first.host} agent={first.start ? null : first.session} start={!!first.start} label={null} detail={ended ? 'ended' : null} />
+      ) : many ? (
+        <SwarmToButton {...control} marks={chosen.map((r) => ({ host: r.host ?? '', agent: r.start ? null : r.session, key: r.session }))} on={false} />
       ) : (
         <AgentMark {...control} host={first.host} agent={first.session} count={chosen.length} />
       )}
       {/* Escape, the scrim or a drag down with a row's menu or rename field open: that closes first, the sheet stays. */}
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
+          {many?.head?.(true)}
           {rows.map((row) => {
             const on = chosenIds.includes(row.session);
             if (row.start) {
@@ -137,6 +148,8 @@ export function PhoneReplyRecipient({
             }
             const title = titleOf(row);
             const named = names.get(row.session) ?? { name: title ?? row.label, added: null, detail: undefined };
+            // A swarm thread: a row that can be ticked ticks; an ended one, or one on an older Plannotator, is main's.
+            const swarmTick = many?.ticks(row) ? many : undefined;
             const offers = renameOffers(rename, row);
             if (offers && renames.renaming === row.session) {
               // Rename…: the sidebar's agent name field in the title's place (thread/recipientRename.tsx). Still the
@@ -150,7 +163,7 @@ export function PhoneReplyRecipient({
                 </div>
               );
             }
-            const tick = !onToggle ? (
+            const tick = !onToggle || swarmTick ? (
               <span role="checkbox" aria-checked={on} aria-hidden="true" className="ib-sheet-tick">
                 <Icon name="check" size={13} />
               </span>
@@ -180,9 +193,10 @@ export function PhoneReplyRecipient({
                 titleAdded={named.added}
                 detail={named.detail}
                 selected={on}
-                disabled={row.alone === false}
+                disabled={swarmTick ? !swarmTick.can(row) : row.alone === false}
                 attrs={{ 'data-recipient-row': row.session }}
-                onClick={() => onOnly(row)}
+                // A swarm thread: the row ticks its agent in or out (its circle only shows it), and the sheet stays open.
+                onClick={() => (swarmTick ? swarmTick.onRow(row) : onOnly(row))}
                 end={
                   offers ? (
                     <>

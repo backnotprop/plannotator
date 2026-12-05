@@ -12,7 +12,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage, InboxUpload } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_CONTINUES_POLL_FIELD, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -61,15 +61,37 @@ describe("files in a New message to another computer", () => {
     return ((await response.json()) as { upload: InboxUpload }).upload.upload_id;
   };
   /** One poll of a session on `server`: it is live for a while after. */
-  const poll = async (server: InboxServer, session: string, project: string) => {
+  const poll = async (server: InboxServer, session: string, project: string, continues?: string[]) => {
     const response = await fetch(url(server, INBOX_BRIDGE_POLL_PATH), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
-      body: JSON.stringify({ session, host: "pi", waitMs: 0, project_path: project, started_at: Date.now(), busy: false }),
+      body: JSON.stringify({ session, host: "pi", waitMs: 0, project_path: project, started_at: Date.now(), busy: false, ...(continues ? { [INBOX_CONTINUES_POLL_FIELD]: continues } : {}) }),
     });
     expect(response.status).toBe(200);
     return parseInboxBridgeCommands(await response.text());
   };
+
+  test("a new thread to an old session reaches its continuation from either linked machine", async () => {
+    const a = await start(scratch("plannotator-continued-a-"));
+    const b = await start(scratch("plannotator-continued-b-"));
+    const offered = (await (await fetch(url(b, "/api/inbox/machines/offer"), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+    const linked = await fetch(url(a, "/api/inbox/machines/link"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: url(b, ""), back: url(a, "") }) });
+    expect(linked.status).toBe(201);
+    const aid = (await getJson(a, "/api/inbox/health")).inbox_id as string;
+    const bid = offered.machine.id as string;
+    for (const [here, there, id, suffix] of [[a, b, bid, "b"], [b, a, aid, "a"]] as const) {
+      await waitFor(`the linked machine ${suffix} is online`, async () => ((await getJson(here, "/api/inbox/machines")).machines as Json[]).some((m) => m.id === id && m.state === "online"));
+      const project = scratch(`plannotator-continued-project-${suffix}-`);
+      const old = `ses-old-${suffix}`;
+      const next = `ses-new-${suffix}`;
+      await poll(there, next, project, [old]);
+      const response = await windowPost(here, `/api/inbox/m/${id}/messages`, { to: { host: "pi", session: old }, body: "Start the release checks.", idempotency_key: `continued-${suffix}` });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const sent = (await response.json()) as { thread_id: string; message: InboxMessage };
+      expect(sent.message.to).toEqual({ host: "pi", session: next });
+      expect(await poll(there, next, project, [old])).toMatchObject([{ type: "message", id: sent.message.id, thread_id: sent.thread_id, new_thread: true }]);
+    }
+  }, 60_000);
 
   test("a picture and a file to a running session on B, from A: the Send lands, B's thread and A's view show both, B's agent is woken with B's paths; Send to that thread and B away too", async () => {
     const dataA = scratch("plannotator-far-files-a-");
