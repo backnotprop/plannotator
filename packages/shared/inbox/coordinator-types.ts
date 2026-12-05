@@ -19,9 +19,10 @@ export interface InboxCoordinatorThread {
    * finished, the failure; kept as a short hash, `coordinatorWatchHash`), so the same state is told once and a new one
    * is told again; `person`: the person's newest message there it was told of; `seen`: what the last note showed of it
    * (coordinator-watch.ts `fingerprint`: the state, then each field hashed); `finished`: the hash of the last finish told,
-   * so a later turn that ends on the same reason is not told again.
+   * so a later turn that ends on the same reason is not told again; `ended`: when the watch first saw the thread's
+   * current stop or finish (`key`: `coordinatorEndKey`), which dates its `stopped` or `finished` event.
    */
-  told?: { state: string; at: string; key?: string; person?: string; seen?: string; finished?: string } | null;
+  told?: { state: string; at: string; key?: string; person?: string; seen?: string; finished?: string; ended?: { key: string; at: string } } | null;
   /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
   status_line?: { text: string; at: string } | null;
   /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */

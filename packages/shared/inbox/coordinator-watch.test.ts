@@ -51,11 +51,19 @@ test("a digest: its head line picks its notice; changed threads first; nothing c
   expect(coordinatorDigest({ since: "09:15", last_here: "5 min", unseen: 0, threads }).split("\n")[0]).toBe("2 open threads, 1 changed since 09:15. The person was last here 5 min ago.");
 });
 
-test("a reminder's line, and its notice; its time without milliseconds; one on a thread no longer held says it was dropped", () => {
+test("a reminder's line, and its notice; its time in the local form --at was typed in; one on a thread no longer held says it was dropped", () => {
   const line = coordinatorReminderLine({ id: "rem_7k2", note: "tell Charlie the links fix is out", hit: { thread: quill, detail: "had #212 merged" }, at: null });
   expect(line).toBe('Reminder rem_7k2: "Fix broken links in the guides" (msg_01QUILL) had #212 merged. Your note: tell Charlie the links fix is out.');
   expect(coordinatorWatchNoticeOf(line)).toBe(COORDINATOR_REMINDER_NOTICE);
-  expect(coordinatorReminderLine({ id: "rem_9p4", note: null, hit: null, at: "2026-12-04T09:00:00.000Z" })).toBe("Reminder rem_9p4: the time you set (2026-12-04T09:00:00Z) has come.");
+  // `--at 2026-12-04T09:00` typed in New York is kept as 14:00 UTC; the wake names the time as it was typed.
+  const zone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    expect(coordinatorReminderLine({ id: "rem_9p4", note: null, hit: null, at: "2026-12-04T14:00:00.000Z" })).toBe("Reminder rem_9p4: the time you set (2026-12-04T09:00) has come.");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
   expect(coordinatorReminderLine({ id: "rem_9p5", note: "check the harbor dry run", hit: null, at: null, dropped: "msg_01HARBOR" })).toBe("Reminder rem_9p5: dropped, because you no longer coordinate msg_01HARBOR. Your note: check the harbor dry run.");
 });
 

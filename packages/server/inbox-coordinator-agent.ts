@@ -112,6 +112,7 @@ const STATUS: Record<string, number> = {
   reminders_full: 409,
   reminder_not_found: 404,
   wait_replaced: 409,
+  wait_interrupted: 503,
 };
 
 const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];

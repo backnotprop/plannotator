@@ -288,13 +288,16 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     const response = await route(ROUTE, { method: "POST", body: JSON.stringify(body) });
     answer = { status: response.status, json: (await response.json().catch(() => null)) as Record<string, unknown> | null };
   } catch (error) {
-    return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`);
+    // A `wait` whose Inbox went away mid-wait (an update, a restart) exits 4: a watch loop runs it again.
+    return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`, waiting ? 4 : 1);
   }
   // The route answers the plain 404 while the switch is off (and an Inbox from before it has no such route).
   if (isOffAnswer(answer.status, answer.json?.code)) return refused("coordinator_off", COORDINATOR_OFF_WORDS, waiting ? 3 : 1);
   if (answer.status !== 200 || !answer.json || typeof answer.json.text !== "string") {
     // `wait` exits 3 once the chat is no longer a coordinator or its session ended, or newer waits pushed it out, so a watch loop ends by itself.
     if (waiting && (answer.json?.code === "coordinator_ended" || answer.json?.code === "not_a_coordinator" || answer.json?.code === "wait_replaced")) return refused(String(answer.json.code), String(answer.json.error ?? "Stop waiting."), 3);
+    // The Inbox shut down while it waited (an update, a restart): exit 4, never "stop": the loop runs it again.
+    if (waiting && answer.json?.code === "wait_interrupted") return refused("wait_interrupted", String(answer.json.error ?? "The Inbox restarted. Run the same wait again."), 4);
     return refused(typeof answer.json?.code === "string" ? answer.json.code : "inbox_error", typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}. Nothing changed.`);
   }
   await out(parsed.json ? `${JSON.stringify(answer.json.json ?? null)}\n` : `${answer.json.text}\n`);

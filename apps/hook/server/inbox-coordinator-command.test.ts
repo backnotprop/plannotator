@@ -88,6 +88,19 @@ describe("run", () => {
     expect(await runInboxCoordinatorCommand(["remind", "--in", "45m", "--session", "claude-code:ses_coord"], refused.deps)).toBe(1);
   });
 
+  test("wait exits 4, never 3, when the Inbox shut down or went away while it waited: a watch loop runs it again", async () => {
+    const interrupted = harness({ status: 503, json: { code: "wait_interrupted", error: "The Inbox restarted. Run the same wait again." } });
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], interrupted.deps)).toBe(4);
+    expect(interrupted.err.join("")).toBe("wait_interrupted: The Inbox restarted. Run the same wait again.\n");
+    const gone = harness();
+    gone.deps.fetchRoute = async () => {
+      throw new Error("socket closed");
+    };
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], gone.deps)).toBe(4);
+    // Any other verb whose Inbox did not answer is refused as before.
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], gone.deps)).toBe(1);
+  });
+
   test("a call sends the verb and who is calling; plain text, or one JSON value with --json; exit 0", async () => {
     const h = harness();
     expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);

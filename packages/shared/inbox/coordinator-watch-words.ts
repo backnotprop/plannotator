@@ -127,6 +127,14 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
 /** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */
 export const coordinatorIsoSeconds = (iso: string) => iso.replace(/\.\d{3}Z$/, "Z");
 
+const two = (n: number) => String(n).padStart(2, "0");
+/** A time in this computer's local time, in the form `remind --at` reads ("2026-12-04T09:00"; its seconds only when not 0). */
+export function coordinatorLocalTime(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}${d.getSeconds() ? `:${two(d.getSeconds())}` : ""}`;
+}
+
 /**
  * One reminder's line in its wake (v2 §3c). `hit`: the thread and what happened there; else the time it was set for.
  * `dropped`: the thread it was on, which it no longer holds (this line is not in the plan).
@@ -136,7 +144,7 @@ export function coordinatorReminderLine(input: { id: string; note: string | null
     ? `dropped, because you no longer coordinate ${input.dropped}.`
     : input.hit
       ? `${name(input.hit.thread)} (${input.hit.thread.id}) ${input.hit.detail}.`
-      : `the time you set (${input.at ? coordinatorIsoSeconds(input.at) : "now"}) has come.`;
+      : `the time you set (${input.at ? coordinatorLocalTime(input.at) : "now"}) has come.`;
   const note = flat(input.note);
   return `Reminder ${input.id}: ${what}${note ? ` Your note: ${/[.!?]$/.test(note) ? note : `${note}.`}` : ""}`;
 }

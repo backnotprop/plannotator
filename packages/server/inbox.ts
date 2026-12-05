@@ -6275,6 +6275,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const run = launch.threadRun(c.thread_id)?.run?.state;
       return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
     },
+    // Its waits end only when its session ended for good: not a failed turn, a gap in its presence or a missing agent.
+    chatEnded: (c, list) => {
+      const owner = store.threadOwner(c.thread_id);
+      const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
+      return launch.threadRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
+    },
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", summary: c.summary ?? null, activity: c.activity ?? [] }),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     log: (line) => process.stderr.write(`${line}\n`),

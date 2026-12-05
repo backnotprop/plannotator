@@ -9,15 +9,17 @@
  * - `reminders` lists them; `forget` takes one away, or all.
  * - `wait`: holds the request until an event in its threads (one thread and some events, or any), or its timeout (30m
  *   when none is given, 1m at the soonest, 2h at most); all of a coordinator's waits and reminders return at most once
- *   a minute. Ended (no longer a coordinator, the switch off, its chat's session ended): `coordinator_ended`; pushed out
- *   by newer waits (more than `COORDINATOR_WAITS_MAX` open): `wait_replaced`. The command exits 3 on both.
+ *   a minute. Ended for good (no longer a coordinator, the switch off, its chat's run stopped or its session ended):
+ *   `coordinator_ended`; pushed out by newer waits (more than `COORDINATOR_WAITS_MAX` open): `wait_replaced`. The
+ *   command exits 3 on both. The Inbox shutting down (an update, a restart): `wait_interrupted`, exit 4, and a watch
+ *   loop runs it again.
  * `released` is refused: the Inbox keeps no release fact. `quiet` is for `remind --quiet` only. `--at` with a date
  * only is local midnight, as a date and time without a zone is local.
  */
 import { COORDINATOR_EVENTS, type CoordinatorEvent, type InboxCoordinator, type InboxCoordinatorReminder } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { ageWords } from "@plannotator/shared/inbox/coordinator-view";
-import { coordinatorDuration, coordinatorDurationWords, coordinatorIsoSeconds, quoted } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { coordinatorDuration, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorLocalTime, quoted } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { COORDINATOR_REMINDERS_MAX, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_WAITS_MAX, type CoordinatorWatch } from "./inbox-coordinator-watch";
@@ -60,7 +62,7 @@ function eventsOf(on: string): CoordinatorEvent[] {
 }
 
 const whenOf = (r: InboxCoordinatorReminder, now: number) =>
-  r.kind === "at" ? `${r.at} (in ${ageWords(Date.parse(r.at ?? "") - now)})` : r.kind === "quiet" ? `${r.thread_id} quiet ${coordinatorDurationWords(r.quiet_ms ?? 0)}` : `${r.thread_id} ${r.on}`;
+  r.kind === "at" ? `${coordinatorLocalTime(r.at ?? "")} (in ${ageWords(Date.parse(r.at ?? "") - now)})` : r.kind === "quiet" ? `${r.thread_id} quiet ${coordinatorDurationWords(r.quiet_ms ?? 0)}` : `${r.thread_id} ${r.on}`;
 
 export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorStore; watch: () => CoordinatorWatch | null; now: () => number }) {
   const ownThread = (c: InboxCoordinator, threadId: string) => {
@@ -124,6 +126,7 @@ export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorSt
     const watch = deps.watch();
     const result = watch ? await watch.wait(c.id, { thread: ask.thread ?? null, on }, timeout, signal) : ({ ended: true } as const);
     if ("ended" in result) throw new InboxError("coordinator_ended", "Your chat is no longer a coordinator, its session has ended, or the coordinator switch is off. Stop waiting.");
+    if ("interrupted" in result) throw new InboxError("wait_interrupted", "The Inbox restarted. Run the same wait again.");
     if ("replaced" in result) throw new InboxError("wait_replaced", `More than ${COORDINATOR_WAITS_MAX} of your waits were open; this one, the oldest, ended. Stop this watch; the newer ones go on.`, { limit: COORDINATOR_WAITS_MAX });
     if (result.event === "timeout") return { text: `timeout after ${result.waited}`, json: result };
     return { text: `${result.event} ${result.thread} ${quoted(result.name, 80)}: ${result.detail}${result.more ? ` (${result.more} more)` : ""}`, json: result };

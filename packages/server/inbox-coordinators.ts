@@ -81,6 +81,8 @@ export interface InboxCoordinatorStore {
   // The Inbox's own watch (inbox-coordinator-watch.ts).
   /** What the watch told of each of these threads it holds live, written once for all of them. Nothing for an ended coordinator. */
   setTold(id: string, told: readonly CoordinatorTold[], now?: Date): void;
+  /** When the watch first saw each of these threads' current stop or finish (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
+  setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), and when its last digest went (`digest_at`). Nothing for an ended coordinator. */
   setWatched(id: string, watched: { wake_at?: string; digest_at?: string }): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
@@ -96,6 +98,8 @@ export interface CoordinatorTold {
   person?: string | null;
   seen?: string;
   finished?: string;
+  /** Absent: the one kept stays. */
+  ended?: { key: string; at: string };
 }
 
 /** At most this many reminders a coordinator keeps (WORDS-DRAFT v2: 20). */
@@ -169,6 +173,12 @@ function activityOf(value: unknown): InboxCoordinatorActivity | null {
   return { ...a, kind: a.kind!, thread_id: isText(a.thread_id) ? a.thread_id : null, text, at: a.at };
 }
 
+/** `told.ended`: a short key and a time, or nothing. */
+const endedOf = (value: unknown) => {
+  const e = value as { key?: unknown; at?: unknown } | null | undefined;
+  return e && typeof e === "object" && isText(e.key) && isText(e.at) ? { key: e.key.slice(0, 200), at: e.at } : null;
+};
+
 // Fields this build does not know are kept as they are, so a newer build's record survives an older build's write.
 function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as Partial<InboxCoordinatorThread> | null;
@@ -177,7 +187,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
-      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}) }
+      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
@@ -476,7 +486,21 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       for (const one of told) {
         const entry = c.managed.find((m) => m.thread_id === one.thread_id && isLiveEntry(m));
         if (!entry) continue;
-        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}), ...(one.finished ? { finished: one.finished.slice(0, 200) } : {}) };
+        const ended = endedOf(one.ended) ?? entry.told?.ended;
+        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}), ...(one.finished ? { finished: one.finished.slice(0, 200) } : {}), ...(ended ? { ended } : {}) };
+        changed = true;
+      }
+      if (changed) save();
+    },
+    setEnded(id, ends) {
+      const c = find(id);
+      if (!c || c.ended_at) return;
+      let changed = false;
+      for (const one of ends) {
+        const entry = c.managed.find((m) => m.thread_id === one.thread_id && isLiveEntry(m));
+        const ended = endedOf(one.ended);
+        if (!entry?.told || !ended) continue;
+        entry.told = { ...entry.told, ended };
         changed = true;
       }
       if (changed) save();

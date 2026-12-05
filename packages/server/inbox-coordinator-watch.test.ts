@@ -6,7 +6,8 @@
  * or while its chat agent is not live; a question quoted that the note is not about; a thread's name read as the
  * Inbox's words; a look that throws stopping the watch; a note that cannot be written retried every few seconds; a
  * timer or a write while the switch is off; a reminder lost over a restart or fired twice; a recap on every pending
- * message, on a 👍, or with counts that do not add up.
+ * message, on a 👍, or with counts that do not add up; a watch loop told to stop for good by a failed turn or an Inbox
+ * restart; a loop handed old news, or another loop's events, or the same finish twice.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -49,7 +50,7 @@ interface Shape {
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number }[], looks: 0 };
+  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number }[], looks: 0 };
   const notes: string[] = [];
   const logs: string[] = [];
   /** The times a digest's "since" named. */
@@ -109,6 +110,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       takenOver: (id) => state.shapes.get(id)?.takenOver === true,
       owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
       chatLive: () => state.chatLive,
+      chatEnded: () => state.chatEnded,
       chat: () => ({ thread: { thread_id: "msg_chat", messages: state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}) })) } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
       note: (_c, _to, body) => {
         if (state.noteFails === "throw") throw new Error("project_not_found");
@@ -497,15 +499,16 @@ describe("reminders and wait", () => {
 
   const any = { thread: null, on: null };
 
-  test("wait: what a return held back ('more') comes first with the next wait, and nothing is returned twice", async () => {
+  test("wait: what a return held back ('more') comes first with the loop's next wait, and nothing is returned twice", async () => {
     const w = setup();
+    w.state.noteFails = true; // no notes here: only what the waits return
     const first = w.watch.wait(w.id, any, 30 * MIN);
     shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q", prompt: "Q?", at: w.state.now + 1000 }] });
     shape(w, "msg_quill", { person: [{ id: "msg_p", at: w.state.now + 2000 }] });
     later(w, 3000);
     w.watch.check();
     expect(await settled(first)).toMatchObject({ event: "asked", thread: "msg_fern", more: 1 });
-    later(w, 5 * MIN);
+    later(w, MIN);
     const second = w.watch.wait(w.id, any, 30 * MIN);
     w.watch.check();
     expect(await settled(second)).toMatchObject({ event: "person_wrote", thread: "msg_quill", more: 0 });
@@ -513,6 +516,110 @@ describe("reminders and wait", () => {
     later(w, 2 * MIN);
     w.watch.check();
     expect(await settled(third)).toBe("pending");
+  });
+
+  test("wait: what a stopped loop's last return held back is not handed to a wait long after", async () => {
+    const w = setup();
+    w.state.noteFails = true; // no notes here: only what the waits return
+    const first = w.watch.wait(w.id, any, 30 * MIN);
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q", prompt: "Q?", at: w.state.now + 1000 }] });
+    shape(w, "msg_quill", { person: [{ id: "msg_p", at: w.state.now + 2000 }] });
+    later(w, 3000);
+    w.watch.check();
+    expect(await settled(first)).toMatchObject({ event: "asked", more: 1 });
+    later(w, 5 * MIN); // the loop stopped; no wait open since
+    const late = w.watch.wait(w.id, any, 30 * MIN);
+    w.watch.check();
+    expect(await settled(late)).toBe("pending");
+  });
+
+  test("wait: two loops with different filters each get every event of theirs once, in order, whatever the other does", async () => {
+    const w = setup();
+    w.state.noteFails = true; // no notes here: only what the waits return
+    const fernAsks = { thread: "msg_fern", on: ["asked" as const] };
+    const b1 = w.watch.wait(w.id, any, 30 * MIN);
+    const a1 = w.watch.wait(w.id, fernAsks, 30 * MIN);
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q", prompt: "Q?", at: w.state.now + 1000 }] });
+    later(w, 2000);
+    w.watch.check();
+    expect(await settled(b1)).toMatchObject({ event: "asked", thread: "msg_fern", more: 0 });
+    expect(await settled(a1)).toBe("pending"); // one return a minute for all waits
+    shape(w, "msg_quill", { person: [{ id: "msg_p", at: w.state.now + 1000 }] });
+    later(w, MIN);
+    // The --any loop waits again while the other loop's wait is open: what came between is still its own.
+    const b2 = w.watch.wait(w.id, any, 30 * MIN);
+    w.watch.check();
+    expect(await settled(a1)).toMatchObject({ event: "asked", thread: "msg_fern" });
+    expect(await settled(b2)).toBe("pending");
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(b2)).toMatchObject({ event: "person_wrote", thread: "msg_quill", more: 0 });
+    const a2 = w.watch.wait(w.id, fernAsks, 30 * MIN);
+    const b3 = w.watch.wait(w.id, any, 30 * MIN);
+    later(w, MIN);
+    w.watch.check();
+    expect([await settled(a2), await settled(b3)]).toEqual(["pending", "pending"]);
+  });
+
+  test("wait --on stopped|finished: dated when the watch first saw it, so it fires after the wait began; the person's later 'thanks' is not a second finish", async () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 });
+    shape(w, "msg_quill", { agent: "idle", agentAt: T0 });
+    later(w, 10 * MIN);
+    w.watch.check();
+    w.state.noteFails = true; // no notes here: only what the waits return
+    const finish = w.watch.wait(w.id, { thread: "msg_fern", on: ["finished"] }, 30 * MIN);
+    const stop = w.watch.wait(w.id, { thread: "msg_quill", on: ["stopped"] }, 30 * MIN);
+    // A PR merged on an idle thread, and a session that ends: neither moves the thread after the wait began.
+    shape(w, "msg_fern", { merged: w.state.now + 1000 });
+    shape(w, "msg_quill", { agent: "ended" });
+    later(w, 2000);
+    w.watch.check();
+    expect(await settled(finish)).toMatchObject({ event: "finished", thread: "msg_fern" });
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(stop)).toMatchObject({ event: "stopped", thread: "msg_quill" });
+    const again = w.watch.wait(w.id, { thread: "msg_fern", on: ["finished"] }, 30 * MIN);
+    shape(w, "msg_fern", { person: [{ id: "msg_thanks", at: w.state.now + 1000 }] });
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(again)).toBe("pending");
+  });
+
+  test("wait: a return marks told exactly what it returned: a second question asked in the same look is still named by a note", async () => {
+    const w = setup();
+    const asks = { thread: "msg_fern", on: ["asked" as const] };
+    const one = w.watch.wait(w.id, asks, 30 * MIN);
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q1", prompt: "First?", at: w.state.now + 1000 }, { id: "msg_q2", prompt: "Second?", at: w.state.now + 2000 }] });
+    later(w, 3000);
+    w.watch.check();
+    expect(await settled(one)).toMatchObject({ event: "asked", more: 1 });
+    expect(w.notes.join("\n")).toContain('Asks: "Second?"');
+    // What the note told, the loop's next wait does not return again.
+    const next = w.watch.wait(w.id, asks, 30 * MIN);
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(next)).toBe("pending");
+  });
+
+  test("wait: an event held back by the pace that a note then told is not returned too", async () => {
+    const w = setup();
+    const asks = { thread: "msg_fern", on: ["asked" as const] };
+    const one = w.watch.wait(w.id, asks, 30 * MIN);
+    const first = { id: "msg_q1", prompt: "First?", at: w.state.now + 1000 };
+    shape(w, "msg_fern", { agent: "idle", questions: [first] });
+    later(w, 2000);
+    w.watch.check();
+    expect(await settled(one)).toMatchObject({ event: "asked" });
+    const two = w.watch.wait(w.id, asks, 30 * MIN);
+    shape(w, "msg_fern", { questions: [first, { id: "msg_q2", prompt: "Second?", at: w.state.now + 1000 }] });
+    later(w, 2000);
+    w.watch.check(); // inside the minute: the wait is held; the note goes
+    expect(w.notes.join("\n")).toContain('Asks: "Second?"');
+    expect(await settled(two)).toBe("pending");
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(two)).toBe("pending");
   });
 
   test("wait: an event between one return and the next wait (a watch loop) is not lost", async () => {
@@ -554,12 +661,22 @@ describe("reminders and wait", () => {
     expect(await settled(next)).toMatchObject({ event: "asked", thread: "msg_fern" });
   });
 
-  test("wait: its chat's session ended, its waits end (exit 3)", async () => {
+  test("wait: a failed turn, a gap in its presence or an Inbox restart is no end; only its session ending for good says stop (exit 3)", async () => {
     const w = setup();
     const waiting = w.watch.wait(w.id, any, 30 * MIN);
-    w.state.chatLive = false;
+    w.state.chatLive = false; // its last turn failed, or it has not polled for 30 s: a pending wait proves it lives
+    w.watch.check();
+    expect(await settled(waiting)).toBe("pending");
+    w.state.chatEnded = true;
     w.watch.check();
     expect(await settled(waiting)).toEqual({ ended: true });
+    w.state.chatEnded = false;
+    // The Inbox shuts down for an update: run the same wait again (exit 4), never "stop waiting".
+    const remind = createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now });
+    const across = remind({ verb: "wait", any: true }, w.coordinators.get(w.id)!);
+    w.watch.close();
+    await expect(across).rejects.toMatchObject({ code: "wait_interrupted" });
+    expect(await w.watch.wait(w.id, any, 30 * MIN)).toEqual({ interrupted: true });
   });
 
   test("wait: at least a minute; at most 4 open (the oldest ends, wait_replaced); a call forces a look at most once per 15 s", async () => {
@@ -587,12 +704,22 @@ describe("reminders and wait", () => {
     expect(zero()).toHaveLength(0);
   });
 
-  test("remind --at with a date only is local midnight, kept without milliseconds", async () => {
-    const w = setup();
-    await call(w, { at: "2026-12-06" });
-    const at = w.coordinators.get(w.id)!.reminders![0]!.at!;
-    expect(Date.parse(at)).toBe(new Date(2026, 11, 6).getTime());
-    expect(at).not.toContain(".");
+  test("remind --at with a date only is local midnight, kept without milliseconds, and listed in the local form it was typed in", async () => {
+    // A zone that is not UTC, so a date read as UTC midnight fails on a UTC runner too.
+    const zone = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      const w = setup();
+      const set = await call(w, { at: "2026-12-06" });
+      const at = w.coordinators.get(w.id)!.reminders![0]!.at!;
+      expect(Date.parse(at)).toBe(new Date(2026, 11, 6).getTime());
+      expect(Date.parse(at)).toBe(Date.parse("2026-12-05T15:00:00Z"));
+      expect(at).not.toContain(".");
+      expect(set.text).toStartWith(`Reminder ${(set.json as { id: string }).id} set: 2026-12-06T00:00 (in `);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 
   test("a reminder on a thread it no longer holds tells it once that it was dropped", async () => {

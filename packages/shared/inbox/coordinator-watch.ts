@@ -163,7 +163,7 @@ const WAIT_NEWS: Partial<Record<CoordinatorEvent, CoordinatorWatchState>> = { as
  * already returned): the part of `told` that event covers, now as `read` has it. Null when nothing of it is news the
  * watch tells, or the thread was never read (it is read silently then anyway).
  */
-export function coordinatorToldAfterWait(read: CoordinatorWatchRead, was: Told, event: CoordinatorEvent) {
+export function coordinatorToldAfterWait(read: CoordinatorWatchRead, was: Told, event: CoordinatorEvent, hitKey?: string) {
   if (!was) return null;
   const seen = (was.seen ?? "").split(SEP);
   while (seen.length < 5) seen.push("");
@@ -171,10 +171,11 @@ export function coordinatorToldAfterWait(read: CoordinatorWatchRead, was: Told, 
   let { state, key = "", person = null, finished = null } = was as { state: string; key?: string; person?: string | null; finished?: string | null };
   if (WAIT_NEWS[event] === read.state) {
     state = read.state;
-    key = coordinatorWatchHash(read.key);
+    // Exactly what was returned: the question it named, not a newer one asked since (that one is still news).
+    key = coordinatorWatchHash(hitKey ?? read.key);
     if (state === "finished") finished = key;
     seen[0] = now[0]!;
-    seen[1] = now[1]!;
+    seen[1] = key;
   } else if (event === "person_wrote" && read.person) {
     person = read.person;
     seen[4] = now[4]!;
@@ -210,17 +211,24 @@ export interface CoordinatorEventHit {
   at: number;
   /** A few words on what happened (third-party text is quoted by the words file, not here). */
   detail: string;
+  /** `asked`: the question's id (what the watch's `told.key` keeps for it). */
+  key?: string;
 }
+
+/** What one stop or finish is (`told.ended.key`): its state and what made it that, hashed. Null for any other state. */
+export const coordinatorEndKey = (read: CoordinatorWatchRead) => (read.state === "stopped" || read.state === "finished" ? coordinatorWatchHash(`${read.state} ${read.key}`) : null);
 
 /**
  * The events in a held thread after `since` (ms), oldest first. `quiet`: nothing moved for `quietMs` after `since`.
- * `released` is never found: the Inbox keeps no release fact.
+ * `released` is never found: the Inbox keeps no release fact. `endAt`: when the watch first saw its current stop or
+ * finish (`told.ended`), which dates that event (else `now`): not its last movement, which can be long before (a PR
+ * merged on an idle thread) or come after (the person's "thanks" on a finished thread).
  */
-export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | null, since: number, now: number, quietMs = 0, ownStop = false): CoordinatorEventHit[] {
+export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | null, since: number, now: number, quietMs = 0, ownStop = false, endAt?: number): CoordinatorEventHit[] {
   const hits: CoordinatorEventHit[] = [];
   const messages = t.thread?.messages ?? [];
   const at = (id: string) => ms(messages.find((m) => m.id === id)?.created_at);
-  for (const q of asking(t)) if (at(q.message_id) > since) hits.push({ event: "asked", at: at(q.message_id), detail: "asked the person something" });
+  for (const q of asking(t)) if (at(q.message_id) > since) hits.push({ event: "asked", at: at(q.message_id), detail: "asked the person something", key: questionId(q) });
   for (const q of questionsOf(t)) {
     const answered = ms(answeredAt(t, q));
     if ((q.state === "sent" || q.state === "answered_in_reply") && answered > since) hits.push({ event: "answered", at: answered, detail: "had a question answered" });
@@ -234,8 +242,9 @@ export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | n
   if (run && FAILED.has(run.state) && ms(run.since) > since) hits.push({ event: "failed", at: ms(run.since), detail: "failed" });
   const read = coordinatorWatchRead(t, run, now, ownStop);
   const moved = coordinatorMovedAt(t);
-  if (read.state === "stopped" && Math.max(ms(run?.since), moved) > since) hits.push({ event: "stopped", at: Math.max(ms(run?.since), moved), detail: "stopped" });
-  if (read.state === "finished" && moved > since) hits.push({ event: "finished", at: moved, detail: `finished: ${read.key}` });
+  const ended = endAt ?? now;
+  if (read.state === "stopped" && ended > since) hits.push({ event: "stopped", at: ended, detail: "stopped" });
+  if (read.state === "finished" && ended > since) hits.push({ event: "finished", at: ended, detail: `finished: ${read.key}` });
   if (quietMs > 0 && now - Math.max(moved, since) >= quietMs) hits.push({ event: "quiet", at: Math.max(moved, since) + quietMs, detail: `has had nothing new for ${ageWords(quietMs)}` });
   return hits.sort((a, b) => a.at - b.at);
 }
