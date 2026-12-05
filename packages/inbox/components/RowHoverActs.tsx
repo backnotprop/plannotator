@@ -3,7 +3,8 @@
  * unread, Send now, or Unarchive on an archived row), as plain icon buttons on the row's own fill at its right end,
  * over its time and `?N` (the owner's pick, look A "Plain icons", PR "Inbox rows: icon actions on hover"). Drawn only
  * while the row is pointed at or has focus, so a long list holds none. Each button's name is its words and the row's
- * name; its tooltip is the project's `Tip` (through `RowTip`).
+ * name; its tooltip is the project's `Tip` (through `RowTip`), with no key in it: E, Shift+E and H act on the row the
+ * keyboard is on, else the open thread, never on the row the pointer is on.
  *
  * Mark read and Mark unread use Pierre icons (`@pierre/icons` 0.9.0, Apache-2.0, already the Inbox's: IconCheckCircle,
  * IconEnvelope). Pierre has no archive box, clock or paper plane, and its inbox tray (IconInbox) is filled, heavier
@@ -14,8 +15,6 @@ import { useContext, type ReactNode } from 'react';
 import { IconCheckCircle, IconEnvelope } from '@pierre/icons';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { withShortcut } from '../shortcuts/hint';
-import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { tintProps } from '../parts/RowTint';
 import { RowTip } from './RowTip';
 import { RowActsContext } from './rowActs';
@@ -31,7 +30,7 @@ const PRIMARY: Record<RowPrimary, { words: string; data: string; glyph: () => Re
 };
 
 function primaryTip(primary: RowPrimary, recipient: string): ReactNode {
-  if (primary === 'read') return withShortcut(`Mark read / quiet: out of the top until ${recipient} writes again`, { scope: inboxThreadShortcuts, action: 'markRead' });
+  if (primary === 'read') return `Mark read / quiet: out of the top until ${recipient} writes again`;
   if (primary === 'unread') return 'Mark unread: back to New, bold. Nothing is sent.';
   if (primary === 'send') return `Send now: put your reply into ${recipient}'s running turn without waiting for it to end`;
   return 'Unarchive: back to the Inbox';
@@ -66,12 +65,12 @@ export function RowHoverActs({ row, label, recipient, primary, tint, onPrimary }
     // A tag-coloured row's tint (its fills are the `data-tint` element's own): the ground matches the row's fill.
     <div className="ib-ract ib-racts" data-row-actions="" {...tintProps(tint)}>
       {offers.archive && (
-        <ActButton tip={withShortcut('Archive', { scope: inboxThreadShortcuts, action: 'archive' })} label={`Archive: ${label}`} data="data-row-archive" onClick={() => acts!.archive(row)}>
+        <ActButton tip="Archive" label={`Archive: ${label}`} data="data-row-archive" onClick={() => acts!.archive(row)}>
           <Icon name="archive" size={16} className="ib-racts-ic" />
         </ActButton>
       )}
       {offers.snooze && (
-        <ActButton tip={withShortcut('Snooze…', { scope: inboxThreadShortcuts, action: 'snooze' })} label={`Snooze: ${label}`} data="data-row-snooze" onClick={(button) => acts!.snooze(row, button)}>
+        <ActButton tip="Snooze…" label={`Snooze: ${label}`} data="data-row-snooze" onClick={(button) => acts!.snooze(row, button)}>
           <Icon name="clock" size={16} className="ib-racts-ic" />
         </ActButton>
       )}

@@ -19,7 +19,7 @@ import type { InboxAuthor, InboxListRow, InboxListSection } from '@plannotator/c
 import { inboxListSections } from '../shared/inbox/list';
 import { InboxStore } from '../shared/inbox/store';
 import { expectFocusOn } from '../../tests/helpers/focus';
-import { hover, settle, unhover } from './testing/tooltip';
+import { hover, settle, tooltipOf, unhover } from './testing/tooltip';
 import type { RowMenuAction } from './rowMenu';
 
 const hasDom = typeof document !== 'undefined';
@@ -178,6 +178,16 @@ describe.if(hasDom)("a list row's hover actions", () => {
     act(() => choices[0]!.click());
     expect(calls.snoozed.map(([id]) => id)).toEqual([ids.read]);
     expect(calls.menu).toEqual([[ids.asked, 'archive']]);
+  });
+
+  test("the buttons' tooltips name no key: E, Shift+E and H act on the keyboard's row or the open thread, not the pointed one", async () => {
+    const { store, ids } = seed();
+    const { el } = drawList(inboxListSections(store.listRows()), { selected: ids.read });
+    hover(rowButton(el, ids.asked));
+    const tips: Array<string | null> = [];
+    for (const data of ['data-row-archive', 'data-row-snooze', 'data-row-mark-read']) tips.push(await tooltipOf(button(el, ids.asked, data)!));
+    expect(tips).toEqual(['Archive', 'Snooze…', 'Mark read / quiet: out of the top until Claude Code writes again']);
+    expect(document.querySelectorAll('[data-side] kbd').length).toBe(0);
   });
 
   test("the clock's menu holds the buttons while the pointer goes to it, and they go when it closes", async () => {

@@ -3667,6 +3667,13 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    drawn then only if the pointer was on the row (rowParts.tsx `keep`), never for a touch's long press. */
 .ib-rw[data-menu] > .ib-racts { display: inline-flex; }
 .ib-rw[data-menu]:has(> .ib-racts) :is(.ib-row :is(.ib-t, .ib-cq), .ib-nrow .ib-l1 .ib-t, .ib-lrow :is(.ib-t, .ib-lend)) { visibility: hidden; }
+/* A tag's name just before the time (a three-line row's line 1 with its time, the Agents view's row) sits under the
+   buttons too: it goes whole while they show, never cut mid-word, and keeps its room, so nothing moves. Clear rather
+   than hidden, so the row's name still says the tag. */
+.ib-rw:is(:has(:focus-visible), [data-action-focus], [data-menu]):has(> .ib-racts) :is(.ib-nrow .ib-l1:has(> .ib-t), .ib-lrow) > .ib-rtag { opacity: 0; pointer-events: none; }
+@media (hover: hover) {
+  .ib-rw:hover:has(> .ib-racts) :is(.ib-nrow .ib-l1:has(> .ib-t), .ib-lrow) > .ib-rtag { opacity: 0; pointer-events: none; }
+}
 /* The row keeps its hover fill while the pointer is on its actions (they are the row's siblings, not inside it). */
 @media (hover: hover) {
   .ib-rw:hover > .ib-racts { --ib-racts-fill: var(--ib-hover); }
@@ -13224,6 +13231,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* The hover that hides the time and counts for the action holds only where the pointer hovers, and so does this. */
 @media (hover: hover) {
   :root[data-thread-drag] .ib-rw:hover .ib-row:not([data-thread-combine="on"]) :is(.ib-t, .ib-cq), :root[data-thread-drag] .ib-rw:hover .ib-nrow .ib-l1 .ib-t { visibility: visible; }
+  :root[data-thread-drag] .ib-rw:hover :is(.ib-nrow .ib-l1, .ib-lrow) > .ib-rtag { opacity: 1; }
 }
 .ib-tcomb { position: absolute; z-index: 15; display: flex; align-items: center; gap: 6px; pointer-events: none; color: var(--primary); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; white-space: nowrap; overflow: hidden; }
 .ib-tcomb[data-end] { justify-content: flex-end; }
