@@ -1,6 +1,6 @@
 /**
  * A phone's row not drawn yet takes an estimated height (inbox.css: its `contain-intrinsic-size`, summed from the
- * `--ib-me-*` sizes). When the estimate is off, the list moves under the finger as such a row is first drawn above the
+ * `--ib-me-*` sizes the list body works out for the look). When the estimate is off, the list moves under the finger as such a row is first drawn above the
  * view: 78 px a 200 px step up with the old fixed estimates, which had drifted from the rows (a two-line row, 64 px,
  * was estimated 90 px). These checks keep the estimates with the rows' own rules:
  *
@@ -8,7 +8,9 @@
  *   the time line's least height), so changing one without the other fails here;
  * - every Rows look class that changes a phone row's box (padding, gap, a line's height, a line shown or not) has an
  *   estimate rule, or is listed below with why it leaves the row's height alone, so a new shape cannot ship without
- *   its estimate.
+ *   its estimate;
+ * - no custom property is set on the rows themselves (a long list's rows each resolving their own sizes made a drag
+ *   to the bottom slower in Chromium): the list body holds the sizes, each row's rule only adds up the ones it draws.
  *
  * They read the sheet, not a laid-out page. Not covered: a height that comes from content (a name or a preview that
  * wraps, a badge taller than its line), a rule that changes a row's height through a class or selector these checks
@@ -92,48 +94,104 @@ const px = (value: string) => {
   return Number(m[1]);
 };
 
-/** The estimate's custom properties for a look: the base rule's, then each rule for a class of the look, in order. */
-function estimateVars(look: string[], row: { lead?: 'empty'; line3?: 'preview' | 'marks'; unread?: boolean; tag?: boolean; lend?: 'count' | 'badge' } = {}): Map<string, string> {
+/** Whether a selector's part before the list body (classes on the list column) fits a look, and its weight. */
+function gate(before: string, look: string[]): number | null {
+  // Classes on the list column (`.ib-lk-roomy`, `:not(.ib-lk-compact)`); inside `:where()` they weigh nothing.
+  const weightless = before.trim().startsWith(':where(');
+  const wanted = [...before.replace(/:not\(([^)]*)\)/g, '').matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
+  const nots = [...before.matchAll(/:not\(([^)]*)\)/g)];
+  const refused = nots.flatMap((m) => [...m[1]!.matchAll(/\.([\w-]+)/g)].map((x) => x[1]!));
+  if (!wanted.every((c) => look.includes(c)) || refused.some((c) => look.includes(c))) return null;
+  return weightless ? 0 : wanted.length + nots.length; // Its specificity in classes: a `:not()` of classes counts as one.
+}
+
+/** The list body's `--ib-me-*` sizes for a look: the base rule's, then each rule for classes of the look. */
+function estimateVars(look: string[]): Map<string, string> {
   const vars = new Map<string, string>();
-  for (const rule of rules) {
-    if (!rule.selector.includes(ROW) || ![...rule.decls.keys()].some((k) => k.startsWith('--ib-me-'))) continue;
+  const fits: { weight: number; at: number; rule: Rule }[] = [];
+  rules.forEach((rule, at) => {
+    if (![...rule.decls.keys()].some((k) => k.startsWith('--ib-me-'))) return;
     for (const selector of splitTop(rule.selector)) {
-      const at = selector.indexOf(ROW);
-      const before = selector.slice(0, at).trim();
-      let after = selector.slice(at + ROW.length);
-      // An unread row (not a Sent one): its own rule.
-      const UNREAD = '.ib-u:not(.ib-sent)';
-      if (after.startsWith(UNREAD)) {
-        if (!row.unread) continue;
-        after = after.slice(UNREAD.length);
-      }
-      // A tag's name (or a routine's tile) on line 1.
-      if (after.includes(':not(:has(> .ib-m1 :is(.ib-rtag') && row.tag) continue;
-      // Name first with Preview off: the row's end beside the agents and the project, a count or a badge there.
-      if (after.includes('> .ib-lend > .ib-c') && !row.lend) continue;
-      if (after.includes('> .ib-lend > .ib-badge') && row.lend !== 'badge') continue;
-      // Classes on the list column before the row (`.ib-lk-roomy`, `:not(.ib-lk-compact)`).
-      const wanted = [...before.replace(/:not\(([^)]*)\)/g, '').matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
-      const refused = [...before.matchAll(/:not\(([^)]*)\)/g)].flatMap((m) => [...m[1]!.matchAll(/\.([\w-]+)/g)].map((x) => x[1]!));
-      if (!wanted.every((c) => look.includes(c)) || refused.some((c) => look.includes(c))) continue;
-      // What the row holds: its line 3, its name-first line 2 left out.
-      if (after.includes('.ib-m3:not(:empty)') && !row.line3) continue;
-      if (after.includes('> .ib-pv') && !after.includes(':not(:has(> .ib-m3 > .ib-pv))') && row.line3 !== 'preview') continue;
-      if (after.includes(':not(:has(> .ib-m3 > .ib-pv))') && row.line3 === 'preview') continue;
-      if (after.includes('.ib-m2, .ib-rowkey') && (look.includes('ib-lk-compact') || look.includes('ib-lk-tbelow'))) continue; // The two-line grid: not compact, no time line.
-      if (after.includes('[data-lead-empty]') && !after.includes(':not([data-lead-empty])') && row.lead !== 'empty') continue;
-      if (after && !/^(:has\(|:not\(|$)/.test(after)) continue;
-      for (const [k, v] of rule.decls) if (k.startsWith('--ib-me-')) vars.set(k, v);
-      break;
+      if (selector !== '.ib-lbody' && !selector.endsWith(' .ib-lbody')) continue;
+      const weight = gate(selector.slice(0, -'.ib-lbody'.length), look);
+      if (weight !== null) fits.push({ weight, at, rule });
     }
-  }
+  });
+  fits.sort((a, b) => a.weight - b.weight || a.at - b.at);
+  for (const { rule } of fits) for (const [k, v] of rule.decls) if (k.startsWith('--ib-me-')) vars.set(k, v);
   return vars;
 }
 
+type Row = { lead?: 'empty'; line3?: 'preview' | 'marks'; unread?: boolean; tag?: boolean; lend?: 'count' | 'badge' };
+
+/** What a row's rule asks of it (each condition in its own `:where()`), for a row in a look; an unknown one throws. */
+function holds(condition: string, look: string[], row: Row): boolean {
+  const known: Record<string, () => boolean> = {
+    // An unread row (not a Sent one): its bigger name.
+    '.ib-u:not(.ib-sent)': () => !!row.unread,
+    // Line 3 drawn, and the preview on it.
+    ':has(> .ib-m3:not(:empty))': () => !!row.line3,
+    ':has(> .ib-m3 > .ib-pv)': () => row.line3 === 'preview',
+    // Name first with Agent icons and Project both off: no line 2.
+    ':has(> .ib-m1-lead[data-lead-empty])': () => row.lead === 'empty',
+    // Name first with Preview off: the row's end beside the agents and the project, a count or a badge there.
+    ':has(> .ib-m1-lead > .ib-lend > .ib-c)': () => !!row.lend,
+    ':has(> .ib-m1-lead > .ib-lend > .ib-badge)': () => row.lend === 'badge',
+    // No tag's name (or routine's tile) on line 1.
+    ':not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))': () => !row.tag,
+    // The two-line grid: book, pin, badge or count alone on line 3 beside the name; not compact, no time line.
+    ':has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4))': () =>
+      row.line3 === 'marks' && row.lead !== 'empty' && !look.includes('ib-lk-compact') && !look.includes('ib-lk-tbelow'),
+  };
+  const check = known[condition];
+  if (!check) throw new Error(`a phone row estimate's condition this test does not know: ${condition}`);
+  return check();
+}
+
+/** A selector's `:where()` groups, in order (`:where(a):where(b)` gives a and b); anything else throws. */
+function wheres(after: string): string[] {
+  const out: string[] = [];
+  let rest = after;
+  while (rest) {
+    if (!rest.startsWith(':where(')) throw new Error(`a phone row's estimate rule with a condition outside :where(): ${after}`);
+    let depth = 0;
+    let end = 0;
+    for (let i = ':where'.length; i < rest.length; i++) {
+      if (rest[i] === '(') depth += 1;
+      else if (rest[i] === ')' && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    out.push(rest.slice(':where('.length, end));
+    rest = rest.slice(end + 1);
+  }
+  return out;
+}
+
+/** The `contain-intrinsic-size` the cascade gives a row in a look: the weightiest, then the last, rule that fits. */
+function rowSize(look: string[], row: Row): string {
+  let best: { weight: number; at: number; value: string } | null = null;
+  rules.forEach((rule, at) => {
+    const value = rule.decls.get('contain-intrinsic-size');
+    if (!value) return;
+    for (const selector of splitTop(rule.selector)) {
+      const where = selector.indexOf(ROW);
+      // A pull request list's row (`.ib-prrow`) is another row with its own fixed estimate.
+      if (where < 0 || selector.slice(where + ROW.length).startsWith('.ib-prrow')) continue;
+      const weight = gate(selector.slice(0, where), look);
+      if (weight === null || !wheres(selector.slice(where + ROW.length)).every((c) => holds(c, look, row))) continue;
+      if (!best || weight > best.weight || (weight === best.weight && at > best.at)) best = { weight, at, value };
+    }
+  });
+  if (!best) throw new Error('no estimate for the phone row');
+  return (best as { value: string }).value;
+}
+
 /** The estimate's height in px (content box) for a look, `--ib-fs-14` at the default 14px. */
-function estimate(look: string[], row: Parameters<typeof estimateVars>[1] = {}): number {
-  const vars = estimateVars(look, row);
-  const size = rules.find((r) => r.selector === ROW && r.decls.has('contain-intrinsic-size'))!.decls.get('contain-intrinsic-size')!;
+function estimate(look: string[], row: Row = {}): number {
+  const vars = estimateVars(look);
+  const size = rowSize(look, row);
   const expr = /^auto none auto (.+)$/.exec(size)?.[1];
   if (!expr) throw new Error(`the phone row's estimate is not auto none auto <length>: ${size}`);
   const resolve = (value: string, depth = 0): string => {
@@ -249,8 +307,11 @@ describe('every Rows look that changes a phone row has an estimate', () => {
   const PHONE_ROW = /\.ib-(mrow|m1|m2|m3|m4|m1-lead)\b/;
 
   test('each look class in a rule that changes a phone row box has an estimate rule or a reason', () => {
+    // A look's sizes on the list body, or a row rule for the look.
     const estimated = new Set(
-      rules.filter((r) => r.selector.includes(ROW) && [...r.decls.keys()].some((k) => k.startsWith('--ib-me-'))).flatMap((r) => [...r.selector.replace(/:not\([^)]*\)/g, '').matchAll(/\.(ib-lk-[\w-]+|ib-noproj)/g)].map((m) => m[1]!)),
+      rules
+        .filter((r) => [...r.decls.keys()].some((k) => k.startsWith('--ib-me-')) || (r.selector.includes(ROW) && r.decls.has('contain-intrinsic-size')))
+        .flatMap((r) => [...r.selector.replace(/:not\([^)]*\)/g, '').matchAll(/\.(ib-lk-[\w-]+|ib-noproj)/g)].map((m) => m[1]!)),
     );
     const changing = new Set(
       rules
@@ -262,8 +323,21 @@ describe('every Rows look that changes a phone row has an estimate', () => {
   });
 
   test("the phone row's estimate is one sum, not a fixed number per look", () => {
-    // A fixed height cannot follow the text size or a line's own size; every phone row shape sets `--ib-me-*`.
-    const fixed = rules.filter((r) => r.selector.includes('.ib-mrow') && !r.selector.includes('.ib-prrow') && r.decls.has('contain-intrinsic-size') && r.selector !== ROW);
+    // A fixed height cannot follow the text size or a line's own size; every phone row shape adds up `--ib-me-*`.
+    const fixed = rules.filter((r) => r.selector.includes('.ib-mrow') && !r.selector.includes('.ib-prrow') && r.decls.has('contain-intrinsic-size') && !/^auto none auto calc\(var\(--ib-me-[\w-]+\)( \+ var\(--ib-me-[\w-]+\))*\)$/.test(r.decls.get('contain-intrinsic-size')!));
     expect(fixed.map((r) => r.selector)).toEqual([]);
+  });
+
+  test('no custom property is set on the phone rows themselves', () => {
+    // Each of a long list's rows resolving its own sizes doubled Chromium's style work on a drag to the bottom of 5,000
+    // rows (about 1.3 s to 2.6 s): the sizes live on the list body, once per list.
+    const bare = (selector: string) => {
+      let out = selector;
+      while (/\([^()]*\)/.test(out)) out = out.replace(/\([^()]*\)/g, ''); // What is inside `:has()`, `:where()`, … is not the subject.
+      return out;
+    };
+    // A rule whose subject (its last compound) is the phone row (a pull request list's row, `.ib-prrow`, is another).
+    const onRows = rules.filter((r) => splitTop(r.selector).some((s) => /\.ib-mrow(?![\w-])[^\s>+~]*$/.test(bare(s)) && !s.includes('.ib-prrow')) && [...r.decls.keys()].some((k) => k.startsWith('--')));
+    expect(onRows.map((r) => r.selector)).toEqual([]);
   });
 });

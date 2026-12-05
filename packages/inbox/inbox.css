@@ -1123,38 +1123,71 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    still paints whole on the last row of a section. */
 .ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
-.ib-lbody > .ib-group > .ib-mrow {
-  content-visibility: auto; overflow-clip-margin: 48px;
-  --ib-me-gap: 2px; --ib-me-name: calc(var(--ib-fs-14, 14px) * 1.35);
-  /* The name's line: its size (an unread row's is bigger, below) at 1.35, and its pill's padding and rule when
-     "Highlight thread subject" draws one (`--ib-me-key`). */
-  --ib-me-size: var(--ib-fs-14, 14px); --ib-me-key: 0px; --ib-me-title: calc(var(--ib-me-size) * 1.35 + var(--ib-me-key));
-  --ib-me-line: 17px; --ib-me-12: calc(var(--ib-me-line) + var(--ib-me-gap) + var(--ib-me-title)); --ib-me-3: 0px; --ib-me-4: 0px;
-  contain-intrinsic-size: auto none auto calc(var(--ib-me-12) + var(--ib-me-3) + var(--ib-me-4));
+/* The sizes are worked out once per list, on `.ib-lbody` from the look's classes on the list column, and each row's
+   rule only adds up the ones its shape draws: no custom property is set on the rows themselves (thousands of rows
+   each resolving their own made a drag to the bottom of a long list slower in Chromium). The row's conditions are in
+   `:where()` (the look's classes too), so the last rule that fits a row wins, and a pull request list row's own
+   estimate (`.ib-prrow`, below) still wins over all of them. */
+.ib-lbody {
+  /* The gap between lines; the name at 1.35, read (`-tr`) and unread (`-tu`: 16px, the phone block below), with its
+     pill's padding and rule when "Highlight thread subject" draws one (`-k`); line 3 when it draws something, the
+     preview at least 22px tall (`-3p` with a preview); the time's own line (`-4`). */
+  --ib-me-g: 2px; --ib-me-k: 0px; --ib-me-4: 0px;
+  --ib-me-name: calc(var(--ib-fs-14, 14px) * 1.35);
+  --ib-me-tr: calc(var(--ib-me-name) + var(--ib-me-k)); --ib-me-tu: calc(var(--ib-fs-16, 16px) * 1.35 + var(--ib-me-k));
+  --ib-me-3: calc(var(--ib-me-g) + max(22px, var(--ib-me-name))); --ib-me-3p: var(--ib-me-3);
+  /* Lines 1 and 2, read and unread: line 1 (the agents, the project and the time) 17px, the gap, the name (`-n`); the
+     name alone (`-m`); line 1 as tall as a count's text (12.5px at the list's 1.45, `-c`) or a badge (22px, `-b`) at
+     the row's end; line 1 drawing nothing, its gap kept (`-z`). */
+  --ib-me-nr: calc(17px + var(--ib-me-g) + var(--ib-me-tr)); --ib-me-nu: calc(17px + var(--ib-me-g) + var(--ib-me-tu));
+  --ib-me-mr: max(17px, var(--ib-me-tr)); --ib-me-mu: max(17px, var(--ib-me-tu));
+  --ib-me-cr: calc(max(17px, calc(var(--ib-fs-12-5, 12.5px) * 1.45)) + var(--ib-me-g) + var(--ib-me-tr));
+  --ib-me-cu: calc(max(17px, calc(var(--ib-fs-12-5, 12.5px) * 1.45)) + var(--ib-me-g) + var(--ib-me-tu));
+  --ib-me-br: calc(22px + var(--ib-me-g) + var(--ib-me-tr)); --ib-me-bu: calc(22px + var(--ib-me-g) + var(--ib-me-tu));
+  --ib-me-zr: calc(var(--ib-me-g) + var(--ib-me-tr)); --ib-me-zu: calc(var(--ib-me-g) + var(--ib-me-tu));
 }
-/* Unread, the name is 16px (the phone block below); "Smaller thread names" puts it back at 14px. */
-.ib-lbody > .ib-group > .ib-mrow.ib-u:not(.ib-sent) { --ib-me-size: var(--ib-fs-16, 16px); }
-.ib-lk-small .ib-lbody > .ib-group > .ib-mrow.ib-u:not(.ib-sent) { --ib-me-size: var(--ib-fs-14, 14px); }
+/* "Smaller thread names": an unread name at the read size. */
+.ib-lk-small .ib-lbody { --ib-me-tu: var(--ib-me-tr); }
 /* Highlight thread subject: the name in its pill (`.ib-key`'s 1px rule and the pill's 1px padding, top and bottom). */
-.ib-lk-pill .ib-lbody > .ib-group > .ib-mrow { --ib-me-key: 4px; }
-/* Line 3 drawn: the preview, or the book, pin, badge or count alone (a two-line row moves those beside the name:
-   the phone block takes this line back off). "2 lines": a preview on two lines, the commoner for a message's words. */
-.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)) { --ib-me-3: calc(var(--ib-me-gap) + max(22px, var(--ib-me-name))); }
-.ib-lk-pv2 .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3 > .ib-pv) { --ib-me-3: calc(var(--ib-me-gap) + max(22px, 2 * var(--ib-me-name))); }
+.ib-lk-pill .ib-lbody { --ib-me-k: 4px; }
+/* "2 lines": a preview on two lines, the commoner for a message's words. */
+.ib-lk-pv2 .ib-lbody { --ib-me-3p: calc(var(--ib-me-g) + max(22px, 2 * var(--ib-me-name))); }
 /* Compact: the name on line 1, the line as tall as the taller of the two. */
-.ib-lk-compact .ib-lbody > .ib-group > .ib-mrow { --ib-me-12: max(17px, var(--ib-me-title)); }
-/* Name first with Agent icons and Project both off: line 2 leaves the flow (`data-lead-empty`, below). */
-.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead[data-lead-empty]) { --ib-me-12: max(17px, var(--ib-me-title)); }
-/* Name first with Preview off: the agents and the project's line holds the row's end (`.ib-lend`), as tall as its
-   tallest mark: a count's text (12.5px at the list's 1.45) or a badge (22px). */
-.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend > .ib-c) { --ib-me-line: max(17px, calc(var(--ib-fs-12-5, 12.5px) * 1.45)); }
-.ib-lbody > .ib-group > .ib-mrow:has(> .ib-m1-lead > .ib-lend > .ib-badge) { --ib-me-line: 22px; }
+.ib-lk-compact .ib-lbody { --ib-me-nr: max(17px, var(--ib-me-tr)); --ib-me-nu: max(17px, var(--ib-me-tu)); }
 /* Roomy: 5px between lines (its padding is in the row's box). */
-.ib-lk-roomy .ib-lbody > .ib-group > .ib-mrow { --ib-me-gap: 5px; }
-/* "Under the row": the time's line, 2px down and 22px tall. With Agent icons and Project both off and the project
-   first, line 1 then draws nothing and is 0px tall (its gap stays), unless it holds a tag's name or a routine's tile. */
-.ib-lk-tbelow .ib-lbody > .ib-group > .ib-mrow { --ib-me-4: calc(var(--ib-me-gap) + 2px + 22px); }
-.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact) .ib-lbody > .ib-group > .ib-mrow:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile]))) { --ib-me-12: calc(var(--ib-me-gap) + var(--ib-me-title)); }
+.ib-lk-roomy .ib-lbody { --ib-me-g: 5px; }
+/* "Under the row": the time's line, 2px down and 22px tall. */
+.ib-lk-tbelow .ib-lbody { --ib-me-4: calc(var(--ib-me-g) + 2px + 22px); }
+.ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; overflow-clip-margin: 48px; contain-intrinsic-size: auto none auto calc(var(--ib-me-nr) + var(--ib-me-4)); }
+/* Line 3 drawn: the preview, or the book, pin, badge or count alone (a two-line row moves those beside the name:
+   the phone block takes this line back off). */
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nr) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nr) + var(--ib-me-3p) + var(--ib-me-4)); }
+/* Unread (not Sent): the bigger name. */
+.ib-lbody > .ib-group > .ib-mrow:where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nu) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nu) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nu) + var(--ib-me-3p) + var(--ib-me-4)); }
+/* Name first with Agent icons and Project both off: line 2 leaves the flow (`data-lead-empty`, below). */
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mr) + var(--ib-me-3p) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-3) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead[data-lead-empty])):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-mu) + var(--ib-me-3p) + var(--ib-me-4)); }
+/* Name first with Preview off: the agents and the project's line holds the row's end (`.ib-lend`) and line 3 is not
+   drawn; the line as tall as its tallest mark, a count's text or a badge. */
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-c)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-cr) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-c)):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-cu) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-badge)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-br) + var(--ib-me-4)); }
+.ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m1-lead > .ib-lend > .ib-badge)):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-bu) + var(--ib-me-4)); }
+/* "Under the row" with Agent icons and Project both off and the project first: line 1 draws nothing and is 0px tall
+   (its gap stays), unless it holds a tag's name or a routine's tile. */
+:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-4)); }
+:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-3) + var(--ib-me-4)); }
+:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zr) + var(--ib-me-3p) + var(--ib-me-4)); }
+:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-4)); }
+:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3:not(:empty))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-3) + var(--ib-me-4)); }
+:where(.ib-lk-tbelow.ib-lk-noagents.ib-noproj:not(.ib-lk-tfirst, .ib-lk-compact)) .ib-lbody > .ib-group > .ib-mrow:where(:not(:has(> .ib-m1 :is(.ib-rtag, [data-scheduled-tile])))):where(.ib-u:not(.ib-sent)):where(:has(> .ib-m3 > .ib-pv)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-zu) + var(--ib-me-3p) + var(--ib-me-4)); }
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--ib-band); font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
 .ib-band .ib-n { font-weight: 500; color: var(--muted-foreground); }
@@ -3998,8 +4031,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-lk-noagents .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> .ib-m1-lead:not([data-lead-empty])) > :is(.ib-m1-lead, .ib-m3) { align-self: start; }
   .ib-lk-noagents .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> .ib-m1-lead:not([data-lead-empty])) > .ib-m3 { margin-block: -1px -3px; }
   .ib-lk-noagents .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)):has(> .ib-m1-lead:not([data-lead-empty])) > .ib-m3 > .ib-badge { margin-block: -2px; }
-  /* Off screen these rows are two lines: no line 3 in their estimate (the phone row's estimate, `.ib-me-*`, above). */
-  .ib-lbody > .ib-group > .ib-mrow:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4)) { --ib-me-3: 0px; }
+  /* Off screen these rows are two lines: no line 3 in their estimate (the phone row's estimate, `--ib-me-*`, above). */
+  .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4))) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nr) + var(--ib-me-4)); }
+  .ib-lbody > .ib-group > .ib-mrow:where(:has(> .ib-m3:not(:empty)):has(> :is(.ib-m2, .ib-rowkey, .ib-lm-tt, .ib-m1-lead:not([data-lead-empty]))):not(:has(> .ib-m3 > .ib-pv)):not(:has(> .ib-m4))):where(.ib-u:not(.ib-sent)) { contain-intrinsic-size: auto none auto calc(var(--ib-me-nu) + var(--ib-me-4)); }
   .ib-mrow[data-lit] { animation: ib-lit 3000ms ease-in-out both; }
 
   /* a thread: Back on the left, the actions on the right, the reply at the foot above the keyboard */
