@@ -32,7 +32,7 @@ export interface InboxScheduledThread {
   if_missed: InboxScheduledIfMissed;
   runs_on: "this_computer";
   folder: InboxScheduledFolder;
-  /** The launch agent id: `claude-code`, `pi`, `codex`, `opencode`. */
+  /** The launch agent id: `claude-code`, `pi`, `codex`, `opencode`, `mistral-vibe`. */
   agent: string;
   model?: string;
   effort?: string;
