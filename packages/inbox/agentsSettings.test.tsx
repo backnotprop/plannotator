@@ -236,7 +236,7 @@ test.skipIf(!hasDom)('"Start new agents in": only while Rex is open here or chos
     ['In the background', 'true'],
     ['Rex', 'false'],
   ]);
-  expect(row().textContent).toContain('Claude Code and Pi can start in Rex; Codex, OpenCode and Oh My Pi always start in the background.');
+  expect(row().textContent).toContain('Claude Code and Pi can start in Rex; Codex and OpenCode always start in the background.');
   expect(row().querySelector('[data-launch-rex-away]')).toBeNull();
   await act(async () => (row().querySelector('[data-launch-start-in="rex"]') as HTMLButtonElement).click());
   await settle();
@@ -276,7 +276,7 @@ test.skipIf(!hasDom)('"Start new agents in" T3 Code: offered while T3 Code is on
     ['In the background', 'true'],
     ['T3 Code', 'false'],
   ]);
-  expect(row().querySelector('[data-launch-start-in-t3]')!.textContent).toBe('In T3 Code, each new agent runs as a thread of T3 Code for its project, and keeps running there after the Inbox closes. Claude Code, Pi, Codex and OpenCode can start in T3 Code; Oh My Pi always starts in the background.');
+  expect(row().querySelector('[data-launch-start-in-t3]')!.textContent).toBe('In T3 Code, each new agent runs as a thread of T3 Code for its project, and keeps running there after the Inbox closes. Claude Code, Pi, Codex and OpenCode can start in T3 Code.');
   await act(async () => (row().querySelector('[data-launch-start-in="t3"]') as HTMLButtonElement).click());
   await settle();
   expect(posts).toEqual([{ start_in: 't3' }]);
