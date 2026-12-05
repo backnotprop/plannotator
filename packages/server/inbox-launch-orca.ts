@@ -79,10 +79,11 @@ export const ORCA_FIRST_PROMPT = "The person's Plannotator Inbox message comes a
 /**
  * The first prompt of a chat whose agent has no mod to hand it the message (Codex): the message's id and how to read
  * it, never its words or title (a New message's id is its thread's too). A background start's launched line goes
- * with it, as in its first wake.
+ * with it, as in its first wake. The tools are named as Codex lists them (`codexWakeText`: `send_message`, not
+ * `plannotator_inbox send_message`).
  */
 export const orcaReadPrompt = (message: string): string =>
-  `Plannotator Inbox: a message (${message})\n${INBOX_LAUNCHED_LINE}\nIts words are in the Inbox, not here: read it with read_thread (message_id ${message}), do what it asks, and answer in it with reply_to ${message}.`;
+  `Plannotator Inbox: a message (${message})\n${INBOX_LAUNCHED_LINE}\nIts words are in the Inbox, not here: read it with read_thread (message_id ${message}), do what it asks, and answer in it: send_message with reply_to ${message}.`;
 
 /** The chat's first prompt for a launch of `agent`: Claude Code's fixed line, else the read line for `message`; null when there is no message id to name. */
 export function orcaFirstPromptOf(agent: string, message: string | undefined): string | null {

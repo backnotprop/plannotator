@@ -17,7 +17,7 @@ import { INBOX_LAUNCHED_LINE, INBOX_ORCA_DOORBELL_BODY, isInboxOrcaDoorbell } fr
 import { FAKE_ORCA_SESSION, makeFakeOrca, type FakeOrcaState } from "../../tests/helpers/fake-orca";
 import { t3LaunchSetup, until } from "../../tests/helpers/t3-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
-import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs, orcaReadPrompt } from "./inbox-launch-orca";
+import { ORCA_CONNECT_WAIT_MS, ORCA_FIRST_PROMPT, ORCA_LAUNCH_INTERRUPTED, ORCA_STARTED_IN_TERMINAL, orcaAppCommands, orcaChildEnv, orcaFor, orcaLaunchArgs } from "./inbox-launch-orca";
 import { noteOrcaOld, noteOrcaVersion, orcaKnownOld, orcaVersionTooOld } from "./inbox-orca-version";
 import { createInboxReplyLaunch } from "./inbox-reply-launch";
 
@@ -377,9 +377,15 @@ describe("Codex in Orca", () => {
     expect(flag(call!.argv, "--model")).toBe("gpt-5.5");
     expect(flag(call!.argv, "--effort")).toBe("high");
     const prompt = flag(call!.argv, "--prompt")!;
-    expect(prompt).toBe(orcaReadPrompt(root.id));
+    // The chat's Codex can find the message and answer in its thread: the id on the first line, the read and the
+    // answer each name it, with the tools as Codex lists them (it has no `plannotator_inbox` tool).
+    expect(prompt.split("\n")[0]).toContain(`(${root.id})`);
     expect(prompt).toContain(`read_thread (message_id ${root.id})`);
+    expect(prompt).toContain(`send_message with reply_to ${root.id}`);
+    expect(prompt).not.toContain("plannotator_inbox");
+    // Questions go to the Inbox: the launched line says so, and nothing else in the prompt names a chat-question tool.
     expect(prompt).toContain(INBOX_LAUNCHED_LINE);
+    expect(prompt.replace(INBOX_LAUNCHED_LINE, "")).not.toMatch(/AskUserQuestion|request_user_input|ask_user/i);
     for (const arg of call!.argv) for (const word of ["Fix the checkout total", "Checkout copy"]) expect(arg).not.toContain(word);
     // The chat is Orca's, nothing started in the background, and the message waits in the Inbox for the chat's Codex.
     const settled = t.store.message(root.id)!;
@@ -419,7 +425,10 @@ describe("Codex in Orca", () => {
     const root = await t.send("Fix the checkout total.", "codex", "Checkout copy");
     await until("the chat", () => t.store.message(root.id)!.launch!.session_ref);
     await until("the mail", () => t.orca!.mail().length > 0);
-    expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", body: orcaReadPrompt(root.id) })]);
+    // The mail is the same read line the launch asked Orca to put in.
+    const asked = flag(launches(t.orca!)[0]!.argv, "--prompt")!;
+    expect(asked).toContain(`read_thread (message_id ${root.id})`);
+    expect(t.orca!.mail()).toEqual([expect.objectContaining({ to: `orca_session_id:${FAKE_ORCA_SESSION}`, from: "plannotator-inbox", body: asked })]);
     expect(t.store.message(root.id)!.delivery).toBeUndefined();
   });
 });
