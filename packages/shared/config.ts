@@ -66,7 +66,8 @@ export type PromptRuntime =
   | "oh-my-pi"
   | "mistral-vibe"
   | "qwen-code"
-  | "dsh";
+  | "dsh"
+  | "zcode";
 
 interface PromptSectionConfig {
   [key: string]: string | Partial<Record<PromptRuntime, PromptSectionOverrides>> | undefined;
@@ -2776,13 +2777,23 @@ export function resolveInboxTool(
   return parseInboxToolEnv(env) ?? configuredInboxTool(config, host) ?? INBOX_TOOL_DEFAULTS[host];
 }
 
-/** config.inboxReminder for one host: the shared boolean, the host's own entry, or undefined. */
-export function configuredInboxReminder(config: PlannotatorConfig, host: InboxToolHost): boolean | undefined {
+/**
+ * config.inboxReminder for any host name: the shared boolean, the host's own
+ * entry, or undefined. ZCode's SessionStart hook is not an Inbox tool host but
+ * honors the same setting, so it reads the shared or `runtimes.zcode` value
+ * through here.
+ */
+export function configuredInboxReminderForHost(config: PlannotatorConfig, host: string): boolean | undefined {
   const value = config.inboxReminder;
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return parseConfigBoolean((value as Record<string, unknown>)[host]);
   }
   return parseConfigBoolean(value);
+}
+
+/** config.inboxReminder for one Inbox tool host. */
+export function configuredInboxReminder(config: PlannotatorConfig, host: InboxToolHost): boolean | undefined {
+  return configuredInboxReminderForHost(config, host);
 }
 
 /**

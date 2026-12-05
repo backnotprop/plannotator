@@ -95,8 +95,12 @@ const bunCommandRuntime: PRRuntime = {
       windowsHide: true,
     });
 
-    proc.stdin.write(input);
-    proc.stdin.end();
+    // A gh that exits before reading its input (signed out, a bad flag) closes the pipe: the write then fails with
+    // EPIPE. Its exit code and stderr below are the real answer, so that write error is not thrown over them.
+    try {
+      proc.stdin.write(input);
+      Promise.resolve(proc.stdin.end()).catch(() => {});
+    } catch {}
 
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),

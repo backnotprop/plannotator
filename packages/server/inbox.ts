@@ -4675,6 +4675,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     version,
     port,
     url: baseUrl,
+    /** The address the person set for links agents are handed (`inboxPublicUrl`), so the window knows links to it as its own. */
+    public_url: publicUrl ?? null,
     mcp_url: `http://127.0.0.1:${port}/mcp`,
     /**
      * This CLI as argv, `<this CLI> inbox mcp`: the window builds the commands it shows people from it (the connect
@@ -6073,6 +6075,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       heldStoppedSoon();
       coordinatorWatch?.changed();
     },
+    // Any start of a coordinator chat's agent (the run line's Try again, a reply's respawn): its "not running" goes at once.
+    onStart: (threadId) => coordinatorWatch?.chatStarted(threadId),
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,
@@ -6248,7 +6252,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     heldStoppedTimer = setTimeout(() => {
       heldStoppedTimer = null;
       const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
-      const key = held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",");
+      // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
+      const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
+      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -6262,6 +6268,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     projectExists: (id) => store.project(id) !== null,
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
+    notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
+    // The person's Restart: a start that never ran is Try again (the run line's own); else the watch's note starts it again.
+    restart: async (c) => {
+      const run = launch.threadRun(c.thread_id)?.run ?? null;
+      if (run?.state === "failed" && !run.again && !run.turn_error) {
+        await launch.retryThread(c.thread_id);
+        // Started: the warning goes at once (the route's answer reads it), not at the watch's next look.
+        return void coordinatorWatch?.started(c.id);
+      }
+      if (!coordinatorWatch?.restart(c.id)) throw new InboxError("not_restarted", "It could not be started again; try again in a moment.");
+    },
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     readBody: (req) => readBody(req),
     json,
@@ -6338,6 +6355,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", summary: c.summary ?? null, activity: c.activity ?? [] }),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
+    // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
+    chatRun: (c) => launch.threadRun(c.thread_id)?.run ?? null,
+    wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
+    onNotRunning: () => heldStoppedSoon(),
     log: (line) => process.stderr.write(`${line}\n`),
   });
   const unsubscribeCoordinatorWatch = store.subscribe(() => coordinatorWatch?.changed());
@@ -6924,7 +6945,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * `/assets/`, so the page loads its entry script up front and the rest (the guided and code review, the
    * diagram runtimes, the syntax grammars) on first use. An unpacked page (the not-built line) serves whole.
    */
-  const windowApp = openPackedApp(options.htmlContent ?? NOT_BUILT_PAGE, { page: (html) => pageWithCustomThemes(html, dataDir) });
+  // A window left open across an update asks for its release's font and picture names: answered by this release's
+  // file of the same name (`sameNameFiles`), so its text keeps its font and its pictures show.
+  const windowApp = openPackedApp(options.htmlContent ?? NOT_BUILT_PAGE, { page: (html) => pageWithCustomThemes(html, dataDir), sameNameFiles: true });
   // The page as it goes out (the person's themes written in), and a number that changes with it: a compressed
   // body made for one page is ready only for that page.
   let windowPageNow = "";
@@ -9744,7 +9767,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await answerSemDiffRequest(semDiffAssets, path, req.method, req.headers.get("accept-encoding"), via !== "local" || req.headers.has("x-forwarded-for"));
         return new Response(answer.body as BodyInit, { status: answer.status, headers: answer.headers });
       }
-      // The window's scripts, by exact name from the pack (404 for any other), compressed on every listener as the page is.
+      // The window's scripts, fonts and pictures, by name from the pack (404 for any other); scripts and SVG compressed on every listener as the page is.
       if (path.startsWith(PACKED_ASSET_ROUTE_PREFIX)) return packedAppResponse(windowApp, req, path, compressWindowAsset(req, via, path));
       if ((path === "/favicon.png" || path === "/favicon.ico") && req.method === "GET") return handleFavicon(path);
       // The person's own themes, for the window's first frame (packages/shared/theme-files.ts).

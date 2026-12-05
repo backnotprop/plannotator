@@ -44,6 +44,7 @@ export const JSON_VERSION_FILES = [
   'apps/hook/.claude-plugin/plugin.json',
   'apps/hook-run/.claude-plugin/plugin.json',
   'apps/copilot/plugin.json',
+  'apps/zcode/.zcode-plugin/plugin.json',
   'packages/server/package.json',
 ];
 /** The marketplace whose `plannotator-copilot` entry's `version` a release bumps. */

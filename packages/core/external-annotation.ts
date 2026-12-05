@@ -271,9 +271,47 @@ interface ReviewAnnotation {
   gitButlerDiffLabel?: string;
   gitButlerBase?: string;
   gitButlerSnapshotId?: string;
+  /** Set only to "context": see `isContextAnnotation`. */
+  role?: "context";
 }
 
 const VALID_REVIEW_TYPES = ["comment", "suggestion", "concern"];
+const VALID_REVIEW_ROLES = ["feedback", "context"];
+
+/**
+ * A review annotation an outside tool posted with `role: "context"` (#2588):
+ * words for the reviewer to read beside the diff, not a comment the reviewer
+ * makes. The review app draws it on the diff, and never counts it, saves it in
+ * the draft, sends it to the agent or posts it to a platform. POST sets the
+ * role; PATCH cannot change it (it is not a patchable field).
+ */
+export function isContextAnnotation(annotation: { role?: unknown }): boolean {
+  return annotation.role === "context";
+}
+
+/** The refusal POST and PATCH give a context note left with no file. */
+const CONTEXT_NEEDS_FILE = `a "context" note needs a file: use scope "line" or "file"`;
+
+/**
+ * A PATCH must not leave a context note with no file (scope "general" or an
+ * empty `filePath`): it is drawn only on the diff, so it would be stored but
+ * shown and listed nowhere, and the person could not see or delete it.
+ * Returns the refusal, or null when the patch is fine (or `stored` is unknown
+ * or not a context note).
+ */
+export function validateContextPatch(
+  stored: object | undefined,
+  fields: Record<string, unknown>,
+): string | null {
+  if (!stored || !isContextAnnotation(stored)) return null;
+  const current = stored as { scope?: unknown; filePath?: unknown };
+  const scope = "scope" in fields ? fields.scope : current.scope;
+  const filePath = "filePath" in fields ? fields.filePath : current.filePath;
+  if (scope === "general" || typeof filePath !== "string" || filePath === "") {
+    return CONTEXT_NEEDS_FILE;
+  }
+  return null;
+}
 const VALID_SIDES = ["old", "new"];
 const VALID_SCOPES = ["line", "file", "general"];
 
@@ -380,6 +418,20 @@ export function transformReviewInput(
       };
     }
 
+    // role: optional, "feedback" (the default) or "context". A context note is
+    // drawn only on the diff, so it needs a file to sit on.
+    const role = obj.role === undefined ? "feedback" : obj.role;
+    if (typeof role !== "string" || !VALID_REVIEW_ROLES.includes(role)) {
+      return {
+        error: `annotations[${i}] invalid role "${String(role)}". Must be one of: ${VALID_REVIEW_ROLES.join(", ")}`,
+      };
+    }
+    if (role === "context" && scope === "general") {
+      return {
+        error: `annotations[${i}] ${CONTEXT_NEEDS_FILE}`,
+      };
+    }
+
     // Must have at least text or suggestedCode
     if (typeof obj.text !== "string" && typeof obj.suggestedCode !== "string") {
       return {
@@ -430,6 +482,7 @@ export function transformReviewInput(
       ...(typeof obj.gitButlerDiffLabel === "string" && { gitButlerDiffLabel: obj.gitButlerDiffLabel }),
       ...(typeof obj.gitButlerBase === "string" && { gitButlerBase: obj.gitButlerBase }),
       ...(typeof obj.gitButlerSnapshotId === "string" && { gitButlerSnapshotId: obj.gitButlerSnapshotId }),
+      ...(role === "context" && { role: "context" as const }),
     });
   }
 

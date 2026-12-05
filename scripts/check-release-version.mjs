@@ -13,6 +13,7 @@ const JSON_VERSION_PATHS = [
   "apps/hook/.claude-plugin/plugin.json",
   "apps/hook-run/.claude-plugin/plugin.json",
   "apps/copilot/plugin.json",
+  "apps/zcode/.zcode-plugin/plugin.json",
   "packages/server/package.json",
 ];
 // Copilot CLI reads .github/plugin/marketplace.json before .claude-plugin/. Its

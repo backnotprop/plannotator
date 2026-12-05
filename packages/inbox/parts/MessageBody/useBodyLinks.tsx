@@ -10,6 +10,7 @@ import { paintTagReferences, type TagMarkPlace } from '../../tagHighlight';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import type { RefObject } from 'react';
 import { prototypeStart } from '../../prototypes';
+import { threadRefResolution } from '../../threadRefs/ThreadRef';
 import type { MessageBodyProps } from './types';
 import type { OpenFileRefRef } from './useFileRefs';
 
@@ -67,6 +68,9 @@ export function useBodyLinks({
   openReplyFileRef.current = replyFiles?.onOpen;
   const resolveLocalLink = useCallback<LocalLinkResolver>(
     (href) => {
+      // An agent's link to a thread, marked by useBodyText (threadRefs/): drawn as the thread's chip or card.
+      const threadRef = threadRefResolution(href);
+      if (threadRef) return threadRef;
       // A file the person's reply commented on (its feedback heading), or a drawing it carried.
       const replyLink = replyFileList ? resolveReplyLink(href, replyFileList) : null;
       if (replyLink?.kind === 'file') {

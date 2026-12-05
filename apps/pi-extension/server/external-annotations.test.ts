@@ -207,4 +207,31 @@ describe("pi external annotations: PATCH body validation", () => {
 		expect((await patch(id, { decorations: ["explode"] }, "review")).status).toBe(400);
 		expect((await patch(id, { lineStart: "3" }, "review")).status).toBe(400);
 	});
+
+	// #2588, Node mirror of the Bun case: a context note keeps its role through
+	// the route, one with no file is refused, and a PATCH cannot change the role.
+	test("review context notes: role kept on POST, general refused, PATCH leaves the role", async () => {
+		const post = async (body: unknown) => {
+			const res = await fetch(`${base}/api/external-annotations?mode=review`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			return { status: res.status, body: (await res.json()) as { ids?: string[]; error?: string } };
+		};
+		const created = await post({ source: "why", role: "context", filePath: "src/a.ts", lineStart: 3, lineEnd: 4, text: "Retries moved here." });
+		expect(created.status).toBe(201);
+		expect((await post({ source: "why", role: "context", scope: "general", text: "x" })).status).toBe(400);
+
+		const id = created.body.ids![0]!;
+		const patched = await patch(id, { text: "edited", role: "feedback" }, "review");
+		expect(patched.status).toBe(200);
+		expect(patched.body.annotation).toEqual(expect.objectContaining({ id, role: "context", text: "edited" }));
+		// A PATCH that would leave it with no file is refused with POST's words.
+		for (const body of [{ scope: "general" }, { filePath: "" }]) {
+			const refused = await patch(id, body, "review");
+			expect(refused.status).toBe(400);
+			expect(refused.body.error).toContain('a "context" note needs a file');
+		}
+	});
 });

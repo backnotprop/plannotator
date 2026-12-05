@@ -5,8 +5,8 @@
  * last row. Nothing but rows is ever in the group (no placeholder). A step renders only its new rows: not the list,
  * not a row already drawn. No row drawn is taken away (not by rows arriving above, a window crossing the phone width,
  * Simple list and back). What must reach a row draws up to it first: the open thread's (a link), Show's, ↓ past the
- * last drawn row, End. The indicator dragged to the bottom reaches the last row in one drag, and a scroll up, touch
- * or wheel stops that at once. ↑, J and K step, and a Shift range picks, by the list's whole order, the rows not drawn
+ * last drawn row, End. The indicator dragged to the bottom reaches the last row in one drag, also when the list gets
+ * shorter under it, and a scroll up, touch or wheel stops that at once. ↑, J and K step, and a Shift range picks, by the list's whole order, the rows not drawn
  * too. Select all picks all 1,000; a computer's list draws every row at once, as before.
  *
  * happy-dom has no layout, so this file says where things are: with `scrollTo(px)` the list's scroller is 800 px tall
@@ -86,6 +86,8 @@ const SECTIONS: InboxListSection[] = [
 let scrolledTo: number | null = null;
 /** The rows take no height (a run's last row cannot be measured), the list still laid out. */
 let flat = false;
+/** How much shorter the list is than its rows at 90 px (rows that came into view took their real, shorter height). */
+let shorter = 0;
 const realRect = hasDom ? Element.prototype.getBoundingClientRect : null;
 const realFromPoint = hasDom ? document.elementFromPoint : null;
 const box = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect;
@@ -94,6 +96,7 @@ beforeEach(() => {
   if (!hasDom) return;
   scrolledTo = null;
   flat = false;
+  shorter = 0;
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (scrolledTo === null || !host) return box(0, 0);
     if (this.classList.contains('ib-lbody')) return box(0, VIEW);
@@ -201,7 +204,7 @@ const scrollTo = (px: number) => {
   if (!Object.getOwnPropertyDescriptor(el, 'scrollTop')) {
     Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrolledTo ?? 0, set: (px: number) => void (scrolledTo = Math.max(0, Math.min(px, el.scrollHeight - VIEW))) });
     Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => VIEW });
-    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => el.querySelectorAll('.ib-group > [data-thread-id]').length * ROW });
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => el.querySelectorAll('.ib-group > [data-thread-id]').length * ROW - shorter });
   }
   act(() => void el.dispatchEvent(new Event('scroll')));
 };
@@ -569,6 +572,40 @@ for (const how of ['a scroll up', 'a touch', 'a wheel'] as const) {
     expect(drawnIds().length).toBeLessThan(N);
   });
 }
+
+test.skipIf(!hasDom)('the list getting shorter under such a drag (rows in view took their real height) keeps the view at the end, to the last row', async () => {
+  draw({ phone: true });
+  scrollTo(0);
+  await settle();
+  scrollTo(drawnIds().length * ROW - VIEW);
+  await frame();
+  expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
+  // Nine rows in view came out 26 px shorter than their estimate: the browser keeps the scroll inside the shorter list,
+  // and its scroll event comes before the next step (a busy phone).
+  shorter = 9 * 26;
+  scrollTo(drawnIds().length * ROW - shorter - VIEW);
+  await settle();
+  expect(drawnIds().length).toBe(N);
+  expect(scrolledTo).toBe(N * ROW - shorter - VIEW);
+}, LONG);
+
+test.skipIf(!hasDom)('a scroll up after such a drag whose event comes after the next step is not pulled back to the end', async () => {
+  draw({ phone: true });
+  scrollTo(0);
+  await settle();
+  scrollTo(drawnIds().length * ROW - VIEW);
+  await frame();
+  expect(scrolledTo).toBe(drawnIds().length * ROW - VIEW);
+  // Up three rows (the indicator, a key); a step draws before the scroll event comes.
+  scrolledTo = scrolledTo! - 3 * ROW;
+  const left = scrolledTo;
+  await frame();
+  expect(scrolledTo).toBe(left);
+  scrollTo(left);
+  await settle();
+  expect(scrolledTo).toBe(left);
+  expect(drawnIds().length).toBeLessThan(N);
+});
 
 /** Two open groups: Waiting's 300 rows (a phone draws its first ones), then New's 10. */
 const TWO: InboxListSection[] = [

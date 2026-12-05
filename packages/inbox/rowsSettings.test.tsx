@@ -321,8 +321,8 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect(list.querySelectorAll('.ib-prmark').length).toBe(1);
     await flip(el, 'pulls');
     expect(list.querySelectorAll('.ib-prmark').length).toBe(0);
-    // Only the row that had one says so, on its last line.
-    expect([...list.querySelectorAll('[data-rows-flash]')].map((part) => [part.closest('[data-thread-id]')!.getAttribute('data-thread-id'), part.className])).toEqual([['t3', 'ib-l3']]);
+    // Only the row that had one says so, on its last line (it has no preview: two lines, the title's line its last).
+    expect([...list.querySelectorAll('[data-rows-flash]')].map((part) => [part.closest('[data-thread-id]')!.getAttribute('data-thread-id'), part.className])).toEqual([['t3', 'ib-l2']]);
     await flip(el, 'pulls');
     expect([...list.querySelectorAll('[data-rows-flash]')].map((part) => part.className)).toEqual(['ib-prmark']);
   });

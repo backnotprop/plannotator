@@ -977,10 +977,11 @@ export function SettingsPage(props: SettingsPageProps) {
   const sections = SETTINGS_SECTIONS.filter(
     (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || bro !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
-  /** The phone's list of sections, in its groups: settings (Capabilities last of them), then your data and Plannotator. */
+  /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
+  const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
   const phoneGroups: { label: string; ids: SettingsSection[] }[] = [
-    { label: 'Settings', ids: sections.filter((id) => SETTINGS_SECTIONS.indexOf(id) <= SETTINGS_SECTIONS.indexOf('capabilities')) },
-    { label: 'Your data and Plannotator', ids: sections.filter((id) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about') },
+    { label: 'Settings', ids: sections.filter((id) => !dataSection(id)) },
+    { label: 'Your data and Plannotator', ids: sections.filter(dataSection) },
   ].filter((group) => group.ids.length > 0);
 
   const devicesDot = devicesNeedAttention(phonesOn ? phones : null, settings?.tailscale);

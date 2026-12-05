@@ -16,6 +16,9 @@ const INTERNAL_SUBCOMMANDS = [
   "dsh-plan",
   "copilot-plan",
   "claude-mod-plan",
+  "zcode-install",
+  "zcode-stop-cache",
+  "zcode-session-start",
 ] as const;
 
 const PUBLISHED_SUBCOMMANDS = [
