@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
 /** The harness a skill belongs to. An unknown root reads as "universal" in the UI. */
-export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini" | "qwen" | "pi";
+export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini" | "qwen";
 
 /** A skill found on disk, before its SKILL.md is read. */
 export interface DiscoveredSkill {

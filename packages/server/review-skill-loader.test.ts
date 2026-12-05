@@ -198,7 +198,6 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
     setEnv("QWEN_HOME", undefined);
-    setEnv("PI_CODING_AGENT_DIR", undefined);
   };
 
   beforeEach(() => {

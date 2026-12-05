@@ -362,7 +362,6 @@ Plugin skills follow (`discoverPluginSkills`, `packages/server/plugin-skills*.ts
 | Codex | `codex` | the active version under `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/`, unless `config.toml` disables the plugin | `plugin:skill` |
 | Gemini CLI | `gemini` | `~/.gemini/extensions/<name>/skills` (a linked extension's from the `source` in its `.gemini-extension-install.json`), with `extension-enablement.json` judged against the home folder | `skill` |
 | Qwen Code | `qwen` | `$QWEN_HOME/extensions/<name>` (a linked extension's from the `source` in its `.qwen-extension-install.json`), with Gemini's enablement rules | `extension:skill` |
-| Pi | `pi` | the `packages` in `$PI_CODING_AGENT_DIR/settings.json` (npm, git and local), through `pi.skills` or `skills/`, narrowed by an entry's `skills` patterns and `autoload: false` as Pi narrows them | `skill` |
 | OpenCode | `opencode` | absolute and `~/` entries of the `skills` array in `opencode.json` or `opencode.jsonc` | `skill` |
 
 Left out:
@@ -371,6 +370,7 @@ Left out:
 - Claude's legacy plugin `commands/*.md`. A command has no `SKILL.md`, which the catalog, the `humanOnly` flag and the content route all read.
 - Skills that OpenCode, Amp and Hermes plugins register by running their own code. No file lists them.
 - Copilot CLI, Kiro, Factory Droid, Cursor and OpenClaw. Their plugin folders, enabled state or skill names are undocumented.
+- Pi packages. Pi picks a package's skills with its own glob patterns, and copying them would mean walking disk with globs on every request.
 
 The UI labels each root (`SkillRootId` in `packages/core/skill-references-render.ts`, labels in `packages/ui/components/SkillReferenceMenu.tsx`). An unknown root shows as "Agents" (`universal`), so an older linked machine or window still lists a newer machine's skills. The reply parser (`packages/ui/utils/skillReferences.ts`) accepts `:` inside a name and drops trailing `.` and `:`, so "try /review:" names `review`.
 

@@ -93,7 +93,6 @@ describe('root normalization', () => {
     { name: 'opencode', root: 'opencode', want: 'opencode' },
     { name: 'gemini', root: 'gemini', want: 'gemini' },
     { name: 'qwen', root: 'qwen', want: 'qwen' },
-    { name: 'pi', root: 'pi', want: 'pi' },
     { name: 'unknown', root: 'elsewhere', want: 'universal' },
   ];
   test.each(roots)('$name', async ({ root, want }) => {

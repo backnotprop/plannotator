@@ -37,7 +37,7 @@ const CATALOG_TTL_MS = 30_000;
  */
 export type SkillCatalogTransport = () => Promise<SkillCatalogEntry[]>;
 
-export const SKILL_ROOT_IDS: readonly SkillRootId[] = ['claude', 'codex', 'opencode', 'gemini', 'qwen', 'pi', 'universal', 'plannotator'];
+export const SKILL_ROOT_IDS: readonly SkillRootId[] = ['claude', 'codex', 'opencode', 'gemini', 'qwen', 'universal', 'plannotator'];
 
 function normalizeEntry(raw: unknown): SkillCatalogEntry | null {
   if (!raw || typeof raw !== 'object') return null;

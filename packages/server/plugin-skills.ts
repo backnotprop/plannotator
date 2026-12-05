@@ -14,7 +14,6 @@ import { baseName, errorText, isRecord, readJson, skillsAt, stringList, userHome
 import { codexPluginSkills } from "./plugin-skills-codex";
 import { geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { opencodeConfigSkills } from "./plugin-skills-opencode";
-import { piPackageSkills } from "./plugin-skills-pi";
 import { type DiscoveredSkill, sandboxAllows } from "./skill-dirs";
 
 /** Where Claude Code reads managed settings on this platform. */
@@ -90,7 +89,6 @@ export function discoverPluginSkills(): DiscoveredSkill[] {
     ...codexPluginSkills(home),
     ...geminiExtensionSkills(home),
     ...qwenExtensionSkills(home),
-    ...piPackageSkills(home),
     ...opencodeConfigSkills(home),
   ];
 }
