@@ -15,10 +15,11 @@ export interface InboxCoordinatorThread {
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state
-   * (`CoordinatorWatchState`) and what made it that state (`key`: the newest question still waiting, the newest agent
-   * message, the failure), so the same state is told once and a new one is told again.
+   * (`CoordinatorWatchState`) and what made it that state (`key`: the newest question still waiting, what says it is
+   * finished, the failure), so the same state is told once and a new one is told again; `person`: the person's newest
+   * message there it was told of; `seen`: what the last digest showed of it (coordinator-watch.ts `fingerprint`).
    */
-  told?: { state: string; at: string; key?: string } | null;
+  told?: { state: string; at: string; key?: string; person?: string; seen?: string } | null;
   /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
   status_line?: { text: string; at: string } | null;
   /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
@@ -100,6 +101,26 @@ export interface InboxCoordinator {
    * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
    */
   stopped_threads?: string[];
+  /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
+  reminders?: InboxCoordinatorReminder[];
+}
+
+/** Events a reminder or a `wait` can be for (coordinator-events.ts). */
+export const COORDINATOR_EVENTS = ["asked", "answered", "person_wrote", "pr_opened", "pr_merged", "checks_done", "released", "failed", "stopped", "finished", "quiet"] as const;
+export type CoordinatorEvent = (typeof COORDINATOR_EVENTS)[number];
+
+/** A reminder the Inbox keeps for a coordinator: at a time, on an event in one of its threads, or after a thread is quiet. */
+export interface InboxCoordinatorReminder {
+  /** `rem_<ulid>`. */
+  id: string;
+  /** `at`: fires at `at`. `event`: once `thread_id` has `on` after `created_at`. `quiet`: once nothing moved there for `quiet_ms`. */
+  kind: "at" | "event" | "quiet";
+  at?: string | null;
+  thread_id?: string | null;
+  on?: CoordinatorEvent | null;
+  quiet_ms?: number | null;
+  note: string | null;
+  created_at: string;
 }
 
 /** A held thread's state, computed on read (never stored): packages/shared/inbox/coordinator.ts `coordinatorStateOf`. */

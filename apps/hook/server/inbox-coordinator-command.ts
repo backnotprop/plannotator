@@ -13,6 +13,7 @@
 
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_STATES } from "@plannotator/shared/inbox/coordinator-view";
+import { coordinatorDuration } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { hasHelpFlag } from "./cli";
@@ -24,7 +25,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", "start", "tell", "adopt", "release", "done", "stop", "restart"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", "start", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -44,15 +45,45 @@ export interface CoordinatorCall {
   name?: string;
   body?: string;
   pass?: "start" | "done";
+  in?: string;
+  at?: string;
+  on?: string;
+  quiet?: string;
+  note?: string;
+  reminder?: string;
+  all?: boolean;
+  timeout?: string;
 }
 
 /** `stdin`: the field `-` stands for (summary's `text`, start's `body`, tell's and restart's `text`), read from stdin. */
 export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: false | "text" | "body" } | { ok: false; error: string };
 
-const VALUE_FLAGS = ["--state", "--why", "--session", "--agent", "--project", "--folder", "--name", "--body"];
-const BOOL_FLAGS = ["--json", "--any", "--clear"];
+const VALUE_FLAGS = ["--state", "--why", "--session", "--agent", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout"];
+const BOOL_FLAGS = ["--json", "--any", "--clear", "--all"];
 /** Which flags each verb takes (besides --json and --session). */
-const TAKES: Record<Verb, string[]> = { list: ["--state"], show: ["--any"], person: [], agent: [], status: [], summary: ["--clear"], flag: ["--why"], unflag: [], point: [], pass: [], start: ["--agent", "--project", "--folder", "--name", "--body"], tell: [], adopt: [], release: [], done: [], stop: [], restart: [] };
+const TAKES: Record<Verb, string[]> = {
+  list: ["--state"],
+  show: ["--any"],
+  person: [],
+  agent: [],
+  status: [],
+  summary: ["--clear"],
+  flag: ["--why"],
+  unflag: [],
+  point: [],
+  pass: [],
+  start: ["--agent", "--project", "--folder", "--name", "--body"],
+  tell: [],
+  adopt: [],
+  release: [],
+  done: [],
+  stop: [],
+  restart: [],
+  remind: ["--in", "--at", "--thread", "--on", "--quiet", "--note"],
+  reminders: [],
+  forget: ["--all"],
+  wait: ["--thread", "--on", "--any", "--timeout"],
+};
 
 export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
   const positional: string[] = [];
@@ -105,6 +136,22 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       const text = words.join(" ").trim();
       if (!thread?.trim()) return { ok: false, error: "coordinator restart takes a thread's id, then your words for its agent if any, in quotes, or - to read them from stdin." };
       return text === "-" ? done({ thread }, "text") : done(text ? { thread, text } : { thread });
+    }
+    case "remind": {
+      if (rest.length) return { ok: false, error: "coordinator remind takes its note as --note, in quotes." };
+      const [inDur, at, thread, on, quiet, note] = ["--in", "--at", "--thread", "--on", "--quiet", "--note"].map(value);
+      if ([inDur, at, on, quiet].filter((x) => x !== undefined).length !== 1 || (!!thread !== (on !== undefined || quiet !== undefined))) return { ok: false, error: "coordinator remind takes one of --in <dur>, --at <time>, --thread <t> --on <event>, --thread <t> --quiet <dur>." };
+      return done({ ...(inDur ? { in: inDur } : {}), ...(at ? { at } : {}), ...(thread ? { thread } : {}), ...(on ? { on } : {}), ...(quiet ? { quiet } : {}), ...(note ? { note } : {}) });
+    }
+    case "reminders":
+      return rest.length ? { ok: false, error: "coordinator reminders takes no words." } : done({});
+    case "forget":
+      if (flags.has("--all")) return rest.length ? { ok: false, error: "coordinator forget --all takes no words." } : done({ all: true });
+      return rest.length === 1 && rest[0]!.trim() ? done({ reminder: rest[0] }) : { ok: false, error: "coordinator forget takes a reminder's id, or --all." };
+    case "wait": {
+      const [thread, on, timeout] = ["--thread", "--on", "--timeout"].map(value);
+      if (rest.length || flags.has("--any") === !!thread || !!thread !== (on !== undefined) || (timeout !== undefined && coordinatorDuration(timeout) === null)) return { ok: false, error: "coordinator wait takes --thread <t> --on <event>[,<event>], or --any; then --timeout <dur> if any." };
+      return done({ ...(thread ? { thread, on } : { any: true }), ...(timeout ? { timeout } : {}) });
     }
     case "pass":
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
@@ -181,7 +228,10 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   };
   const help = hasHelpFlag([...argv]) || argv.length === 0;
   const parsed = help ? null : parseCoordinatorCommand(argv);
-  const routeAt = (entry: InboxRegistryEntry) => deps.fetchRoute ?? localRouteFetch(entry.port, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  // `wait` holds its request until an event or its own timeout (30m when none is given): the request outlives it a minute.
+  const waiting = parsed?.ok && parsed.call.verb === "wait";
+  const requestMs = waiting ? (coordinatorDuration(parsed.call.timeout) ?? 30 * 60_000) + 60_000 : REQUEST_TIMEOUT_MS;
+  const routeAt = (entry: InboxRegistryEntry) => deps.fetchRoute ?? localRouteFetch(entry.port, deps.timeoutMs ?? requestMs);
   // Hidden while off: the help, bad usage and every verb say only that it is off, and a switch that is off never
   // starts an Inbox. Off here can still be on in an Inbox started with it on through its own environment (env wins):
   // the one running, if any, is asked; none running is off.
@@ -231,7 +281,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     } catch (error) {
       return refused("inbox_not_running", inboxEnsureFailedWords(error));
     }
-    route = localRouteFetch(entry.port, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
+    route = localRouteFetch(entry.port, deps.timeoutMs ?? requestMs);
   }
   let answer: { status: number; json: Record<string, unknown> | null };
   try {
@@ -241,8 +291,10 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
     return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }
   // The route answers the plain 404 while the switch is off (and an Inbox from before it has no such route).
-  if (isOffAnswer(answer.status, answer.json?.code)) return refused("coordinator_off", COORDINATOR_OFF_WORDS);
+  if (isOffAnswer(answer.status, answer.json?.code)) return refused("coordinator_off", COORDINATOR_OFF_WORDS, waiting ? 3 : 1);
   if (answer.status !== 200 || !answer.json || typeof answer.json.text !== "string") {
+    // `wait` exits 3 once the chat is no longer a coordinator, so a watch loop ends by itself.
+    if (waiting && (answer.json?.code === "coordinator_ended" || answer.json?.code === "not_a_coordinator")) return refused(String(answer.json.code), String(answer.json.error ?? "Stop waiting."), 3);
     return refused(typeof answer.json?.code === "string" ? answer.json.code : "inbox_error", typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}. Nothing changed.`);
   }
   await out(parsed.json ? `${JSON.stringify(answer.json.json ?? null)}\n` : `${answer.json.text}\n`);

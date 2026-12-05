@@ -105,7 +105,7 @@ import {
 } from './settle';
 import { ReviewWelcome, reviewWelcomeClear, useReviewOnly, useReviewWelcome } from './reviewOnly';
 import { plural, shortAgentName, tildePath } from './format';
-import { copyMarkdown, threadMarkdown } from './copyMarkdown';
+import { copyMarkdown, threadCopyCount, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
 import { UsagePeek } from './components/Usage';
@@ -3063,7 +3063,7 @@ function Inbox() {
     let count = 0;
     const read = thread?.thread_id === row.thread_id ? Promise.resolve(thread) : inboxApi.thread(row.thread_id).then((model) => model.thread);
     const markdown = read.then((open) => {
-      count = open.messages.length;
+      count = threadCopyCount(open);
       return threadMarkdown(open);
     });
     void copyMarkdown(markdown).then((ok) =>

@@ -5,7 +5,7 @@
  * never a name it gave itself.
  */
 import { INBOX_LAUNCHED_LINE, inboxLaunchedLines } from "./connection";
-import { COORDINATOR_WATCH_NOTICE } from "./coordinator-watch-words";
+import { coordinatorWatchNoticeOf } from "./coordinator-watch-words";
 
 /**
  * The launched line without its first sentence ("they started this session from it"), which is not true of a session
@@ -46,7 +46,8 @@ export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" 
     return { moved: true, notice: coordinatorStartNotice(host), body: `${lead}\n\n${body}`, lead };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
-  // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts).
-  if (kind === "watch") return { moved: true, notice: COORDINATOR_WATCH_NOTICE, body };
+  // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts): a change note, a
+  // digest or a reminder, each with its own first line.
+  if (kind === "watch") return { moved: true, notice: coordinatorWatchNoticeOf(body), body };
   return null;
 }

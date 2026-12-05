@@ -19,6 +19,18 @@ export function permissionAnswerReplies(prompts: readonly InboxMessageWire[]): S
   return new Set(prompts.flatMap((m) => (m.questions ?? []).map((q) => q.sent_reply_id).filter((id): id is string => !!id)));
 }
 
+/**
+ * The coordinator watch's note to its own agent (server inbox-coordinator-watch.ts): never drawn, counted, folded or
+ * copied. The pane reads its thread without them (`withoutUndrawnNotes`), so the head's "N messages", the middle fold's
+ * "N hidden" and Copy thread never see one.
+ */
+export const isUndrawnNote = (message: Pick<InboxMessageWire, 'coordinator_note'>) => message.coordinator_note?.kind === 'watch';
+
+/** The thread without the notes it never draws: the same object when it has none. */
+export function withoutUndrawnNotes<T extends { messages: readonly InboxMessageWire[] }>(thread: T): T {
+  return thread.messages.some(isUndrawnNote) ? { ...thread, messages: thread.messages.filter((m) => !isUndrawnNote(m)) } : thread;
+}
+
 /** The test for one message: true when the thread draws it as a message. */
 export function drawnMessages(messages: readonly InboxMessageWire[], options: { launchOn: boolean; hidden: ReadonlySet<string> }): (message: InboxMessageWire) => boolean {
   const prompts = messages.filter((m) => isPermissionPrompt(m, options.launchOn));
@@ -26,6 +38,6 @@ export function drawnMessages(messages: readonly InboxMessageWire[], options: { 
   return (message) => {
     if (options.hidden.has(message.id) || answers.has(message.id)) return false;
     if (isPermissionPrompt(message, options.launchOn)) return (message.questions?.length ?? 0) > 0;
-    return !message.tidy && !message.ship_note && !message.scheduled_run && message.coordinator_note?.kind !== 'watch';
+    return !message.tidy && !message.ship_note && !message.scheduled_run && !isUndrawnNote(message);
   };
 }

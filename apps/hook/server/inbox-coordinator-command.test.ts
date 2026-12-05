@@ -71,6 +71,20 @@ describe("run", () => {
     return { deps, sent, out, err };
   }
 
+  test("remind, forget and wait: each way to be woken parses; wait exits 3 once the chat is no longer a coordinator", async () => {
+    expect(parseCoordinatorCommand(["remind", "--thread", "msg_1", "--on", "pr_merged", "--note", "tell Charlie"])).toMatchObject({ ok: true, call: { verb: "remind", thread: "msg_1", on: "pr_merged", note: "tell Charlie" } });
+    expect(parseCoordinatorCommand(["remind", "--in", "45m", "--at", "2026-12-04T09:00"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["remind", "--on", "asked"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["forget", "--all"])).toMatchObject({ ok: true, call: { verb: "forget", all: true } });
+    expect(parseCoordinatorCommand(["wait", "--any", "--timeout", "30m", "--json"])).toMatchObject({ ok: true, call: { verb: "wait", any: true, timeout: "30m" } });
+    expect(parseCoordinatorCommand(["wait", "--thread", "msg_1"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["wait", "--any", "--timeout", "soon"]).ok).toBe(false);
+    const ended = harness({ status: 409, json: { code: "coordinator_ended", error: "Stop waiting." } });
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], ended.deps)).toBe(3);
+    const refused = harness({ status: 409, json: { code: "coordinator_ended", error: "That coordinator has ended." } });
+    expect(await runInboxCoordinatorCommand(["remind", "--in", "45m", "--session", "claude-code:ses_coord"], refused.deps)).toBe(1);
+  });
+
   test("a call sends the verb and who is calling; plain text, or one JSON value with --json; exit 0", async () => {
     const h = harness();
     expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], h.deps)).toBe(0);

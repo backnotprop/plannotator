@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, isInboxNote, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -420,6 +420,7 @@ import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
 import { agentStopped } from "./inbox-coordinator-stop";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
+import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -4576,6 +4577,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     saveConfig({ experimental: change });
     const saved = loadConfig().experimental as Record<string, unknown> | undefined;
     if (Object.entries(change).some(([key, on]) => saved?.[key] !== on)) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
+    // The coordinators' watch runs its timer only while the switch is on: it looks again (and stops when turned off).
+    if (change.coordinator !== undefined) coordinatorWatch?.changed();
     // Grid turned on or off: the linked machines are asked again with or without Grid's fields and looks.
     if (gridOn() !== gridWas) machines?.gridChanged();
     // Every window follows at once (its Settings switch, Grid's sidebar row, Decision mode).
@@ -5234,7 +5237,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
     // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
-    const recap = !fromCoordinator && reply.author.kind === "person" && !isInboxNote(reply) ? (coordinatorWatch?.recap(reply.thread_id) ?? null) : null;
+    const recap = fromCoordinator ? null : (coordinatorWatch?.recap(reply) ?? null);
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
@@ -6232,6 +6235,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...coordinatorReads,
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     readBody: (req) => readBody(req),
+    // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
+    remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({
       coordinators,
@@ -6258,12 +6263,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return live.map((entry) => coordinatorThreadIn(coordinatorReads, entry, list, live.map((m) => m.thread_id)));
     },
     run: (threadId) => launch.threadRun(threadId)?.run ?? null,
+    takenOver: (threadId) => launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => store.threadOwner(threadId),
-    lastSaid: (c) => {
-      const session = store.threadOwner(c.thread_id)?.session;
-      return (store.windowThread(c.thread_id)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.created_at ?? null;
+    // A note to a session that ended would start it again: the watch holds its news until the person writes there.
+    chatLive: (c) => {
+      const owner = store.threadOwner(c.thread_id);
+      const agent = owner ? coordinatorReads.list().agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
+      const run = launch.threadRun(c.thread_id)?.run?.state;
+      return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
     },
+    chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", summary: c.summary ?? null, activity: c.activity ?? [] }),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
+    log: (line) => process.stderr.write(`${line}\n`),
   });
   const unsubscribeCoordinatorWatch = store.subscribe(() => coordinatorWatch?.changed());
   const shipRoutes = createInboxShipRoutes({

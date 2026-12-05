@@ -14,10 +14,13 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ulid } from "@plannotator/core/inbox-types";
+import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
+  CoordinatorEvent,
   InboxCoordinator,
   InboxCoordinatorActivity,
   InboxCoordinatorFlag,
+  InboxCoordinatorReminder,
   InboxCoordinatorSettings,
   InboxCoordinatorThread,
 } from "@plannotator/shared/inbox/coordinator-types";
@@ -77,7 +80,31 @@ export interface InboxCoordinatorStore {
 
   // The Inbox's own watch (inbox-coordinator-watch.ts).
   /** What the watch told of each of these threads it holds live, written once for all of them. Nothing for an ended coordinator. */
-  setTold(id: string, told: readonly { thread_id: string; state: string; key: string }[], now?: Date): void;
+  setTold(id: string, told: readonly CoordinatorTold[], now?: Date): void;
+  /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
+  addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
+  forgetReminders(id: string, ids: readonly string[]): string[];
+}
+
+/** What the watch told of one thread (`InboxCoordinatorThread.told` without its time). */
+export interface CoordinatorTold {
+  thread_id: string;
+  state: string;
+  key: string;
+  person?: string | null;
+  seen?: string;
+}
+
+/** At most this many reminders a coordinator keeps (WORDS-DRAFT v2: 20). */
+export const COORDINATOR_REMINDERS_MAX = 20;
+
+function reminderOf(value: unknown): InboxCoordinatorReminder | null {
+  const r = value as Partial<InboxCoordinatorReminder> | null;
+  if (!r || typeof r !== "object" || !isText(r.id) || !isText(r.created_at) || (r.kind !== "at" && r.kind !== "event" && r.kind !== "quiet")) return null;
+  if (r.kind === "at" ? !isText(r.at) : !isText(r.thread_id)) return null;
+  if (r.kind === "event" && !COORDINATOR_EVENTS.includes(r.on as CoordinatorEvent)) return null;
+  if (r.kind === "quiet" && !(typeof r.quiet_ms === "number" && r.quiet_ms > 0)) return null;
+  return { ...r, id: r.id, kind: r.kind, note: cleanLine(r.note, COORDINATOR_CAPS.activity_text), created_at: r.created_at } as InboxCoordinatorReminder;
 }
 
 /** The settings a coordinator runs with: its own, else the defaults. */
@@ -145,7 +172,10 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
-  const told = rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at) ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}) } : null;
+  const told =
+    rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
+      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}) }
+      : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
   return {
@@ -166,7 +196,8 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, ...rest } = c;
+  const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, ...rest } = c;
+  const reminders = Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
   const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
   const cleared = clearedOf(rawCleared, summary);
@@ -188,6 +219,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
     ...(pass ? { pass } : {}),
+    ...(reminders.length ? { reminders } : {}),
   };
 }
 
@@ -439,10 +471,28 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       for (const one of told) {
         const entry = c.managed.find((m) => m.thread_id === one.thread_id && isLiveEntry(m));
         if (!entry) continue;
-        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200) };
+        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}) };
         changed = true;
       }
       if (changed) save();
+    },
+    addReminder(id, input, now = new Date()) {
+      const c = find(id);
+      if (!c || c.ended_at) return null;
+      const reminder = { ...input, note: cleanLine(input.note, COORDINATOR_CAPS.activity_text), id: `rem_${ulid(now.getTime())}`, created_at: now.toISOString() } as InboxCoordinatorReminder;
+      c.reminders = [...(c.reminders ?? []), reminder].slice(-COORDINATOR_REMINDERS_MAX);
+      save();
+      return { ...reminder };
+    },
+    forgetReminders(id, ids) {
+      const c = find(id);
+      if (!c || c.ended_at) return [];
+      const gone = (c.reminders ?? []).filter((r) => ids.includes(r.id)).map((r) => r.id);
+      if (gone.length === 0) return [];
+      c.reminders = (c.reminders ?? []).filter((r) => !gone.includes(r.id));
+      if (c.reminders.length === 0) delete c.reminders;
+      save();
+      return gone;
     },
   };
 }
