@@ -851,6 +851,7 @@ packages/inbox/guideImagePreview.test.tsx
 packages/inbox/guidePackageChanges.test.tsx
 packages/inbox/guideMarkdownPreview.test.tsx
 packages/inbox/guideCollapseAllAfterSwitch.test.tsx
+packages/inbox/guideChapterMenuUnfold.test.tsx
 packages/inbox/guideScrollsWithPage.test.tsx
 packages/inbox/pulls/pullReview.test.tsx
 packages/inbox/pulls/localReviewRailWidth.test.tsx

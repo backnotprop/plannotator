@@ -384,24 +384,3 @@ test.skipIf(!hasDom)("a phone: the Diff display gear leaves the bar to the place
   expect(document.querySelectorAll('[data-review-message] .ib-vhead [data-diff-controls] [data-diff-display-options]').length).toBe(1);
   expect(headActions()).toBe(0);
 });
-
-test.skipIf(!hasDom)('a chapter picked in the chapter menu is handed to the reader to unfold, again on every pick', async () => {
-  await render(false, true);
-  expect(readerProps!.revealChapter ?? null).toBeNull();
-  const pick = async () => {
-    await act(async () => {
-      document.querySelector<HTMLElement>('[data-review-jump]')!.click();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    await act(async () => {
-      document.querySelector<HTMLElement>('[data-review-jump-menu] [data-review-jump-row="0"]')!.click();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    return readerProps!.revealChapter as { index: number; token: number } | null;
-  };
-  const first = await pick();
-  expect(first?.index).toBe(0);
-  const second = await pick();
-  expect(second?.index).toBe(0);
-  expect(second?.token).not.toBe(first?.token);
-});

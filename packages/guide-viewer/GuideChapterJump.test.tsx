@@ -38,6 +38,12 @@ const guide: CodeGuideData = {
   reviewed: [false, true, true],
 };
 const files = [makeFile('a.ts'), makeFile('b.ts')];
+const allFiles: CodeGuideData = {
+  title: 'Guide',
+  intent: 'Intent.',
+  sections: [{ title: 'All files', overview: '', diffs: [{ file: 'a.ts' }, { file: 'b.ts' }] }],
+  reviewed: [false],
+};
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -59,6 +65,7 @@ type Harness = {
   scrolled: string[];
   step: (direction: 1 | -1) => Promise<void>;
   menu: (index: number) => Promise<void>;
+  redraw: () => Promise<void>;
 };
 
 async function render(): Promise<Harness> {
@@ -74,6 +81,7 @@ async function render(): Promise<Harness> {
   };
   const stepRef: React.MutableRefObject<((step: 1 | -1) => void) | null> = { current: null };
   let openFromMenu: ((index: number) => void) | null = null;
+  let showOther: ((other: boolean) => void) | null = null;
 
   // The review app's host: it owns the file reveal channel and, like the Inbox, a chapters menu of its own.
   const App = () => {
@@ -81,6 +89,10 @@ async function render(): Promise<Harness> {
     const [revealFile, setRevealFile] = React.useState<GuideRevealTarget | null>(null);
     const [revealChapter, setRevealChapter] = React.useState<GuideChapterRevealTarget | null>(null);
     openFromMenu = (index) => setRevealChapter((was) => ({ index, token: (was?.token ?? 0) + 1 }));
+    // The Inbox's All files mode hands GuideView another guide; back in Walkthrough the chapter cards mount again.
+    const [other, setOther] = React.useState(false);
+    showOther = setOther;
+    const shown = other ? allFiles : guide;
     const value: GuideHostValue<Record<string, unknown>> = {
       files,
       DiffRenderer: FakeDiffRenderer as unknown as GuideHostValue<Record<string, unknown>>['DiffRenderer'],
@@ -95,8 +107,8 @@ async function render(): Promise<Harness> {
     return (
       <GuideHostProvider value={value}>
         <GuideView
-          guide={guide}
-          reviewed={guide.reviewed}
+          guide={shown}
+          reviewed={shown.reviewed}
           onToggleReviewed={() => {}}
           focusedFile={focusedFile}
           onFocusFile={setFocusedFile}
@@ -120,6 +132,10 @@ async function render(): Promise<Harness> {
     },
     menu: async (index) => {
       await act(async () => openFromMenu!(index));
+    },
+    redraw: async () => {
+      await act(async () => showOther!(true));
+      await act(async () => showOther!(false));
     },
   };
 }
@@ -186,6 +202,27 @@ describe('a jump to a chapter unfolds it', () => {
     await view.menu(2);
     expect(isOpen(2)).toBe(true);
     await foldByHand(2);
+    await view.menu(2);
+    expect(isOpen(2)).toBe(true);
+  });
+
+  test.skipIf(!hasDom)('a jump made before the cards are drawn again does not unfold the chapter again', async () => {
+    const view = await render();
+    await act(async () => link('the third').click());
+    await foldByHand(2);
+    await view.menu(1);
+    await foldByHand(1);
+    await view.redraw();
+    expect([isOpen(0), isOpen(1), isOpen(2)]).toEqual([true, false, false]);
+  });
+
+  test.skipIf(!hasDom)('after the cards are drawn again, a jump opens only the chapter jumped to', async () => {
+    const view = await render();
+    await act(async () => link('the third').click());
+    await foldByHand(2);
+    await view.redraw();
+    await view.step(1);
+    expect([isOpen(1), isOpen(2)]).toEqual([true, false]);
     await view.menu(2);
     expect(isOpen(2)).toBe(true);
   });

@@ -113,17 +113,21 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
     setRevealFile({ path, token: revealToken.current, ...(lines ? { lines } : {}) });
   }, []);
 
-  // A jump to a chapter unfolds it (GuideView), a chapter folded by its Reviewed tick too.
-  const [revealChapter, setRevealChapter] = useState<GuideChapterRevealTarget | null>(null);
-  const scrollToChapter = useCallback((index: number) => {
+  const scrollToChapterOnly = useCallback((index: number) => {
     cancelDiffLineJump();
-    setRevealChapter((was) => ({ index, token: (was?.token ?? 0) + 1 }));
     const el = document.querySelector(`[data-guide-section="${index}"]`);
     if (el) {
       const top = el.getBoundingClientRect().top + window.scrollY - stripHeight();
       window.scrollTo({ top, behavior: "smooth" });
     }
   }, []);
+  // A jump to a chapter (the strip, a diagram, the extension's reveal) unfolds it (GuideView), a chapter folded by its
+  // Reviewed tick too. The opening scroll is not a jump: it leaves every chapter as it is.
+  const [revealChapter, setRevealChapter] = useState<GuideChapterRevealTarget | null>(null);
+  const scrollToChapter = useCallback((index: number) => {
+    setRevealChapter((was) => ({ index, token: (was?.token ?? 0) + 1 }));
+    scrollToChapterOnly(index);
+  }, [scrollToChapterOnly]);
 
   useEffect(
     () =>
@@ -158,7 +162,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
   useEffect(() => {
     if (init.startChapter <= 0) return;
     const t = setTimeout(() => {
-      if (!revealedRef.current) scrollToChapter(init.startChapter);
+      if (!revealedRef.current) scrollToChapterOnly(init.startChapter);
     }, 150);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
