@@ -8,7 +8,8 @@
  * otherwise. Only an icon of one agent passes one; a kind of agent (Settings, the tour, "New Claude Code session")
  * keeps its plain mark.
  */
-import { inboxMarkFaceHost, isInboxMarkFace, type InboxAuthor } from '@plannotator/core/inbox-types';
+import { inboxMarkFaceHost, inboxMarkHost, isInboxMarkFace, type InboxAuthor } from '@plannotator/core/inbox-types';
+import { useMarkHost } from './agents/ohMyPiMark';
 import { HostMark as UiHostMark, Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import { isScriptAuthor } from './scriptAuthor';
 import { memo, type CSSProperties, type ReactNode } from 'react';
@@ -30,7 +31,9 @@ export * from '@plannotator/ui/components/inbox-thread/icons';
  * The mark for an agent host; with `agent`, that agent's chosen face when it has one, else, with Settings → Rows' Agent
  * icons "From the project name", its project's tile (agents/projectFace.tsx).
  */
-export function HostMark(props: HostMarkProps) {
+export function HostMark(asked: HostMarkProps) {
+  // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
+  const props = { ...asked, host: useMarkHost(asked.host, asked.agent) };
   // In a list's rows: the agents' marks, their faces and the Rows look, heard once for every row (rowParts.tsx `ListRows`).
   const marks = useListRexMarks();
   const given = useGivenRowMarks();
@@ -188,7 +191,8 @@ export function ScriptMark({ big }: { big?: boolean }) {
 /** An author's mark: an agent's is its session's face when it has one; a script's post's is the terminal. */
 export function AuthorMark({ author, big }: { author: InboxAuthor | null | undefined; big?: boolean }) {
   const agent = author?.kind === 'agent' ? author : null;
-  return <HostMark host={agent?.host ?? null} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} />;
+  // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark, after the session has gone too.
+  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} />;
 }
 
 /**
