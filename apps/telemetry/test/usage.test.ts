@@ -10,6 +10,8 @@
  * forged reports into an open day could expose a real one; README).
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   handleRequest,
   type PingDb,
@@ -22,6 +24,7 @@ import {
 import {
   longestUsageReportBody,
   USAGE_FACTS,
+  usageZeroStored,
   type UsageFacts,
   type UsageGroup,
   usageFactGroup,
@@ -98,7 +101,7 @@ function busy(groups: UsageGroup[]): UsageFacts {
 }
 
 describe("POST /usage", () => {
-  test("a report is one batch: +1 per group it carries and +1 per non-zero (day, fact, value); a zero writes nothing; 204", async () => {
+  test("a report is one batch: +1 per group it carries and +1 per non-zero (day, fact, value); a zero writes nothing (but for a fact added after version 1); 204", async () => {
     const { db, batches, usage, reports } = fakeDb();
     const facts: UsageFacts = { "inbox.caps.board": 1, "inbox.sessions": "6-20", "inbox.agents.codex": 1, "plan.thumbs_up": "1" };
     expect((await handleRequest(post(report(["inbox", "plan"], facts)), { DB: db }, NOW)).status).toBe(204);
@@ -109,6 +112,10 @@ describe("POST /usage", () => {
     ]);
     expect([...usage.values()]).toEqual([
       { day: YESTERDAY, fact: "inbox.caps.board", value: "1", n: 1 },
+      // Added in version 2: older releases do not send them, so their zero is stored (below).
+      { day: YESTERDAY, fact: "inbox.caps.swarm", value: "0", n: 1 },
+      { day: YESTERDAY, fact: "inbox.caps.coordinator", value: "0", n: 1 },
+      { day: YESTERDAY, fact: "inbox.caps.thread_pane", value: "0", n: 1 },
       { day: YESTERDAY, fact: "inbox.agents.codex", value: "1", n: 1 },
       { day: YESTERDAY, fact: "inbox.sessions", value: "6-20", n: 1 },
       { day: YESTERDAY, fact: "plan.thumbs_up", value: "1", n: 1 },
@@ -161,8 +168,10 @@ describe("POST /usage", () => {
       "{}",
       JSON.stringify({ v: 1, day: YESTERDAY }),
       variant((r) => delete r.v),
-      variant((r) => (r.v = 2)),
-      variant((r) => (r.v = "1")),
+      variant((r) => (r.v = 1)), // an Inbox group with version 2's facts said as version 1
+      variant((r) => (r.v = 3)),
+      variant((r) => (r.v = "2")),
+      variant((r) => delete r.inbox.caps.swarm), // version 2 without a version-2 fact
       variant((r) => delete r.day),
       variant((r) => (r.day = "2026-12-01")), // today: not a complete day
       variant((r) => (r.day = "2026-12-02")),
@@ -208,6 +217,27 @@ describe("POST /usage", () => {
     ];
     for (const b of bad) expect({ b, status: (await handleRequest(post(b), { DB: db }, NOW)).status }).toEqual({ b, status: 400 });
     expect(calls).toEqual([]);
+  });
+
+  test("old and new releases both count, in either order: a version-1 Inbox report (no swarm, coordinator, thread_pane) and a version-2 one", async () => {
+    const { db, usage, reports } = fakeDb();
+    // Exactly what released clients send today (every group, version 1).
+    const v1 = readFileSync(join(import.meta.dir, "fixtures", "usage-report-v1.json"), "utf-8");
+    const v2 = report(["inbox"], { "inbox.caps.swarm": 1, "inbox.caps.board": 1 });
+    const v1Inbox = JSON.stringify({ v: 1, day: YESTERDAY, inbox: JSON.parse(v1).inbox });
+    const v1Plan = JSON.stringify({ v: 1, day: YESTERDAY, plan: JSON.parse(v1).plan });
+    for (const body of [v1Inbox, v2, v1Plan, v1Inbox]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(3);
+    expect(reports.get(`${YESTERDAY}|plan`)?.n).toBe(1);
+    // A version-1 fact's zero is still derived from the group's reports (nothing stored for it) ...
+    expect(usage.get(`${YESTERDAY}|inbox.caps.grid|0`)).toBeUndefined();
+    // ... but a version-2 fact's rows add up to the reports that carried it (1 of the 3), so its share is right.
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
+    expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
+    expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
+    // Only the facts version 2 added store a zero.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

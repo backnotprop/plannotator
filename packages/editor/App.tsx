@@ -398,7 +398,8 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 // (clear of iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true });
+// The hidden `?touch-select=new|today` switch (off by default) is read here too (utils/touchSelectionSwitch).
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, touchSelectionAddressSwitch: true, refCardClick: true });
 
 type NoteAutoSaveResults = {
   obsidian?: boolean;
@@ -5201,6 +5202,18 @@ const App: React.FC = () => {
     if (id && isMobile && !isCompactTouchLayout && wideModeType === null) setIsPanelOpen(true);
   }, [isCompactTouchLayout, isMobile, wideModeType, linkedDocHook.cancelScrollRestore]);
 
+  const handleSelectDocumentAnnotation = useCallback((id: string | null) => {
+    handleSelectAnnotation(id);
+    if (!id || isCompactTouchLayout || wideModeType !== null) return;
+
+    if (agentTerminalPlacement === 'right' && isAgentTerminalVisible) {
+      replaceRightAgentTerminalWithPanel('annotations');
+      return;
+    }
+    setRightSidebarTab('annotations');
+    setIsPanelOpen(true);
+  }, [agentTerminalPlacement, handleSelectAnnotation, isAgentTerminalVisible, isCompactTouchLayout, replaceRightAgentTerminalWithPanel, wideModeType]);
+
   const handleAddCodeAnnotation = React.useCallback((input: CodeFileAnnotationInput) => {
     if (documentReadOnly) return;
     const annotation: CodeAnnotation = {
@@ -8230,7 +8243,7 @@ const App: React.FC = () => {
                     frontmatter={frontmatter}
                     annotations={viewerAnnotations}
                     onAddAnnotation={handleAddAnnotation}
-                    onSelectAnnotation={handleSelectAnnotation}
+                    onSelectAnnotation={handleSelectDocumentAnnotation}
                     selectedAnnotationId={selectedAnnotationId}
                     mode={effectiveEditorMode}
                     inputMethod={effectiveInputMethod}

@@ -1,8 +1,8 @@
 {
-  "v": 1,
+  "v": 2,
   "day": "2026-11-30",
   "inbox": {
-    "caps": {"board": 1, "checklist": 0, "routines": 1, "code_review": 1, "review_only": 0, "grid": 0, "canvas": 1, "decision_mode": 1, "bro": 0, "float_drafts": 0, "split_view": 0, "voice": 0, "phones": 1, "start_agents": 1, "start_full_permissions": 0, "notifications": 1, "sound": 1, "auto_update": 0, "agent_status": 0},
+    "caps": {"board": 1, "checklist": 0, "routines": 1, "code_review": 1, "review_only": 0, "grid": 0, "swarm": 0, "coordinator": 0, "thread_pane": 1, "canvas": 1, "decision_mode": 1, "bro": 0, "float_drafts": 0, "split_view": 0, "voice": 0, "phones": 1, "start_agents": 1, "start_full_permissions": 0, "notifications": 1, "sound": 1, "auto_update": 0, "agent_status": 0},
     "agents": {"claude-code": 1, "claude-app": 0, "codex": 1, "gemini": 0, "qwen": 0, "cursor": 0, "windsurf": 0, "amp": 0, "cline": 0, "kiro": 0, "pi": 0, "oh-my-pi": 0, "opencode": 0, "dsh": 0, "muse": 0, "openclaw": 0, "hermes": 0, "antigravity": 0, "t3": 0, "orca": 0, "cloud": 0, "other": 0},
     "sessions": "6-20",
     "started": {"total": "2-5", "in_inbox": "2-5", "in_orca": "0", "in_rex": "0", "in_t3": "1", "failed": "0"},

@@ -20,6 +20,7 @@ packages/ui/components/html-viewer/htmlLiveProtocol.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.vimHud.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.bridgeAsset.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.sandbox.test.tsx
+packages/ui/components/html-viewer/HtmlViewer.resourcePolicy.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.frameScale.test.tsx
 packages/ui/components/html-viewer/bridgeTouchSelection.test.tsx
 packages/ui/components/html-viewer/bridgeCollapsedRange.test.ts
@@ -105,6 +106,7 @@ packages/inbox/latePictures.test.tsx
 packages/inbox/refusedImages.test.tsx
 packages/inbox/codeAttachment.test.tsx
 packages/inbox/copyFile.test.tsx
+packages/inbox/attachmentRefCards.test.tsx
 packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
@@ -719,6 +721,7 @@ packages/ui/components/ComposerTokenTextarea.perKey.test.tsx
 packages/ui/components/CommentPopover.multiTarget.test.tsx
 packages/ui/aiProviderConfigPersistence.test.tsx
 packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
+packages/ui/components/sidebar/SidebarContainer.tabs.test.tsx
 packages/ui/components/sidebar/FileBrowser.fileLimit.test.tsx
 packages/ui/components/ui/mobile-foundation.test.tsx
 packages/ui/components/Settings.vim.test.tsx
@@ -742,6 +745,9 @@ packages/ui/components/AnnotationToolbar.touchTargets.test.tsx
 packages/ui/components/AnnotationToolbar.side.test.tsx
 packages/ui/components/AnnotationToolbar.touchPlacement.test.tsx
 packages/ui/components/touchAnchorWiring.test.tsx
+packages/ui/components/TouchSelectionToolbar.test.tsx
+packages/ui/hooks/useAnnotationHighlighterTouchOffer.test.tsx
+packages/ui/hooks/pickAnnotationHighlighter.test.ts
 packages/ui/components/AnnotationToolbar.modeShortcutGuard.test.tsx
 packages/ui/components/PermissionModeSetup.mobile.test.tsx
 packages/ui/components/html-viewer/useHtmlAnnotation.mintedIds.test.tsx
@@ -997,6 +1003,8 @@ packages/review-editor/components/minimap/DiffMinimap.sync.test.tsx
 packages/ui/components/AgentsTab.launch.dom.test.tsx
 packages/ui/hooks/useLaunchConfig.dom.test.tsx
 packages/review-editor/components/image-diff/ImageStage.test.tsx
+packages/review-editor/components/image-diff/imageSizes.test.tsx
+packages/review-editor/components/ImageDiffPreview.layout.test.tsx
 packages/review-editor/workspace/ReviewWorkspace.test.tsx
 packages/review-editor/workspace/JumpHistoryFloat.test.tsx
 packages/ui/components/settings/SemanticDiffsTab.test.tsx

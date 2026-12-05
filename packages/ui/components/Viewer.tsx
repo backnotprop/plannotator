@@ -30,6 +30,7 @@ import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { RefUserLinksContext } from './InlineMarkdown';
 import { useValidatedCodePaths } from '../hooks/useValidatedCodePaths';
 import { AnnotationToolbar } from './AnnotationToolbar';
+import { TouchSelectionToolbar } from './TouchSelectionToolbar';
 import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
 
 /**
@@ -105,7 +106,8 @@ import { PinpointOverlay } from './PinpointOverlay';
 import { usePinpoint } from '../hooks/usePinpoint';
 import { useClickWord } from '../hooks/useClickWord';
 import { getClickAWord } from '../utils/clickAWordPolicy';
-import { useAnnotationHighlighter, type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
 import { CommentDraftBadges } from './CommentDraftBadges';
@@ -1318,7 +1320,10 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     };
   }, []);
 
-  // Shared annotation infrastructure via hook
+  // Shared annotation infrastructure via hook. Today's `useAnnotationHighlighter`
+  // unless the hidden touch-select switch picked the second way for this page
+  // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
+  const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
     commentPopover: hookCommentPopover,
@@ -1342,7 +1347,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     reopenCommentDraft,
     reopenComment: hookReopenComment,
     peekComment: peekSelectionComment,
-  } = useAnnotationHighlighter({
+    touchSelectionOffer,
+  } = useHighlighter({
     containerRef,
     annotations,
     // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
@@ -2562,6 +2568,23 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               // Copy-only (`commentsReadOnly`): the Copy button is the toolbar.
               hideCopyButton={!isTouchDevice && !commentsLocked}
               closeOnScrollOut
+            />
+          </ToolbarErrorBoundary>
+        )}
+
+        {/* The second way to select with a finger (off by default): the same toolbar, above the selection while it is still the system's */}
+        {selectionMarksOn && !hostComposes && touchSelectionOffer && (
+          <ToolbarErrorBoundary>
+            <TouchSelectionToolbar
+              offer={touchSelectionOffer}
+              commentsReadOnly={commentsLocked || undefined}
+              commentOnly={textCommentsOnly || undefined}
+              showDelete={textCommentsOnly && textDeletions ? true : undefined}
+              selectionActions={selectionActions}
+              selectionActionsIcon={selectionActionsIcon}
+              onSide={onSide}
+              sideButton={sideButton}
+              quickLabels={quickLabels}
             />
           </ToolbarErrorBoundary>
         )}

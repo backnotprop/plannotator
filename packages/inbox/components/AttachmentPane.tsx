@@ -60,7 +60,7 @@ import { useCommentPictures } from '../commentPictures';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
 import type { WheelHintGate } from '@plannotator/ui/components/ImageZoomStage';
 import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
-import { OpenInControl, type OpenInSurface } from './OpenIn';
+import { FullScreenMore, OpenInControl, type OpenInSurface } from './OpenIn';
 import { AttachmentStepper, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
@@ -90,7 +90,7 @@ import { EarlierSection } from './EarlierSection';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inHostSlot, type PaneHost } from '../parts/paneHost';
 import { earlierCommentsOn } from '../earlierComments';
-import { FullScreenMore } from './OpenIn';
+import { AttachmentRefCards } from './AttachmentRefCards';
 import { fileSwipeMode, prefersReducedMotion, useFileSwipe } from '../fileSwipe';
 import { useTouchStepBar } from '../touchStepBar';
 import { FileSwipeCard } from './FileSwipeCard';
@@ -2769,9 +2769,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               data-contents-gutter={railGutter ? '' : undefined}
               ref={setDocScroll}
             >
-              {/* Hover cards for issue, PR and MR links in rendered Markdown (ui RefHoverCard, same as MessageBody). */}
-              {kind === 'markdown' && <RefHoverCards rootRef={docScrollRef} />}
-              <ScrollViewportProvider viewport={scrollViewport}>
+              <ScrollViewportProvider viewport={scrollViewport}>{kind === 'markdown' && <AttachmentRefCards key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`} root={scrollViewport} />}
               <ImageResolverContext.Provider value={resolveImage}>
               <Viewer
                 key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}

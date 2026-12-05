@@ -124,7 +124,13 @@ test("a fork checkout links refs to the remote `gh repo set-default` picked, not
   // Without gh's choice, origin wins.
   expect(await readInboxProjectRepo(fork)).toEqual({ display: "me/project", host: "github.com" });
   Bun.spawnSync(["git", "config", "remote.upstream.gh-resolved", "base"], { cwd: fork });
-  expect(await readInboxProjectRepo(fork)).toEqual({ display: "org/project", host: "github.com" });
+  // origin's repository comes beside it (inbox-pull-upstream.ts tells a fork by it), and the cache
+  // keeps it apart from the repository windows and links are given.
+  expect(await readInboxProjectRepo(fork)).toEqual({ display: "org/project", host: "github.com", origin: { display: "me/project", host: "github.com" } });
+  const cache = createInboxRepoCache();
+  expect(await cache.refresh(fork)).toEqual({ display: "org/project", host: "github.com" });
+  expect(cache.peek(fork)).toEqual({ display: "org/project", host: "github.com" });
+  expect(cache.origin(fork)).toEqual({ display: "me/project", host: "github.com" });
   // A pick git cannot name (its URL gone) falls back to origin rather than linking nothing.
   const stale = gitProject(root, "stale", "git@github.com:me/project.git");
   Bun.spawnSync(["git", "config", "remote.gone.gh-resolved", "base"], { cwd: stale });

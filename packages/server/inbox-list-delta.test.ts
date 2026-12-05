@@ -60,7 +60,8 @@ async function getJson(server: InboxServer, path: string): Promise<Model> {
 function windowReader(server: () => InboxServer) {
   const answers: ("delta" | "whole")[] = [];
   const reader = createListReader<Model>(async (since) => {
-    const answer = (await getJson(server(), `${WINDOW_LIST}&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
+    // `same=1` as the window asks: the fields left out come from the list the reader holds.
+    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
     answers.push("delta" in answer && answer.delta ? "delta" : "whole");
     return answer;
   });
@@ -171,6 +172,27 @@ describe("the window's list read, only what changed", () => {
     expect(answer.delta.rows.map((row: Json) => row.thread_id)).toEqual([threads[7]]);
     const full = await (await fetch(`http://127.0.0.1:${inbox.port}${WINDOW_LIST}`)).text();
     expect(text.length * 4).toBeLessThan(full.length);
+  }, 30_000);
+
+  test("a delta leaves out the fields that did not change since (projects, labels) only for a window that asks", async () => {
+    const inbox = await start(scratch());
+    const store = inbox.store;
+    const project = store.ensureProject({ name: "api", root: "/work/api" });
+    const threads = Array.from({ length: 5 }, (_, i) => store.sendMessage({ project_id: project.id, author: agent(`ses_${i}`), body: `Update ${i}` }).message.id);
+    const first = await getJson(inbox, `${WINDOW_LIST}&same=1&since=`);
+    store.sendMessage({ project_id: project.id, author: agent("ses_1"), body: "One more.", reply_to: threads[1] });
+    const asked = await getJson(inbox, `${WINDOW_LIST}&same=1&since=${first.list_version}`);
+    expect(asked.delta.same).toContain("projects");
+    expect(asked.projects).toBeUndefined();
+    // Another read from the same list without `same`: every field as before.
+    const older = await getJson(inbox, `${WINDOW_LIST}&since=${first.list_version}`);
+    expect(older.delta.same).toBeUndefined();
+    expect(older.projects).toBeDefined();
+    // A field that changed since (a new project) is sent.
+    store.ensureProject({ name: "web", root: "/work/web" });
+    const moved = await getJson(inbox, `${WINDOW_LIST}&same=1&since=${first.list_version}`);
+    expect(moved.delta.same ?? []).not.toContain("projects");
+    expect(moved.projects.map((p: Json) => p.name).sort()).toEqual(["api", "web"]);
   }, 30_000);
 
   test("a read without since is answered exactly as before (the phone, a linked machine, an older window); with since it carries a version", async () => {
