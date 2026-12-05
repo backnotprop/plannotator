@@ -116,7 +116,7 @@ const WINDOW_EVENTS = new Set([
   "renderer_gone",
 ]);
 /** The interactions the window times (packages/inbox/perfMarks.ts) that a `slow_ui` line may name. */
-const PERF_WHATS = new Set(["first-list", "thread-open", "record-refresh", "theme", "theme-settled", "expand-all", "keystroke"]);
+const PERF_WHATS = new Set(["first-list", "thread-open", "list-back", "record-refresh", "theme", "theme-settled", "expand-all", "keystroke"]);
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 /** A request's method as the log may hold it: a raw client can send any token, and one off the list is `other`. */
 export function debugMethod(method: string): string {

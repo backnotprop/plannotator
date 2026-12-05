@@ -238,8 +238,10 @@ export interface AnnotateServerResult {
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>;
@@ -816,8 +818,10 @@ export async function startAnnotateServer(
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }) => void;
@@ -831,8 +835,10 @@ export async function startAnnotateServer(
     /** A Done with nothing to send (see isNothingToSendFeedbackBody): the
      *  feedback is still the legacy zero-state sentence. */
     nothingToSend?: boolean;
-    /** The host closed the session (`POST /api/host/close`): an `exit` that keeps the draft. */
-    closedBy?: "agent";
+    /** An `exit` that keeps the draft: the host closed the session
+     *  (`POST /api/host/close`, "agent"), or the gate's tab went away with no
+     *  decision and the client lease expired ("tab"). */
+    closedBy?: "agent" | "tab";
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>((resolve) => {
@@ -862,8 +868,10 @@ export async function startAnnotateServer(
   // packages/shared/annotate-client-lease.ts.
   const clientLeaseGraceMs = clientLeaseTestOverrides?.graceMs ?? ANNOTATE_CLIENT_LEASE_GRACE_MS;
   const clientLeaseHeartbeatMs = clientLeaseTestOverrides?.heartbeatMs ?? ANNOTATE_CLIENT_LEASE_HEARTBEAT_MS;
+  // The expiry is marked closedBy "tab" so the agent can tell an accidental
+  // close (nothing decided, draft kept) from the reviewer's Close.
   const clientLease = createAnnotateClientLeaseTracker(
-    () => decision.settle({ feedback: "", annotations: [], exit: true }),
+    () => decision.settle({ feedback: "", annotations: [], exit: true, closedBy: "tab" }),
     { graceMs: clientLeaseGraceMs },
   );
 

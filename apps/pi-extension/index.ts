@@ -1022,7 +1022,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	 * settles. A review the agent closed itself (host control) delivers
 	 * nothing: one notification says what was kept.
 	 */
-	function trackReview<T extends { closedBy?: "agent"; unsentAnnotations?: number }>(
+	function trackReview<T extends { closedBy?: "agent" | "tab"; unsentAnnotations?: number }>(
 		ctx: ExtensionContext,
 		origin: PiSessionIdentity,
 		kind: Exclude<PiReviewKind, "plan">,
@@ -1095,6 +1095,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				// `--no-git-remote-check` (#1553): session-only, and only ever a
 				// disable — undefined leaves the env var / config deciding.
 				gitRemoteCheck: reviewArgs.gitRemoteCheck,
+				guide: reviewArgs.guide,
 				announcedInTurn: true,
 			});
 			ctx.ui.notify(sessionOpenedMessage("Code review opened", session.url), "info");

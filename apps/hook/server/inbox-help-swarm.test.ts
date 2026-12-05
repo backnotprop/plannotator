@@ -22,7 +22,6 @@ const base = {
   platform: "linux" as const,
   agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { HOME: home, PATH: "" } }),
   board: true,
-  steps: true,
   codeReview: true,
 };
 

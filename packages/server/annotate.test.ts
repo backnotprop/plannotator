@@ -1716,7 +1716,7 @@ describe("annotate server: client lease", () => {
 
       await client.disconnect();
 
-      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true });
+      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true, closedBy: "tab" });
     } finally {
       server.stop();
     }
@@ -1750,7 +1750,7 @@ describe("annotate server: client lease", () => {
 
       // A fresh disconnect starts its own full grace window.
       await secondClient.disconnect();
-      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true });
+      expect(await decision).toEqual({ feedback: "", annotations: [], exit: true, closedBy: "tab" });
     } finally {
       server.stop();
     }
@@ -1814,6 +1814,7 @@ describe("annotate server: client lease", () => {
         feedback: "",
         annotations: [],
         exit: true,
+        closedBy: "tab",
       });
 
       // A tab that never saw the dismissal must not be told its decision was
@@ -1845,6 +1846,7 @@ describe("annotate server: client lease", () => {
         feedback: "",
         annotations: [],
         exit: true,
+        closedBy: "tab",
       });
     } finally {
       server.stop();

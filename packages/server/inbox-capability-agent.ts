@@ -73,10 +73,13 @@ const listLine = (where: string, switches: InboxCapabilitySwitches) => {
   return parts.length === 0 ? `${where}: none offered.` : `${where}: ${parts.join(", ")}.`;
 };
 
-/** The action a switch serves in this Inbox's own tools, and its shell form, which works as soon as the switch is on. */
+/**
+ * The action a switch serves in this Inbox's own tools, and its shell form, which works as soon as the switch is on.
+ * Not the Checklist: agents have `steps` whatever its switch says (on for everybody, the owner, 2026-12-04), which
+ * only shows or hides it in the window.
+ */
 const SERVES: Partial<Record<InboxCapabilitySwitchKey, { action: string; shell: string }>> = {
   board: { action: "card", shell: "plannotator card --help" },
-  steps: { action: "steps", shell: "plannotator inbox steps <thread> --json '<list>'" },
   scheduled_threads: { action: "routine", shell: "plannotator routine --help" },
 };
 

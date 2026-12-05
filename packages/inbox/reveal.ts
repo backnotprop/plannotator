@@ -60,7 +60,7 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'steps', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines']);
 
 /**
  * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or the view
@@ -220,8 +220,9 @@ export function useRevealMoment(input: RevealMomentInput) {
     return () => clearTimeout(timer);
   }, [moment]);
 
-  // The settling wait, from the moment, again after each change of place or list.
-  const key = listKey(input.rows);
+  // The settling wait, from the moment, again after each change of place or list. The list's key is only read while
+  // the wait can run: built on every draw, it walked every row of the list for each of the reveals.
+  const key = moment && input.clear && watching ? listKey(input.rows) : '';
   useEffect(() => {
     setSettled(false);
     if (!moment || !input.clear || !watching) return;
@@ -291,10 +292,8 @@ export function openThreadAsks(rows: readonly InboxListRow[], thread: string | n
   return !!row && !row.snoozed && row.questions.open > 0;
 }
 
-/** What a dialog's moment may read about a thread the person had open: who wrote how much. */
+/** What a dialog's moment may read about a thread the person had open. */
 export interface RevealThreadFacts {
-  /** The most messages one agent session wrote in it. */
-  mostFromOneAgent: number;
   /** Words in its last agent message. */
   lastAgentWords: number;
   /** Question blocks the person answered in it: an answer sent at its latest revision, not a skip. */
@@ -305,18 +304,15 @@ const threadFacts = new Map<string, RevealThreadFacts>();
 
 /** A thread as the window loaded it: its facts are kept for the moment its leave makes (App calls this). */
 export function noteRevealThread(thread: InboxThread): void {
-  const counts = new Map<string, number>();
   let lastAgentWords = 0;
   let answered = 0;
   for (const message of thread.messages) {
     if (message.author.kind !== 'agent') continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
-    const who = `${message.author.host ?? ''}\0${message.author.session ?? message.author.name ?? ''}`;
-    counts.set(who, (counts.get(who) ?? 0) + 1);
     const body = message.body.trim();
     lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
   }
-  threadFacts.set(thread.thread_id, { mostFromOneAgent: Math.max(0, ...counts.values()), lastAgentWords, answered });
+  threadFacts.set(thread.thread_id, { lastAgentWords, answered });
 }
 
 /**
@@ -412,8 +408,6 @@ export function useLineLatch<T>(input: { read: T | null; frozen: boolean; againA
 export const BOARD_REVEAL_MIN_ROWS = 5;
 /** And they are in this many projects or more (approval "inbox-one-time-dialogs": "5+ open threads, 2+ projects"). */
 export const BOARD_REVEAL_MIN_PROJECTS = 2;
-/** The Checklist's moment: the thread just left has this many messages or more from one agent ("a long agent run"). */
-export const STEPS_REVEAL_MIN_RUN = 5;
 
 /** What one load knows for the Board reveal (`due`: the load's latch, `useLineLatch`) and what holds now. */
 export interface BoardRevealInput {
@@ -467,25 +461,6 @@ export function boardRevealMayClaim(gate: Pick<BoardRevealInput, 'due' | 'blocke
   if (!gate.due || gate.blocked || !gate.listLoaded || gate.firstRun) return false;
   if (pageAge < REVEAL_TIMES.pageAgeMs || gate.rows.length < BOARD_REVEAL_MIN_ROWS) return false;
   return new Set(gate.rows.map((row) => row.project.id)).size >= BOARD_REVEAL_MIN_PROJECTS;
-}
-
-/** The Checklist's own gate: the Board's, without its two projects (approval "inbox-checklist-reveal": 5 rows). */
-function stepsRevealMayClaim(gate: Pick<BoardRevealInput, 'due' | 'blocked' | 'listLoaded' | 'firstRun' | 'rows'>, pageAge: number): boolean {
-  if (!gate.due || gate.blocked || !gate.listLoaded || gate.firstRun) return false;
-  return pageAge >= REVEAL_TIMES.pageAgeMs && gate.rows.length >= BOARD_REVEAL_MIN_ROWS;
-}
-
-/**
- * Leaving a thread counts for the Checklist when the Board's leave does and one agent sent `STEPS_REVEAL_MIN_RUN`
- * messages or more in it (approval "inbox-one-time-dialogs": "just left a thread where one agent sent 5+ messages").
- */
-export function stepsRevealLeaveCounts(visit: RevealVisit, now: number, next: string | null): boolean {
-  return boardRevealLeaveCounts(visit, now, next) && (revealThreadFactsOf(visit.threadId)?.mostFromOneAgent ?? 0) >= STEPS_REVEAL_MIN_RUN;
-}
-
-/** The Checklist's idle moment: the page idle on a thread where one agent sent `STEPS_REVEAL_MIN_RUN` messages or more. */
-export function stepsRevealIdleCounts(thread: string | null): boolean {
-  return thread !== null && (revealThreadFactsOf(thread)?.mostFromOneAgent ?? 0) >= STEPS_REVEAL_MIN_RUN;
 }
 
 /** Bro mode's moment: the last agent message of the thread left has this many words or more. */
@@ -548,44 +523,6 @@ export function useBoardReveal(input: BoardRevealInput) {
       const answer = await claimRevealOnce('board', key.current);
       // The claim turns nothing on; the answer only reports a Board turned on elsewhere, so its row shows now.
       if (answer.board?.on) latest.current.onBoardOn();
-      return answer.show;
-    },
-  });
-}
-
-/** What one load knows for the Checklist reveal: the Board's (`on`: the settings say the Checklist is on). */
-export interface StepsRevealInput extends Omit<BoardRevealInput, 'onBoardOn'> {
-  /** The claim's answer says the Checklist is on (another tab or device turned it on). */
-  onStepsOn: () => void;
-}
-
-/**
- * The Checklist reveal (approval "inbox-checklist-reveal", 2026-11-04): the Board's calm moment and gate (back on
- * the list after reading a thread, 60 s into the page, 5 rows or more), and the thread just left was a long agent run
- * (approval "inbox-one-time-dialogs"). The claim only stamps it; the page opens `ChecklistIntro`, whose "Turn it on"
- * turns the Checklist on.
- */
-export function useStepsReveal(input: StepsRevealInput) {
-  const latest = useRef(input);
-  latest.current = input;
-  const key = useRef<string | null>(null);
-  return useRevealMoment({
-    wanted: input.due && !input.blocked,
-    thread: input.thread,
-    rows: input.rows,
-    clear: input.clear,
-    place: input.place,
-    heldBack: input.heldBack,
-    toast: input.toast,
-    leaveCounts: (visit, now, _row, next) => stepsRevealLeaveCounts(visit, now, next),
-    idle: input.idle,
-    idleCounts: stepsRevealIdleCounts,
-    mayClaim: (pageAge) => stepsRevealMayClaim(latest.current, pageAge),
-    holds: () => !latest.current.on,
-    claim: async () => {
-      key.current ??= newUuid();
-      const answer = await claimRevealOnce('steps', key.current);
-      if (answer.steps?.on) latest.current.onStepsOn();
       return answer.show;
     },
   });

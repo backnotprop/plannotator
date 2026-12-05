@@ -27,7 +27,7 @@ import { fullTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { inboxUrl } from '../inboxUrl';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import { clearCardTop, fitCardTop } from './cardTopFit';
 import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
@@ -151,7 +151,7 @@ export function CardPanel(props: CardPanelProps) {
   const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
-  const textSize = useInboxTextSize();
+  const textSize = useInboxTypeKey();
   const topSig = [phone, card.column, sent !== null, threadAt, creatable, you !== null, textSize].join('|');
   const topFittedFor = useRef('');
   const fitTopRef = useRef<(force?: boolean) => void>(() => {});

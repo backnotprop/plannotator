@@ -17,10 +17,12 @@
  * only while it holds a short lock (a Web Lock, or localStorage without one).
  *
  * Chrome lets a page play sound only after a click or key press in that tab,
- * so the AudioContext is made and resumed on the first gesture ("armed").
+ * so with the sound on the AudioContext is made while the page is idle after load (suspended until then) and resumed
+ * on the first gesture ("armed"); with it off, or a gesture before that idle moment, the gesture makes it, as it
+ * always did.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { INBOX_SOUND_DEFAULT_VOLUME, INBOX_SOUND_DEFAULT_WHEN, inboxSoundWhen, isInboxSoundVolume, type InboxSoundSettings, type InboxSoundWhen } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
 import { decideRing, heardRing, QUIET_GATE, RING_LOCK_MS, type RangFor, type RingGate, type RingNews } from './soundRing';
@@ -86,15 +88,25 @@ function autoplayPolicy(): string | null {
   }
 }
 
-/** One AudioContext for the page, made on the first gesture (or the first Play). */
+/** One AudioContext for the page, made at the first idle moment after load (or the first gesture or Play before it). */
 class InboxAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
 
-  /** Make the context (and resume it): call from a click or key press. */
+  /**
+   * Make the context ahead of the first gesture (the page idle after load): it starts suspended where the browser
+   * wants a gesture first, and making it takes long enough that the first press felt late when it was made there.
+   * The gesture then only resumes it (`arm`), which is what the browsers' unlock asks for.
+   */
+  prepare(): void {
+    this.ensure();
+  }
+
+  /** Make the context if it is not made yet, and resume it: call from a click or key press. */
   arm(): void {
     const ctx = this.ensure();
-    if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    // Not only 'suspended': WebKit also has 'interrupted' (a call, another app's audio), which a gesture resumes too.
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
   }
 
   unlock(): boolean {
@@ -248,6 +260,11 @@ export interface InboxSound {
   setWhen: (next: InboxSoundWhen) => Promise<boolean>;
 }
 
+/** The context is made at the page's first idle moment after load, and no later than this. */
+const SOUND_PREPARE_LATEST_MS = 3000;
+/** Without requestIdleCallback (Safari): this long after the hook mounts. */
+const SOUND_PREPARE_FALLBACK_MS = 1000;
+
 /** The gestures a browser may count as a user activation. */
 const ARMING_EVENTS = ['pointerdown', 'pointerup', 'click', 'touchend', 'keydown'] as const;
 
@@ -302,7 +319,9 @@ export function useInboxSound(options: {
   if (audio.current === null) audio.current = new InboxAudio();
   const [armed, setArmed] = useState(() => typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === true);
   const armedRef = useRef(armed);
-  armedRef.current = armed;
+  // Never back to false: the gesture sets the ref at once and `armed` only in a transition, so an urgent render before
+  // that transition commits still reads `armed` false, and a ring in that window must still play.
+  armedRef.current = armedRef.current || armed;
   const [playing, setPlaying] = useState(false);
   const playingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gate = useRef<RingGate>(QUIET_GATE);
@@ -322,13 +341,30 @@ export function useInboxSound(options: {
       if (!userActivated()) return;
       audio.current?.arm();
       armedRef.current = true;
-      setArmed(true);
+      // Only Settings' sound row reads `armed` (rings read `armedRef`): drawn after the press, not inside it.
+      startTransition(() => setArmed(true));
     };
     for (const type of ARMING_EVENTS) window.addEventListener(type, arm, { capture: true });
     return () => {
       for (const type of ARMING_EVENTS) window.removeEventListener(type, arm, { capture: true });
     };
   }, [armed]);
+
+  // With the sound on (as read from the Inbox, not the default before it answers), the context is made once the page
+  // is idle after load (`prepare`), so the first press only resumes it. With it off, nothing is made ahead: the first
+  // gesture makes it, as before, and turning the sound on later prepares it at the next idle moment.
+  const prepareAhead = options.settings != null && options.settings.enabled;
+  useEffect(() => {
+    if (!prepareAhead || armedRef.current) return;
+    const prepare = () => audio.current?.prepare();
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(prepare, { timeout: SOUND_PREPARE_LATEST_MS });
+      const cancel = typeof window.cancelIdleCallback === 'function' ? window.cancelIdleCallback.bind(window) : null;
+      return () => cancel?.(handle);
+    }
+    const timer = setTimeout(prepare, SOUND_PREPARE_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [prepareAhead]);
 
   // The tabs tell each other who is in front and who rang.
   useEffect(() => {

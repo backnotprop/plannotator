@@ -183,8 +183,9 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
   }
   const [action, json, ...more] = positional;
   if (action === undefined) return { ok: false, code: "usage", error: "inbox call needs an action." };
-  // `steps` is left out of the list, as in the usage: it is served only while the person has thread steps on (and the
-  // switch is the Inbox's, not known here), so an agent with them off reads no word of it.
+  // `steps` is left out of the list, as in the usage: the guide's steps section names it (and `plannotator inbox steps`),
+  // and it is not served while code review only (the Inbox's setting, not known here). This list was always the same
+  // with the Checklist on, the words every agent gets since 2026-12-04.
   if (!actions.includes(action)) {
     // A paired agent's list (INBOX_AGENT_CALL_ACTIONS) names them all, as its usage does.
     const named = actions === INBOX_CALL_ACTIONS || actions === INBOX_LOCAL_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine" && name !== INBOX_AGENT_FETCH_FILE) : actions;

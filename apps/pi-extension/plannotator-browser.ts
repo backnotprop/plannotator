@@ -115,7 +115,10 @@ export type AnnotateDecision = {
 	selectedMessageId?: string;
 	feedbackScope?: "message" | "messages";
 	nothingToSend?: boolean;
-} & AgentClosedFields;
+} & Omit<AgentClosedFields, "closedBy"> & {
+	/** "agent" as above; "tab": a gated session whose tab closed with no decision (client lease expired, draft kept). */
+	closedBy?: "agent" | "tab";
+};
 
 type CodeReviewOptions = {
 	/** "Ask this session": the bridge to the Pi session that opened this review. */
@@ -149,6 +152,8 @@ type CodeReviewOptions = {
 	 * `config.gitRemoteCheck`.
 	 */
 	gitRemoteCheck?: boolean;
+	/** `--guide <id>`: the page opens on that saved guide (checked by the server at start). */
+	guide?: string;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
 };
@@ -872,9 +877,11 @@ async function createCodeReviewBrowserSession(
 		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
 		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
 		onCleanup: worktreeCleanup,
+		guide: options.guide,
 	}));
 
-	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, {
+	// The browser and the agent get the reader's URL (`?guide=` when asked).
+	return startBrowserDecisionSession({ url: server.readerUrl, stop: server.stop, hostControl: server.hostControl }, ctx, server.waitForDecision, undefined, {
 		announcedInTurn: options.announcedInTurn,
 	});
 }
