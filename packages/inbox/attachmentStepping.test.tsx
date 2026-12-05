@@ -20,6 +20,7 @@ import { clearFileDrafts } from './fileCommentDrafts';
 
 import { latestDiagramFor, threadArtifacts, type Artifact } from './artifacts';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -365,13 +366,13 @@ test.skipIf(!hasDom)('the peek opens a picture list, one row per message; it own
   await key(document.activeElement!, { key: 'Enter' });
   expect(openId()).toBe(zip.id);
   expect(host!.querySelector('[role="grid"]')).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('[data-step-label]'));
+  expectFocusOn(host!.querySelector('[data-step-label]'), 'the position pill, after Enter');
   // ↓ on the pill opens it; Escape closes it and hands focus back to the pill.
   await key(host!.querySelector('[data-step-label]')!, { key: 'ArrowDown' });
   expect(host!.querySelector('[role="grid"]')).not.toBeNull();
   await key(document.activeElement!, { key: 'Escape' });
   expect(host!.querySelector('[role="grid"]')).toBeNull();
-  expect(document.activeElement).toBe(host!.querySelector('[data-step-label]'));
+  expectFocusOn(host!.querySelector('[data-step-label]'), 'the position pill, after Escape');
   // Tab closes it too.
   await act(async () => host!.querySelector<HTMLButtonElement>('[data-step-label]')!.click());
   await key(document.activeElement!, { key: 'Tab' });
@@ -397,7 +398,7 @@ test.skipIf(!hasDom)('on a phone (always full screen) the position in the commen
   await settle();
   expect(document.querySelector('[data-image-peek-sheet]')).toBeNull();
   // The backdrop covered everything: focus goes back to the position that opened it.
-  expect(document.activeElement).toBe(pos);
+  expectFocusOn(pos, 'the position that opened the peek');
 });
 
 test('images in a message come before its attached files, in text order; each says where it was', () => {
@@ -564,9 +565,9 @@ test.skipIf(!hasDom)('on a linked thread the inline drawing and old pane read th
     expect(reads).toEqual([sent(first.id), sent(next.id), sent(first.id)]);
     const oldInline = host.querySelector(`[data-inline-diagram-attachment="${first.id}"]`)!;
     // The native review block loads lazily inside Suspense.
-    for (let i = 0; i < 30 && !oldInline.querySelector('[data-native-latest]'); i++) await settle();
-    expect(oldInline.textContent).toContain('Open latest');
-    expect(host.querySelector(`[data-inline-diagram-attachment="${next.id}"]`)?.textContent).not.toContain('Open latest');
+    // In a thread the drawing is a poster: no controls on it; "Open latest" is in the drawing opened large.
+    for (let i = 0; i < 30 && !oldInline.querySelector('[data-diagram-expand]'); i++) await settle();
+    expect(oldInline.textContent).not.toContain('Open latest');
     await act(async () => oldInline.querySelector<HTMLButtonElement>('[data-diagram-expand]')!.click());
     const expanded = document.querySelector('[data-diagram-popout]')!;
     const openLatest = (element: Element) => [...element.querySelectorAll('button')].find((button) => button.textContent === 'Open latest');

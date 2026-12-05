@@ -3,7 +3,7 @@
  * (`.ib-tour-coach.ib-ctip`), standing left of the rail inside its pin, level with the rail's middle, its arrow
  * pointing at the ticks. Two buttons on one line: Hide it (quiet) and Keep it. It never takes focus: a pointer press
  * keeps focus where it was. A keyboard user who tabbed into it is put back: Keep it (or Escape) returns focus where it
- * came from (else the rail's current tick), Hide it moves it to the thread's ⋯. Escape closes only the tip, and only
+ * came from (else the rail's Tab stop), Hide it moves it to the thread's ⋯. Escape closes only the tip, and only
  * with nothing else open (then Escape is theirs). Never wider than the thread's text column: it wraps in a narrow pane.
  */
 import { useEffect, useId, useLayoutEffect, useRef } from 'react';
@@ -24,13 +24,13 @@ export function TickRailTipCard(props: { leaving: boolean; height: number; shift
   const from = useRef<HTMLElement | null>(null);
   const focusedHere = () => !!cardRef.current?.contains(document.activeElement);
   const pane = () => cardRef.current?.closest<HTMLElement>('.ib-pane') ?? null;
-  // Keep it: the card fades out, so focus inside it goes back where it came from, else to the rail's current tick.
+  // Keep it: the card fades out, so focus inside it goes back where it came from, else to the rail's Tab stop.
   const keep = () => {
     const had = focusedHere();
     const back = from.current?.isConnected ? from.current : null;
     const ticks = pane()?.querySelector('[data-thread-ticks]');
     props.onKeep();
-    if (had) (back ?? ticks?.querySelector<HTMLElement>('button[data-current]') ?? ticks?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
+    if (had) (back ?? ticks?.querySelector<HTMLElement>('button[tabindex="0"]') ?? ticks?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
   };
   // Hide it takes the rail (and this card) away: focus goes to the thread's ⋯, where Show is, as the rail's menu does.
   const hide = () => {

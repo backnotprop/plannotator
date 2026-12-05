@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fanLayout, FAN_OPTIONS } from './fanLayout';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -205,14 +206,14 @@ test.skipIf(!hasDom)('keyboard: Enter on the mark opens it on the face shown; th
   key(icon, 'Enter');
   await until(() => group() !== null && document.activeElement === choice('agent'), 'focus on the face shown');
   key(document.activeElement!, 'ArrowDown');
-  expect(document.activeElement).toBe(choice('transparent'));
+  expectFocusOn(choice('transparent'), 'Transparent');
   key(document.activeElement!, 'ArrowUp');
   key(document.activeElement!, 'ArrowUp');
   expect(document.activeElement!.getAttribute('data-face-choice')).toBe(fan.fanArcs(29, 384, 1024, 768).faces.flat().at(-1)!);
   key(document.activeElement!, 'Home');
-  expect(document.activeElement).toBe(choice('agent'));
+  expectFocusOn(choice('agent'), "the agent's own mark (Home)");
   // One tab stop in the group: the focused choice.
-  expect([...group()!.querySelectorAll('[tabindex="0"]')]).toEqual([choice('agent')!]);
+  expect([...group()!.querySelectorAll('[tabindex="0"]')].map((el) => el.getAttribute('data-face-choice'))).toEqual(['agent']);
   act(() => choice('totman')!.focus());
   act(() => choice('totman')!.click());
   await until(() => icon.getAttribute('aria-expanded') === 'false', 'the choice to close it');

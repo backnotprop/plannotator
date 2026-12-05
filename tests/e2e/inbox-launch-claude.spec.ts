@@ -11,7 +11,7 @@
  * PLANNOTATOR_UPDATE_CHECK=0, NO_BROWSER.
  *
  *  1. Flag off: no start rows, the launch routes answer 404. An old Claude
- *     Code offers none either.
+ *     Code (too old for its plugin's mod) is offered with Start held.
  *  2. The journey: the To rows after the live sessions (01), the To sentence
  *     (02), the folder menu (03); Send writes the thread before `--bg`, with no
  *     prompt or secret on argv and a 0600 settings file holding the login
@@ -42,6 +42,9 @@
  *     header; the next New message starts on them; Default sends neither.
  * 10. Phone: the To picker (01), the To sentence (02), the working line (06),
  *     the permission prompt without Open in Terminal (08), no Delete in ⋯.
+ * 11. Vibe (the fake `vibe-acp`, tests/helpers/fake-vibe-launch.ts): no row
+ *     until it is on the PATH, then "New Vibe session"; a Send makes the
+ *     session with the Inbox MCP server for it, and its approval is the card.
  *
  * Pictures: LAUNCH_SHOTS_DIR (default .local/proof/launch-pr1), wide light at
  * 2x, plus 02, 06 and 16 dark, and 01, 02, 06 and 08 on a phone. Build the binary first (see
@@ -56,6 +59,7 @@ import { markTourDecided } from '../helpers/tour-decided';
 import { FAKE_LOGIN_CLAUDE_VALUE, installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { installFakeCodexLaunch } from '../helpers/fake-codex-launch';
 import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
+import { installFakeVibeLaunch } from '../helpers/fake-vibe-launch';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { nextPostAnswer } from './page-answer';
 
@@ -138,6 +142,8 @@ async function shot(page: Page, name: string, options: { scheme?: 'light' | 'dar
 
 const dialog = (page: Page) => page.locator('dialog[data-compose]');
 const pane = (page: Page) => page.locator('section.ib-pane');
+/** The waiting permission card (an answered one is a one-line record). */
+const card = (page: Page) => pane(page).locator('section.pc-card[data-permission]').last();
 
 async function openCompose(page: Page): Promise<void> {
   await page.locator('.ib-side [data-open-compose]').click();
@@ -206,7 +212,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   writeConfig({ inboxLaunch: { enabled: false } });
   const env: Record<string, string> = {
     // Only the fakes and the system's own tools: never the agents installed on the machine running the spec.
-    PATH: `${bin}:${join(root, 'codex', 'bin')}:${join(root, 'opencode', 'bin')}:/usr/bin:/bin`,
+    PATH: `${bin}:${join(root, 'codex', 'bin')}:${join(root, 'opencode', 'bin')}:${join(root, 'vibe', 'bin')}:/usr/bin:/bin`,
     HOME: home,
     SHELL: fake.shell,
     PLANNOTATOR_DATA_DIR: dataDir,
@@ -261,7 +267,7 @@ test.afterAll(async () => {
   }
 });
 
-test('flag off: no start rows and the launch routes answer 404; an old Claude Code is not offered either', async () => {
+test('flag off: no start rows and the launch routes answer 404; an old Claude Code is offered with Start held', async () => {
   const { page } = world;
   await page.goto(world.url);
   await openCompose(page);
@@ -273,21 +279,26 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  // On, but Claude Code is older than 2.1.314: still no row (no grey rows), and nothing ran but --version.
+  // On, but Claude Code is older than its plugin's mod needs (2.1.287, and so than launch's 2.1.314), with the plugin and
+  // mod on: the block offers it to nothing that starts, New message offers it with Start held and says why, naming
+  // launch's floor, the higher one (the owner's decision, 2026-11-30), and nothing ran but --version.
   writeConfig({ inboxLaunch: { enabled: true } });
   world.fake.configure({ version: '2.1.200' });
   await page.reload();
   await openCompose(page);
   await dialog(page).locator('[data-compose-to]').click();
   await expect(dialog(page).locator('[data-compose-session="ses-ws-live"]')).toBeVisible();
-  // The check ran (the version was asked) and its answer offers no agent: the picker has nothing to add.
+  // The check ran (the version was asked) and its answer offers no agent that starts; its facts ride in not_ready.
   await waitFor('claude --version', () => world.fake.calls().some((c) => c.argv[0] === '--version'));
   await expect.poll(async () => page.evaluate(async () => ((await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: unknown[] } }).launch?.agents.length)).toBe(0);
-  await expect(dialog(page).locator('[data-compose-start]')).toHaveCount(0);
+  await dialog(page).locator('[data-compose-start="claude-code"]').first().click();
+  await expect(dialog(page).locator('[data-compose-note="held"] b')).toHaveText(/^Claude Code 2\.1\.200 is too old for Plannotator \S+\.$/);
+  await expect(dialog(page).locator('[data-compose-note="held"] p')).toHaveText('A session started now would never answer. Update Claude Code to 2.1.314 or newer.');
+  await expect(dialog(page).locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
   expect(world.fake.calls().every((c) => c.argv[0] === '--version')).toBe(true);
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  world.fake.configure({ version: '2.1.314' });
+  await expect(dialog(page)).toBeHidden();
+  world.fake.configure({ version: '2.1.326' });
 });
 
 test('the journey: To rows, the To sentence, the folder menu; Send writes the thread, then Starting → Working → a permission prompt answered in Terminal → Stop → a reply starts it again → done; Open and Delete', async () => {
@@ -451,7 +462,8 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   // The login shell was read off the Send's wait: once ahead the first time New message opened with launch on (the
   // test above; since 0.29 that read replaces the one at Inbox start, warmLogin in inbox-launch.ts), again when the
   // composer picked "Start Claude Code", by the start for its own env, and by the respawn for its own (either may
-  // start Claude's supervisor). Never for a status read or the stop.
+  // start Claude's supervisor). Never for a status read or the stop, nor for the test above's pick of a held Claude
+  // Code (no Send can follow it).
   expect(fake.logins()).toBe(4);
   // Delivered once: one answer to the reply, and the reply was handed over once.
   const thread = (await page.evaluate(async (id) => (await fetch(`/api/inbox/threads/${id}`)).json(), threadId)) as { thread: { messages: { id: string; author: { kind: string }; reply_to?: string | null; delivery?: unknown }[] } };
@@ -979,5 +991,60 @@ test('OpenCode: the picked model and variant go on the new session, its plugin t
   } finally {
     rmSync(join(world.home, '.config', 'opencode'), { recursive: true, force: true });
     for (const start of opencode.starts()) if (opencode.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake opencode2)
+  }
+});
+
+test('Vibe: New message offers New Vibe session only once vibe-acp is there; a Send starts it with the Inbox MCP server for that session, and its approval comes to the permission card', async () => {
+  const { page } = world;
+  // No vibe-acp on the PATH yet: the other agents' start rows show, Vibe's does not.
+  await page.goto(world.url);
+  await openCompose(page);
+  let d = dialog(page);
+  await d.locator('[data-compose-to]').click();
+  await expect(d.locator('[data-compose-start="claude-code"]').first()).toBeVisible({ timeout: 20_000 });
+  await expect(d.locator('[data-compose-start="mistral-vibe"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeHidden();
+
+  const vibe = installFakeVibeLaunch(join(world.root, 'vibe'));
+  try {
+    // Installed: the row comes once the Inbox checks again (at most every 30 s), named as the window names Vibe.
+    await page.goto(world.url);
+    await openCompose(page);
+    d = dialog(page);
+    await d.locator('[data-compose-to]').click();
+    const row = d.locator('[data-compose-start="mistral-vibe"]').first();
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    await expect(row).toHaveAttribute('aria-label', /^New Vibe session in /);
+    await row.click();
+    await expect(d.locator('[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Vibe session');
+    await d.getByRole('textbox', { name: 'Message' }).fill('Please APPROVE the touch.');
+    const answer = await nextPostAnswer<{ thread_id: string; launch?: { id: string } }>(page, '/api/inbox/messages');
+    await d.locator('[data-compose-send]').click();
+    const { thread_id, launch } = await answer();
+    expect(launch?.id).toMatch(/^lch_/);
+
+    // The session is made with the Inbox's own MCP server, named for the Inbox's id of that session (never a write
+    // to the person's Vibe config); the model list's throwaway session/new has no MCP server.
+    const made = await waitFor('session/new with the Inbox MCP server', () => vibe.rpc('session/new').find((c) => Array.isArray(c.params.mcpServers) && c.params.mcpServers.length > 0));
+    const server = made.params.mcpServers[0] as { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+    expect(server.name).toBe('plannotator-inbox');
+    expect(server.args.slice(-2)).toEqual(['inbox', 'mcp']);
+    expect(server.env.find((e) => e.name === 'PLANNOTATOR_VIBE_SESSION')?.value).toMatch(/^[0-9a-f-]{36}$/);
+
+    // The root goes in as the first turn; the fake's bash call asks first, and that question is the thread's card.
+    await openThread(page, thread_id);
+    await expect(card(page)).toBeVisible({ timeout: 20_000 });
+    await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    // Vibe's session-only choice is offered; its permanent "Always allow" never is.
+    await expect(card(page).locator('[data-perm="session"]')).toHaveCount(1);
+    await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });
+    await card(page).locator('[data-perm="once"]').click();
+    const answered = await waitFor('the approval answer', () => vibe.calls().find((c) => c.event === 'answer' && c.method === 'session/request_permission'));
+    expect(answered.event === 'answer' && answered.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow_once' } });
+    expect(vibe.promptTexts().filter((text) => text.includes('Please APPROVE the touch.'))).toHaveLength(1);
+  } finally {
+    for (const start of vibe.starts()) if (vibe.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake vibe-acp)
   }
 });

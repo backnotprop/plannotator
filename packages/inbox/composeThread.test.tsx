@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -137,7 +138,7 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
   expect(pick.textContent).toContain('Pi · started');
   const radio = pick.querySelector('input[type=radio]') as HTMLInputElement;
   expect(radio.checked).toBe(true);
-  expect(document.activeElement).toBe(radio);
+  expectFocusOn(radio, 'the selected session');
   expect(el.querySelector('[role=menu]')).toBeNull();
   act(() => (el.querySelector('[data-readdress-send]') as HTMLButtonElement).click());
   await settle();
@@ -146,7 +147,7 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
   // The choice is gone with the move: focus lands on the message's delivery line, never the page.
   for (let i = 0; i < 20 && document.activeElement === document.body; i++) await settle();
   expect(el.querySelector('[data-readdress-choice]')).toBeNull();
-  expect(document.activeElement).toBe(el.querySelector(`[data-message-article="${ROOT_ID}"] [data-delivery]`));
+  expectFocusOn(el.querySelector(`[data-message-article="${ROOT_ID}"] [data-delivery]`), "the message's delivery line");
 });
 
 test.skipIf(!hasDom)('delivered: the line says so, and nothing offers to move it', async () => {

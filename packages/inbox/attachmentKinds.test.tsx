@@ -15,6 +15,7 @@ import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/c
 import { attachmentFeedback, codeCommentAnnotation, imageCommentAnnotation } from './attachments';
 import { inboxImageSrcResolver } from './images';
 import { parseSheet } from '../ui/scripts/build-inbox-thread-css';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -259,13 +260,13 @@ test.skipIf(!hasDom)('a PDF has no comments panel or Comments button, unless oth
   const close = panel.querySelector<HTMLButtonElement>('button[aria-label="Close the comments"]')!;
   await act(async () => close.click());
   expect(button.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button, 'the Comments button, after Close');
   await act(async () => button.click());
   await act(async () => {
     close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   expect(button.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button, 'the Comments button, after Escape');
 });
 
 // Row 52: a 1×1 image was blown up to a block of one colour; row 51: a panorama became a sliver.

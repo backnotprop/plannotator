@@ -23,6 +23,7 @@ import { EditorFoot, routineOn } from './EditorFoot';
 import { SaveStatus } from './SaveStatus';
 import { localZone, ScheduleRow } from './ScheduleRow';
 import { useAutosave } from './useAutosave';
+import { ChangedView } from './ChangedView';
 import { panelIdOf, RoutineTabs, RunsPanel, tabIdOf, type RoutineTab } from './RoutineTabs';
 
 export interface EditorProps {
@@ -165,7 +166,11 @@ export function ScheduledEditor(props: EditorProps) {
     setError(null);
     return run().then(
       (answer) => putScheduled(answer.scheduled),
-      (cause: Error) => (cause instanceof InboxApiError && cause.code === 'routine_running' ? void readScheduled() : setError(cause.message)),
+      (cause: Error) => {
+        if (!(cause instanceof InboxApiError && cause.code === 'routine_running')) setError(cause.message);
+        // Changed again by a cloud agent: read in, so what changed shows the newest before it is turned on.
+        if (cause instanceof InboxApiError && (cause.code === 'routine_running' || cause.code === 'routine_changed')) void readScheduled();
+      },
     );
   };
 
@@ -181,7 +186,8 @@ export function ScheduledEditor(props: EditorProps) {
       return act(() => scheduledApi.turn(record.id, false));
     }
     if (!(await autosave.settle())) return setError("Not turned on: your last change isn't saved yet.");
-    return act(() => scheduledApi.turn(record.id, true));
+    // A cloud agent's change shown above: what is turned on is that one, never a newer one not seen.
+    return act(() => scheduledApi.turn(record.id, true, record.cloud_change?.at));
   };
   const runOnce = async () => {
     if (!record) return;
@@ -287,6 +293,7 @@ export function ScheduledEditor(props: EditorProps) {
         )}
         <RoutineTabs uid={uid} tab={tab} onTab={pickTab} record={record} />
         <div role="tabpanel" id={panelIdOf(uid, 'edit')} aria-labelledby={tabIdOf(uid, 'edit')} hidden={tab !== 'edit'} data-scheduled-panel="edit">
+          <ChangedView record={record} shown={tab === 'edit'} />
           <section className="ib-sgroup st-group">
             <h2>Schedule</h2>
             <ScheduleRow

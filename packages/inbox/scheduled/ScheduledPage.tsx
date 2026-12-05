@@ -24,6 +24,7 @@ import { farRoutinesOn, putScheduled, readScheduled, rowAway, useScheduledPage }
 import { timeFrom } from './words';
 
 export { useScheduledOn } from './store';
+export { RoutineChangedLine } from './ChangedLine';
 
 /** The capability switch: `loading` until the settings are read; `unsupported` where launch is not (Windows). */
 export type ScheduledSwitch = 'on' | 'off' | 'loading' | 'unsupported';

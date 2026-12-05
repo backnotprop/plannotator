@@ -76,8 +76,13 @@ function floorOf(subject: HTMLElement | null): number {
 
 // ── DOM ──
 
-/** The header's subject: a thread's (`.ib-phsubj`), or another bar's that gives way the same (`[data-fit-subject]`). */
-const SUBJECT = '.ib-phsubj, [data-fit-subject]';
+/**
+ * The header's subject: one that names itself (`[data-fit-subject]`: another bar's that gives way the same, or what
+ * stands in a thread's title's place, a coordinator's face and name, unless it is not drawn), else a thread's title
+ * (`.ib-phsubj`).
+ */
+const subjectOf = (head: HTMLElement) =>
+  [...head.querySelectorAll<HTMLElement>('[data-fit-subject]')].find((el) => getComputedStyle(el).display !== 'none') ?? head.querySelector<HTMLElement>('.ib-phsubj');
 
 function measure(head: HTMLElement): PhoneHeadMeasure {
   const box = head.getBoundingClientRect();
@@ -89,7 +94,7 @@ function measure(head: HTMLElement): PhoneHeadMeasure {
   }
   const label = head.querySelector<HTMLElement>('.ib-pback-l');
   const drawn = label !== null && label.getBoundingClientRect().width > 1;
-  const subject = head.querySelector<HTMLElement>(SUBJECT);
+  const subject = subjectOf(head);
   return {
     overflow: right - end,
     label: drawn ? { shown: label.clientWidth, whole: label.scrollWidth } : null,
@@ -120,7 +125,7 @@ export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null
   // No way leaves the subject room: it is not drawn, and the controls keep the most they can ("Inbox" whole).
   const fit = tryEach(true) ?? tryEach(false) ?? PHONE_HEAD_FITS[PHONE_HEAD_FITS.length - 1]!;
   draw(head, fit);
-  const subject = head.querySelector<HTMLElement>(SUBJECT);
+  const subject = subjectOf(head);
   head.toggleAttribute('data-subject-off', subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));
   return fit;
 }

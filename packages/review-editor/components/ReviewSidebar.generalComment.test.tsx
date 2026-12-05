@@ -20,6 +20,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CodeAnnotation } from "@plannotator/ui/types";
 import { ReviewSidebar } from "./ReviewSidebar";
+import { expectFocusOn } from "../../../tests/helpers/focus";
 
 const hasDom = typeof document !== "undefined";
 
@@ -158,7 +159,7 @@ describe.if(hasDom)("review sidebar + General comment", () => {
     expect(noteInput()).not.toBeNull();
     // The decision-composer contract: an empty commit is answered by focus,
     // not a disabled button.
-    expect(document.activeElement).toBe(noteInput());
+    expectFocusOn(noteInput(), "the note field");
   });
 
   test("a placement flip mid-draft keeps the composer open with its text", async () => {

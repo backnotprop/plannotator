@@ -342,7 +342,9 @@ export interface SessionInfo {
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
-  continues?: () => Promise<readonly string[]>
+  continues?: (options?: { cached?: boolean }) => Promise<readonly string[]>
+  /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
+  handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
   place?: () => Promise<InboxPlace | null>
   /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
@@ -463,6 +465,7 @@ export class PlannotatorMod {
           ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
           ...(session.firstStart ? { firstStart: session.firstStart } : {}),
           ...(session.continues ? { continues: session.continues } : {}),
+          ...(session.handedOver ? { handedOver: session.handedOver } : {}),
           ...(session.place ? { place: session.place } : {}),
           ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
           instanceId: this.instanceId,
@@ -1068,12 +1071,12 @@ export class PlannotatorMod {
    * `context` (no turn starts). `toolName` is `plannotator_inbox` as this
    * session registered it, when it did.
    */
-  async openInbox(toolName?: string | null): Promise<{ text: string; context?: string[] }> {
+  async openInbox(toolName?: string | null, brief = true): Promise<{ text: string; context?: string[] }> {
     const result = await this.host
       .run(inboxOpenArgv(), { env: { PLANNOTATOR_DATA_DIR: this.session.dataDir }, timeoutMs: INBOX_OPEN_TIMEOUT_MS })
       .catch((error: unknown) => ({ exitCode: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) }))
     const text = inboxOpenAnswer(result)
-    return inboxOpened(result) ? { text, context: [inboxCommandBriefing(toolName ?? undefined)] } : { text }
+    return brief && inboxOpened(result) ? { text, context: [inboxCommandBriefing(toolName ?? undefined)] } : { text }
   }
 
   /** `/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`: open and return at once. */

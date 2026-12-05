@@ -165,7 +165,7 @@ test('the Inbox: the toggle, Settings, Match system and the computer changing sc
     expect(await shownLight(page)).toBe(true);
 
     // Settings' Theme row: Dark, then Match system (this computer is light).
-    await page.evaluate(() => (location.hash = '#settings'));
+    await page.evaluate(() => (location.hash = '#settings/appearance'));
     await expect(page.locator('[data-settings-theme]')).toBeVisible();
     await page.waitForTimeout(300);
     expect(await colourRunsDuring(page, () => press(page, '[data-settings-theme] input[value="dark"]'))).toBe(0);

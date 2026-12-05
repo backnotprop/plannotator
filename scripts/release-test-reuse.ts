@@ -42,6 +42,7 @@ export const JSON_VERSION_FILES = [
   'apps/openclaw-plugin/package.json',
   'apps/pi-extension/package.json',
   'apps/hook/.claude-plugin/plugin.json',
+  'apps/hook-run/.claude-plugin/plugin.json',
   'apps/copilot/plugin.json',
   'packages/server/package.json',
 ];

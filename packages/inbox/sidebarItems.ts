@@ -1,8 +1,9 @@
 /**
  * The window's side of the sidebar's items (the registry is core `INBOX_SIDEBAR_ITEMS`): each item's icon in the
  * menu and the Customize panel, and which items this Inbox draws now. An item it does not draw (Board with the
- * Board off, Reviews with Code review off, Usage without `cswap`, Search, New message and Connect agent on a
- * phone) is left out of the menu and the panel, and keeps its place in the layout for when it comes back.
+ * Board off, Usage without `cswap`, Search, New message and Connect agent on a phone) is left out of the menu and
+ * the panel, and keeps its place in the layout for when it comes back. A capability's row (Reviews with Code review
+ * off) is the exception: listed with its switch off (sidebarShow.ts `sidebarListedItems`).
  * Agents and Tags have no icon here: the panel draws the sections' own marks (the goggles, the tag's `#`).
  */
 import { INBOX_SIDEBAR_ITEMS, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
@@ -65,6 +66,15 @@ export interface SidebarFeatures {
  * and Grid stay as they are.
  */
 export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'];
+
+/**
+ * What the window's Customize panel lists (App.tsx), from the switches the window knows: the capabilities that draw a
+ * row (Board, Plans, Grid, Routines, Reviews) and Usage. Every row the sidebar draws for them is in the panel too;
+ * Routines was once left out, so the panel never offered it.
+ */
+export function customizerDrawnItems(on: { board: boolean; plans: boolean; grid: boolean; scheduled: boolean; reviews: boolean; usage: boolean; phone: boolean; reviewOnly?: boolean }): ReadonlySet<InboxSidebarItem> {
+  return drawnSidebarItems(on);
+}
 
 /** The items this Inbox draws now, in registry order. */
 export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxSidebarItem> {

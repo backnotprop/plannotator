@@ -26,7 +26,8 @@ const C_ESCAPES: Record<string, number> = {
 export function unquoteGitPath(value: string): string {
   if (!value.startsWith('"') || !value.endsWith('"')) return value;
   const inner = value.slice(1, -1);
-  const decoder = new TextDecoder();
+  // The bytes are part of a filename, so a leading U+FEFF is literal text.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   let out = "";
   let pendingBytes: number[] = [];
   const flush = (): void => {

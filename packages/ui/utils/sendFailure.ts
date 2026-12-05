@@ -31,8 +31,10 @@ export const AGENT_AWAY_CODE = 'agent_away';
 export const NO_SESSION_CODE = 'no_session';
 
 export type SendFailure =
-  /** fetch rejected: the server is gone (stopped, crashed) or unreachable. */
-  | { kind: 'unreachable' }
+  /** fetch rejected: the server is gone (stopped, crashed) or unreachable.
+   *  `timedOut`: the request was never refused, it went unanswered for
+   *  `DECISION_SEND_TIMEOUT_MS` (the server may be running and busy). */
+  | { kind: 'unreachable'; timedOut?: boolean }
   /** The server answered with a non-2xx status it has no dedicated UI for. */
   | { kind: 'rejected'; status: number }
   /** The review was decided already (another window sent it, or the session
@@ -57,9 +59,26 @@ export class DecisionSendError extends Error {
   }
 }
 
+/**
+ * How long a decision POST may go unanswered before the page gives up on it
+ * (#4218). A browser that has no free connection to the server queues the
+ * POST without an error, and the page used to wait forever with the buttons
+ * disabled; now the send ends as `unreachable` and the person sees why, with
+ * Retry. A server answers a decision in far less (plan approval waits for its
+ * Obsidian, Bear or Notion saves), so only a request that never got through
+ * runs this long.
+ */
+export const DECISION_SEND_TIMEOUT_MS = 30_000;
+
+/** The `signal` for a decision fetch: aborts it after `ms` (see `DECISION_SEND_TIMEOUT_MS`). */
+export function decisionSendSignal(ms: number = DECISION_SEND_TIMEOUT_MS): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined;
+}
+
 /** `.catch()` for a decision fetch: a rejected fetch means the server is unreachable. */
 export function throwUnreachable(cause: unknown): never {
-  throw new DecisionSendError({ kind: 'unreachable' }, { cause });
+  const timedOut = (cause as { name?: unknown } | null)?.name === 'TimeoutError';
+  throw new DecisionSendError(timedOut ? { kind: 'unreachable', timedOut: true } : { kind: 'unreachable' }, { cause });
 }
 
 /** The `code` of a refusal body, when it has one. Never consumes `res`. */
@@ -108,6 +127,9 @@ export function canRetrySend(failure: SendFailure): boolean {
 export function describeSendFailure(failure: SendFailure): string {
   switch (failure.kind) {
     case 'unreachable':
+      if (failure.timedOut) {
+        return "Plannotator didn't answer in 30 seconds. If this review is open in another tab, close that tab and try again.";
+      }
       return "Plannotator isn't running or can't be reached.";
     case 'rejected':
       return `Plannotator answered with an error (${failure.status}).`;

@@ -44,9 +44,10 @@
  *  - a hand-over whose agy is gone (its pid, else its port) is removed on each
  *    pass (packages/shared/inbox/antigravity-links.ts).
  *
- * The token never leaves this module: it is passed in the environment of the
- * one `agentapi` run, never in an argument, a log line, an event or a store
- * record.
+ * The token never leaves this module but for the title's read
+ * (inbox-antigravity-title.ts, its one request header): it is passed in the
+ * environment of the one `agentapi` run, never in an argument, a log line, an
+ * event or a store record.
  */
 
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -69,6 +70,7 @@ import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
+import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
 
 /** One `agentapi` call may take this long. */
 export const INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS = 30_000;
@@ -189,6 +191,11 @@ export interface InboxAntigravityWake {
   linkNeeded(session: string, meta?: unknown): boolean;
   /** Whether this Inbox has an agent API client to run (the agents list's row). */
   canWake(): boolean;
+  /**
+   * The conversation's own title (inbox-antigravity-title.ts): from the server a lookup last found holding it, else
+   * its product's files. Null when nothing could be read. Never throws.
+   */
+  title(session: string): Promise<AntigravityNames | null>;
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -207,6 +214,10 @@ export function createInboxAntigravityWake(options: {
   waitCheckMs?: number;
   /** The App's own client besides the products' `bin/agentapi`. Default: INBOX_ANTIGRAVITY_APP_CLIENT on macOS, never under the test sandbox. */
   appClients?: readonly string[];
+  /** A lookup found a server holding the conversation (the Inbox reads its title then). */
+  onFound?: (session: string) => void;
+  /** How titles are read (tests: a stand-in fetch). */
+  titles?: Parameters<typeof createAntigravityTitles>[0];
 }): InboxAntigravityWake {
   const { store, environment } = options;
   const now = options.now ?? Date.now;
@@ -218,6 +229,7 @@ export function createInboxAntigravityWake(options: {
   const dataDirOf = (product: InboxAntigravityProduct) => join(gemini, INBOX_ANTIGRAVITY_DATA_DIRS[product]);
   // A test run reads Antigravity's files only in a scratch home (never the person's real ~/.gemini).
   const homeOk = () => agentHomeAllowed(environment);
+  const titles = createAntigravityTitles(options.titles);
 
   // ── The client ──
   const defaultAppClients = (): string[] => {
@@ -350,6 +362,8 @@ export function createInboxAntigravityWake(options: {
     }
     return { server: null, linkGone, unreachable, asked: count };
   };
+  /** The server a lookup last found holding each conversation: its title is asked there. */
+  const holder = new Map<string, Server>();
   /** The last lookup's answer per conversation, for its own calls (a short while, while the server files stay the same). */
   const recent = new Map<string, { at: number; mark: string; found: boolean }>();
   /** Conversations the servers answered they do not have: not asked again before `until` while the server files stay the same. */
@@ -362,8 +376,16 @@ export function createInboxAntigravityWake(options: {
     const where = await find(conversation, timeoutMs);
     const mark = serversMark();
     recent.set(conversation, { at: now(), mark, found: !!where.server });
-    if (where.server) missing.delete(conversation);
-    else if (where.asked > 0 && !where.unreachable && !where.linkGone) {
+    // Only the server this lookup found: an old port and token are never asked after a restart.
+    holder.delete(conversation);
+    if (where.server) {
+      missing.delete(conversation);
+      holder.set(conversation, where.server);
+      while (holder.size > 500) holder.delete(holder.keys().next().value as string);
+      try {
+        options.onFound?.(conversation);
+      } catch {}
+    } else if (where.asked > 0 && !where.unreachable && !where.linkGone) {
       // Every server answered (no such conversation, or a token it does not take): back off until the files change.
       const before = missing.get(conversation);
       const wait = before && before.mark === mark ? Math.min(before.wait * 2, MISSING_MAX_MS) : MISSING_FIRST_MS;
@@ -637,7 +659,8 @@ export function createInboxAntigravityWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       if (message.author.host !== INBOX_ANTIGRAVITY_HOST || !isAntigravityConversationId(message.author.session)) return;
       sweptSessions().add(message.author.session);
     } else {
@@ -704,6 +727,17 @@ export function createInboxAntigravityWake(options: {
       return products.get(session) === "cli" && !printRuns.has(session) && !dead.has(session) && !existsSync(linkPath(session));
     },
     canWake: () => clientFor(null) !== null,
+    title: async (session) => {
+      if (!isAntigravityConversationId(session)) return null;
+      const server = holder.get(session) ?? null;
+      const product = products.get(session) ?? server?.product ?? null;
+      const dirs = homeOk() ? (product ? [product] : (["cli", "app", "ide"] as const)).map(dataDirOf) : [];
+      try {
+        return await titles.titleOf(session, { server: server ? { address: server.address, token: server.token } : null, dataDirs: dirs });
+      } catch {
+        return null;
+      }
+    },
     sweep,
     stop: () => {
       stopping.abort();
