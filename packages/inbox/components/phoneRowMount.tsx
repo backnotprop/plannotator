@@ -25,10 +25,11 @@
  * - Rows drawn stay drawn while the list shows the same project: by id when rows arrive above them, every row when a
  *   list that drew every row (a wider window) becomes a phone's, and a run's count across Simple list and back. A run
  *   starts again at its first rows when its group is folded (by any path) or the list shows another project.
- * - Words typed in Filter by typing draw the matches as their own runs, from their first rows; a group they empty or
- *   cut short keeps its count. Closed, every run is drawn to its count before the list's scroll goes back
- *   (`scrollListTo`, drawing on until it is in reach after a reload), so the same rows are in view and nothing is taken
- *   for a drag to the end. Other words or picks end a drag's keeping the view at the end.
+ * - Words typed in Filter by typing draw the matches in the same runs, from their first rows (a row they match keeps
+ *   its element, so the filter's motion glides it); a group they empty or cut short keeps its count. Closed, every run
+ *   is drawn to its count before the list's scroll goes back (`scrollListTo`, drawing what reaches it in one commit
+ *   after a reload), so the same rows are in view and nothing is taken for a drag to the end. Other words or picks end
+ *   a drag's keeping the view at the end.
  *
  * A computer's list draws every row, as before (`on` false), with no extra component.
  */
@@ -48,6 +49,8 @@ const STEP_MS = 8;
 const MIN_STEP = 8;
 const MAX_STEP = 120;
 const START_MS_PER_ROW = 0.3;
+/** The most rows the list's own scroll back to a place (Filter by typing closed after a reload) draws in one commit. */
+const MAX_REACH = 1500;
 /** Steps closer together than this are in one frame. */
 const FRAME_MS = 12;
 
@@ -165,12 +168,15 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     return last < 0 ? 0 : last + 1 + AROUND;
   };
 
-  /** One step: what the open thread, the targets and (unless covered) the view within `horizon` screens still need. */
-  const step = (horizon: number) => {
+  /**
+   * One step: what the open thread, the targets and (unless covered) the view within `horizon` screens still need.
+   * `rowsTo`: the list's own scroll draws this many rows at once (its scroll is set after, so no row is held).
+   */
+  const step = (horizon: number, rowsTo = 0) => {
     const root = body.current;
     if (!now.on || !root) return false;
     const view = now.paused ? null : root.getBoundingClientRect();
-    let left = Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
+    let left = rowsTo > 0 ? rowsTo : Math.max(MIN_STEP, Math.min(MAX_STEP, Math.round(STEP_MS / perRow)));
     const grow: [RunNow, number][] = [];
     let rows = 0;
     let more = false;
@@ -196,7 +202,7 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       const t0 = performance.now();
       // Rows added above what the person sees (a run that ends above the view) would push it down: a phone's list has
       // no scroll anchoring (inbox.css turns it off, Safari has none). A row in the view is held where it is.
-      const hold = !pinned && view && view.height > 0 ? holdRow(root, view, grow) : null;
+      const hold = !pinned && rowsTo === 0 && view && view.height > 0 ? holdRow(root, view, grow) : null;
       flushSync(() => grow.forEach(([run, to]) => run.grow(to)));
       // Not timed across a forced layout: in WebKit that made each step cost about 0.1 ms per row already drawn, so steps
       // fell to their least and a drag to the bottom took three times as long, with more long frames, not fewer.
@@ -260,13 +266,23 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
       now = next;
     },
     forget,
-    /** The list's own scroll to `top`: the rows above it drawn first until it is in reach (a reload drew only the first rows), and no jump of the person's. */
+    /**
+     * The list's own scroll to `top`: the rows above it drawn first until it is in reach (a reload drew only the first
+     * rows), and no jump of the person's. Drawn in one commit, as many rows as the drawn ones' height says reach a
+     * screen past `top` (at most `MAX_REACH` a commit), not in a step's few.
+     */
     scrollTo(top: number) {
       const root = body.current;
       if (!root) return;
       forget();
       root.scrollTop = top;
-      while (root.scrollTop < top - 1 && step(AHEAD)) root.scrollTop = top;
+      while (root.scrollTop < top - 1) {
+        const drawn = [...runs.values()].reduce((sum, run) => sum + run.n, 0);
+        const rowPx = drawn > 0 && root.scrollHeight > 0 ? root.scrollHeight / drawn : 1;
+        const want = Math.ceil((top + 2 * root.clientHeight - root.scrollHeight) / rowPx);
+        if (!step(AHEAD, Math.max(MIN_STEP, Math.min(MAX_REACH, want)))) break;
+        root.scrollTop = top;
+      }
       forget();
     },
     schedule,
@@ -324,13 +340,23 @@ type Driver = ReturnType<typeof makeDriver>;
 
 /**
  * One run of rows on a phone: its first rows, more as the driver asks; the elements of rows drawn are kept, so a step
- * renders only the new ones. `keep` false (the rows narrowed by typed words): its count is not kept, so the whole run
- * comes back with the count it had.
+ * renders only the new ones. `keep` false (the rows narrowed by typed words): it draws the matches from its first rows
+ * and its count is not kept; `keep` true again, it draws its kept count in the same render. The same instance either
+ * way, so a row the words match keeps its element (the filter's motion glides it).
  */
 function Run({ driver, name, items, idOf, draw, seed, carry, keep }: { driver: Driver; name: string; items: readonly unknown[]; idOf: (item: unknown) => string; draw: (item: unknown) => ReactNode; seed: boolean; carry: number; keep: boolean }) {
   const ids = items.map(idOf);
-  const [mark, setMark] = useState<Mark>(() => markOf(seed ? ids.length : Math.min(ids.length, Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry)), ids));
-  const n = capOf(mark, ids);
+  const first = () => markOf(Math.min(ids.length, Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry)), ids);
+  const [mark, setMark] = useState<Mark>(() => (seed ? markOf(ids.length, ids) : first()));
+  const [keptAs, setKeptAs] = useState(keep);
+  let now = mark;
+  if (keptAs !== keep) {
+    // Words typed or cleared: set in render, so the close draws every kept row before the list's scroll goes back.
+    now = first();
+    setKeptAs(keep);
+    setMark(now);
+  }
+  const n = capOf(now, ids);
   const drawn = useRef<{ items: readonly unknown[]; draw: (item: unknown) => ReactNode; els: ReactNode[] } | null>(null);
   if (drawn.current?.items !== items || drawn.current.draw !== draw) drawn.current = { items, draw, els: [] };
   const els = drawn.current.els;
@@ -428,8 +454,8 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
       // Runs are asked for in the order they are drawn: each takes what the runs above it leave of `carry`.
       const share = Math.min(items.length, carry);
       carry -= share;
-      // Narrowed by typed words, a run is another one: the whole run comes back drawn to its kept count in one commit.
-      return <Run key={`${scope ?? ''}\n${filter ? 'narrowed' : ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} keep={!filter} />;
+      // Narrowed by typed words, the same run (its rows keep their elements); cleared, it draws its kept count at once.
+      return <Run key={`${scope ?? ''}\n${key}`} driver={driver} name={key} items={items} idOf={idOf as (item: unknown) => string} draw={draw as (item: unknown) => ReactNode} seed={seed} carry={share} keep={!filter} />;
     },
   };
 }

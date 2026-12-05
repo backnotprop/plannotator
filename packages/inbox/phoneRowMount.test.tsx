@@ -275,7 +275,8 @@ test.skipIf(!hasDom)('a scroll that jumps to a row from the drawn end at once dr
     const jumpTo = ahead * ROW - VIEW - ROW;
     scrollTo(jumpTo);
     await settle();
-    expect(drawnIds().length * ROW).toBeGreaterThanOrEqual(ahead * ROW + (jumpTo - from));
+    // The drawn end is past the view's foot by 8 screens or by the jump, whichever is more.
+    expect(drawnIds().length * ROW).toBeGreaterThanOrEqual(jumpTo + VIEW + Math.max(AHEAD_PX, jumpTo - from));
   }
   const jumpTo = scrolledTo!;
   // A small scroll after it adds no boost of its own: back to 8 screens past the view.
@@ -658,10 +659,33 @@ test.skipIf(!hasDom)('Filter by typing closed after a reload with words in it dr
   draw({ phone: true, sections: DEEP, search: true });
   scrollTo(0);
   await settle();
-  await closeWords();
+  // One larger step, not many small ones: the close draws each run, then one commit draws them to the place.
+  const draws = await drawsDuring(() => act(() => host!.querySelector<HTMLElement>('[data-title-filter-close]')!.click()));
+  expect(draws.get('Run') ?? 0).toBeLessThanOrEqual(4);
+  scrollTo(scrolledTo!);
+  await settle();
   expect(list().scrollTop).toBe(330 * ROW);
   expect(atTop()).toBe('msg_300');
   expect(drawnIds().length).toBeLessThan(N);
+});
+
+test.skipIf(!hasDom)('a row the typed words match keeps its element across the first key, clearing the words and the close, so the filter’s motion glides it', async () => {
+  draw({ phone: true, sections: DEEP, search: true });
+  scrollTo(0);
+  await settle();
+  const matched = rowEl('msg_1')!;
+  act(() => openTitleFilter(list().scrollTop, 'inbox'));
+  await typeWords('Thread 1');
+  expect(rowEl('msg_2')).toBeNull();
+  expect(rowEl('msg_1')).toBe(matched);
+  await typeWords('');
+  expect(rowEl('msg_2')).not.toBeNull();
+  expect(rowEl('msg_1')).toBe(matched);
+  await typeWords('Thread 1');
+  expect(rowEl('msg_1')).toBe(matched);
+  await closeWords();
+  expect(rowEl('msg_2')).not.toBeNull();
+  expect(rowEl('msg_1')).toBe(matched);
 });
 
 test.skipIf(!hasDom)('another pick of the filter menu ends a drag’s keeping the view at the end', async () => {
