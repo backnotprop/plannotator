@@ -176,6 +176,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     writeSkill(join(at, ".config", "opencode", "skill"), "in-opencode-singular");
     writeSkill(join(at, ".agents", "skills"), "in-agents");
     writeSkill(join(at, ".config", "agents", "skills"), "in-config");
+    writeSkill(join(at, ".claude", "skills", "synced", "account-1"), "in-synced");
     const installPath = join(at, ".claude", "plugins", "cache", "market", "seed", "v1");
     writeSkill(join(installPath, "skills"), "in-plugin");
     writeFileSync(
@@ -191,6 +192,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
     { dir: join(at, ".config", "opencode", "skill"), root: "opencode" },
     { dir: join(at, ".agents", "skills"), root: "universal" },
     { dir: join(at, ".config", "agents", "skills"), root: "universal" },
+    { dir: join(at, ".claude", "skills", "synced", "account-1"), root: "claude" },
   ];
   const useDefaultRootsOf = (at: string) => {
     setEnv("HOME", at);
@@ -216,7 +218,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(outside));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "seed:in-plugin"]);
+      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
 
       // The env overrides, too. Folders that do not exist yet are still listed.
       setEnv("CLAUDE_CONFIG_DIR", join(outside, "c"));
@@ -252,7 +254,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(home);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(home));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "seed:in-plugin"]);
+      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
     });
 
     test(`sandbox ${value}: judged folder by folder, as for a runner's HOME with scratch overrides`, () => {
@@ -274,6 +276,27 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       expect(discoverSkills()).toEqual([]);
     });
   }
+});
+
+describe("Claude Code's claude.ai-synced skills", () => {
+  const claudeHome = () => join(home, ".claude");
+
+  test("a skill synced from claude.ai (skills/synced/<account>/<skill>) is discovered", () => {
+    writeSkill(join(claudeHome(), "skills", "synced", "account-1"), "synced-skill");
+
+    const found = discoverSkills().find((s) => s.name === "synced-skill");
+    expect(found?.root).toBe("claude");
+    expect(found?.sourcePath).toBe(join(claudeHome(), "skills", "synced", "account-1", "synced-skill"));
+  });
+
+  test("a global skill wins a name clash with a synced skill", () => {
+    writeSkill(join(home, ".agents", "skills"), "code-review", "# global version");
+    writeSkill(join(claudeHome(), "skills", "synced", "account-1"), "code-review", "# synced version");
+
+    const dups = discoverSkills().filter((s) => s.name === "code-review");
+    expect(dups).toHaveLength(1);
+    expect(dups[0].sourcePath).toBe(join(home, ".agents", "skills", "code-review"));
+  });
 });
 
 describe("discoverSkills — symlinked skill directories", () => {

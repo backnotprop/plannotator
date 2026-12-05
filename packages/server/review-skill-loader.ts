@@ -11,8 +11,9 @@
  * I/O + curation, then hands a ResolvedReviewProfile to that composer.
  *
  * Trust model (v1): global, user-owned roots only (`~/.claude/skills`,
- * `~/.codex/skills`, `~/.config/opencode/skills`, `~/.config/agents/skills`)
- * plus skills from user-installed harness plugins (plugin-skills.ts), honoring
+ * `~/.codex/skills`, `~/.config/opencode/skills`, `~/.config/agents/skills`,
+ * the claude.ai-synced `~/.claude/skills/synced/<account>/`) plus skills from
+ * user-installed harness plugins (plugin-skills.ts), honoring
  * the standard env overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
  * `OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`). Project/repo skills are NOT
  * discovered (the fork-trust problem). See docs/custom-reviews.md.
@@ -37,7 +38,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverPluginSkills } from "./plugin-skills";
 import { opencodeConfigDir } from "./plugin-skills-opencode";
-import { type DiscoveredSkill, isScratchDir, type SkillRoot, skillsInside } from "./skill-dirs";
+import {
+  type DiscoveredSkill,
+  isDir,
+  isScratchDir,
+  listSubdirs,
+  sandboxAllows,
+  type SkillRoot,
+  skillsInside,
+} from "./skill-dirs";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
   BUILTIN_DEFAULT_PROFILE,
@@ -62,7 +71,8 @@ export type { DiscoveredSkill, SkillRoot } from "./skill-dirs";
 
 /**
  * The ordered global skill roots, honoring env overrides. First-seen wins on a
- * cross-root name clash, so order matters: Claude → Codex → OpenCode → universal.
+ * cross-root name clash, so order matters: Claude → Codex → OpenCode → universal
+ * → Claude's claude.ai-synced account folders.
  *
  * Roots that resolve (via realpath) to the same on-disk directory are deduped,
  * keeping the first occurrence.
@@ -89,6 +99,12 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
     { dir: join(home, ".agents", "skills"), root: "universal" },
     { dir: join(configHome, "agents", "skills"), root: "universal" },
   ];
+  // Skills Claude Code synced from claude.ai: one folder per account under
+  // skills/synced/, each a skills root of its own, after every other root.
+  const synced = join(claudeHome, "skills", "synced");
+  if (sandboxAllows(synced) && isDir(synced)) {
+    for (const account of listSubdirs(synced)) candidates.push({ dir: join(synced, account), root: "claude" });
+  }
 
   // Dedup by realpath so two roots pointing at the same dir (e.g. via a symlink,
   // or CLAUDE_CONFIG_DIR and CODEX_HOME aimed at one place) collapse to one.
@@ -128,7 +144,7 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
  * descended into.
  *
  * Dedup by skill `name`: first-seen wins, ordered Claude → Codex → OpenCode →
- * universal → plugins, so a person's own skill hides a plugin skill of the
+ * universal → claude.ai-synced → plugins, so a person's own skill hides a plugin skill of the
  * same plain name.
  */
 export function discoverSkills(): DiscoveredSkill[] {
