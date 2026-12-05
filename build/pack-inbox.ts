@@ -19,10 +19,13 @@ export const INBOX_FILE_TYPES: Record<string, string> = {
 
 /**
  * The sidebar's brand mark (components/TaterMark.tsx), the one picture the first screen draws. Preloaded beside the
- * fonts so it is in before the sidebar mounts, as it was inside the entry script; only where the sidebar shows (a
- * phone opens on the list, without it: PHONE_QUERY's width).
+ * fonts so it is in before the sidebar mounts, as it was inside the entry script; only where the sidebar shows. A
+ * phone, held either way, opens on the list without it, so `media` is the exact complement of PHONE_QUERY
+ * (packages/ui/components/inbox-thread/field/phone.ts): not under 768 px wide, and not (at most 500 px tall, under
+ * 1024 px wide and a coarse pointer). Change both together.
  */
-const PRELOADED_PICTURES: { name: RegExp; as: string; media: string }[] = [{ name: /^assets\/tater-sidebar-[^/]+\.webp$/, as: 'image', media: '(min-width: 768px)' }];
+const NOT_PHONE_MEDIA = '(min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none)';
+const PRELOADED_PICTURES: { name: RegExp; as: string; media: string }[] = [{ name: /^assets\/tater-sidebar-[^/]+\.webp$/, as: 'image', media: NOT_PHONE_MEDIA }];
 
 /**
  * The head's preloads for the files the first screen draws (the fonts its text is in and the brand mark), read from

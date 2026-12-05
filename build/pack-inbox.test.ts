@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { openPackedApp } from "../packages/shared/packed-app";
 import { INBOX_WINDOW_CSP } from "../packages/server/inbox";
+import { PHONE_QUERY } from "../packages/ui/components/inbox-thread/field/phone";
 import { asciiRegExpLiteral, asciiRegExps as escapeWith, INBOX_ENTRY_GONE_SCRIPT, packedInboxApp } from "./pack-inbox";
 
 // Rollup's parser, the one the build hands in (`this.parse`), through the Inbox app's Vite.
@@ -221,8 +222,32 @@ describe("packedInboxApp packs fonts and pictures as files", () => {
     expect([...head.matchAll(/<link rel="preload"[^>]*>/g)].map((m) => m[0])).toEqual([
       '<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-latin-wght-normal-Dx4kXJAl.woff2">',
       '<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2">',
-      '<link rel="preload" as="image" href="/assets/tater-sidebar-2H6kayZj.webp" media="(min-width: 768px)">',
+      `<link rel="preload" as="image" href="/assets/tater-sidebar-2H6kayZj.webp" media="${head.match(/tater-sidebar[^>]*media="([^"]+)"/)?.[1]}">`,
     ]);
+  });
+
+  // A phone draws no sidebar (PHONE_QUERY), held upright or sideways, so it must not fetch the 105 KB sprite; every
+  // other window draws it at once and must. The brand mark's media and PHONE_QUERY are read over the same windows.
+  test("the brand mark is preloaded exactly where the window is not a phone", () => {
+    const head = openPackedApp(build()).html;
+    const media = head.match(/tater-sidebar[^>]*media="([^"]+)"/)?.[1] ?? "";
+    type View = { width: number; height: number; pointer: string };
+    const feature = (f: string, v: View) => {
+      const m = /^\((min|max)-(width|height): (\d+)px\)$|^\(pointer: (\w+)\)$/.exec(f.trim());
+      if (!m) throw new Error(`unread media feature ${f}`);
+      if (m[4]) return v.pointer === m[4];
+      const size = v[m[2] as "width" | "height"];
+      return m[1] === "min" ? size >= Number(m[3]) : size <= Number(m[3]);
+    };
+    const matches = (query: string, v: View) => query.split(",").some((q) => q.split(" and ").every((f) => feature(f, v)));
+    const disagree: string[] = [];
+    for (const width of [320, 500, 767, 768, 900, 1023, 1024, 1440])
+      for (const height of [360, 500, 501, 800])
+        for (const pointer of ["coarse", "fine", "none"]) {
+          const v = { width, height, pointer };
+          if (matches(media, v) === matches(PHONE_QUERY, v)) disagree.push(`${width}x${height} ${pointer}`);
+        }
+    expect({ media: media.length > 0, disagree }).toEqual({ media: true, disagree: [] });
   });
 
   test("a file of a type it cannot name, or a missing first-screen font, fails the build", () => {

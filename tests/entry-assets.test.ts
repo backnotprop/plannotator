@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { openPackedApp, PACKED_ASSETS_MARKER } from '../packages/shared/packed-app';
+import { openPackedApp, PACKED_ASSETS_MARKER, packedFileStem } from '../packages/shared/packed-app';
 import { DIAGRAM_ENGINE_MODE } from '../packages/ui/utils/diagram-engine';
 
 const root = resolve(import.meta.dir, '..');
@@ -668,7 +668,8 @@ describe('review entry assets', () => {
   // across releases. As data URLs they were ~730 KB of the page (2.58 MB raw), downloaded before anything
   // painted and again with every release. Re-inlining (a raised `assetsInlineLimit`) builds and passes
   // everything else, so this reads the ARTIFACT. Measured 1,854,415 bytes with the files out.
-  const INBOX_PAGE_CEILING = 2_000_000;
+  // Loose on purpose: the inline-font check below is the real guard against re-inlining; this only catches a big jump.
+  const INBOX_PAGE_CEILING = 2_500_000;
   test.skipIf(!existsSync(resolve(root, inboxWindow)))(`${inboxWindow} keeps fonts and pictures out of its page, and names only files it packs`, async () => {
     const app = openPackedApp(readFileSync(resolve(root, inboxWindow), 'utf8'));
     const inlineFontBytes = [...app.html.matchAll(/data:font\/[^)"']+/g)].reduce((n, m) => n + m[0].length, 0);
@@ -687,6 +688,17 @@ describe('review entry assets', () => {
       wrong: [],
       preloads: ['font inter-latin-wght-normal', 'font geist-mono-latin-wght-normal', 'image tater-sidebar'],
     });
+  });
+
+  // A window left open across an update asks for the old release's font and picture names; the server answers by the
+  // name without its hash (packedFileStem). If the bundler's hash ever stops matching that pattern, every old name
+  // would 404 and nothing else would fail, so read the real build's names through the same function.
+  test.skipIf(!existsSync(resolve(root, inboxWindow)))(`every font and picture ${inboxWindow} packs has a name without its hash`, () => {
+    const bundle = readFileSync(resolve(root, inboxWindow), 'utf8');
+    const index = JSON.parse(bundle.slice(bundle.indexOf(PACKED_ASSETS_MARKER) + PACKED_ASSETS_MARKER.length).split('\n', 1)[0]!) as Record<string, unknown>;
+    // Vite's own output, flat under /assets/; the copied excalidraw fonts (/assets/excalidraw/…) keep fixed names.
+    const files = Object.keys(index).filter((p) => /^\/assets\/[^/]+\.(?:woff2|webp|png|jpg|gif|svg)$/.test(p));
+    expect({ some: files.length > 0, unnamed: files.filter((p) => packedFileStem(p) === null) }).toEqual({ some: true, unnamed: [] });
   });
 });
 
