@@ -3,8 +3,8 @@
  * (store.rs, manifest.rs, loader.rs) and config/src/types.rs.
  */
 
-import { join, resolve } from "node:path";
-import { baseName, isRecord, readJson, readText, skillsAt, stringList, userHome } from "./plugin-skill-reads";
+import { join } from "node:path";
+import { baseName, isRecord, manifestSkillPaths, readJson, readText, skillsAt, stringList, userHome } from "./plugin-skill-reads";
 import { type DiscoveredSkill, isDir, listSubdirs, sandboxAllows } from "./skill-dirs";
 
 const FOLDER_NAME = /^[A-Za-z0-9.+_-]+$/;
@@ -107,7 +107,7 @@ export function codexPluginSkills(home: string = userHome()): DiscoveredSkill[] 
       const pluginName = typeof manifest?.name === "string" && manifest.name ? manifest.name : plugin;
       const declared = manifest ? stringList(manifest.skills) : [];
       const paths = [
-        ...(declared.length > 0 ? declared.map((p) => resolve(pluginDir, p)) : [join(pluginDir, "skills")]),
+        ...(declared.length > 0 ? manifestSkillPaths(pluginDir, declared) : [join(pluginDir, "skills")]),
         join(pluginDir, ".codex-plugin", "migrated-command-skills"),
       ];
       out.push(...skillsAt(paths, "codex", (dir) => `${pluginName}:${baseName(dir)}`));

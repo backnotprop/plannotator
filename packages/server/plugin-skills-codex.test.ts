@@ -102,6 +102,16 @@ describe("codexPluginSkills", () => {
     expect(names(codexPluginSkills(scratch.home))).toEqual(["p:one"]);
   });
 
+  test("a manifest path outside the plugin is ignored", () => {
+    // <cache>/mk/p/1.0.0 + ../../../../outside = <codex home>/plugins/outside
+    const dir = join(cache(), "mk", "p", "1.0.0");
+    writeJson(join(dir, ".codex-plugin", "plugin.json"), { skills: ["../../../../outside", join(scratch.base, "far"), "./custom"] });
+    writeSkill(join(scratch.home, ".codex", "plugins", "outside", "loose"));
+    writeSkill(join(scratch.base, "far", "away"));
+    writeSkill(join(dir, "custom", "one"));
+    expect(names(codexPluginSkills(scratch.home))).toEqual(["p:one"]);
+  });
+
   test("CODEX_HOME replaces ~/.codex", () => {
     const codexHome = join(scratch.base, "elsewhere");
     scratch.setEnv("CODEX_HOME", codexHome);

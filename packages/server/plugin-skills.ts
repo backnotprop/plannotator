@@ -9,8 +9,8 @@
  */
 
 import { existsSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { baseName, errorText, isRecord, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
+import { join } from "node:path";
+import { baseName, errorText, isRecord, manifestSkillPaths, readJson, skillsAt, userHome } from "./plugin-skill-reads";
 import { codexPluginSkills } from "./plugin-skills-codex";
 import { geminiExtensionSkills, qwenExtensionSkills } from "./plugin-skills-extensions";
 import { opencodeConfigSkills } from "./plugin-skills-opencode";
@@ -73,7 +73,7 @@ export function claudePluginSkills(
           : key.replace(/@.*$/, "");
       const paths = [
         join(installPath, "skills"),
-        ...stringList(isRecord(manifest) ? manifest.skills : undefined).map((p) => resolve(installPath, p)),
+        ...manifestSkillPaths(installPath, isRecord(manifest) ? manifest.skills : undefined),
       ];
       out.push(...skillsAt(paths, "claude", (dir) => `${pluginName}:${baseName(dir)}`));
     }

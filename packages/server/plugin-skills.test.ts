@@ -84,6 +84,17 @@ describe("claudePluginSkills", () => {
     ]);
   });
 
+  test("a manifest path outside the plugin is ignored", () => {
+    // <claude>/plugins/cache/market/escape/abc123 + ../../../../outside = <claude>/plugins/outside
+    const entry = install("escape", "user", [], { skills: ["../../../../outside", join(scratch.base, "far"), "./inside"] });
+    writeSkill(join(claude, "plugins", "outside", "loose"));
+    writeSkill(join(scratch.base, "far", "away"));
+    writeSkill(join(entry.installPath, "inside", "kept"));
+    writeInstalled({ "escape@market": [entry] });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "escape@market": true } });
+    expect(names(claudePluginSkills(home, managed))).toEqual(["escape:kept"]);
+  });
+
   test("CLAUDE_CONFIG_DIR moves the config home", () => {
     claude = join(scratch.base, "elsewhere");
     scratch.setEnv("CLAUDE_CONFIG_DIR", claude);

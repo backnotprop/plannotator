@@ -5,11 +5,24 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, sandboxAllows, skillsUnder } from "./skill-dirs";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** True when `path` is `base` or lies inside it, compared as resolved paths. */
+export function within(base: string, path: string): boolean {
+  const rel = relative(resolve(base), resolve(path));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** A manifest's `skills` paths resolved against the plugin folder, dropping any that point outside it. */
+export function manifestSkillPaths(pluginDir: string, value: unknown): string[] {
+  return stringList(value)
+    .map((p) => resolve(pluginDir, p))
+    .filter((p) => within(pluginDir, p));
 }
 
 /** A manifest `skills` field: one path or a list of paths. */

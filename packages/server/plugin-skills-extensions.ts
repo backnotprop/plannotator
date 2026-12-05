@@ -5,7 +5,7 @@
 
 import { join, resolve } from "node:path";
 import { type DiscoveredSkill, type SkillRoot, isDir, listSubdirs, sandboxAllows } from "./skill-dirs";
-import { baseName, isRecord, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
+import { baseName, isRecord, manifestSkillPaths, readJson, skillsAt, stringList, userHome } from "./plugin-skill-reads";
 
 const slashed = (path: string) => {
   let out = path.replace(/\\/g, "/");
@@ -88,7 +88,7 @@ export function qwenExtensionSkills(home: string = userHome()): DiscoveredSkill[
       const name = isRecord(manifest) && typeof manifest.name === "string" && manifest.name ? manifest.name : baseName(installDir);
       return {
         name,
-        skillPaths: declared.length > 0 ? declared.map((p) => resolve(content, p)) : [join(content, "skills")],
+        skillPaths: declared.length > 0 ? manifestSkillPaths(content, declared) : [join(content, "skills")],
       };
     },
     (extension, skillDir) => `${extension}:${baseName(skillDir)}`,

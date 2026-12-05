@@ -103,4 +103,14 @@ describe("qwenExtensionSkills", () => {
     writeSkill(join(ext, "skills", "one"));
     expect(names(qwenExtensionSkills(scratch.home))).toEqual(["m:one"]);
   });
+
+  test("a manifest path outside the extension is ignored", () => {
+    // <home>/.qwen/extensions/esc + ../../outside = <home>/.qwen/outside
+    const ext = join(scratch.home, ".qwen", "extensions", "esc");
+    writeJson(join(ext, "qwen-extension.json"), { name: "esc", skills: ["../../outside", join(scratch.base, "far"), "custom"] });
+    writeSkill(join(scratch.home, ".qwen", "outside", "loose"));
+    writeSkill(join(scratch.base, "far", "away"));
+    writeSkill(join(ext, "custom", "kept"));
+    expect(names(qwenExtensionSkills(scratch.home))).toEqual(["esc:kept"]);
+  });
 });
