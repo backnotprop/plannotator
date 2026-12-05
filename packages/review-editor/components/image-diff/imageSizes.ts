@@ -4,6 +4,8 @@ export interface ImageSideSize {
   bytes: number;
   width?: number;
   height?: number;
+  /** On the `new` side: its bytes are the `old` side's (the card shows one picture, "contents unchanged"). */
+  same?: true;
   /** A Git LFS side with no verified object in the local cache: it cannot be shown. */
   unavailable?: boolean;
 }

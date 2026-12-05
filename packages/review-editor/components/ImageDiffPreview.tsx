@@ -6,7 +6,8 @@ import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
 import { peekImageSizes } from './image-diff/imageSizes';
-import { failingSides, IMAGE_ERROR_ROW_HEIGHT } from './image-diff/previewHeight';
+import { failingImageSide, failingSides, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
+import { IMAGE_ERROR_ROW_CLASS, IMAGE_META_ROW_CLASS, imageMetaRowHeight, ONION_SLIDER_CLASS, SIZES_DIFFER_CLASS } from './image-diff/metaRow';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
 import { parseLfsPointerDiff } from '@plannotator/core/diff-paths';
@@ -75,9 +76,8 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const sides = sidesFor(status);
   const [rootRef, visible] = useNearViewport();
   const knownEntry = peekImageSizes(snapshotId)?.[filePath];
-  // Git LFS sides the sizes answer already knows cannot be shown: drawn in their final shape from the start.
-  const failing = lfs && !lfsUnchanged ? failingSides(knownEntry, status) : [];
-  const allFailing = failing.length > 0 && failing.length === sides.length;
+  // Every Git LFS side known (from the sizes answer) to have no verified object here: the pointer diff from the start.
+  const allFailing = !!lfs && !lfsUnchanged && failingSides(knownEntry, status).length === sides.length;
   const { states, markDecodeError } = useImageSides({
     snapshotId,
     filePath,
@@ -113,8 +113,11 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const afterSize = sizeOf('new', after);
   const beforeBytes = bytesOf('old', before);
   const afterBytes = bytesOf('new', after);
+  // The sizes answer (or, for Git LFS, the pointers) says so before either side loads, so the card is one picture from its first frame.
   const unchanged = lfsUnchanged || (sides.length === 2 && (
-    (!!before && !!after && before.digest === after.digest) || sides.every((side) => states[side].state === 'unchanged')
+    before && after
+      ? before.digest === after.digest
+      : (known?.new?.same === true && !!known.old) || sides.every((side) => states[side].state === 'unchanged')
   ));
   const comparable = sides.length === 2 && !unchanged && !!beforeSize && !!afterSize && states.old.state !== 'error' && states.new.state !== 'error';
   const mode = comparable ? settings.mode : 'side';
@@ -200,6 +203,9 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
 
   const sideLabel = (side: ReviewImageSide) => (unchanged ? 'Image' : status === 'added' ? 'Added' : status === 'deleted' ? 'Deleted' : side === 'old' ? 'Before' : 'After');
   const reserve = layout ? undefined : { height: Math.min(maxHeight, 160) };
+  // Placeholders take exactly the room the loaded picture (or its error line) will.
+  const scrollbar = scrollbarThickness();
+  const boxHeight = (columnWidth: number) => (layout ? imageViewportHeight(layout.stage, columnWidth, maxHeight, scrollbar) : 0);
 
   const pane = (side: ReviewImageSide) => {
     const state = states[side];
@@ -234,39 +240,37 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             }}
             onError={() => markDecodeError(side)}
           />
-        ) : state.state === 'loading' && failing.includes(side) ? (
-          // Known to fail: holds exactly the one line it becomes, not a picture-sized box.
-          <div style={{ height: IMAGE_ERROR_ROW_HEIGHT }} aria-label="Loading image" data-image-reserved="" />
+        ) : state.state === 'loading' && failingImageSide(known, side, patch) ? (
+          // The reason line's own box, so it is exactly as tall as the reason that replaces it.
+          <p className={`${IMAGE_ERROR_ROW_CLASS} animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none`} aria-label="Loading image" data-image-reserved="">
+            <span className="invisible">{label}</span>
+          </p>
         ) : layout && state.state === 'loading' ? (
           <>
           {labelsAboveImage && <StageLabelRow left={label} />}
           <div
             className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none"
-            style={{ width: ((side === 'old' ? layout.old : layout.new) ?? layout.stage).width, height: Math.min(layout.stage.height, maxHeight), marginLeft: layout.offsetX }}
+            style={{ width: ((side === 'old' ? layout.old : layout.new) ?? layout.stage).width, height: boxHeight(twoColumns ? paneWidth : width), marginLeft: layout.offsetX }}
             aria-label="Loading image"
             data-image-reserved=""
           />
           </>
         ) : state.state === 'error' ? (
-          // A fixed row height (not padding around the font's line), so the card's
-          // height is known before this line is drawn.
-          <p className="m-0 flex items-center text-xs text-muted-foreground" style={{ minHeight: IMAGE_ERROR_ROW_HEIGHT }} data-image-error={state.error.reason}>
+          <p className={`${IMAGE_ERROR_ROW_CLASS} text-muted-foreground`} data-image-error={state.error.reason}>
             {label}: {describeImageError(state.error)}
           </p>
         ) : (
           <div className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none" style={reserve ?? { height: Math.min(maxHeight, 160) }} aria-label="Loading image" />
         )}
-        {/* A side that cannot be shown says so in its one line above; a caption would only repeat its label. */}
-        {state.state !== 'error' && !(state.state === 'loading' && failing.includes(side)) && (
-          <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
-            <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
-            {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
-              <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
-            )}
-            {unchanged && <span className="ml-1 whitespace-nowrap">· contents unchanged</span>}
-            {image && side === 'new' && differencesText && <span className="ml-1 whitespace-nowrap">· {differencesText}</span>}
-          </figcaption>
-        )}
+        {/* One line: its pieces are unbreakable and nothing between them is a break opportunity. */}
+        <figcaption className="mt-1 text-xs leading-5 text-muted-foreground tabular-nums" data-image-unchanged={unchanged ? '' : undefined}>
+          <span className="whitespace-nowrap">{bytesOf(side, image) !== undefined ? imageCaption(null, sizeOf(side, image), bytesOf(side, image)!) : label}</span>
+          {side === 'new' && comparable && beforeBytes !== undefined && afterBytes !== undefined && (
+            <span data-image-delta="" className="ml-1 whitespace-nowrap">{sizeChange(beforeSize, afterSize, beforeBytes, afterBytes)}</span>
+          )}
+          {unchanged && <span className="ml-1 whitespace-nowrap">· contents unchanged</span>}
+          {image && side === 'new' && differencesText && <span className="ml-1 whitespace-nowrap">· {differencesText}</span>}
+        </figcaption>
       </figure>
     );
   };
@@ -277,6 +281,23 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     : null;
   const stackedMode = comparable && (mode === 'swipe' || mode === 'onion') && !!layout;
   const stacked = stackedMode && before && after;
+  // All files: the info row wraps as anywhere, and keeps from the first frame
+  // the lines it will take (the "% of pixels differ" item comes later), so the
+  // card's height is known before it is drawn. Same layout as the hint's.
+  const metaMinHeight = variant === 'all-files' && stackedMode && beforeBytes !== undefined && afterBytes !== undefined
+    ? imageMetaRowHeight(
+        {
+          mode: mode as 'swipe' | 'onion',
+          before: imageCaption(null, beforeSize, beforeBytes),
+          after: imageCaption(null, afterSize, afterBytes),
+          delta: sizeChange(beforeSize, afterSize, beforeBytes, afterBytes),
+          sizesDiffer: dimensionsDiffer,
+          differences: wantDifferences,
+        },
+        width,
+      )
+    : undefined;
+  const metaStyle = metaMinHeight ? { minHeight: metaMinHeight } : undefined;
 
   return (
     <div ref={rootRef} data-image-diff-preview="" data-image-diff-mode={comparable ? mode : 'single'} className="relative border-b border-border px-4 py-3">
@@ -286,11 +307,11 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
             {mode === 'swipe' && labelsAboveImage && <StageLabelRow left="Before" right="After" width={layout!.stage.width} />}
             <div
               className="animate-pulse rounded-sm bg-muted/50 motion-reduce:animate-none"
-              style={{ width: layout!.stage.width, height: Math.min(layout!.stage.height, maxHeight) }}
+              style={{ width: layout!.stage.width, height: boxHeight(width) }}
               aria-label="Loading image"
               data-image-reserved=""
             />
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground tabular-nums">
+            <div className={IMAGE_META_ROW_CLASS} style={metaStyle}>
               <span className="whitespace-nowrap">Before {beforeBytes !== undefined ? imageCaption(null, beforeSize, beforeBytes) : ''}</span>
             </div>
           </>
@@ -309,7 +330,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
               maskColor={accent}
               labelsAbove={labelsAboveImage}
             />
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground tabular-nums" data-image-meta="">
+            <div className={IMAGE_META_ROW_CLASS} style={metaStyle} data-image-meta="">
               <span className="whitespace-nowrap">Before {imageCaption(null, beforeSize, before!.bytes)}</span>
               {mode === 'onion' ? (
                 <input
@@ -320,7 +341,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
                   onChange={(event) => setOpacity(Number(event.target.value) / 100)}
                   aria-label="After opacity"
                   data-onion-opacity=""
-                  className="h-1 w-28 accent-[var(--primary)]"
+                  className={ONION_SLIDER_CLASS}
                 />
               ) : (
                 <span aria-hidden="true">→</span>
@@ -328,7 +349,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
               <span className="whitespace-nowrap">After {imageCaption(null, afterSize, after!.bytes)}</span>
               <span data-image-delta="" className="whitespace-nowrap">{sizeChange(beforeSize, afterSize, before!.bytes, after!.bytes)}</span>
               {dimensionsDiffer && (
-                <span data-image-sizes-differ="" title="Both images are aligned top left at one scale; neither is stretched" className="rounded border border-border px-1 leading-4">
+                <span data-image-sizes-differ="" title="Both images are aligned top left at one scale; neither is stretched" className={SIZES_DIFFER_CLASS}>
                   sizes differ
                 </span>
               )}

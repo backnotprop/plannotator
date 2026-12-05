@@ -313,7 +313,8 @@ test("ordinary images keep their sizes in the diff when only an LFS read runs la
     },
   };
   const advert = await reviewImageSizesAdvert(source, 30);
-  expect(advert.imageSizes?.["photo.png"]).toEqual({ old: { bytes: 33, width: 320, height: 200 }, new: { bytes: 33, width: 320, height: 200 } });
+  // The stub reads the same bytes for both sides, so the new side is marked `same`.
+  expect(advert.imageSizes?.["photo.png"]).toEqual({ old: { bytes: 33, width: 320, height: 200 }, new: { bytes: 33, width: 320, height: 200, same: true } });
   expect(advert.imageSizes?.["new.png"]).toBeUndefined();
   expect(advert.imageSizesPartial).toBe(true);
   // The route the page asks next waits on the reads already running instead of starting new ones.

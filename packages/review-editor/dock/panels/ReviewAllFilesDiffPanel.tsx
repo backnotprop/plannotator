@@ -11,9 +11,9 @@ import { differencesSupported } from '../../components/image-diff/differences';
 import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
 import { useSvgViews } from '../../components/image-diff/SvgViews';
 import { useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
-import { failingSides, imagePreviewHeight } from '../../components/image-diff/previewHeight';
+import { failingSides, imagePreviewHeight, scrollbarThickness } from '../../components/image-diff/previewHeight';
 import { sidesFor } from '../../components/image-diff/useImageSides';
-import { imageDiffSettings } from '../../components/image-diff/imageDiffSettings';
+import { useImageDiffSettings } from '../../components/image-diff/imageDiffSettings';
 import { COMPACT_FILE_HEADER_HEIGHT, FILE_HEADER_HEIGHT } from '../../utils/diffChromeMetrics';
 import { isImagePreviewCandidate } from '@plannotator/core/diff-paths';
 import { MarkdownViewMenu } from '../../components/MarkdownViewMenu';
@@ -219,8 +219,10 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
     return paths;
   }, [imageSizes, state.files, state.lfsImagePreviewAvailable]);
   const paneWidth = usePaneWidth(hasImages);
+  // Side by side / Swipe / Onion and Actual size change every picture card's height.
+  const imageSettings = useImageDiffSettings();
   const filesByPath = useMemo(() => new Map(state.files.map((file) => [file.path, file])), [state.files]);
-  const headerHeightHint = useCallback(
+  const pictureHeaderHeightHint = useCallback(
     (_itemId: string, path: string, listWidth: number) => {
       // The list's own width once it has one (the minimap takes a margin of the pane).
       const cardWidth = listWidth > 0 ? listWidth : paneWidth;
@@ -229,19 +231,24 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       if (!file) return undefined;
       const svg = isSvgPath(file.path) || isSvgPath(file.oldPath);
       if (svg ? svgViewOf(file.path) !== 'image' : !isImagePreviewCandidate(file.patch, file.path, file.oldPath, state.lfsImagePreviewAvailable)) return undefined;
-      const settings = imageDiffSettings();
       const preview = imagePreviewHeight({
         sizes: imageSizes?.[path],
         status: file.status,
+        patch: file.patch,
         width: cardWidth - IMAGE_PREVIEW_INSET,
-        mode: settings.mode,
-        zoom: settings.zoom,
+        mode: imageSettings.mode,
+        zoom: imageSettings.zoom,
         dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
+        scrollbar: scrollbarThickness(),
+        differences: imageSettings.differences && differencesSupported(),
+        lfs: state.lfsImagePreviewAvailable,
       });
       return preview == null ? undefined : (compact ? COMPACT_FILE_HEADER_HEIGHT : FILE_HEADER_HEIGHT) + preview;
     },
-    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, state.lfsImagePreviewAvailable],
+    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, imageSettings.mode, imageSettings.zoom, imageSettings.differences, state.lfsImagePreviewAvailable],
   );
+  // A code-only diff passes none, so its list keeps no width observer.
+  const headerHeightHint = hasImages ? pictureHeaderHeightHint : undefined;
   if (!imageSizesReady) return null;
 
   if (state.filteredDiffFiles?.length === 0 && state.onClearFileFilter) {

@@ -277,6 +277,7 @@ import { shouldRepairPanelPair } from './utils/panelPairRepair';
 import { resolvePanelView } from './utils/resolvePanelView';
 import { isCommitDiffType, resolveCommitExitDiff, type CommitViewRestoreTarget } from './utils/commitViewRestore';
 import { needsGuideHint, markGuideHintSeen } from './utils/guideIntro';
+import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { ExternalLineAnnotationComposer } from './components/ExternalLineAnnotationComposer';
 import type { PRMetadata, PRReviewAction } from '@plannotator/shared/pr-types';
 import type { PRDiffScope, PRDiffScopeOption, PRStackInfo, PRStackTree } from '@plannotator/shared/pr-stack';
@@ -2986,6 +2987,10 @@ const ReviewApp: React.FC = () => {
         apiModeRef.current = true;
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
+        // The guide hint another browser acknowledged (#1052, firstRunSeen.ts): read its gate again, and give the
+        // server the dialogs only this browser's cookies know.
+        shareFirstRunSeen();
+        setGuideHintActive(needsGuideHint());
         // gitUser drives the "Use git name" button in Settings; stays undefined (button hidden) when unavailable
         setGitUser(data.serverConfig?.gitUser);
         // Only the compiled CLI running the installer-managed binary offers the

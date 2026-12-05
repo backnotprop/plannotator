@@ -275,6 +275,8 @@ for (const [runtime, startServer] of [
           new: { bytes: fixture.files["mod-after"].byteLength, width: 8, height: 6 },
         });
         expect(sizes["added.png"]?.old).toBeUndefined();
+        // A pure rename is one picture on the card ("contents unchanged"); its height is known up front.
+        expect(sizes["ren-new.png"]?.new).toEqual({ bytes: fixture.files.renamed.byteLength, width: 5, height: 5, same: true });
         expect(sizes["big.png"]?.new?.bytes).toBeGreaterThan(10 * 1024 * 1024);
         const diff = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as { imageSizes?: typeof sizes };
         expect(diff.imageSizes?.["mod.png"]).toEqual(sizes["mod.png"]);

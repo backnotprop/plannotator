@@ -41,7 +41,7 @@ const { DiffViewer } = await import('./DiffViewer');
 const { resetReviewImageCache } = await import('../utils/reviewImage');
 const { ImageDiffPreview } = await import('./ImageDiffPreview');
 const { primeImageSizes, resetImageSizesForTests } = await import('./image-diff/imageSizes');
-const { IMAGE_ERROR_ROW_HEIGHT } = await import('./image-diff/previewHeight');
+const { IMAGE_ERROR_ROW_CLASS } = await import('./image-diff/metaRow');
 
 const hasDom = typeof document !== 'undefined';
 
@@ -202,27 +202,15 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
   });
 
-  test('a Before side missing from the LFS cache shows only its line, with no stray label above After', async () => {
+  test('a Before side missing from the LFS cache says so in its reason line, and After keeps its picture', async () => {
     installFetch((side) => side === 'old'
       ? new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415, headers: { 'content-type': 'application/json' } })
       : image(PNG_B));
     const el = await render(LFS, 'assets/logo.png', true, true);
-    const before = el.querySelector<HTMLElement>('[data-image-side="old"]')!;
-    expect(before.textContent).toBe('Before: stored in Git LFS');
-    expect(before.querySelector('figcaption')).toBeNull();
+    expect(el.querySelector('[data-image-side="old"] [data-image-error]')?.textContent).toBe('Before: stored in Git LFS');
+    expect(el.querySelector('[data-image-side="old"] img')).toBeNull();
     expect(el.querySelector('[data-image-side="new"] img')).not.toBeNull();
     expect(el.querySelector('[data-image-side="new"] figcaption')?.textContent).toContain('4 × 3');
-  });
-
-  test('a non-LFS side that cannot be loaded shows only its line too', async () => {
-    installFetch((side) => side === 'old'
-      ? new Response(JSON.stringify({ reason: 'missing' }), { status: 404, headers: { 'content-type': 'application/json' } })
-      : image(PNG_B));
-    const el = await render(MODIFIED, 'assets/logo.png', true);
-    const before = el.querySelector<HTMLElement>('[data-image-side="old"]')!;
-    expect(before.textContent).toBe('Before: not found at this version');
-    expect(before.querySelector('figcaption')).toBeNull();
-    expect(el.querySelector('[data-image-side="new"] img')).not.toBeNull();
   });
 
   test('a side that failed in this snapshot draws its line at once when the card mounts again, with no loading box', async () => {
@@ -242,19 +230,21 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
       root!.render(<ImageDiffPreview filePath="assets/logo.png" status="modified" snapshotId="snap-1" variant="all-files" patch={LFS} lfsSupported fallback={null} />);
     });
     expect(host.querySelector('[data-image-side="old"] [aria-label="Loading image"]')).toBeNull();
-    expect(host.querySelector<HTMLElement>('[data-image-side="old"]')?.textContent).toBe('Before: could not be loaded');
+    expect(host.querySelector<HTMLElement>('[data-image-side="old"] [data-image-error]')?.textContent).toBe('Before: could not be loaded');
     expect(imageRequests.some((request) => request.url.includes('side=old'))).toBe(false);
   });
 
-  test('a side the sizes answer marks unavailable holds only its one line while it loads', async () => {
+  test('a side the sizes answer marks unavailable waits in its reason line\'s box, not a picture-sized one', async () => {
     primeImageSizes('snap-1', { 'assets/logo.png': { old: { bytes: 7, unavailable: true }, new: { bytes: 7, width: 4, height: 3 } } });
     installFetch(() => new Promise<Response>(() => {}));
     const el = await render(LFS, 'assets/logo.png', true, true);
-    const before = el.querySelector<HTMLElement>('[data-image-side="old"]')!;
-    const placeholder = before.querySelector<HTMLElement>('[aria-label="Loading image"]');
-    // Exactly the height of the line it becomes, so the card never changes height when the answer lands.
-    expect(placeholder?.style.height).toBe(`${IMAGE_ERROR_ROW_HEIGHT}px`);
-    expect(before.querySelector('figcaption')).toBeNull();
+    const placeholder = el.querySelector<HTMLElement>('[data-image-side="old"] [data-image-reserved]');
+    // The reason line's own box (as tall as the reason that replaces it), with no picture height of its own.
+    expect(placeholder?.tagName).toBe('P');
+    expect(placeholder?.className).toContain(IMAGE_ERROR_ROW_CLASS);
+    expect(placeholder?.style.height).toBe('');
+    // The side that will load waits in its picture's room.
+    expect(el.querySelector<HTMLElement>('[data-image-side="new"] [data-image-reserved]')?.style.height).not.toBe('');
   });
 
   test('when the sizes answer marks every side unavailable, the pointer source shows at once and nothing is read', async () => {

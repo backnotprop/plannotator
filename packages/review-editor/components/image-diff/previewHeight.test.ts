@@ -32,19 +32,57 @@ describe('the reserved height of an SVG preview matches what it draws', () => {
   });
 });
 
-describe('a Git LFS side the sizes answer marks unavailable is reserved as the one line it becomes', () => {
+describe('a Git LFS side the sizes answer marks unavailable is reserved as the reason line it becomes', () => {
   const after = { bytes: 6400, width: 640, height: 360 };
   const gone = { bytes: 6100, unavailable: true };
 
-  test('Before unavailable: its line, the row gap, then After at full size with its caption (labels over a 360 px picture)', () => {
-    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { old: gone, new: after } })).toBe(25 + 64 + 12 + 360 + 24);
+  test('Before unavailable: After at full size with its caption, the row gap, then the reason line with its caption (labels over a 360 px picture)', () => {
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { old: gone, new: after } })).toBe(25 + (360 + 24) + 12 + (64 + 24));
   });
 
   test('every side unavailable: no card height at all (the card shows its pointer diff instead)', () => {
     expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { old: gone, new: gone } })).toBeUndefined();
   });
 
-  test('a side with no size yet is still unknown, not a line', () => {
-    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { new: after } })).toBeUndefined();
+  test('both pointers naming one object: the card is its one caption line, with no sizes needed', () => {
+    const oid = 'a'.repeat(64);
+    const patch = ['diff --git a/assets/logo.png b/assets/logo.png', '--- a/assets/logo.png', '+++ b/assets/logo.png', '@@ -1,3 +1,3 @@',
+      ' version https://git-lfs.github.com/spec/v1', ` oid sha256:${oid}`, '-size 7', '\\ No newline at end of file', '+size 7', ''].join('\n');
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', patch, lfs: true, sizes: undefined })).toBe(25 + 24);
+    // Without the LFS capability it is an ordinary pointer diff: nothing to reserve.
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', patch, sizes: undefined })).toBeUndefined();
+  });
+});
+
+describe('the reserved height of a picture card is what it becomes', () => {
+  const chart = { bytes: 5000, width: 640, height: 300 };
+  const card = { ...base, width: 1128, dpr: 1 };
+
+  test('"contents unchanged" (a pure rename): one picture, not a Before and an After', () => {
+    const same = imagePreviewHeight({ ...card, status: 'renamed', sizes: { old: chart, new: { ...chart, same: true } } });
+    expect(same).toBe(25 + 300 + 24);
+    // Narrow, where a changed pair would stack two figures, it is still one.
+    expect(imagePreviewHeight({ ...card, width: 448, status: 'renamed', sizes: { old: chart, new: { ...chart, same: true } } })).toBe(25 + 24 + 210 + 24);
+    expect(imagePreviewHeight({ ...card, width: 448, status: 'modified', sizes: { old: chart, new: chart } })).toBe(25 + 2 * (24 + 210 + 24) + 12);
+  });
+
+  test('a side the sizes say cannot be shown is its one-line reason, under the side that can', () => {
+    // Before unreadable at this version: After's picture, then "Before: …".
+    expect(imagePreviewHeight({ ...card, status: 'modified', sizes: { new: chart } })).toBe(25 + (300 + 24) + 12 + (64 + 24));
+    // Over the preview limit (bytes only): the same.
+    expect(imagePreviewHeight({ ...card, status: 'modified', sizes: { old: { bytes: 11 * 1024 * 1024 }, new: chart } })).toBe(25 + (300 + 24) + 12 + (64 + 24));
+    // A side that will load but whose size is unknown: nothing can be said.
+    expect(imagePreviewHeight({ ...card, status: 'modified', sizes: { old: { bytes: 900 }, new: chart } })).toBeUndefined();
+  });
+
+  test('Actual size wider than its column: the horizontal scrollbar counts where scrollbars take room', () => {
+    const wide = { bytes: 5000, width: 900, height: 300 };
+    const sizes = { old: wide, new: wide };
+    // Side by side: two 556 px columns, each 900 px picture scrolls sideways.
+    expect(imagePreviewHeight({ ...card, zoom: 'actual', status: 'modified', sizes, scrollbar: 15 })).toBe(25 + 300 + 15 + 24);
+    // Overlay scrollbars take nothing; a capped (480 px) box holds its scrollbar inside.
+    expect(imagePreviewHeight({ ...card, zoom: 'actual', status: 'modified', sizes, scrollbar: 0 })).toBe(25 + 300 + 24);
+    const tall = { bytes: 5000, width: 900, height: 700 };
+    expect(imagePreviewHeight({ ...card, zoom: 'actual', status: 'modified', sizes: { old: tall, new: tall }, scrollbar: 15 })).toBe(25 + 480 + 24);
   });
 });

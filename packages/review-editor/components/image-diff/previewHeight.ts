@@ -1,3 +1,4 @@
+import { parseLfsPointerDiff } from '@plannotator/core/diff-paths';
 import type { DiffFileStatus } from '../../types';
 import type { ReviewImageSide } from '../../utils/reviewImage';
 import {
@@ -13,64 +14,143 @@ import {
 } from './geometry';
 import type { ImageDiffMode } from './imageDiffSettings';
 import type { ImageSizes } from './imageSizes';
-import { sidesFor } from './useImageSides';
+import { imageCaption, sizeChange } from './imageWords';
+import { IMAGE_META_LINE_HEIGHT, imageErrorRowHeight, imageMetaRowHeight } from './metaRow';
+import { knownTooLarge, sidesFor } from './useImageSides';
 
 export const IMAGE_PREVIEW_PADDING = 25;
 export const IMAGE_CAPTION_HEIGHT = 24;
 export const IMAGE_LABEL_ROW_HEIGHT = 24;
 export const IMAGE_ROW_GAP = 12;
-/** A side that cannot be shown: its one line in a row of this height, no caption. */
-export const IMAGE_ERROR_ROW_HEIGHT = 64;
+
+/** A Git LFS pointer change whose two pointers name the same object ("contents unchanged", nothing to read). */
+export function isLfsUnchangedPatch(patch: string): boolean {
+  const lfs = parseLfsPointerDiff(patch);
+  return !!lfs?.old && lfs.old.oid === lfs.new?.oid;
+}
 
 /**
- * Sides the sizes answer says cannot be shown (a Git LFS side with no verified
- * object in the local cache): their image read fails the same check, so the
- * card can be drawn in its final shape before any read.
+ * Git LFS sides the sizes answer says cannot be shown (no verified object in
+ * the local cache): their image read fails the same check. When every side is
+ * one, the card shows the pointer diff instead of a preview.
  */
 export function failingSides(sizes: ImageSizes[string] | undefined, status: DiffFileStatus): ReviewImageSide[] {
   return sidesFor(status).filter((side) => sizes?.[side]?.unavailable === true);
 }
 
+let scrollbarCache: number | null = null;
+
+/** How much height a horizontal scrollbar takes here: 0 with overlay scrollbars (macOS trackpad), about 15 with classic ones. */
+export function scrollbarThickness(): number {
+  if (scrollbarCache != null) return scrollbarCache;
+  if (typeof document === 'undefined' || !document.body) return 0;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;top:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden';
+  document.body.appendChild(probe);
+  scrollbarCache = Math.max(0, probe.offsetHeight - probe.clientHeight);
+  probe.remove();
+  return scrollbarCache;
+}
+
+/**
+ * The drawn height of a picture's box: capped at `maxHeight` (it then scrolls
+ * inside), and a horizontal scrollbar under it when it is wider than its column
+ * (Actual size) but not capped.
+ */
+export function imageViewportHeight(stage: Size, columnWidth: number, maxHeight: number, scrollbar: number): number {
+  if (stage.height > maxHeight) return maxHeight;
+  return stage.height + (stage.width > columnWidth ? scrollbar : 0);
+}
+
+/**
+ * A side the sizes answer already says cannot be shown: over the preview
+ * limit, not readable at all (the sizes route read nothing for it), or a Git
+ * LFS side with no verified object here.
+ */
+export function failingImageSide(entry: ImageSizes[string] | undefined, side: ReviewImageSide, patch?: string): boolean {
+  if (!entry) return false;
+  if (entry[side]?.unavailable === true) return true;
+  if (knownTooLarge(patch, { [side]: entry[side]?.bytes })[side] !== undefined) return true;
+  return entry[side] == null;
+}
+
+/**
+ * The height an image card's preview takes once drawn, from the sizes alone,
+ * at content width `width`. Undefined when the sizes cannot say.
+ * Must match ImageDiffPreview row for row.
+ */
 export function imagePreviewHeight(options: {
   sizes: ImageSizes[string] | undefined;
   status: DiffFileStatus;
+  patch?: string;
   width: number;
   mode: ImageDiffMode;
   zoom: ImageZoom;
   dpr: number;
+  scrollbar?: number;
+  /** Show differences is on (and this browser can): Swipe / Onion keep room for "% of pixels differ". */
+  differences?: boolean;
+  /** The server previews Git LFS images (`lfsImagePreviewAvailable`). */
+  lfs?: boolean;
 }): number | undefined {
   const { sizes, status, width } = options;
-  if (!sizes || width <= 0) return undefined;
-  const failing = failingSides(sizes, status);
+  const scrollbar = options.scrollbar ?? 0;
+  if (width <= 0) return undefined;
+  // Both pointers name one object: no picture is read, the card is its one caption line.
+  if (options.lfs && options.patch && isLfsUnchangedPatch(options.patch)) return IMAGE_PREVIEW_PADDING + IMAGE_CAPTION_HEIGHT;
+  if (!sizes) return undefined;
   const sideSize = (side: ReviewImageSide): Size | null => {
     const entry = sizes[side];
     return entry?.width && entry.height ? { width: entry.width, height: entry.height } : null;
   };
-  const allSides = sidesFor(status);
-  const sides = allSides.filter((side) => !failing.includes(side));
-  // Every side failing: the card shows its fallback instead (a Git LFS pointer diff).
-  if (sides.length === 0) return undefined;
-  if (sides.some((side) => sideSize(side) == null)) return undefined;
-  const errorRows = allSides.length - sides.length;
-  const before = sides.includes('old') ? sideSize('old') : null;
-  const after = sides.includes('new') ? sideSize('new') : null;
-  const comparable = sides.length === 2;
+  const sides = sidesFor(status);
+  // Every Git LFS side unavailable: the card shows the pointer diff instead.
+  if (failingSides(sizes, status).length === sides.length) return undefined;
+  const failing = sides.filter((side) => failingImageSide(sizes, side, options.patch));
+  const showing = sides.filter((side) => !failing.includes(side));
+  // A side that will load but whose size is unknown: nothing to say.
+  if (showing.some((side) => sideSize(side) == null)) return undefined;
+  const errorRow = imageErrorRowHeight() + IMAGE_CAPTION_HEIGHT;
+  if (showing.length === 0) return IMAGE_PREVIEW_PADDING + sides.length * errorRow + (sides.length - 1) * IMAGE_ROW_GAP;
+  // "Contents unchanged": one picture, as ImageDiffPreview draws it.
+  const unchanged = sides.length === 2 && failing.length === 0 && sizes.new?.same === true;
+  const pictured = unchanged ? (['new'] as ReviewImageSide[]) : showing;
+  const before = pictured.includes('old') ? sideSize('old') : null;
+  const after = pictured.includes('new') ? sideSize('new') : null;
+  const comparable = pictured.length === 2;
   const mode = comparable ? options.mode : 'side';
   const canvas = { width: Math.max(before?.width ?? 0, after?.width ?? 0), height: Math.max(before?.height ?? 0, after?.height ?? 0) };
   const columnsFit = comparable && sideBySideColumns(canvas, width);
+  const column = sideBySidePaneWidth(width, columnsFit);
   const layout = stageLayout({
     old: before,
     new: after,
-    available: { width: sideBySidePaneWidth(width, columnsFit), height: ALL_FILES_IMAGE_MAX_HEIGHT },
+    available: { width: column, height: ALL_FILES_IMAGE_MAX_HEIGHT },
     zoom: options.zoom,
     dpr: options.dpr,
   });
   const box = Math.min(layout.stage.height, ALL_FILES_IMAGE_MAX_HEIGHT);
   const labelsAbove = width < SIDE_BY_SIDE_MIN_WIDTH || layout.stage.width < LABELS_OVER_MIN_WIDTH || box < LABELS_OVER_MIN_HEIGHT;
   const labels = labelsAbove ? IMAGE_LABEL_ROW_HEIGHT : 0;
-  if (mode === 'swipe') return IMAGE_PREVIEW_PADDING + labels + box + IMAGE_CAPTION_HEIGHT;
-  if (mode === 'onion') return IMAGE_PREVIEW_PADDING + box + IMAGE_CAPTION_HEIGHT;
-  const figure = labels + box + IMAGE_CAPTION_HEIGHT;
-  const rows = columnsFit ? 1 : sides.length;
-  return IMAGE_PREVIEW_PADDING + rows * figure + errorRows * IMAGE_ERROR_ROW_HEIGHT + (rows + errorRows - 1) * IMAGE_ROW_GAP;
+  const drawn = imageViewportHeight(layout.stage, mode === 'side' ? column : width, ALL_FILES_IMAGE_MAX_HEIGHT, scrollbar);
+  if (mode === 'swipe' || mode === 'onion') {
+    // The info row wraps: its height at this width, laid out as ImageDiffPreview draws it.
+    const row = imageMetaRowHeight(
+      {
+        mode,
+        before: imageCaption(null, before, sizes.old!.bytes),
+        after: imageCaption(null, after, sizes.new!.bytes),
+        delta: sizeChange(before, after, sizes.old!.bytes, sizes.new!.bytes),
+        sizesDiffer: !!before && !!after && (before.width !== after.width || before.height !== after.height),
+        differences: options.differences === true,
+      },
+      width,
+    );
+    const meta = IMAGE_CAPTION_HEIGHT - IMAGE_META_LINE_HEIGHT + row;
+    return IMAGE_PREVIEW_PADDING + (mode === 'swipe' ? labels : 0) + drawn + meta;
+  }
+  const figure = labels + drawn + IMAGE_CAPTION_HEIGHT;
+  const figures = columnsFit ? 1 : pictured.length;
+  const rows = figures + failing.length;
+  return IMAGE_PREVIEW_PADDING + figures * figure + failing.length * errorRow + (rows - 1) * IMAGE_ROW_GAP;
 }

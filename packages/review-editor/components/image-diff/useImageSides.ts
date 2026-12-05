@@ -54,7 +54,7 @@ function sameState(a: SideState, b: SideState): boolean {
   return true;
 }
 
-export function useNearViewport():[React.RefObject<HTMLDivElement | null>, boolean] {
+export function useNearViewport(): [React.RefObject<HTMLDivElement | null>, boolean] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {

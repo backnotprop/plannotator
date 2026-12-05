@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 const hasDom = typeof document !== "undefined";
 
 const storageModule = hasDom ? await import("@plannotator/ui/utils/storage") : null;
+const configModule = hasDom ? await import("@plannotator/ui/config") : null;
 const appModule = hasDom ? await import("./App") : null;
 const App = appModule?.default as typeof import("./App")["default"];
 
@@ -71,6 +72,22 @@ let decisions: string[] = [];
 let capabilitiesGate: Promise<void> | null = null;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
+
+/**
+ * The dialogs seen go to the server through the page's one store (firstRunSeen.ts). That store outlives each mount, so
+ * a dialog dismissed in one case would read as seen by the server in the next: hold its writes here, and forget them
+ * after each case so every case starts with the server keeping no dialog seen.
+ */
+function holdStoreWrites(): void {
+  configModule?.configStore.setServerSync(() => {});
+}
+
+/** The store queues its writes for 300 ms: wait the reset out before the real transport is back. */
+async function forgetStoreWrites(): Promise<void> {
+  configModule?.configStore.set("firstRunSeen", {});
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  configModule?.configStore.resetServerSync();
+}
 
 function stubFetch(session: Session): typeof fetch {
   return async (input) => {
@@ -169,10 +186,12 @@ describe.if(hasDom)("Ask this session announcement in the plan editor", () => {
     decisions = [];
     capabilitiesGate = null;
     storageModule?.setStorageBackend(memoryBackend);
+    holdStoreWrites();
   });
 
   afterEach(async () => {
     await unmountApp();
+    await forgetStoreWrites();
     globalThis.fetch = originalFetch;
     globalThis.EventSource = originalEventSource;
     if (originalMatchMedia) window.matchMedia = originalMatchMedia;
