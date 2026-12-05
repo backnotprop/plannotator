@@ -163,14 +163,15 @@ test("concurrent image sides share three metadata queries per cwd and session", 
   expect(calls).toHaveLength(9);
 });
 
-test("missing repository metadata is cached, but a failed lookup may retry", async () => {
+test("a failed repository lookup is not cached: the next image retries it", async () => {
   const f = fixture(); f.cache();
-  let calls = 0;
-  const missing = createLocalLfsImageReader({ ...runtime, runGit: async () => { calls++; return { stdout: "", stderr: "", exitCode: 1 }; } });
-  expect(await missing({ cwd: f.cwd, pointer: pointer() })).toEqual({ kind: "missing" });
-  const afterFirst = calls;
-  expect(await missing({ cwd: f.cwd, pointer: pointer() })).toEqual({ kind: "missing" });
-  expect(calls).toBe(afterFirst);
+  // A PR checkout still warming up: git rev-parse fails the first time, then works.
+  let warm = false;
+  const warming = createLocalLfsImageReader({ ...runtime, runGit: async (args, options) =>
+    warm ? runtime.runGit(args, options) : { stdout: "", stderr: "not a git repository", exitCode: 128 } });
+  expect(await warming({ cwd: f.cwd, pointer: pointer() })).toEqual({ kind: "missing" });
+  warm = true;
+  expect(await warming({ cwd: f.cwd, pointer: pointer() })).toEqual({ kind: "ok", bytes: body });
   let fail = true;
   const retry = createLocalLfsImageReader({ ...runtime, runGit: async (args, options) => {
     if (fail) { fail = false; throw new Error("git failed"); }

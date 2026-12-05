@@ -69,7 +69,12 @@ async function lfsRepository(runtime: ReviewGitRuntime, cwd: string): Promise<{ 
   return { root, storage: configured ? resolve(common, configured) : join(common, "lfs") };
 }
 
-/** One reader per review session; only repository locations, never image bytes, are memoized. */
+/**
+ * One reader per review session; only repository locations, never image bytes, are memoized.
+ * Only a successful lookup stays cached: a failed one (a PR checkout still warming up, a
+ * repository not created yet) is retried on the next image instead of hiding LFS previews
+ * for the rest of the session.
+ */
 export function createLocalLfsImageReader(runtime: ReviewGitRuntime) {
   const repositories = new Map<string, ReturnType<typeof lfsRepository>>();
   return async (options: LfsImageReadOptions): Promise<FileBytesRead> => {
@@ -83,7 +88,8 @@ export function createLocalLfsImageReader(runtime: ReviewGitRuntime) {
       pending = lfsRepository(runtime, cwd);
       repositories.set(cwd, pending);
       const started = pending;
-      void started.catch(() => { if (repositories.get(cwd) === started) repositories.delete(cwd); });
+      const forget = () => { if (repositories.get(cwd) === started) repositories.delete(cwd); };
+      void started.then((found) => { if (!found) forget(); }, forget);
     }
     // A cancelled image must not cancel the metadata lookup another side shares.
     const repository = await pending;

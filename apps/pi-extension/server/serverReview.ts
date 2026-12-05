@@ -1987,7 +1987,9 @@ export async function startReviewServer(options: {
 			return readLocalLfsImage({ cwd: sources?.cwd ?? target.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
 		}
 		if (isPRMode) {
-			const cwd = (options.worktreePool && prMeta) ? options.worktreePool.resolve(prMeta.url) : options.agentCwd;
+			// null while the PR checkout is still warming up: answer "missing"
+			// for now; the reader caches nothing for it.
+			const cwd = resolvePRLocalCwd();
 			if (!cwd) return { kind: "missing" };
 			const head = side === "new" ? await reviewRuntime.runGit(["rev-parse", "HEAD"], { cwd }) : null;
 			return readLocalLfsImage({ cwd, pointer, worktreePath: head?.stdout.trim() === prMeta?.headSha ? filePath : undefined, signal });
