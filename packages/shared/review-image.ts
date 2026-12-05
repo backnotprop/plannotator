@@ -691,8 +691,8 @@ export async function collectReviewImageSizes(source: ReviewImageSizesSource): P
 /**
  * The sizes sent with the diff, within `budgetMs`. Every entry whose reads
  * finished in time is sent; when some did not (a slow Git LFS read), the
- * answer says so with `imageSizesPartial` and the page asks the sizes route,
- * which shares the reads still running, for the rest.
+ * answer says so with `imageSizesPartial` (alone when none did) and the page
+ * asks the sizes route, which shares the reads still running, for the rest.
  */
 export async function reviewImageSizesAdvert(source: ReviewImageSizesSource, budgetMs = REVIEW_IMAGE_SIZES_BUDGET_MS): Promise<{ imageSizes?: ReviewImageSizes; imageSizesPartial?: true }> {
   const entries = source.available ? eligibleImageEntries(source.patch, !!source.readLfsSide) : [];
@@ -709,8 +709,9 @@ export async function reviewImageSizesAdvert(source: ReviewImageSizesSource, bud
   await Promise.race([Promise.all(reads), late]);
   if (timer) clearTimeout(timer);
   if (unfinished === 0) return { imageSizes: sizes };
+  // Nothing read in time still says the rest follows: a refreshed page that holds an older answer then asks the route.
   const ready = Object.keys(sizes).length > 0 ? { ...sizes } : null;
-  return ready ? { imageSizes: ready, imageSizesPartial: true } : {};
+  return ready ? { imageSizes: ready, imageSizesPartial: true } : { imageSizesPartial: true };
 }
 
 export async function handleReviewImageSizesRequest(request: Omit<ReviewImageRequest, "ifNoneMatch">): Promise<ReviewImageResponse> {

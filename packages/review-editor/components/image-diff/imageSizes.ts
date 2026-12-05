@@ -53,9 +53,21 @@ export function peekImageSizes(snapshotId: string | undefined): ImageSizes | und
  * had read within its budget; the rest follows from the sizes route.
  */
 export function primeImageSizes(snapshotId: string | undefined, sizes: ImageSizes | undefined, partialAnswer?: boolean): void {
-  if (!snapshotId || !sizes) return;
+  if (!snapshotId) return;
+  // A refresh of a snapshot already answered (after `git lfs pull` the patch stays the same):
+  // what the earlier answer said of a picture holds until a real answer for it arrives, and
+  // no mounted hook asks again for the same snapshot, so the route is asked here.
+  const earlier = partialAnswer ? loaded.get(snapshotId) : undefined;
+  if (!sizes) {
+    if (!earlier) return;
+    inflight.delete(snapshotId);
+    partial.add(snapshotId);
+    void loadImageSizes(snapshotId);
+    return;
+  }
   inflight.delete(snapshotId);
-  store(snapshotId, sizes, partialAnswer === true);
+  store(snapshotId, earlier ? { ...earlier, ...sizes } : sizes, partialAnswer === true);
+  if (earlier) void loadImageSizes(snapshotId);
 }
 
 export function loadImageSizes(snapshotId: string): Promise<ImageSizes> {

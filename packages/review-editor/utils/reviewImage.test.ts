@@ -14,7 +14,7 @@ import {
   retainReviewImageUrl,
   reviewImageCacheStats,
 } from './reviewImage';
-import { primeImageSizes, resetImageSizesForTests } from '../components/image-diff/imageSizes';
+import { imageSizesPending, loadImageSizes, peekImageSizes, primeImageSizes, resetImageSizesForTests } from '../components/image-diff/imageSizes';
 
 const originalFetch = globalThis.fetch;
 const originalCreate = URL.createObjectURL;
@@ -166,6 +166,59 @@ describe('a side already answered without a picture is known for the rest of its
       expect(peekSettledReviewImage('snap', 'site.png', 'new')).toBeUndefined();
       serveBytes(6100);
       expect(await fetchReviewImage('snap', 'site.png', 'new', signal())).toMatchObject({ ok: true, image: { bytes: 6100 } });
+    } finally {
+      resetImageSizesForTests();
+    }
+  });
+
+  test('after `git lfs pull`, a refresh whose sizes answer is partial (or empty) keeps the earlier answer, asks the route, and the route revives only the side it can now show', async () => {
+    const sizesRequests: string[] = [];
+    const shown = { 'site.png': { old: { bytes: 6000, width: 640, height: 360 }, new: { bytes: 6100, width: 640, height: 360 } } };
+    try {
+      for (const refresh of [{ 'chart.png': { new: { bytes: 10, width: 4, height: 3 } } }, undefined]) {
+        resetImageSizesForTests();
+        resetReviewImageCache();
+        sizesRequests.length = 0;
+        primeImageSizes('snap', { 'site.png': { old: { bytes: 6000, width: 640, height: 360 }, new: { bytes: 6100, unavailable: true } } });
+        answer(415, 'lfs-pointer');
+        await fetchReviewImage('snap', 'site.png', 'old', signal());
+        await fetchReviewImage('snap', 'site.png', 'new', signal());
+        expect(peekSettledReviewImage('snap', 'site.png', 'new')).toBeDefined();
+        globalThis.fetch = (async (input: string | URL | Request) => {
+          sizesRequests.push(String(input));
+          return new Response(JSON.stringify({ sizes: shown }), { status: 200 });
+        }) as unknown as typeof fetch;
+        // The refresh: site.png's LFS read ran past the budget, so the diff brings nothing (or only another picture) for it.
+        primeImageSizes('snap', refresh, true);
+        expect(peekImageSizes('snap')?.['site.png']?.new?.unavailable).toBe(true);
+        expect(imageSizesPending('snap')).toBe(true);
+        expect(sizesRequests).toEqual(['/api/review-image-sizes?snapshot=snap']);
+        await loadImageSizes('snap');
+        expect(sizesRequests).toHaveLength(1);
+        // The route can show the new side: its kept failure is dropped; the old side, never unavailable, keeps its answer.
+        expect(peekSettledReviewImage('snap', 'site.png', 'new')).toBeUndefined();
+        expect(peekSettledReviewImage('snap', 'site.png', 'old')).toBeDefined();
+        expect(peekImageSizes('snap')?.['site.png']).toEqual(shown['site.png']);
+        if (refresh) expect(peekImageSizes('snap')?.['chart.png']).toEqual(refresh['chart.png']);
+        expect(imageSizesPending('snap')).toBe(false);
+      }
+    } finally {
+      resetImageSizesForTests();
+    }
+  });
+
+  test('a first answer that is partial or empty asks nothing by itself (the page asks the route as before)', () => {
+    const asked: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      asked.push(String(input));
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      primeImageSizes('snap-a', { 'chart.png': { new: { bytes: 10, width: 4, height: 3 } } }, true);
+      primeImageSizes('snap-b', undefined, true);
+      expect(asked).toEqual([]);
+      expect(peekImageSizes('snap-b')).toBeUndefined();
+      expect(imageSizesPending('snap-b')).toBe(true);
     } finally {
       resetImageSizesForTests();
     }

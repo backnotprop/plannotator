@@ -326,6 +326,26 @@ test("ordinary images keep their sizes in the diff when only an LFS read runs la
   expect((await reviewImageSizesAdvert(source, 1000)).imageSizesPartial).toBeUndefined();
 });
 
+test("a diff whose every picture read runs late still says the rest follows; a diff with no pictures says nothing", async () => {
+  const lfsObject = new TextEncoder().encode("another slow lfs object");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const source = {
+    available: true,
+    patch: patch(text(pointer(body)), text(pointer(lfsObject))),
+    readSide: async () => ({ kind: "missing" as const }),
+    readLfsSide: async (p: { oid: string; size: number }) => {
+      await gate;
+      return { kind: "ok" as const, bytes: p.oid === pointer(body).oid ? body : lfsObject };
+    },
+  };
+  // Nothing finished within the budget: no sizes, but marked, so the page asks the route.
+  expect(await reviewImageSizesAdvert(source, 30)).toEqual({ imageSizesPartial: true });
+  release();
+  const plainText = "diff --git a/notes.txt b/notes.txt\nindex 1111111..2222222 100644\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-old\n+new\n";
+  expect(await reviewImageSizesAdvert({ ...source, patch: plainText }, 30)).toEqual({});
+});
+
 test("a forged LFS object gives no size and no bytes, whichever request reads it first", async () => {
   const cwd = temp();
   git(cwd, ["init", "-q"]);
