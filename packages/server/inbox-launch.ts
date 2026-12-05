@@ -106,6 +106,7 @@ import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { createPiLaunchHost } from "./inbox-launch-pi";
+import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
@@ -632,6 +633,7 @@ export function createInboxLaunch(options: {
   const ownHosts: AgentHost[] = [
     claude,
     createPiLaunchHost(context),
+    createOhMyPiLaunchHost(context),
     createCodexLaunchHost(context),
     createOpenCodeLaunchHost(context),
     createVibeLaunchHost(context),
@@ -1432,7 +1434,8 @@ export function createInboxLaunch(options: {
         // The start put the message in as the session's first turn: delivered in the same snapshot that moves it,
         // so no wake ever sees it on the session undelivered (an Inbox stopped right after included).
         // In T3 Code the session is a T3 thread (`to.host` "t3", so the T3 wake sends the replies), and what T3 runs it on is kept.
-        store.settleLaunch(root.id, { to: { host: used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
+        // Oh My Pi's sessions poll as host `pi` (`sessionHost`), so its root's `to` names `pi`.
+        store.settleLaunch(root.id, { to: { host: used.sessionHost ?? used.agent, session: result.session }, session_ref: result.ref, ...(!viaRex && used.startsWithTurn ? { delivered: true } : {}), ...(rex ? { rex } : {}), ...(t3Record ? { t3: t3Record } : {}), ...(orcaRecord ? { orca: orcaRecord } : {}), ...("inner" in result && result.inner ? { inner: result.inner } : {}) });
         // The chat's Claude polled before this settled (a slow start and Try again, a restart, a fast first turn) and
         // may sleep now: it is linked here, so the message goes to it as its next poll's link would send it.
         if (used === orca) for (const session of options.orcaSessionsOf?.(result.ref) ?? []) orcaChat(session, result.ref);
@@ -1628,6 +1631,32 @@ ${result.text}`);
 
   // ── Respawn on reply: a person's message for a launched session that is not live ──
   const respawning = new Set<string>();
+  /**
+   * The session went on under another id (Oh My Pi resumed a newer copy of its conversation): the thread moves to it in
+   * one step, the launch's record and the root's `to`, and the person's messages still waiting for the old id with it.
+   */
+  const moveLaunch = (root: InboxMessage, from: string | null, to: string) => {
+    const now = store.message(root.id);
+    if (!from || !now?.launch || !now.to || now.launch.deleted_at || now.launch.session_ref !== from) return;
+    // Never onto a session another thread has: two threads would then share one conversation.
+    const taken = roots().find((other) => other.id !== root.id && [other.to?.session, other.launch?.session, other.launch?.session_ref].includes(to));
+    if (taken) {
+      log(`Inbox launch ${root.launch!.id}: not moved to ${to}, which thread ${taken.thread_id} already has`);
+      return;
+    }
+    const waiting = personPending(now.to.session).filter((m) => m.thread_id === root.thread_id && m.id !== root.id);
+    const at = { host: now.to.host, session: to };
+    store.settleLaunch(root.id, { to: at, session_ref: to });
+    for (const message of waiting) {
+      try {
+        store.readdressMessage(message.id, at, { askerEnded: true });
+      } catch (error) {
+        log(`Inbox launch ${root.launch!.id}: ${message.id} stays with ${from}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    log(`Inbox launch ${root.launch!.id}: its session goes on as ${to} (was ${from})`);
+  };
+
   /** The host's `resume` once; a failure is kept (and the CLI looked at again, for screen 15). */
   const respawn = (root: InboxMessage, host: LaunchHost, forReply: string) => {
     const launch = root.launch!;
@@ -1665,6 +1694,8 @@ ${result.text}`);
       .then(async (result) => {
         if (!result) return;
         startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
+        const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
+        if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
         if (!result.failure) return;
         attempt.failed = result.failure.text;
         // The agent may check trust before a restart too (a scratch folder that became its own repository needs its own).

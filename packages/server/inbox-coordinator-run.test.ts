@@ -130,6 +130,12 @@ describe("start", () => {
     expect(w.started[0]!.body.to).toEqual({ launch: { agent: "mistral-vibe", project_id: "prj_l" } });
   });
 
+  test("starts Oh My Pi too: its own kind, not Pi's (#3443)", async () => {
+    const w = setup();
+    expect((await w.start({ agent: "oh-my-pi" })).status).toBe(200);
+    expect(w.started[0]!.body.to).toEqual({ launch: { agent: "oh-my-pi", project_id: "prj_l" } });
+  });
+
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {
     const w = setup();
     expect((await w.start({ agent: "grok" })).status).toBe(422);
