@@ -25,6 +25,8 @@ let lastCodeViewProps: Record<string, unknown> | null = null;
 const updatedItemIds: string[] = [];
 /** The item CodeView holds now, by id (what it would draw). */
 const heldItems = new Map<string, { id: string; fileDiff?: { hunks: unknown[] } }>();
+/** What the view asked CodeView to scroll to. */
+const scrollTargets: Array<Record<string, unknown>> = [];
 
 const realPierreDiffs = { ...(await import('@pierre/diffs')) };
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
@@ -75,7 +77,9 @@ mock.module('@pierre/diffs/react', () => ({
         return true;
       },
       updateItemId: () => true,
-      scrollTo: () => {},
+      scrollTo: (target: Record<string, unknown>) => {
+        scrollTargets.push(target);
+      },
       setSelectedLines: () => {},
       getSelectedLines: () => null,
       clearSelectedLines: () => {},
@@ -211,10 +215,12 @@ let host: HTMLElement | null = null;
 let headerRoot: Root | null = null;
 let headerHost: HTMLElement | null = null;
 
-async function render(overrides: Props = {}) {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+async function render(overrides: Props = {}, reuseRoot = false) {
+  if (!reuseRoot) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
   await act(async () => {
     root!.render(
       <AllFilesCodeView
@@ -273,6 +279,7 @@ afterEach(async () => {
   host = headerHost = null;
   lastCodeViewProps = null;
   updatedItemIds.length = 0;
+  scrollTargets.length = 0;
   heldItems.clear();
   observers.clear();
   previewHeaderHeight = 0;
@@ -374,6 +381,56 @@ describe.if(hasDom)('a Git LFS image preview hides its pointer diff in all files
     // The objects arrive (a later snapshot): the images show and the pointer goes again.
     await act(async () => reportPreview!(true));
     expect(drawnHunks(lfsFile.path)).toBe(0);
+  });
+
+  test('a card known to fall back draws its pointer diff straight away when it scrolls back in, until the file set changes', async () => {
+    installLayout();
+    let previews = 0;
+    const countingPreview = (props: { onPreviewChange?: (shown: boolean) => void }) => {
+      previews += 1;
+      return renderReportingPreview(props);
+    };
+    const files = [lfsFile, codeFile];
+    await render({ files, renderImagePreview: countingPreview, lfsImagePreviewAvailable: true });
+    await mountHeader(lfsFile.path);
+    await act(async () => reportPreview!(false));
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // Scrolled away and back: the header slot mounts again. No preview (and so
+    // no loading placeholder above the hunks), and the pointer diff stays.
+    if (headerRoot) await act(async () => headerRoot?.unmount());
+    headerHost?.remove();
+    headerRoot = null;
+    headerHost = null;
+    previews = 0;
+    await mountHeader(lfsFile.path);
+    expect(previews).toBe(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).toBeNull();
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // A new file set (a refreshed diff) asks the preview again, pointer hidden from the start.
+    await render({ files: [{ ...lfsFile }, codeFile], renderImagePreview: countingPreview, lfsImagePreviewAvailable: true }, true);
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+    await mountHeader(lfsFile.path);
+    expect(previews).toBeGreaterThan(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).not.toBeNull();
+  });
+
+  test('a search hit in the hidden pointer lines brings the card into view, not a line that is not drawn', async () => {
+    installLayout();
+    const match = { id: 'm1', filePath: lfsFile.path, side: 'addition' as const, lineNumber: 2, text: 'sha256', matchStart: 0, matchEnd: 6, snippet: 'oid sha256' };
+    await render({ files: [lfsFile, codeFile], renderImagePreview: renderReportingPreview, lfsImagePreviewAvailable: true, activeSearchMatch: match });
+    expect(scrollTargets.some((target) => target.type === 'line')).toBe(false);
+    expect(scrollTargets).toContainEqual({ type: 'item', id: lfsFile.path, align: 'start' });
+
+    // Fallen back, the pointer lines are drawn again and the hit scrolls to its line.
+    await mountHeader(lfsFile.path);
+    scrollTargets.length = 0;
+    await act(async () => {
+      reportPreview!(false);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(scrollTargets).toContainEqual({ type: 'line', id: lfsFile.path, lineNumber: 2, side: 'additions', align: 'center' });
   });
 
   test('an old server without the LFS advert keeps the pointer diff and asks the preview nothing', async () => {

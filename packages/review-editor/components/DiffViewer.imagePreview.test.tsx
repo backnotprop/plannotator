@@ -188,6 +188,17 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
   });
 
+  test('a body that fails mid-read settles the card: the pointer source returns instead of loading forever', async () => {
+    const broken = () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('connection reset')); } }), {
+      headers: { 'content-type': 'image/png' },
+    });
+    installFetch(broken);
+    const el = await render(LFS, 'assets/logo.png', true, true);
+    expect(imageRequests).toHaveLength(2);
+    expect(el.querySelector('[aria-label="Loading image"]')).toBeNull();
+    expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
+  });
+
   test('a Before side missing from the LFS cache shows only its line, with no stray label above After', async () => {
     installFetch((side) => side === 'old'
       ? new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415, headers: { 'content-type': 'application/json' } })

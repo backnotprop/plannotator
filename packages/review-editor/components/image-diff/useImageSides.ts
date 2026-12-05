@@ -88,7 +88,12 @@ export function useImageSides(options: { snapshotId?: string; filePath: string; 
             : { state: 'error', error: result.error };
           setStates((prev) => ({ ...prev, [side]: next }));
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          // An abort (the card left, or a newer snapshot took over) has nobody to tell. Any other
+          // rejection (the body failing mid-read) settles as unreachable, so the card never stays loading.
+          if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return;
+          setStates((prev) => ({ ...prev, [side]: { state: 'error', error: { status: 0, reason: 'network' } } }));
+        });
     }
     return () => controller.abort();
   }, [snapshotId, filePath, sidesKey, visible, fetchImpl]);

@@ -245,8 +245,13 @@ describe('image diffs read both sides in each review mode', () => {
         agentCwd: repo,
       });
       stops.push(() => server.stop());
-      const payload = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as { snapshotId: string; lfsImagePreviewSupported?: boolean };
+      const payload = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as { snapshotId: string; lfsImagePreviewSupported?: boolean; imageSizes?: Record<string, unknown> };
       expect(payload.lfsImagePreviewSupported).toBe(true);
+      // The card reserves the pictures' real size before they load, as for any image.
+      const sizes = { old: { bytes: MAIN.length, width: 4, height: 4 }, new: { bytes: BRANCH.length, width: 6, height: 4 } };
+      expect(payload.imageSizes?.['shot.png']).toEqual(sizes);
+      const route = await fetch(`${server.url}/api/review-image-sizes?snapshot=${encodeURIComponent(payload.snapshotId)}`).then((r) => r.json()) as { sizes: Record<string, unknown> };
+      expect(route.sizes['shot.png']).toEqual(sizes);
       expect(await read(server.url, payload.snapshotId, 'old')).toEqual(MAIN);
       expect(await read(server.url, payload.snapshotId, 'new')).toEqual(BRANCH);
       // Read from the local cache: nothing was fetched from the platform.

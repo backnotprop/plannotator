@@ -585,17 +585,47 @@ export interface ReviewImageSideSize {
 
 export type ReviewImageSizes = Record<string, Partial<Record<DiffSide, ReviewImageSideSize>>>;
 
-async function sideSize(request: Pick<ReviewImageRequest, "signal" | "readSide">, entry: PatchFileEntry, side: DiffSide): Promise<ReviewImageSideSize | null> {
+/**
+ * Sizes of Git LFS objects already read and verified (size and SHA-256 against
+ * the pointer) by a `readLfsSide`, by object id: the id names the bytes, so the
+ * answer holds for every later payload and each object is read once. Kept per
+ * reader, so a server passes the same `readLfsSide` for every request of its session.
+ */
+const verifiedLfsSizes = new WeakMap<NonNullable<ReviewImageRequest["readLfsSide"]>, Map<string, ReviewImageSideSize>>();
+const MAX_VERIFIED_LFS_SIZES = 1024;
+
+function sizeOf(bytes: Uint8Array): ReviewImageSideSize {
+  const contentType = sniffImageContentType(bytes);
+  const dims = contentType ? readImageDimensions(bytes, contentType) : null;
+  return { bytes: bytes.byteLength, ...(dims ? { width: dims.width, height: dims.height } : {}) };
+}
+
+async function sideSize(request: Pick<ReviewImageRequest, "signal" | "readSide" | "readLfsSide">, entry: PatchFileEntry, side: DiffSide): Promise<ReviewImageSideSize | null> {
   const sidePath = side === "old" ? entry.oldPath : entry.newPath;
   if (!sidePath) return null;
   try {
     validateFilePath(sidePath);
+    if (entry.lfsPointers) {
+      const pointer = entry.lfsPointers[side];
+      if (!pointer || !request.readLfsSide) return null;
+      if (pointer.size > MAX_REVIEW_IMAGE_PREVIEW_BYTES) return { bytes: pointer.size };
+      let verified = verifiedLfsSizes.get(request.readLfsSide);
+      if (!verified) verifiedLfsSizes.set(request.readLfsSide, (verified = new Map()));
+      const known = verified.get(pointer.oid);
+      if (known) return known;
+      // Only a verified read answers: the reader checks size and SHA-256 before it returns bytes.
+      const read = await request.readLfsSide(pointer, side, entry.newPath ?? sidePath, entry.oldPath, request.signal);
+      if (read.kind === "too-large") return { bytes: read.size };
+      if (read.kind !== "ok") return null;
+      const size = sizeOf(read.bytes);
+      if (verified.size >= MAX_VERIFIED_LFS_SIZES) verified.delete(verified.keys().next().value as string);
+      verified.set(pointer.oid, size);
+      return size;
+    }
     const read = await request.readSide(side, entry.newPath ?? sidePath, entry.oldPath, MAX_REVIEW_IMAGE_PREVIEW_BYTES, request.signal);
     if (read.kind === "too-large") return { bytes: read.size };
     if (read.kind !== "ok") return null;
-    const contentType = sniffImageContentType(read.bytes);
-    const dims = contentType ? readImageDimensions(read.bytes, contentType) : null;
-    return { bytes: read.bytes.byteLength, ...(dims ? { width: dims.width, height: dims.height } : {}) };
+    return sizeOf(read.bytes);
   } catch {
     return null;
   }
@@ -603,12 +633,18 @@ async function sideSize(request: Pick<ReviewImageRequest, "signal" | "readSide">
 
 export const REVIEW_IMAGE_SIZES_BUDGET_MS = 250;
 
-type ReviewImageSizesSource = Pick<ReviewImageRequest, "available" | "patch" | "signal" | "readSide">;
+type ReviewImageSizesSource = Pick<ReviewImageRequest, "available" | "patch" | "signal" | "readSide" | "readLfsSide">;
 
-function eligibleImageEntries(patch: string): PatchFileEntry[] {
+/** A changed Git LFS image the preview would show (not one whose object id stayed the same). */
+const isLfsImageEntry = (entry: PatchFileEntry): boolean =>
+  !!entry.lfsPointers
+  && entry.lfsPointers.old?.oid !== entry.lfsPointers.new?.oid
+  && (isReviewImagePath(entry.newPath) || isReviewImagePath(entry.oldPath));
+
+function eligibleImageEntries(patch: string, lfs: boolean): PatchFileEntry[] {
   return parseDiffToFiles(patch)
     .map((file) => findPatchFileEntry(patch, file.path))
-    .filter((entry): entry is PatchFileEntry => !!entry && !entry.lfsPointers && isEligibleEntry(entry))
+    .filter((entry): entry is PatchFileEntry => !!entry && (entry.lfsPointers ? lfs && isLfsImageEntry(entry) : isEligibleEntry(entry)))
     .slice(0, MAX_REVIEW_IMAGE_SIZE_FILES);
 }
 
@@ -616,7 +652,7 @@ export async function collectReviewImageSizes(source: ReviewImageSizesSource): P
   const sizes: ReviewImageSizes = {};
   if (!source.available) return sizes;
   await Promise.all(
-    eligibleImageEntries(source.patch).map(async (entry) => {
+    eligibleImageEntries(source.patch, !!source.readLfsSide).map(async (entry) => {
       const [old, next] = await Promise.all([sideSize(source, entry, "old"), sideSize(source, entry, "new")]);
       if (old || next) sizes[entry.path] = { ...(old ? { old } : {}), ...(next ? { new: next } : {}) };
     }),
@@ -625,7 +661,7 @@ export async function collectReviewImageSizes(source: ReviewImageSizesSource): P
 }
 
 export async function reviewImageSizesAdvert(source: ReviewImageSizesSource, budgetMs = REVIEW_IMAGE_SIZES_BUDGET_MS): Promise<{ imageSizes?: ReviewImageSizes }> {
-  if (!source.available || eligibleImageEntries(source.patch).length === 0) return {};
+  if (!source.available || eligibleImageEntries(source.patch, !!source.readLfsSide).length === 0) return {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), budgetMs);

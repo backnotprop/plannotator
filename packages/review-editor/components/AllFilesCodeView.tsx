@@ -1377,22 +1377,37 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   }, [itemIdToFile, renderImagePreview, lfsImagePreviewAvailable]);
   const lfsItemIdsRef = useRef(lfsItemIds);
   lfsItemIdsRef.current = lfsItemIds;
-  const [lfsFallbackItemIds, setLfsFallbackItemIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Known per file set and snapshot (a new snapshot's `renderImagePreview`): a
+  // card known to fall back draws its pointer diff straight away when it scrolls
+  // back in, instead of a loading placeholder that then drops. A new file set or
+  // snapshot asks every preview again.
+  const lfsFallbackScope = useMemo(() => ({}), [itemIdToFile, renderImagePreview]);
+  const lfsFallbackScopeRef = useRef(lfsFallbackScope);
+  lfsFallbackScopeRef.current = lfsFallbackScope;
+  const [lfsFallback, setLfsFallback] = useState<{ scope: object; ids: ReadonlySet<string> }>(() => ({ scope: lfsFallbackScope, ids: new Set() }));
+  const lfsFallbackItemIds = useMemo<ReadonlySet<string>>(
+    () => (lfsFallback.scope === lfsFallbackScope ? lfsFallback.ids : new Set()),
+    [lfsFallback, lfsFallbackScope],
+  );
   const lfsPreviewChangeRef = useRef(new Map<string, (shown: boolean) => void>());
   const lfsPreviewChange = useCallback((id: string) => {
     let report = lfsPreviewChangeRef.current.get(id);
     if (!report) {
-      report = (shown: boolean) => setLfsFallbackItemIds((previous) => {
-        if (previous.has(id) === !shown) return previous;
-        const next = new Set(previous);
+      report = (shown: boolean) => setLfsFallback((previous) => {
+        const scope = lfsFallbackScopeRef.current;
+        const ids = previous.scope === scope ? previous.ids : new Set<string>();
+        if (ids.has(id) === !shown) return previous.scope === scope ? previous : { scope, ids };
+        const next = new Set(ids);
         if (shown) next.delete(id);
         else next.add(id);
-        return next;
+        return { scope, ids: next };
       });
       lfsPreviewChangeRef.current.set(id, report);
     }
     return report;
   }, []);
+  const lfsFallbackItemIdsRef = useRef(lfsFallbackItemIds);
+  lfsFallbackItemIdsRef.current = lfsFallbackItemIds;
   // Items drawn without hunks: Markdown/SVG previews and LFS image previews.
   const hunklessItemIds = useMemo(() => {
     if (lfsItemIds.size === 0) return previewItemIds;
@@ -3069,7 +3084,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   // it out from under the editor), so a hit there scrolls, whatever its view.
   const activeMatchItemId = activeSearchMatch != null ? filePathToItemId.get(activeSearchMatch.filePath) ?? '' : '';
   const activeMatchPreviewed = activeSearchMatch != null
-    && previewItemIds.has(activeMatchItemId)
+    && hunklessItemIds.has(activeMatchItemId)
     && activeMatchItemId !== editSession.editingItemId;
 
   useEffect(() => {
@@ -3077,7 +3092,10 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (activeSearchMatch == null) return;
     const itemId = filePathToItemId.get(activeSearchMatch.filePath);
     if (itemId == null) return;
-    if (activeMatchPreviewed) {
+    // A Git LFS image card's pointer lines are hidden under its preview: the hit
+    // brings the card into view rather than scrolling to a line that is not drawn.
+    const hiddenLfsLines = activeMatchPreviewed && !previewItemIdsRef.current.has(itemId);
+    if (activeMatchPreviewed && !hiddenLfsLines) {
       markdownPreviewRef.current?.show(activeSearchMatch.filePath, 'source');
       return;
     }
@@ -3102,7 +3120,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const raf = requestAnimationFrame(() => {
       const viewer = viewerRef.current;
       if (viewer == null) return;
-      viewer.scrollTo({ type: 'line', id: itemId, lineNumber, side, align: 'center' });
+      if (hiddenLfsLines) viewer.scrollTo({ type: 'item', id: itemId, align: 'start' });
+      else viewer.scrollTo({ type: 'line', id: itemId, lineNumber, side, align: 'center' });
     });
     return () => cancelAnimationFrame(raf);
   }, [activeSearchMatch, filePathToItemId, isActive, syncAllCollapsedMirror, reportFileCollapsed, activeMatchPreviewed]);
@@ -4231,7 +4250,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const fileHeaderInputs = useMemo(
     () => ({}),
     [
-      itemIdToFilePath, itemIdToFile, markdownPreview, previewItemIds, fileCommentsByPath, renderImagePreview, lfsImagePreviewAvailable, editEnabled,
+      itemIdToFilePath, itemIdToFile, markdownPreview, previewItemIds, fileCommentsByPath, renderImagePreview, lfsImagePreviewAvailable, lfsFallbackItemIds, editEnabled,
       editSession.editingItemId, measuredHeaderItemIds, compactTouchLayout, headerKeepsFolder, readOnly, commentOnly, fileOpenIn,
       viewedFiles, generatedFiles, onToggleViewed, showViewedControls, stagedFiles, stagingFile, onStage, canStagePath,
       canStageFiles, showStageControls, stageError, onAddFileCommentForFile, hostFileNotesByPath, renderPackageChanges,
@@ -4264,17 +4283,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const isBinaryNotice = !isOversizedStub && isContentlessBinaryPatch(file.patch);
     const notice = isOversizedStub || isBinaryNotice ? null : changeNotice(file.patch);
     const remeasure = () => refreshItem(item.id);
-    const imagePreview = !collapsed && renderImagePreview && isImagePreviewCandidate(file.patch, file.path, file.oldPath, lfsImagePreviewAvailable)
-      ? renderImagePreview({
+    const imageFallback = isOversizedStub
+      ? <OversizedFileNotice onHeightChange={remeasure} />
+      : isBinaryNotice ? <BinaryFileNotice onHeightChange={remeasure} /> : null;
+    const imagePreview = collapsed || !renderImagePreview || !isImagePreviewCandidate(file.patch, file.path, file.oldPath, lfsImagePreviewAvailable)
+      ? null
+      // Already known to fall back in this snapshot: no placeholder flashing above the pointer diff again.
+      : lfsFallbackItemIdsRef.current.has(item.id)
+        ? imageFallback
+        : renderImagePreview({
           file,
-          fallback: isOversizedStub
-            ? <OversizedFileNotice onHeightChange={remeasure} />
-            : isBinaryNotice ? <BinaryFileNotice onHeightChange={remeasure} /> : null,
+          fallback: imageFallback,
           tooLargeFallback: isOversizedStub ? <OversizedFileNotice onHeightChange={remeasure} /> : undefined,
           onHeightChange: remeasure,
           ...(lfsItemIdsRef.current.has(item.id) ? { onPreviewChange: lfsPreviewChange(item.id) } : {}),
-        })
-      : null;
+        });
     // Edit-to-suggestion affordance (flag-gated). Slot portals republish on
     // updateItem BEFORE React commits state, so read the session's refs.
     const isEditingThis = editEnabled && editSession.editingItemIdRef.current === item.id;

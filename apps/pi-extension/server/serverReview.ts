@@ -1997,11 +1997,16 @@ export async function startReviewServer(options: {
 		const sources = await resolveDiffSideSources(reviewRuntime, currentDiffType as DiffType, currentBase, filePath, oldPath, options.gitContext?.cwd);
 		return readLocalLfsImage({ cwd: sources?.cwd ?? options.gitContext?.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
 	};
+	// One function for the session: the image sizes keep the LFS objects it verified by it.
+	const readLfsSide: Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"] = lfsImagePreviewSupported
+		? (pointer, side, path, oldPath, signal) => runImageRead(() => readReviewLfs(pointer, side, path, oldPath, signal), signal)
+		: undefined;
 	const imageSizesAdvert = (patch: string) =>
 		reviewImageSizesAdvert({
 			available: imagePreviewSupported,
 			patch,
 			readSide: (side, filePath, oldPath, maxBytes, signal) => runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
+			readLfsSide,
 		});
 	const sourceKindAdvert = isStaticPatchMode
 		? ({ sourceKind: "patch" } as const)
@@ -3663,6 +3668,7 @@ export async function startReviewServer(options: {
 				patch: currentPatch,
 				isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
 				signal: requestAbort.signal,
+				readLfsSide,
 				readSide: (side, filePath, oldPath, maxBytes, signal) =>
 					runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
 			});
@@ -3686,8 +3692,7 @@ export async function startReviewServer(options: {
 				patch: currentPatch,
 				isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
 				signal: requestAbort.signal,
-				readLfsSide: lfsImagePreviewSupported ? (pointer, side, path, oldPath, signal) =>
-					runImageRead(() => readReviewLfs(pointer, side, path, oldPath, signal), signal) : undefined,
+				readLfsSide,
 				readSide: (side, filePath, oldPath, maxBytes, signal) =>
 					runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
 			});
