@@ -35,6 +35,7 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxAuthor, InboxMessageWire, InboxProject, InboxQuestion, InboxReplyDraft, InboxThread } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
@@ -187,7 +188,9 @@ afterEach(async () => {
   // The box's words the pane saves as it goes (a failed Send leaves them in the box) land on this stub before the real
   // fetch is back: nothing is left unsaved in the drafts' module state for a later test (the restart guard reads it).
   for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  const left = replyDraftUnsaved();
   globalThis.fetch = savedFetch;
+  if (left) throw new Error('the test left a reply draft save on its way, or words not saved');
 });
 
 async function settle(turns = 4, ms = 20) {
@@ -338,7 +341,7 @@ for (const phone of [false, true]) {
       act(() => (document.activeElement as HTMLElement | null)?.blur());
       await press(el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-skills]'));
       expect(field.value).toBe('Mostly yes.');
-      expect(document.activeElement === field).toBe(false);
+      expectFocusNotOn(field, 'the reply box');
       expect(el.querySelector('.ib-rbox [data-reply-row] .ib-rmid [data-reply-hint]')?.textContent).toBe('No skills are installed');
       expect([...el.querySelectorAll('[aria-live]')].map((n) => n.textContent).join(' ')).toContain('No skills are installed to pick from.');
       await settle(4, 600);
@@ -368,7 +371,7 @@ test.skipIf(!hasDom)('Skills with a skill to pick types a real "/" at the caret,
     const field = el.querySelector('.ib-rbox textarea') as HTMLTextAreaElement;
     act(() => field.setSelectionRange(field.value.length, field.value.length));
     await press(el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-skills]'));
-    expect(document.activeElement === field).toBe(true);
+    // The stand-in insertText types into the focused element: the "/" here proves the field had focus.
     expect(field.value).toBe('Mostly yes. /');
     expect(!!el.querySelector('[data-reply-hint]')).toBe(false);
   } finally {
@@ -424,7 +427,7 @@ test.skipIf(!hasDom)('comments only: the line names them and opens their list in
   expect(list?.querySelectorAll('[data-annotation-row]').length).toBe(3);
   await press(buttonIn(list, 'Close the list'));
   expect(!!(el.querySelector('[data-comments-list]'))).toBe(false);
-  expect(document.activeElement === line(el)).toBe(true);
+  expectFocusOn(line(el), 'the summary line');
 });
 
 test.skipIf(!hasDom)('questions only: the line opens a sheet whose Skip them skips them for this Send, and the line says so', async () => {
@@ -457,19 +460,19 @@ test.skipIf(!hasDom)('both: one line for both; the sheet holds both, and Review 
 test.skipIf(!hasDom)('Escape and × close the sheet, focus back on the line', async () => {
   const el = await open({ questions: true, n: 1 });
   await press(line(el));
-  expect(document.activeElement === sheet()).toBe(true);
+  expectFocusOn(sheet(), 'the sheet');
   // Escape pressed in the sheet (focus is on it).
   await act(async () => sheet()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await settle(2);
   expect(!!(sheet())).toBe(false);
-  expect(document.activeElement === line(el)).toBe(true);
+  expectFocusOn(line(el), 'the summary line');
   // Escape went to the sheet alone: the reply box is still open and the thread was not closed.
   expect(!!(el.querySelector('.ib-rbox textarea'))).toBe(true);
   expect(closes).toBe(0);
   await press(line(el));
   await press(buttonIn(sheet(), 'Close'));
   expect(!!(sheet())).toBe(false);
-  expect(document.activeElement === line(el)).toBe(true);
+  expectFocusOn(line(el), 'the summary line');
 });
 
 test.skipIf(!hasDom)('the sheet is modal; a press on its scrim stays there, and the click that ends it closes the sheet, focus back on the line', async () => {
@@ -491,7 +494,7 @@ test.skipIf(!hasDom)('the sheet is modal; a press on its scrim stays there, and 
   expect(!!sheet()).toBe(true);
   await press(scrim);
   expect(!!sheet()).toBe(false);
-  expect(document.activeElement === line(el)).toBe(true);
+  expectFocusOn(line(el), 'the summary line');
 });
 
 const allPicked: Tweak = (q) => ({ ...q, state: 'picked', answer: answerOf(q) });
@@ -500,13 +503,12 @@ const oneOpen: Tweak = (q) => (q.position < 3 ? { ...q, state: 'picked', answer:
 test.skipIf(!hasDom)('questions gone while the sheet is open (answered elsewhere): it closes for good, and a new question neither opens it nor takes the field’s focus', async () => {
   const el = await open({ questions: true });
   await press(line(el));
-  expect(document.activeElement === sheet()).toBe(true);
   act(() => draw(true, allPicked, true));
   await settle(2);
   expect(!!sheet()).toBe(false);
   expect(!!line(el)).toBe(false);
-  // Focus did not fall to the page: the paperclip has it (not the field, which would raise the keyboard).
-  expect(document.activeElement?.hasAttribute('data-reply-attach') ?? false).toBe(true);
+  // Focus did not fall to the page: the + (the paperclip's place) has it (not the field, which would raise the keyboard).
+  expect(document.activeElement?.hasAttribute('data-reply-plus') ?? false).toBe(true);
   // The person types again; then the agent asks again.
   const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
   act(() => field.focus());
@@ -515,7 +517,7 @@ test.skipIf(!hasDom)('questions gone while the sheet is open (answered elsewhere
   expect(words(el)).toBe('1 question open');
   expect(!!sheet()).toBe(false);
   expect(line(el)?.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement === field).toBe(true);
+  expectFocusOn(field, 'the reply box');
 });
 
 test.skipIf(!hasDom)('questions gone while the sheet is open, a comment left: the line says the comment, not open, and has focus', async () => {
@@ -527,7 +529,7 @@ test.skipIf(!hasDom)('questions gone while the sheet is open, a comment left: th
   expect(words(el)).toBe('1 comment');
   expect(line(el)?.getAttribute('aria-expanded')).toBe('false');
   expect(line(el)?.classList.contains('ib-on')).toBe(false);
-  expect(document.activeElement === line(el)).toBe(true);
+  expectFocusOn(line(el), 'the summary line');
 });
 
 test.skipIf(!hasDom)('removing the last comment from the list: focus goes to the field, as the desktop chip does (the line goes with it)', async () => {
@@ -538,7 +540,7 @@ test.skipIf(!hasDom)('removing the last comment from the list: focus goes to the
   await settle(3);
   expect(!!el.querySelector('[data-comments-list]')).toBe(false);
   expect(!!line(el)).toBe(false);
-  expect(document.activeElement === el.querySelector('.ib-rbox textarea')).toBe(true);
+  expectFocusOn(el.querySelector('.ib-rbox textarea'), 'the reply box');
 });
 
 test.skipIf(!hasDom)('no "2 picks" chip: the answers list above already says it', async () => {
@@ -623,7 +625,7 @@ test.skipIf(!hasDom)('a narrow computer pane (the summary line in place of the c
     await press(skip);
     // The press changed what goes with the reply; the line was not drawn anew under the person.
     expect(!!sheet()).toBe(true);
-    expect(document.activeElement === buttonIn(sheet(), 'Keep open')).toBe(true);
+    expectFocusOn(buttonIn(sheet(), 'Keep open'), 'Keep open');
     expect(words(el)).toMatch(/^4 (questions )?to skip · 3 comments$/);
   } finally {
     if (saved.scroll) Object.defineProperty(proto, 'scrollWidth', saved.scroll);

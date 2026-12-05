@@ -2,8 +2,9 @@
  * The routines, read once and shared by the page, the list rows and a thread's foot: this computer's and every linked
  * computer's that takes them (the merged read, client.ts). Read while Routines are on here or a linked computer takes
  * them, and something shows them; read again on a `scheduled` record, a run or skip line, a launch's run line moving
- * while the page is open or a run is under way (a run's end is only that), any record of a linked computer while the
- * page is open, a reconnect, and the window shown again while a run is under way (CONTRACT.md section 4).
+ * while the page is open, a run is under way (a run's end is only that) or one was just seen ending, any record of a
+ * linked computer while the page is open, a reconnect, and the window shown again while a run is under way
+ * (CONTRACT.md section 4).
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
@@ -74,7 +75,9 @@ export function readScheduled(): Promise<void> {
   reading = scheduledApi.list().then(
     (answer) => {
       const computers = answer.computers ?? [];
-      emit({ rows: lastKnownRows(answer.scheduled, computers), launchOn: answer.launch_on, computers, error: null, version: snap.version + 1 });
+      const rows = lastKnownRows(answer.scheduled, computers);
+      if (snap.rows?.some((row) => row.state === 'running' && !rows.some((r) => r.id === row.id && r.state === 'running'))) endSeenAt = Date.now();
+      emit({ rows, launchOn: answer.launch_on, computers, error: null, version: snap.version + 1 });
     },
     (error: unknown) => emit({ error: error instanceof Error ? error.message : String(error) }),
   );
@@ -110,13 +113,23 @@ onLinkedMachinesListed(readFirst);
 const anyRunning = () => !!snap.rows?.some((row) => row.state === 'running');
 
 /**
+ * When a read last found a run that was under way ended. A run can read ended for a moment and then go on (its
+ * session's state said idle and then busy again): its line moving back is only a `deliveries` frame too, so the window
+ * keeps reading on those for RUN_END_SETTLE_MS after it saw a run end, or it would keep the end it read.
+ */
+let endSeenAt = Number.NEGATIVE_INFINITY;
+const RUN_END_SETTLE_MS = 10_000;
+const runEndedLately = () => Date.now() - endSeenAt < RUN_END_SETTLE_MS;
+
+/**
  * From the event stream (eventFrames.ts): `null` is a `deliveries` frame, `'connect'` a (re)connect's `hello`. A run
- * ending moves only its launch's run line, so `deliveries` reads again while the page is open or a run is under way
- * (a list row's Running, a thread's foot); a reconnect reads again, as nothing replays a `deliveries` it missed.
+ * ending moves only its launch's run line, so `deliveries` reads again while the page is open, a run is under way
+ * (a list row's Running, a thread's foot) or one was just seen ending; a reconnect reads again, as nothing replays a
+ * `deliveries` it missed.
  */
 export function scheduledFrame(event: InboxEvent | null | 'connect'): void {
   if (!wanted() || listeners.size === 0) return;
-  if (event === 'connect' || (event === null ? pages > 0 || anyRunning() : event.kind === 'scheduled' || (event.kind === 'message' && !!(event.message.scheduled_run || event.message.scheduled_change)))) void readScheduled();
+  if (event === 'connect' || (event === null ? pages > 0 || anyRunning() || runEndedLately() : event.kind === 'scheduled' || (event.kind === 'message' && !!(event.message.scheduled_run || event.message.scheduled_change)))) void readScheduled();
 }
 
 /** The window shown again (a wake, a tab brought back): a run under way may have ended unheard meanwhile. */
@@ -197,5 +210,6 @@ export function resetScheduledForTests(rows: readonly InboxScheduledRow[] | null
   reading = null;
   again = false;
   pages = 0;
+  endSeenAt = Number.NEGATIVE_INFINITY;
   snap = { ...EMPTY, on: isOn, rows, computers };
 }

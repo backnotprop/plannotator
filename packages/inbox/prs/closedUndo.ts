@@ -15,6 +15,17 @@
 import { useSyncExternalStore } from 'react';
 import { INBOX_PULL_REOPEN_WINDOW_MS, type InboxPull } from '@plannotator/core/inbox-types';
 
+/**
+ * What a Close takes with it, read before it closed: the server forgets a closed PR's docket place and Reviewed mark
+ * at its next read, so Undo puts them back after it reopens (bulkActions.ts `restoreClosedMarks`).
+ */
+export interface ClosedMarks {
+  /** The PRs that were in the docket. */
+  docket: readonly string[];
+  /** The PRs that were marked reviewed, each at the commit it was marked at. */
+  reviewed: readonly { key: string; sha: string | null }[];
+}
+
 export interface ClosedBatch {
   id: number;
   /** When the server's window for this Close ends (ms since the epoch). */
@@ -25,6 +36,8 @@ export interface ClosedBatch {
   repos: Readonly<Record<string, string>>;
   /** The window ended: no Undo any more; the words wait for `dropEnded`. */
   ended?: boolean;
+  /** What the Close took that Undo puts back. */
+  marks?: ClosedMarks;
 }
 
 let batches: readonly ClosedBatch[] = [];
@@ -45,8 +58,8 @@ function publish(next: readonly ClosedBatch[]): void {
 }
 
 /** A Close went: keep it from `closedAt` (its first PR's close) for the server's window. */
-export function keepClosed(pulls: readonly InboxPull[], closedAt: number, repos: Readonly<Record<string, string>>): ClosedBatch {
-  const batch = { id: nextId++, until: closedAt + INBOX_PULL_REOPEN_WINDOW_MS, pulls, repos };
+export function keepClosed(pulls: readonly InboxPull[], closedAt: number, repos: Readonly<Record<string, string>>, marks?: ClosedMarks): ClosedBatch {
+  const batch = { id: nextId++, until: closedAt + INBOX_PULL_REOPEN_WINDOW_MS, pulls, repos, ...(marks ? { marks } : {}) };
   publish([batch, ...batches]);
   return batch;
 }

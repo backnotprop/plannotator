@@ -10,7 +10,7 @@ import {
  * host serves itself (the Inbox's review skills, while Code review is on):
  * human-only, with no folder on disk; its instructions are the host's text.
  */
-export type SkillRootId = 'claude' | 'codex' | 'universal' | 'plannotator';
+export type SkillRootId = 'claude' | 'codex' | 'opencode' | 'gemini' | 'qwen' | 'universal' | 'plannotator';
 
 export interface SkillCatalogEntry {
   name: string;

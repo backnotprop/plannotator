@@ -5,16 +5,23 @@ export interface FakeOpenCodeLaunchState {
   version?: string;
   plugin?: { version: string; status?: "active" | "failed"; error?: string } | null;
   models?: { providerID: string; id: string; variants: string[] }[];
-  /** The model OpenCode starts on (`GET /api/model/default` from `--standalone api`); absent, that read fails. */
+  /** The model OpenCode starts on (`GET /api/model/default`); absent, the first model. */
   defaultModel?: { providerID: string; id: string };
-  /** `exit`: the model list read (`--standalone api GET /api/model`) ends with an error, as a broken config does. */
+  /** `exit`: the server ends with an error when the model list is asked, as a broken config does. */
   listFails?: "exit";
+  /** How long after it starts a server lists its plugins, models, agents and default (before: none), as a real one. */
+  loadMs?: number;
   /** OpenCode's own agents (`GET /api/agent`); absent, that read fails, as an OpenCode that can't list them. */
   agents?: { id: string; mode: "primary" | "subagent" | "all"; hidden: boolean }[];
   failTurn?: string | null;
   turnMs?: number;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
+  /**
+   * `POST /api/session` refused with this status and body (raw text when a string, else JSON); `{HOME}` and
+   * `{PASSWORD}` in it become the server's HOME and its own password, as an error that quotes them would.
+   */
+  sessionRefusal?: { status: number; body: unknown };
 }
 
 export type FakeOpenCodeLaunchCall =
@@ -48,20 +55,23 @@ const models = () => (state().models || [
   { providerID: "opencode", id: "flint-40b-free", variants: ["low", "medium", "high", "xhigh", "max"] },
   { providerID: "opencode", id: "big-pickle", variants: [] },
 ]).map((m) => ({ id: m.id, modelID: m.id, providerID: m.providerID, name: m.id, enabled: true, variants: m.variants.map((v) => ({ id: v, settings: { reasoningEffort: v } })) }));
-if (args[0] === "--standalone" && args[1] === "api") {
+// A one-shot read (--standalone api GET), as the real OpenCode 2 answers it: its private server answers before its
+// providers have loaded, so no model, no agent and no default, every time.
+if (args.includes("--standalone") && args.includes("api")) {
   log({ event: "cli", argv: args });
-  if (args[2] === "GET" && args[3] === "/api/model" && s0.listFails === "exit") { process.stderr.write("Error: the config could not be read\n"); process.exit(1); }
-  if (args[2] === "GET" && args[3] === "/api/model/default" && s0.defaultModel) { process.stdout.write(JSON.stringify({ data: s0.defaultModel })); process.exit(0); }
-  if (args[2] === "GET" && args[3] === "/api/model") { process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: models() })); process.exit(0); }
-  if (args[2] === "GET" && args[3] === "/api/agent" && s0.agents) { process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: s0.agents })); process.exit(0); }
-  process.exit(1);
+  process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: args.includes("/api/model/default") ? null : [] }));
+  process.exit(0);
 }
 if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const port = Number(args[args.indexOf("--port") + 1]);
 const env = {};
 for (const name of ["HOME", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_INBOX_LAUNCHED", "PLANNOTATOR_INBOX_LAUNCHED_SESSION", "LOGIN_ONLY", "OPENCODE"]) if (process.env[name] !== undefined) env[name] = process.env[name];
-log({ event: "start", argv: args, cwd: process.cwd(), env });
+// A server the Inbox starts only to read OpenCode's lists (no PLANNOTATOR_* name): "list", never a session's "start".
+log({ event: process.env.PLANNOTATOR_INBOX_LAUNCHED === undefined ? "list" : "start", argv: args, cwd: process.cwd(), env });
+// As a real OpenCode serve: no model, no agent and no plugin listed until its plugins have loaded (loadMs after start).
+const bootedAt = Date.now();
+const loaded = () => Date.now() - bootedAt >= (s0.loadMs ?? 400);
 const auth = "Basic " + Buffer.from("opencode:" + process.env.OPENCODE_SERVER_PASSWORD).toString("base64");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const streams = new Set();
@@ -142,11 +152,31 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/api/event") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: " + JSON.stringify({ type: "server.connected", data: {} }) + "\n\n"); streams.add(res); req.on("close", () => streams.delete(res)); return; }
   if (url.pathname === "/api/plugin") {
     const plugin = now.plugin === undefined ? { version: "0.0.0-dev" } : now.plugin;
-    return send(200, { data: plugin ? [{ id: "plannotator", source: { type: "package", version: plugin.version }, state: { status: plugin.status || "active", error: plugin.error } }] : [] });
+    if (!loaded()) return send(200, { data: [] });
+    return send(200, { data: [{ id: "opencode.agent", state: { status: "active" } }, ...(plugin ? [{ id: "plannotator", source: { type: "package", version: plugin.version }, state: { status: plugin.status || "active", error: plugin.error } }] : [])] });
   }
-  if (url.pathname === "/api/model/default") { const m = models()[0]; return send(200, { data: m }); }
+  if (url.pathname === "/api/model" && req.method === "GET") {
+    if (now.listFails === "exit") { process.stderr.write("Error: the config could not be read\n"); process.exit(1); }
+    return send(200, { location: { directory: process.cwd() }, data: loaded() ? models() : [] });
+  }
+  if (url.pathname === "/api/agent" && req.method === "GET") {
+    if (!now.agents) return send(500, { _tag: "AgentListError" });
+    return send(200, { location: { directory: process.cwd() }, data: loaded() ? now.agents : [] });
+  }
+  if (url.pathname === "/api/model/default") {
+    if (!loaded()) return send(200, { data: null });
+    if (now.defaultModel) return send(200, { data: now.defaultModel });
+    // A list read's server with no default set says it has none; a session's starts on the first model.
+    if (process.env.PLANNOTATOR_INBOX_LAUNCHED === undefined) return send(500, { _tag: "NoDefaultModel" });
+    const m = models()[0]; return send(200, { data: m });
+  }
   if (url.pathname === "/api/session" && req.method === "POST") {
     if (now.sessionMs) await new Promise((r) => setTimeout(r, now.sessionMs));
+    if (now.sessionRefusal) {
+      const raw = typeof now.sessionRefusal.body === "string" ? now.sessionRefusal.body : JSON.stringify(now.sessionRefusal.body);
+      res.writeHead(now.sessionRefusal.status, { "content-type": typeof now.sessionRefusal.body === "string" ? "text/plain" : "application/json" });
+      return res.end(raw.split("{HOME}").join(process.env.HOME || "").split("{PASSWORD}").join(process.env.OPENCODE_SERVER_PASSWORD || ""));
+    }
     const id = "ses_" + Math.random().toString(36).slice(2, 14);
     sessions.set(id, { busy: false, model: body && body.model });
     emit("session.created", { sessionID: id, location: body && body.location });

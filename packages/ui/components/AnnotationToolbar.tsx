@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import { AnnotationType } from "../types";
 import { createPortal } from "react-dom";
+import { countToolbarAction } from "../utils/usageCount";
 import { useDismissOnOutsideAndEscape } from "../hooks/useDismissOnOutsideAndEscape";
 import { type QuickLabel, getQuickLabels, quickLabelIndexForDigit, THUMBS_UP_LABEL } from "../utils/quickLabels";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -88,6 +89,14 @@ interface AnnotationToolbarProps {
    */
   showDelete?: boolean;
   /**
+   * Opt-in (the Viewer's `commentsReadOnly`): nothing on the toolbar makes or
+   * starts an annotation. No Delete, Comment, quick labels or 👍, no
+   * type-to-comment and no Alt+digit labels; Copy, the host's
+   * `selectionActions` and `onSide`, and Cancel stay. With nothing but Cancel
+   * left it is not drawn. Absent → unchanged.
+   */
+  commentsReadOnly?: boolean;
+  /**
    * Opt-in host capability: the host's own commands for this selection,
    * rendered as ONE wand button (`data-selection-actions`) that opens the
    * package's dropdown below it. Selecting an item calls `onSelect` with the
@@ -169,6 +178,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   getRichCopy,
   commentOnly = false,
   showDelete,
+  commentsReadOnly = false,
   hideCopyButton = false,
   touchAnchorRect,
   touchSide,
@@ -217,6 +227,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   }, []);
 
   const handleCopy = async () => {
+    countToolbarAction('copy');
     let textToCopy = copyText;
     if (!textToCopy) {
       const codeEl = element.querySelector('code');
@@ -232,6 +243,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
     setRichCopied(false);
     const build = getRichCopy;
     if (!build) return;
+    countToolbarAction('copy');
     const fallback = copyText || element.querySelector('code')?.textContent || element.textContent || '';
     const result = await copyRichSelection(build, fallback);
     const current = richCopySelectionRef.current;
@@ -363,6 +375,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         onClose();
         return;
       }
+      // Nothing a key does here makes or starts an annotation.
+      if (commentsReadOnly) return;
 
       // Alt+N applies quick label (picker closed). Comment-only surfaces
       // suppress this path: their only label affordance is the 👍 button.
@@ -395,7 +409,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
       window.removeEventListener("keydown", handleKeyDown);
       releaseCapture();
     };
-  }, [onClose, onRequestComment, onQuickLabel, quickLabels, quickLabelsOpen, selectionActionsOpen, commentOnly, quickLabelsEnabled]);
+  }, [onClose, onRequestComment, onQuickLabel, quickLabels, quickLabelsOpen, selectionActionsOpen, commentOnly, quickLabelsEnabled, commentsReadOnly]);
 
   useDismissOnOutsideAndEscape({
     enabled: !quickLabelsOpen && !selectionActionsOpen,
@@ -404,6 +418,10 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   });
 
   if (!position) return null;
+
+  const showCopy = !hideCopyButton || !!getRichCopy;
+  // `commentsReadOnly` with no Copy and no host action: Cancel alone is no toolbar.
+  if (commentsReadOnly && !showCopy && !hasSelectionActions && !onSide) return null;
 
   const handleTypeSelect = (type: AnnotationType) => {
     if (type === AnnotationType.DELETION) {
@@ -458,7 +476,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
         }
       `}</style>
       <div data-pn-annotation-toolbar-row="true" className="flex items-center p-1 gap-0.5">
-        {(!hideCopyButton || getRichCopy) && (
+        {showCopy && (
           <>
             {getRichCopy ? (
               // One Copy button: rich text (text/html plus text/plain) where
@@ -480,10 +498,11 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 className={copied ? "text-success" : "text-muted-foreground hover:bg-muted hover:text-foreground"}
               />
             )}
-            <div className="w-px h-5 bg-border mx-0.5" />
+            {/* Copy-only: the divider before Cancel follows; one is enough. */}
+            {(!commentsReadOnly || hasSelectionActions) && <div className="w-px h-5 bg-border mx-0.5" />}
           </>
         )}
-        {(showDelete ?? !commentOnly) && (
+        {!commentsReadOnly && (showDelete ?? !commentOnly) && (
           <ToolbarButton
             onClick={() => handleTypeSelect(AnnotationType.DELETION)}
             icon={<TrashIcon />}
@@ -491,12 +510,14 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             className="text-destructive hover:bg-destructive/10"
           />
         )}
-        <ToolbarButton
-          onClick={() => handleTypeSelect(AnnotationType.COMMENT)}
-          icon={<CommentIcon />}
-          label="Comment"
-          className="text-annotation-comment hover:bg-annotation-comment/10"
-        />
+        {!commentsReadOnly && (
+          <ToolbarButton
+            onClick={() => handleTypeSelect(AnnotationType.COMMENT)}
+            icon={<CommentIcon />}
+            label="Comment"
+            className="text-annotation-comment hover:bg-annotation-comment/10"
+          />
+        )}
         {hasSelectionActions && (
           <ToolbarButton
             ref={actionsButtonRef}
@@ -525,7 +546,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
             onDismiss={() => setShowSelectionActions(false)}
           />
         )}
-        {onQuickLabel && (
+        {onQuickLabel && !commentsReadOnly && (
           <>
             {!commentOnly && quickLabelsEnabled && (
               <ToolbarButton

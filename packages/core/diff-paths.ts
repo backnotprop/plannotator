@@ -26,7 +26,8 @@ const C_ESCAPES: Record<string, number> = {
 export function unquoteGitPath(value: string): string {
   if (!value.startsWith('"') || !value.endsWith('"')) return value;
   const inner = value.slice(1, -1);
-  const decoder = new TextDecoder();
+  // The bytes are part of a filename, so a leading U+FEFF is literal text.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   let out = "";
   let pendingBytes: number[] = [];
   const flush = (): void => {
@@ -82,14 +83,13 @@ export function quoteGitPath(value: string): string {
   return JSON.stringify(value);
 }
 
-function stripUnquotedPathMetadata(token: string): string {
-  if (token.startsWith('"')) return token;
+function stripPathMetadata(token: string): string {
   const tabIndex = token.indexOf("\t");
   return tabIndex === -1 ? token : token.slice(0, tabIndex);
 }
 
 export function parsePatchPathToken(token: string, side: "a" | "b"): string | null {
-  const pathToken = stripUnquotedPathMetadata(token);
+  const pathToken = stripPathMetadata(token);
   if (pathToken === "/dev/null") return "/dev/null";
   const unquoted = unquoteGitPath(pathToken);
   const prefix = `${side}/`;
@@ -140,6 +140,13 @@ export function parseDiffGitHeader(header: string): DiffPathPair {
         newPath: newPath && newPath !== "/dev/null" ? newPath : undefined,
       };
     }
+  }
+
+  // Like git apply: when both sides name the same path, split the header at its
+  // middle, so a path containing " b/" is not cut at that inner " b/".
+  const half = (rest.length - 1) / 2;
+  if (Number.isInteger(half) && rest.startsWith("a/") && rest.slice(half, half + 3) === " b/" && rest.slice(2, half) === rest.slice(half + 3)) {
+    return { oldPath: rest.slice(2, half), newPath: rest.slice(2, half) };
   }
 
   const match = header.match(/^diff --git a\/(.+) b\/(.+)$/);

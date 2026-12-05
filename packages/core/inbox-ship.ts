@@ -8,6 +8,7 @@
 import { inboxPullLabel, inboxPullRefOfKey, type InboxPull, type InboxPullChecks, type InboxPullPlatform, type InboxPullReview } from "./inbox-pulls";
 import { authorOf, forkWords, pullTitleLine, pullUrl, safeBranch } from "./inbox-pull-handoff";
 import { SHIP_INSTRUCTION, SHIP_NOTE_WAKE_INSTRUCTION, shipWakeLines } from "./inbox-ship-words";
+import { clockTime, monthDay } from "./inbox-format";
 
 export type InboxShipState = "shipping" | "stuck" | "merged" | "stopped";
 
@@ -344,18 +345,19 @@ export function shipStuckCheck(fails: Readonly<Record<string, string[]>>): strin
 export const shipPullName = (ship: Pick<InboxShip, "number">) => `#${ship.number}`;
 
 /** The row's words (the person's): stuck's and merged's; shipping says nothing, the water does. */
-export function shipRowWords(ship: Pick<InboxShip, "state" | "reason" | "merged_at">, now: Date = new Date()): string | null {
+export function shipRowWords(ship: Pick<InboxShip, "state" | "reason" | "merged_at">, now: Date = new Date(), locale?: string): string | null {
   if (ship.state === "stuck") return `Stuck: ${ship.reason ?? "needs you"}`;
-  if (ship.state === "merged" && ship.merged_at) return `Merged ${shipTimeWords(ship.merged_at, now)}`;
+  if (ship.state === "merged" && ship.merged_at) return `Merged ${shipTimeWords(ship.merged_at, now, locale)}`;
   return null;
 }
 
 /** "2:47 PM" today, else "Nov 24". */
-export function shipTimeWords(iso: string, now: Date = new Date()): string {
+export function shipTimeWords(iso: string, now: Date = new Date(), locale?: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   const today = at.toDateString() === now.toDateString();
-  return today ? at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  // The window's row and ship log only (the person's locale); no agent reads it.
+  return today ? clockTime(at, locale) : monthDay(at, locale);
 }
 
 /** A merged ship shows on its row this long, then the row is as it was. */

@@ -22,8 +22,10 @@ import type { CodeFileAnnotationInput } from '@plannotator/ui/components/CodeFil
 import type { ChangedFileView } from '../components/FileViewSwitch';
 import type { DiagramEngineUrls } from '../utils/diagramEngineContract';
 import type { SemDiffClient } from '../semDiff/semDiffClient';
+import type { SemanticChoices } from '../semDiff/semanticChoices';
 import type { PowerUpConfig, PowerUpStatus } from '../semDiff/powerUp';
 import type { AllFilesLineTarget } from '../components/AllFilesCodeView';
+import type { GuideRevealLines, GuideRevealTarget } from '@plannotator/guide-viewer/host';
 
 /** One-shot request to open the native code-annotation composer on a source range. */
 export interface LineAnnotationComposeRequest {
@@ -109,6 +111,8 @@ export interface ReviewState {
    *  such fence; absent, they show as code. */
   diagramEngine?: DiagramEngineUrls | null;
   semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared by All changes and the file's own tab. */
+  semanticChoices?: SemanticChoices;
   powerUp?: PowerUpConfig;
   onPowerUpStatus?: (status: PowerUpStatus) => void;
   rejectPowerUpLink?: (candidateId: string) => void;
@@ -253,13 +257,14 @@ export interface ReviewState {
    *  card opens and its section CodeView expands + scrolls to the virtualized
    *  file item. Cleared when the guide closes so a reopen doesn't replay the
    *  last reveal. */
-  guideRevealFile?: { path: string; token: number } | null;
+  guideRevealFile?: GuideRevealTarget | null;
   /** Sets guideRevealFile with a fresh token. Entry point for jumps that
-   *  originate INSIDE the guide (section file chips) so they get the same
+   *  originate INSIDE the guide (section file chips, `code:` links with their
+   *  `#L` lines) so they get the same
    *  expand-focus-scroll treatment as the sidebar paths above — a direct
    *  scrollIntoView would land on a bare header when the target diff is
    *  collapsed (marked viewed). */
-  onGuideRevealFile?: (filePath: string) => void;
+  onGuideRevealFile?: (filePath: string, lines?: GuideRevealLines) => void;
   stageError: string | null;
 
   // Search

@@ -994,6 +994,32 @@ export const SETTINGS = {
       }
     },
   },
+  /** JSON-serialized array of Quick Label configs, or null for defaults.
+   *  Synced to ~/.plannotator/config.json as a parsed array (not a string),
+   *  so every device reviewing the same machine sees the same labels. */
+  quickLabels: {
+    defaultValue: null as string | null,
+    fromCookie: () => storage.getItem('plannotator-quick-labels') || undefined,
+    toCookie: (v: string | null) => {
+      if (v) storage.setItem('plannotator-quick-labels', v);
+      else storage.removeItem('plannotator-quick-labels');
+    },
+    serverKey: 'quickLabels',
+    fromServer: (sc: Record<string, unknown>) => {
+      const v = sc.quickLabels;
+      if (v === null) return null;
+      if (Array.isArray(v)) return JSON.stringify(v);
+      return undefined;
+    },
+    toServer: (v: string | null) => {
+      if (v === null) return { quickLabels: null };
+      try {
+        return { quickLabels: JSON.parse(v) };
+      } catch {
+        return {};
+      }
+    },
+  },
   /**
    * OpenCode's agent switch after plan approval / review feedback (#1390).
    * null = never chosen: each surface applies its own default (plan approval
@@ -1023,6 +1049,25 @@ export const SETTINGS = {
       return value === undefined ? {} : { agentSwitch: value };
     },
   },
+  /**
+   * Whether an HTML page or live app opens in Annotate (pinpoint armed) or in
+   * Interact. Default on, as sessions always opened. Synced to config.json
+   * like the other Display settings (`displayOptions.htmlAnnotateOnStartup`),
+   * so every browser and computer that opens a session gets the same start.
+   */
+  htmlAnnotateOnStartup: {
+    defaultValue: true as boolean,
+    fromCookie: () => parseBooleanCookie('plannotator-html-annotate-on-startup'),
+    toCookie: (value: boolean) =>
+      storage.setItem('plannotator-html-annotate-on-startup', String(value)),
+    serverKey: 'displayOptions',
+    fromServer: (sc: Record<string, unknown>) => {
+      const v = displayOption(sc, 'htmlAnnotateOnStartup');
+      return typeof v === 'boolean' ? v : undefined;
+    },
+    toServer: (value: boolean) => ({ displayOptions: { htmlAnnotateOnStartup: value } }),
+  },
+
   /**
    * Where the annotate-mode Agent TUI docks: 'left' (where it always docked),
    * 'right', or 'hidden' (no slot until the user opens it for the session).

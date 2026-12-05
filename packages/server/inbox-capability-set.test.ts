@@ -357,9 +357,47 @@ describe("one set of switches across linked computers", () => {
     expect([studio.on.board, studio.on.steps, studio.set.wire().board, studio.state.told]).toEqual([false, true, { on: false, at: null, by: null }, 1]);
   });
 
+  test("Swarm is one of the set: flipped on Laptop, it turns on Studio, and flipped off there it turns off on Laptop", async () => {
+    const laptop = computer(LAPTOP);
+    const studio = computer(STUDIO);
+    laptop.flip("swarm", true, 2_000);
+    expect(laptop.set.wire().swarm).toEqual({ on: true, at: 2_000, by: LAPTOP });
+    await studio.set.take(laptop.set.wire());
+    expect([studio.on.swarm, studio.applied]).toEqual([true, ["swarm true"]]);
+    studio.flip("swarm", false, 3_000);
+    await laptop.set.take(studio.set.wire());
+    expect(laptop.on.swarm).toBe(false);
+    // Its row saves it inside `experimental`, as Grid's does: that save is the flip that is shared.
+    expect(capabilitySetKeysIn({ experimental: { swarm: true } })).toEqual(["swarm"]);
+  });
+
   test("the switches a settings save names, Decision mode and Grid inside `experimental` too", () => {
     expect(capabilitySetKeysIn({ board: { on: true }, sound: {}, experimental: { grid: true } })).toEqual(["board", "grid"]);
     expect(capabilitySetKeysIn({ show_archived: { on: true } })).toEqual([]);
+  });
+
+  test("the canvas is one of the set: a Canvas save is stamped, and a far Canvas flip is taken", async () => {
+    expect(capabilitySetKeysIn({ canvas: { on: true } })).toEqual(["canvas"]);
+    const laptop = computer(LAPTOP);
+    const studio = computer(STUDIO);
+    laptop.flip("canvas", true, 1_000);
+    await meet(laptop, studio);
+    expect([studio.on.canvas, studio.applied]).toEqual([true, ["canvas true"]]);
+  });
+
+  test("Decision mode turned from its own Capabilities row is stamped, and a linked computer takes it", async () => {
+    // Its row saves `{ decision_mode: { on } }`; an older window's switch still saves `{ experimental: { decision_mode } }`.
+    expect(capabilitySetKeysIn({ decision_mode: { on: false } })).toEqual(["decision_mode"]);
+    expect(capabilitySetKeysIn({ experimental: { decision_mode: false } })).toEqual(["decision_mode"]);
+    const laptop = computer(LAPTOP, {}, { defaults: ["decision_mode"] });
+    const studio = computer(STUDIO, {}, { defaults: ["decision_mode"] });
+    // The settings route stamps what a save names (inbox.ts: `capabilitySet.flipped(capabilitySetKeysIn(body))`).
+    laptop.state.clock = 5_000;
+    laptop.on.decision_mode = false;
+    laptop.set.flipped(capabilitySetKeysIn({ decision_mode: { on: false } }));
+    expect(laptop.set.wire().decision_mode).toEqual({ on: false, at: 5_000, by: LAPTOP });
+    await meet(laptop, studio);
+    expect([studio.on.decision_mode, studio.applied]).toEqual([false, ["decision_mode false"]]);
   });
 
   test("a linked computer's set is read by name: an unknown switch, a bad time or a foreign id is dropped", () => {

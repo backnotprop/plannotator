@@ -6,7 +6,7 @@ import type { DiffFile } from './types';
 import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
-import { useGuideHost } from './host';
+import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget } from './host';
 import { GuideFileCard } from './GuideFileCard';
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -257,7 +257,9 @@ interface GuideSectionCardProps {
   showReviewed?: boolean;
   onToggleReviewed?: () => void;
   focusedFile: string | null;
-  revealTarget: { filePath: string; token: number } | null;
+  revealTarget: GuideFileScrollTarget | null;
+  /** The last jump to a chapter (GuideView): this card unfolds when it names this chapter. */
+  chapterJump?: GuideChapterRevealTarget | null;
   onActivate: (filePath: string) => void;
   onRequestReveal: (filePath: string) => void;
   /** Renders guide links (`chapter:`, `code:`) in the chapter overview. */
@@ -284,6 +286,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   onToggleReviewed,
   focusedFile,
   revealTarget,
+  chapterJump = null,
   onActivate,
   onRequestReveal,
   renderLink,
@@ -334,6 +337,15 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
     // Token identifies the reveal event; callback identity must not replay it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetBelongsHere?.token]);
+
+  // A jump to this chapter itself unfolds it the same way, also when it shows no file. A jump made before this card
+  // mounted (the cards are drawn again) is not a new one: the chapter keeps the fold it starts with.
+  const jumpHere = chapterJump?.index === index ? chapterJump.token : null;
+  const seenJump = useRef(jumpHere);
+  useEffect(() => {
+    if (jumpHere !== null && jumpHere !== seenJump.current) setCollapsedOverride(false);
+    seenJump.current = jumpHere;
+  }, [jumpHere]);
 
   const handleToggleReviewed = () => {
     setCollapsedOverride(null);

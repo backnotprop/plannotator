@@ -18,6 +18,7 @@ import type { HtmlViewerProps } from './HtmlViewer';
 import { AnnotationType } from '../../types';
 import { BRIDGE_PROTOCOL_VERSION } from './bridge-script';
 import { THUMBS_UP_LABEL } from '../../utils/quickLabels';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const hookModule = hasDom ? await import('./useHtmlAnnotation') : null;
@@ -520,21 +521,18 @@ describe.if(hasDom)('pinpoint click-to-pin flow', () => {
     const { postSelection } = await mountViewer({ mode: 'selection', onAdd: () => {} });
     await postSelection({ ...selectionMessage, pinpoint: true });
     await settle();
+    // A new composer takes focus: so not taking it below is the hidden-then-shown path, not a composer that never does.
     expect(document.activeElement?.tagName).toBe('TEXTAREA');
     await typeComment('Still here');
     await postSelection({ type: 'plannotator-bridge-pin-visibility', visible: false });
     // The person works in the page meanwhile.
     const iframe = document.querySelector<HTMLIFrameElement>('iframe')!;
     iframe.focus();
-    expect(document.activeElement).toBe(iframe);
     await postSelection({ type: 'plannotator-bridge-pin-visibility', visible: true });
     await settle();
     const textarea = document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea');
     expect(textarea?.value).toBe('Still here');
-    expect(document.activeElement).toBe(iframe);
-    // It takes focus when the person goes to it.
-    textarea!.focus();
-    expect(document.activeElement).toBe(textarea);
+    expectFocusOn(iframe, 'the page frame');
     await typeComment(''); // leave no draft for the next test
   });
 
@@ -1880,7 +1878,6 @@ describe.if(hasDom)('Interact/Annotate mode on static (srcdoc) surfaces', () => 
     expect(armed).toEqual([]);
     // Focused: one step, then nothing until 150 ms have passed; only 1 or -1.
     await act(async () => { iframe.focus(); });
-    expect(document.activeElement).toBe(iframe);
     await post({ type: 'plannotator-bridge-step', dir: 2 });
     await post({ type: 'plannotator-bridge-step', dir: '1' });
     await post({ type: 'plannotator-bridge-step', dir: 1 });

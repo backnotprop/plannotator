@@ -45,6 +45,12 @@ export interface ProjectFolder extends InboxProject {
   combined?: { id: string; name: string; root: string }[];
   /** When its letter mark's picture was set (Set picture…, ms). Absent when none, and from an older Inbox. */
   picture?: number;
+  /**
+   * Its icon picked with Set icon…: one of the letter marks' eight colours (`hue`, 0 to 7) and a Pierre glyph's name
+   * (`glyph`; none: its letters on that colour), or an icon from the agents' icons (`face`: `set:<set>/<icon>` or
+   * `own:<hash>`, drawn from `picture?face=1`). Absent when none, and from an older Inbox. `picture` wins over it.
+   */
+  look?: { hue: number; glyph?: string; face?: string };
   /** Its git origin's host (null: none named, links as github.com); absent with no repo and from an older Inbox. */
   repo_host?: string | null;
   repo_forge?: 'gitlab';
@@ -72,6 +78,8 @@ export interface MachineView {
   both_ways: boolean;
   /** Writes held for it. */
   waiting: number;
+  /** Its threads' reply drafts held here, not landed there yet (never "waiting"). Absent from an older Inbox. */
+  drafts_held?: number;
   /** The cursor of its list this Inbox holds: it moves when its rows changed. Absent from an older Inbox. */
   list_cursor?: number | null;
   /** Its Inbox keeps snoozes (approval "inbox-snooze"). Absent from an older Inbox, and false for a linked one too old: nothing to snooze with on its rows (`snooze_old`). */
@@ -135,6 +143,8 @@ export interface OutboxView {
   thread?: string | null;
   /** The machine's name, kept once its link went (an Unlink here or on that machine). */
   machine_name?: string | null;
+  /** A held Viewed tick in a review there: its file and whether it is ticked. Absent from an older Inbox. */
+  viewed?: { path: string; viewed: boolean } | null;
 }
 
 /** Checking for updates has failed for hours with no success (packages/shared/update-check.ts releaseCheckFailing). */
@@ -156,6 +166,8 @@ export interface ListModel extends ListTagsFields {
   update: InboxHealth['update'];
   /** This Inbox started on a newer version than the one before it: "What's new in X" for this run. Absent from an older Inbox. */
   updated?: string | null;
+  /** The newest release whose What's new the person opened, on any window of this Inbox: the Help menu's dot goes once it reaches `updated`. Absent from an older Inbox. */
+  whats_new_seen?: string | null;
   /** Claude Code sessions a /reload-plugins would bring up to date: the sidebar's "Reload Claude Code N". Absent from an older Inbox. */
   restart_claude_code?: number;
   /** Every runtime's sessions a reload brings up to date: the sidebar's "Reload agents N". Absent from an older Inbox. */

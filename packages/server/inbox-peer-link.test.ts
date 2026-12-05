@@ -422,6 +422,54 @@ describe("the list (rule 5)", () => {
     expect(pinsAtTold).toEqual(["msg_a"]);
   });
 
+  test("a reply draft there moves no record: the stream asks for `drafts`, and a thread's frame reads the list (its Draft mark) before the windows hear it; a compose draft there is not this Inbox's", async () => {
+    const told: string[] = [];
+    let readsAtTold = 0;
+    const d = door({
+      cursor: 3,
+      frames: ['event: drafts\ndata: {"compose":true}\n\n', 'event: drafts\ndata: {"thread_id":"msg_a"}\n\n'],
+      threads: () => Response.json({ cursor: 3, sections: [{ threads: [{ thread_id: "msg_a" }] }], marks: ["reply-drafts"] }),
+    });
+    let listGenAtTold = 0;
+    const { peer } = link(d.url, {
+      onDrafts: (threadId, refreshed) => {
+        told.push(`${threadId} ${refreshed}`);
+        readsAtTold = d.stats.threads;
+        listGenAtTold = peer.listGen;
+      },
+    });
+    peer.start();
+    await until("told", () => told.length === 1);
+    expect(new URLSearchParams(d.stats.eventAsks[0]).get("drafts")).toBe("1");
+    expect(told).toEqual(["msg_a true"]);
+    expect(readsAtTold).toBeGreaterThan(1);
+    // The list held is the read the frame started (inbox-machine-drafts.ts drops a draft heard before it).
+    expect(listGenAtTold).toBe(peer.listAsked);
+  });
+
+  test("a reply draft's frame whose list could not be read again tells the windows so: the list held is still the older read", async () => {
+    const told: string[] = [];
+    let listGenAtTold = -1;
+    let listAskedAtTold = -1;
+    const d = door({
+      cursor: 3,
+      frames: ['event: drafts\ndata: {"thread_id":"msg_a"}\n\n'],
+      threads: () => (d.stats.threads > 1 ? Response.json({ error: "Busy." }, { status: 500 }) : Response.json({ cursor: 3, sections: [{ threads: [{ thread_id: "msg_a" }] }], marks: ["reply-drafts"] })),
+    });
+    const { peer } = link(d.url, {
+      onDrafts: (threadId, refreshed) => {
+        told.push(`${threadId} ${refreshed}`);
+        listGenAtTold = peer.listGen;
+        listAskedAtTold = peer.listAsked;
+      },
+    });
+    peer.start();
+    await until("told", () => told.length === 1);
+    expect(told).toEqual(["msg_a false"]);
+    expect(d.stats.threads).toBeGreaterThan(1);
+    expect(listGenAtTold).toBeLessThan(listAskedAtTold);
+  });
+
   test("Grid off asks that machine for nothing of Grid; turned on, the list and the stream ask again with it, and the line stays online", async () => {
     let gridOn = false;
     const d = door({ cursor: 3 });
@@ -436,6 +484,22 @@ describe("the list (rule 5)", () => {
     peer.gridChanged();
     await until("asked again", () => d.stats.eventAsks.length === 2 && d.stats.threadAsks.some((search) => new URLSearchParams(search).get("grid") === "1"));
     expect(new URLSearchParams(d.stats.eventAsks[1]).get("grid-seen")).toBe("1");
+    expect(states.slice(from)).not.toContain("offline");
+  });
+
+  test("the canvas off here asks that machine for no canvas frames or drawing jobs; turned on, the stream asks again with them, and the line stays online", async () => {
+    let canvasOn = false;
+    const d = door({ cursor: 3 });
+    const states: string[] = [];
+    const { peer } = link(d.url, { canvasOn: () => canvasOn, onChange: () => void states.push(peer.state) });
+    peer.start();
+    await until("its list", () => peer.list !== null && d.stats.eventAsks.length === 1);
+    expect(new URLSearchParams(d.stats.eventAsks[0]).has("canvas")).toBe(false);
+    canvasOn = true;
+    const from = states.length;
+    peer.canvasChanged();
+    await until("asked again", () => d.stats.eventAsks.length === 2);
+    expect(new URLSearchParams(d.stats.eventAsks[1]).get("canvas")).toBe("1");
     expect(states.slice(from)).not.toContain("offline");
   });
 
@@ -780,8 +844,8 @@ describe("the outbox goes when the machine is there (rule 15)", () => {
 describe("the tailnet transport's address", () => {
   test("only a MagicDNS name over https: a code, --address or link-back can never send a secret or token off the tailnet", () => {
     const released = {};
-    expect(checkTailnetAddress("mini.tail1234.ts.net:8443", released)).toBe("https://mini.tail1234.ts.net:8443");
-    expect(checkTailnetAddress("https://mini.tail1234.ts.net:8443/", released)).toBe("https://mini.tail1234.ts.net:8443");
+    expect(checkTailnetAddress("mini.tail1234.ts.net:8443", "elsewhere", released)).toBe("https://mini.tail1234.ts.net:8443");
+    expect(checkTailnetAddress("https://mini.tail1234.ts.net:8443/", "elsewhere", released)).toBe("https://mini.tail1234.ts.net:8443");
     for (const elsewhere of [
       "https://evil.example:8443",
       "https://mini.tail1234.ts.net.evil.example",
@@ -795,11 +859,11 @@ describe("the tailnet transport's address", () => {
       "https://mini.tail1234.ts.net/api",
       "",
     ]) {
-      expect(checkTailnetAddress(elsewhere, released)).toBeNull();
+      expect(checkTailnetAddress(elsewhere, "elsewhere", released)).toBeNull();
     }
-    // Two Inboxes on one computer stand in for two machines only inside a test sandbox.
-    expect(checkTailnetAddress("http://127.0.0.1:4100", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBe("http://127.0.0.1:4100");
-    expect(checkTailnetAddress("http://192.168.1.4:4100", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBeNull();
+    // Two Inboxes on one computer stand in for two machines from anywhere only inside a test sandbox.
+    expect(checkTailnetAddress("http://127.0.0.1:4100", "elsewhere", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBe("http://127.0.0.1:4100");
+    expect(checkTailnetAddress("http://192.168.1.4:4100", "elsewhere", { PLANNOTATOR_TEST_SANDBOX: "/tmp/x" })).toBeNull();
   });
 });
 
