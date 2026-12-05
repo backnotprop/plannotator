@@ -9,6 +9,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { displayInboxSubject, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { ListModel } from '../api';
+import { InboxApiError } from '../apiError';
 import { useInboxQueryClient } from '../data/client';
 import { useListModel } from '../data/queries/list';
 import { heldThread, readThread } from '../data/queries/thread';
@@ -75,13 +76,22 @@ export function useThreadRef(id: string): ThreadRefFound {
     {
       queryKey: ['inbox', 'thread-ref', id],
       queryFn: async () => {
-        const model = await readThread(id, READ_MS);
+        let model;
+        try {
+          model = await readThread(id, READ_MS);
+        } catch (error) {
+          // No such thread here: an answer, kept, so the next link to it reads nothing. Anything else may pass.
+          if (error instanceof InboxApiError && error.status === 404) return null;
+          throw error;
+        }
         if (model.thread?.thread_id !== id) return null;
         return { row: model.row ?? null, name: model.row ? titleOf(model.row) : nameOf(model.thread), project: model.thread.project?.name ?? null };
       },
       enabled: !known && list !== null,
       staleTime: Infinity,
       retry: false,
+      // A read that failed is not asked again by every chip that mounts after it.
+      retryOnMount: false,
     },
     client,
   );
@@ -93,7 +103,9 @@ export function useThreadRef(id: string): ThreadRefFound {
   const agentWorking = (!!mark && shownMarkKey(mark) === 'working') || (!!found?.row && !!list && agentWorksHere(found.row, listRows(list).values(), agents, slotSession));
   return useMemo<ThreadRefFound>(() => {
     if (found) return { status: 'found', row: found.row, name: found.name, project: found.project, machine: machineName(found.row, id), agentWorking };
-    if (read.isError || read.data === null) return { status: 'missing' };
+    // Not found (a 404, or a read of another thread). A read that failed otherwise (offline, slow) stays neutral: the
+    // agent's words in a grey chip, never "not found" for a thread that may well be there.
+    if (read.data === null) return { status: 'missing' };
     return { status: 'looking' };
-  }, [found, read.isError, read.data, id, agentWorking]);
+  }, [found, read.data, id, agentWorking]);
 }

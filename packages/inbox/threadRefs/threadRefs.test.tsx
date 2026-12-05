@@ -175,4 +175,14 @@ test.skipIf(!hasDom)('a thread that is not there: one read, then a quiet chip on
   expect(body.querySelector(`[data-tref-chip="${ELSEWHERE}"]`)).toBeNull();
   const elsewhere = body.querySelector<HTMLAnchorElement>(`a[href="https://laptop.example.test/#thread=${ELSEWHERE}"]`);
   expect(elsewhere?.textContent).toBe('the Laptop thread');
+
+  // Drawn again later (another message, the thread opened again): the answer is kept, nothing is read again, and a
+  // card for it says so.
+  act(() => root?.unmount());
+  host?.remove();
+  const later = await render(`The plan was here:\n\n#thread=${GONE}`, 'card', client);
+  const card = later.querySelector<HTMLAnchorElement>(`a[data-tref-card="${GONE}"]`);
+  expect(card?.getAttribute('data-tref-state')).toBe('missing');
+  expect(card?.querySelector('.ib-tref-cname')?.textContent).toBe('Thread not found');
+  expect(asked.filter((url) => url.includes(GONE)).length).toBe(1);
 });
