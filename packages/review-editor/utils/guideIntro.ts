@@ -1,11 +1,12 @@
-import { storage } from '@plannotator/ui/utils/storage';
+import { firstRunGate } from '@plannotator/ui/utils/firstRunSeen';
 
-const HINT_ACKED_KEY = 'plannotator-guide-hint-acked';
+// The server keeps "seen" beside the cookie (firstRunSeen.ts), so a browser without the cookie never shows it again.
+const gate = firstRunGate('plannotator-guide-hint-acked', 'true');
 
 export function needsGuideHint(): boolean {
-  return storage.getItem(HINT_ACKED_KEY) !== 'true';
+  return !gate.seen();
 }
 
 export function markGuideHintSeen(): void {
-  storage.setItem(HINT_ACKED_KEY, 'true');
+  gate.mark();
 }

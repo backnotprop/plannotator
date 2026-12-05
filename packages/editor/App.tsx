@@ -140,6 +140,7 @@ import {
   agentToolOfferHostOf,
   markAgentToolAnnouncementSeen,
 } from '@plannotator/ui/utils/agentToolAnnouncement';
+import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { useAgentToolSetting } from '@plannotator/ui/hooks/useAgentToolSetting';
 import { useLatchedTrue } from '@plannotator/ui/hooks/useLatchedTrue';
 import { buildDefaultPrompt, draftAnnotationsToSend, useAIChat } from '@plannotator/ui/hooks/useAIChat';
@@ -4061,6 +4062,13 @@ const App: React.FC = () => {
       .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
+        // The one-time dialogs another browser saw (#1052, firstRunSeen.ts): read the gates again now, before any can
+        // open (they wait for the load), and give the server the ones only this browser's cookies know.
+        shareFirstRunSeen();
+        setTerminalToolsIntroPending(needsTerminalToolsAnnouncement());
+        setInboxIntroPending(needsInboxAnnouncement());
+        setAskSessionIntroPending(askSessionAnnouncementPendingThisLoad());
+        setAgentToolIntroPending(agentToolAnnouncementPendingThisLoad());
         // Save to Notion: offered only when the server has NOTION_TOKEN and the session is local.
         setNotionAvailable(data.notion === true);
         // Stale-tab guard: every decision echoes this server's nonce.

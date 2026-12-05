@@ -187,6 +187,8 @@ What each seam asks of a host, and how much adapter work it usually takes. The h
 | `aiTransport` | Only if the host has an AI backend. Leave at default/off until it does. | new infra (later) |
 | `serverSync` | An endpoint that persists the settings delta. | thin adapter |
 
+A host that installs its own `serverSync` also receives a `firstRunSeen` object (`{ [dialog storage key]: version seen }`) when one of Plannotator's one-time dialogs is dismissed; it may ignore it, as the dialog's cookie still records it.
+
 **Backend follow-up (host side, not a UI change):** readable author names instead of raw user ids in comments need the host's user and annotation data to carry a display-name field.
 
 ---

@@ -7,21 +7,21 @@
  * A plain storage key rather than a settings-registry entry for the same reason
  * as terminalToolsAnnouncement.ts: configStore seeds every registry default
  * into a cookie on first access, so a registry flag could not tell "never seen"
- * from "seeded default".
+ * from "seeded default". The server keeps "seen" too (firstRunSeen.ts), so a
+ * browser without the cookie never shows it again.
  */
 
-import { storage } from './storage';
+import { firstRunGate } from './firstRunSeen';
 
-const STORAGE_KEY = 'plannotator-announce-inbox-seen';
-// Bump to re-announce after a meaningful revision.
-const CURRENT_VERSION = '1';
+// Bump the version to re-announce after a meaningful revision.
+const gate = firstRunGate('plannotator-announce-inbox-seen', '1');
 
 export function needsInboxAnnouncement(): boolean {
-  return storage.getItem(STORAGE_KEY) !== CURRENT_VERSION;
+  return !gate.seen();
 }
 
 export function markInboxAnnouncementSeen(): void {
-  storage.setItem(STORAGE_KEY, CURRENT_VERSION);
+  gate.mark();
 }
 
 /**
