@@ -23,6 +23,8 @@ import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorUnder } from './CoordinatorChat';
 import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { CoordinatorPage } from './CoordinatorPage';
+import { CoordinatorNotRunning } from './CoordinatorNotRunning';
+import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { coordinatorFaceOf } from './CoordinatorPeek';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
@@ -82,6 +84,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
     <>
+      <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
       {phone && lines.lines.length > 0 && (
         <div className="ib-co-phone">
@@ -133,7 +136,15 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
-      {waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>}
+      {/* Its own session not running while something needs it (coordinator-wake.ts): said in place of the count. */}
+      {coordinator.not_running ? (
+        <span className="ib-co-navdown" data-co-nav-not-running={coordinator.not_running.why}>
+          <Icon name="warn" size={13} />
+          {COORDINATOR_NOT_RUNNING_NAV}
+        </span>
+      ) : (
+        waiting > 0 && <span className="ib-n ib-co-navn">{formatCount(waiting)}</span>
+      )}
     </button>
   );
 }

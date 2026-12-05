@@ -4,6 +4,18 @@
  * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
  */
 
+import type { CoordinatorNotRunning } from "./coordinator-wake";
+
+/**
+ * The Inbox's last wake of a coordinator whose session had ended (coordinator-wake.ts): when, and what it was for (the
+ * held threads with urgent news, and how many reminders). Kept until its session took the note or ran again.
+ */
+export interface CoordinatorWoke {
+  at: string;
+  threads: string[];
+  reminders: number;
+}
+
 /** One thread a coordinator holds. Live while it has neither `done_at` nor `released_at` and its coordinator has not ended. */
 export interface InboxCoordinatorThread {
   thread_id: string;
@@ -104,10 +116,15 @@ export interface InboxCoordinator {
    * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
    */
   stopped_threads?: string[];
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): its own session is not running and urgent news waits for it
+   * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.
+   */
+  not_running?: CoordinatorNotRunning;
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */
-  watched?: { wake_at?: string; digest_at?: string };
+  watched?: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null };
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */

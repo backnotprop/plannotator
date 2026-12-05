@@ -17,6 +17,7 @@ import { ulid } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
   CoordinatorEvent,
+  CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorActivity,
   InboxCoordinatorFlag,
@@ -83,8 +84,8 @@ export interface InboxCoordinatorStore {
   setTold(id: string, told: readonly CoordinatorTold[], now?: Date): void;
   /** When the watch first saw each of these threads' current stop or finish (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
-  /** When the watch woke it (`wake_at`), and when its last digest went (`digest_at`). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string }): void;
+  /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none). Nothing for an ended coordinator. */
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null }): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -119,6 +120,14 @@ export const coordinatorSettings = (c: InboxCoordinator): InboxCoordinatorSettin
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isOptionalText = (value: unknown) => value === undefined || value === null || typeof value === "string";
+
+/** The watch's last wake of an ended session (`watched.woke`); null when it is not one. At most 999 threads named. */
+function wokeOf(value: unknown): CoordinatorWoke | null {
+  const w = value as Partial<CoordinatorWoke> | null;
+  if (!w || typeof w !== "object" || !isText(w.at) || !Array.isArray(w.threads)) return null;
+  const reminders = typeof w.reminders === "number" && Number.isInteger(w.reminders) && w.reminders >= 0 ? Math.min(w.reminders, 999) : 0;
+  return { at: w.at, threads: w.threads.filter(isText).slice(0, 999), reminders };
+}
 
 /** A `{ text, at }` field, cleaned and cut as written; null when it is not one. */
 function stampedOf(value: unknown, clean: (text: unknown) => string | null): { text: string; at: string } | null {
@@ -210,7 +219,8 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
   const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}) } : {};
+  const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(woke ? { woke } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
   const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
@@ -508,7 +518,9 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     setWatched(id, watched) {
       const c = find(id);
       if (!c || c.ended_at) return;
-      c.watched = { ...c.watched, ...watched };
+      const next = { ...c.watched, ...watched };
+      if (!next.woke) delete next.woke;
+      c.watched = next;
       save();
     },
     addReminder(id, input, now = new Date()) {

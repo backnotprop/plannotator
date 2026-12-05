@@ -196,6 +196,7 @@
     "./inbox/coordinator-words": "./inbox/coordinator-words.ts",
     "./inbox/coordinator-watch": "./inbox/coordinator-watch.ts",
     "./inbox/coordinator-watch-words": "./inbox/coordinator-watch-words.ts",
+    "./inbox/coordinator-wake": "./inbox/coordinator-wake.ts",
     "./inbox/supersede-skips": "./inbox/supersede-skips.ts",
     "./inbox/answered-words": "./inbox/answered-words.ts",
     "./inbox/person-pictures": "./inbox/person-pictures.ts",

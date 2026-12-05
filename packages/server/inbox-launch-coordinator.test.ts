@@ -23,6 +23,7 @@ import { doingOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coo
 import { agentStopped, personStoppedRefusal } from "./inbox-coordinator-stop";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
+import { createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createInboxLaunch } from "./inbox-launch";
 
 const restore: (() => void)[] = [];
@@ -359,4 +360,63 @@ test("whose Stop the record keeps: the person's wins over a coordinator's, befor
     const after = w.fresh();
     expect(after.launch.threadRun(w.thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
   }
+});
+
+/**
+ * The Inbox's wake of a coordinator whose own session ended (coordinator-wake.ts) over the real engine: its watch note
+ * to that session is what starts it again (the engine's respawn, `resume`, never a second start), and the person's own
+ * Stop is never undone by it.
+ */
+function watchOver(w: Awaited<ReturnType<typeof started>>) {
+  const coordinators = createInboxCoordinators(w.dataDir);
+  const c = coordinators.make({ thread_id: w.thread.id, name: "Release week" });
+  // A reminder that came due: urgent news with no held thread to fake.
+  coordinators.addReminder(c.id, { kind: "at", at: new Date(w.clock.now - 60_000).toISOString(), thread_id: null, on: null, quiet_ms: null, note: "Look at the deploy" }, new Date(w.clock.now - 120_000));
+  const watch = createCoordinatorWatch({
+    on: () => true,
+    coordinators,
+    look: () => null,
+    threads: () => [],
+    run: (id) => w.launch.threadRun(id)?.run ?? null,
+    takenOver: () => false,
+    owner: (id) => w.store.threadOwner(id),
+    chatLive: (one) => w.launch.threadRun(one.thread_id)?.run === null,
+    chat: (one) => ({ thread: w.store.windowThread(one.thread_id), session: "session-f1", summary: null, activity: [] }),
+    note: (one, to, body) => !!w.store.tellAsCoordinator(one.thread_id, { body, to, coordinator_note: { coordinator: one.id, name: "Release week", host: to.host, kind: "watch" } }),
+    chatRun: (one) => w.launch.threadRun(one.thread_id)?.run ?? null,
+    wakePending: (one, session) => w.store.pendingReplies(session).some((m) => m.thread_id === one.thread_id && m.coordinator_note?.kind === "watch"),
+    log: () => {},
+    now: () => w.clock.now,
+    setTimer: () => ({}),
+    clearTimer: () => {},
+  });
+  restore.push(() => watch.close());
+  return { watch, c, coordinators };
+}
+
+test("a coordinator whose session ended by itself is started again by the watch's note for urgent news: the same session resumed", async () => {
+  const w = await started();
+  w.fake.ended("session-f1");
+  w.clock.now += 5 * 60_000;
+  await until(() => w.launch.threadRun(w.thread.id)?.run?.state === "stopped");
+  expect(w.launch.threadRun(w.thread.id)!.run).toMatchObject({ stopped_by_person: false });
+  const { watch, c } = watchOver(w);
+  expect(watch.check()).toBe(1);
+  await until(() => w.fake.calls.includes("resume f1"));
+  expect(startsOf(w.fake.calls)).toEqual(["start Ledger rounding bug", "resume f1"]);
+  expect(watch.notRunning(c.id)).toBeNull();
+});
+
+test("the person stopped the coordinator's session: the watch writes nothing and resumes nothing, and says it is not running", async () => {
+  const w = await started();
+  await w.personStop();
+  expect(w.launch.threadRun(w.thread.id)!.run).toMatchObject({ state: "stopped", stopped_by_person: true });
+  const { watch, c } = watchOver(w);
+  expect(watch.check()).toBe(0);
+  await Bun.sleep(20);
+  expect(startsOf(w.fake.calls)).toEqual(["start Ledger rounding bug"]);
+  expect(watch.notRunning(c.id)).toMatchObject({ why: "stopped_by_you", reminders: 1 });
+  // Their Restart: the note goes, and the same session is resumed.
+  expect(watch.restart(c.id)).toBe(true);
+  await until(() => w.fake.calls.includes("resume f1"));
 });
