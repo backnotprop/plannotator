@@ -68,11 +68,11 @@ const TIPS = [
 /** A list row's delivery tick, by state: "Delivered …", "Sent …" (the list's tooltips). */
 const LIST_TIPS = ['delivered', 'sent', 'saved', 'undelivered', 'queued'].map((state) => ({ name: `tick-${state}`, selector: `.ib-lbody .ib-tick[data-tick="${state}"]` }));
 /**
- * A row's hover action (Mark read, Mark unread, Send now) covers the row's time and hides it, tick included, so a
- * pointer cannot rest on the tick of such a row. Held out of the way while the ticks' tooltips are captured, the
- * same in both runs, so every tick's tooltip is still compared.
+ * A row's hover actions (Archive, Snooze, Mark read, Mark unread, Send now) cover the row's time and hide it, a queued
+ * tick included, so a pointer cannot rest on the tick of such a row. Held out of the way while the ticks' tooltips are
+ * captured, the same in both runs, so every tick's tooltip is still compared.
  */
-const ROW_ACTION_OFF = '.pn-inbox .ib-rw .ib-ract { display: none !important; } .pn-inbox .ib-rw:hover .ib-t { visibility: visible !important; }';
+const ROW_ACTION_OFF = '.pn-inbox .ib-rw .ib-ract { display: none !important; } .pn-inbox .ib-rw:hover :is(.ib-t, .ib-t .ib-tick) { visibility: visible !important; }';
 const TOOLTIP = '[data-pn-tooltip]';
 
 interface Run {

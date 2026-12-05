@@ -29,6 +29,7 @@ import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
 import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -532,10 +533,19 @@ test.skipIf(!hasDom)('Mark read inside an open thread: the toast says the row wi
 // while a thread is open. Mark read stays on it there (the row menu, E) and moves the row to Quiet now; the
 // row's hover action is Mark unread, and the header's ⋯ offers it (the owner, 2026-11-02: "I opened it. I still
 // want the ability to mark it unread").
-const hoverAction = (el: HTMLElement, id: string) => el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-read]`);
-const hoverUnread = (el: HTMLElement, id: string) => el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-unread]`);
-/** The row's hover action, by its label (an action label, pinned on purpose), or null when it has none. */
-const hoverLabel = (el: HTMLElement, id: string) => el.querySelector(`.ib-lbody [data-row="${id}"] > .ib-ract`)?.textContent?.trim() ?? null;
+// The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`): each look goes there first.
+const pointAt = (el: HTMLElement, id: string) => {
+  const row = el.querySelector(`.ib-lbody [data-row="${id}"] [data-thread-id]`);
+  if (row) hover(row);
+};
+const hoverAction = (el: HTMLElement, id: string) => (pointAt(el, id), el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-read]`));
+const hoverUnread = (el: HTMLElement, id: string) => (pointAt(el, id), el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-unread]`));
+/** The row's own hover action, by its name (an action label, pinned on purpose), or null when it has none. */
+const hoverLabel = (el: HTMLElement, id: string) => {
+  pointAt(el, id);
+  const own = el.querySelector(`.ib-lbody [data-row="${id}"] :is([data-row-mark-read], [data-row-mark-unread], [data-row-send-now], [data-row-unarchive])`);
+  return own?.getAttribute('aria-label')?.replace(/:.*$/, '') ?? null;
+};
 const isBold = (el: HTMLElement, id: string) => rowOf(el, id)?.classList.contains('ib-u') ?? null;
 /** Open the thread header's ⋯ More; the open menu. */
 async function moreMenu(el: HTMLElement): Promise<HTMLElement> {
