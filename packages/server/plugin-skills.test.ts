@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { join } from "node:path";
 import { claudePluginSkills, discoverPluginSkills } from "./plugin-skills";
-import { names, useScratchHome, writeJson, writeSkill } from "./plugin-skills-fixtures";
+import { names, useScratchHome, writeJson, writeSkill, writeText } from "./plugin-skills-fixtures";
 
 const scratch = useScratchHome();
 
@@ -140,6 +141,32 @@ describe("discoverPluginSkills", () => {
       expect(discoverPluginSkills()).toEqual([]);
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("a source that throws is logged and skipped, and the other sources still list", () => {
+    const managed = join(scratch.base, "managed");
+    const claude = join(scratch.home, ".claude");
+    const installPath = join(claude, "plugins", "cache", "market", "w", "abc123");
+    writeSkill(join(installPath, "skills", "s"));
+    writeJson(join(claude, "plugins", "installed_plugins.json"), { version: 2, plugins: { "w@market": [{ scope: "user", installPath }] } });
+    writeJson(join(claude, "settings.json"), { enabledPlugins: { "w@market": true } });
+    writeSkill(join(scratch.home, ".codex", "plugins", "cache", "mk", "p", "1.0.0", "skills", "c"));
+    writeText(join(scratch.home, ".codex", "config.toml"), "");
+    writeSkill(join(scratch.home, ".gemini", "extensions", "ext", "skills", "g"));
+    // Only the Codex source reads a config.toml; make that read throw.
+    const realExists = fs.existsSync;
+    const exists = spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) => {
+      if (String(p).endsWith("config.toml")) throw new Error("codex exploded");
+      return realExists(p);
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(names(discoverPluginSkills(managed))).toEqual(["g", "w:s"]);
+      expect(errors.mock.calls.some((call) => String(call[0]).includes("codex exploded"))).toBe(true);
+    } finally {
+      exists.mockRestore();
       errors.mockRestore();
     }
   });

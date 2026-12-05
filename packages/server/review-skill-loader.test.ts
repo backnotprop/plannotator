@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1006,6 +1007,27 @@ describe("plugin skills in the catalog", () => {
       content: "plug human-only body",
       humanOnly: true,
     });
+  });
+
+  test("a plugin source that throws is skipped: global skills and the other plugin skills still list", () => {
+    writeSkill(join(home, ".claude", "skills"), "mine");
+    installClaudePlugin("plug", [{ name: "audit" }]);
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(join(home, ".codex", "config.toml"), "");
+    // Only the Codex source reads a config.toml; make that read throw.
+    const realExists = fs.existsSync;
+    const exists = spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) => {
+      if (String(p).endsWith("config.toml")) throw new Error("codex exploded");
+      return realExists(p);
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(discoverSkills().map((s) => s.name)).toEqual(["mine", "plug:audit"]);
+      expect(errors.mock.calls.some((call) => String(call[0]).includes("codex exploded"))).toBe(true);
+    } finally {
+      exists.mockRestore();
+      errors.mockRestore();
+    }
   });
 
   test("listAllSkills lists a plugin skill for the add-a-review picker", () => {

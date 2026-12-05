@@ -81,14 +81,26 @@ export function claudePluginSkills(
   return out;
 }
 
-/** Every plugin source's skills, in a fixed harness order. */
-export function discoverPluginSkills(): DiscoveredSkill[] {
+/**
+ * Every plugin source's skills, in a fixed harness order. A source that throws
+ * is logged and skipped, so the other sources and the global skills still list.
+ */
+export function discoverPluginSkills(managedDir: string = claudeManagedDir()): DiscoveredSkill[] {
   const home = userHome();
-  return [
-    ...claudePluginSkills(home),
-    ...codexPluginSkills(home),
-    ...geminiExtensionSkills(home),
-    ...qwenExtensionSkills(home),
-    ...opencodeConfigSkills(home),
+  const sources: Array<[harness: string, read: () => DiscoveredSkill[]]> = [
+    ["Claude Code", () => claudePluginSkills(home, managedDir)],
+    ["Codex", () => codexPluginSkills(home)],
+    ["Gemini CLI", () => geminiExtensionSkills(home)],
+    ["Qwen Code", () => qwenExtensionSkills(home)],
+    ["OpenCode", () => opencodeConfigSkills(home)],
   ];
+  const out: DiscoveredSkill[] = [];
+  for (const [harness, read] of sources) {
+    try {
+      out.push(...read());
+    } catch (err) {
+      console.error(`[plannotator] Skipped ${harness} plugin skills: ${errorText(err)}`);
+    }
+  }
+  return out;
 }
