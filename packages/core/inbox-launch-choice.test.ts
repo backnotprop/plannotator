@@ -51,9 +51,22 @@ describe("model and effort at launch", () => {
   });
 
   test("the lists come from the installed CLI's help; unreadable help falls back to what 2.1.322 documents", () => {
-    expect(parseClaudeChoices(CLAUDE_HELP)).toEqual({ models: ["fable", "opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"], effort_word: "Effort" });
-    expect(parseClaudeChoices(CLAUDE_HELP.replace("'sonnet'", "'sonnet', 'haiku'").replace("max)", "max, ultra)"))).toMatchObject({ models: ["fable", "opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] });
+    expect(parseClaudeChoices(CLAUDE_HELP)).toEqual({ models: ["fable", "opus", "sonnet", "opusplan"], efforts: ["low", "medium", "high", "xhigh", "max"], effort_word: "Effort" });
+    expect(parseClaudeChoices(CLAUDE_HELP.replace("'sonnet'", "'sonnet', 'haiku'").replace("max)", "max, ultra)"))).toMatchObject({ models: ["fable", "opus", "sonnet", "haiku", "opusplan"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] });
     expect(parseClaudeChoices("Usage: claude [options]")).toEqual(parseClaudeChoices(CLAUDE_HELP));
+  });
+
+  test("opusplan is always offered for Claude Code, once, wherever its help lists it", () => {
+    const once = (models: string[]) => models.filter((model) => model === "opusplan").length;
+    expect(once(parseClaudeChoices(CLAUDE_HELP).models)).toBe(1);
+    expect(once(parseClaudeChoices("Usage: claude [options]").models)).toBe(1);
+    // A help that lists it already keeps it where the help puts it.
+    expect(parseClaudeChoices(CLAUDE_HELP.replace("'opus'", "'opus', 'opusplan'")).models).toEqual(["fable", "opus", "opusplan", "sonnet"]);
+    // Only Claude Code's list: Pi's and Codex's come from their own CLIs.
+    expect(parsePiChoices(PI_HELP, PI_MODELS).models).not.toContain("opusplan");
+    // Picked, it launches as `inboxLaunch.model: "opusplan"` in config.json does: `--model opusplan`.
+    const picked = parseLaunchChoice({ model: "opusplan", effort: "high" }, parseClaudeChoices(CLAUDE_HELP).efforts);
+    expect(launchChoiceArgs("claude-code", picked)).toEqual(["--model", "opusplan", "--effort", "high"]);
     expect(parsePiChoices(PI_HELP, PI_MODELS)).toEqual({ models: ["openai/gpt-5.5", "anthropic/claude-opus-4-1"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], effort_word: "Thinking" });
     expect(parsePiChoices("", null).models).toEqual([]);
   });

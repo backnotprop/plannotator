@@ -25,7 +25,7 @@ import {
 import type { FitAxis } from '@plannotator/ui/components/imageZoom';
 import { AnnotationType, type Annotation, type Block, type CodeAnnotation, type ImageAttachment } from '@plannotator/ui/types';
 import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExportBlock, exportLinkedDocAnnotations, parseMarkdownToBlocks, quickLabelTipLine } from '@plannotator/ui/utils/parser';
-import { whenTime } from './format';
+import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
 
@@ -631,8 +631,9 @@ export function exportFileLabel(
   const whose = mine ? 'my' : 'your';
   // A sound or video the text plays: "(video in your … message)", "(sound in …)"; a picture keeps "image".
   const noun = inlineNoun(attachment.kind);
-  const minute = whenTime(attachment.sent_at);
-  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && whenTime(o.sent_at) === minute);
+  // The agent reads these words ("in your 8:47 PM message"): its fixed en-US form, as the seconds below.
+  const minute = agentWhenTime(attachment.sent_at);
+  const sameRef = others.filter((o) => o.ref === attachment.ref && o.message_id !== attachment.message_id && agentWhenTime(o.sent_at) === minute);
   if (sameRef.length === 0) return `${label} (${noun} in ${whose} ${minute ? `${minute} ` : ''}message)`;
   const secondsOf = (iso: string) => {
     const date = new Date(iso);
@@ -797,9 +798,12 @@ function messageDiagramLocation(annotation: Annotation): string | null {
   return cutText(diagramAnchorLocationLine(anchor).replace(/\s+/g, ' ').trim().replace(/`+/g, "'"), 600);
 }
 
-/** A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own time zone. */
-export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>, time: (iso: string) => string = whenTime): string {
-  const at = record.message ? time(record.message.at) : '';
+/**
+ * A message comment's section heading: "Feedback on your message from 2:58 PM (msg_…)", the time in the person's own
+ * time zone and always the agent's fixed en-US form (the agent reads it), whatever the person's locale.
+ */
+export function messageFeedbackLabel(record: Pick<InboxAnnotationRecord, 'message_id' | 'message'>): string {
+  const at = record.message ? agentWhenTime(record.message.at) : '';
   return `Feedback on your message${at ? ` from ${at}` : ''} (${record.message_id})`;
 }
 
@@ -856,7 +860,6 @@ function compareInMessage(a: Annotation, b: Annotation): number {
  */
 export function messageFeedback(
   records: readonly InboxAnnotationRecord[],
-  time: (iso: string) => string = whenTime,
   options: {
     /** The person's own messages: their notes go in a section of their own (approval "inbox-annotate-own-and-questions"). */
     personMessageIds?: ReadonlySet<string>;
@@ -884,7 +887,7 @@ export function messageFeedback(
     for (const [id, entry] of theirs) {
       const list = [...entry.annotations].sort(compareInMessage);
       const body = options.bodies?.get(id);
-      out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } }, time)}\n\n`;
+      out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } })}\n\n`;
       out += `I've reviewed this message and have ${list.length} piece${list.length === 1 ? '' : 's'} of feedback:\n\n`;
       list.forEach((annotation, index) => {
         out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : questionCommentLine(annotation, body) });
@@ -895,7 +898,7 @@ export function messageFeedback(
   if (own.length > 0) {
     let out = `# ${OWN_MESSAGE_FEEDBACK.title}\n\n${OWN_MESSAGE_FEEDBACK.intro}\n\n`;
     for (const [id, entry] of own) {
-      const at = time(entry.at);
+      const at = agentWhenTime(entry.at);
       out += `## ${OWN_MESSAGE_FEEDBACK.label(at, id)}\n\n`;
       [...entry.annotations].sort(compareInMessage).forEach((annotation, index) => {
         out += messageCommentEntry(annotation, index + 1, { entry: OWN_MESSAGE_FEEDBACK.entry });
@@ -974,7 +977,7 @@ export function attachmentFeedback(
   } = {},
 ): string {
   if (records.length === 0) return '';
-  const messages = messageFeedback(records, whenTime, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
+  const messages = messageFeedback(records, { personMessageIds: options.personMessageIds, bodies: options.messageBodies });
   const inlineNouns = new Set<'image' | 'video' | 'sound'>();
   const groups = new Map<string, { annotations: Annotation[]; markdown?: string; blocks: Block[]; video?: { durationMs?: number } }>();
   for (const record of records) {

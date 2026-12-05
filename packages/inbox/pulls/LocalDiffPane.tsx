@@ -17,7 +17,7 @@ import { Tip } from '../components/Tip';
 import { PullPaneBack } from './PullLaunchpad';
 import { readLocalDiff } from './localWork';
 import { usePhoneHeadFit } from '../headFit';
-import { useInboxTextSize } from '../textSize';
+import { useInboxTypeKey } from '../inboxFont';
 import type { LocalOpen } from './localRoute';
 
 const GuideReader = GuideReaderPart.Part;
@@ -67,7 +67,7 @@ export function LocalDiffPane({ open, projectName, phone, stacked, onClose }: Lo
   const size = diff?.patch ? inboxReviewPatchSize(diff.patch) : null;
   // A phone's bar is the work's name: `‹ Reviews` gives it the room, and a long name wraps to a second line.
   const bar = useRef<HTMLDivElement>(null);
-  usePhoneHeadFit(bar, phone, [stacked, label, useInboxTextSize()].join('|'));
+  usePhoneHeadFit(bar, phone, [stacked, label, useInboxTypeKey()].join('|'));
   return (
     <section className="ib-pane ib-prpane ib-local-pane" aria-labelledby={titleId} data-local-diff={diff?.kind ?? (open.folder ? 'folder' : open.branch ? 'branch' : 'uncommitted')}>
       <div ref={bar} className="ib-pr-bar ib-lp-bar">

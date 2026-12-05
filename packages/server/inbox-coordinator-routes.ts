@@ -8,11 +8,19 @@
  * - `POST /api/inbox/coordinators` `{ thread_id, name?, serverSession }`: make one. The thread must be on this computer,
  *   started by the person with an agent the Inbox launched; one coordinator per thread (packages/shared/inbox/coordinator.ts).
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
+ * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
+ * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, max_open?, looks_after? } }`.
+ * - `POST /api/inbox/coordinators/:id/flags` `{ thread_id, question_id, decision: "dismissed" | "kept" }`.
+ * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
+ *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
+ * The coordinator's own writes are its commands' route (inbox-coordinator-agent.ts). Each answers `{ ok, coordinator }`. Writes to an ended coordinator are refused `409 coordinator_ended`.
  *
  * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
  */
 import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
-import { chatRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
+import { chatRefusal, isLiveEntry, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
+import { COORDINATOR_CAPS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
@@ -27,6 +35,12 @@ export interface InboxCoordinatorRoutesOptions {
   coordinators: InboxCoordinatorStore;
   /** This computer's message by the thread's id (its root), or null. */
   root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null }) | null;
+  /** Whether `starts_with` names an agent the Inbox knows (its hosts). */
+  knownAgent: (host: string) => boolean;
+  /** Whether a `looks_after` project id is one of this Inbox's projects. */
+  projectExists: (id: string) => boolean;
+  /** Whether a thread's agent is stopped now (the launch engine's run line). Absent: none read as stopped. */
+  stopped?: (threadId: string) => boolean;
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -43,8 +57,34 @@ const STATUS: Record<string, number> = {
   already_coordinator: 409,
   thread_held: 409,
   coordinator_ended: 409,
+  flag_not_found: 404,
 };
 
+const ACTIONS = ["end", "instructions", "settings", "flags", "clear"] as const;
+// Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|clear)$/;
+// A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
+const KEY_RE = /^[A-Za-z0-9_-]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
+
+function keyOf(value: unknown, field: string): string {
+  if (typeof value !== "string" || !KEY_RE.test(value)) throw new InboxError("validation_error", `${field}: an id.`, { field });
+  return value;
+}
+
+function threadIdOf(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
+  return value;
+}
+
+/** The lines to clear: 1 to `summary_lines` lines of text, each with words left after cleaning. */
+function clearLinesOf(value: unknown): string[] {
+  const words = `lines: 1 to ${COORDINATOR_CAPS.summary_lines} summary lines.`;
+  if (!Array.isArray(value) || value.length < 1 || value.length > COORDINATOR_CAPS.summary_lines) throw new InboxError("validation_error", words, { field: "lines" });
+  for (const line of value) {
+    if (typeof line !== "string" || line.length > COORDINATOR_CAPS.summary * 2 || !clearedText(line)) throw new InboxError("validation_error", words, { field: "lines" });
+  }
+  return value as string[];
+}
 
 function nameOf(value: unknown): string | null {
   if (value === undefined || value === null) return null;
@@ -58,26 +98,52 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
   const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
   const view = (c: InboxCoordinator): InboxCoordinator => ({ ...c, name: c.name ?? options.root(c.thread_id)?.thread_name ?? null });
+  /** The list's answer: a live coordinator's held threads whose agent is stopped now, too. */
+  const listed = (c: InboxCoordinator): InboxCoordinator => {
+    const stopped = c.ended_at || !options.stopped ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id).filter((id) => options.stopped!(id));
+    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}) };
+  };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
-    const end = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/end$/.exec(path);
-    if (path !== INBOX_COORDINATORS_ROUTE && !end) return null;
+    const one = ONE_RE.exec(path);
+    if (path !== INBOX_COORDINATORS_ROUTE && !one) return null;
     if (!options.on() || options.fromDeviceDoor(req)) return notFound();
     if (path === INBOX_COORDINATORS_ROUTE && req.method === "GET") {
       if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
-      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: options.coordinators.list().map(view) };
+      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: options.coordinators.list().map(listed) };
       return json(wire);
     }
-    if (req.method !== "POST") return json({ error: end ? "Use POST." : "Use GET or POST." }, 405);
+    if (req.method !== "POST") return json({ error: one ? "Use POST." : "Use GET or POST." }, 405);
     const body = await options.readBody(req);
     if (!isWindowRequest(req, body, options.serverSession)) return windowOnly();
-    if (end) {
-      const ended = options.coordinators.end(end[1]!);
-      if (!ended) throw new InboxError("coordinator_not_found", "No such coordinator.");
-      return json({ serverSession: options.serverSession, ok: true, coordinator: view(ended) });
+    if (one) {
+      const [, id, action] = one as unknown as [string, string, (typeof ACTIONS)[number]];
+      const done = (coordinator: InboxCoordinator) => json({ serverSession: options.serverSession, ok: true, coordinator: view(coordinator) });
+      if (action === "end") {
+        const ended = options.coordinators.end(id);
+        if (!ended) throw new InboxError("coordinator_not_found", "No such coordinator.");
+        return done(ended);
+      }
+      if (action === "instructions") {
+        const text = body.instructions;
+        if (text !== null && typeof text !== "string") throw new InboxError("validation_error", "instructions: text, or null to clear them.", { field: "instructions" });
+        return done(options.coordinators.setInstructions(id, text));
+      }
+      if (action === "settings") {
+        const patch = settingsPatchOf(body.settings);
+        if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
+        if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
+        if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
+        return done(options.coordinators.setSettings(id, patch));
+      }
+      if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
+      const decision = body.decision;
+      if (decision !== "dismissed" && decision !== "kept") throw new InboxError("validation_error", 'decision: "dismissed" or "kept".', { field: "decision" });
+      const flag = options.coordinators.decideFlag(id, threadIdOf(body.thread_id), keyOf(body.question_id, "question_id"), decision);
+      if (!flag) throw new InboxError("flag_not_found", "No such flagged question.");
+      return done(options.coordinators.get(id)!);
     }
-    const threadId = body.thread_id;
-    if (typeof threadId !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(threadId)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
+    const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);
     const refusal = chatRefusal(options.root(threadId));
     if (refusal) throw new InboxError(refusal.code, refusal.message);

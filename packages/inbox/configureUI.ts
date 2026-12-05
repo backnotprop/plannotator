@@ -15,6 +15,7 @@ import { inboxUrl } from './inboxUrl';
 import { installLinearCards } from './linearCards';
 import { inboxRefTransport } from './refTransport';
 import { applyRememberedTextSize } from './textSize';
+import { applyRememberedFont } from './inboxFont';
 import { inboxServerSync } from './theme';
 
 // The Inbox has no /api/config and no browser-agent tools: settings stay in
@@ -23,8 +24,9 @@ import { inboxServerSync } from './theme';
 // WebMCP is off.
 // No image uploads either: a comment's image would need an upload route the
 // Inbox does not have, so the composer says so instead of posting nowhere.
-// The text size this browser last showed, on the document before the first render (textSize.ts).
+// The text size and font this browser last showed, on the document before the first render (textSize.ts, inboxFont.ts).
 applyRememberedTextSize();
+applyRememberedFont();
 
 configurePlannotatorUI({
   serverSync: inboxServerSync,

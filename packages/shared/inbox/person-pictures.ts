@@ -15,7 +15,7 @@ import { inboxReplyOwnWords } from "./answered-words";
 import { personWords } from "./person-words";
 
 /** A person's message the Inbox wrote itself, or whose words it wrote: it has no typed words to read pictures from. */
-const WRITTEN_BY_THE_INBOX = ["set_aside", "reopened", "not_marked", "reask", "moved_note", "ship_note", "ack_of", "action_report", "tidy", "scheduled_run", "review_verdict"] as const;
+const WRITTEN_BY_THE_INBOX = ["set_aside", "reopened", "not_marked", "reask", "moved_note", "ship_note", "coordinator_note", "ack_of", "action_report", "tidy", "scheduled_run", "review_verdict"] as const;
 
 type Typed = Pick<InboxMessage, "body" | "idempotency_key" | (typeof WRITTEN_BY_THE_INBOX)[number]>;
 
