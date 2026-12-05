@@ -39,6 +39,7 @@ mock.module('./ToolbarHost', () => ({
 
 const { DiffViewer } = await import('./DiffViewer');
 const { resetReviewImageCache } = await import('../utils/reviewImage');
+const { ImageDiffPreview } = await import('./ImageDiffPreview');
 
 const hasDom = typeof document !== 'undefined';
 
@@ -185,6 +186,43 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     const el = await render(LFS, 'assets/logo.png', true, true);
     expect(el.querySelector('[data-image-diff-preview]')).toBeNull();
     expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
+  });
+
+  test('an LFS card reports only a settled state, never "shown" while its sides are still loading', async () => {
+    // The all-files view remounts cards as they scroll in and out; a "shown"
+    // report while loading would hide a pointer diff the card already gave back.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    installFetch(async () => {
+      await gate;
+      return new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415 });
+    });
+    const reports: boolean[] = [];
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <ImageDiffPreview
+          filePath="assets/logo.png"
+          patch={LFS}
+          status="modified"
+          snapshotId="snap-1"
+          variant="all-files"
+          fallback={null}
+          lfsSupported
+          onPreviewChange={(shown) => reports.push(shown)}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(imageRequests).toHaveLength(2);
+    expect(reports).toEqual([]);
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(reports).toEqual([false]);
   });
 
   test('equal LFS object ids show unchanged without reading images', async () => {

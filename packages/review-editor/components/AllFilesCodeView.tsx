@@ -73,7 +73,7 @@ import {
   type ChangePlacement,
   type DiffChange,
 } from '../utils/changeNavigation';
-import { isContentlessBinaryPatch, isImagePreviewCandidate, isOversizedReviewStubPatch } from '@plannotator/shared/diff-paths';
+import { isContentlessBinaryPatch, isImagePreviewCandidate, isOversizedReviewStubPatch, parseLfsPointerDiff } from '@plannotator/shared/diff-paths';
 import { OversizedFileNotice } from './OversizedFileNotice';
 import { ToolbarHost, type ToolbarHostHandle } from './ToolbarHost';
 import type { DiffSelectionActions } from './SelectionChooser';
@@ -281,6 +281,9 @@ export interface AllFilesCodeViewProps {
     /** The notice to show when every side is over the byte cap. */
     tooLargeFallback?: React.ReactNode;
     onHeightChange: () => void;
+    /** Set for a Git LFS pointer change: the preview reports whether it shows
+     *  images (`true`, pointer hunks hidden) or fell back (`false`, they return). */
+    onPreviewChange?: (shown: boolean) => void;
   }) => React.ReactNode;
   lfsImagePreviewAvailable?: boolean;
   /**
@@ -1361,6 +1364,43 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const previewItemIdsRef = useRef(previewItemIds);
   previewItemIdsRef.current = previewItemIds;
 
+  // A Git LFS pointer change whose images preview hides its pointer hunks, as
+  // the single-file view does: hidden until the preview settles, back when it
+  // falls back (nothing in the local cache).
+  const lfsItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!renderImagePreview || !lfsImagePreviewAvailable) return ids;
+    for (const [id, file] of itemIdToFile) {
+      if (isImagePreviewCandidate(file.patch, file.path, file.oldPath, true) && parseLfsPointerDiff(file.patch)) ids.add(id);
+    }
+    return ids;
+  }, [itemIdToFile, renderImagePreview, lfsImagePreviewAvailable]);
+  const lfsItemIdsRef = useRef(lfsItemIds);
+  lfsItemIdsRef.current = lfsItemIds;
+  const [lfsFallbackItemIds, setLfsFallbackItemIds] = useState<ReadonlySet<string>>(() => new Set());
+  const lfsPreviewChangeRef = useRef(new Map<string, (shown: boolean) => void>());
+  const lfsPreviewChange = useCallback((id: string) => {
+    let report = lfsPreviewChangeRef.current.get(id);
+    if (!report) {
+      report = (shown: boolean) => setLfsFallbackItemIds((previous) => {
+        if (previous.has(id) === !shown) return previous;
+        const next = new Set(previous);
+        if (shown) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      lfsPreviewChangeRef.current.set(id, report);
+    }
+    return report;
+  }, []);
+  // Items drawn without hunks: Markdown/SVG previews and LFS image previews.
+  const hunklessItemIds = useMemo(() => {
+    if (lfsItemIds.size === 0) return previewItemIds;
+    const ids = new Set(previewItemIds);
+    for (const id of lfsItemIds) if (!lfsFallbackItemIds.has(id)) ids.add(id);
+    return ids;
+  }, [previewItemIds, lfsItemIds, lfsFallbackItemIds]);
+
   // Items whose header slot reports its real height: image previews and
   // Markdown preview cards.
   // The host's notes on whole files, by path; their files' headers are measured too (the notes grow the header).
@@ -1492,7 +1532,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     semTextsRef.current = new Map();
     powerUpFilesRef.current = new Map();
     for (const item of identity.items) {
-      if (item.type !== 'diff' || !previewItemIds.has(item.id)) continue;
+      if (item.type !== 'diff' || !hunklessItemIds.has(item.id)) continue;
       fullDiffsRef.current.set(item.id, item.fileDiff);
       item.fileDiff = markdownPreviewFileDiff(item.fileDiff);
       previewAppliedRef.current.add(item.id);
@@ -2997,7 +3037,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     if (handle == null) return;
     const applied = previewAppliedRef.current;
     for (const { id } of identity.items) {
-      const want = previewItemIds.has(id);
+      const want = hunklessItemIds.has(id);
       if (want === applied.has(id)) continue;
       const item = handle.getItem(id);
       if (item == null || item.type !== 'diff') continue;
@@ -3021,7 +3061,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     }
     // editingItemId: a swap held back for the editing file runs once it ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewItemIds, identity, editSession.editingItemId]);
+  }, [hunklessItemIds, identity, editSession.editingItemId]);
 
   // A search hit in a previewed file shows that file as Source (v1: hits are
   // in the diff text).
@@ -4232,6 +4272,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
             : isBinaryNotice ? <BinaryFileNotice onHeightChange={remeasure} /> : null,
           tooLargeFallback: isOversizedStub ? <OversizedFileNotice onHeightChange={remeasure} /> : undefined,
           onHeightChange: remeasure,
+          ...(lfsItemIdsRef.current.has(item.id) ? { onPreviewChange: lfsPreviewChange(item.id) } : {}),
         })
       : null;
     // Edit-to-suggestion affordance (flag-gated). Slot portals republish on

@@ -156,7 +156,12 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     if (lfs || errors.every((e) => e.error.reason === 'not-image')) shown = 'fallback';
     else if (tooLargeFallback && errors.every((e) => e.error.reason === 'too-large' && !(e.error as { width?: number }).width)) shown = 'too-large';
   }
-  useEffect(() => { onPreviewChange?.(shown === 'preview'); }, [shown, onPreviewChange]);
+  // Reported only once settled (a side shown, or the fallback), so a card that
+  // remounts while loading never hides a pointer diff it already gave back.
+  const previewSettled = shown !== 'preview' || lfsUnchanged || loaded.length > 0 || sides.some((side) => states[side].state === 'unchanged');
+  useEffect(() => {
+    if (previewSettled) onPreviewChange?.(shown === 'preview');
+  }, [shown, previewSettled, onPreviewChange]);
 
   const heightChangeRef = React.useRef(onHeightChange);
   heightChangeRef.current = onHeightChange;

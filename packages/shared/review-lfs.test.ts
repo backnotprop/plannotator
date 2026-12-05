@@ -55,6 +55,23 @@ test("only complete single-hunk pointer sides qualify, and an absent advert keep
   }
 });
 
+test("a pointer change at a non-image path never takes the LFS image route", async () => {
+  const diff = patch(text(), text(pointer(new Uint8Array([2]))), true).replaceAll("old.png", "old.bin").replaceAll("new.png", "new.bin");
+  expect(parseLfsPointerDiff(diff)).not.toBeNull();
+  expect(findPatchFileEntry(diff, "new.bin")?.lfsPointers).toBeUndefined();
+  let reads = 0;
+  const response = await handleReviewImageRequest({
+    available: true,
+    params: new URLSearchParams("path=new.bin&side=new&snapshot=s"),
+    patch: diff,
+    isCurrentSnapshot: () => true,
+    readSide: async () => { reads++; return { kind: "missing" }; },
+    readLfsSide: async () => { reads++; return { kind: "missing" }; },
+  });
+  expect(response.status).toBe(404);
+  expect(reads).toBe(0);
+});
+
 test("cache objects in default, relative and external shared storage are verified", async () => {
   for (const storage of ["lfs", "custom-lfs", "..", temp()]) {
     const f = fixture(storage); f.cache();

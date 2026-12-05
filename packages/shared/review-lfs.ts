@@ -25,7 +25,10 @@ async function readContained(root: string, path: string, maxBytes: number, signa
     if (!within(canonicalRoot, canonical)) return null;
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink()) return null;
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: a FIFO swapped in after the lstat must not hang the open
+    // (the fstat below then refuses it). No effect on a regular file's reads;
+    // both flags are undefined (0) on Windows.
+    const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
       const opened = await handle.stat();
       if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev) return null;

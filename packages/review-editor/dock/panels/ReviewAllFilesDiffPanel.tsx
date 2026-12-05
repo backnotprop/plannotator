@@ -87,7 +87,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   const renderImagePreview = useMemo(
     () =>
       state.imagePreviewAvailable
-        ? ({ file, fallback, tooLargeFallback, onHeightChange }: Parameters<NonNullable<React.ComponentProps<typeof AllFilesCodeView>['renderImagePreview']>>[0]) => (
+        ? ({ file, fallback, tooLargeFallback, onHeightChange, onPreviewChange }: Parameters<NonNullable<React.ComponentProps<typeof AllFilesCodeView>['renderImagePreview']>>[0]) => (
             <ImageDiffPreview
               key={`${snapshotId ?? ''}:${file.path}`}
               lfsSupported={state.lfsImagePreviewAvailable}
@@ -100,6 +100,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
               fallback={fallback}
               tooLargeFallback={tooLargeFallback}
               onHeightChange={onHeightChange}
+              onPreviewChange={onPreviewChange}
             />
           )
         : undefined,

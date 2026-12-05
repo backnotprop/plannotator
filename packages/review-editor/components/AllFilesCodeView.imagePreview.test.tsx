@@ -23,6 +23,8 @@ import { HUNK_SEPARATOR_HEIGHT } from '../utils/diffChromeMetrics';
 
 let lastCodeViewProps: Record<string, unknown> | null = null;
 const updatedItemIds: string[] = [];
+/** The item CodeView holds now, by id (what it would draw). */
+const heldItems = new Map<string, { id: string; fileDiff?: { hunks: unknown[] } }>();
 
 const realPierreDiffs = { ...(await import('@pierre/diffs')) };
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
@@ -41,7 +43,8 @@ mock.module('../hooks/usePierreTheme', () => ({
 
 mock.module('@pierre/diffs', () => ({
   DEFAULT_CODE_VIEW_FILE_METRICS: realPierreDiffs.DEFAULT_CODE_VIEW_FILE_METRICS,
-  getSingularPatch: (patch: string) => ({
+  // A Git LFS pointer change is parsed for real so its hunks exist to hide.
+  getSingularPatch: (patch: string) => patch.includes('git-lfs.github.com') ? realPierreDiffs.getSingularPatch(patch) : ({
     name: /diff --git a\/(\S+)/.exec(patch)?.[1] ?? 'file.ts',
     type: 'change',
     hunks: [],
@@ -60,6 +63,7 @@ mock.module('@pierre/diffs/react', () => ({
     ref: React.ForwardedRef<unknown>,
   ) {
     const itemsRef = useRef(new Map((props.initialItems ?? []).map((item) => [item.id, item])));
+    for (const [id, item] of itemsRef.current) heldItems.set(id, item);
     lastCodeViewProps = props as unknown as Record<string, unknown>;
     useImperativeHandle(ref, () => ({
       addItems: () => {},
@@ -67,6 +71,7 @@ mock.module('@pierre/diffs/react', () => ({
       updateItem: (item: { id: string }) => {
         updatedItemIds.push(item.id);
         itemsRef.current.set(item.id, item);
+        heldItems.set(item.id, item);
         return true;
       },
       updateItemId: () => true,
@@ -170,7 +175,35 @@ const codeFile: DiffFile = {
   status: 'modified',
 };
 
+const lfsFile: DiffFile = {
+  path: 'assets/harbor-map.png',
+  patch: [
+    'diff --git a/assets/harbor-map.png b/assets/harbor-map.png',
+    'index 1111111..2222222 100644',
+    '--- a/assets/harbor-map.png',
+    '+++ b/assets/harbor-map.png',
+    '@@ -1,3 +1,3 @@',
+    ' version https://git-lfs.github.com/spec/v1',
+    `-oid sha256:${'1'.repeat(64)}`,
+    `-size 5661`,
+    `+oid sha256:${'2'.repeat(64)}`,
+    `+size 6038`,
+    '',
+  ].join('\n'),
+  additions: 2,
+  deletions: 2,
+  status: 'modified',
+};
+
 const renderImagePreview = () => <div data-test-preview="" />;
+
+/** The preview's report hook for the last header it was rendered into. */
+let reportPreview: ((shown: boolean) => void) | undefined;
+const renderReportingPreview = ({ onPreviewChange }: { onPreviewChange?: (shown: boolean) => void }) => {
+  reportPreview = onPreviewChange;
+  return <div data-test-preview="" />;
+};
+const drawnHunks = (id: string) => heldItems.get(id)?.fileDiff?.hunks.length ?? -1;
 
 type Props = Partial<React.ComponentProps<typeof AllFilesCodeView>>;
 let root: Root | null = null;
@@ -240,6 +273,7 @@ afterEach(async () => {
   host = headerHost = null;
   lastCodeViewProps = null;
   updatedItemIds.length = 0;
+  heldItems.clear();
   observers.clear();
   previewHeaderHeight = 0;
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalResizeObserver;
@@ -319,5 +353,35 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     await render(); // no renderImagePreview
     await mountHeader(imageFile.path);
     expect(postRender(imageFile.path).setMetrics).not.toHaveBeenCalled();
+  });
+});
+
+describe.if(hasDom)('a Git LFS image preview hides its pointer diff in all files, as the single-file view does (#1665)', () => {
+  test('the pointer hunks stay hidden while the preview shows and come back when it falls back', async () => {
+    installLayout();
+    reportPreview = undefined;
+    await render({ files: [lfsFile, codeFile], renderImagePreview: renderReportingPreview, lfsImagePreviewAvailable: true });
+    // Hidden from the first paint: the pointer text never flashes under a loading card.
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+
+    await mountHeader(lfsFile.path);
+    expect(reportPreview).toBeDefined();
+
+    // Nothing in the local cache: the preview gives up and the pointer diff returns.
+    await act(async () => reportPreview!(false));
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // The objects arrive (a later snapshot): the images show and the pointer goes again.
+    await act(async () => reportPreview!(true));
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+  });
+
+  test('an old server without the LFS advert keeps the pointer diff and asks the preview nothing', async () => {
+    installLayout();
+    reportPreview = undefined;
+    await render({ files: [lfsFile, codeFile], renderImagePreview: renderReportingPreview });
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+    await mountHeader(lfsFile.path);
+    expect(reportPreview).toBeUndefined();
   });
 });
