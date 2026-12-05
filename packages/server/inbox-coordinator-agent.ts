@@ -67,7 +67,7 @@ export interface CoordinatorAgentDeps {
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** `remind`, `reminders`, `forget`, `wait` (inbox-coordinator-remind.ts `createCoordinatorRemind`). Absent: they are refused. */
-  remind?: (ask: CoordinatorRemindAsk, c: InboxCoordinator) => Promise<{ text: string; json: unknown }>;
+  remind?: (ask: CoordinatorRemindAsk, c: InboxCoordinator, signal?: AbortSignal) => Promise<{ text: string; json: unknown }>;
   now?: () => number;
 }
 
@@ -111,6 +111,7 @@ const STATUS: Record<string, number> = {
   launch_in_rex: 409,
   reminders_full: 409,
   reminder_not_found: 404,
+  wait_replaced: 409,
 };
 
 const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];
@@ -361,7 +362,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if ((isCoordinatorRunVerb(ask.verb) && !deps.run) || (isCoordinatorRemindVerb(ask.verb) && !deps.remind)) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart" || ask.verb === "remind" || ask.verb === "forget") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
       if (ask.verb === "reminders") take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
-      const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : isCoordinatorRemindVerb(ask.verb) ? await deps.remind!({ ...ask, verb: ask.verb }, c) : answer(ask, c);
+      const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : isCoordinatorRemindVerb(ask.verb) ? await deps.remind!({ ...ask, verb: ask.verb }, c, req.signal) : answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

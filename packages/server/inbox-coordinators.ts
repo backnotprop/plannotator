@@ -81,6 +81,8 @@ export interface InboxCoordinatorStore {
   // The Inbox's own watch (inbox-coordinator-watch.ts).
   /** What the watch told of each of these threads it holds live, written once for all of them. Nothing for an ended coordinator. */
   setTold(id: string, told: readonly CoordinatorTold[], now?: Date): void;
+  /** When the watch woke it (`wake_at`), and when its last digest went (`digest_at`). Nothing for an ended coordinator. */
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string }): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -93,6 +95,7 @@ export interface CoordinatorTold {
   key: string;
   person?: string | null;
   seen?: string;
+  finished?: string;
 }
 
 /** At most this many reminders a coordinator keeps (WORDS-DRAFT v2: 20). */
@@ -174,7 +177,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
-      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}) }
+      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
@@ -196,8 +199,9 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, ...rest } = c;
-  const reminders = Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
+  const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}) } : {};
+  const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
   const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
   const cleared = clearedOf(rawCleared, summary);
@@ -220,6 +224,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(pointed ? { pointed } : {}),
     ...(pass ? { pass } : {}),
     ...(reminders.length ? { reminders } : {}),
+    ...(Object.keys(watched).length ? { watched } : {}),
   };
 }
 
@@ -471,10 +476,16 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       for (const one of told) {
         const entry = c.managed.find((m) => m.thread_id === one.thread_id && isLiveEntry(m));
         if (!entry) continue;
-        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}) };
+        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}), ...(one.finished ? { finished: one.finished.slice(0, 200) } : {}) };
         changed = true;
       }
       if (changed) save();
+    },
+    setWatched(id, watched) {
+      const c = find(id);
+      if (!c || c.ended_at) return;
+      c.watched = { ...c.watched, ...watched };
+      save();
     },
     addReminder(id, input, now = new Date()) {
       const c = find(id);

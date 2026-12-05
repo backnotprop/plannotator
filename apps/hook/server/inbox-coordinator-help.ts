@@ -97,7 +97,7 @@ Limits: as many threads you started open at a time as the person allows (4 unles
 - \`wait\`: blocks until an event or a timeout, prints one JSON line, exits 0. For your own background job, never your main turn.
   \`plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done --timeout 30m --json\`
 
-Events: \`asked\`, \`answered\`, \`person_wrote\`, \`pr_opened\`, \`pr_merged\`, \`checks_done\`, \`failed\`, \`stopped\`, \`finished\`, \`quiet\`.
+Events: \`asked\`, \`answered\`, \`person_wrote\`, \`pr_opened\`, \`pr_merged\`, \`checks_done\`, \`failed\`, \`stopped\`, \`finished\`.
 
 ## Seeing it as the person does
 
@@ -202,5 +202,5 @@ plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: longest timeout 2 h; exit 3 when your chat is no longer a coordinator or your session has ended. All of your waits together return at most once a minute; events in between come with the next return.
+Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator, your session has ended, or more than 4 of your waits are open (the oldest ends). All of your waits together return at most once a minute; events in between come with the next return.
 `;

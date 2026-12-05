@@ -99,11 +99,14 @@ export interface CoordinatorDigestThread {
 
 const STATE_WORDS: Record<string, string> = { needs_person: "needs the person", stuck: "stuck", working: "working", in_review: "in review", merged: "merged", done: "done", unknown: "state not known" };
 
-/** The digest's body (§3b; v2's head line): a head line, one line per open thread, changed ones first, then the closing line. */
-export function coordinatorDigest(input: { threads: readonly CoordinatorDigestThread[]; since: string; last_here: string | null }): string {
+/**
+ * The digest's body (§3b; v2's head line): a head line, one line per open thread, changed ones first, then the closing
+ * line. `unseen`: how many of the changed threads moved since the person was last in the chat.
+ */
+export function coordinatorDigest(input: { threads: readonly CoordinatorDigestThread[]; since: string; last_here: string | null; unseen: number }): string {
   const changed = input.threads.filter((t) => t.changed);
   const n = input.threads.length;
-  const head = `${n} open thread${n === 1 ? "" : "s"}, ${changed.length} changed since ${input.since}.${input.last_here ? ` The person was last here ${input.last_here} ago${changed.length ? ` and has not seen ${changed.length} of the changes` : ""}.` : ""}`;
+  const head = `${n} open thread${n === 1 ? "" : "s"}, ${changed.length} changed since ${input.since}.${input.last_here ? ` The person was last here ${input.last_here} ago${input.unseen ? ` and has not seen ${input.unseen} of the changes` : ""}.` : ""}`;
   const lines = [...changed, ...input.threads.filter((t) => !t.changed)].map((d) => {
     const t = d.thread;
     const q = d.question;
@@ -121,9 +124,19 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
   return [head, ...bounded(lines), "", COORDINATOR_WATCH_CLOSING].join("\n");
 }
 
-/** One reminder's line in its wake (v2 §3c). `hit`: the thread and what happened there; else the time it was set for. */
-export function coordinatorReminderLine(input: { id: string; note: string | null; hit: { thread: CoordinatorWatchThread; detail: string } | null; at: string | null }): string {
-  const what = input.hit ? `${name(input.hit.thread)} (${input.hit.thread.id}) ${input.hit.detail}.` : `the time you set (${input.at ?? "now"}) has come.`;
+/** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */
+export const coordinatorIsoSeconds = (iso: string) => iso.replace(/\.\d{3}Z$/, "Z");
+
+/**
+ * One reminder's line in its wake (v2 §3c). `hit`: the thread and what happened there; else the time it was set for.
+ * `dropped`: the thread it was on, which it no longer holds (this line is not in the plan).
+ */
+export function coordinatorReminderLine(input: { id: string; note: string | null; hit: { thread: CoordinatorWatchThread; detail: string } | null; at: string | null; dropped?: string }): string {
+  const what = input.dropped
+    ? `dropped, because you no longer coordinate ${input.dropped}.`
+    : input.hit
+      ? `${name(input.hit.thread)} (${input.hit.thread.id}) ${input.hit.detail}.`
+      : `the time you set (${input.at ? coordinatorIsoSeconds(input.at) : "now"}) has come.`;
   const note = flat(input.note);
   return `Reminder ${input.id}: ${what}${note ? ` Your note: ${/[.!?]$/.test(note) ? note : `${note}.`}` : ""}`;
 }
@@ -151,9 +164,9 @@ export const coordinatorDurationWords = (ms: number) => {
 export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "unknown";
 
 /**
- * The recap under the person's words (v1 §5, v2's pointer and reminders): its live threads counted by state, every one
- * counted ("not known" only when there are such, not in the plan), its started threads against the person's limit, its
- * reminders.
+ * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
+ * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
+ * started threads against the person's limit, its reminders. "none open" when it holds none (not in the plan).
  */
 export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; started: { open: number; limit: number }; reminders: number }): string {
   const count = (...states: CoordinatorRecapState[]) => input.states.filter((s) => states.includes(s)).length;
@@ -161,6 +174,5 @@ export function coordinatorRecap(input: { states: readonly CoordinatorRecapState
   const reminders = `${input.reminders} reminder${input.reminders === 1 ? "" : "s"} set.`;
   if (input.states.length === 0) return `[Threads you coordinate now: none open. ${started} ${reminders}]`;
   const needs = count("needs_person");
-  const unknown = count("unknown", "done");
-  return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped${unknown ? `, ${unknown} not known` : ""}. ${started} ${reminders} Each one: plannotator inbox coordinator list]`;
+  return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped. ${started} ${reminders} Each one: plannotator inbox coordinator list]`;
 }

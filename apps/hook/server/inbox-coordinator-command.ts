@@ -293,8 +293,8 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   // The route answers the plain 404 while the switch is off (and an Inbox from before it has no such route).
   if (isOffAnswer(answer.status, answer.json?.code)) return refused("coordinator_off", COORDINATOR_OFF_WORDS, waiting ? 3 : 1);
   if (answer.status !== 200 || !answer.json || typeof answer.json.text !== "string") {
-    // `wait` exits 3 once the chat is no longer a coordinator, so a watch loop ends by itself.
-    if (waiting && (answer.json?.code === "coordinator_ended" || answer.json?.code === "not_a_coordinator")) return refused(String(answer.json.code), String(answer.json.error ?? "Stop waiting."), 3);
+    // `wait` exits 3 once the chat is no longer a coordinator or its session ended, or newer waits pushed it out, so a watch loop ends by itself.
+    if (waiting && (answer.json?.code === "coordinator_ended" || answer.json?.code === "not_a_coordinator" || answer.json?.code === "wait_replaced")) return refused(String(answer.json.code), String(answer.json.error ?? "Stop waiting."), 3);
     return refused(typeof answer.json?.code === "string" ? answer.json.code : "inbox_error", typeof answer.json?.error === "string" ? answer.json.error : `The Inbox answered ${answer.status}. Nothing changed.`);
   }
   await out(parsed.json ? `${JSON.stringify(answer.json.json ?? null)}\n` : `${answer.json.text}\n`);

@@ -6257,18 +6257,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   coordinatorWatch = createCoordinatorWatch({
     on: coordinatorOn,
     coordinators,
-    threads: (c) => {
-      const list = coordinatorReads.list();
+    // The list model, built once per look and shared by every coordinator's threads and chat.
+    look: () => coordinatorReads.list(),
+    threads: (c, list) => {
       const live = c.managed.filter(isLiveEntry);
       return live.map((entry) => coordinatorThreadIn(coordinatorReads, entry, list, live.map((m) => m.thread_id)));
     },
     run: (threadId) => launch.threadRun(threadId)?.run ?? null,
+    // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
+    ownStop: (threadId) => !!store.message(threadId)?.launch?.stopped_by_coordinator_at,
     takenOver: (threadId) => launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => store.threadOwner(threadId),
     // A note to a session that ended would start it again: the watch holds its news until the person writes there.
-    chatLive: (c) => {
+    chatLive: (c, list) => {
       const owner = store.threadOwner(c.thread_id);
-      const agent = owner ? coordinatorReads.list().agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
+      const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
       const run = launch.threadRun(c.thread_id)?.run?.state;
       return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
     },

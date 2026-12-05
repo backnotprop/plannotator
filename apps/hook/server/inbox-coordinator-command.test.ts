@@ -81,6 +81,9 @@ describe("run", () => {
     expect(parseCoordinatorCommand(["wait", "--any", "--timeout", "soon"]).ok).toBe(false);
     const ended = harness({ status: 409, json: { code: "coordinator_ended", error: "Stop waiting." } });
     expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], ended.deps)).toBe(3);
+    // Pushed out by newer waits: the loop it ran in ends by itself too.
+    const replaced = harness({ status: 409, json: { code: "wait_replaced", error: "More than 4 of your waits were open." } });
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], replaced.deps)).toBe(3);
     const refused = harness({ status: 409, json: { code: "coordinator_ended", error: "That coordinator has ended." } });
     expect(await runInboxCoordinatorCommand(["remind", "--in", "45m", "--session", "claude-code:ses_coord"], refused.deps)).toBe(1);
   });

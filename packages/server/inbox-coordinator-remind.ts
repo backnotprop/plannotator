@@ -8,17 +8,19 @@
  *   (inbox-coordinator-watch.ts), never while the chat's agent is not live.
  * - `reminders` lists them; `forget` takes one away, or all.
  * - `wait`: holds the request until an event in its threads (one thread and some events, or any), or its timeout (30m
- *   when none is given, 2h at most); all of a coordinator's waits and reminders return at most once a minute. Ended
- *   (no longer a coordinator, the switch off): `coordinator_ended`, which the command exits 3 on.
- * `released` is refused: the Inbox keeps no release fact. `quiet` is for `remind --quiet` only.
+ *   when none is given, 1m at the soonest, 2h at most); all of a coordinator's waits and reminders return at most once
+ *   a minute. Ended (no longer a coordinator, the switch off, its chat's session ended): `coordinator_ended`; pushed out
+ *   by newer waits (more than `COORDINATOR_WAITS_MAX` open): `wait_replaced`. The command exits 3 on both.
+ * `released` is refused: the Inbox keeps no release fact. `quiet` is for `remind --quiet` only. `--at` with a date
+ * only is local midnight, as a date and time without a zone is local.
  */
 import { COORDINATOR_EVENTS, type CoordinatorEvent, type InboxCoordinator, type InboxCoordinatorReminder } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { ageWords } from "@plannotator/shared/inbox/coordinator-view";
-import { coordinatorDuration, coordinatorDurationWords, quoted } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { coordinatorDuration, coordinatorDurationWords, coordinatorIsoSeconds, quoted } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { COORDINATOR_REMINDERS_MAX, type InboxCoordinatorStore } from "./inbox-coordinators";
-import type { CoordinatorWatch } from "./inbox-coordinator-watch";
+import { COORDINATOR_WAITS_MAX, type CoordinatorWatch } from "./inbox-coordinator-watch";
 
 export const COORDINATOR_REMIND_VERBS = ["remind", "reminders", "forget", "wait"] as const;
 export type CoordinatorRemindVerb = (typeof COORDINATOR_REMIND_VERBS)[number];
@@ -26,6 +28,7 @@ export const isCoordinatorRemindVerb = (verb: string): verb is CoordinatorRemind
 
 export const COORDINATOR_REMIND_SOONEST_MS = 5 * 60_000;
 export const COORDINATOR_WAIT_DEFAULT_MS = 30 * 60_000;
+export const COORDINATOR_WAIT_SOONEST_MS = 60_000;
 export const COORDINATOR_WAIT_LONGEST_MS = 2 * 60 * 60_000;
 
 export interface CoordinatorRemindAsk {
@@ -70,7 +73,8 @@ export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorSt
     return ms;
   };
 
-  return async (ask: CoordinatorRemindAsk, c: InboxCoordinator): Promise<{ text: string; json: unknown }> => {
+  /** `signal`: the request; a `wait` whose caller went away is dropped. */
+  return async (ask: CoordinatorRemindAsk, c: InboxCoordinator, signal?: AbortSignal): Promise<{ text: string; json: unknown }> => {
     const now = deps.now();
     if (ask.verb === "reminders") {
       const json = (c.reminders ?? []).map((r) => ({ id: r.id, when: whenOf(r, now), note: r.note }));
@@ -89,10 +93,11 @@ export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorSt
       let input: Omit<InboxCoordinatorReminder, "id" | "created_at">;
       if (ask.in !== undefined || ask.at !== undefined) {
         if (ask.thread) throw bad("thread", "--in and --at take no thread.");
-        const at = ask.in !== undefined ? now + duration("in", ask.in, COORDINATOR_REMIND_SOONEST_MS) : Date.parse(ask.at!);
+        // A date alone is local midnight, as a date and time without a zone is local (Date.parse would read it as UTC).
+        const at = ask.in !== undefined ? now + duration("in", ask.in, COORDINATOR_REMIND_SOONEST_MS) : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(ask.at!.trim()) ? `${ask.at!.trim()}T00:00` : ask.at!);
         if (!Number.isFinite(at)) throw bad("at", "a time such as 2026-12-04T09:00.");
         if (at - now < COORDINATOR_REMIND_SOONEST_MS) throw bad("at", `at the soonest ${coordinatorDurationWords(COORDINATOR_REMIND_SOONEST_MS)} from now.`);
-        input = { kind: "at", at: new Date(at).toISOString(), note: ask.note ?? null };
+        input = { kind: "at", at: coordinatorIsoSeconds(new Date(at).toISOString()), note: ask.note ?? null };
       } else {
         if (!ask.thread) throw bad("thread", "--on and --quiet take --thread <t>.");
         ownThread(c, ask.thread);
@@ -114,11 +119,12 @@ export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorSt
     if (ask.any && ask.on !== undefined) throw bad("on", "--any takes no --on: it returns every event.");
     if (ask.thread) ownThread(c, ask.thread);
     const on = ask.on !== undefined ? eventsOf(ask.on) : null;
-    const timeout = ask.timeout === undefined ? COORDINATOR_WAIT_DEFAULT_MS : duration("timeout", ask.timeout, 1000);
+    const timeout = ask.timeout === undefined ? COORDINATOR_WAIT_DEFAULT_MS : duration("timeout", ask.timeout, COORDINATOR_WAIT_SOONEST_MS);
     if (timeout > COORDINATOR_WAIT_LONGEST_MS) throw bad("timeout", `at most ${coordinatorDurationWords(COORDINATOR_WAIT_LONGEST_MS)}.`);
     const watch = deps.watch();
-    const result = watch ? await watch.wait(c.id, { thread: ask.thread ?? null, on }, timeout) : ({ ended: true } as const);
-    if ("ended" in result) throw new InboxError("coordinator_ended", "Your chat is no longer a coordinator, or the coordinator switch is off. Stop waiting.");
+    const result = watch ? await watch.wait(c.id, { thread: ask.thread ?? null, on }, timeout, signal) : ({ ended: true } as const);
+    if ("ended" in result) throw new InboxError("coordinator_ended", "Your chat is no longer a coordinator, its session has ended, or the coordinator switch is off. Stop waiting.");
+    if ("replaced" in result) throw new InboxError("wait_replaced", `More than ${COORDINATOR_WAITS_MAX} of your waits were open; this one, the oldest, ended. Stop this watch; the newer ones go on.`, { limit: COORDINATOR_WAITS_MAX });
     if (result.event === "timeout") return { text: `timeout after ${result.waited}`, json: result };
     return { text: `${result.event} ${result.thread} ${quoted(result.name, 80)}: ${result.detail}${result.more ? ` (${result.more} more)` : ""}`, json: result };
   };
