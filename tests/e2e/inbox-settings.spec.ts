@@ -111,6 +111,8 @@ test('desktop: a focused page with a section nav; addresses, keyboard, focus, Ba
   await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Appearance' })).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(nav.getByRole('link', { name: 'Capabilities' })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Rows' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeFocused();
