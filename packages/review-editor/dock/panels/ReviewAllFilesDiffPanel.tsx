@@ -11,11 +11,10 @@ import { differencesSupported } from '../../components/image-diff/differences';
 import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
 import { useSvgViews } from '../../components/image-diff/SvgViews';
 import { imageSizesPending, useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
-import { failingSides, imagePreviewHeight, scrollbarThickness } from '../../components/image-diff/previewHeight';
-import { sidesFor } from '../../components/image-diff/useImageSides';
+import { imagePreviewHeight, lfsShowsPointerDiff, scrollbarThickness } from '../../components/image-diff/previewHeight';
 import { useImageDiffSettings } from '../../components/image-diff/imageDiffSettings';
 import { COMPACT_FILE_HEADER_HEIGHT, FILE_HEADER_HEIGHT } from '../../utils/diffChromeMetrics';
-import { isImagePreviewCandidate } from '@plannotator/core/diff-paths';
+import { isImagePreviewCandidate, isReviewImagePath } from '@plannotator/core/diff-paths';
 import { MarkdownViewMenu } from '../../components/MarkdownViewMenu';
 import { PackageChangesCard } from '../../components/PackageChangesCard';
 import { useCommitFolding } from './commitFolding';
@@ -207,14 +206,15 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   // Re-read when the sizes route answers after the diff: every card's height
   // must be known before it is drawn.
   const imageSizes = useImageSizes(snapshotId);
-  // Git LFS images with no side in the local cache: drawn as their pointer diff
-  // from the start, never as a preview that then falls back.
+  // Git LFS images none of whose sides can be shown (not in the local cache, or
+  // over the preview limit): drawn as their pointer diff from the start, never
+  // as a preview that then falls back, and measured as such.
   const lfsFallbackPaths = useMemo(() => {
     const paths = new Set<string>();
-    if (!state.lfsImagePreviewAvailable || !imageSizes) return paths;
+    if (!state.lfsImagePreviewAvailable) return paths;
     for (const file of state.files) {
-      const failing = failingSides(imageSizes[file.path], file.status);
-      if (failing.length > 0 && failing.length === sidesFor(file.status).length) paths.add(file.path);
+      if (!isReviewImagePath(file.path) && !isReviewImagePath(file.oldPath)) continue;
+      if (lfsShowsPointerDiff(imageSizes?.[file.path], file.status, file.patch)) paths.add(file.path);
     }
     return paths;
   }, [imageSizes, state.files, state.lfsImagePreviewAvailable]);

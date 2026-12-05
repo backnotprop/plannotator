@@ -32,12 +32,23 @@ export function isLfsUnchangedPatch(patch: string): boolean {
 }
 
 /**
- * Git LFS sides the sizes answer says cannot be shown (no verified object in
- * the local cache): their image read fails the same check. When every side is
- * one, the card shows the pointer diff instead of a preview.
+ * A Git LFS side that cannot be shown: the sizes answer says it has no verified
+ * object in the local cache (its image read fails the same check), or it is
+ * over the preview limit (the pointer or the sizes answer says so).
  */
-export function failingSides(sizes: ImageSizes[string] | undefined, status: DiffFileStatus): ReviewImageSide[] {
-  return sidesFor(status).filter((side) => sizes?.[side]?.unavailable === true);
+function lfsSideFails(sizes: ImageSizes[string] | undefined, side: ReviewImageSide, patch: string): boolean {
+  return sizes?.[side]?.unavailable === true || knownTooLarge(patch, { [side]: sizes?.[side]?.bytes })[side] !== undefined;
+}
+
+/**
+ * A changed Git LFS image none of whose sides can be shown: ImageDiffPreview
+ * shows the pointer diff instead of a preview, so the card is laid out (and
+ * measured) as a code card.
+ */
+export function lfsShowsPointerDiff(sizes: ImageSizes[string] | undefined, status: DiffFileStatus, patch: string | undefined): boolean {
+  const lfs = patch ? parseLfsPointerDiff(patch) : null;
+  if (!patch || !lfs || (lfs.old && lfs.old.oid === lfs.new?.oid)) return false;
+  return sidesFor(status).every((side) => lfsSideFails(sizes, side, patch));
 }
 
 let scrollbarCache: number | null = null;
@@ -118,15 +129,17 @@ export function imagePreviewHeight(options: {
   if (width <= 0) return undefined;
   // Both pointers name one object: no picture is read, the card is its one caption line.
   if (options.lfs && options.patch && isLfsUnchangedPatch(options.patch)) return IMAGE_PREVIEW_PADDING + IMAGE_CAPTION_HEIGHT;
+  // No Git LFS side can be shown (no object here, or over the limit): the card shows the pointer diff instead.
+  if (options.lfs && lfsShowsPointerDiff(sizes, status, options.patch)) return undefined;
   if (!sizes) return options.pending ? imageLoadingHeight(status, options.patch) : undefined;
   const sideSize = (side: ReviewImageSide): Size | null => {
     const entry = sizes[side];
     return entry?.width && entry.height ? { width: entry.width, height: entry.height } : null;
   };
   const sides = sidesFor(status);
-  // Every Git LFS side unavailable: the card shows the pointer diff instead.
-  if (failingSides(sizes, status).length === sides.length) return undefined;
-  const failing = sides.filter((side) => failingImageSide(sizes, side, options.patch));
+  // A Git LFS side the answer left out is still read by the card: not failing, its size unknown.
+  const lfsPatch = options.lfs && options.patch && parseLfsPointerDiff(options.patch) ? options.patch : undefined;
+  const failing = sides.filter((side) => (lfsPatch ? lfsSideFails(sizes, side, lfsPatch) : failingImageSide(sizes, side, options.patch)));
   const showing = sides.filter((side) => !failing.includes(side));
   // A side that will load but whose size is unknown: nothing to say.
   if (showing.some((side) => sideSize(side) == null)) return undefined;

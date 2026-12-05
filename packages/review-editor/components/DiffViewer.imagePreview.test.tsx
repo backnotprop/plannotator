@@ -256,6 +256,34 @@ describe.if(hasDom)('image preview in the single-file view (DOM)', () => {
     expect(imageRequests).toHaveLength(0);
   });
 
+  test('a Git LFS picture whose pointers are over the preview limit shows its pointer source from the first frame and reads nothing', async () => {
+    const big = LFS.replace(' size 7', `-size ${11 * 1024 * 1024}\n+size ${12 * 1024 * 1024}`);
+    installFetch(() => new Promise<Response>(() => {}));
+    const el = await render(big, 'assets/logo.png', true, true);
+    expect(el.querySelector('[data-image-diff-preview]')).toBeNull();
+    expect(el.querySelector('[aria-label="Loading image"]')).toBeNull();
+    expect(el.querySelector<HTMLElement>('[data-diff-content]')?.hidden).toBe(false);
+    expect(imageRequests).toHaveLength(0);
+  });
+
+  test('after `git lfs pull` and the page\'s refresh (same snapshot), a side that could not be shown is read again and its picture appears', async () => {
+    let afterPulled = false;
+    installFetch((side) => side === 'old' || afterPulled
+      ? image(side === 'old' ? PNG_A : PNG_B)
+      : new Response(JSON.stringify({ reason: 'lfs-pointer' }), { status: 415, headers: { 'content-type': 'application/json' } }));
+    primeImageSizes('snap-1', { 'assets/logo.png': { old: { bytes: 7, width: 4, height: 3 }, new: { bytes: 7, unavailable: true } } });
+    const el = await render(LFS, 'assets/logo.png', true, true);
+    expect(el.querySelector('[data-image-side="new"] [data-image-error]')?.textContent).toBe('After: stored in Git LFS');
+
+    afterPulled = true;
+    await act(async () => {
+      primeImageSizes('snap-1', { 'assets/logo.png': { old: { bytes: 7, width: 4, height: 3 }, new: { bytes: 7, width: 4, height: 3 } } });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(el.querySelector('[data-image-side="new"] [data-image-error]')).toBeNull();
+    expect(el.querySelectorAll('[data-image-diff-preview] img')).toHaveLength(2);
+  });
+
   test('an LFS card reports only a settled state, never "shown" while its sides are still loading', async () => {
     // The all-files view remounts cards as they scroll in and out; a "shown"
     // report while loading would hide a pointer diff the card already gave back.

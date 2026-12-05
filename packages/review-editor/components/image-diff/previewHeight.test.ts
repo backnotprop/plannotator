@@ -9,6 +9,19 @@ const svg = (source: string) => {
 
 const base = { width: 900, mode: 'side' as const, zoom: 'fit' as const, dpr: 2 };
 
+/** A changed Git LFS image's patch: two pointers naming different objects of these sizes. */
+const lfsPatch = (oldSize: number | null, newSize: number | null) => {
+  const pointer = (sign: string, oid: string, size: number) => [`${sign}version https://git-lfs.github.com/spec/v1`, `${sign}oid sha256:${oid}`, `${sign}size ${size}`];
+  return [
+    'diff --git a/harbor/site.png b/harbor/site.png', '--- a/harbor/site.png', '+++ b/harbor/site.png',
+    `@@ -${oldSize == null ? '0,0' : '1,3'} +${newSize == null ? '0,0' : '1,3'} @@`,
+    ...(oldSize == null ? [] : pointer('-', 'a'.repeat(64), oldSize)),
+    ...(newSize == null ? [] : pointer('+', 'b'.repeat(64), newSize)),
+    '',
+  ].join('\n');
+};
+const MB = 1024 * 1024;
+
 describe('the reserved height of an SVG preview matches what it draws', () => {
   test('an SVG with its own width and height: one row, labels above the 64 px box, one caption line', () => {
     const icon = svg('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"></svg>');
@@ -41,7 +54,7 @@ describe('a Git LFS side the sizes answer marks unavailable is reserved as the r
   });
 
   test('every side unavailable: no card height at all (the card shows its pointer diff instead)', () => {
-    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', sizes: { old: gone, new: gone } })).toBeUndefined();
+    expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', patch: lfsPatch(6100, 6100), lfs: true, sizes: { old: gone, new: gone } })).toBeUndefined();
   });
 
   test('both pointers naming one object: the card is its one caption line, with no sizes needed', () => {
@@ -51,6 +64,34 @@ describe('a Git LFS side the sizes answer marks unavailable is reserved as the r
     expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', patch, lfs: true, sizes: undefined })).toBe(25 + 24);
     // Without the LFS capability it is an ordinary pointer diff: nothing to reserve.
     expect(imagePreviewHeight({ ...base, width: 1128, status: 'modified', patch, sizes: undefined })).toBeUndefined();
+  });
+});
+
+describe('a Git LFS picture over the 10 MB preview limit is reserved as what its card draws', () => {
+  const card = { ...base, width: 1128, lfs: true };
+  const fine = { bytes: 6400, width: 640, height: 360 };
+  const big = { bytes: 11 * MB };
+
+  test('both sides over the limit: no card height (the card shows its pointer diff), with the sizes and before them', () => {
+    const patch = lfsPatch(11 * MB, 12 * MB);
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch, sizes: { old: big, new: { bytes: 12 * MB } } })).toBeUndefined();
+    // The pointers carry the sizes: no loading boxes while the sizes answer is on its way.
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch, sizes: undefined, pending: true })).toBeUndefined();
+    expect(imagePreviewHeight({ ...card, status: 'added', patch: lfsPatch(null, 12 * MB), sizes: { new: { bytes: 12 * MB } } })).toBeUndefined();
+  });
+
+  test('one side over the limit and the other not in the local cache: no card height either', () => {
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch: lfsPatch(11 * MB, 6100), sizes: { old: big, new: { bytes: 6100, unavailable: true } } })).toBeUndefined();
+  });
+
+  test('one side over the limit and the other shown: the picture, the row gap, then the reason line', () => {
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch: lfsPatch(11 * MB, 6400), sizes: { old: big, new: fine } })).toBe(25 + (360 + 24) + 12 + (64 + 24));
+    // Before the sizes: the reason line from the first frame (the pointer says so), and the other side's loading box.
+    expect(imagePreviewHeight({ ...card, dpr: 1, status: 'modified', patch: lfsPatch(11 * MB, 6400), sizes: undefined, pending: true })).toBe(25 + (64 + 24) + 12 + (160 + 24));
+  });
+
+  test('a side the answer left out is still read by the card: its height cannot be said yet', () => {
+    expect(imagePreviewHeight({ ...card, status: 'modified', patch: lfsPatch(6100, 6400), sizes: { old: { bytes: 6100, unavailable: true } } })).toBeUndefined();
   });
 });
 

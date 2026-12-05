@@ -1418,6 +1418,21 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     }
     return report;
   }, []);
+  // A file the sizes said could not be shown and now can (its Git LFS objects
+  // were fetched, then the page refreshed: same snapshot): its card's earlier
+  // fallback no longer holds, so its preview is asked again.
+  const lfsFallbackPathsRef = useRef(lfsFallbackPaths);
+  useEffect(() => {
+    const before = lfsFallbackPathsRef.current;
+    lfsFallbackPathsRef.current = lfsFallbackPaths;
+    if (!before || before === lfsFallbackPaths) return;
+    const left = new Set([...before].filter((path) => !lfsFallbackPaths?.has(path)));
+    if (left.size === 0) return;
+    setLfsFallback((previous) => {
+      const ids = new Set([...previous.ids].filter((id) => !left.has(itemIdToFile.get(id)?.path ?? '')));
+      return ids.size === previous.ids.size ? previous : { scope: previous.scope, ids };
+    });
+  }, [lfsFallbackPaths, itemIdToFile]);
   const lfsFallbackItemIdsRef = useRef(lfsFallbackItemIds);
   lfsFallbackItemIdsRef.current = lfsFallbackItemIds;
   // Items drawn without hunks: Markdown/SVG previews and LFS image previews.
@@ -2156,7 +2171,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     // measurement (it may hold what no hint knows, such as comments).
     // A card whose hint is gone (a loading stand-in the sizes answer replaced
     // with nothing: its Git LFS sides cannot be shown) and that is not drawn
-    // now drops the stand-in it was laid out at; what it measured stays.
+    // now drops the stand-in it was laid out at; what it measured stays (a Git
+    // LFS card that falls back drops it when its pointer hunks come back).
     // Stand-ins replaced by the sizes: a card already measured keeps that (as
     // with no hints before them), so nothing drawn above the reader re-lays out.
     const dropped: string[] = [];

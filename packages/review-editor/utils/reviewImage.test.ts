@@ -14,6 +14,7 @@ import {
   retainReviewImageUrl,
   reviewImageCacheStats,
 } from './reviewImage';
+import { primeImageSizes, resetImageSizesForTests } from '../components/image-diff/imageSizes';
 
 const originalFetch = globalThis.fetch;
 const originalCreate = URL.createObjectURL;
@@ -147,6 +148,26 @@ describe('a side already answered without a picture is known for the rest of its
       expect(peekSettledReviewImage('snap', 'chart.png', 'old')).toBeUndefined();
       await fetchReviewImage('snap', 'chart.png', 'old', signal());
       expect(requests).toBe(2);
+    }
+  });
+
+  test('a newer sizes answer for the same snapshot that can show a Git LFS side (its object fetched, then the page refreshed) drops the failure kept for it', async () => {
+    try {
+      primeImageSizes('snap', { 'site.png': { old: { bytes: 6000, width: 640, height: 360 }, new: { bytes: 6100, unavailable: true } } });
+      answer(415, 'lfs-pointer');
+      await fetchReviewImage('snap', 'site.png', 'new', signal());
+      expect(peekSettledReviewImage('snap', 'site.png', 'new')).toBeDefined();
+      // The refresh brings the same answer: the failure still holds, nothing is asked again.
+      primeImageSizes('snap', { 'site.png': { old: { bytes: 6000, width: 640, height: 360 }, new: { bytes: 6100, unavailable: true } } });
+      expect(await fetchReviewImage('snap', 'site.png', 'new', signal())).toMatchObject({ ok: false });
+      expect(requests).toBe(1);
+      // `git lfs pull`, then the refresh: the side can be shown now, and it is read again.
+      primeImageSizes('snap', { 'site.png': { old: { bytes: 6000, width: 640, height: 360 }, new: { bytes: 6100, width: 640, height: 360 } } });
+      expect(peekSettledReviewImage('snap', 'site.png', 'new')).toBeUndefined();
+      serveBytes(6100);
+      expect(await fetchReviewImage('snap', 'site.png', 'new', signal())).toMatchObject({ ok: true, image: { bytes: 6100 } });
+    } finally {
+      resetImageSizesForTests();
     }
   });
 

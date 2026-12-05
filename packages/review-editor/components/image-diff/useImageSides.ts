@@ -10,13 +10,16 @@ import {
   type ReviewImageSide,
 } from '../../utils/reviewImage';
 import type { DiffFileStatus } from '../../types';
-import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, oversizedReviewStubBytes } from '@plannotator/core/diff-paths';
+import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, oversizedReviewStubBytes, parseLfsPointerDiff } from '@plannotator/core/diff-paths';
 
 export function knownTooLarge(patch: string | undefined, knownBytes?: Partial<Record<ReviewImageSide, number>>): Partial<Record<ReviewImageSide, number>> {
   const sizes = patch ? oversizedReviewStubBytes(patch) : null;
+  // A changed Git LFS pointer names its object's size: a side over the limit is known before any read.
+  const lfs = patch ? parseLfsPointerDiff(patch) : null;
+  const lfsSizes = lfs && lfs.old?.oid !== lfs.new?.oid ? lfs : null;
   const out: Partial<Record<ReviewImageSide, number>> = {};
   for (const side of ['old', 'new'] as const) {
-    const bytes = sizes?.[side] ?? knownBytes?.[side];
+    const bytes = sizes?.[side] ?? lfsSizes?.[side]?.size ?? knownBytes?.[side];
     if (typeof bytes === 'number' && bytes > MAX_REVIEW_IMAGE_PREVIEW_BYTES) out[side] = bytes;
   }
   return out;
@@ -75,8 +78,18 @@ export function useNearViewport(): [React.RefObject<HTMLDivElement | null>, bool
   return [ref, visible];
 }
 
-export function useImageSides(options: { snapshotId?: string; filePath: string; status: DiffFileStatus; visible: boolean; patch?: string; knownBytes?: Partial<Record<ReviewImageSide, number>>; fetchImpl?: typeof fetch }) {
-  const { snapshotId, filePath, status, visible, fetchImpl } = options;
+export function useImageSides(options: {
+  snapshotId?: string;
+  filePath: string;
+  status: DiffFileStatus;
+  visible: boolean;
+  patch?: string;
+  knownBytes?: Partial<Record<ReviewImageSide, number>>;
+  fetchImpl?: typeof fetch;
+  /** Changes when a newer sizes answer says a side can now be shown (its Git LFS object arrived): the sides are asked again. */
+  showable?: string;
+}) {
+  const { snapshotId, filePath, status, visible, fetchImpl, showable } = options;
   const tooLarge = knownTooLarge(options.patch, options.knownBytes);
   const [states, setStates] = useState<Record<ReviewImageSide, SideState>>(() => ({
     old: initialState(snapshotId, filePath, 'old', tooLarge.old),
@@ -113,7 +126,7 @@ export function useImageSides(options: { snapshotId?: string; filePath: string; 
         });
     }
     return () => controller.abort();
-  }, [snapshotId, filePath, sidesKey, visible, fetchImpl]);
+  }, [snapshotId, filePath, sidesKey, visible, fetchImpl, showable]);
 
   const markDecodeError = (side: ReviewImageSide) =>
     setStates((prev) => ({ ...prev, [side]: { state: 'error', error: { status: 200, reason: 'decode' } } }));

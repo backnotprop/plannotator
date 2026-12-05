@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { forgetSettledReviewImageFailure } from '../../utils/reviewImage';
 
 export interface ImageSideSize {
   bytes: number;
@@ -21,6 +22,16 @@ const partial = new Set<string>();
 const listeners = new Set<() => void>();
 
 function store(snapshotId: string, sizes: ImageSizes, partialAnswer: boolean): void {
+  // A side this snapshot's earlier answer could not show and this one can (its Git LFS
+  // object was fetched, then the page refreshed): the failure its card read kept is stale.
+  const previous = loaded.get(snapshotId);
+  if (previous) {
+    for (const [path, entry] of Object.entries(sizes)) {
+      for (const side of ['old', 'new'] as const) {
+        if (previous[path]?.[side]?.unavailable && entry[side] && !entry[side].unavailable) forgetSettledReviewImageFailure(snapshotId, path, side);
+      }
+    }
+  }
   loaded.clear();
   partial.clear();
   loaded.set(snapshotId, sizes);

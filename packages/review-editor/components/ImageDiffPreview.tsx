@@ -5,8 +5,8 @@ import { ALL_FILES_IMAGE_MAX_HEIGHT, LABELS_OVER_MIN_HEIGHT, LABELS_OVER_MIN_WID
 import { useImageDiffSettings } from './image-diff/imageDiffSettings';
 import { sidesFor, useImageSides, useNearViewport } from './image-diff/useImageSides';
 import { SinglePane, StackedStage, StageLabelRow, type StageImage } from './image-diff/ImageStage';
-import { peekImageSizes } from './image-diff/imageSizes';
-import { failingImageSide, failingSides, IMAGE_LOADING_BOX_HEIGHT, imageViewportHeight, scrollbarThickness } from './image-diff/previewHeight';
+import { useImageSizes } from './image-diff/imageSizes';
+import { failingImageSide, IMAGE_LOADING_BOX_HEIGHT, imageViewportHeight, lfsShowsPointerDiff, scrollbarThickness } from './image-diff/previewHeight';
 import { IMAGE_ERROR_ROW_CLASS, IMAGE_META_ROW_CLASS, imageMetaRowHeight, ONION_SLIDER_CLASS, SIZES_DIFFER_CLASS } from './image-diff/metaRow';
 import { computeDifferences, differencesSupported, type DifferenceMask } from './image-diff/differences';
 import { describeImageError, imageCaption, sizeChange } from './image-diff/imageWords';
@@ -75,9 +75,10 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const lfsUnchanged = !!lfs?.old && lfs.old.oid === lfs.new?.oid;
   const sides = sidesFor(status);
   const [rootRef, visible] = useNearViewport();
-  const knownEntry = peekImageSizes(snapshotId)?.[filePath];
-  // Every Git LFS side known (from the sizes answer) to have no verified object here: the pointer diff from the start.
-  const allFailing = !!lfs && !lfsUnchanged && failingSides(knownEntry, status).length === sides.length;
+  // Re-read when a later answer (the sizes route, the page's refresh) replaces it.
+  const knownEntry = useImageSizes(snapshotId)?.[filePath];
+  // No Git LFS side can be shown (the sizes answer or the pointers say so): the pointer diff from the start.
+  const allFailing = !!lfs && lfsShowsPointerDiff(knownEntry, status, patch);
   const { states, markDecodeError } = useImageSides({
     snapshotId,
     filePath,
@@ -86,6 +87,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
     patch,
     knownBytes: { old: knownEntry?.old?.bytes, new: knownEntry?.new?.bytes },
     ...(fetchImpl ? { fetchImpl } : {}),
+    ...(lfs ? { showable: sides.filter((side) => knownEntry?.[side] && !knownEntry[side]?.unavailable).join(',') } : {}),
   });
   const [natural, setNatural] = useState<Partial<Record<ReviewImageSide, Size>>>({});
   const settings = useImageDiffSettings();
@@ -101,7 +103,7 @@ export const ImageDiffPreview: React.FC<ImageDiffPreviewProps> = ({
   const errors = sides.flatMap((side) => (states[side].state === 'error' ? [{ side, error: (states[side] as { error: { reason: string; status: number } }).error }] : []));
   const before = loaded.find((s) => s.side === 'old')?.image;
   const after = loaded.find((s) => s.side === 'new')?.image;
-  const known = peekImageSizes(snapshotId)?.[filePath];
+  const known = knownEntry;
   const knownSize = (side: ReviewImageSide): Size | null => {
     const entry = known?.[side];
     return entry?.width && entry?.height ? { width: entry.width, height: entry.height } : null;

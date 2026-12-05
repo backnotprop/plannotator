@@ -75,6 +75,18 @@ export function peekSettledReviewImage(snapshot: string, path: string, side: Rev
   return settledSides.get(cacheKey(snapshot, path, side));
 }
 
+/**
+ * A newer sizes answer for this snapshot says the side can now be shown (its
+ * Git LFS object was fetched, then the page refreshed: the patch, and so the
+ * snapshot id, did not change). The failure kept for it no longer holds: the
+ * next read asks the server again.
+ */
+export function forgetSettledReviewImageFailure(snapshot: string, path: string, side: ReviewImageSide): void {
+  if (cachedSnapshot !== snapshot) return;
+  const key = cacheKey(snapshot, path, side);
+  if (settledSides.get(key)?.ok === false) settledSides.delete(key);
+}
+
 function revokeWhenUnused(url: string): void {
   if (urlUsers.has(url)) pendingRevoke.add(url);
   else URL.revokeObjectURL(url);

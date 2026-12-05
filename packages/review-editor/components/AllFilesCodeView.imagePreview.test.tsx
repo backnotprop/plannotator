@@ -620,6 +620,53 @@ describe.if(hasDom)('a Git LFS image preview hides its pointer diff in all files
     expect(headerHost!.querySelector('[data-test-preview]')).toBeNull();
   });
 
+  test('a card that fell back is asked again when a newer sizes answer for the same diff says it can be shown (`git lfs pull`, then the refresh)', async () => {
+    installLayout();
+    let previews = 0;
+    const countingPreview = (props: { onPreviewChange?: (shown: boolean) => void }) => {
+      previews += 1;
+      return renderReportingPreview(props);
+    };
+    // The same file set throughout: the patch, and so the snapshot, does not change when objects arrive.
+    const files = [lfsFile, codeFile];
+    await render({ files, renderImagePreview: countingPreview, lfsImagePreviewAvailable: true, lfsFallbackPaths: new Set() });
+    await mountHeader(lfsFile.path);
+    await act(async () => reportPreview!(false));
+    await rerender({ files, renderImagePreview: countingPreview, lfsImagePreviewAvailable: true, lfsFallbackPaths: new Set([lfsFile.path]) });
+    expect(drawnHunks(lfsFile.path)).toBeGreaterThan(0);
+
+    // The refreshed sizes can show it: the pointer hides and the preview is drawn again.
+    await rerender({ files, renderImagePreview: countingPreview, lfsImagePreviewAvailable: true, lfsFallbackPaths: new Set() });
+    expect(drawnHunks(lfsFile.path)).toBe(0);
+    previews = 0;
+    await mountHeader(lfsFile.path);
+    expect(previews).toBeGreaterThan(0);
+    expect(headerHost!.querySelector('[data-test-preview]')).not.toBeNull();
+  });
+
+  test('a card measured as a preview that now shows its pointer diff (its pictures over the limit or not here) is its bare header again off screen', async () => {
+    installLayout();
+    const card = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+    const lastHeight = (instance: typeof card) => (instance.setMetrics.mock.calls.at(-1)?.[0] as { diffHeaderHeight?: number } | undefined)?.diffHeaderHeight;
+    viewerItems.set(lfsFile.path, { instance: card });
+    const files = [lfsFile, codeFile];
+    const hint = (_id: string, path: string) => (path === lfsFile.path ? 437 : undefined);
+    await render({ files, renderImagePreview: renderReportingPreview, lfsImagePreviewAvailable: true, headerHeightHint: hint });
+    // Drawn with its loading boxes, measured, then scrolled away.
+    previewHeaderHeight = 437;
+    await mountHeader(lfsFile.path);
+    postRender(lfsFile.path, card);
+    expect(lastHeight(card)).toBe(437);
+    if (headerRoot) await act(async () => headerRoot?.unmount());
+    headerHost?.remove();
+    headerRoot = null;
+    headerHost = null;
+
+    // The sizes answer: no side can be shown, so no hint, and the card draws its pointer diff when it comes back.
+    await rerender({ files, renderImagePreview: renderReportingPreview, lfsImagePreviewAvailable: true, headerHeightHint: () => undefined, lfsFallbackPaths: new Set([lfsFile.path]) });
+    expect(lastHeight(card)).toBe(FILE_HEADER_HEIGHT);
+  });
+
   test('a search hit in the hidden pointer lines brings the card into view, not a line that is not drawn', async () => {
     installLayout();
     const match = { id: 'm1', filePath: lfsFile.path, side: 'addition' as const, lineNumber: 2, text: 'sha256', matchStart: 0, matchEnd: 6, snippet: 'oid sha256' };
