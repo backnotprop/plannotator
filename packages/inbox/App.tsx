@@ -13,7 +13,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfStart, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfStart, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -1832,14 +1832,13 @@ function Inbox() {
     trackLook(threadId, look);
   });
 
-  // When the list on screen catches up as the route changes (settle.ts).
-  // Another page or folder: the list there is drawn as it is now. A thread
-  // opening, or replacing another: nothing moves (a slide still playing
-  // stops). The thread closing: the person's own reads and actions settle, a
-  // beat after the list has widened (at once under reduced motion, with no
-  // slide); where the thread covered the list, COVERED_LIST_SETTLES decides.
-  // After a keyboard close, focus that the closed pane took with it goes to
-  // the thread's row.
+  // When the list on screen catches up as the route changes (settle.ts). Another page or folder: the list there is
+  // drawn as it is now. A thread opening, or replacing another: nothing moves (a slide still playing stops). The
+  // thread closing: the person's own reads and actions settle, a beat after the list has widened (at once under
+  // reduced motion, with no slide); where the thread covered the list, COVERED_LIST_SETTLES decides. After a
+  // keyboard close, focus that the closed pane took with it goes to the thread's row. A close is timed with the
+  // debug log on (pn:list-back, perfMarks.ts): from the route's change to the next frame drawn after this commit,
+  // the list's swap back to the wide rows included.
   const lastRoute = useRef({ page: route.page, project: route.project ?? null, machine: route.machine ?? null, agent: route.agent ?? null, tag: route.tag ?? null, thread: route.thread });
   /** The docked sidebar is held closed beside a file (#1871); the close gives it back, so the settle waits for its spring. */
   const sidebarHeldNow = useRef(false);
@@ -1863,6 +1862,7 @@ function Inbox() {
     }
     const closed = before.thread;
     if (!closed) return;
+    perfListBack();
     // Closed by clicking Inbox: the refresh's read is adopted whole (refreshInbox), so nothing settles here.
     if (refreshPending.current) {
       closing.current = null;
