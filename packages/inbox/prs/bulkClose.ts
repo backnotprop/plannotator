@@ -9,18 +9,18 @@ import { inboxPullLabel, inboxPullRepoKey, type InboxPull } from '@plannotator/c
 export type RunOutcome = { pull: InboxPull; ok: true } | { pull: InboxPull; ok: false; why: string; code?: string };
 
 /** What a run does, one PR at a time. */
-export type BulkVerb = 'merge' | 'close' | 'reopen';
+export type BulkVerb = 'merge' | 'close' | 'reopen' | 'approve';
 
-/** "Merging 2 of 3…", "Closing 2 of 3…", "Reopening 2 of 3…". */
+/** "Merging 2 of 3…", "Closing 2 of 3…", "Reopening 2 of 3…", "Approving 2 of 3…". */
 export function runningWords(verb: BulkVerb, done: number, total: number): string {
-  const ing = verb === 'merge' ? 'Merging' : verb === 'close' ? 'Closing' : 'Reopening';
+  const ing = verb === 'merge' ? 'Merging' : verb === 'close' ? 'Closing' : verb === 'approve' ? 'Approving' : 'Reopening';
   return `${ing} ${done} of ${total}…`;
 }
 
-/** The report's first line: "Merged #1198, #391.", "Closed #1190, #1182.", "Reopened #1190." Null when none went. */
+/** The report's first line: "Merged #1198, #391.", "Closed #1190, #1182.", "Reopened #1190.", "Approved #7." Null when none went. */
 export function doneLine(verb: BulkVerb, pulls: readonly InboxPull[]): string | null {
   if (pulls.length === 0) return null;
-  const ed = verb === 'merge' ? 'Merged' : verb === 'close' ? 'Closed' : 'Reopened';
+  const ed = verb === 'merge' ? 'Merged' : verb === 'close' ? 'Closed' : verb === 'approve' ? 'Approved' : 'Reopened';
   return `${ed} ${pulls.map(inboxPullLabel).join(', ')}.`;
 }
 

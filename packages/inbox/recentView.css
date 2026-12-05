@@ -1,0 +1,57 @@
+/* The views' bar (components/ViewSwitchBar.tsx, listViewSwitch.ts; approval "inbox-list-view-switch"): a slim line
+   directly above the list while Recent activity, Not seen or Last sent is on, in the look of Filter by typing's field
+   (.ib-tflt): its insets, its line as wide as the group bands. The three views are buttons, the one on in the sidebar's
+   current-page look (.ib-nav.ib-on); Done is the picks' button (picks.css .ib-pick-btn). It eases in pushing the list
+   down by its own height only, as that field does; none with reduced motion. */
+.ib-rview { flex: none; display: grid; grid-template-rows: 1fr; padding: 0 10px 4px; }
+.ib-rview-in { min-height: 0; overflow: hidden; }
+.ib-rview-row { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 4px 0 2px; border-bottom: 1px solid var(--ib-line); color: var(--foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-rview .ib-rview-done { height: 28px; margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-rview { animation: ib-rview-in 200ms cubic-bezier(0.32, 0.72, 0, 1); }
+  @keyframes ib-rview-in { from { grid-template-rows: 0fr; } }
+}
+/* The funnel's hover list (components/ViewPeekMenu.tsx) highlights a row under the mouse without focusing it (Base UI's
+   hover highlight is off there: it would take focus from a reply being typed). */
+@media (hover: hover) { .ib-vpeek .ib-pmi:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); } }
+/* Too narrow for the three (the narrowest list, a long count): they scroll sideways, stopping short of Done, never wrap
+   or run under it. The padding, taken back by the margin on all but the side toward Done, keeps a button's focus ring
+   and current-page shadow unclipped. */
+.ib-vsw-set { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px 0 -4px -4px; }
+.ib-vsw-set::-webkit-scrollbar { display: none; }
+.ib-vsw-b { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--ib-rl-sm-s, 7px); background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); white-space: nowrap; cursor: pointer; }
+@media (hover: hover) {
+  .ib-vsw-b:hover:not([aria-pressed="true"]) { background: color-mix(in oklch, var(--foreground) 6%, transparent); color: var(--foreground); }
+}
+.ib-vsw-b[aria-pressed="true"] { background: var(--ib-cur-bg); color: var(--ib-cur-fg); font-weight: 550; box-shadow: var(--ib-cur-shadow); }
+.ib-vsw-b:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-vsw-b > svg.ib-ic { width: 15px; height: 15px; flex: none; color: var(--muted-foreground); }
+.ib-vsw-b[aria-pressed="true"] > svg.ib-ic { color: var(--ib-cur-fg); }
+/* A name keeps room for its bold: a hidden, flat bold copy under it sets its width, so turning a view on moves none of
+   its neighbours. */
+.ib-vsw-t { display: inline-flex; flex-direction: column; }
+.ib-vsw-t::after { content: attr(data-t); height: 0; overflow: hidden; visibility: hidden; font-weight: 550; user-select: none; pointer-events: none; }
+.ib-vsw-s { display: none; }
+.ib-vsw-n { font-size: var(--ib-fs-12, 12px); font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+/* Beside an open thread the list is narrow: the short names. */
+.ib-listcol.ib-narrow .ib-vsw-l { display: none; }
+.ib-listcol.ib-narrow .ib-vsw-s { display: inline-flex; }
+.ib-listcol.ib-narrow .ib-vsw-b { padding: 0 8px; gap: 5px; }
+/* A phone: Filter by typing's phone insets; the short names; every button a thumb's target, 44 px tall. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-rview { padding: 2px 12px 6px; }
+  .ib-rview-row { height: 52px; gap: 4px; padding: 0 4px 0 0; font-size: var(--ib-fs-15, 15px); }
+  .ib-rview .ib-rview-done { height: 44px; padding: 0 14px; font-size: var(--ib-fs-15, 15px); border-radius: 10px; }
+  .ib-vsw-l { display: none; }
+  .ib-vsw-s { display: inline-flex; }
+  .ib-vsw-b { height: 44px; padding: 0 10px; gap: 6px; font-size: var(--ib-fs-15, 15px); border-radius: 10px; }
+  .ib-vsw-b > svg.ib-ic { width: 17px; height: 17px; }
+}
+/* Phones up to 419 px (measured: at 390 the three with their icons need 5 px more with a one-digit count, 21 px with
+   "99+"; at 375, 20 and 36): the names alone, a little tighter. From 420 they fit with icons; at 320 "99+" scrolls. */
+@media (max-width: 419px) {
+  .ib-rview-row { gap: 2px; }
+  .ib-vsw-b { padding: 0 8px; gap: 5px; }
+  .ib-vsw-b > svg.ib-ic { display: none; }
+  .ib-rview .ib-rview-done { padding: 0 12px; flex: none; }
+}

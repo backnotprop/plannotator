@@ -4,6 +4,7 @@ import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
 import { SessionEndedMark } from '../components/ReplyRoute';
 import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
+import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
 import { labelledAuthorName } from './AuthorName';
 import type { MessageActsRef } from './messageActs';
 
@@ -32,6 +33,20 @@ export type MessageHeadData = {
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
 };
+
+/**
+ * A message's mark, open or folded: an agent's its face; a coordinator's (its stored `coordinator_note`, never its
+ * words) the coordinator's face; the person's the reply arrow.
+ */
+export function HeadMark({ message }: { message: InboxMessageWire }) {
+  if (message.author.kind === 'agent') return <AuthorMark author={message.author} big />;
+  if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
+  return (
+    <span className="ib-mk ib-big">
+      <Icon name="reply" />
+    </span>
+  );
+}
 
 export function drawMessageHead(d: MessageHeadData) {
   const { message, one, isNew, revealed, time, name, named, kind, authorLabel, acts } = d;
@@ -63,13 +78,7 @@ export function drawMessageHead(d: MessageHeadData) {
             <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
           )}
           <span className="ib-a11y-skip" aria-hidden={hide}>
-            {isAgent ? (
-              <AuthorMark author={message.author} big />
-            ) : (
-              <span className="ib-mk ib-big">
-                <Icon name="reply" />
-              </span>
-            )}
+            <HeadMark message={message} />
           </span>
           <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
             {authorLabel ? (
@@ -81,13 +90,6 @@ export function drawMessageHead(d: MessageHeadData) {
               </span>
             )}
           </Tip>
-          {message.skill_reaction ? (
-            // A skill emoji pressed (approval "inbox-reactions-every-message", item 8): the reply is this one line.
-            <span className="ib-fl-meta ib-fl-skr" data-skill-reaction={message.skill_reaction.skill}>
-              <span className="ib-skr-e">{message.skill_reaction.emoji}</span>
-              <span className="ib-skr-slash">/{message.skill_reaction.skill}</span>
-            </span>
-          ) : (
           <span className="ib-fl-meta">
             <span className="ib-fl-in" aria-hidden={hide}>
               in <bdi>{d.folder}</bdi>{' '}
@@ -103,6 +105,12 @@ export function drawMessageHead(d: MessageHeadData) {
                     {d.tagNames}
                   </span>
                 )}
+                {!isAgent && message.nudge && (
+                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
+                  <span className="ib-m-nudge" data-grid-nudge-mark="">
+                    <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
+                  </span>
+                )}
                 {!isAgent && message.board_request === true && (
                   <span className="ib-m-board" data-board-request="">
                     <span className="ib-to-sep">·</span>
@@ -115,7 +123,6 @@ export function drawMessageHead(d: MessageHeadData) {
             </span>
             {count && <span className="ib-fl-files">{count}</span>}
           </span>
-          )}
           <span className="ib-fl-chips" />
           <span className="ib-fl-tm">
             {isNew && <span className="ib-newtag">New</span>}

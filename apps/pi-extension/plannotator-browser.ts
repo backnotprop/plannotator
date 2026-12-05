@@ -25,6 +25,7 @@ import {
 	unstageFile,
 } from "./server.ts";
 import { BROWSER_SESSION_STOPPED } from "./browser-session-error.ts";
+import { hasCurrentPiSession, isCtxAlive } from "./current-pi-session.ts";
 import type { SessionBridge } from "./generated/ai/session-bridge.ts";
 import type { HostControl } from "./generated/host-control.ts";
 import type { AnnotateBundleFile } from "./generated/annotate-bundle.ts";
@@ -114,7 +115,10 @@ export type AnnotateDecision = {
 	selectedMessageId?: string;
 	feedbackScope?: "message" | "messages";
 	nothingToSend?: boolean;
-} & AgentClosedFields;
+} & Omit<AgentClosedFields, "closedBy"> & {
+	/** "agent" as above; "tab": a gated session whose tab closed with no decision (client lease expired, draft kept). */
+	closedBy?: "agent" | "tab";
+};
 
 type CodeReviewOptions = {
 	/** "Ask this session": the bridge to the Pi session that opened this review. */
@@ -148,6 +152,8 @@ type CodeReviewOptions = {
 	 * `config.gitRemoteCheck`.
 	 */
 	gitRemoteCheck?: boolean;
+	/** `--guide <id>`: the page opens on that saved guide (checked by the server at start). */
+	guide?: string;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
 };
@@ -371,7 +377,7 @@ export function startBrowserDecisionSession<T>(
 		// opening) is an uncaught error that kills the whole pi process.
 		void openBrowserForServer(server.url, ctx, options.announcedInTurn === true).catch((err: unknown) => {
 			console.error(
-				`Plannotator: could not announce the browser URL ${server.url}: ${err instanceof Error ? err.message : String(err)}`,
+				`Plannotator: could not announce the browser URL ${server.url} (${err instanceof Error ? err.message : String(err)})`,
 			);
 		});
 	}
@@ -424,6 +430,8 @@ export async function startPlanReviewBrowserSession(
 		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
 		sessionBridge: options.sessionBridge,
 		planRevisions: options.planRevisions,
+		// The session's folder, not the one Pi was started in (#2438).
+		agentCwd: ctx.cwd,
 		// Pi delivers an approval's notes (deliverPlanDecision's approved-with-
 		// notes prompt; the event API's review result carries `feedback`).
 		approvalNotesSupported: true,
@@ -832,6 +840,12 @@ async function createCodeReviewBrowserSession(
 
 	const server = await startServerWithSelfPreemption(() => startReviewServer({
 		sessionBridge: options.sessionBridge,
+		// The decision goes to the session that opened the review, or to the
+		// one Pi switched to since (index.ts). With neither (the moment between
+		// two sessions) Send is refused as "away" and the draft kept; sending
+		// again a moment later works. The server lives in Pi's process, so it
+		// never outlives Pi itself.
+		agentPresence: () => (isCtxAlive(ctx) || hasCurrentPiSession() ? "here" : "away"),
 		liveReviewAgent: piLiveReviewAgent(ctx),
 		rawPatch,
 		gitRef,
@@ -863,9 +877,11 @@ async function createCodeReviewBrowserSession(
 		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
 		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
 		onCleanup: worktreeCleanup,
+		guide: options.guide,
 	}));
 
-	return startBrowserDecisionSession(server, ctx, server.waitForDecision, undefined, {
+	// The browser and the agent get the reader's URL (`?guide=` when asked).
+	return startBrowserDecisionSession({ url: server.readerUrl, stop: server.stop, hostControl: server.hostControl }, ctx, server.waitForDecision, undefined, {
 		announcedInTurn: options.announcedInTurn,
 	});
 }

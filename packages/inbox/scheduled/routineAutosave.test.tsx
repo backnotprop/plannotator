@@ -18,6 +18,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { scheduledRow } from './testRows';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ScheduledPage } = (hasDom ? await import('./ScheduledPage') : {}) as typeof import('./ScheduledPage');
@@ -220,7 +221,7 @@ test.skipIf(!hasDom)('words typed while a new one is being made stay, with the c
   draw('sch_made');
   await settle();
   expect(promptBox()).toBe(box);
-  expect(document.activeElement).toBe(box);
+  expectFocusOn(box, 'the prompt box');
   expect(box.value).toBe('Read the feedback threads. Post a summary here.');
   await wait(PAUSE);
   expect(writes(server.calls, '/api/inbox/scheduled').length).toBe(1);

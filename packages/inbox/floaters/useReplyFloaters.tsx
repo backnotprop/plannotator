@@ -18,7 +18,7 @@
  *   floated are forgotten (each stays a draft in Drafts); Ask's row and window in the corner work as with it on.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import type { InboxReplyDraftRow } from '@plannotator/core/inbox-types';
+import type { InboxReplyDraftRow, InboxReplyMention } from '@plannotator/core/inbox-types';
 import type { ReplyDraftFileRef } from '@plannotator/core/inbox-reply-draft';
 import { ChatWindowStore } from '@plannotator/ui/components/chat';
 import { AuthorMark } from '../icons';
@@ -29,7 +29,7 @@ import type { AskCorner } from '../ask/useInboxAsk';
 import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R } from '../ask/scoop';
 import type { InboxToastModel } from '../components/Toast';
 import { Icon } from '../icons';
-import { machineOf } from '../inboxUrl';
+import { keepsReplyDraft } from '../machineDrafts';
 import { FloaterBox } from './FloaterBox';
 import { floatingDrafts, floatsAfterVisit, floatThread, floaterName, onFloaterEvent, onReplyBoxSetAside, staleFloats, unfloatThread, useFloatEntries } from './model';
 
@@ -161,7 +161,8 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
     }
     const left = visit.current;
     visit.current = null;
-    if (threadId && !machineOf(threadId)) {
+    // A linked machine's thread floats as this Inbox's own does, once that machine keeps its draft (machineDrafts.ts).
+    if (threadId && keepsReplyDraft(threadId)) {
       // Its draft as the drafts list knows it (`reply_at` is the draft's `updated_at`): no read of its own.
       const known = rowsNow.current.read ? (rowsNow.current.rows.find((row) => row.thread_id === threadId)?.unsent?.reply_at ?? null) : undefined;
       visit.current = { id: threadId, updated: known };
@@ -283,11 +284,13 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
     [openThread],
   );
   const sent = useCallback(
-    (row: InboxReplyDraftRow, agent: string) => {
+    (row: InboxReplyDraftRow, agent: string, held: string | null) => {
       setOpenId(null);
       unfloatThread(row.thread_id);
       void refresh.current();
-      toast({
+      // Held for a linked machine that is away: the clock toast every held write gives, never "Sent".
+      if (held) toast({ icon: 'clock', lead: held, wrap: true });
+      else toast({
         icon: 'check',
         lead: `Sent to ${agent}`,
         detail: `in ${row.project.name}`,
@@ -305,7 +308,7 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
     [dismissToast, focusLauncher, openThread, toast],
   );
   const discarded = useCallback(
-    (row: InboxReplyDraftRow, words: string, files: readonly ReplyDraftFileRef[]) => {
+    (row: InboxReplyDraftRow, words: string, files: readonly ReplyDraftFileRef[], mentions: readonly InboxReplyMention[]) => {
       setOpenId(null);
       unfloatThread(row.thread_id);
       void refresh.current();
@@ -314,11 +317,12 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
         lead: 'Reply discarded',
         onUndo: () => {
           dismissToast();
-          // The words and the files come back together (their uploads are kept until the sweep).
+          // The words, the files and the thread mentions come back together (the uploads are kept until the sweep;
+          // the draft's mentions come back as its read brings them, `noteDraftMentions`).
           const add = [...files];
           const place = add.flatMap((file) => (file.pasted ? [{ upload_id: file.upload_id, pasted: file.pasted }] : []));
           void inboxApi
-            .saveReplyDraft(row.thread_id, words, null, null, { add, remove: [], place })
+            .saveReplyDraft(row.thread_id, words, null, null, { add, remove: [], place }, undefined, undefined, mentions)
             .then(() => {
               floatThread(row.thread_id);
               return refresh.current();
@@ -428,8 +432,8 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
             onMinimize={() => minimize(openRow.thread_id)}
             onPutAway={() => putAway(openRow.thread_id)}
             onOpenThread={() => toThread(openRow.thread_id)}
-            onSent={(agent) => sent(openRow, agent)}
-            onDiscarded={(words, files) => discarded(openRow, words, files)}
+            onSent={(agent, held) => sent(openRow, agent, held)}
+            onDiscarded={(words, files, mentions) => discarded(openRow, words, files, mentions)}
             onGone={() => gone(openRow.thread_id)}
           />
         )}

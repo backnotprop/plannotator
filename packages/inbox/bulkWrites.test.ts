@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { bulkToast, bulkWrites, eachRow, batchAllToast, tagsToast, type BulkHost } from './bulkWrites';
+import { archiveLeave } from './archiveLeave';
 import { projectBatchToast } from './projectMenu';
 
 const row = (id: string) => ({ thread_id: id, subject: id }) as InboxListRow;
@@ -93,6 +94,7 @@ describe('one Undo', () => {
         restored.push(`priority ${id} ${priority ? 'on' : 'off'}`);
         if (id === 'b') throw held('Mac mini');
       },
+      leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
       closeThread: () => {},
       openThread: () => {},
     } as unknown as BulkHost;
@@ -226,17 +228,19 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
   /** A host whose list on screen (`shown`) holds still while `latest` (what `rowOf` reads) has moved on. */
   function listHost(shown: InboxListSection[], latest: InboxListRow[], over: Partial<BulkHost> = {}) {
     const state = { shown, toasts: [] as Record<string, unknown>[], asked: [] as unknown[], failed: [] as string[], said: [] as string[] };
+    const setShown = (next: unknown) => {
+      state.shown = typeof next === 'function' ? (next as (c: InboxListSection[]) => InboxListSection[])(state.shown) : (next as InboxListSection[]);
+    };
+    const shownRef = {
+      get current() {
+        return state.shown;
+      },
+    };
     const host = {
       rowOf: (id: string) => latest.find((r) => r.thread_id === id),
       rowWrites: { draw: (id: string) => ({ failed: () => void state.failed.push(id), done: () => {} }) },
-      setShown: (next: unknown) => {
-        state.shown = typeof next === 'function' ? (next as (c: InboxListSection[]) => InboxListSection[])(state.shown) : (next as InboxListSection[]);
-      },
-      shownRef: {
-        get current() {
-          return state.shown;
-        },
-      },
+      setShown,
+      shownRef,
       latestRef: { current: null },
       routeRef: { current: {} },
       listCovered: () => false,
@@ -248,6 +252,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       warnSetAside: async (count: unknown) => (state.asked.push(count), true),
       restoreSnooze: async () => {},
       restorePriority: async () => {},
+      leave: archiveLeave({ shownRef, setShown, armSlide: () => {}, leaving: new Set(), routeRef: { current: {} }, closeThread: () => {}, panesBeside: () => false }),
       closeThread: () => {},
       openThread: () => {},
       ...over,
@@ -338,8 +343,9 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       expect(calls).toEqual(['archive plain']);
       expect(state.toasts).toHaveLength(1);
       expect(state.toasts[0]).toMatchObject({ lead: 'Archived 1 thread', icon: 'archive' });
+      // The archived row has left the list on screen (archiveLeave.ts); the one left out is still there, as it was.
       expect(shownRow(state, 'asked').resolved_at).toBeNull();
-      expect(shownRow(state, 'plain').resolved_at).not.toBeNull();
+      expect(shownRow(state, 'plain')).toBeUndefined();
       // Only news waiting: nothing written, no toast.
       expect(await bulk.archiveAll([full('asked')])).toBe(false);
       expect(state.said).toEqual(['Nothing to archive.']);
@@ -372,7 +378,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
     }
   });
 
-  test('Undo of Mark all as read: a thread read before (a read stamp, then Mark unread) goes back by Mark unread; one never read, by a move back', async () => {
+  test('Undo of Mark all as read: a thread read before (a read stamp, then Mark unread) goes back by the look alone; one never read, by a move back', async () => {
     const looked = full('looked', { read_at: T1 } as Partial<InboxListRow>);
     const rows = [full('fresh'), looked];
     const shown: InboxListSection[] = [{ id: 'new', label: 'New since you looked', threads: rows }];
@@ -382,14 +388,23 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
     const realUnread = inboxApi.markUnread;
     inboxApi.markRead = (async (id: string, on: boolean) => void calls.push(`${on ? 'read' : 'unread'} ${id}`)) as unknown as typeof inboxApi.markRead;
     inboxApi.markUnread = (async (id: string) => void calls.push(`mark-unread ${id}`)) as unknown as typeof inboxApi.markUnread;
+    // The look alone (undoMarkUnread.ts `takeLookBack`) posts `/mark-unread` with `look_only` itself.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const look = /\/threads\/([^/]+)\/mark-unread$/.exec(String(url));
+      if (look && (JSON.parse(String(init.body)) as { look_only?: unknown }).look_only === true) calls.push(`look-only ${look[1]}`);
+      return Response.json({ thread: { thread_id: look?.[1] }, wrote: true, through_seq: 1 });
+    }) as unknown as typeof fetch;
     try {
       await bulk.markAllRead(rows);
       expect(calls.sort()).toEqual(['read fresh', 'read looked']);
       calls.length = 0;
       (state.toasts[0]!.onUndo as () => void)();
       await new Promise((done) => setTimeout(done, 10));
-      expect(calls.sort()).toEqual(['mark-unread looked', 'unread fresh']);
+      // Read before: the look alone, never a Mark unread that would end that Mark read.
+      expect(calls.sort()).toEqual(['look-only looked', 'unread fresh']);
     } finally {
+      globalThis.fetch = realFetch;
       inboxApi.markRead = realRead;
       inboxApi.markUnread = realUnread;
     }

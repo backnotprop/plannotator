@@ -28,6 +28,7 @@ import { basename, dirname as dirnamePath, join as joinPath, resolve as resolveP
 import { SingleFlight } from "../generated/single-flight.ts";
 import { contentHash } from "../generated/draft.ts";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "../generated/host-control.ts";
+import { agentRefusal, type AgentPresence } from "../generated/review-agent-gone.ts";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "../generated/server-session.ts";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control.ts";
 import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts";
@@ -169,6 +170,9 @@ import {
 	handleFavicon,
 	handleImageRequest,
 	handleStarAskRequest,
+	handleUsageCountRequest,
+	handleLaunchSwitchRequest,
+	piLaunchSwitch,
 	readDraftGenerationFromBody,
 	readDraftGenerationFromUrl,
 	handleUploadRequest,
@@ -217,6 +221,7 @@ import {
 import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "../generated/guide-review.ts";
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "../generated/guide-share.ts";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "../generated/guide-store.ts";
+import { assertReviewGuide, reviewReaderUrl } from "../generated/review-guide-open.ts";
 import {
 	buildGuideSnapshot,
 	createGuideHtml,
@@ -313,6 +318,8 @@ export interface ReviewServerResult {
 	port: number;
 	portSource: "env" | "remote-default" | "random";
 	url: string;
+	/** The URL the reader opens: `url`, with `?guide=<id>` when `guide` was given. */
+	readerUrl: string;
 	isRemote: boolean;
 	waitForDecision: () => Promise<{
 		approved: boolean;
@@ -394,6 +401,13 @@ export async function startReviewServer(options: {
 	 * diff on mount, and must not self-heal the persisted panel-view pair.
 	 */
 	openStatePinned?: boolean;
+	/**
+	 * `review --guide <id>`: a guide saved for this review. Checked at start
+	 * (`ReviewGuideError` when it is not on this review's shelf); `onReady`
+	 * and `readerUrl` carry `?guide=<id>`, `url` stays bare. Mirrors
+	 * packages/server/review.ts.
+	 */
+	guide?: string;
 	/** Freshness token captured atomically with the initial provider patch. */
 	initialFingerprint?: string;
 	initialFileIdentities?: Record<string, string>;
@@ -446,6 +460,13 @@ export async function startReviewServer(options: {
 	onCleanup?: () => void | Promise<void>;
 	/** Called when server starts with the URL, remote status, and port */
 	onReady?: (url: string, isRemote: boolean, port: number) => void;
+	/**
+	 * Whether a Pi session can still receive this review's decision
+	 * (packages/shared/review-agent-gone.ts, mirrors packages/server/review.ts).
+	 * "gone" answers Send and Approve with `410 agent_gone` and keeps the
+	 * draft, unarchived. Absent: every decision is taken as before.
+	 */
+	agentPresence?: () => AgentPresence;
 }): Promise<ReviewServerResult> {
 	// The daily ping (server/daily-ping.ts): in the background, never awaited.
 	schedulePiDailyPing("review");
@@ -1203,6 +1224,16 @@ export async function startReviewServer(options: {
 		getFallbackDir: () => workspace?.root ?? options.agentCwd ?? process.cwd(),
 		writesEnabled: () => resolveGuideHistory(loadConfig()),
 	});
+	// `--guide <id>`: a wrong id stops the start before anything listens, and
+	// gives back what the caller prepared. Mirrors packages/server/review.ts.
+	if (options.guide !== undefined) {
+		try {
+			await assertReviewGuide(options.guide, (jobId) => guideStore.locateEnvelope(jobId));
+		} catch (error) {
+			try { await options.onCleanup?.(); } catch { /* best effort */ }
+			throw error;
+		}
+	}
 
 	/** Job fields the store persists for export provenance. Mirrors packages/server/review.ts. */
 	const guideSaveJob = (job: AgentJobInfo) => ({
@@ -1623,8 +1654,8 @@ export async function startReviewServer(options: {
 				// at parse time so echoed/quoted bare tags can't be mistaken for the payload.
 				const nonce = makeMarkerNonce();
 				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
-				const { command } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
-				return { command, prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
+				const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
+				return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
 			}
 
 			return null;
@@ -2205,6 +2236,8 @@ export async function startReviewServer(options: {
 
 	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
+	// The launch switch's reader (generated/launch-switch.ts): in the background, never awaited.
+	piLaunchSwitch().start();
 	const server = createServer(async (req, res) => {
 		// Host allowlist first, before any route (request-host-guard.ts).
 		if (requestHostGuard.refuse(req, res)) return;
@@ -2466,7 +2499,11 @@ export async function startReviewServer(options: {
 		}
 
 		if (savedGuideDeleteMatch && req.method === "PATCH") {
-			const savedId = decodeURIComponent(savedGuideDeleteMatch[1]);
+			const savedId = decodePathSegment(savedGuideDeleteMatch[1]);
+			if (savedId === null) {
+				json(res, { error: MALFORMED_PATH_ERROR }, 400);
+				return;
+			}
 			let body: { title?: unknown };
 			try {
 				body = (await parseBody(req)) as { title?: unknown };
@@ -3523,7 +3560,7 @@ export async function startReviewServer(options: {
 					return;
 				}
 
-				console.error(`[pr-action] ${action} with ${fileComments.length} line comment(s) and ${fileLevelComments.length} file-level comment(s), target=${targetUrl}, headSha=${targetHeadSha}`);
+				console.error(`[pr-action] ${action} with ${fileComments.length} line comment(s) and ${fileLevelComments.length} file-level comment(s), target=${targetUrl} headSha=${targetHeadSha}`);
 				const submission = await submitPlatformReview(
 					targetRef,
 					targetHeadSha,
@@ -3556,13 +3593,11 @@ export async function startReviewServer(options: {
 			}
 			try {
 				const body = await parseBody(req);
-				await markPRFilesViewed(
-					prRef,
-					prNodeId,
-					body.filePaths as string[],
-					body.viewed as boolean,
-				);
-				json(res, { ok: true });
+				// `failed`: the files GitHub did not change (the rest did).
+				const filePaths = body.filePaths as string[];
+				const { failed } = await markPRFilesViewed(prRef, prNodeId, filePaths, body.viewed as boolean);
+				if (failed.length > 0) console.error(`[plannotator] /api/pr-viewed: GitHub did not change ${failed.length} of ${filePaths.length} files`);
+				json(res, { ok: true, failed });
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Failed to update viewed state";
 				console.error("[plannotator] /api/pr-viewed error:", message);
@@ -3913,6 +3948,11 @@ export async function startReviewServer(options: {
 		} else if (url.pathname.startsWith("/api/star-ask/")) {
 			// The "Star the repo" ask on the done screen (generated/star-ask.ts).
 			if (!(await handleStarAskRequest(req, res, url, "review", isRemoteSession()))) handleApiNotFound(res, url.pathname);
+		} else if (await handleUsageCountRequest(req, res, url, "review")) {
+			// The toolbar's counts for the anonymous usage totals (generated/usage-report.ts).
+		} else if (url.pathname.startsWith("/api/launch-switch/")) {
+			// The launch switch's one-time dialog (generated/launch-switch.ts).
+			if (!(await handleLaunchSwitchRequest(req, res, url))) handleApiNotFound(res, url.pathname);
 		} else if (url.pathname === "/api/image") {
 			handleImageRequest(res, url);
 		} else if (url.pathname === "/api/upload" && req.method === "POST") {
@@ -4239,6 +4279,12 @@ export async function startReviewServer(options: {
 					reviewAlreadyDecided(res);
 					return;
 				}
+				// Nobody left to receive it: keep the draft, archive nothing.
+				const refusal = agentRefusal(body, options.agentPresence);
+				if (refusal) {
+					json(res, refusal.body, refusal.status);
+					return;
+				}
 				// Archive BEFORE the draft delete: a failed write keeps the
 				// draft as the reviewer's recovery copy (#678 ordering).
 				// Defensive on the body's own types: a malformed value must
@@ -4291,14 +4337,17 @@ export async function startReviewServer(options: {
 	const exitHandler = () => agentJobs.killAll();
 	process.once("exit", exitHandler);
 
+	// The reader's URL (with `?guide=` when asked); `url` stays bare.
+	const readerUrl = reviewReaderUrl(serverUrl, options.guide);
 	if (options.onReady) {
-		options.onReady(serverUrl, isRemote, port);
+		options.onReady(readerUrl, isRemote, port);
 	}
 
 	return {
 		port,
 		portSource,
 		url: serverUrl,
+		readerUrl,
 		isRemote,
 		waitForDecision: () => decisionPromise,
 		hostControl,

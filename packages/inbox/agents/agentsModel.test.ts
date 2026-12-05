@@ -131,6 +131,12 @@ test("an unnamed agent's row keeps its first thread's name while another thread 
   expect(entry.thread?.id).toBe('t_waits');
 });
 
+test("the hover card says a session's Inbox is off", () => {
+  const now = new Date('2026-11-09T12:00:00.000Z');
+  const facts = (extra: Record<string, unknown>) => agentFacts({ agent: agent('ses_f', { started_at: null, last_seen_at: null, ...extra }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect(facts({ state: 'idle', inbox_off: true }).state).toBe('Idle · Inbox off');
+});
+
 test('the hover card says where and when from what the window has, and leaves out what it does not', () => {
   const now = new Date('2026-11-09T12:00:00.000Z');
   const launched = agent('lch_1', { launch: { id: 'lch_1', thread_id: 't1' }, state: 'waiting', waiting: 1 });
@@ -156,6 +162,15 @@ test('the hover card says where and when from what the window has, and leaves ou
   expect(gone.rows.some(([k]) => k === 'Context')).toBe(false);
   // An asleep machine says so, in place of the agent's state.
   expect(agentFacts({ agent: agent('ses_c'), machine: MAC, name: 'x', thread: null }, view(MAC, 'MacBook', { state: 'offline' }), now).state).toStartWith('MacBook asleep since ');
+  // A T3 Code thread, once T3 said what it runs: the agent and model inside, in words.
+  const t3 = agent('lch_t3', { host: 't3', launch: { id: 'lch_t3', thread_id: 't3', inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: t3, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  // Before it connects, its row's host is still the person's agent: never "Claude Code (Claude Code · opus)".
+  const early = agent('lch_t3b', { host: 'claude-code', launch: { id: 'lch_t3b', thread_id: 't3b', t3: true, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  // An Orca chat the Inbox started on the person's model: Orca is where it runs, never "Claude Code (Claude Code · opus)".
+  const orca = agent('lch_orca', { host: 'claude-code', launch: { id: 'lch_orca', thread_id: 'orca', orca: true, inner: { provider: 'claude', model: 'opus', agent: 'Claude Code' } } });
+  expect(agentFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('Orca (Claude Code · opus) · billing-svc · MacBook');
 });
 
 test('a sidebar cookie from before Agents keeps its choice: Machines closed is Agents closed', async () => {

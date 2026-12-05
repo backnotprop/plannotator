@@ -87,6 +87,85 @@ describe('linked', () => {
     expect(machineProjectNames({ projects, sidebar: projects, sections: [] }, model, false).get('prj_mac')).toBe('billing-svc');
   });
 
+  test('Computer names on projects on (the default): every other machine\'s project carries its machine, as before the switch', () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/api', name: 'api' },
+      { id: 'prj_mac', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_named', root: '/work/tools', name: 'tools', display_name: 'Build tools', machine: MINI },
+      { id: 'prj_fern', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+      { id: 'prj_harbor', root: '/work/harbor', name: 'harbor' },
+    ];
+    const input = { projects, sidebar: projects, sections: [] };
+    const want = { prj_own: 'api', prj_mac: 'api · MacBook', prj_named: 'Build tools · Mini', prj_fern: 'fern-api · MacBook', prj_harbor: 'harbor' };
+    expect(Object.fromEntries(machineProjectNames(input, model, true))).toEqual(want);
+    expect(Object.fromEntries(machineProjectNames(input, model, true, false))).toEqual(want);
+    // One machine's list (a machine filter) still drops the machine, on or off.
+    expect(machineProjectNames(input, model, false).get('prj_fern')).toBe('fern-api');
+    expect(machineProjectNames(input, model, false, true).get('prj_mac')).toBe('api');
+  });
+
+  test("off: a name only one project has reads bare, a renamed one too; one two projects share keeps each other machine's name", () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/api', name: 'api' },
+      { id: 'prj_mac', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_named', root: '/work/tools', name: 'tools', display_name: 'Build tools', machine: MINI },
+      { id: 'prj_fern', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect(names.get('prj_named')).toBe('Build tools');
+    expect(names.get('prj_fern')).toBe('fern-api');
+    expect(names.get('prj_own')).toBe('api');
+    expect(names.get('prj_mac')).toBe('api · MacBook');
+    expect(projects[2]!.machine).toBe(MINI);
+  });
+
+  test('off: one name on two other machines: both keep their machine', () => {
+    const projects = [
+      { id: 'prj_mac', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+      { id: 'prj_mini', root: '/srv/fern-api', name: 'fern-api', machine: MINI },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_mac'), names.get('prj_mini')]).toEqual(['fern-api · MacBook', 'fern-api · Mini']);
+  });
+
+  test('off: one name in two folders of one machine reads its parent folders, as before, and no machine', () => {
+    const projects = [
+      { id: 'prj_work', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_srv', root: '/srv/api', name: 'api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['api · work', 'api · srv']);
+  });
+
+  test('off, two on this machine and one on another: the other keeps its machine beside the folders that tell ours apart', () => {
+    const projects = [
+      { id: 'prj_work', root: '/work/api', name: 'api' },
+      { id: 'prj_srv', root: '/srv/api', name: 'api' },
+      { id: 'prj_mac', root: '/home/api', name: 'api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['api · work', 'api · srv', 'api · MacBook']);
+  });
+
+  test('off, one linked machine: its projects read bare until a second project of that name shows, then it comes back', () => {
+    const one = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'Laptop', 'online')]);
+    const theirs = { id: 'prj_mac', root: '/work/fern-api', name: 'fern-api', machine: MAC };
+    const ours = { id: 'prj_own', root: '/code/fern-api', name: 'fern-api' };
+    // Ours is known but not on screen (no sidebar entry, no row): no clash yet.
+    expect(machineProjectNames({ projects: [theirs, ours], sidebar: [theirs], sections: [] }, one, true, true).get('prj_mac')).toBe('fern-api');
+    const later = machineProjectNames({ projects: [theirs, ours], sidebar: [theirs, ours], sections: [] }, one, true, true);
+    expect([later.get('prj_mac'), later.get('prj_own')]).toEqual(['fern-api · Laptop', 'fern-api']);
+  });
+
+  test('off: names that differ only in case are the same name, as a folder clash reads them', () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/fern-api', name: 'fern-api' },
+      { id: 'prj_mac', root: '/work/Fern-API', name: 'Fern-API', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_own'), names.get('prj_mac')]).toEqual(['fern-api', 'Fern-API · MacBook']);
+  });
+
   test('a machine filter keeps its rows (this machine: rows with no machine); Hide offline machines drops only the away ones', () => {
     expect(model.away).toEqual(new Set([MAC]));
     expect(ids(filterMachineRows(sections, model, MAC, false))).toEqual([['mac'], ['mac2']]);
@@ -158,6 +237,17 @@ describe('held answers', () => {
     expect(outboxLine(refused, online)).toEqual({ tone: 'failed', text: 'Not delivered: The question was already answered.' });
     expect(outboxLine({ ...refused, notice: { kind: 'may_have_been_delivered', at: 'x' } }, online)!.text).toBe('May have been delivered. Check on MacBook.');
     expect(outboxLine({ ...refused, dismissed: true }, online)).toBeNull();
+  });
+
+  test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
+    const laptop = machine(MAC, 'Laptop', 'online');
+    const raw = 'Question q-harbor1 changed since you read it (revision 1).';
+    const changed = outbox('k3', 'messages/msg_harbor/answers', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: raw, code: 'question_revision_conflict', current_revision: 1 } });
+    expect(outboxLine(changed, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
+    expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-harbor1|revision/);
+    const other = { ...changed, answer: { error: raw, code: 'question_answered' } };
+    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Question q-harbor1 changed since you read it (revision 1).' });
+    expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
   });
 
   test("a thread shows its own held words and failures, oldest first; not other threads', not a delivered one, not a read mark", () => {

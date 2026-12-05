@@ -3,14 +3,13 @@
  * exactly what a reply typed as only `/<skill>` sends today: the words `/<skill>` and, as the Send's feedback, the
  * skills block the reply box composes for them (skills.ts, the reply wording), from this window's own skills, so a
  * linked computer's thread gets them through the reply's usual forward. The additive `skill_reaction` only tells the
- * thread to draw the reply as one line ("You 😵‍💫 /bro"); the agent reads nothing new.
+ * window to read the reply's words as "😵‍💫 /bro" (core inbox-skill-reaction.ts); the agent reads nothing new.
  */
 import { INBOX_REPLY_SKILL_AUDIENCE } from '@plannotator/core/skill-reference-block';
 import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import type { InboxMessageWire, InboxReaction, InboxThread } from '@plannotator/core/inbox-types';
 import { postSkillReaction } from '../data/actions/skillReaction';
 import { machineSkillSources } from '../data/machineSkills';
-import { whenTime } from '../format';
 import { machineOf } from '../inboxUrl';
 import { arrowQuotesWhole, quoteToSend } from '../replyQuote';
 import { inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
@@ -51,7 +50,7 @@ export async function skillReactionWords(skill: string, machine: string | null =
  * agent reads which message "/bro" is about (the reply quote's existing lead); on the newest, none, as a plain reply.
  */
 export function skillReactionQuote(messages: readonly InboxMessageWire[], message: InboxMessageWire): { of: string; time?: string } | undefined {
-  return arrowQuotesWhole(messages, message.id) ? quoteToSend({ of: message.id }, messages, whenTime) : undefined;
+  return arrowQuotesWhole(messages, message.id) ? quoteToSend({ of: message.id }, messages) : undefined;
 }
 
 export async function sendSkillReaction(message: InboxMessageWire, reaction: InboxReaction & { skill: string }, agent: string, host: SkillReactionHost, thread: InboxThread): Promise<boolean> {

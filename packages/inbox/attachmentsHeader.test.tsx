@@ -17,6 +17,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -239,7 +240,7 @@ test.skipIf(!hasDom)('the count opens the same tiles in a band under the sender;
   press('Escape', tile);
   expect(count.getAttribute('aria-expanded')).toBe('false');
   expect(band.hidden).toBe(true);
-  expect(document.activeElement).toBe(count);
+  expectFocusOn(count, 'the files count');
   await settle();
   expect(window.location.hash).toContain(`thread=${ids.files.thread}`);
 

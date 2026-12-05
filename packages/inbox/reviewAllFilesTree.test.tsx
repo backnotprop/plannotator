@@ -16,6 +16,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 /** What the stubbed reader was last asked: its mode, the file to bring into view and its Viewed ticks. */
@@ -84,9 +85,9 @@ beforeEach(() => {
     const path = String(input);
     if (init?.method === 'POST') {
       if (path.endsWith('/guide/viewed')) {
-        const { viewed } = JSON.parse(String(init.body)) as { viewed: string[] };
-        viewedPosts.push(viewed);
-        return Response.json({ message_id: REVIEW, viewed });
+        const { path: file, viewed } = JSON.parse(String(init.body)) as { path: string; viewed: boolean };
+        viewedPosts.push([file, String(viewed)]);
+        return Response.json({ message_id: REVIEW, viewed: viewed ? [file] : [] });
       }
       return Response.json({});
     }
@@ -198,7 +199,8 @@ test.skipIf(!hasDom)("a review's tree dims a file ticked Viewed on its header; a
   expect(treeFile('src/auth/guard.ts')!.dataset.itemMuted).toBeUndefined();
   await act(async () => reader.viewed!.onToggle('src/auth/guard.ts'));
   await settle();
-  expect(viewedPosts).toEqual([['src/auth/guard.ts']]);
+  // One file's change, never the whole list.
+  expect(viewedPosts).toEqual([['src/auth/guard.ts', 'true']]);
   expect(treeFile('src/auth/guard.ts')!.dataset.itemMuted).toBe('true');
   expect(treeFile('src/auth/token.ts')!.dataset.itemMuted).toBeUndefined();
   expect(tree()!.textContent).toContain('1 viewed');
@@ -238,5 +240,5 @@ test.skipIf(!hasDom)("a phone: no rail beside the diff; the bar's Files button o
   await click(treeFile('src/auth/token.ts'));
   expect(reader.reveal?.path).toBe('src/auth/token.ts');
   expect(pane().classList.contains('ib-files-open')).toBe(false);
-  expect(document.activeElement === document.querySelector('[data-review-files-button]')).toBe(true);
+  expectFocusOn(document.querySelector('[data-review-files-button]'), 'the Files button');
 });

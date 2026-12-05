@@ -172,6 +172,63 @@ describe("POST /api/inbox/projects/:id/picture", () => {
     expect((await w.get()).status).toBe(204);
   });
 
+  test("Set icon…'s { look }: a bad shape is refused, an unknown project is not found, a kept look reaches the project list, null clears it", async () => {
+    const w = await world({ inboxRows: ["marksProjects", "repoLogo"], inboxRowsDefaults: 99 });
+    const postLook = (look: unknown, at = w.path) =>
+      fetch(`http://127.0.0.1:${w.server.port}${at}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ look }) });
+    const listed = async () =>
+      ((await (await fetch(`http://127.0.0.1:${w.server.port}/api/inbox/projects`)).json()) as { projects: { id: string; look?: unknown }[] }).projects.find((p) => p.id === w.project.id);
+
+    for (const bad of [{ hue: 8 }, { hue: -1 }, { hue: 1.5 }, { hue: 2, glyph: "Not A Name" }, "bug", 3]) {
+      const refused = await postLook(bad);
+      expect(refused.status).toBe(422);
+      expect((await errorOf(refused)).code).toBe("validation_error");
+    }
+    expect((await listed())?.look).toBeUndefined();
+    const unknown = await postLook({ hue: 2, glyph: "bug" }, `/api/inbox/projects/prj_${"0".repeat(26)}/picture`);
+    expect(unknown.status).toBe(404);
+    expect((await errorOf(unknown)).code).toBe("project_not_found");
+
+    const kept = await postLook({ hue: 2, glyph: "bug" });
+    expect(kept.status).toBe(200);
+    expect(((await kept.json()) as { project: { look?: unknown } }).project.look).toEqual({ hue: 2, glyph: "bug" });
+    expect((await listed())?.look).toEqual({ hue: 2, glyph: "bug" });
+    expect((await postLook(null)).status).toBe(200);
+    expect((await listed())?.look).toBeUndefined();
+
+    // Set icon…'s first tile asks for the picture the project draws without the one set (`upload=0`): the repo's logo.
+    expect((await w.post(dataUrl(PNG, "image/png"))).status).toBe(200);
+    expect(new Uint8Array(await (await w.get()).arrayBuffer())).toEqual(PNG);
+    expect(await (await w.get({}, "v=0-10&logo=1&upload=0")).text()).toBe(SVG);
+    // Keeping no look takes the uploaded picture away: the project draws its default, the repo's logo.
+    expect((await postLook(null)).status).toBe(200);
+    expect(await (await w.get()).text()).toBe(SVG);
+  });
+
+  test("Set icon… → Sets: a set's icon this Inbox keeps is kept and served with `face=1` under the agents' pictures' headers; one it does not keep is refused", async () => {
+    const w = await world({ inboxRows: ["marksProjects"], inboxRowsDefaults: 99 });
+    const postLook = (look: unknown) =>
+      fetch(`http://127.0.0.1:${w.server.port}${w.path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ look }) });
+    // No face yet: an empty 204 (the window draws the letters on the colour).
+    expect((await w.get({}, "face=1&v=x")).status).toBe(204);
+    for (const bad of [{ hue: 2, face: "set:dcss/no-such-icon" }, { hue: 2, face: `own:${"b".repeat(64)}` }, { hue: 2, face: "set:../../etc/passwd" }]) {
+      const refused = await postLook(bad);
+      expect(refused.status).toBe(422);
+      expect((await errorOf(refused)).code).toBe("validation_error");
+    }
+    const kept = await postLook({ hue: 4, face: "set:dcss/orc" });
+    expect(kept.status).toBe(200);
+    expect(((await kept.json()) as { project: { look?: unknown } }).project.look).toEqual({ hue: 4, face: "set:dcss/orc" });
+    const served = await w.get({}, "face=1&still=1&v=set%3Adcss%2Forc");
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toMatch(/^image\//);
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(served.headers.get("content-security-policy")).toContain("sandbox");
+    expect((await served.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    // Without `face=1` the picture route is as before: no picture set and no switch on, nothing.
+    expect((await w.get({}, "v=0-00")).status).toBe(204);
+  });
+
   test("another site and another session's tab are refused, and nothing is set", async () => {
     const w = await world({ inboxRows: ["marksProjects"], inboxRowsDefaults: 99 });
     expect((await w.post(dataUrl(PNG, "image/png"), { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);

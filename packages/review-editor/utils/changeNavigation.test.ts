@@ -57,6 +57,22 @@ describe('resolveChangeJump', () => {
     expect(resolveChangeJump(['after', 'after'], 'prev', 0)).toBeNull();
   });
 
+  test('a closed moved block holding two changes is one stop, never a press that goes nowhere', () => {
+    const row = {};
+    const fold = {};
+    const after = {};
+    const landings = [row, fold, fold, after];
+    const at = ['before', 'at', 'at', 'after'] as const;
+    // Landed on the first change in the block: N goes past the second, which lands in the same place.
+    expect(resolveChangeJump(at, 'next', 1, landings)).toBe(3);
+    // Landed on the second (from below): Shift+N goes past the first.
+    expect(resolveChangeJump(at, 'prev', 2, landings)).toBe(0);
+    // Both at the end of the file: no change that way.
+    expect(resolveChangeJump(['before', 'at', 'at'], 'next', 1, [row, fold, fold])).toBeNull();
+    // A change with no landing is not merged with another one.
+    expect(resolveChangeJump(at, 'next', 1, [row, null, null, after])).toBe(2);
+  });
+
   test('nothing to land on', () => {
     expect(resolveChangeJump([], 'next', null)).toBeNull();
     expect(resolveChangeJump(['before'], 'next', null)).toBeNull();

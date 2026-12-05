@@ -7,9 +7,23 @@ disable-model-invocation: true
 
 # Plannotator Inbox
 
-## Inbox address
+Use this skill when the person wants their Plannotator Inbox (they closed its tab, or ask where it is), or wants you to use it.
 
-!`plannotator inbox --open`
+Run:
+
+```bash
+plannotator inbox --open
+```
+
+Behavior:
+
+1. Run the command. It opens the Inbox in the person's browser, starting it in the background when it is not running, prints the address and returns at once. The first time, it also turns the Inbox on and connects the agents it finds, within half a minute.
+2. Tell the person the address in one sentence. When it also says no browser opened (a remote session), pass on how it says to reach the Inbox.
+3. If it fails, tell them what it says. `Unknown inbox option: --open` means their Plannotator is older than this command: they can update with `plannotator update`, or run `plannotator inbox` in a terminal.
+
+Run the command yourself rather than telling the person to run it.
+
+If the person typed `off` or `on` after the command, run `plannotator inbox off` or `plannotator inbox on` instead, tell them the first line it prints and follow the second.
 
 ## Using the Inbox
 
@@ -25,8 +39,6 @@ The Plannotator Inbox is one window on this computer where you leave the person 
 - Before your first send, run `plannotator inbox --help` and read it: every field, the full question syntax, and how to connect the MCP server.
 - The `plannotator` skill, where you have it, has more.
 
-## Your task
-
-The output above is the Plannotator Inbox's address; it opened in the person's browser unless the output says why not. Tell them the address in one sentence, with that reason when there is one. If the output is an error, tell them what it says; `Unknown inbox option: --open` means their Plannotator is older than this command (update with `plannotator update`, or run `plannotator inbox` in a terminal).
+## After the address
 
 This command starts no new work and resumes none: do anything else the person asked in the same message, otherwise stop there. For the rest of this session, use the Inbox as above: for a decision the person is not here to make, and to hand over long work you finished.

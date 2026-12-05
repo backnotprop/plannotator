@@ -1,4 +1,5 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
 import { withoutInboxReplyQuoteLead } from "@plannotator/core/inbox-reply-quote";
 import { inboxThreadMentionsTakenBack } from "@plannotator/core/inbox-thread-mention";
@@ -15,9 +16,11 @@ const ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/take-back$/;
  * wrote out (`splitInboxReplyBody`, as the thread view draws it), the skills block the window added at Send out (the
  * `$skill` / `/skill` words stay, and the next Send adds the block again), and the quote's lead out only when the draft
  * gets the quote back (`quoted`), so a quote is never lost. The stored body and what agents receive never change.
+ * The answers section goes too, and with `actions` (it sent marks on action items) the action items' report: those
+ * go back onto their cards as unsent picks.
  */
-const replyWordsOf = (message: InboxMessage, quoted: boolean): string => {
-  const parts = splitInboxReplyBody(withoutInboxSkillsBlock(message.body));
+const replyWordsOf = (message: InboxMessage, quoted: boolean, actions: boolean): string => {
+  const parts = splitInboxReplyBody(withoutInboxSkillsBlock(actions ? withoutInboxActionsSection(message.body) : message.body));
   const words = [parts.words, parts.rest].filter((part) => part !== "").join("\n\n");
   return quoted ? withoutInboxReplyQuoteLead(words) : words;
 };
@@ -59,12 +62,16 @@ export function createInboxTakeBack(options: {
     return made.filter((upload): upload is InboxUpload => upload !== null);
   };
 
-  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[]): InboxReplyDraft | null => {
+  /** Whether the reply sent marks on action items (read before the take-back writes them unsent). */
+  const sentActions = (message: InboxMessage): boolean =>
+    store.threadMessageIds(message.thread_id).some((id) => store.questionsOf(id).some((q) => q.kind === "action" && q.sent_reply_id === message.id));
+
+  const replyDraft = (message: InboxMessage, uploads: readonly InboxUpload[], actions: boolean): InboxReplyDraft | null => {
     const kept = store.replyDraft(message.thread_id);
     const recipients = [store.recipientOf(message)?.session, ...(message.tags ?? []).map((t) => t.session)].filter((s): s is string => !!s);
     // The words as the person wrote them: each thread mention its title again, kept as a mention (the list goes).
     // The quote comes back as the draft's quote when no draft is kept, so only then does its lead leave the words.
-    const taken = inboxThreadMentionsTakenBack(replyWordsOf(message, !kept && !!message.quote));
+    const taken = inboxThreadMentionsTakenBack(replyWordsOf(message, !kept && !!message.quote, actions));
     const shift = shiftOf(taken.body, kept);
     return store.saveReplyDraft(message.thread_id, {
       base: kept?.updated_at ?? null,
@@ -104,12 +111,14 @@ export function createInboxTakeBack(options: {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-      const already = store.message(match[1]!)?.taken_back_at;
+      const before = store.message(match[1]!);
+      const already = before?.taken_back_at;
+      const actions = !!before && !already && sentActions(before);
       const message = store.takeBack(match[1]!);
       if (already) return json({ message, draft: null, compose: null });
       const uploads = await uploadsOf(message);
       const lone = message.id === message.thread_id;
-      return json({ message, draft: lone ? null : replyDraft(message, uploads), compose: lone ? composeDraft(message, uploads) : null });
+      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
     },
   };
 }

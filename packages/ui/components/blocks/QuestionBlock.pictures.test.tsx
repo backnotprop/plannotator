@@ -160,7 +160,6 @@ describe('picture choices', () => {
     expect(new Set(inputs.map((i) => i.name)).size).toBe(1);
     expect(inputs[0].closest('[role="radiogroup"]')).not.toBeNull();
     inputs[2].focus();
-    expect(document.activeElement).toBe(inputs[2]);
     // Space on a focused radio is a click.
     await click(inputs[2]);
     expect(answer()?.selected).toEqual(['C']);

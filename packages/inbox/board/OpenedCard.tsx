@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { InboxCardHistoryEntry, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
+import type { InboxCardHistoryEntry, InboxCardPriority, InboxCardRef, InboxCardWire, InboxListRow, InboxProjectRepo, InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
 import { InboxHeldError, heldWords, inboxApi, type ComposeSessionsModel, type MachineView } from '../api';
 import { findTarget, hostLabel } from '../compose/model';
@@ -31,6 +31,7 @@ export function OpenedCard({
   onCreateThread,
   initiatives,
   onInitiative,
+  onPriority,
   machine,
   onHeld,
 }: {
@@ -58,6 +59,7 @@ export function OpenedCard({
   /** Every initiative, deleted ones too (the history names them); the menu offers the live ones. */
   initiatives: readonly InboxInitiative[];
   onInitiative: (initiative: string | null) => void;
+  onPriority?: (priority: InboxCardPriority | null) => void;
 }) {
   const [history, setHistory] = useState<InboxCardHistoryEntry[] | null>(null);
   // The card's own project's repo (not the window's): its text links `#123` there.
@@ -76,7 +78,7 @@ export function OpenedCard({
     return () => {
       alive = false;
     };
-  }, [card.id, card.heard_at]);
+  }, [card.id, card.heard_at, card.priority_at]);
   const refKey = (card.refs ?? []).map((r) => r.url).join(' ') || card.prs.map((p) => p.url).join(' ');
   useEffect(() => {
     let alive = true;
@@ -132,6 +134,7 @@ export function OpenedCard({
       history={history}
       initiatives={initiatives}
       onInitiative={onInitiative}
+      onPriority={onPriority}
       refs={refs}
       projectName={projectName}
       repo={repo}
