@@ -370,10 +370,8 @@ export interface SettingsModel {
   reactions_rev?: number;
   /** Quick Labels (config.json `quickLabels`, shared with plan review and annotate): null for defaults. */
   quick_labels?: InboxQuickLabel[] | null;
-  /**
-   * How the list's rows look (config.json `inboxRows`): the options that are on. Null until a window first saves it
-   * (this browser's old cookies are adopted then); absent from an older Inbox.
-   */
+  /** How the list's rows look (config.json `inboxRows`): the options that are on. Null until a window first saves it
+   *  (this browser's old cookies are adopted then); absent from an older Inbox. */
   rows?: InboxRowsOption[] | null;
   /** How many times `rows` was saved (config.json `inboxRowsRev`): a window takes a look only when it is newer. */
   rows_rev?: number;
@@ -1552,9 +1550,6 @@ export const inboxApi = {
    * now (another window's change kept); every window open hears the list (`event: reactions`).
    */
   changeReaction: (change: InboxReactionChange) => post<{ reactions: InboxReaction[]; reactions_rev: number }>(inboxUrl('/settings'), { reaction_change: change }),
-  /** Quick Labels, written to config.json `quickLabels` (shared with plan review and annotate); null resets to defaults. */
-  saveQuickLabels: (quickLabels: readonly InboxQuickLabel[] | null) =>
-    post<{ quick_labels: InboxQuickLabel[] | null }>(inboxUrl('/settings'), { quick_labels: quickLabels }),
   /** How the list's rows look, written to config.json `inboxRows`: every window open hears it (`event: rows`). */
   saveRows: (rows: readonly InboxRowsOption[]) => post<{ rows: InboxRowsOption[]; rows_rev: number }>(inboxUrl('/settings'), { rows }),
   /** The sidebar's layout, written to config.json `inboxSidebar`: every window open hears it (`event: sidebar`). */

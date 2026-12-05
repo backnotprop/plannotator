@@ -165,7 +165,7 @@ test.skipIf(!hasDom)("an older machine's message: Delete shows; refused there, t
   answer = 'too-old';
   const el = await render(macMini());
   await select(el, WORDS);
-  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Looks good', 'Cancel']);
+  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Quick label', 'Looks good', 'Cancel']);
   await pressDelete();
   expect(posts.map((p) => [p.url, p.body.annotation.type])).toEqual([[`/api/inbox/m/${MAC}/messages/${M1}/annotations`, 'DELETION']]);
   expect(errorLine()?.textContent).toBe('Mac mini needs an update to delete words · Update');
@@ -189,7 +189,7 @@ test.skipIf(!hasDom)('a machine whose Inbox takes a Delete: the DELETION goes to
   rememberMachine([M1], MAC);
   const el = await render(macMini({ version: '0.28.54', message_deletions: true }));
   await select(el, WORDS);
-  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Looks good', 'Cancel']);
+  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Quick label', 'Looks good', 'Cancel']);
   await pressDelete();
   expect(posts.map((p) => [p.url, p.body.annotation.type, p.body.annotation.originalText])).toEqual([[`/api/inbox/m/${MAC}/messages/${M1}/annotations`, 'DELETION', WORDS]]);
   expect(errorLine()).toBeNull();
@@ -199,5 +199,5 @@ test.skipIf(!hasDom)('a machine whose Inbox takes a Delete: the DELETION goes to
 test.skipIf(!hasDom)("this machine's own message: Delete shows", async () => {
   const el = await render(null);
   await select(el, WORDS);
-  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Looks good', 'Cancel']);
+  expect(toolbarNames()).toEqual(['Delete', 'Comment', 'Quick label', 'Looks good', 'Cancel']);
 });

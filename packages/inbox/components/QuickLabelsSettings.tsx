@@ -19,7 +19,7 @@ import {
   saveQuickLabels as saveUiQuickLabels,
 } from '@plannotator/ui/utils/quickLabels';
 import { altKey, isMac } from '@plannotator/ui/utils/platform';
-import { inboxApi } from '../api';
+import { saveInboxQuickLabels } from '../data/quickLabels';
 import { Icon } from '../icons';
 
 interface QuickLabelRow {
@@ -61,7 +61,7 @@ export function QuickLabelsSettings({ initial, onSaved }: QuickLabelsSettingsPro
     setError(null);
     setSavedNotice(false);
     try {
-      const answer = await inboxApi.saveQuickLabels(next);
+      const answer = await saveInboxQuickLabels(next);
       if (answer.quick_labels === null) resetUiQuickLabels();
       else saveUiQuickLabels(answer.quick_labels);
       onSaved?.(answer.quick_labels);

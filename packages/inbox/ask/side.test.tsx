@@ -351,7 +351,7 @@ test.skipIf(!hasDom)('a thread that cannot ask (no live agent): no Ask icon, and
   await settle();
   expect(document.querySelectorAll('[data-ask-open]')).toHaveLength(0);
   await select(host!, WORDS);
-  expect(barOrder()).toEqual(['Delete', 'Comment', 'Looks good', '|', 'Cancel']);
+  expect(barOrder()).toEqual(['Delete', 'Comment', 'Quick label', 'Looks good', '|', 'Cancel']);
   expect(document.querySelectorAll('[data-annotation-side]')).toHaveLength(0);
 });
 
@@ -360,7 +360,7 @@ test.skipIf(!hasDom)('the phone layout: the selection bar has no Side', async ()
   await mount(<MessageWithAsk phone />);
   await settle();
   await select(host!, WORDS);
-  expect(barOrder()).toEqual(['Delete', 'Comment', 'Looks good', '|', 'Cancel']);
+  expect(barOrder()).toEqual(['Delete', 'Comment', 'Quick label', 'Looks good', '|', 'Cancel']);
   expect(document.querySelectorAll('[data-annotation-side]')).toHaveLength(0);
 });
 

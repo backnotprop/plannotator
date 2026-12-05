@@ -1116,14 +1116,13 @@ function Inbox() {
       adoptSavedType(next);
       adoptSavedFavicon(next.favicon);
       adoptSavedReactions(next.reactions, next.reactions_rev, reactionsMark);
-      if (next.quick_labels !== undefined) configStore.init({ quickLabels: next.quick_labels });
       adoptSavedRows(next.rows, next.rows_rev, mark);
       adoptSavedSidebar(next.sidebar, next.sidebar_rev, sidebarMark);
       adoptShowArchived(next.show_archived);
       adoptSavedReviewSettings(next);
       // The name on the person's comments on the PR page and the review, as plan and code review read it; nothing posted
       // carries it. Only with Code review on: off, every comment reads as on main.
-      if (next.display_name && next.code_review?.on) configStore.init({ displayName: next.display_name });
+      if (next.quick_labels !== undefined || (next.display_name && next.code_review?.on)) configStore.init({ ...(next.quick_labels !== undefined ? { quickLabels: next.quick_labels } : {}), ...(next.display_name && next.code_review?.on ? { displayName: next.display_name } : {}) });
       if (!settingsHolds(next, 'voice')) adoptVoiceSettings(next.voice);
       noteLineAgain(next.reveal);
       setSettings((current) => settingsTaken(current, next));
