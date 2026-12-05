@@ -1180,9 +1180,11 @@ if exist "!QWEN_DIR!\" (
 )
 
 REM ZCode keeps its user state in ZCODE_HOME when set, else
-REM %USERPROFILE%\.zcode. The folder alone is not enough (ZCode's
-REM preinstalled tools create it); ZCode writes cli\config.json on first
-REM launch, so require that file or a zcode command on PATH.
+REM %USERPROFILE%\.zcode. Like Qwen, detection requires that folder, so an
+REM unrelated zcode on PATH never gains a .zcode folder. The folder alone is
+REM not enough (ZCode's preinstalled tools create it); ZCode writes
+REM cli\config.json on first launch, so it also needs that file or a zcode
+REM command on PATH.
 set "ZCODE_DIR=%USERPROFILE%\.zcode"
 if defined ZCODE_HOME set "ZCODE_DIR=!ZCODE_HOME!"
 if "!ZCODE_DIR!"=="~" set "ZCODE_DIR=%USERPROFILE%"
@@ -1190,9 +1192,11 @@ if "!ZCODE_DIR:~0,2!"=="~/" set "ZCODE_DIR=%USERPROFILE%\!ZCODE_DIR:~2!"
 if "!ZCODE_DIR:~0,2!"=="~\" set "ZCODE_DIR=%USERPROFILE%\!ZCODE_DIR:~2!"
 for %%P in ("!ZCODE_DIR!") do set "ZCODE_DIR=%%~fP"
 set "ZCODE_AVAILABLE=0"
-where zcode >nul 2>&1
-if !ERRORLEVEL! equ 0 set "ZCODE_AVAILABLE=1"
-if exist "!ZCODE_DIR!\cli\config.json" set "ZCODE_AVAILABLE=1"
+if exist "!ZCODE_DIR!\" (
+    where $PATH:zcode >nul 2>&1
+    if !ERRORLEVEL! equ 0 set "ZCODE_AVAILABLE=1"
+    if exist "!ZCODE_DIR!\cli\config.json" set "ZCODE_AVAILABLE=1"
+)
 
 REM HONEST three-state reporting (#1178): detected-but-skipped is its own
 REM state, never conflated with "not detected". A Codex opt-out leaves the

@@ -1,13 +1,15 @@
 ---
-description: Annotate the latest assistant reply in Plannotator and use the returned annotations
+description: Open Plannotator on the latest rendered assistant message and use the returned annotations to revise that message or continue.
 allowed-tools: Bash
 ---
 <!-- plannotator-managed -->
-# Plannotator Last
+# Plannotator Last (ZCode)
 
-Open the latest assistant reply in Plannotator and act on the annotations it returns.
+Use this command when the user wants to annotate the latest assistant response in Plannotator.
 
-Do not send a commentary or status message before running the command. The command targets the latest rendered reply, so a preamble can mistakenly become the thing being annotated.
+Do not send a commentary/status message before running the command. The command
+targets the latest rendered assistant response, so a preamble can mistakenly become the
+thing being annotated.
 
 Run this with the Bash tool, using the longest timeout it allows (at least 10 minutes):
 
@@ -17,9 +19,12 @@ plannotator --origin zcode last
 
 Behavior:
 
-1. Wait for the annotation session to finish.
-2. If it prints feedback, incorporate it into the follow-up response.
-3. If it prints nothing at all, the session was closed without feedback: acknowledge it in one sentence and stop. Do not begin any work: closing the session is not approval.
-4. If it prints "The user approved.", acknowledge it and carry on. An approval that carries notes prints the approved-with-notes message instead: carry those notes into subsequent work, but do not redo the reply over them.
+1. Run the command.
+2. Wait for the annotation session to finish.
+3. If feedback is returned, incorporate it into the follow-up response.
+4. If the session closes without feedback (the output is empty, or a JSON object with `"decision": "dismissed"`), acknowledge it in one sentence and stop. Do not begin any work: closing the session is not approval.
+5. An approval may still carry notes — a `"decision": "approved"` result with a
+   `"feedback"` field. Read those notes and carry them into subsequent work, but
+   do not redo the message over them: they are guidance, not a change request.
 
-Run the command yourself rather than telling the person to invoke shell syntax manually.
+Run the command yourself rather than telling the user to invoke shell syntax manually.

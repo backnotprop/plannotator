@@ -1419,10 +1419,11 @@ $qwenAvailable = [bool](Test-Path -LiteralPath $qwenDir -PathType Container) -an
     (Test-Path -LiteralPath (Join-Path $qwenDir "projects") -PathType Container) -or
     (Test-Path -LiteralPath (Join-Path $qwenDir "extensions") -PathType Container))
 
-# ZCode keeps its user state in $env:ZCODE_HOME when set, else ~/.zcode. The
-# folder alone is not enough (ZCode's preinstalled tools create it); ZCode
-# writes cli\config.json on first launch, so require that file or a zcode
-# command on PATH.
+# ZCode keeps its user state in $env:ZCODE_HOME when set, else ~/.zcode. Like
+# Qwen, detection requires that folder, so an unrelated `zcode` on PATH never
+# gains a ~/.zcode. The folder alone is not enough (ZCode's preinstalled tools
+# create it); ZCode writes cli\config.json on first launch, so it also needs
+# that file or a zcode command on PATH.
 $zcodeDir = if ($env:ZCODE_HOME) { $env:ZCODE_HOME } else { Join-Path $env:USERPROFILE ".zcode" }
 if ($zcodeDir -eq "~") {
     $zcodeDir = $env:USERPROFILE
@@ -1431,9 +1432,9 @@ if ($zcodeDir -eq "~") {
 } elseif (-not [System.IO.Path]::IsPathRooted($zcodeDir)) {
     $zcodeDir = Join-Path (Get-Location).Path $zcodeDir
 }
-$zcodeAvailable =
+$zcodeAvailable = [bool](Test-Path -LiteralPath $zcodeDir -PathType Container) -and (
     [bool](Get-Command zcode -CommandType Application -ErrorAction SilentlyContinue) -or
-    (Test-Path -LiteralPath (Join-Path $zcodeDir "cli\config.json") -PathType Leaf)
+    (Test-Path -LiteralPath (Join-Path $zcodeDir "cli\config.json") -PathType Leaf))
 
 if ($codexAvailable -and $skipCodexResolved) {
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
@@ -2687,26 +2688,31 @@ if (-not $checkoutFailed) {
 # Windows installer writes them with the absolute plannotator.exe path through
 # the binary's own `zcode-install` (the same merge install.sh runs): 4 events
 # and the plannotator-inbox MCP server in $zcodeDir\cli\config.json, plus the
-# commands and the plugin source.
-if ($zcodeAvailable -and $skipZcodeResolved) {
-    Write-Host ""
-    Write-Host "ZCode: detected, skipped ($skipZcodeSource)."
-    Write-Host "No files under $zcodeDir were written or removed."
-} elseif ($zcodeAvailable) {
+# commands and the plugin source. Like the Qwen Code extension step, it never
+# fails the install: the function runs under try/catch with
+# ErrorActionPreference Continue, because under Stop an older binary's stderr
+# from the `--help` probe becomes a terminating error in Windows PowerShell
+# 5.1 (see Repair-LegacyPluginHooks above). `zcode-install` creates its folders itself.
+function Install-ZcodeIfPresent {
+    $local:ErrorActionPreference = 'Continue'
+    if (-not $zcodeAvailable) { return }
+    if ($skipZcodeResolved) {
+        Write-Host ""
+        Write-Host "ZCode: detected, skipped ($skipZcodeSource)."
+        Write-Host "No files under $zcodeDir were written or removed."
+        return
+    }
     & "$installDir\plannotator.exe" zcode-install --help *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host ""
         Write-Host "This Plannotator release predates the ZCode integration; nothing was written for ZCode."
-    } else {
+        return
+    }
     $zcodeConfigPath = Join-Path $zcodeDir "cli\config.json"
     $zcodeCommandsDir = Join-Path $zcodeDir "commands"
     $zcodePluginDir = Join-Path $configDir "zcode-plugin"
     $zcodeExePath = "$installDir\plannotator.exe"
     $zcodeSource = Join-Path $skillsTmp "zcode-source"
-
-    New-Item -ItemType Directory -Force -Path (Join-Path $zcodeDir "cli") | Out-Null
-    New-Item -ItemType Directory -Force -Path $zcodeCommandsDir | Out-Null
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $zcodePluginDir) | Out-Null
 
     $zcodeArgs = @(
         "zcode-install",
@@ -2730,8 +2736,8 @@ if ($zcodeAvailable -and $skipZcodeResolved) {
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ZCode setup did not complete; see the message above. $zcodeConfigPath was left as it was."
     }
-    }
 }
+try { Install-ZcodeIfPresent } catch { }
 
 
 Remove-Item -Recurse -Force $skillsTmp -ErrorAction SilentlyContinue

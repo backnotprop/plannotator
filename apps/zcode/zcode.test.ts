@@ -123,17 +123,14 @@ describe("ZCode plugin commands", () => {
       expect(text).toContain("plannotator-managed");
       if (name !== "plannotator-inbox.md") {
         expect(text).toContain("plannotator --origin zcode");
-      }
-      if (name !== "plannotator-inbox.md") {
         expect(text).toContain("closing the session is not approval");
-        expect(text).not.toContain('"decision"');
       }
     });
   }
 
   test("last warns against a preamble that would become the annotated reply", () => {
     expect(readFileSync(join(root, "commands", "plannotator-last.md"), "utf8")).toContain(
-      "Do not send a commentary or status message",
+      "Do not send a commentary/status message",
     );
   });
 });

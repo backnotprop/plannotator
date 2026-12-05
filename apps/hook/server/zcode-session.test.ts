@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_REMINDER_TEXT_NO_WAKE } from "@plannotator/shared/inbox/connection";
 import {
   readZcodeRecentMessages,
   recordZcodeStopMessage,
@@ -129,7 +130,8 @@ describe("ZCode Stop cache", () => {
       hookSpecificOutput: { hookEventName: string; additionalContext: string };
     };
     expect(output.hookSpecificOutput.hookEventName).toBe("SessionStart");
-    expect(output.hookSpecificOutput.additionalContext).toContain("Plannotator Inbox");
+    // ZCode has no wake: the shared no-wake line, not a ZCode-only sentence.
+    expect(output.hookSpecificOutput.additionalContext).toBe(INBOX_REMINDER_TEXT_NO_WAKE);
   });
 
   test("the SessionStart reminder follows the inboxReminder switch and custom text", () => {

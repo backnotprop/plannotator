@@ -1538,10 +1538,12 @@ if [ -d "$QWEN_DIR" ]; then
     fi
 fi
 
-# ZCode keeps its user state in $ZCODE_HOME when set, else ~/.zcode. The folder
-# alone is not enough (ZCode's preinstalled tools create it); ZCode writes
-# cli/config.json on first launch, so require that file or a zcode binary on
-# PATH. The plugin's hooks and commands are installed into this folder.
+# ZCode keeps its user state in $ZCODE_HOME when set, else ~/.zcode. Like
+# Qwen, detection requires that folder, so an unrelated `zcode` on PATH never
+# gains a ~/.zcode. The folder alone is not enough (ZCode's preinstalled tools
+# create it); ZCode writes cli/config.json on first launch, so it also needs
+# that file or a zcode binary on PATH. The plugin's hooks and commands are
+# installed into this folder.
 case "${ZCODE_HOME:-}" in
     "") ZCODE_DIR="$HOME/.zcode" ;;
     "~") ZCODE_DIR="$HOME" ;;
@@ -1550,8 +1552,10 @@ case "${ZCODE_HOME:-}" in
     *) ZCODE_DIR="$PWD/$ZCODE_HOME" ;;
 esac
 zcode_available=0
-if command -v zcode >/dev/null 2>&1 || [ -f "$ZCODE_DIR/cli/config.json" ]; then
-    zcode_available=1
+if [ -d "$ZCODE_DIR" ]; then
+    if command -v zcode >/dev/null 2>&1 || [ -f "$ZCODE_DIR/cli/config.json" ]; then
+        zcode_available=1
+    fi
 fi
 
 if [ "$codex_available" -eq 1 ] && [ "$skip_codex" -eq 1 ]; then
@@ -3278,49 +3282,55 @@ checkout_failed=0
 # zcode CLI on PATH, so the hooks are written here with the binary's absolute
 # path instead of asking the person to add a marketplace. The plugin source is
 # kept under the Plannotator data folder for marketplace installs and updates.
-if [ "$zcode_available" -eq 1 ] && [ "$skip_zcode" -eq 1 ]; then
-    echo ""
-    echo "ZCode: detected, skipped (${skip_zcode_source})."
-    echo "No files under ${ZCODE_DIR} were written or removed."
-elif [ "$zcode_available" -eq 1 ]; then
+# Like the Qwen Code extension step, this never fails the install: it runs as
+# a function called with `|| true` (set -e does not apply inside it), and
+# `zcode-install` creates the folders it writes into itself.
+install_zcode_if_present() {
+    [ "$zcode_available" -eq 1 ] || return 0
+    if [ "$skip_zcode" -eq 1 ]; then
+        echo ""
+        echo "ZCode: detected, skipped (${skip_zcode_source})."
+        echo "No files under ${ZCODE_DIR} were written or removed."
+        return 0
+    fi
     if ! "$INSTALL_DIR/plannotator" zcode-install --help </dev/null >/dev/null 2>&1; then
         echo ""
         echo "This Plannotator release predates the ZCode integration; nothing was written for ZCode."
+        return 0
+    fi
+    ZCODE_CONFIG="$ZCODE_DIR/cli/config.json"
+    ZCODE_COMMANDS_DIR="$ZCODE_DIR/commands"
+    ZCODE_PLUGIN_DIR="$_config_dir/zcode-plugin"
+    ZCODE_SOURCE="$skills_tmp/zcode-source"
+    PLANNOTATOR_BIN="${INSTALL_DIR}/plannotator"
+
+    # One writer for all three installers: the binary itself. It merges the
+    # hooks and MCP server, copies the commands (only over files carrying
+    # the Plannotator marker) and keeps the plugin source current.
+    zcode_args=(
+        zcode-install
+        --config "$ZCODE_CONFIG"
+        --binary "$PLANNOTATOR_BIN"
+    )
+    if [ "$skip_skills" -eq 1 ]; then
+        echo "ZCode commands and plugin source skipped (${skip_skills_source})."
     else
-        ZCODE_CONFIG="$ZCODE_DIR/cli/config.json"
-        ZCODE_COMMANDS_DIR="$ZCODE_DIR/commands"
-        ZCODE_PLUGIN_DIR="$_config_dir/zcode-plugin"
-        ZCODE_SOURCE="$skills_tmp/zcode-source"
-        PLANNOTATOR_BIN="${INSTALL_DIR}/plannotator"
-
-        mkdir -p "$ZCODE_DIR/cli" "$ZCODE_COMMANDS_DIR" "$(dirname "$ZCODE_PLUGIN_DIR")"
-
-        # One writer for all three installers: the binary itself. It merges the
-        # hooks and MCP server, copies the commands (only over files carrying
-        # the Plannotator marker) and keeps the plugin source current.
-        zcode_args=(
-            zcode-install
-            --config "$ZCODE_CONFIG"
-            --binary "$PLANNOTATOR_BIN"
-        )
-        if [ "$skip_skills" -eq 1 ]; then
-            echo "ZCode commands and plugin source skipped (${skip_skills_source})."
+        if [ -d "$ZCODE_SOURCE/commands" ]; then
+            zcode_args+=(--commands-source "$ZCODE_SOURCE/commands" --commands-dest "$ZCODE_COMMANDS_DIR")
         else
-            if [ -d "$ZCODE_SOURCE/commands" ]; then
-                zcode_args+=(--commands-source "$ZCODE_SOURCE/commands" --commands-dest "$ZCODE_COMMANDS_DIR")
-            else
-                echo "ZCode commands are not in this checkout; skipped the command files." >&2
-            fi
-            if [ -d "$ZCODE_SOURCE" ]; then
-                zcode_args+=(--plugin-source "$ZCODE_SOURCE" --plugin-dest "$ZCODE_PLUGIN_DIR")
-            fi
+            echo "ZCode commands are not in this checkout; skipped the command files." >&2
         fi
-
-        if ! "$PLANNOTATOR_BIN" "${zcode_args[@]}"; then
-            echo "ZCode setup did not complete; see the message above. ${ZCODE_CONFIG} was left as it was." >&2
+        if [ -d "$ZCODE_SOURCE" ]; then
+            zcode_args+=(--plugin-source "$ZCODE_SOURCE" --plugin-dest "$ZCODE_PLUGIN_DIR")
         fi
     fi
-fi
+
+    if ! "$PLANNOTATOR_BIN" "${zcode_args[@]}" </dev/null; then
+        echo "ZCode setup did not complete; see the message above. ${ZCODE_CONFIG} was left as it was." >&2
+    fi
+    return 0
+}
+install_zcode_if_present || true
 
 
 # --- Qwen Code extension (only when Qwen Code is detected) ---

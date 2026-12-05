@@ -117,8 +117,11 @@ type MergeNote = string;
  * file that is not a JSON object is left untouched. Running it twice
  * changes nothing the second time.
  */
-function mergeConfig(path: string, binary: string): MergeNote[] {
+function mergeConfig(path: string, binary: string): { notes: MergeNote[]; changed: boolean } {
   const notes: MergeNote[] = [];
+  // Set only when an entry is added or one of ours gets a new binary path; a
+  // file that already holds all of ours is not rewritten.
+  let changed = false;
   let config: Record<string, unknown> = {};
   let before = "";
   if (existsSync(path)) {
@@ -147,8 +150,10 @@ function mergeConfig(path: string, binary: string): MergeNote[] {
   // hooks.enabled: absent reads as not chosen, and ZCode runs no hooks
   // without it, so it is set; an explicit value (false included) is the
   // person's and stays.
-  if (hooks.enabled === undefined) hooks.enabled = true;
-  else if (hooks.enabled === false) notes.push(`ZCode hooks are turned off in ${path} (hooks.enabled is false); Plannotator left that setting as it is.`);
+  if (hooks.enabled === undefined) {
+    hooks.enabled = true;
+    changed = true;
+  } else if (hooks.enabled === false) notes.push(`ZCode hooks are turned off in ${path} (hooks.enabled is false); Plannotator left that setting as it is.`);
 
   for (const managed of ZCODE_MANAGED_HOOKS) {
     const groups = (events[managed.event] as unknown[] | undefined) ?? [];
@@ -161,6 +166,7 @@ function mergeConfig(path: string, binary: string): MergeNote[] {
         const entry = asObject(hook);
         if (!entry || !isPlannotatorCommand(entry.command)) continue;
         if (sameArgs(stringArgs(entry.args), managed.args)) {
+          if (entry.command !== binary) changed = true;
           entry.command = binary;
           ours = true;
         } else {
@@ -176,6 +182,7 @@ function mergeConfig(path: string, binary: string): MergeNote[] {
     const hook = { type: "process", command: binary, args: [...managed.args], timeoutMs: managed.timeoutMs };
     groups.push(managed.matcher ? { matcher: managed.matcher, hooks: [hook] } : { hooks: [hook] });
     events[managed.event] = groups;
+    changed = true;
   }
 
   const inbox = asObject(servers["plannotator-inbox"]);
@@ -187,8 +194,10 @@ function mergeConfig(path: string, binary: string): MergeNote[] {
       enabled: true,
       timeoutMs: 60000,
     };
+    changed = true;
   } else if (inbox && isPlannotatorCommand(inbox.command) && sameArgs(stringArgs(inbox.args), ["inbox", "mcp"])) {
     // Ours: only the path moves; `enabled` and the rest stay the person's.
+    if (inbox.command !== binary) changed = true;
     inbox.command = binary;
   } else {
     notes.push(`${path} already has a plannotator-inbox MCP server; left it as it is.`);
@@ -199,12 +208,11 @@ function mergeConfig(path: string, binary: string): MergeNote[] {
   if (Object.keys(servers).length > 0) mcp.servers = servers;
   if (Object.keys(mcp).length > 0) config.mcp = mcp;
 
-  const after = JSON.stringify(config, null, 2) + "\n";
-  if (after !== before) {
+  if (changed) {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, after);
+    writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
   }
-  return notes;
+  return { notes, changed };
 }
 
 /** A path as one shell word: single quotes, with a literal ' written as '\''. */
@@ -252,6 +260,7 @@ function installPlugin(source: string, destination: string): void {
     return;
   }
   rmSync(destination, { recursive: true, force: true });
+  mkdirSync(dirname(destination), { recursive: true });
   cpSync(source, destination, { recursive: true });
   console.log(`Copied the ZCode plugin source to ${destination}.`);
 }
@@ -279,8 +288,8 @@ export function runZcodeInstall(argv: string[]): number {
   }
 
   try {
-    const notes = mergeConfig(options.config, options.binary);
-    console.log(`Configured ZCode hooks and the plannotator-inbox MCP server in ${options.config}.`);
+    const { notes, changed } = mergeConfig(options.config, options.binary);
+    if (changed) console.log(`Configured ZCode hooks and the plannotator-inbox MCP server in ${options.config}.`);
     for (const note of notes) console.log(note);
     if (options.commandsSource && options.commandsDest) {
       installCommands(options.commandsSource, options.commandsDest, options.binary);

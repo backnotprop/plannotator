@@ -2,15 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { zcodePlanDeniedMessage, zcodePlanHookOutput } from "./zcode-plan";
 
 describe("ZCode plan decisions", () => {
-  test("an approval carries the reviewed plan over a stale inline one, keeps the other input, and changes no mode", () => {
-    const toolInput = { plan: "# Old plan", planFilePath: "/work/.zcode/plans/p.md", extra: 1 };
-    expect(JSON.parse(zcodePlanHookOutput({ approved: true }, { toolInput, plan: "# Reviewed plan" }))).toEqual({
+  test("an approval is a bare allow: no Claude-only rewrite or mode change", () => {
+    expect(JSON.parse(zcodePlanHookOutput({ approved: true }))).toEqual({
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
-        decision: {
-          behavior: "allow",
-          updatedInput: { plan: "# Reviewed plan", planFilePath: "/work/.zcode/plans/p.md", extra: 1 },
-        },
+        decision: { behavior: "allow" },
       },
     });
   });

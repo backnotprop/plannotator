@@ -371,14 +371,14 @@ To install the extension by hand from a Plannotator checkout: `qwen extensions i
 
 ## ZCode
 
-ZCode Desktop and the ZCode CLI are auto-detected: `~/.zcode/cli/config.json` (or the folder named by `ZCODE_HOME`) exists, or `zcode` is on your PATH. A Desktop install has no `zcode` command, so the installer writes ZCode's own user config instead of asking you to add a marketplace:
+ZCode Desktop and the ZCode CLI are auto-detected: the `~/.zcode` folder (or the folder named by `ZCODE_HOME`) exists, and either it holds `cli/config.json` or `zcode` is on your PATH. A Desktop install has no `zcode` command, so the installer writes ZCode's own user config instead of asking you to add a marketplace:
 
 - copies `/plannotator-review`, `/plannotator-annotate`, `/plannotator-last` and `/plannotator-inbox` to `~/.zcode/commands`;
 - writes four hooks to `~/.zcode/cli/config.json`: plan review when the agent calls `ExitPlanMode`, planning context on `EnterPlanMode`, an Inbox reminder after a compaction, and a `Stop` hook that caches your latest reply for `/plannotator-last` (ZCode deletes its temporary transcript);
 - adds the `plannotator-inbox` MCP server (stdio, `plannotator inbox mcp`);
 - keeps the matching plugin source at `~/.plannotator/zcode-plugin` for marketplace installs.
 
-The plan review waits up to 96 hours in the hook, because ZCode's default hook timeout is 60 seconds and hooks run inline. Approving hands ZCode the plan you reviewed. Requesting changes ends the turn; the deny message carries the reviewer's feedback, which the agent sees. ZCode's permission modes are not changed by an approval. `/plannotator-last` reads the Stop hook's cache (the last 200 replies, 14 days). `--skip-zcode` (PowerShell `-SkipZcode`) leaves ZCode untouched. `plannotator uninstall` removes the hooks, MCP entry, commands and plugin source it wrote.
+The plan review waits up to 96 hours in the hook, because ZCode's default hook timeout is 60 seconds and hooks run inline. Approving lets ZCode go on with the plan it already holds. Requesting changes ends the turn; the deny message carries the reviewer's feedback, which the agent sees. ZCode's permission modes are not changed by an approval. `/plannotator-last` reads the Stop hook's cache (the last 200 replies, 14 days). `--skip-zcode` (PowerShell `-SkipZcode`) leaves ZCode untouched. `plannotator uninstall` removes the hooks, MCP entry, commands and plugin source it wrote.
 
 ## T3 Code
 

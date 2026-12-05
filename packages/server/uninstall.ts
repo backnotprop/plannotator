@@ -1979,10 +1979,10 @@ function isManagedZcodeMcp(
 ): boolean {
   const server = asRecord(value);
   if (!server || !isZcodePlannotatorCommand(server.command, binaryPaths, platform)) return false;
-  const args = Array.isArray(server.args)
-    ? server.args.filter((argument): argument is string => typeof argument === "string")
-    : [];
-  return args.includes("inbox") && args.includes("mcp");
+  // Exactly the args `plannotator zcode-install` writes; a plannotator-inbox
+  // server the person wrote with other args (`inbox mcp --t3`, say) stays.
+  const args = server.args;
+  return Array.isArray(args) && args.length === 2 && args[0] === "inbox" && args[1] === "mcp";
 }
 
 function cleanupZcodeConfig(

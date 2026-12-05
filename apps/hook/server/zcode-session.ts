@@ -14,7 +14,12 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { configuredInboxReminderForHost, loadConfig, type PlannotatorConfig } from "@plannotator/shared/config";
-import { inboxReminderCustomText, inboxReminderRulesText, inboxReminderWithRules } from "@plannotator/shared/inbox/connection";
+import {
+  INBOX_REMINDER_TEXT_NO_WAKE,
+  inboxReminderCustomText,
+  inboxReminderRulesText,
+  inboxReminderWithRules,
+} from "@plannotator/shared/inbox/connection";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import type { RenderedMessage } from "./session-log";
 
@@ -202,15 +207,12 @@ export function readZcodeRecentMessages(options: {
     }));
 }
 
-/** ZCode's MCP tools are bare names, so the shared reminder's `plannotator_inbox` wording does not apply. */
-const ZCODE_INBOX_REMINDER =
-  "Plannotator Inbox is on for this machine. Use its MCP tools (send_message, read_thread, resolve_message) to send the person a message or read their reply; plan approval still happens in the Plannotator review tab.";
-
 /**
  * The SessionStart `compact` reminder. It is printed only while the Inbox is
- * turned on and the person's `inboxReminder` switch allows it; a custom
- * `prompts.inbox.reminder` (or `runtimes.zcode.reminder`) replaces the built-in
- * line, and `prompts.inbox.rules` ride it.
+ * turned on and the person's `inboxReminder` switch allows it. The built-in
+ * line is the shared no-wake reminder word for word (ZCode has no wake, so the
+ * reply is read later with read_thread); a custom `prompts.inbox.reminder` (or
+ * `runtimes.zcode.reminder`) replaces it, and `prompts.inbox.rules` ride it.
  */
 export function zcodeSessionStartOutput(
   dataDir: string,
@@ -219,7 +221,7 @@ export function zcodeSessionStartOutput(
   if (!isInboxTurnedOn(dataDir)) return null;
   if (configuredInboxReminderForHost(config, "zcode") === false) return null;
   const custom = inboxReminderCustomText(config, "zcode");
-  const reminder = inboxReminderWithRules(custom ?? ZCODE_INBOX_REMINDER, inboxReminderRulesText(config, "zcode"));
+  const reminder = inboxReminderWithRules(custom ?? INBOX_REMINDER_TEXT_NO_WAKE, inboxReminderRulesText(config, "zcode"));
   return JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "SessionStart",

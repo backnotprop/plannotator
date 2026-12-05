@@ -3462,6 +3462,20 @@ describe("ZCode", () => {
     expect(readJson(configPath)).toEqual({ hooks: { events: { Stop: [{ hooks: [theirs] }] } } });
   });
 
+  test("a plannotator-inbox MCP server the person wrote with other args stays", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    const binary = binaryPath(fixture.homeDir);
+    writeText(binary);
+    const theirs = { type: "stdio", command: binary, args: ["inbox", "mcp", "--t3"], enabled: true };
+    writeJson(configPath, { mcp: { servers: { "plannotator-inbox": theirs } } });
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readJson(configPath)).toEqual({ mcp: { servers: { "plannotator-inbox": theirs } } });
+  });
+
   test("a same-named command without the marker is left alone", async () => {
     const fixture = createFixture();
     const binary = binaryPath(fixture.homeDir);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,6 +97,34 @@ describe("zcode-install", () => {
     const first = readFileSync(config, "utf8");
     expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
     expect(readFileSync(config, "utf8")).toBe(first);
+  });
+
+  test("says it configured ZCode only when it added or changed something", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, "{}");
+    const said: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      said.push(args.map(String).join(" "));
+    });
+    try {
+      expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+      expect(said.some((line) => line.startsWith("Configured ZCode hooks"))).toBe(true);
+      said.length = 0;
+      // Hand-formatted the person's way: nothing of ours is missing, so the
+      // file is neither rewritten nor reported as configured.
+      const compact = JSON.stringify(configOf(config));
+      writeFileSync(config, compact);
+      expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+      expect(said.some((line) => line.startsWith("Configured ZCode hooks"))).toBe(false);
+      expect(readFileSync(config, "utf8")).toBe(compact);
+      said.length = 0;
+      // A moved binary is a change.
+      expect(runZcodeInstall(["--config", config, "--binary", "/usr/local/bin/plannotator"])).toBe(0);
+      expect(said.some((line) => line.startsWith("Configured ZCode hooks"))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test("an entry of ours keeps what the person changed and gets only the new binary path", () => {
@@ -284,11 +312,12 @@ describe("zcode-install", () => {
       "--commands-source", source,
       "--commands-dest", commands,
       "--plugin-source", pluginSource,
-      "--plugin-dest", join(root, "installed-plugin"),
+      // The data folder may not exist yet: the installers no longer make it.
+      "--plugin-dest", join(root, "data", "installed-plugin"),
     ])).toBe(0);
 
     expect(readFileSync(join(commands, "plannotator-review.md"), "utf8")).toContain("review");
     expect(readFileSync(join(commands, "plannotator-last.md"), "utf8")).toBe("my own file");
-    expect(existsSync(join(root, "installed-plugin", "README.md"))).toBe(true);
+    expect(existsSync(join(root, "data", "installed-plugin", "README.md"))).toBe(true);
   });
 });

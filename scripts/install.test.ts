@@ -7460,10 +7460,34 @@ describe.skipIf(process.platform === "win32")("ZCode integration (install.sh, fa
     expect(readFileSync(join(z.home, "git-sparse.log"), "utf8")).toContain(" apps/zcode");
   });
 
-  test("a zcode command on PATH is detection enough", () => {
-    const z = zcodeSandbox({ zcodeCli: true });
+  test("a zcode command on PATH with the ZCode folder is detection enough", () => {
+    const z = zcodeSandbox({ zcodeCli: true, folderOnly: true });
     expect(z.run().code).toBe(0);
     expect(z.calls().filter((call) => !call.includes("--help"))).toHaveLength(1);
+  });
+
+  test("a zcode command on PATH without the ZCode folder is not ZCode, and no folder appears", () => {
+    const z = zcodeSandbox({ zcodeCli: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(z.zcodeDir)).toBe(false);
+  });
+
+  test("a failing zcode-install never fails the install", () => {
+    const failing = '#!/bin/sh\nif [ "$1" = "zcode-install" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ZCODE_LOG"; case "$*" in *--help*) exit 0;; esac; echo "zcode-install: boom" >&2; exit 1; fi\necho plannotator-fixture\n';
+    const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", binary: failing });
+    roots.push(join(sandbox.home, ".."));
+    mkdirSync(join(sandbox.home, ".zcode", "cli"), { recursive: true });
+    writeFileSync(join(sandbox.home, ".zcode", "cli", "config.json"), "{}\n");
+    const log = join(sandbox.home, "zcode-install.log");
+    const r = runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras"], {
+      FAKE_ZCODE_LOG: log,
+      GIT_SHIM_ZCODE: "1",
+      PLANNOTATOR_DATA_DIR: join(sandbox.home, "plannotator data"),
+    });
+    expect(r.code).toBe(0);
+    expect(readFileSync(log, "utf8")).toContain("--config");
+    expect(r.out).toContain("ZCode setup did not complete");
   });
 
   test("no ZCode: nothing is written for it, and no folder appears", () => {

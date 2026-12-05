@@ -1,22 +1,42 @@
 ---
-description: Open the Plannotator Inbox and use its MCP tools to exchange messages with the person
+description: Open the Plannotator Inbox in the browser (starting it if needed), tell the person its address, and learn how to use the Inbox for the rest of the session.
 allowed-tools: Bash
 ---
 <!-- plannotator-managed -->
 # Plannotator Inbox
 
-Open the person's Plannotator Inbox:
+Use this command when the person wants their Plannotator Inbox (they closed its tab, or ask where it is), or wants you to use it.
+
+Run:
 
 ```bash
 plannotator inbox --open
 ```
 
-Tell the person the Inbox is open. Then use the Inbox MCP tools for the rest of the session:
+Behavior:
 
-- `send_message` sends the person a message or a question; it waits in the Inbox until they answer.
-- `read_thread` reads a thread and the person's newest reply.
-- `resolve_message` closes a message when the work it asked for is done.
+1. Run the command. It opens the Inbox in the person's browser, starting it in the background when it is not running, prints the address and returns at once. The first time, it also turns the Inbox on and connects the agents it finds, within half a minute.
+2. Tell the person the address in one sentence. When it also says no browser opened (a remote session), pass on how it says to reach the Inbox.
+3. If it fails, tell them what it says. `Unknown inbox option: --open` means their Plannotator is older than this command: they can update with `plannotator update`, or run `plannotator inbox` in a terminal.
 
-The tools belong to the `plannotator-inbox` MCP server this integration installs. They appear once the Inbox has been opened for the first time; if they are missing, ask the person to run `/plannotator-inbox` and start a new session.
+Run the command yourself rather than telling the person to run it.
 
-Do not use the Inbox for plan approval: the plan review tab is the decision surface.
+If the person typed `off` or `on` after the command, run `plannotator inbox off` or `plannotator inbox on` instead, tell them the first line it prints and follow the second.
+
+## Using the Inbox
+
+The Plannotator Inbox is one window on this computer where you leave the person messages, `:::question` blocks they answer with a click, and files. They answer when they can. Nothing blocks: you send, then keep working or end your turn.
+
+- Use it for a decision only they can make (a :::question block; go on with other work), finished long work (a short summary with its pictures inline, files in `attachments`), or when they ask.
+- One thread per work stream, unless the person says otherwise.
+- Send with the `send_message` tool of the Inbox's MCP server (`plannotator-inbox`, which runs `plannotator inbox mcp`), with a markdown `body`.
+- send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, go on with your work and read the thread later with read_thread.
+- A decision in the Inbox stays there: when the person writes in the chat, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Ask in the chat only about something new they raised there that needs no pictures or files, or when they ask.
+- Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination.
+- Never run `plannotator inbox` just to send: send_message starts a stopped Inbox itself, and bare `plannotator inbox` opens the window for the person.
+- Before your first send, run `plannotator inbox --help` and read it: every field, the full question syntax, and how to connect the MCP server.
+- The `plannotator` skill, where you have it, has more.
+
+## After the address
+
+This command starts no new work and resumes none: do anything else the person asked in the same message, otherwise stop there. For the rest of this session, use the Inbox as above: for a decision the person is not here to make, and to hand over long work you finished.

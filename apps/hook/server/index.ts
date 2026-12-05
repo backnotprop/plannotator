@@ -3817,8 +3817,9 @@ if (args[0] === "sessions") {
   if (isZcode) {
     // ZCode stops the turn on a denied ExitPlanMode; the deny message carries
     // the reviewer's feedback to the agent. No feedback file is written. An
-    // approval carries the reviewed plan, as Claude Code's does below.
-    console.log(zcodePlanHookOutput(result, { toolInput: event.tool_input, plan: planContent }));
+    // approval is a bare allow (no updatedInput: unverified against ZCode; a
+    // plan file edited after ZCode took its copy is approved as ZCode holds it).
+    console.log(zcodePlanHookOutput(result));
   } else if (isQwen) {
     console.log(qwenPlanHookOutput(result));
   } else if (isGemini) {

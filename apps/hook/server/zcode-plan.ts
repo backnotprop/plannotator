@@ -9,9 +9,9 @@
  * `--origin zcode` by the plugin).
  *
  * What the decision does in ZCode:
- * - allow: the tool runs; `updatedInput` carries the reviewed plan (see
- *   zcodePlanHookOutput) and no `updatedPermissions` are sent, so there is no
- *   Claude-only `setMode`.
+ * - allow: the tool runs; no `updatedInput`/`updatedPermissions` are sent, so
+ *   there is no Claude-only `setMode` and the approved plan is the one ZCode
+ *   already has in `tool_input`.
  * - deny: ZCode ends the turn with `plan_exit_denied` (its tool executor stops
  *   the turn for a denied ExitPlanMode unless the native plan card set the
  *   internal `reasonSource: "plan_approval_feedback"`, which a hook cannot).
@@ -38,23 +38,17 @@ export function zcodePlanDeniedMessage(result: ZcodePlanDecision): string {
 
 /**
  * The hook's stdout for a review decision, in ZCode's PermissionRequest shape.
- * An approval echoes the tool input with the plan the person reviewed (read
- * from `planFilePath` when the host wrote one), as the Claude Code hook does,
- * so an approval names that version and not a stale inline snapshot. No
- * `updatedPermissions`: the hook never changes ZCode's mode.
+ *
+ * Approve is a bare allow, the shape tried in a real ZCode. No `updatedInput`:
+ * nobody has confirmed ZCode accepts it. So a plan file edited after ZCode
+ * took its copy is approved as ZCode holds it.
  */
-export function zcodePlanHookOutput(
-  result: ZcodePlanDecision,
-  reviewed?: { toolInput?: Record<string, unknown>; plan: string },
-): string {
+export function zcodePlanHookOutput(result: ZcodePlanDecision): string {
   if (result.approved) {
     return JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
-        decision: {
-          behavior: "allow",
-          ...(reviewed && { updatedInput: { ...reviewed.toolInput, plan: reviewed.plan } }),
-        },
+        decision: { behavior: "allow" },
       },
     });
   }

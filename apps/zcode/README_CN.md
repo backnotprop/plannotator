@@ -6,7 +6,7 @@
 
 ## 环境要求
 
-- ZCode 4.1 或更高版本。
+- ZCode Desktop 或 ZCode CLI。
 - `plannotator` 可执行文件。Plannotator 安装脚本会把它放到 `~/.local/bin`（macOS/Linux）或 `%LOCALAPPDATA%\plannotator`（Windows）。ZCode Desktop 是 GUI 进程；如果它读不到该 PATH，请使用 Plannotator 安装脚本，它会把钩子和 MCP 服务器以绝对路径写入 `~/.zcode/cli/config.json`，并以同一路径复制斜杠命令。
 
 ## 提供的能力
@@ -22,7 +22,7 @@
 
 ## 安装
 
-推荐使用 Plannotator 安装脚本：它通过 `${ZCODE_HOME:-~/.zcode}/cli/config.json` 识别 ZCode，并在用户作用域写入命令、钩子和 MCP 服务器，同时把本插件复制到 Plannotator 数据目录。
+推荐使用 Plannotator 安装脚本：当 `${ZCODE_HOME:-~/.zcode}` 目录存在，且其中有 `cli/config.json` 或 PATH 上有 `zcode` 时，它会识别 ZCode，并在用户作用域写入命令、钩子和 MCP 服务器，同时把本插件复制到 Plannotator 数据目录。
 
 如需通过 ZCode 安装插件，请在市场（例如 `zai-org/zcode-plugins`）中发布；本地市场需要在插件目录旁提供 `marketplace.json`，并把本目录作为插件的 `source`。ZCode 会运行本地目录和官方市场插件中的钩子；市场安装从 PATH 运行 `plannotator`，安装脚本复制的命令使用其绝对路径。
 
@@ -39,7 +39,7 @@ ZCode 会忽略 `async`，钩子在当前回合内执行。计划评审钩子会
 - `~/.plannotator/`（或 `$PLANNOTATOR_DATA_DIR`）：计划、草稿、历史、Inbox，以及 `zcode-last/messages.jsonl`（`Stop` 钩子写入的最近 200 条回复 / 14 天，并限制文件大小）。
 - `~/.zcode/commands/plannotator-*.md`：安装脚本写入的斜杠命令。
 - `~/.zcode/cli/config.json`：安装脚本写入的钩子和 `plannotator-inbox` MCP 服务器。
-- 不会改动 `~/.zcode/skills/`；共享的 Plannotator 技能位于 `~/.agents/skills/`。
+- 不会改动 `~/.zcode/skills/`。
 
 ## 卸载
 

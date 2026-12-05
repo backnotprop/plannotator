@@ -6,7 +6,7 @@ The plugin is a thin declaration over the `plannotator` binary: ZCode's hooks op
 
 ## Requirements
 
-- [ZCode](https://zcode.z.ai) 4.1 or newer.
+- [ZCode](https://zcode.z.ai) Desktop or the ZCode CLI.
 - The `plannotator` binary. The Plannotator installers put it in `~/.local/bin` (macOS/Linux) or `%LOCALAPPDATA%\plannotator` (Windows) and add it to the shell PATH. ZCode Desktop is a GUI process: if it does not see that PATH, install Plannotator with its installer, which writes the hooks and MCP server into `~/.zcode/cli/config.json` with the binary's absolute path, and copies the slash commands with that same path.
 
 ## What it adds
@@ -22,7 +22,7 @@ The plugin is a thin declaration over the `plannotator` binary: ZCode's hooks op
 
 ## Install
 
-The Plannotator installer is the supported path: it detects ZCode from `${ZCODE_HOME:-~/.zcode}/cli/config.json` and installs the commands, the hooks, and the MCP server at user scope. It also copies this plugin to the Plannotator data dir.
+The Plannotator installer is the supported path: it detects ZCode when `${ZCODE_HOME:-~/.zcode}` exists and either holds `cli/config.json` or `zcode` is on PATH, and installs the commands, the hooks, and the MCP server at user scope. It also copies this plugin to the Plannotator data dir.
 
 To install the plugin through ZCode instead, publish it in a marketplace (for example `zai-org/zcode-plugins`); a local marketplace needs a `marketplace.json` beside the plugin directory, with this directory as the plugin's `source`. ZCode's plugin hooks run from local-directory and official-marketplace plugins alike; a marketplace install runs `plannotator` from PATH, while the installer copies use its absolute path.
 
@@ -39,7 +39,7 @@ The plugin itself makes no network requests. The `plannotator` binary may check 
 - `~/.plannotator/` (or `$PLANNOTATOR_DATA_DIR`): plans, drafts, history, the Inbox, and `zcode-last/messages.jsonl` (the last 200 replies / 14 days, bounded in size, written by the `Stop` hook).
 - `~/.zcode/commands/plannotator-*.md`: the slash commands, written by the installer.
 - `~/.zcode/cli/config.json`: hooks and the `plannotator-inbox` MCP server, written by the installer.
-- `~/.zcode/skills/` is not touched; the shared Plannotator skills live in `~/.agents/skills/`.
+- `~/.zcode/skills/` is not touched.
 
 ## Uninstall
 
