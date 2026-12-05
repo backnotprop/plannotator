@@ -343,7 +343,11 @@ class GuideViewportManager {
   }
 
   private startLanding(start: Pick<Landing, 'element' | 'root' | 'heldTop' | 'smooth' | 'end'>): void {
-    this.landing = { ...start, lastTop: Number.NaN, lastScrollTop: start.root ? start.root.scrollTop : window.scrollY, lastEnd: Number.NaN, stillFrames: 0, startedAt: performance.now(), raf: 0 };
+    // Where the file is now, so that the first frame already tells a scroll by someone else from boxes settling: a
+    // jump to a line inside the file (a search match) can move the page before that frame, and holding the file's top
+    // then would take the reader off the line.
+    const lastTop = start.end ? Number.NaN : start.element.getBoundingClientRect().top;
+    this.landing = { ...start, lastTop, lastScrollTop: start.root ? start.root.scrollTop : window.scrollY, lastEnd: Number.NaN, stillFrames: 0, startedAt: performance.now(), raf: 0 };
     for (const type of TAKE_OVER_EVENTS) window.addEventListener(type, this.endLanding, { capture: true, passive: true });
     this.landing.raf = requestAnimationFrame(this.holdLanding);
   }

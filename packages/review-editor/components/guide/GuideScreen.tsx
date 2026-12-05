@@ -481,7 +481,10 @@ function ActiveGuide({
   const model = jobs.find((j) => j.id === jobId)?.model;
 
   return (
-    <div className="w-full">
+    // Each file's box is as tall as its diff (GuideView `fitFileHeights`, as in the Inbox): the page scrolls, not a
+    // box inside it. GuideFileCard holds the reader's place when a box above the view changes height, so the
+    // browser's own scroll anchoring stays out of the guide (it would move the page a second time).
+    <div className="w-full [overflow-anchor:none]">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
       <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined}>
@@ -495,6 +498,7 @@ function ActiveGuide({
           onRegenerate={guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined}
           headerActions={<GuideExportButton jobId={jobId} />}
           chapterStepRef={chapterStepRef}
+          fitFileHeights
         />
       </ReviewGuideHost>
       {globalAnchor && onAddGlobalComment && (
