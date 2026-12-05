@@ -100,11 +100,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     resize?.disconnect();
     redraw?.disconnect();
   };
-  // Once the rows have slid into place.
-  later(() => {
-    // A phone's list draws its rows as they are scrolled to (phoneRowMount.tsx): these are drawn first, so the pill
-    // counts the ones far down too and its press can go to them.
-    revealListRows(body, ids);
+  const begin = () => {
     for (const id of ids) {
       const el = find(id);
       if (el) waiting.set(id, { el, edge: 'bottom' });
@@ -114,6 +110,12 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     resize?.observe(body);
     redraw?.observe(body, { childList: true, subtree: true });
     measure();
+  };
+  // Once the rows have slid into place. A phone's list grows as it is scrolled (components/phoneRowMount.tsx): these
+  // rows are drawn first, in steps, so the pill counts the ones far down too and its press can go to them.
+  let stopped = false;
+  later(() => {
+    if (revealListRows(body, ids, () => !stopped && begin())) begin();
   }, after);
   const go = (edge: ListEdge) => {
     // The pill shows only once the rows are measured (`unseen` is published from then), so there is nothing to go to before.
@@ -139,6 +141,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
 
   return {
     stop: () => {
+      stopped = true;
       timers.forEach(clearTimeout);
       unwatch();
     },

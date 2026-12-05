@@ -4,6 +4,8 @@
  * opens a thread; Enter does. Tab order is unchanged (no roving tabindex: the
  * rows keep their own actions, design "Tab stays").
  */
+import { revealListRows } from './components/phoneRowMount';
+
 export type ListMove = 'next' | 'previous' | 'first' | 'last';
 
 /** The stop a move lands on, from `index` among `count` stops (-1: none focused). Null: nowhere to go. */
@@ -41,6 +43,9 @@ export function listStops(body: ParentNode): HTMLElement[] {
  * and End fall back to the headers.
  */
 export function listKeyTarget(body: ParentNode, from: Element | null, key: 'down' | 'up' | 'first' | 'last' | 'j' | 'k'): HTMLElement | null {
+  // A phone's list grows as it is scrolled (components/phoneRowMount.tsx): the rows past this one are drawn first.
+  const id = (key === 'down' || key === 'j') && from?.getAttribute('data-thread-id');
+  if (id && body instanceof Element) revealListRows(body, [id]);
   const all = listStops(body);
   const rows = all.filter((el) => el.matches(LIST_ROWS));
   if (key === 'down' || key === 'up') {

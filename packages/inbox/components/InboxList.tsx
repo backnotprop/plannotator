@@ -62,7 +62,7 @@ import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, L
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { useShowArchived } from '../showArchived';
-import { usePhoneRowMount } from './phoneRowMount';
+import { revealListRows, usePhoneRowMount } from './phoneRowMount';
 
 export { rowAgent, titleOf } from './rowParts';
 
@@ -727,7 +727,7 @@ export function InboxList(props: InboxListProps) {
     handle: (event: KeyboardEvent) => {
       const body = bodyRef.current;
       if (!body) return;
-      if (move === 'last') mount.all(); else mount.near(keyTarget(event)?.getAttribute('data-thread-id')); // A phone draws the rows a key moves to first.
+      if (move === 'last' && !revealListRows(body, null, () => listKey(move).handle(event))) return; // A phone draws every row first, in steps.
       // ↓ ↑ stop on the groups' headers too; Home End go to the first or last thread (listKeys.ts).
       const key = move === 'next' ? 'down' : move === 'previous' ? 'up' : move;
       const next = listKeyTarget(body, keyTarget(event), key);
