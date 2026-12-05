@@ -365,7 +365,8 @@ const modPlanReviewSwitch = scrubModSessionEnv();
 // `--origin <agent>` names the calling agent explicitly. ZCode's plugin hooks
 // and slash commands pass it because the app is a GUI process whose PATH and
 // environment are not the shell's; it also works on Windows without a POSIX
-// env prefix. Removed before every subcommand parser sees the arguments.
+// env prefix. Read only in the first position, and removed before every
+// subcommand parser sees the arguments.
 const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(2));
 // The Board's cards from a shell (unreleased, HIDDEN_SUBCOMMANDS): a thin
 // client over the Inbox's `card` tool, starting a stopped Inbox like the shim.
@@ -3815,8 +3816,9 @@ if (args[0] === "sessions") {
   // Output decision in the appropriate format for the harness
   if (isZcode) {
     // ZCode stops the turn on a denied ExitPlanMode; the deny message carries
-    // the reviewer's feedback to the agent. No feedback file is written.
-    console.log(zcodePlanHookOutput(result));
+    // the reviewer's feedback to the agent. No feedback file is written. An
+    // approval carries the reviewed plan, as Claude Code's does below.
+    console.log(zcodePlanHookOutput(result, { toolInput: event.tool_input, plan: planContent }));
   } else if (isQwen) {
     console.log(qwenPlanHookOutput(result));
   } else if (isGemini) {

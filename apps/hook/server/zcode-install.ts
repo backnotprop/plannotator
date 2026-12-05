@@ -4,8 +4,8 @@
  *
  * The installers run it after downloading the binary; install.cmd delegates
  * here instead of carrying a PowerShell JSON merge of its own. The merge keeps
- * every unrelated key, removes only entries this command wrote (identified by
- * the plannotator binary plus the zcode origin), and is idempotent.
+ * every unrelated key and every entry the person changed, adds only its own
+ * entries (see mergeConfig), and is idempotent.
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -79,93 +79,132 @@ function objectSection(value: unknown, path: string, name: string): Record<strin
   return record;
 }
 
-function isManagedHook(hook: unknown): boolean {
-  const record = asObject(hook);
-  if (!record) return false;
-  const command = typeof record.command === "string" ? record.command : "";
-  const name = basename(command.replace(/\\/g, "/")).toLowerCase().replace(/\.exe$/, "");
-  if (name !== "plannotator") return false;
-  const args = Array.isArray(record.args) ? record.args.filter((value): value is string => typeof value === "string") : [];
-  return args.includes("zcode");
+/** A command run by a plannotator binary (any folder, `.exe` or not). */
+function isPlannotatorCommand(command: unknown): boolean {
+  if (typeof command !== "string" || !command) return false;
+  return basename(command.replace(/\\/g, "/")).toLowerCase().replace(/\.exe$/, "") === "plannotator";
 }
 
-function processHook(binary: string, args: string[], timeoutMs: number): Record<string, unknown> {
-  return { type: "process", command: binary, args, timeoutMs };
+function stringArgs(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null;
 }
 
-function mergeConfig(path: string, binary: string): Record<string, unknown> {
+function sameArgs(a: readonly string[] | null, b: readonly string[]): boolean {
+  return !!a && a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+/**
+ * The hooks this command writes, by event. An entry is ours when its command
+ * is a plannotator binary and its args are exactly these; the uninstaller
+ * (packages/server/uninstall.ts) removes only such entries.
+ */
+export const ZCODE_MANAGED_HOOKS = [
+  { event: "PreToolUse", matcher: "EnterPlanMode", args: ["--origin", "zcode", "improve-context"], timeoutMs: CACHE_TIMEOUT_MS },
+  { event: "PermissionRequest", matcher: "ExitPlanMode", args: ["--origin", "zcode"], timeoutMs: HOOK_TIMEOUT_MS },
+  { event: "SessionStart", matcher: "compact", args: ["--origin", "zcode", "zcode-session-start"], timeoutMs: CACHE_TIMEOUT_MS },
+  { event: "Stop", matcher: undefined, args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: CACHE_TIMEOUT_MS },
+] as const;
+
+type MergeNote = string;
+
+/**
+ * Add Plannotator's entries to ZCode's config.json, the way the installer
+ * treats the other hosts' configs: only our own entries are added; an entry
+ * of ours already there keeps every field the person set and gets only the
+ * binary's current path; a Plannotator entry the person wrote or changed is
+ * left as it is (and ours is not added beside it); no global switch is
+ * turned on that the person turned off (`hooks.enabled: false` stays); a
+ * file that is not a JSON object is left untouched. Running it twice
+ * changes nothing the second time.
+ */
+function mergeConfig(path: string, binary: string): MergeNote[] {
+  const notes: MergeNote[] = [];
   let config: Record<string, unknown> = {};
+  let before = "";
   if (existsSync(path)) {
-    const contents = readFileSync(path, "utf8");
+    before = readFileSync(path, "utf8");
     // A file ZCode created but never wrote (0 bytes) is not corrupt input:
     // read it as no settings.
-    const parsed: unknown = contents.trim() === "" ? {} : JSON.parse(contents);
+    const parsed: unknown = before.trim() === "" ? {} : JSON.parse(before);
     const record = asObject(parsed);
-    if (!record) throw new Error(`${path} is not a JSON object`);
+    if (!record) throw new Error(`${path} is not a JSON object; left the file unchanged`);
     config = record;
   }
 
   const hooks = objectSection(config.hooks, path, "hooks");
-  config.hooks = hooks;
-  hooks.enabled = true;
   const events = objectSection(hooks.events, path, "hooks.events");
-  hooks.events = events;
-
-  for (const [eventName, value] of Object.entries(events)) {
-    // A value of another type is not ours to rewrite (the uninstaller leaves
-    // it alone too); leave it exactly as it was.
-    if (!Array.isArray(value)) continue;
-    const kept: unknown[] = [];
-    for (const group of value) {
-      const record = asObject(group);
-      if (!record || !Array.isArray(record.hooks)) {
-        kept.push(group);
-        continue;
-      }
-      const remaining = record.hooks.filter((hook) => !isManagedHook(hook));
-      if (remaining.length === record.hooks.length) {
-        kept.push(group);
-        continue;
-      }
-      const extraKeys = Object.keys(record).filter((key) => key !== "matcher" && key !== "hooks");
-      if (remaining.length === 0 && extraKeys.length === 0) continue;
-      kept.push({ ...record, hooks: remaining });
-    }
-    if (kept.length === 0) delete events[eventName];
-    else events[eventName] = kept;
-  }
-
-  const groups: Record<string, Record<string, unknown>> = {
-    PreToolUse: { matcher: "EnterPlanMode", hooks: [processHook(binary, ["--origin", "zcode", "improve-context"], CACHE_TIMEOUT_MS)] },
-    PermissionRequest: { matcher: "ExitPlanMode", hooks: [processHook(binary, ["--origin", "zcode"], HOOK_TIMEOUT_MS)] },
-    SessionStart: { matcher: "compact", hooks: [processHook(binary, ["--origin", "zcode", "zcode-session-start"], CACHE_TIMEOUT_MS)] },
-    Stop: { hooks: [processHook(binary, ["--origin", "zcode", "zcode-stop-cache"], CACHE_TIMEOUT_MS)] },
-  };
-  for (const [eventName, group] of Object.entries(groups)) {
-    const existing = events[eventName];
-    // The four events this command owns must be arrays: rewriting another
-    // type would destroy what the person (or another tool) put there.
+  // The four events this command writes must be arrays: rewriting another
+  // type would destroy what the person (or another tool) put there.
+  for (const managed of ZCODE_MANAGED_HOOKS) {
+    const existing = events[managed.event];
     if (existing !== undefined && !Array.isArray(existing)) {
-      throw new Error(`${path}: hooks.events.${eventName} is not an array; left the file unchanged`);
+      throw new Error(`${path}: hooks.events.${managed.event} is not an array; left the file unchanged`);
     }
-    events[eventName] = [...(existing ?? []), group];
+  }
+  const mcp = objectSection(config.mcp, path, "mcp");
+  const servers = objectSection(mcp.servers, path, "mcp.servers");
+
+  // hooks.enabled: absent reads as not chosen, and ZCode runs no hooks
+  // without it, so it is set; an explicit value (false included) is the
+  // person's and stays.
+  if (hooks.enabled === undefined) hooks.enabled = true;
+  else if (hooks.enabled === false) notes.push(`ZCode hooks are turned off in ${path} (hooks.enabled is false); Plannotator left that setting as it is.`);
+
+  for (const managed of ZCODE_MANAGED_HOOKS) {
+    const groups = (events[managed.event] as unknown[] | undefined) ?? [];
+    let ours = false;
+    let custom = false;
+    for (const group of groups) {
+      const record = asObject(group);
+      if (!record || !Array.isArray(record.hooks)) continue;
+      for (const hook of record.hooks) {
+        const entry = asObject(hook);
+        if (!entry || !isPlannotatorCommand(entry.command)) continue;
+        if (sameArgs(stringArgs(entry.args), managed.args)) {
+          entry.command = binary;
+          ours = true;
+        } else {
+          custom = true;
+        }
+      }
+    }
+    if (custom && !ours) {
+      notes.push(`ZCode already runs Plannotator on ${managed.event} in ${path}; left that entry as it is.`);
+      continue;
+    }
+    if (ours) continue;
+    const hook = { type: "process", command: binary, args: [...managed.args], timeoutMs: managed.timeoutMs };
+    groups.push(managed.matcher ? { matcher: managed.matcher, hooks: [hook] } : { hooks: [hook] });
+    events[managed.event] = groups;
   }
 
-  const mcp = objectSection(config.mcp, path, "mcp");
-  config.mcp = mcp;
-  const servers = objectSection(mcp.servers, path, "mcp.servers");
-  mcp.servers = servers;
-  servers["plannotator-inbox"] = {
-    type: "stdio",
-    command: binary,
-    args: ["inbox", "mcp"],
-    enabled: true,
-    timeoutMs: 60000,
-  };
+  const inbox = asObject(servers["plannotator-inbox"]);
+  if (servers["plannotator-inbox"] === undefined) {
+    servers["plannotator-inbox"] = {
+      type: "stdio",
+      command: binary,
+      args: ["inbox", "mcp"],
+      enabled: true,
+      timeoutMs: 60000,
+    };
+  } else if (inbox && isPlannotatorCommand(inbox.command) && sameArgs(stringArgs(inbox.args), ["inbox", "mcp"])) {
+    // Ours: only the path moves; `enabled` and the rest stay the person's.
+    inbox.command = binary;
+  } else {
+    notes.push(`${path} already has a plannotator-inbox MCP server; left it as it is.`);
+  }
 
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
-  return config;
+  if (Object.keys(events).length > 0) hooks.events = events;
+  if (Object.keys(hooks).length > 0) config.hooks = hooks;
+  if (Object.keys(servers).length > 0) mcp.servers = servers;
+  if (Object.keys(mcp).length > 0) config.mcp = mcp;
+
+  const after = JSON.stringify(config, null, 2) + "\n";
+  if (after !== before) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, after);
+  }
+  return notes;
 }
 
 /** A path as one shell word: single quotes, with a literal ' written as '\''. */
@@ -240,15 +279,15 @@ export function runZcodeInstall(argv: string[]): number {
   }
 
   try {
-    mergeConfig(options.config, options.binary);
+    const notes = mergeConfig(options.config, options.binary);
     console.log(`Configured ZCode hooks and the plannotator-inbox MCP server in ${options.config}.`);
+    for (const note of notes) console.log(note);
     if (options.commandsSource && options.commandsDest) {
       installCommands(options.commandsSource, options.commandsDest, options.binary);
     }
     if (options.pluginSource && options.pluginDest) {
       installPlugin(options.pluginSource, options.pluginDest);
     }
-    console.log("ZCode configuration hooks are enabled; the plan review runs inline and the Stop hook only caches the reply.");
     console.log("To remove them later: plannotator uninstall");
     return 0;
   } catch (error) {

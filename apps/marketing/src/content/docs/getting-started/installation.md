@@ -378,7 +378,7 @@ ZCode Desktop and the ZCode CLI are auto-detected: `~/.zcode/cli/config.json` (o
 - adds the `plannotator-inbox` MCP server (stdio, `plannotator inbox mcp`);
 - keeps the matching plugin source at `~/.plannotator/zcode-plugin` for marketplace installs.
 
-The plan review waits up to 96 hours in the hook, because ZCode's default hook timeout is 60 seconds and hooks run inline. Approving returns a bare allow. Requesting changes ends the turn; the deny message carries the reviewer's feedback, which the agent sees. ZCode's permission modes are not changed by an approval. `/plannotator-last` reads the Stop hook's cache (the last 200 replies, 14 days). `--skip-zcode` (PowerShell `-SkipZcode`) leaves ZCode untouched. `plannotator uninstall` removes the hooks, MCP entry, commands and plugin source it wrote.
+The plan review waits up to 96 hours in the hook, because ZCode's default hook timeout is 60 seconds and hooks run inline. Approving hands ZCode the plan you reviewed. Requesting changes ends the turn; the deny message carries the reviewer's feedback, which the agent sees. ZCode's permission modes are not changed by an approval. `/plannotator-last` reads the Stop hook's cache (the last 200 replies, 14 days). `--skip-zcode` (PowerShell `-SkipZcode`) leaves ZCode untouched. `plannotator uninstall` removes the hooks, MCP entry, commands and plugin source it wrote.
 
 ## T3 Code
 

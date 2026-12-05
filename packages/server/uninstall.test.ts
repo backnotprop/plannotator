@@ -3374,9 +3374,6 @@ describe("ZCode", () => {
             { hooks: [{ type: "command", command: "/usr/bin/other-hook" }] },
             { hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "zcode-stop-cache"], timeoutMs: 5000 }] },
           ],
-          UserPromptSubmit: [
-            { hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "zcode-user-prompt"], timeoutMs: 5000 }] },
-          ],
           PreToolUse: [
             { matcher: "EnterPlanMode", hooks: [{ type: "process", command: binary, args: ["--origin", "zcode", "improve-context"], timeoutMs: 5000 }] },
             { matcher: "Bash", hooks: [{ type: "command", command: "/usr/bin/other-hook" }] },
@@ -3449,6 +3446,20 @@ describe("ZCode", () => {
     expect(result.ok).toBe(true);
     expect(readJson(configPath)).toEqual({ hooks: { enabled: true } });
     expect(existsSync(binary)).toBe(false);
+  });
+
+  test("a Plannotator hook the person wrote with other args stays", async () => {
+    const fixture = createFixture();
+    const configPath = join(fixture.homeDir, ".zcode", "cli", "config.json");
+    const binary = binaryPath(fixture.homeDir);
+    writeText(binary);
+    const theirs = { type: "process", command: binary, args: ["--origin=zcode", "zcode-stop-cache"], timeoutMs: 9000 };
+    writeJson(configPath, { hooks: { events: { Stop: [{ hooks: [theirs] }] } } });
+
+    const result = await runPlannotatorUninstall({ purge: false, dryRun: false }, fixture.environment);
+
+    expect(result.ok).toBe(true);
+    expect(readJson(configPath)).toEqual({ hooks: { events: { Stop: [{ hooks: [theirs] }] } } });
   });
 
   test("a same-named command without the marker is left alone", async () => {

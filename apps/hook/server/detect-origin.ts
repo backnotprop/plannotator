@@ -82,10 +82,12 @@ export function detectOrigin(
  * Take `--origin <agent>` out of the CLI arguments. The flag is global: ZCode's
  * hooks and commands pass it because the app's environment is not the shell's.
  * A following token that starts with `-` is another flag, not a value, so
- * `--origin --help` keeps `--help`.
+ * `--origin --help` keeps `--help`. Only the first argument is read: an
+ * `--origin` after the subcommand belongs to that subcommand's own arguments
+ * and is passed through untouched.
  */
 export function takeOriginFlag(args: readonly string[]): { args: string[]; origin?: string } {
-  const index = args.findIndex((arg) => arg === "--origin" || arg.startsWith("--origin="));
+  const index = args[0] === "--origin" || args[0]?.startsWith("--origin=") ? 0 : -1;
   if (index === -1) return { args: [...args] };
   const token = args[index]!;
   const next = [...args];

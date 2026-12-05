@@ -45,7 +45,8 @@ describe("zcode-install", () => {
     const merged = configOf(config);
 
     expect(merged.theme).toBe("dark");
-    expect(merged.hooks.enabled).toBe(true);
+    // The person turned ZCode's hooks off: that switch is theirs.
+    expect(merged.hooks.enabled).toBe(false);
     expect(merged.hooks.events.Stop).toHaveLength(2);
     expect(merged.hooks.events.Stop[0]).toEqual({ hooks: [{ type: "command", command: "/usr/bin/other" }] });
     expect(merged.hooks.events.Stop[1].hooks[0]).toEqual({
@@ -86,30 +87,64 @@ describe("zcode-install", () => {
     expect(merged.hooks.events.UserPromptSubmit).toBeUndefined();
   });
 
-  test("removes a managed UserPromptSubmit entry from an older install", () => {
+  test("a config without hooks.enabled gets it on; a second run leaves the file byte for byte", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, JSON.stringify({ theme: "dark" }));
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+    expect(configOf(config).hooks.enabled).toBe(true);
+    const first = readFileSync(config, "utf8");
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+    expect(readFileSync(config, "utf8")).toBe(first);
+  });
+
+  test("an entry of ours keeps what the person changed and gets only the new binary path", () => {
     const root = scratch();
     const config = join(root, "config.json");
     writeFileSync(config, JSON.stringify({
       hooks: {
-        enabled: true,
         events: {
-          UserPromptSubmit: [{
-            hooks: [{
-              type: "process",
-              command: "/opt/plannotator",
-              args: ["--origin", "zcode", "zcode-user-prompt"],
-              timeoutMs: 5000,
-            }],
+          PermissionRequest: [{
+            matcher: "ExitPlanMode",
+            hooks: [{ type: "process", command: "/old/bin/plannotator", args: ["--origin", "zcode"], timeoutMs: 1000 }],
           }],
-          Stop: [{ hooks: [{ type: "command", command: "/usr/bin/other" }] }],
+        },
+      },
+      mcp: {
+        servers: {
+          "plannotator-inbox": { type: "stdio", command: "/old/bin/plannotator", args: ["inbox", "mcp"], enabled: false, timeoutMs: 1 },
         },
       },
     }));
 
     expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
     const merged = configOf(config);
-    expect(merged.hooks.events.UserPromptSubmit).toBeUndefined();
-    expect(merged.hooks.events.Stop[0]).toEqual({ hooks: [{ type: "command", command: "/usr/bin/other" }] });
+    expect(merged.hooks.events.PermissionRequest).toEqual([{
+      matcher: "ExitPlanMode",
+      hooks: [{ type: "process", command: "/opt/plannotator", args: ["--origin", "zcode"], timeoutMs: 1000 }],
+    }]);
+    // The person turned the Inbox server off: it stays off.
+    expect(merged.mcp.servers["plannotator-inbox"]).toEqual({
+      type: "stdio", command: "/opt/plannotator", args: ["inbox", "mcp"], enabled: false, timeoutMs: 1,
+    });
+  });
+
+  test("a Plannotator entry the person wrote is left alone, and ours is not added beside it", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    const custom = { type: "process", command: "/usr/local/bin/plannotator", args: ["--origin=zcode", "zcode-stop-cache"], timeoutMs: 9000 };
+    const customInbox = { type: "stdio", command: "/usr/local/bin/plannotator", args: ["inbox", "mcp", "--t3"] };
+    writeFileSync(config, JSON.stringify({
+      hooks: { enabled: true, events: { Stop: [{ hooks: [custom] }] } },
+      mcp: { servers: { "plannotator-inbox": customInbox } },
+    }));
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(0);
+    const merged = configOf(config);
+    expect(merged.hooks.events.Stop).toEqual([{ hooks: [custom] }]);
+    expect(merged.mcp.servers["plannotator-inbox"]).toEqual(customInbox);
+    expect(merged.hooks.events.PermissionRequest).toHaveLength(1);
   });
 
   test("leaves an unreadable config unchanged", () => {
@@ -119,6 +154,15 @@ describe("zcode-install", () => {
 
     expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(1);
     expect(readFileSync(config, "utf8")).toBe("{ not json");
+  });
+
+  test("leaves a JSON value that is not an object unchanged", () => {
+    const root = scratch();
+    const config = join(root, "config.json");
+    writeFileSync(config, "[]");
+
+    expect(runZcodeInstall(["--config", config, "--binary", "/opt/plannotator"])).toBe(1);
+    expect(readFileSync(config, "utf8")).toBe("[]");
   });
 
   test("leaves a foreign event of an unexpected type untouched", () => {

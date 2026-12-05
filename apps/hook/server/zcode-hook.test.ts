@@ -3,8 +3,9 @@
  *
  * - Plan review: PermissionRequest on ExitPlanMode. The origin comes from
  *   `--origin zcode` (the plugin's hooks and commands pass it because the app
- *   is a GUI process) or from ZCODE_SESSION_ID / ZCODE_PROJECT_DIR. Approve is
- *   a bare allow; deny carries the feedback and the ZCode tool name.
+ *   is a GUI process) or from ZCODE_SESSION_ID / ZCODE_PROJECT_DIR. Approve
+ *   carries the reviewed plan in updatedInput; deny carries the feedback and
+ *   the ZCode tool name.
  * - Claude Code's ExitPlanMode payload keeps its own answer.
  * - `zcode-stop-cache` stores the Stop reply and `last` reads it back.
  *
@@ -150,17 +151,25 @@ describe("ZCode plan review hook", () => {
     expect(existsSync(join(s.data, "zcode-last", "plan-feedback.json"))).toBe(false);
   }, 30_000);
 
-  test("an approval is a bare allow: no setMode and no rewritten input", async () => {
+  test("an approval carries the plan the person reviewed, with no setMode", async () => {
+    // The plan file was edited after ZCode took the inline snapshot: the
+    // review shows the file, and the approval must name that version.
     const s = scratch();
-    const proc = startHook(s, ["--origin", "zcode"], planPayload());
+    const planFilePath = join(s.root, "plan.md");
+    const REVIEWED = "# Add a cache\n\n1. Read through.\n2. Write back.\n3. Expire after an hour.\n";
+    writeFileSync(planFilePath, REVIEWED);
+    const payload = { ...planPayload(), tool_input: { plan: PLAN, planFilePath } };
+    const proc = startHook(s, ["--origin", "zcode"], payload);
     const base = await waitForBase(s.ready);
+    const view = (await (await fetch(`${base}/api/plan`)).json()) as { plan: string };
+    expect(view.plan).toBe(REVIEWED);
     await post(base, "/api/approve", { feedback: "", permissionMode: "acceptEdits" });
     expect(await proc.exited).toBe(0);
     const out = JSON.parse((await new Response(proc.stdout).text()).trim());
     expect(out).toEqual({
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
-        decision: { behavior: "allow" },
+        decision: { behavior: "allow", updatedInput: { plan: REVIEWED, planFilePath } },
       },
     });
   }, 30_000);

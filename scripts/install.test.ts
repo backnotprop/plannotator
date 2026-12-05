@@ -2295,6 +2295,7 @@ if [ "$1" = "clone" ]; then
     cp -R "${join(scriptsDir, "..", "apps", "vibe")}" "$dest/apps/vibe"
   fi
   [ -n "$GIT_SHIM_NO_QWEN" ] || cp -R "${join(scriptsDir, "..", "apps", "qwen-code")}" "$dest/apps/qwen-code"
+  [ -z "$GIT_SHIM_ZCODE" ] || cp -R "${join(scriptsDir, "..", "apps", "zcode")}" "$dest/apps/zcode"
   exit 0
 fi
 if [ "$1" = "sparse-checkout" ]; then
@@ -7409,6 +7410,101 @@ describe.skipIf(PS_SHELLS.length === 0)("install.ps1 always leaves a plannotator
       expect(existsSync(tmpFile)).toBe(false);
     }, QWEN_PS_TIMEOUT_MS);
   }
+});
+
+// install.sh's ZCode step with a fake binary that logs its zcode-install
+// calls (the merge itself is covered by apps/hook/server/zcode-install.test.ts).
+// GIT_SHIM_ZCODE=1 hands the installer this checkout's apps/zcode.
+describe.skipIf(process.platform === "win32")("ZCode integration (install.sh, fake binary)", () => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+  const binary = '#!/bin/sh\nif [ "$1" = "zcode-install" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ZCODE_LOG"; exit 0; fi\necho plannotator-fixture\n';
+
+  function zcodeSandbox(opts: { configFile?: boolean; folderOnly?: boolean; zcodeCli?: boolean } = {}) {
+    const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", binary });
+    roots.push(join(sandbox.home, ".."));
+    const zcodeDir = join(sandbox.home, ".zcode");
+    if (opts.configFile) {
+      mkdirSync(join(zcodeDir, "cli"), { recursive: true });
+      writeFileSync(join(zcodeDir, "cli", "config.json"), "{}\n");
+    } else if (opts.folderOnly) {
+      mkdirSync(join(zcodeDir, "tools"), { recursive: true });
+    }
+    if (opts.zcodeCli) writeFileSync(join(sandbox.stub, "zcode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const log = join(sandbox.home, "zcode-install.log");
+    const data = join(sandbox.home, "plannotator data");
+    const run = (args: string[] = [], env: Record<string, string> = {}) =>
+      runInstallSh(sandbox, ["--version", "v99.9.9", "--non-interactive", "--no-extras", ...args], {
+        FAKE_ZCODE_LOG: log,
+        GIT_SHIM_ZCODE: "1",
+        PLANNOTATOR_DATA_DIR: data,
+        ...env,
+      });
+    const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : []);
+    return { home: sandbox.home, zcodeDir, data, run, calls };
+  }
+
+  test("detected by its config file: the binary writes ZCode's config, commands and plugin source; the run succeeds", () => {
+    const z = zcodeSandbox({ configFile: true });
+    const r = z.run();
+    expect(r.code).toBe(0);
+    const install = z.calls().filter((call) => !call.includes("--help"));
+    expect(install).toHaveLength(1);
+    const call = install[0]!;
+    expect(call).toContain(`--config ${join(z.zcodeDir, "cli", "config.json")}`);
+    expect(call).toContain(`--binary ${join(z.home, ".local", "bin", "plannotator")}`);
+    expect(call).toContain(`--commands-dest ${join(z.zcodeDir, "commands")}`);
+    expect(call).toContain(`--plugin-dest ${join(z.data, "zcode-plugin")}`);
+    expect(readFileSync(join(z.home, "git-sparse.log"), "utf8")).toContain(" apps/zcode");
+  });
+
+  test("a zcode command on PATH is detection enough", () => {
+    const z = zcodeSandbox({ zcodeCli: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls().filter((call) => !call.includes("--help"))).toHaveLength(1);
+  });
+
+  test("no ZCode: nothing is written for it, and no folder appears", () => {
+    const z = zcodeSandbox();
+    const r = z.run();
+    expect(r.code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(z.zcodeDir)).toBe(false);
+    expect(r.out).not.toContain("ZCode");
+  });
+
+  test("a ~/.zcode folder without ZCode's config file is not ZCode", () => {
+    const z = zcodeSandbox({ folderOnly: true });
+    expect(z.run().code).toBe(0);
+    expect(z.calls()).toEqual([]);
+    expect(existsSync(join(z.zcodeDir, "cli"))).toBe(false);
+    expect(existsSync(join(z.zcodeDir, "commands"))).toBe(false);
+  });
+
+  for (const [label, args, env] of [
+    ["--skip-zcode", ["--skip-zcode"], {}],
+    ["PLANNOTATOR_SKIP_ZCODE_INSTALL", [], { PLANNOTATOR_SKIP_ZCODE_INSTALL: "1" }],
+  ] as const) {
+    test(`${label}: detected, skipped, nothing written`, () => {
+      const z = zcodeSandbox({ configFile: true });
+      const r = z.run([...args], env);
+      expect(r.code).toBe(0);
+      expect(z.calls()).toEqual([]);
+      expect(r.out).toContain(`ZCode: detected, skipped (${label}).`);
+      expect(readFileSync(join(z.zcodeDir, "cli", "config.json"), "utf8")).toBe("{}\n");
+    });
+  }
+
+  test("--skip-skills: the binary still writes the hooks and MCP server, without commands or plugin source", () => {
+    const z = zcodeSandbox({ configFile: true });
+    expect(z.run(["--skip-skills"]).code).toBe(0);
+    const install = z.calls().filter((call) => !call.includes("--help"));
+    expect(install).toHaveLength(1);
+    expect(install[0]).not.toContain("--commands-source");
+    expect(install[0]).not.toContain("--plugin-source");
+  });
 });
 
 describe("ZCode integration in the installers", () => {

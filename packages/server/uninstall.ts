@@ -1955,11 +1955,22 @@ function isManagedZcodeHook(
 ): boolean {
   const hook = asRecord(value);
   if (!hook || !isZcodePlannotatorCommand(hook.command, binaryPaths, platform)) return false;
-  const args = Array.isArray(hook.args)
-    ? hook.args.filter((argument): argument is string => typeof argument === "string")
-    : [];
-  return args.includes("zcode");
+  // Exactly the args `plannotator zcode-install` writes
+  // (ZCODE_MANAGED_HOOKS in apps/hook/server/zcode-install.ts): a Plannotator
+  // hook the person wrote with other args is theirs and stays.
+  const args = hook.args;
+  if (!Array.isArray(args)) return false;
+  return ZCODE_MANAGED_HOOK_ARGS.some((managed) =>
+    managed.length === args.length && managed.every((argument, index) => argument === args[index]),
+  );
 }
+
+const ZCODE_MANAGED_HOOK_ARGS: readonly (readonly string[])[] = [
+  ["--origin", "zcode", "improve-context"],
+  ["--origin", "zcode"],
+  ["--origin", "zcode", "zcode-session-start"],
+  ["--origin", "zcode", "zcode-stop-cache"],
+];
 
 function isManagedZcodeMcp(
   value: unknown,

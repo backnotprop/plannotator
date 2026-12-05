@@ -141,7 +141,14 @@ describe("takeOriginFlag", () => {
   });
 
   test("a bare --origin is removed and names no agent", () => {
-    expect(takeOriginFlag(["review", "--origin"])).toEqual({ args: ["review"] });
+    expect(takeOriginFlag(["--origin"])).toEqual({ args: [] });
+  });
+
+  test("an --origin after the subcommand is that subcommand's argument, kept as it is", () => {
+    expect(takeOriginFlag(["review", "--origin"])).toEqual({ args: ["review", "--origin"] });
+    expect(takeOriginFlag(["annotate", "notes.md", "--origin", "zcode"])).toEqual({
+      args: ["annotate", "notes.md", "--origin", "zcode"],
+    });
   });
 
   test("no flag leaves the arguments as they are", () => {
