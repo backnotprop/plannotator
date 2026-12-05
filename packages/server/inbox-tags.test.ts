@@ -562,4 +562,21 @@ describe("the Pi and OpenCode wake (agent-link) for a reply that tags", () => {
       ocWake.dispose();
     }
   });
+
+  test("permission prompts (perm: sessions) never appear in taggable MCP agents", async () => {
+    const { server, client, project } = await setup();
+    const asked = await agentSends(client, project, "ses-owner", "Starting work.", CLAUDE);
+    const proj = server.store.projectByRoot(project)!;
+    server.store.sendMessage({
+      project_id: proj.id,
+      reply_to: asked.message_id,
+      permission: true,
+      author: { kind: "agent", host: "claude-code", session: "perm:ses-owner", name: "Claude Code" },
+      body: ":::question\nClaude Code wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::",
+    });
+    const taggable = (await (await fetch(`${base(server)}/api/inbox/threads/${asked.thread_id}/taggable`)).json()) as {
+      sessions: { session: string }[];
+    };
+    expect(taggable.sessions.map((s) => s.session)).not.toContain("perm:ses-owner");
+  });
 });
