@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { COORDINATOR_PASS_STALE_MS, coordinatorPassState } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_PASS_STALE_MS, coordinatorPassState, passOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { COORDINATOR_CLEARED_MAX, summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
@@ -82,7 +82,7 @@ describe("the file", () => {
     expect(list[0]!.managed.map((m) => m.thread_id)).toEqual(["msg_w"]);
   });
 
-  test("fields this build does not know are kept on write; a field that is wrong reads as absent or its default", () => {
+  test("fields this build does not know are kept on write, a retired setting (before_start) is dropped; a field that is wrong reads as absent or its default", () => {
     const dir = dataDir();
     mkdirSync(join(dir, "inbox"), { recursive: true });
     const at = "2026-12-03T10:00:00.000Z";
@@ -91,13 +91,14 @@ describe("the file", () => {
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [c] }));
     const store = createInboxCoordinators(dir);
     const read = store.list()[0]!;
-    expect(read.settings).toEqual({ extra: true, starts_with: null, max_open: 4, before_start: "proposes", looks_after: "all" } as never);
+    expect(read.settings).toEqual({ extra: true, starts_with: null, max_open: 4, looks_after: "all" } as never);
     expect([read.summary, read.pointed, read.managed[0]!.status_line]).toEqual([undefined, undefined, undefined]);
     expect(read.activity?.map((a) => a.kind)).toEqual(["woke"]);
     expect(read.managed[0]!.flagged).toEqual([{ question_id: "q2", why: "Moved.", question: null, from_message_id: null, at, decision: null, decided_at: null }]);
     store.setSummary("coo_1", "Shipped the guide links.");
     const written = JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0];
     expect(written.newer).toBe("kept");
+    expect(written.settings).toEqual({ extra: true, starts_with: null, max_open: 4, looks_after: "all" });
     expect(written.managed[0].later_field).toEqual({ x: 1 });
     expect(written.summary.text).toBe("Shipped the guide links.");
   });
@@ -189,6 +190,12 @@ describe("its pass", () => {
 
     // A new pass reads as checking again; a pass on the file that is not one reads as none.
     expect(coordinatorPassState(store.setPass(c.id, { threads: 2 }, end).pass, end.getTime() + 1000)).toEqual({ kind: "checking", threads: 2 });
+    // It keeps when the last one ended: never ended, once stale it reads as that last look, never as checking.
+    const again = createInboxCoordinators(dir).get(c.id)!.pass!;
+    expect(again.last_ended_at).toBe(end.toISOString());
+    expect(coordinatorPassState(again, end.getTime() + COORDINATOR_PASS_STALE_MS + 60_000)).toEqual({ kind: "checked", at: end.getTime() });
+    // A last end after this pass began is not believed.
+    expect(passOf({ ...again, last_ended_at: new Date(end.getTime() + 1000).toISOString() }, end.getTime())).toEqual({ started_at: again.started_at, threads: 2, ended_at: null });
     expect(coordinatorPassState(null, end.getTime())).toBeNull();
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...store.get(c.id)!, pass: { started_at: "soon", threads: 3 } }] }));
     expect(createInboxCoordinators(dir).get(c.id)!.pass).toBeUndefined();

@@ -3,8 +3,9 @@
  * "inbox-thread-steps") against a real sandbox Inbox in this process.
  *
  * What can regress: the list landing as another session's, a list read from
- * stdin lost, a refusal a script reads as a result, and a write while the
- * person has steps off. No process is spawned and no agent CLI runs.
+ * stdin lost, a refusal a script reads as a result, a list refused while the
+ * person hid the checklist (agents keep it whatever the switch says), and a
+ * write while code review only. No process is spawned and no agent CLI runs.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -29,14 +30,15 @@ const LIST = [
   { step: "Ship it behind a flag", status: "todo" },
 ];
 
-async function world(steps: boolean) {
+/** config.json as the person left it: nothing (never touched the switch), the checklist hidden, or code review only. */
+async function world(config: Record<string, unknown> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-checklist-cli-")));
   roots.push(root);
   const dataDir = join(root, "data");
   const project = join(root, "app");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(project, { recursive: true });
-  if (steps) writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxSteps: true }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify(config));
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   const server = await startInboxServer({ dataDir, phones: false });
   servers.push(server);
@@ -66,8 +68,8 @@ async function world(steps: boolean) {
   return { server, thread, out, err, deps };
 }
 
-test("on: the list lands as the --session's own, from the argument and from stdin, with the progress on stdout", async () => {
-  const w = await world(true);
+test("the list lands as the --session's own, from the argument and from stdin, with the progress on stdout", async () => {
+  const w = await world();
   const code = await runInboxStepsCommand(["--session", "claude-code:ses_cli", w.thread, "--json", JSON.stringify(LIST)], w.deps());
   expect(w.err.join("")).toBe("");
   expect(code).toBe(0);
@@ -81,8 +83,15 @@ test("on: the list lands as the --session's own, from the argument and from stdi
   expect(JSON.parse(w.out.join(""))).toMatchObject({ done: 3, total: 3 });
 });
 
-test("off: exit 1 with steps_off, nothing on stdout, nothing written", async () => {
-  const w = await world(false);
+test("the person hid the checklist: the list still lands, as agents keep it whatever the switch says", async () => {
+  const w = await world({ inboxSteps: false });
+  expect(await runInboxStepsCommand(["--session", "claude-code:ses_cli", w.thread, "--json", JSON.stringify(LIST)], w.deps())).toBe(0);
+  expect(w.err.join("")).toBe("");
+  expect(w.server.store.stepsOf(w.thread, "ses_cli")!.steps).toHaveLength(3);
+});
+
+test("code review only: exit 1 with steps_off, nothing on stdout, nothing written", async () => {
+  const w = await world({ inboxReviewOnly: true, inboxCodeReview: true });
   const before = w.server.store.cursor();
   expect(await runInboxStepsCommand(["--session", "claude-code:ses_cli", w.thread, "--json", JSON.stringify(LIST)], w.deps())).toBe(1);
   expect(w.err.join("")).toStartWith("steps_off: ");
@@ -91,7 +100,7 @@ test("off: exit 1 with steps_off, nothing on stdout, nothing written", async () 
 });
 
 test("a list that is not a JSON array is bad usage (exit 2) and reaches no Inbox", async () => {
-  const w = await world(true);
+  const w = await world();
   let asked = false;
   const deps = { ...w.deps(), ensureRunning: async () => ((asked = true), { port: w.server.port }) as Awaited<ReturnType<CallCommandDeps["ensureRunning"]>> };
   expect(await runInboxStepsCommand([w.thread, "--json", '{"step":"x"}'], deps)).toBe(2);

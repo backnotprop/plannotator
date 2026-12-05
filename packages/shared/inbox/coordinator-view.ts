@@ -44,6 +44,8 @@ export interface CoordinatorThreadIn {
   agentHere: boolean;
   /** Its latest checklist, or null. */
   steps: InboxSteps | null;
+  /** Its agent was stopped (the launch engine's run line on this computer) and has not started again. */
+  stopped?: boolean;
 }
 
 /** "45 min", "3 h", "2 d". */
@@ -110,11 +112,12 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
   if (t.entry.done_at) return "done";
   if (!t.row) return "unknown";
-  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null }).group];
+  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true }).group];
 }
 
-/** What its agent is doing: working, idle, blocked (and on what), or ended. */
-export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "ended" | null; blocked_on: string | null } {
+/** What its agent is doing: working, idle, blocked (and on what), stopped, or ended. */
+export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "ended" | null; blocked_on: string | null } {
+  if (t.stopped) return { doing: "stopped", blocked_on: null };
   const agent = t.agent;
   const mark = agent?.status_mark;
   if (mark?.state === "blocked" && mark.where === "terminal") return { doing: "blocked", blocked_on: mark.kind === "question" ? "question in its terminal" : "permission prompt in its terminal" };

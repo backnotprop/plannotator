@@ -220,7 +220,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- A card the person put in backlog is theirs to move: you cannot move it out (`card_backlog_person_only`), and only the person restores a card they dropped (`card_dropped_by_person`); you can still `say` and `link` on such a card. Leave its work alone until they send it to you. A card or thread of another project is refused (`card_other_project`): pass that project's `project_path`.",
     ],
   },
-  // Thread steps (approval "inbox-thread-steps"): shown only while the person has them on (formatInboxHelp's `steps`).
+  // Thread steps (approval "inbox-thread-steps"): shown to every agent (not while code review only).
   steps: {
     args: ["thread_id", "steps"],
     lines: [
@@ -229,7 +229,6 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- The list is your session's own in that thread; another session's list there is its own. send_message takes the same `steps`, so a message and its list go together.",
       "- A reply in that thread wakes you with one line, \"Your checklist here: 3 of 6 done; doing: X. If you're still working on this, keep it current.\" Read_thread shows the lists. From a shell: `plannotator inbox steps <thread> --json '<list>'`.",
       `- No list of yours in a thread yet: a reply that answers your questions there wakes you with one line, "${INBOX_STEPS_START_WAKE_LINE}"`,
-      "- Steps are turned on and off in Settings → Capabilities in the Inbox, or with `plannotator inbox capability checklist on` when the person asks you to (not on your own initiative). Off, the Inbox lists no `steps`, and a call answers `steps_off` and writes nothing.",
     ],
   },
   // Routines: shown only while the person has them on (formatInboxHelp's `scheduled`).
@@ -312,13 +311,6 @@ export interface InboxHelpOptions {
    * section and no Board bullet, as the Inbox serves no `card` action then.
    */
   board?: boolean;
-  /**
-   * The person turned thread steps on (config.json `inboxSteps`, read by the
-   * caller). Off (the default), the guide says nothing of steps: no `steps`
-   * section, no `steps` field on send_message and no command line, as the
-   * Inbox serves none of it then (approval "inbox-thread-steps").
-   */
-  steps?: boolean;
   /** The person turned routines on (config.json `inboxScheduledThreads`). Off (the default), the guide says nothing of them. */
   scheduled?: boolean;
   /**
@@ -345,7 +337,7 @@ export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform):
 
 function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false): string[] {
   const guide = TOOL_GUIDE[name];
-  // send_message's `steps` field exists only while steps are on.
+  // send_message's `steps` field exists whenever the steps action does (not while code review only).
   const withSteps = steps && name === "send_message";
   // submit_guide's `review` and `walkthrough` fields exist only while code review is on (the tool's own words, as served).
   const withReview = codeReview && name === "submit_guide";
@@ -369,7 +361,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
   // This computer's agent words (inboxAgentWords): code review only lists no card or steps, keeps Code review on, and adds its one line.
   const agentWords = options.words ?? inboxAgentWords(null);
   const board = INBOX_CARD_ACTION_ON && options.board === true && agentWords.action("card");
-  const steps = options.steps === true && agentWords.action("steps");
+  // Thread steps: for every agent, whatever the person's Checklist switch says (it only hides it in the window).
+  const steps = agentWords.action("steps");
   const scheduled = options.scheduled === true;
   const codeReview = options.codeReview === true || agentWords.reviewOnly;
   const branchReviews = codeReview && options.branchReviews === true;
@@ -473,7 +466,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "Agents ask, the person decides: no tool answers a question, approves or sends anything for the person. A refusal comes back as an error whose text starts with a code, `<code>: <message>`.",
     "",
     // Every tool this Inbox serves (`card` only while the Board is on and INBOX_CARD_ACTION_ON lets it ship).
-    // `steps` only while the person has thread steps on.
+    // `steps` for every agent but one while code review only.
     ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews)),
     "## Threads",
     "",
@@ -659,7 +652,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "```text",
     INBOX_COMMAND_USAGE,
-    // Thread steps from a shell, only while the person has them on.
+    // Thread steps from a shell (not while code review only).
     ...(steps ? ["", "  plannotator inbox steps [--session <id>] <thread> --json '<list>'", "                                  Your steps in a thread (see steps); '-' reads the list from stdin."] : []),
     // No line for a thread's canvas: an agent hears of it only from a reply sent from the canvas, whose last line
     // names `plannotator inbox canvas --help` (the owner, 2026-11-29).

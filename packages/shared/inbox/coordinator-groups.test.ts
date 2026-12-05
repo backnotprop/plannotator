@@ -86,6 +86,13 @@ describe("one group per thread", () => {
     expect(place(quietFor(3 * GRID_DAY + GRID_HOUR))).toMatchObject({ group: "stuck", why: "quiet 3 days" });
   });
 
+  test("a stopped agent is stuck, never working; a question for the person and an open PR still come first", () => {
+    expect(place(quietFor(GRID_MIN), { stopped: true })).toMatchObject({ group: "stuck", mark: "stuck", why: "Stopped" });
+    expect(place(quietFor(GRID_MIN))).toMatchObject({ group: "working" });
+    expect(place({ open: 1, prompt: "Half up or half even?", waiting_since: iso(GRID_MIN) }, { stopped: true }).group).toBe("needs_you");
+    expect(place({ pulls: [pull({ checks: "passing" })] }, { stopped: true }).group).toBe("in_review");
+  });
+
   test("working: working now draws the live ring; open and quiet under three hours draws idle", () => {
     expect(place({ running: true })).toMatchObject({ group: "working", mark: "working" });
     expect(place({ agentState: "working", agentHere: true }).mark).toBe("working");

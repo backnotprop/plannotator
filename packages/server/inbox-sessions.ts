@@ -399,7 +399,7 @@ export function cleanInboxSessionLabel(value: unknown): string | null {
  * or "Codex" is a real name); the agent's mark beside the name, and "Claude Code · Review" where two sessions share
  * a label, tell those apart.
  */
-function readsAsYou(label: string): boolean {
+export function readsAsYou(label: string): boolean {
   return label.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase() === "you";
 }
 

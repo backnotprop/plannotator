@@ -9,15 +9,14 @@
  * - `CoordinatorHead`: once that block has gone up with the chat, the pane's header carries the 30 px face, the name
  *   and the state in the title's place (the header stays one slim row).
  */
-import { useEffect, useMemo, useRef } from 'react';
-import type { InboxAgent, InboxThread } from '@plannotator/core/inbox-types';
+import { useEffect, useRef } from 'react';
+import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
-import { FaceOfMark, Icon } from '../icons';
+import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { AgentMark } from '../agents/AgentMark';
-import { useShownAgentFace } from '../agents/projectFace';
-import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
+import { StillFace, useChatAgent } from './CoordinatorStillFace';
 import { presenceGreeting, presenceStateWords } from './presenceWords';
 import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
 import { summaryLinesShown } from '../../shared/inbox/coordinator-cleared';
@@ -26,11 +25,7 @@ import { setCoordinatorUp as setUp, useCoordinatorUp as useUp } from './coordina
 
 type Open = (thread: string) => void;
 
-/** The agent the Inbox launched for this chat (its face is the coordinator's), once the agents are read. */
-export function useChatAgent(chat: string): InboxAgent | null {
-  const groups = useInboxAgents();
-  return useMemo(() => inboxAgentsFlat(groups).find((a) => a.launch?.thread_id === chat) ?? null, [groups, chat]);
-}
+export { useChatAgent };
 
 /**
  * Its name, wherever it shows (the presence, the header, the sidebar entry, its page): the person's, else the chat's
@@ -38,11 +33,6 @@ export function useChatAgent(chat: string): InboxAgent | null {
  */
 export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_name?: string | null; subject?: string | null } | null | undefined): string =>
   coordinator.name?.trim() || chat?.thread_name?.trim() || chat?.subject?.trim() || '';
-
-function StillFace({ agent, host }: { agent: InboxAgent | null; host: string | null }) {
-  const face = useShownAgentFace(agent?.id ?? null);
-  return <FaceOfMark host={agent?.host ?? host} face={face} agent={agent?.id ?? null} />;
-}
 
 /**
  * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are

@@ -216,7 +216,7 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
     const open = typeof questions?.open === 'number' && questions.open > 0 ? questions.open : 0
     if (open > 0) parts.push(`${open} open question${open === 1 ? '' : 's'}`)
     if (thread!.unread === true) parts.push('the person wrote something you have not read')
-    // Your steps there (approval "inbox-thread-steps"): the Inbox lists them only while the person has steps on.
+    // Your steps there (approval "inbox-thread-steps"): the Inbox lists them for every agent (not while code review only).
     const steps = thread!.steps as { done?: unknown; total?: unknown } | undefined
     if (typeof steps?.done === 'number' && typeof steps.total === 'number' && steps.total > 0) parts.push(`steps ${steps.done}/${steps.total}`)
     const at = time(thread!.last_at)
@@ -366,7 +366,7 @@ export const INBOX_HELP_REVIEW_ONLY_LINE =
   "On this computer the person uses the Inbox for code review only: use it for a review they ask you for, and to answer them in a review's thread; anything else, ask in the chat."
 
 /** The one-time dialogs that offer a full-Inbox feature: never offered while code review only. */
-export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'steps', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
+export const INBOX_FULL_INBOX_REVEALS: readonly string[] = ['board', 'routines', 'snooze', 'priority', 'personal_agents', 'bro']
 
 /** The agent actions a full-Inbox feature adds (the Board's `card`, the Checklist's `steps`): not listed while code review only, whatever the feature's own switch says. */
 export const INBOX_FULL_INBOX_ACTIONS: readonly string[] = ['card', 'steps']
@@ -464,8 +464,9 @@ export const INBOX_TOOL_BOARD_OFF_NOTE = "The Board (cards for work that outlast
  * approved text word for word, after `steps: `. It rides the `steps` field's
  * description (a field description does not count toward Claude Code's 2,048
  * characters; the owner chose this over a cut description) and is the MCP
- * tool's description. Served only while the person has steps on (config.json
- * `inboxSteps`): off, no agent text carries any of it.
+ * tool's description. Served to every agent whatever the person's Checklist
+ * switch says (config.json `inboxSteps` only hides it in the window); never
+ * while code review only.
  */
 export const INBOX_STEPS_LEAD =
   "The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one."
@@ -549,9 +550,9 @@ function wakePullsChanged(value: unknown): { added: string[]; removed: string[] 
 
 /**
  * The wake's one line when the person's reply answers the receiving session's
- * questions in a thread where that session has no checklist yet, while the
- * person has the checklist on (the owner, 2026-11-09: "when the person answers
- * questions"). Never on a plain reply or a 👍; never once the session has a
+ * questions in a thread where that session has no checklist yet, whatever the
+ * person's Checklist switch says (the owner, 2026-11-09: "when the person
+ * answers questions"). Never on a plain reply or a 👍; never once the session has a
  * list there.
  */
 export const INBOX_STEPS_START_WAKE_LINE = "If these answers start work with several steps, start a checklist here (the steps action). If not, skip it."
@@ -956,6 +957,9 @@ export function inboxAgentTool(
   for (const tool of tools) {
     for (const [name, schema] of Object.entries(propertiesOf(tool))) {
       if ((isFilled(name) && name !== INBOX_AGENT_PROJECT_PATH) || name === 'action') continue
+      // No steps here (code review only): send_message's field goes with the action, as the Inbox's own list leaves it out
+      // (a host falling back to its bundled list, which carries it, would offer it otherwise).
+      if (name === 'steps' && !words.action('steps')) continue
       const users = usedBy.get(name)
       if (users) {
         users.push(tool.name)
@@ -1491,6 +1495,12 @@ export interface InboxReplyCommand {
    */
   notice?: string
   /**
+   * With `moved`, the Inbox's own lines that open the body, before the words someone wrote (a coordinator's first
+   * message, coordinator-words.ts): the body starts with them and a blank line, so a connection that does not know
+   * the field words them as body. A wake that names the tools its own way (codexWakeText) words them as its own lines.
+   */
+  lead?: string
+  /**
    * On a reply handed to a session the person tagged with `@` that does not
    * own the thread (approval "inbox-tag-agents"): the owning session's agent,
    * named from its host (`Claude Code`). The wake takes
@@ -1565,8 +1575,8 @@ export interface InboxReplyCommand {
   tidy?: boolean
   /**
    * The receiving session's steps in this thread (approval
-   * "inbox-thread-steps"), only while the person has steps on and the session
-   * keeps a list there: the wake adds `inboxStepsWakeLine`. Absent otherwise;
+   * "inbox-thread-steps"), while the session keeps a list there (whatever the
+   * person's Checklist switch says): the wake adds `inboxStepsWakeLine`. Absent otherwise;
    * an older connection ignores it.
    */
   steps?: { done: number; total: number; doing: string | null }
@@ -1579,7 +1589,7 @@ export interface InboxReplyCommand {
   pulls_changed?: { added: string[]; removed: string[] }
   /**
    * The person's reply answers the receiving session's questions in a thread
-   * where it keeps no checklist, while the person has steps on: the wake adds
+   * where it keeps no checklist: the wake adds
    * INBOX_STEPS_START_WAKE_LINE. Absent otherwise (and always with `steps`);
    * an older connection ignores it.
    */
