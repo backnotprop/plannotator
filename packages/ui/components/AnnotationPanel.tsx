@@ -393,7 +393,8 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
     if (!isOpen || !selectedId || !listRef.current) return;
     const card = listRef.current.querySelector(`[data-annotation-id="${selectedId}"]`);
     if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const behavior: ScrollBehavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      card.scrollIntoView({ behavior, block: 'center' });
     }
   }, [isOpen, selectedId]);
 
