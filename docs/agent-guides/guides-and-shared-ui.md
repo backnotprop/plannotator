@@ -352,9 +352,9 @@ Without a boundary, an error thrown while React draws unmounts the whole root: a
 
 The skill pickers list what `discoverSkills` (`packages/server/review-skill-loader.ts`) finds: the Inbox composer's `/` and `$` picker, the plan and annotate comment pickers, and the custom-review picker. Both runtimes use it, Pi through `apps/pi-extension/vendor.sh`. Discovery reads files fresh on each request and never runs a harness CLI or plugin code.
 
-A name clash goes to the first source seen, so a person's own skill hides a plugin skill of the same plain name. The global folders come first (`resolveGlobalSkillRoots`): `$CLAUDE_CONFIG_DIR/skills` (default `~/.claude/skills`), `$CODEX_HOME/skills`, OpenCode's `<config>/skills` and `<config>/skill`, `~/.agents/skills` and `$XDG_CONFIG_HOME/agents/skills`. A global skill's name is its folder name.
+A name clash goes to the first source seen, so a person's own skill hides a plugin skill of the same plain name. The global folders come first (`resolveGlobalSkillRoots`): `$CLAUDE_CONFIG_DIR/skills` (default `~/.claude/skills`), `$CODEX_HOME/skills`, OpenCode's `<config>/skills` and `<config>/skill`, `~/.agents/skills`, `$XDG_CONFIG_HOME/agents/skills`, then each account folder under `$CLAUDE_CONFIG_DIR/skills/synced/` (the skills Claude Code synced from claude.ai, root `claude`; from #4099). A global skill's name is its folder name.
 
-Plugin skills follow (`discoverPluginSkills`, `packages/server/plugin-skills*.ts`). Each one's `root` is its harness, and its `name` is spelled the way that harness invokes it.
+Plugin skills follow (`discoverPluginSkills`, `packages/server/plugin-skills*.ts`). Each one's `root` is its harness, and its `name` is spelled the way that harness invokes it. A plugin's skill path (its `skills/`, or the paths its manifest names) lists the path itself or its direct children that hold a `SKILL.md`, one level only. A manifest path that resolves outside the plugin's own folder is ignored. Each harness source runs on its own: one that throws is logged and skipped, and the rest of the catalog still lists.
 
 | Harness | Root | Read from | Name |
 |---------|------|-----------|------|
