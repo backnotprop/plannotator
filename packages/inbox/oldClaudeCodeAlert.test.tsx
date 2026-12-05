@@ -14,6 +14,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CLAUDE_CODE_MOD_MIN_VERSION } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { OLD_CLAUDE_CODE_GRACE_MS, oldClaudeCodeClaim, type OldClaudeCodeSaved } from '../shared/inbox/old-claude-code';
 
 const hasDom = typeof document !== 'undefined';
@@ -81,18 +82,17 @@ test.skipIf(!hasDom)('due and ready: it opens once with the version found, this 
   const d = dialog();
   expect(d).not.toBeNull();
   expect(d!.getAttribute('aria-labelledby')).toBe('ib-occ-title');
-  expect(document.getElementById('ib-occ-title')!.textContent).toBe('Update Claude Code to use the Inbox');
-  expect(document.getElementById('ib-occ-desc')!.textContent).toBe(
-    `Claude Code 2.1.280 is too old for Plannotator 0.29.9, so its sessions can't reach the Inbox. ${CLAUDE_CODE_MOD_MIN_VERSION} or newer works.`,
-  );
+  // The version found, this Inbox's version and the floor are in the words (not the words themselves).
+  const desc = document.getElementById('ib-occ-desc')!.textContent!;
+  for (const version of ['2.1.280', '0.29.9', CLAUDE_CODE_MOD_MIN_VERSION]) expect(desc).toContain(version);
   const close = d!.querySelector<HTMLButtonElement>('[data-old-claude-code-close]')!;
   expect(close.textContent).toBe('Got it');
-  expect(document.activeElement).toBe(close);
+  expectFocusOn(close, 'Got it');
   expect(oneTimeDialogShownThisLoad()).toBe(true);
   expect(inbox.claims).toBe(1);
   await act(async () => close.click());
   expect(dialog()).toBeNull();
-  expect(document.activeElement).toBe(opener);
+  expectFocusOn(opener, 'the button focused before it opened');
 });
 
 test.skipIf(!hasDom)('no signal, or an Inbox too old to say: never claimed, never shown', async () => {

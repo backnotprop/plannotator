@@ -77,6 +77,17 @@ describe("parseReviewArgs", () => {
     expect("gitRemoteCheck" in parseReviewArgs("--git")).toBe(false);
   });
 
+  // The value is any word: whether it names a saved guide is the server's one
+  // check at start, so a file name reaches it and gets the id error there.
+  test("--guide takes the next word, once, and keeps the PR URL", () => {
+    expect(parseReviewArgs("--guide 1796127932478-harbor https://github.com/o/r/pull/7")).toMatchObject({ guide: "1796127932478-harbor", prUrl: "https://github.com/o/r/pull/7", errors: [] });
+    expect(parseReviewArgs(["--guide", "guide.json"])).toMatchObject({ guide: "guide.json", errors: [] });
+    expect("guide" in parseReviewArgs("")).toBe(false);
+    expect(parseReviewArgs("--guide").errors).toEqual(["Missing value for --guide"]);
+    expect(parseReviewArgs("--guide --json").errors).toContain("Missing value for --guide");
+    expect(parseReviewArgs("--guide a --guide b").errors).toEqual(["--guide may only be specified once"]);
+  });
+
   test("--no-git-remote-check composes with the other review selectors", () => {
     const parsed = parseReviewArgs("--git --base develop --no-git-remote-check");
     expect(parsed).toEqual({

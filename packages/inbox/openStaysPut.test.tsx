@@ -29,6 +29,8 @@ import { MARK_READ_LOOK_WAIT_MS } from './markRead';
 import { PHONE_QUERY } from './phone';
 import { rowInSlot, SETTLE_BEAT_MS, SHOW_LIT_AFTER_SLIDE_MS, SHOW_LIT_MS } from './settle';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -277,7 +279,7 @@ test.skipIf(!hasDom)('opening a New row unbolds it where it is, keeps it selecte
   const row = rowOf(el, first)!;
   expect(row.classList.contains('ib-u')).toBe(false);
   expect(row.getAttribute('aria-current')).toBe('true');
-  expect(document.activeElement).toBe(row);
+  expectFocusOn(row, 'the opened row');
 });
 
 test.skipIf(!hasDom)('opening a second row while one is open moves nothing; closing settles both, and focus goes to the row now in the slot', async () => {
@@ -295,7 +297,7 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   await wait(20);
   expect(el.querySelector('section.ib-pane')).toBeNull();
   expect(order(el)).toEqual(before);
-  expect(document.activeElement).toBe(rowOf(el, second!));
+  expectFocusOn(rowOf(el, second!), 'the closed row');
   // Then they settle: both read rows leave for folded Quiet.
   await wait(SETTLE_BEAT_MS + 60);
   await until(() => rowOf(el, first!) === null && rowOf(el, second!) === null, 'the settle');
@@ -304,7 +306,7 @@ test.skipIf(!hasDom)('opening a second row while one is open moves nothing; clos
   // (The next row on screen, else the one before: which rows follow depends on ids when times tie.)
   const slot = rowInSlot(before, second!, (id) => rowOf(el, id) !== null)!;
   expect(slot).toBeTruthy();
-  expect(document.activeElement).toBe(rowOf(el, slot));
+  expectFocusOn(rowOf(el, slot), "the row in the closed row's slot");
 });
 
 test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind Show after the close; Show brings it in", async () => {
@@ -334,7 +336,7 @@ test.skipIf(!hasDom)("an agent's message that arrives while reading stays behind
   await until(() => rowOf(el, late) !== null, 'Show');
   expect(sectionOfRow(el, late)).toBe('new');
   expect(el.querySelector('[data-inbox-notice]')).toBeNull();
-  expect(document.activeElement).toBe(rowOf(el, late));
+  expectFocusOn(rowOf(el, late), 'the row Show brought in');
 });
 
 // Show's brief light (design record "inbox-polish", item 6): the rows Show
@@ -437,7 +439,7 @@ test.skipIf(!hasDom)('a phone: Back shows the list as it was left, and it settle
   // As left: the row read is in place, no longer bold, with focus on it.
   expect(order(el)).toEqual(before);
   expect(rowOf(el, first!)!.classList.contains('ib-u')).toBe(false);
-  expect(document.activeElement).toBe(rowOf(el, first!));
+  expectFocusOn(rowOf(el, first!), 'the row read');
   act(() => (document.activeElement as HTMLElement).blur());
 
   await openRow(el, second!);
@@ -531,10 +533,19 @@ test.skipIf(!hasDom)('Mark read inside an open thread: the toast says the row wi
 // while a thread is open. Mark read stays on it there (the row menu, E) and moves the row to Quiet now; the
 // row's hover action is Mark unread, and the header's ⋯ offers it (the owner, 2026-11-02: "I opened it. I still
 // want the ability to mark it unread").
-const hoverAction = (el: HTMLElement, id: string) => el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-read]`);
-const hoverUnread = (el: HTMLElement, id: string) => el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-unread]`);
-/** The row's hover action, by its label (an action label, pinned on purpose), or null when it has none. */
-const hoverLabel = (el: HTMLElement, id: string) => el.querySelector(`.ib-lbody [data-row="${id}"] > .ib-ract`)?.textContent?.trim() ?? null;
+// The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`): each look goes there first.
+const pointAt = (el: HTMLElement, id: string) => {
+  const row = el.querySelector(`.ib-lbody [data-row="${id}"] [data-thread-id]`);
+  if (row) hover(row);
+};
+const hoverAction = (el: HTMLElement, id: string) => (pointAt(el, id), el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-read]`));
+const hoverUnread = (el: HTMLElement, id: string) => (pointAt(el, id), el.querySelector<HTMLButtonElement>(`.ib-lbody [data-row="${id}"] [data-row-mark-unread]`));
+/** The row's own hover action, by its name (an action label, pinned on purpose), or null when it has none. */
+const hoverLabel = (el: HTMLElement, id: string) => {
+  pointAt(el, id);
+  const own = el.querySelector(`.ib-lbody [data-row="${id}"] :is([data-row-mark-read], [data-row-mark-unread], [data-row-send-now], [data-row-unarchive])`);
+  return own?.getAttribute('aria-label')?.replace(/:.*$/, '') ?? null;
+};
 const isBold = (el: HTMLElement, id: string) => rowOf(el, id)?.classList.contains('ib-u') ?? null;
 /** Open the thread header's ⋯ More; the open menu. */
 async function moreMenu(el: HTMLElement): Promise<HTMLElement> {
@@ -553,7 +564,7 @@ async function moreMenu(el: HTMLElement): Promise<HTMLElement> {
 async function headerReads(el: HTMLElement): Promise<string[]> {
   if (!el.querySelector('section.ib-pane [data-thread-more]')) return [];
   const menu = await moreMenu(el);
-  const labels = [...menu.querySelectorAll('[data-thread-read-item], [data-thread-move-back-item], [data-thread-unread-item]')].map((item) => item.textContent?.trim() ?? '');
+  const labels = [...menu.querySelectorAll('[data-thread-read-item], [data-thread-unread-item]')].map((item) => item.textContent?.trim() ?? '');
   await act(async () => el.querySelector<HTMLElement>('section.ib-pane [data-thread-more]')!.click());
   await until(() => document.querySelector('[data-thread-menu]') === null, 'the ⋯ menu shut');
   return labels;
@@ -801,7 +812,7 @@ test.skipIf(!hasDom)('E pressed before the look reaches the server takes the sam
   seenGate = null;
   await movedNow(el, first, 'E after the look landed');
   expect(posted.filter((path) => path.endsWith('/read'))).toEqual([]);
-  // Never marked read (no Move back): read by opening, so the header's ⋯ offers Mark unread.
+  // Never marked read (no /read written): read by opening, so the header's ⋯ offers Mark unread.
   expect(await headerReads(el)).toEqual(['Mark unread']);
   expect(await serverSection(first)).toBe('quiet');
 });
@@ -821,7 +832,12 @@ test.skipIf(!hasDom)('a look that never lands holds Mark read back only so long:
   await until(() => toastEl()?.textContent?.includes('Marked read') === true, 'the toast');
   expect(toastEl()!.textContent).toContain('Moves to Quiet');
   expect(sectionOfRow(el, first)).toBe('new');
-  await until(async () => (await headerReads(el)).includes('Move back to the top'), 'Move back in the header ⋯');
+  // Marked read: the header's ⋯ offers Mark unread alone, the way back to the top (no Move back, the owner, 2026-12-01).
+  await until(async () => {
+    const model = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
+    return (model.sections.flatMap((s) => s.threads).find((t) => t.thread_id === first)?.read_at ?? null) !== null;
+  }, 'the Mark read on the server');
+  expect(await headerReads(el)).toEqual(['Mark unread']);
 }, 15_000);
 
 test.skipIf(!hasDom)('a row already in Quiet offers no Mark read: not in the header, on hover, in the menu, nor E', async () => {
@@ -855,7 +871,7 @@ test.skipIf(!hasDom)('a screen reader closing the thread (a click with no pointe
   act(() => (document.activeElement as HTMLElement | null)?.blur?.());
   act(() => (el.querySelector('section.ib-pane [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => el.querySelector('section.ib-pane') === null, 'the close');
-  expect(document.activeElement).toBe(rowOf(el, first));
+  expectFocusOn(rowOf(el, first), "the closed thread's row");
 });
 
 // Pins (approval "inbox-pinned-threads"): a pin is the person's own write on window furniture, so pinning

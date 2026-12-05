@@ -11,6 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { markReadToast } from './markRead';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { InboxToast, splitErrorAction, toastSpeech, type InboxToastModel } from './components/Toast';
 
 const hasDom = typeof document !== 'undefined';
@@ -525,7 +526,7 @@ test.skipIf(!hasDom)('a toast leaving with focus inside and nowhere to return it
     act(() => (toast.querySelector('[data-toast-dismiss]') as HTMLButtonElement).focus());
     act(() => root?.unmount());
     root = null;
-    expect(document.activeElement).toBe(pane.querySelector('.ib-pback'));
+    expectFocusOn(pane.querySelector('.ib-pback'), 'the thread\'s ‹ Inbox button');
   } finally {
     page.remove();
   }

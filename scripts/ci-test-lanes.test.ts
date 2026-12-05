@@ -22,6 +22,8 @@ import { join } from 'node:path';
 import {
   DOM_SHARDS,
   HEAVY_LANES,
+  LANE_OUTPUT_LIMIT_LINES,
+  LANE_TIME_LIMIT_MS,
   UNIT_SHARDS,
   affectedFromEnv,
   bunfigIgnorePatterns,
@@ -30,6 +32,8 @@ import {
   laneNames,
   laneRuns,
   repoRoot,
+  runWatched,
+  type WatchOptions,
 } from './ci-test-lane';
 
 const workflow = readFileSync(join(repoRoot, '.github/workflows/test.yml'), 'utf8');
@@ -129,5 +133,57 @@ describe('Test workflow lanes', () => {
   test('an unknown lane is refused', () => {
     expect(() => laneRuns('unit-0')).toThrow(/unknown lane/);
     expect(() => laneRuns(`dom-${DOM_SHARDS + 1}`)).toThrow(/unknown lane/);
+  });
+});
+
+describe('a runaway lane fails like a test, naming its file', () => {
+  const child = (script: string) => [process.execPath, '-e', script];
+  /** A process the run leaves behind, holding the run's stdout and stderr open for 10 s (as a server a test leaked would). */
+  const leak = `Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 10_000)'], { stdio: ['ignore', 'inherit', 'inherit'] });`;
+  const watch = (script: string, over: Partial<WatchOptions> = {}) => {
+    const out: string[] = [];
+    const write: WatchOptions['write'] = (_stream, chunk) => void out.push(typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk));
+    const opts: WatchOptions = { cwd: repoRoot, env: { ...process.env }, maxLines: 200, deadline: Date.now() + 60_000, label: 'lane t', graceMs: 300, write, ...over };
+    const started = Date.now();
+    return runWatched(child(script), opts).then((result) => ({ ...result, out: out.join(''), ms: Date.now() - started }));
+  };
+
+  test('a run that prints past the limit is stopped, prints the error line naming its file, and fails', async () => {
+    const run = await watch("console.error('packages/a/one.test.ts:'); console.error('packages/b/two.test.tsx:'); for (;;) console.error('x'.repeat(10));");
+    expect(run.exitCode).toBe(1);
+    expect(run.out).toContain('::error::lane t: stopped because it printed more than 200 lines');
+    expect(run.out).toContain('while running packages/b/two.test.tsx');
+    expect(run.out.split('\n').length).toBeLessThan(400);
+  });
+
+  test('a hung run whose leaked process holds the pipes is stopped at the deadline and still ends', async () => {
+    const run = await watch(`console.error('packages/a/slow.test.ts:'); ${leak} setTimeout(() => {}, 60_000);`, { deadline: Date.now() + 1_000 });
+    expect(run.exitCode).toBe(1);
+    expect(run.out).toContain("::error::lane t: stopped because it reached the lane's time limit while running packages/a/slow.test.ts");
+    expect(run.ms).toBeLessThan(5_000);
+  });
+
+  test('a healthy run that leaked a process still ends, with its own exit code', async () => {
+    for (const code of [0, 3]) {
+      const run = await watch(`${leak} console.log('ok'); process.exit(${code})`);
+      expect(run.exitCode).toBe(code);
+      expect(run.stopped).toBeUndefined();
+      expect(run.out).not.toContain('::error::');
+      expect(run.ms).toBeLessThan(5_000);
+    }
+  });
+
+  test('a run within its limits passes its output through and keeps its exit code', async () => {
+    const run = await watch("console.log('packages/a/ok.test.ts:'); console.log('(pass) fine'); process.exit(0)");
+    expect(run).toMatchObject({ exitCode: 0, stopped: undefined });
+    expect(run.out).toBe('packages/a/ok.test.ts:\n(pass) fine\n');
+  });
+
+  test('the limits leave a full lane room (about 18k lines, 14 min) inside the job limit', () => {
+    expect(LANE_OUTPUT_LIMIT_LINES).toBeGreaterThanOrEqual(10 * 18_000);
+    const jobMinutes = [...workflow.matchAll(/^  (unit|dom):[\s\S]*?timeout-minutes: (\d+)/gm)].map((m) => Number(m[2]));
+    expect(jobMinutes).toHaveLength(2);
+    for (const minutes of jobMinutes) expect(LANE_TIME_LIMIT_MS).toBeLessThan(minutes * 60_000);
+    expect(LANE_TIME_LIMIT_MS).toBeGreaterThan(14 * 60_000);
   });
 });

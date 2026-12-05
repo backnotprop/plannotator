@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { drawnMessages } from './drawnMessages';
-import { carriedWords, mergedMark, mergedWords, mergeTicks, railLayout, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
+import { carriedWords, mergedMark, mergedWords, mergeTicks, railLayout, readingEntry, threadTickEntries, tickLength, TICK_MAX, TICK_PITCH_MIN, type TickEntry } from './tickEntries';
 
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' };
 const PERSON: InboxAuthor = { kind: 'person' };
@@ -149,4 +149,17 @@ test('only messages the thread draws as a message get an entry: no routine runs,
   expect(ids(false)).toEqual(['msg_ra1', 'msg_perm', 'msg_pa', 'msg_p12']);
   // The Reviews view's left-out messages.
   expect(ids(true, new Set(['msg_ra1']))).toEqual(['msg_perm', 'msg_p12']);
+});
+
+test('where the person reads: the end, else the last top past the line, else just above the first drawn one, else the last', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const drawn = new Set(['a', 'd', 'e']);
+  expect(readingEntry(ids, true, new Set(), drawn)).toBe(4);
+  expect(readingEntry(ids, false, new Set(['a', 'd']), drawn)).toBe(3);
+  // b and c folded, a's top not past the line yet: the top of the thread.
+  expect(readingEntry(ids, false, new Set(), drawn)).toBe(0);
+  // a, b and c folded: c sits right above d, the first drawn one.
+  expect(readingEntry(ids, false, new Set(), new Set(['d', 'e']))).toBe(2);
+  // Every entry folded away: the newest.
+  expect(readingEntry(ids, false, new Set(), new Set())).toBe(4);
 });

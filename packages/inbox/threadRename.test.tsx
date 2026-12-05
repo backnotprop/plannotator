@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -123,13 +124,13 @@ test.skipIf(!hasDom)('Rename… turns the title into a field holding the name, a
   expect(title()).toBe('Harbor rollback notes');
   const input = await rename();
   expect(input.value).toBe('Harbor rollback notes');
-  expect(document.activeElement).toBe(input);
+  expectFocusOn(input, 'the name field');
   expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'Harbor rollback notes'.length]);
   await type(input, '  Rollback drill ');
   await key(input, 'Enter');
   expect(posted.filter((p) => p.path.endsWith('/name'))).toEqual([{ path: `/api/inbox/threads/${ROOT}/name`, body: expect.objectContaining({ name: 'Rollback drill' }) }]);
   expect(field()).toBeNull();
-  expect(document.activeElement).toBe(head().querySelector('[data-thread-more]'));
+  expectFocusOn(head().querySelector('[data-thread-more]'), "the thread's ⋯");
 });
 
 test.skipIf(!hasDom)('Escape and leaving the field cancel with nothing sent; an empty name is refused with nothing sent and the field stays', async () => {

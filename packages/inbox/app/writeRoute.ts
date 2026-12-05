@@ -11,6 +11,7 @@ import { writeReviewAt } from './reviewAt';
 import { readRoute, type Route } from './route';
 import { wallMarkFor } from './wallReturn';
 import { viewScopeHash } from '../pulls/viewScope';
+import { routedAway } from '../threadTab';
 
 /** The route's hash, `#thread=…` (empty for the list at rest). */
 export function hashOf(route: Route): string {
@@ -42,6 +43,7 @@ export function hashOf(route: Route): string {
     hash =
       'prs' +
       (route.project ? `&project=${encodeURIComponent(route.project)}` : '') +
+      (route.view && route.view !== 'all' ? `&view=${route.view}` : '') +
       (route.prsView === 'merged' ? '&state=merged' : '') +
       sheetLayoutHash(route.prsLayout) +
       (route.stack ? `&stack=${encodeURIComponent(route.stack)}` : '') +
@@ -109,6 +111,8 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   // The Artifacts view belongs to the thread it was opened in: another thread, or a message to land on, opens on the messages.
   if (route.artifacts && (route.thread !== readRoute().thread || route.msg)) route = { ...route, artifacts: false };
   const hash = hashOf(route);
+  // A thread's own tab never shows another thread: that goes to its own tab or the Inbox tab (threadTab.ts).
+  if (routedAway(route, hash)) return;
   const next = hash || window.location.pathname + window.location.search;
   // Leaving the tour takes the tour's own entry, whatever leads out of it (a sidebar row, a search result, a link),
   // so the browser's Back never reopens #tour=N.

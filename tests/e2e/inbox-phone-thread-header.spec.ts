@@ -9,10 +9,12 @@
  * "…" when it has no room; a tap on a cut title opens it whole, wrapped, and a
  * second tap closes it. headFit.ts gives way so the title has room to be read:
  * tighter padding, the Artifacts count, and last the way back's label; the
- * title is never a sliver (the stray glyph was a few pixels of it).
+ * title is never a sliver (the stray glyph was a few pixels of it). A thread
+ * that offers Work and decisions has its button left of Artifacts; short of
+ * room it goes to the ⋯ sheet after the count and before the way back's label.
  *
  * Proved against the compiled binary at 320, 360, 375, 390 and 430 px, at the
- * default text size and the largest (15), on a thread with 11 artifacts and a
+ * smallest text size (12), the default and the largest (15), on a thread with 11 artifacts and a
  * waiting question, opened from the whole list ("‹ Inbox") and from a project
  * with a long name. Build the binary first (see inbox.spec.ts). PNGs land in
  * .local/proof/phone-thread-header/.
@@ -51,7 +53,8 @@ test.beforeAll(async () => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-phone-head-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
+  // Work and decisions (experimental, off by default) on: its button is one of the bar's.
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_EXPERIMENTAL: 'thread-pane' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -93,7 +96,7 @@ async function phone(browser: Browser, width: number, colorScheme: 'light' | 'da
   return browser.newContext({ ...pixel, viewport: { width, height: 760 }, colorScheme, reducedMotion: 'reduce' });
 }
 
-for (const size of [14, 15]) {
+for (const size of [12, 14, 15]) {
   for (const width of [320, 360, 375, 390, 430]) {
     for (const from of ['inbox', 'project'] as const) {
       test(`${width} px, text ${size}, from ${from === 'inbox' ? 'the whole list' : 'a project'}: one line, nothing cut, no key hints`, async ({ browser }) => {
@@ -106,7 +109,7 @@ for (const size of [14, 15]) {
           const head = pane.locator('.ib-phead');
           await expect(pane.locator('[data-phone-back]')).toBeVisible();
           await expect(pane.locator('[data-artifacts-button]')).toBeVisible();
-          await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--inbox-text-size').trim())).toBe(size === 14 ? '' : '15');
+          await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--inbox-text-size').trim())).toBe(size === 14 ? '' : String(size));
           // A named thread's title is in the header from the start, scrolled or not.
           await expect(pane.locator('.ib-phead [data-header-subject]')).toHaveCount(1);
           await pane.locator('.ib-pbody').evaluate((body) => body.scrollBy(0, 900));
@@ -158,6 +161,11 @@ for (const size of [14, 15]) {
           await expect(head.locator('[data-mark-read], [data-mark-unread], [data-thread-snooze]')).toHaveCount(0);
           // Whatever gave way keeps its name.
           await expect(pane.locator('[data-artifacts-button]')).toHaveAccessibleName('Artifacts, 11');
+          // The thread offers Work and decisions (a question waits): its button is in the bar (a 44 px target, above),
+          // or, short of room, the bar gave it to the ⋯ sheet before it gave up "Inbox" (headFit.ts `pane`).
+          const given = ((await head.getAttribute('data-fit')) ?? '').split(' ').includes('pane');
+          if (given) await expect(head.locator('[data-thread-pane-button]')).toBeHidden();
+          else expect(m.buttons.map((b) => b.name)).toContain('Work and decisions, 1 waiting on you');
         } finally {
           await context.close();
         }
@@ -165,6 +173,33 @@ for (const size of [14, 15]) {
     }
   }
 }
+
+test('320 px from the whole list: the bar gives Work and decisions to the ⋯ sheet, not "Inbox", and the sheet opens the pane', async ({ browser }) => {
+  await textSize(14);
+  const context = await phone(browser, 320, 'light');
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.thread}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${world.thread}"]`);
+    const head = pane.locator('.ib-phead');
+    await expect(pane.locator('[data-phone-back] .ib-pback-l')).toBeVisible();
+    await expect(head).toHaveAttribute('data-fit', /(^| )pane( |$)/);
+    await expect(head.locator('[data-thread-pane-button]')).toBeHidden();
+    await head.locator('[data-thread-more]').tap();
+    const item = page.locator('[data-thread-menu] [data-thread-pane-menu-item]');
+    await expect(item).toHaveText('Work and decisions');
+    await expect(item).toHaveAccessibleName('Work and decisions, 1 waiting on you');
+    await item.tap();
+    // The phone's sheet, on Waiting on you (something waits), focus on that tab, as from the bar's button.
+    const sheet = page.locator('[data-thread-pane].ib-phone');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('[data-thread-pane-tab="waiting"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(sheet.locator('[data-thread-pane-tab="waiting"]')).toBeFocused();
+    await page.screenshot({ path: join(proofDir, '320-pane-from-sheet.png') });
+  } finally {
+    await context.close();
+  }
+});
 
 test('the widest phone keeps every word: "‹ Inbox", the title and the count', async ({ browser }) => {
   await textSize(14);
@@ -186,6 +221,8 @@ test('the widest phone keeps every word: "‹ Inbox", the title and the count', 
     await expect(pane.locator('.ib-pbody h2')).toHaveCount(0);
     await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /./);
     await expect(pane.locator('[data-artifacts-button] .ib-artbtn-n')).toBeVisible();
+    // Work and decisions in the bar with its count.
+    await expect(pane.locator('.ib-phead [data-thread-pane-button] [data-thread-pane-count]')).toHaveText('1');
   } finally {
     await context.close();
   }

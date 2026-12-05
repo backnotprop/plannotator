@@ -153,6 +153,13 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(w.asked).toEqual(['thr_b']);
   });
 
+  test("the live sessions moving read the swarm's thread on screen (its members' states), not the other", async () => {
+    const swarm: InboxThread = { ...threadOf('thr_a'), swarm: { on: true, ghost_id: null, members: [{ session: 'ses_far', host: 'pi', name: 'Pi', machine_name: 'Laptop', joined: true, state: 'idle' }] } };
+    const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_a: swarm });
+    await settle(() => w.shown().launched());
+    expect(w.asked).toEqual(['thr_a']);
+  });
+
   test('a thread whose reply started (or resumed) the session is a launched one too: its run line is read again', async () => {
     const base = threadOf('thr_b');
     const replyLaunched = { ...base, messages: [...base.messages, { ...base.messages[0]!, id: 'msg_reply', reply_to: 'thr_b', author: { kind: 'person' as const }, launch: { id: 'lch_2' } as never }] };

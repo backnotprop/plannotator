@@ -10,10 +10,9 @@ import { useShortcutAria } from '../shortcuts/hint';
 import { copyAuthor, copyMarkdown, messageMarkdown, threadMarkdown } from '../copyMarkdown';
 import { plural, shortAgentName, whenTime } from '../format';
 import { Icon } from '../icons';
-import { DECISIONS_POST_TO_WORDS, decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
-import { inboxApi, type DecisionsPostTo } from '../api';
-import { RefMarkIcon } from '../board/RefMark';
+import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
+import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
 import { Tip } from './Tip';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
@@ -21,7 +20,9 @@ import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
+import { PaneMenuItem } from '../threadPane/PaneMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
+import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
 import type { MessageReactApi } from '../thread/messageReact';
@@ -304,14 +305,15 @@ export interface ThreadMoreLaunch {
  * A launched thread (`launch`) leads with its own group above all of these, on desktop and phone alike.
  *
  * It leads, on desktop and phone alike (the owner, 2026-11-11: the read and Snooze icons left the bar to give the title
- * its room), with every read action (`markRead`, `moveBack` on a thread marked read, `markUnread`; markRead.ts
- * `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
+ * its room), with every read action (`markRead`, and `markUnread`, which on a thread marked read is the way back to
+ * the top; markRead.ts `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
  * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
  * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
  * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
- * computer, only on a thread whose rail has ticks to show.
+ * computer, only on a thread whose rail has ticks to show. On a phone whose bar gave the thread pane's header button
+ * away for room (headFit.ts `pane`), "Work and decisions" comes before the read actions (threadPane/PaneMenuItem.tsx).
  */
 export function ThreadMore(
   props: CopyMenuHost & {
@@ -320,8 +322,6 @@ export function ThreadMore(
     priority?: { on: boolean; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
-    /** Move back to the top, on a thread marked read. */
-    moveBack?: () => void;
     markUnread?: () => void;
     archive?: { archived: boolean; onToggle: () => void };
     snooze?: ThreadSnoozeProps;
@@ -340,7 +340,7 @@ export function ThreadMore(
     launch?: ThreadMoreLaunch | null;
   },
 ) {
-  const { thread, phone, pin, priority, markRead, moveBack, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
+  const { thread, phone, pin, priority, markRead, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
   const markReadKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'markRead' });
   const snoozeKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'snooze' });
   const copies = useCopies(() => props);
@@ -369,23 +369,9 @@ export function ThreadMore(
   // The thread's PRs for the Post group: read while the menu is open (the PR button keeps them current otherwise).
   const { answer: pullsAnswer } = useThreadPulls(thread.thread_id, open && exportOffered && !!postDecisions);
   // Only the PRs decisions can post on (a Bitbucket PR is refused by the server, so it gets no row).
-  const linked = (pullsAnswer?.pulls ?? []).filter(canPostDecisionsOn);
+  const linked = pullsAnswer ? pullsAnswer.pulls.filter(canPostDecisionsOn) : null;
   // Where to post (config.json `inboxDecisionsPostTo`): read when the menu opens, saved on a pick.
-  const [postTo, setPostTo] = useState<DecisionsPostTo | null>(null);
-  const postOffered = open && exportOffered && !!postDecisions;
-  useEffect(() => {
-    if (!postOffered) return;
-    let live = true;
-    inboxApi
-      .decisionsPostTo()
-      .then((value) => live && setPostTo(value))
-      .catch(() => {
-        // An older Inbox (no setting): no "Where to post" group.
-      });
-    return () => {
-      live = false;
-    };
-  }, [postOffered]);
+  const [postTo, pickPostTo] = useDecisionsPostTo(open && exportOffered && !!postDecisions);
   // Back from the times: focus goes to Snooze again, not to the item now at its old index.
   const backed = useRef(false);
   const tagBack = useRef(false);
@@ -409,47 +395,7 @@ export function ThreadMore(
   const postGroup = postDecisions && (
     <>
       <Menu.Separator className="ib-pm-sep" />
-      <Menu.Group>
-        <Menu.GroupLabel className="ib-pm-glabel">Post on a pull request</Menu.GroupLabel>
-        {linked.map((pull) => (
-          <Menu.Item key={pull.pull} className="ib-pmi" label={pull.ref} onClick={() => postDecisions.post(pull.ref)} data-decision-post={pull.ref}>
-            <RefMarkIcon kind="pr" state={pull.state} size={15} />
-            {pull.ref}
-          </Menu.Item>
-        ))}
-        {pullsAnswer && linked.length === 0 && (
-          <Menu.Item className="ib-pmi" label="Add a pull request" onClick={postDecisions.addPullThenPost} data-decision-post-add="">
-            <Icon name="link" size={15} />
-            Add a pull request…
-          </Menu.Item>
-        )}
-        {/* Where to post belongs to the PR rows (the owner, 2026-11-10: "should be a part of the PR section"): in the same
-            group, no divider, a quiet indented sub-choice under them. */}
-        {postTo && (
-          <Menu.RadioGroup
-            aria-label="Where to post"
-            className="ib-pm-subchoice"
-            data-decision-post-where=""
-            value={postTo}
-            onValueChange={(next: DecisionsPostTo) => {
-              if (next === postTo) return;
-              const was = postTo;
-              setPostTo(next);
-              inboxApi.saveDecisionsPostTo(next).catch(() => setPostTo(was));
-            }}
-          >
-            <div className="ib-pm-sublabel" aria-hidden="true">
-              Where to post
-            </div>
-            {DECISIONS_POST_TO_WORDS.map(({ value, label }) => (
-              <Menu.RadioItem key={value} value={value} closeOnClick={false} className="ib-pmi ib-pmi-sub" label={label} data-decision-post-to={value}>
-                {postTo === value ? <Icon name="check" size={13} /> : <span className="ib-pmi-slot" aria-hidden="true" />}
-                {label}
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        )}
-      </Menu.Group>
+      <PostOnPullGroup pulls={linked} post={postDecisions.post} addPullThenPost={postDecisions.addPullThenPost} postTo={postTo} onPostTo={pickPostTo} />
     </>
   );
   const downloads = (
@@ -499,12 +445,6 @@ export function ThreadMore(
           Mark read
         </Menu.Item>
       )}
-      {moveBack && (
-        <Menu.Item className="ib-pmi" label="Move back to the top" onClick={moveBack} data-thread-move-back-item="">
-          <Icon name="inbox" size={15} />
-          Move back to the top
-        </Menu.Item>
-      )}
       {markUnread && (
         <Menu.Item className="ib-pmi" label="Mark unread" onClick={markUnread} data-thread-unread-item="">
           <Icon name="mail" size={15} />
@@ -531,7 +471,7 @@ export function ThreadMore(
       {priority.on ? 'Remove from Priority' : 'Add to Priority'}
     </Menu.Item>
   );
-  const leadItems = !!(markRead || moveBack || markUnread || snooze);
+  const leadItems = !!(markRead || markUnread || snooze);
   const lead = (
     <>
       {readItems}
@@ -677,6 +617,7 @@ export function ThreadMore(
                   </>
                 )}
                 <PaneMenuItems />
+                {phone && <PaneMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {canRenameThread(thread.thread_id) && (
@@ -720,6 +661,7 @@ export function ThreadMore(
                   </>
                 )}
                 {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
+                <CoordinatorMenuItem thread={thread} />
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />

@@ -7,7 +7,7 @@
  * does not take; the route answering another site's page or a request through a device door.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxCapabilitySwitches, InboxCapabilitySwitchKey } from "@plannotator/core/inbox-types";
+import { inboxCapabilitySwitchesOf, type InboxCapabilitySwitches, type InboxCapabilitySwitchKey } from "@plannotator/core/inbox-types";
 import { capabilityAskOf, capabilityLineText, capabilityRoute, type InboxCapabilityContext } from "./inbox-capability-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 
@@ -44,6 +44,26 @@ function world() {
 
 const SHELL_NOW = "Agents get the routine action in their next session (a session's tools are listed once, at its start); from a shell it works now: `plannotator routine --help`.";
 
+describe("Swarm in plannotator inbox capability", () => {
+  // Swarm ships hidden (INBOX_SWARM_AGENT_SWITCH_SHOWN): an agent never learns of it here, off or on.
+  for (const on of [false, true]) {
+    test(`hidden from agents while it is ${on ? "on" : "off"}: never listed or turned, and no line for the person`, async () => {
+      const w = world();
+      // As this Inbox's own settings say it: `experimental.swarm`, not a key of its own.
+      Object.assign(w.here, inboxCapabilitySwitchesOf({ board: { on: false }, experimental: { decision_mode: { on: false, env: null }, swarm: { on, env: null } } }));
+      expect(w.here.swarm).toEqual({ on });
+      const listed = await w.call({});
+      expect(listed.content[0]!.text).not.toContain("swarm");
+      expect(Object.keys(listed.structuredContent!.capabilities as object)).not.toContain("swarm");
+      const refused = await w.call({ capability: "swarm", on: !on, thread_id: "msg_work" });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]!.text).toContain("capability: one of");
+      expect(refused.content[0]!.text).not.toContain("swarm");
+      expect([w.here.swarm, w.turns, w.lines]).toEqual([{ on }, [], []]);
+    });
+  }
+});
+
 describe("plannotator inbox capability, on the Inbox's side", () => {
   test("turns one on here: one line for the person, in the thread named", async () => {
     const w = world();
@@ -59,6 +79,9 @@ describe("plannotator inbox capability, on the Inbox's side", () => {
     expect([w.lines.length, w.turns]).toEqual([1, ["here scheduled_threads true"]]);
     // A switch that serves no action, or a turn off, says nothing of a next session.
     expect((await w.call({ capability: "bro_mode", on: true })).content[0]!.text).toBe("Turned on Bro mode. The person sees it in thread msg_new.");
+    // Nor the Checklist: agents have steps whatever its switch says (on for everybody, 2026-12-04), so no
+    // "next session" line that would send an agent looking for an action it already has.
+    expect((await w.call({ capability: "checklist", on: true })).content[0]!.text).toBe("Turned on Checklist. The person sees it in thread msg_new.");
   });
 
   test("lists each one and whether it is on; a capability not offered here is refused", async () => {
@@ -166,16 +189,14 @@ describe("a paired cloud agent's turn, through the agent door's route", () => {
     };
     return { seen, handle };
   };
-  const by = { host: "codex-cloud", session: "ses_cloud", name: "Codex Cloud", project: () => "prj_cloud" };
+  const by = { host: "codex-cloud", session: "ses_cloud", name: "Codex Cloud" };
 
-  test("the turn is the pairing's agent's, in its own project: what the agent sent cannot name another", async () => {
+  test("a turn, on or off, is not carried: the Inbox's handler is never asked", async () => {
     const door = handled();
-    await inboxAgentRouteAction(door.handle, by, "route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on: true, thread_id: "msg_1" } });
-    expect(door.seen).toEqual([{ method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on: true, thread_id: "msg_1", by: { host: "codex-cloud", session: "ses_cloud", name: "Codex Cloud" }, project_id: "prj_cloud" } }]);
-    for (const field of ["by", "project_path", "project_id", "computer"]) {
-      await expect(inboxAgentRouteAction(door.handle, by, "route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on: true, [field]: "x" } })).rejects.toThrow(`body: ${field}: not taken here`);
+    for (const on of [true, false]) {
+      await expect(inboxAgentRouteAction(door.handle, by, "route", { method: "POST", path: "/api/inbox/capability", body: { capability: "routines", on, thread_id: "msg_1" } })).rejects.toThrow("method, path:");
     }
-    expect(door.seen).toHaveLength(1);
+    expect(door.seen).toHaveLength(0);
   });
 
   test("a list goes as a read", async () => {

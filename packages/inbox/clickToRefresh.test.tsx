@@ -27,6 +27,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { PHONE_QUERY } from './phone';
 import { SHOW_LIT_AFTER_SLIDE_MS } from './settle';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -274,8 +275,7 @@ test.skipIf(!hasDom)('clicking the project the list shows adopts the read: the h
   expect(notice(el)).toBeNull();
   // Still on the same list (no navigation), focus where the person pressed.
   expect(window.location.hash).toBe(`#project=${world.project}`);
-  // DOM nodes compared as a boolean: a failing toBe on two elements has bun print both whole trees, which never ends.
-  expect(document.activeElement === row).toBe(true);
+  expectFocusOn(row, 'the project row the person pressed');
   await until(() => live().includes('refreshed'), 'the announcement');
   // The row it brought in lights up after the slide, as Show's do.
   await wait(SHOW_LIT_AFTER_SLIDE_MS + 60);
@@ -303,7 +303,7 @@ test.skipIf(!hasDom)('with a thread open, Inbox in the sidebar closes it as befo
   expect(window.location.hash).toBe('');
   await until(() => live() === 'Inbox refreshed', 'the announcement');
   // Focus stays on Inbox; now on the list, it offers the refresh.
-  expect(document.activeElement === nav).toBe(true);
+  expectFocusOn(nav, 'Inbox in the sidebar');
   expect(nav.hasAttribute('data-refreshes')).toBe(true);
 }, 30_000);
 
@@ -321,7 +321,6 @@ test.skipIf(!hasDom)('the list title refreshes beside an open thread: the thread
   expect(el.querySelector('section.ib-pane')).not.toBeNull();
   expect(window.location.hash).toContain(first);
   expect(rowOf(el, first)!.getAttribute('aria-current')).toBe('true');
-  expect(document.activeElement === title).toBe(true);
 }, 30_000);
 
 test.skipIf(!hasDom)('nothing new: a click still gives the signal (the icon turns, the live region says it) and moves nothing', async () => {

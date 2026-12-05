@@ -17,6 +17,7 @@ import { canTagThread, filterTagRows, rowTagsHere, tagById, tagIdOn, tagListSumm
 import type { MachinesModel } from './machines';
 import { drawnSidebarItems } from './sidebarItems';
 import { sidebarMenuItems } from './components/SidebarMenu';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
@@ -133,7 +134,7 @@ test.skipIf(!hasDom)('Add tag sits under Star thread with the thread’s tag cou
   draw(<RowMenuWith rows={rows} />);
   await rightClick(document.querySelector('[data-thread-id="a"]')!);
   await until(() => !!menu(), 'the menu');
-  expect(labels().slice(0, 2)).toEqual(['Star thread', 'Add tag1']);
+  expect(labels().slice(0, 3)).toEqual(['Open in its own tab', 'Star thread', 'Add tag1']);
   await press(menu()!.querySelector('[data-add-tag-item]'));
   await until(() => !!menu()?.querySelector('[data-add-tag-list]'), 'the tags');
   expect(menu()!.querySelector('[data-add-tag-back]')?.textContent).toBe('Add tag');
@@ -218,7 +219,7 @@ test.skipIf(!hasDom)('with Add to Priority and Add tag above it, Snooze by keybo
     const button = document.querySelector<HTMLElement>('[data-thread-id="a"]')!;
     await rightClick(button);
     await until(() => !!menu(), 'the menu');
-    expect(labels().slice(0, 3)).toEqual(['Star thread', 'Add to Priority', 'Add tag']);
+    expect(labels().slice(0, 4)).toEqual(['Open in its own tab', 'Star thread', 'Add to Priority', 'Add tag']);
     await press(menu()!.querySelector('[data-row-action="snooze"]'));
     const times = () => [...(menu()?.querySelectorAll<HTMLElement>('[data-snooze-choice]') ?? [])];
     await until(() => document.activeElement === times()[0], 'focus on the first time');
@@ -238,7 +239,7 @@ test.skipIf(!hasDom)('in a tag’s list a row in it offers Remove from <tag>; a 
   draw(<RowMenuWith rows={rows} listed={RELEASE} calls={calls} />);
   await rightClick(document.querySelector('[data-thread-id="a"]')!);
   await until(() => !!menu(), 'the menu');
-  expect(labels().slice(0, 3)).toEqual(['Star thread', 'Add tag1', 'Remove from Release']);
+  expect(labels().slice(0, 4)).toEqual(['Open in its own tab', 'Star thread', 'Add tag1', 'Remove from Release']);
   await press(menu()!.querySelector(`[data-tag-remove="${RELEASE.id}"]`));
   expect(calls).toEqual(['remove Release a']);
   await until(() => !menu(), 'the menu to close');
@@ -295,13 +296,13 @@ test.skipIf(!hasDom)('`+` makes a tag from a field in the section: Enter makes i
   draw(<Section onCreate={onCreate} />);
   await press(document.querySelector('[data-tags-add]'));
   const field = document.querySelector<HTMLInputElement>('[data-tag-name-field]')!;
-  expect(document.activeElement).toBe(field);
+  expectFocusOn(field, 'the New tag field');
   expect(field.placeholder).toBe('New tag');
   await type(field, '  Billing  ');
   await key(field, 'Enter');
   await until(() => !document.querySelector('[data-tag-name-field]'), 'the field to close');
   expect(made).toEqual(['Billing']);
-  expect(document.activeElement).toBe(tagRow(WINDOWS.id));
+  expectFocusOn(tagRow(WINDOWS.id), "the made tag's row");
   await press(document.querySelector('[data-tags-add]'));
   await key(document.querySelector('[data-tag-name-field]')!, 'Escape');
   expect(document.querySelector('[data-tag-name-field]')).toBeNull();
@@ -423,10 +424,11 @@ test('one tag across machines: found by any machine’s id, written by this Inbo
   expect(tagNamed(tags, 'RELEASE')).toBe(release);
 });
 
-test('Tags is in the sidebar’s menu and Customize only while the section is drawn, just above Agents', () => {
+test('Tags is in the sidebar’s menu and Customize only while the section is drawn, between Agents and Projects', () => {
   const base = { board: false, reviews: false, usage: false, phone: false, agents: true };
   expect(drawnSidebarItems(base).has('tags')).toBe(false);
   const drawn = drawnSidebarItems({ ...base, tags: true });
   const items = sidebarMenuItems(INBOX_SIDEBAR_DEFAULT, drawn);
-  expect(items.indexOf('tags')).toBe(items.indexOf('agents') - 1);
+  // The menu lists the sections as the sidebar draws them: Starred, Agents, Tags, Projects.
+  expect(items.filter((item) => ['starred', 'agents', 'tags', 'projects'].includes(item))).toEqual(['starred', 'agents', 'tags', 'projects']);
 });

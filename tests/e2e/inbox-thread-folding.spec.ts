@@ -11,6 +11,8 @@
  * messages"; each line says what its message holds; opening a line keeps it
  * where it was; n, j and k move between messages; Expand all gives back the
  * fully open thread, and the "↓ 1 new" pill points down to the new message.
+ * Reopened with nothing new, a thread opens at the top while it all fits, and
+ * a long one at its latest message, past an old run card held open.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * PNGs light and dark at 1440 by 900 land in .local/proof/thread-folding/
@@ -375,7 +377,7 @@ test("Expand all gives back today's fully open thread; scrolled up past the new 
   expect(world.errors).toEqual([]);
 });
 
-test('a pick folded says it is not sent; the reply that sends it is a look, so nothing above it is new any more; reopened, the thread opens at the top', async () => {
+test('a pick folded says it is not sent; the reply that sends it is a look, so nothing above it is new any more; reopened, all of it in view, the thread opens at the top', async () => {
   const { page, ids } = world;
   // A pick on the new question: the list and the thread update, the marks stay.
   await article(ids[6]!).getByText('On main and release tags', { exact: true }).click();
@@ -395,12 +397,77 @@ test('a pick folded says it is not sent; the reply that sends it is a look, so n
   await expect(pane().locator('[data-new-pill]')).toHaveCount(0);
   await expect(pane().locator('[data-thread-meta]')).not.toContainText('new since you looked');
   await shot('6-sent');
-  // Left and opened again: nothing new, the thread opens at the top.
+  // Left and opened again: nothing new, and folded it all fits the view, so the thread opens at the top.
   await pane().getByRole('button', { name: 'Close the thread' }).click();
   await expect(pane()).toHaveCount(0);
   await page.locator(`.ib-lbody [data-thread-id="${world.threadId}"]`).click();
   await expect(pane().locator('[data-thread-meta]')).toHaveText(/^8 messages/);
   await expect(pane().locator('[data-new-divider]')).toHaveCount(0);
+  const scroller = pane().locator('.ib-pbody');
+  expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight), 'the folded thread fits its view').toBeLessThanOrEqual(0);
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(0);
   await expect(pane().locator('h2.ib-subject')).toBeInViewport();
+  await expect(pane().locator('[data-message-article]').last()).toBeInViewport({ ratio: 1 });
+  expect(world.errors).toEqual([]);
+});
+
+/** An agent's run card, tall enough that held open near the top it fills most of the view (feedback row 89). */
+const RUN_CARD = [
+  'Corrected command below. The first try ran from the repo root, so the build could not find its config; this one runs in the site folder.',
+  '',
+  ':::run',
+  'Rebuild the search index on the preview site',
+  'It cleans the old index, builds the site, indexes it and checks the page count.',
+  '',
+  '```sh',
+  'set -euo pipefail',
+  'echo "== docs-site: search index rebuild"',
+  'bun run clean:search',
+  'bun run astro build',
+  'bunx pagefind --site dist',
+  'pages=$(ls dist/pagefind/fragment | wc -l)',
+  'echo "indexed pages: $pages"',
+  'if [ "$pages" -lt 200 ]; then',
+  '  echo "too few pages indexed"',
+  '  exit 1',
+  'fi',
+  'bun run preview:upload --dir dist',
+  'echo "== done"',
+  '```',
+  ':::',
+].join('\n');
+
+test('a long thread read to the end opens at its latest message, not at the top where an old run card is held open', async () => {
+  const { page, claude, docs } = world;
+  // Thirty messages: the agent and the person take turns; the tenth, the agent's, holds the run card and the agent
+  // follows it up at once; from there they take turns again, and the agent's is the last.
+  const first = (await claude.send({ project_path: docs, subject: 'Search index rebuild', body: 'Starting on the search index rebuild for the preview site.' })) as Sent;
+  const ids = [first.message_id];
+  for (let i = 1; i < 30; i++) {
+    const last = ids.at(-1)!;
+    if (i < 9 ? i % 2 === 1 : i > 9 && i % 2 === 0) {
+      const reply = await post(`/api/inbox/messages/${last}/reply`, { idempotency_key: `long-${i}`, words: `Noted, step ${i} looks fine.` });
+      ids.push(reply.reply.id as string);
+    } else {
+      const sent = (await claude.send({ project_path: docs, body: i === 9 ? RUN_CARD : `Step ${i} of the rebuild is done.`, reply_to: last })) as Sent;
+      ids.push(sent.message_id);
+    }
+  }
+  // The person has read all of it.
+  await post(`/api/inbox/threads/${first.thread_id}/seen`, {});
+  await page.goto('about:blank');
+  await page.goto(`${world.url}#thread=${first.thread_id}`);
+  await expect(pane().locator('[data-thread-meta]')).toHaveText(/^30 messages/);
+  await expect(pane().locator('[data-new-divider]')).toHaveCount(0);
+  // The old run card is held open (it is not the latest), and the latest message is open after it.
+  await expect(article(ids[9]!)).toHaveAttribute('data-open', '');
+  await expect(article(ids[29]!)).toHaveAttribute('data-open', '');
+  const scroller = pane().locator('.ib-pbody');
+  expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight), 'the thread is longer than its view').toBeGreaterThan(0);
+  // It lands at the end: the latest message in full, the thread scrolled down to it.
+  await expect(article(ids[29]!)).toBeInViewport({ ratio: 1 });
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
+  await shot('7-long-read-opened-at-latest');
   expect(world.errors).toEqual([]);
 });

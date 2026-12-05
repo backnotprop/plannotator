@@ -1,0 +1,26 @@
+/* front-art (direction a, "Signal field"): a dot lattice behind the hero highlights, the three picture sections and the footer.
+   Loaded after front-r11.css. Every part is made by front-art.js; desktop only (>=1181px). */
+
+.sfd-r8 .sfd .fa-pan,.sfd-r8 .sfd .fa-cv,.sfd-r8 .sfd .fa-mk,.sfd-r8 .hero .fa-cv{display:none}
+
+@media (min-width:1181px){
+/* the panel: one quiet step above the ground, no border, no shadow; its edges fade out (mask set by js per section) */
+.sfd-r8 .sfd .fa-pan{display:block;position:absolute;pointer-events:none;background:#11163b;border-radius:16px;
+  -webkit-mask-composite:source-in;mask-composite:intersect}
+/* the dots: one 2D canvas per section */
+.sfd-r8 .sfd .fa-cv{display:block;position:absolute;pointer-events:none}
+.sfd-r8 .sfd .dev[data-fa] .fa-cv{z-index:1}
+.sfd-r8 .sfd .dev[data-fa] .frm{z-index:2}
+/* real agent marks, unaltered files, at the panel's edge */
+.sfd-r8 .sfd .fa-mk{display:block;position:absolute;z-index:2;width:28px;height:28px;margin:-14px 0 0 -14px;pointer-events:none;
+  opacity:.6;transition:opacity 1100ms cubic-bezier(.25,.1,.25,1)}
+.sfd-r8 .sfd .fa-mk.hot{opacity:1;transition-duration:220ms}
+.sfd-r8 .sfd .fa-mk.off{opacity:0;transition:none}
+/* REPO grows by 50 above and 50 below, so the field has room and the Cloudflare line sits under it */
+.sfd-r8 .sfd .dev[data-job="repo"][data-fa]{margin-top:200px;height:700px}
+.sfd-r8 .sfd .dev[data-job="repo"][data-fa] .cf{top:650px}
+/* FAN: the field reaches down into the heading band's empty sides, so the cards' section sits above the band */
+.sfd-r8 .sfd .fanf[data-fa]{z-index:2}
+/* HERO: the lanes' canvas sits over the WebGL surface and under the heading (.hero-in comes later in the DOM) */
+.sfd-r8 .hero .fa-cv{display:block;position:absolute;pointer-events:none}
+}

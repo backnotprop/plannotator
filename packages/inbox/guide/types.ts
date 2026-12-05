@@ -66,6 +66,8 @@ export interface GuideReaderProps {
   mode?: 'walkthrough' | 'files';
   /** Bring this file's diff into view (the review's rail). A new token moves again to the same file. */
   reveal?: { path: string; token: number } | null;
+  /** A jump to this chapter (0-based `index`) from the review's chapters menu: it unfolds. A new token unfolds it again. */
+  revealChapter?: { index: number; token: number } | null;
   /** The review's Viewed ticks on each file's header. Absent: no Viewed control, as before. */
   viewed?: { files: ReadonlySet<string>; onToggle: (path: string) => void };
   /**

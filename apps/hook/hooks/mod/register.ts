@@ -161,9 +161,10 @@ import {
 import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
+import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
 import { inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { COMMANDS, debugAppendArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
+import { COMMANDS, debugAppendArgv, hostPidArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
 import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
@@ -189,10 +190,28 @@ function hexOf(bytes: Uint8Array): string {
 
 /** Debug lines waiting to be appended; at most this many are kept while an append runs. */
 const DEBUG_PENDING_MAX = 500
-let debugPending: string[] = []
+let debugPending: { at: string; text: string }[] = []
 let debugAppending = false
-/** Tells this process's lines apart from another's in the shared log. */
+/** Tells this module load's lines apart from another's in the shared log (a reload makes a new one). */
 let debugTag: string | null = null
+/**
+ * The pid of the Claude Code process this module runs in, beside the tag (#4208): the same pid under two tags is a
+ * reloaded module, two pids are two processes. Asked of the shell twice, as `knowHostPid` (controller.ts) does: `?`
+ * when the answers differ or there is none (Git Bash).
+ */
+let debugPid: Promise<string> | null = null
+function debugPidOf($: Engine): Promise<string> {
+  debugPid ??= (async () => {
+    const ask = async () => {
+      const result = await $.process.run(hostPidArgv(), { timeoutMs: 5_000 }).catch(() => null)
+      const text = result && result.exitCode === 0 ? String(result.stdout).trim() : ''
+      return /^\d+$/.test(text) && text !== '1' ? text : null
+    }
+    const first = await ask()
+    return first !== null && first === (await ask()) ? first : '?'
+  })()
+  return debugPid
+}
 
 /** This plugin's name: what `$.prompt.submit` stamps as the origin of our prompts. */
 const PLUGIN_NAME = 'plannotator'
@@ -324,7 +343,7 @@ function hostOf($: Engine, debugPath: string | null): Host {
     debug: (text) => {
       if (!debugPath) return
       debugTag ??= hexOf(crypto.getRandomValues(new Uint8Array(3)))
-      debugPending.push(`${new Date().toISOString()} [${debugTag}] ${text}`)
+      debugPending.push({ at: new Date().toISOString(), text })
       if (debugPending.length > DEBUG_PENDING_MAX) debugPending.splice(0, debugPending.length - DEBUG_PENDING_MAX)
       if (debugAppending) return
       // Appended (O_APPEND, launch.ts DEBUG_APPEND_SCRIPT), one batch at a
@@ -333,8 +352,9 @@ function hostOf($: Engine, debugPath: string | null): Host {
       debugAppending = true
       void (async () => {
         try {
+          const tag = `[${debugTag} pid ${await debugPidOf($).catch(() => '?')}]`
           while (debugPending.length > 0) {
-            const batch = debugPending
+            const batch = debugPending.map(({ at, text }) => `${at} ${tag} ${text}`)
             debugPending = []
             await $.process.run(debugAppendArgv(debugPath), { stdin: `${batch.join('\n')}\n`, timeoutMs: 5_000 }).catch(() => undefined)
           }
@@ -399,13 +419,14 @@ let allowed: Allowed | null = null
 /** session.start has decided whether the mod runs (`allowed`) in this module. */
 let modDecided = false
 /**
- * The Inbox tools registered as `plannotator_inbox` at the first session.start
- * (fixed for the process: the tool list is part of Claude's prompt); null: no
- * Inbox connection.
+ * The Inbox tools registered as `plannotator_inbox` at the first session.start,
+ * or at `/plannotator-inbox on` in a session started with the Inbox off
+ * (PLANNOTATOR_INBOX); null: no Inbox connection.
  */
 let inboxTools: readonly InboxToolInfo[] | null = null
 /** `mcp__<plugin server>__plannotator_inbox` as the engine registered it; null until then. */
 let inboxToolName: string | null = null
+let silentInboxSpec: ReturnType<typeof inboxAgentTool> = null
 /** `inbox/inbox.json` existed at the first session.start: the person has run the Inbox here (the reminder's gate). */
 let inboxRanHere = false
 let mod: PlannotatorMod | null = null
@@ -431,6 +452,10 @@ let endedAt: number | null = null
  */
 function reminderOn(): boolean {
   return !!allowed?.inboxReminder && inboxRanHere && !!inboxToolName
+}
+
+function reminderAfterOn(settings: Allowed | null): boolean {
+  return !!settings?.inboxReminder && inboxRanHere && !!silentInboxSpec
 }
 
 /**
@@ -498,7 +523,7 @@ async function plainReminderAgain($: Engine): Promise<void> {
 }
 
 function reminderEnvNow(): string | undefined {
-  if (inboxOffState().off) return INBOX_OFF_AGENT_TEXT
+  if (inboxOffState().off) return inboxSilent() ? undefined : INBOX_OFF_AGENT_TEXT
   return allowed ? inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules) : undefined
 }
 
@@ -509,6 +534,10 @@ async function noteSessionOff($: Engine, instance: PlannotatorMod, off: boolean)
 }
 
 async function answerInboxOff($: Engine, instance: PlannotatorMod, word: 'off' | 'on'): Promise<{ text: string; context: string[] }> {
+  if (inboxSilent()) {
+    if (word === 'off' || !(await registerSilentInboxTool($))) return { text: INBOX_OFF_NOTICE, context: [] }
+    endInboxSilence()
+  }
   const sentence = word === 'off' ? INBOX_OFF_AGENT_TEXT : INBOX_ON_AGENT_TEXT
   const state = inboxOffState()
   state.owed = instance.turns.busy ? sentence : null
@@ -762,7 +791,10 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
-      continues: async () => [...new Set([...(await forkedFrom.read()), ...(await continuedIn.read())])],
+      continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
+      // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives
+      // this session their items even while their old id still polls.
+      handedOver: () => continuedIn.handedOver(),
       place: () => placeOf($),
       // The Orca chat this session is: only Orca's own chat session (`panel` sorts out a nested run's inherited id).
       ...(settings.panel && settings.entrypoint === 'orca' ? { orcaChat: () => orcaChatOf($) } : {}),
@@ -777,6 +809,9 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     instance.carryQueued(previous)
     instance.inbox?.setInboxOff(offState.off)
     mod = instance
+    // Debug log only (#4208): the session this module serves now and before. Each line carries its module's tag, so
+    // two processes on one conversation, or one process moving between its ids, read apart.
+    if (settings.debugPath) host.debug(`inbox: this module serves session ${String(sessionId)} now (before: ${previous ? previous.session.sessionId : 'none'})`)
     if (offState.off) await noteSessionOff($, instance, true)
     // Beside the tag, for the same session: the project its shell's `plannotator inbox call` / `card` file under.
     // Not awaited: every hook (ExitPlanMode included) waits on this switch, and the turn start and each Bash call export again.
@@ -1184,6 +1219,15 @@ async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
   const tools = await discoverInboxTools(host, settings.dataDir).catch(() => INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool })))
   const spec = tools.length > 0 ? inboxAgentTool(tools, { words: settings.inboxWords }) : null
   if (!spec) return
+  if (inboxSilent()) {
+    silentInboxSpec = spec
+    inboxTools = tools
+    return
+  }
+  await registerInboxSpec($, spec, tools)
+}
+
+async function registerInboxSpec($: Engine, spec: NonNullable<ReturnType<typeof inboxAgentTool>>, tools: readonly InboxToolInfo[]): Promise<void> {
   try {
     const registered = await $.tool.register(spec)
     inboxToolName = registered && typeof registered.tool === 'string' ? registered.tool : null
@@ -1192,6 +1236,15 @@ async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
     inboxToolName = null
     $.ui.log(`Plannotator: the plannotator_inbox tool is not available in this session (${error instanceof Error ? error.message : String(error)}).`)
   }
+}
+
+async function registerSilentInboxTool($: Engine): Promise<boolean> {
+  const spec = silentInboxSpec
+  if (!spec || !inboxTools) return false
+  await registerInboxSpec($, spec, inboxTools)
+  if (!inboxToolName) return false
+  silentInboxSpec = null
+  return true
 }
 
 /** A tool call's arguments: the event minus the keys the engine reserves (and `requestMeta`, which a hook may set). */
@@ -1346,7 +1399,9 @@ async function openFromOwnRunHook($: Engine, e: any): Promise<object | undefined
  * same once-only gate, with the instance of the session the call is in; the
  * answer is `undefined` (the companion passes the call on) when the mod is
  * off, has no instance for that session, or does not serve the call. The
- * instance exists: the call reached `tool.call` first, which made it.
+ * instance exists: the call reached `tool.call` first, which made it. Asked
+ * with no `e` (the companion's first step, which finds out the action is
+ * here), it answers `undefined` and does nothing.
  */
 async function openForCompanion(input: any): Promise<object | undefined> {
   const e = input && typeof input === 'object' ? input.e : null
@@ -1389,6 +1444,7 @@ export function register(on: On) {
       if (decided) await applyPlanSwitch($, decided)
       // Before `allowed` is set: a turn.start that beats this hook (a
       // --reply-on-resume launch) would build the instance without the Inbox link.
+      if (decided) readInboxStartOff(await $.env.get('PLANNOTATOR_INBOX'))
       if (decided?.inboxTool) await registerInboxTool($, decided)
       allowed = decided
       modDecided = true
@@ -1402,7 +1458,7 @@ export function register(on: On) {
     } finally {
       // Decided (or inert): a first prompt the engine may already be raising
       // gets its context now, without waiting for the commands and tools below.
-      settleReminderGate(reminderOn())
+      settleReminderGate(reminderOn() || reminderAfterOn(allowed))
     }
     const instance = await currentMod($)
     if (!instance) return result
@@ -1411,11 +1467,11 @@ export function register(on: On) {
     // A headless session keeps the `/plannotator-*` skills: their CLI waits for the decision inside the run.
     if (allowed.reviews) await registerCommands($)
     // Decided once per process, here: the tool list is part of Claude's
-    // prompt, so it never changes under a running session.
+    // prompt, so this tool never changes under a running session.
     if (allowed.agentTool) await registerTool($)
     void checkedIn.then((reloaded) => {
       if (!reloaded || !allowed) return
-      const registered = (!allowed.agentTool || toolName !== null) && (!allowed.inboxTool || inboxToolName !== null)
+      const registered = (!allowed.agentTool || toolName !== null) && (!allowed.inboxTool || inboxToolName !== null || silentInboxSpec !== null)
       return instance.autoReload?.noteTools(registered)
     }).catch(() => undefined)
     // After the commands and the tool, and never holding them: a safety net only (a
@@ -1474,7 +1530,7 @@ export function register(on: On) {
   // engine's, and a reused precomputed summary installs at once.
   on('session.compact', async ($: Engine, e: any, next: Next) => {
     if (e?.trigger !== 'precompute' && !e?.agentId && allowed && inboxOffState().off) {
-      await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
+      if (!inboxSilent()) await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
     } else if (e?.trigger !== 'precompute' && !e?.agentId && reminderOn() && allowed && inboxToolName) {
       try {
         const reminder = inboxReminderEnvValue(true, inboxToolName, allowed.inboxReminderCustom, await freshReminderRules($, allowed))
@@ -1499,7 +1555,11 @@ export function register(on: On) {
   // Matched by name: an unmatched hook makes the engine credit Plannotator on every plugin's command answer.
   on('command.run', { command: [...Object.keys(COMMANDS), INBOX_COMMAND.name] }, async ($: Engine, e: any, next: Next) => {
     const name: string = typeof e.command === 'string' ? e.command : ''
-    const offWord = name === INBOX_COMMAND.name && allowed && inboxToolName ? inboxOffArgument(e.args) : null
+    if (name === INBOX_COMMAND.name && allowed && !inboxToolName && !silentInboxSpec && inboxSilent() && inboxOffArgument(e.args) === 'on') {
+      endInboxSilence()
+      inboxOffState().off = false
+    }
+    const offWord = name === INBOX_COMMAND.name && allowed && (inboxToolName || silentInboxSpec) ? inboxOffArgument(e.args) : null
     if (offWord) {
       const instance = await currentMod($)
       if (instance) return await answerInboxOff($, instance, offWord)
@@ -1516,7 +1576,7 @@ export function register(on: On) {
     // on the mid-turn path, is on 2.1.287 through 2.1.312 only (the mod loads
     // there again; inbox-foundation.md). The installer's skill holds the name,
     // so a queued command takes the normal path.
-    if (!isModCommand(name)) return await instance.openInbox(inboxToolName)
+    if (!isModCommand(name)) return await instance.openInbox(inboxToolName, !inboxSilent())
     const spec = COMMANDS[name]
     const text = await instance.runCommand(spec.kind, typeof e.args === 'string' ? e.args : '')
     return { text }

@@ -4,6 +4,7 @@
  * argument. Browser-safe, so the window can show the next run as the person edits.
  */
 import { Cron } from "croner";
+import { inboxScheduleWords } from "./inbox-scheduled-words";
 import type { InboxScheduledIfMissed, InboxScheduledPreview, InboxScheduledSchedule, InboxScheduledSkipReason } from "./inbox-scheduled-types";
 
 /** The one limit (the owner, "At least 15 minutes apart, like Conductor"). */
@@ -118,54 +119,8 @@ export function inboxScheduledTimes(count: number): string {
 
 // ─── Words ───
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-const clock = (hour: number, minute: number): string => `${hour % 12 === 0 ? 12 : hour % 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
-
-const listed = (words: string[]): string => (words.length <= 1 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
-
-/** A cron in plain words, for the patterns people write; any other reads as itself. */
-function cronWords(cron: string): string {
-  const parts = cron.trim().split(/\s+/);
-  if (parts.length !== 5) return `On the schedule ${cron}`;
-  const [min, hour, dom, month, dow] = parts as [string, string, string, string, string];
-  const num = (text: string) => (/^\d+$/.test(text) ? Number(text) : null);
-  const m = num(min);
-  const h = num(hour);
-  const everyDay = dom === "*" && month === "*";
-  if (everyDay && dow === "*") {
-    const stepMin = /^\*\/(\d+)$/.exec(min);
-    // `*/45` runs at :00 and :45, not every 45 minutes: a step that does not divide the hour says its minutes.
-    const step = stepMin ? Number(stepMin[1]) : 0;
-    if (step > 0 && hour === "*") return 60 % step === 0 ? `Every ${step} minutes` : `Every hour at ${listed(Array.from({ length: Math.ceil(60 / step) }, (_, i) => `:${String(i * step).padStart(2, "0")}`))}`;
-    if (m !== null && hour === "*") return `Every hour at :${String(m).padStart(2, "0")}`;
-    const stepHour = /^\*\/(\d+)$/.exec(hour);
-    if (m !== null && stepHour && 24 % Number(stepHour[1]) === 0) return `Every ${stepHour[1]} hours, at minute ${m}`;
-    if (m !== null && h !== null) return `Every day at ${clock(h, m)}`;
-  }
-  if (everyDay && m !== null && h !== null) {
-    if (dow === "1-5") return `Every weekday at ${clock(h, m)}`;
-    if (dow === "0,6" || dow === "6,0") return `Every weekend day at ${clock(h, m)}`;
-    if (/^[0-7](,[0-7])*$/.test(dow)) {
-      const days = [...new Set(dow.split(",").map((d) => DAYS[Number(d) % 7]!))];
-      return days.length === 1 ? `Every week on ${days[0]} at ${clock(h, m)}` : `Every ${listed(days)} at ${clock(h, m)}`;
-    }
-  }
-  if (m !== null && h !== null && month === "*" && dow === "*" && /^\d+$/.test(dom)) return `Every month on day ${dom} at ${clock(h, m)}`;
-  return `On the schedule ${cron}`;
-}
-
-/** "Every weekday at 9:00 AM", "Once on Fri, Nov 20 at 5:00 PM", "Runs when you run it." */
-export function inboxScheduleWords(schedule: InboxScheduledSchedule): string {
-  if (schedule === null) return "Runs when you run it.";
-  if ("cron" in schedule) return cronWords(schedule.cron);
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(schedule.at);
-  if (!match) return `Once on ${schedule.at}`;
-  const [, y, mo, d, h, mi] = match.map(Number) as number[];
-  // The wall date's own weekday and month name, read in UTC so no zone moves the day.
-  const day = new Date(Date.UTC(y!, mo! - 1, d!)).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
-  return `Once on ${day} at ${clock(h!, mi!)}`;
-}
+// The schedule in words lives apart (no croner there), so the window can load it; re-exported for every caller here.
+export { inboxScheduleWords, inboxScheduleWordsForPerson } from "./inbox-scheduled-words";
 
 /** The zone's short name at `at` ("EST", "CET", else its offset "GMT+5:30"). */
 export function inboxScheduledTzShort(tz: string, at: Date): string {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { KeyboardSettings } from './KeyboardSettings';
-import { INBOX_SYSTEM_SWITCH_SHOWN, INBOX_TEXT_SIZES } from '@plannotator/core/inbox-types';
+import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
@@ -13,8 +13,7 @@ import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
-import { AgentStatusRow } from '../agents/AgentStatusSwitch';
-import { ContentsDotsRow } from '../parts/ContentsDotsRow';
+import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
@@ -27,14 +26,7 @@ import { CloudHowButton } from '../cloud/how/CloudHowButton';
 import { MachinesSection } from './Machines';
 import { SidebarTrigger } from '../shell/sidebar';
 import { useInboxPalettes, useInboxTheme } from '../theme';
-import { openSidebarCustomizer } from '../sidebarLayout';
-import { PaletteRow } from './Palettes';
 import { DEFAULT_COLOR_THEME } from '@plannotator/ui/utils/themeRegistry';
-import { chooseTextSize, useInboxTextSize } from '../textSize';
-import { chooseFavicon, useInboxFavicon } from '../faviconChoice';
-import { useSplitViewSwitch } from '../data/actions/settings';
-import { splitViewSetting } from '../panes/beside';
-import { FAVICON_STYLE_CHOICES, faviconDataUrl } from '@plannotator/core/favicon';
 import { SETTINGS_SECTION_LABEL, SETTINGS_SECTIONS, settingsHash, type SettingsSection } from '../settingsRoute';
 import { VoiceSettings } from './VoiceSettings';
 import { useVoiceSettings, voiceWhere } from '../voice';
@@ -45,7 +37,9 @@ import type { SystemProjectRow } from '@plannotator/core/inbox-system';
 import { openSystemSetup } from '../system/opener';
 import { systemStateWords } from '../system/projects';
 import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
-import { usePhone } from '../phone';
+import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
+import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
+import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
 import { LoadError } from './SettingsLoadError';
@@ -63,6 +57,7 @@ const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
 
 const SECTION_ICON: Record<SettingsSection, IconName> = {
   general: 'settings',
+  appearance: 'brush',
   rows: 'contents',
   reviews: 'reviews',
   agents: 'chip',
@@ -94,8 +89,8 @@ export interface SettingsPageProps {
   context: ConnectContext | null;
   error: string | null;
   onToggleTool: (host: AgentToolHost, next: boolean) => void;
-  /** Settings → Capabilities → Experimental: Grid's switch. Absent (or an Inbox that reports no Grid): no Grid row. */
-  onToggleExperimental?: (next: boolean, feature?: 'grid') => void;
+  /** Settings → Capabilities → Experimental: Grid's, Swarm's and Work and decisions' switches (`feature`). Absent (or an Inbox that reports none): none of their rows. */
+  onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
   onToggleDecisionMode?: (next: boolean) => void;
   /** Settings → General: "Open Plannotator at plannotator.localhost" (#2184). Absent: no row. */
@@ -227,43 +222,11 @@ function CookieHostGroup({ cookieHost, remote, onToggle }: { cookieHost: InboxCo
   );
 }
 
-const THEME_CHOICES = [
-  { id: 'light', label: 'Light', icon: 'sun' },
-  { id: 'dark', label: 'Dark', icon: 'moon' },
-  { id: 'system', label: 'Match system', icon: 'system' },
-] as const;
-
 /**
- * Thread panes (config.json `inboxSplitView`, off by default; docs/agent-guides/inbox-window.md "Free layout"): several
- * threads side by side beside the list. Saved here, every window turns them on or off at once (useSplitViewSwitch).
- */
-function SplitViewRow({ saved }: { saved: boolean }) {
-  const { on, failed, toggle } = useSplitViewSwitch(saved);
-  return (
-    <div className="ib-prow" data-settings-split-view={on ? 'on' : 'off'}>
-      <span className="ib-txt">
-        <span className="ib-l" id="ib-split-view-label">
-          Threads side by side
-        </span>
-        <span className="ib-desc" aria-live="polite">
-          {failed
-            ? 'Not saved. Try again.'
-            : 'Open several threads at once: right-click a thread and choose Open to the side, or drag it next to the open one.'}
-        </span>
-      </span>
-      <span className="ib-ctl">
-        <Switch on={on} labelledBy="ib-split-view-label" onClick={toggle} />
-      </span>
-    </div>
-  );
-}
-
-/**
- * General (design of record `.product/approved/inbox-settings-tabs/`):
- * Appearance (light, dark, or match this computer; the text size; and the
- * palette for each half, Plannotator's one theme preference, so plan review
- * follows it too), and how the Inbox gets your
- * attention when an agent asks: desktop notifications and the sound.
+ * General (design of record `.product/approved/inbox-settings-tabs/`): the
+ * version, the tour, the keyboard, and how the Inbox gets your attention when
+ * an agent asks: desktop notifications and the sound. How it looks is
+ * Settings → Appearance (components/AppearanceSettings.tsx).
  */
 function GeneralSection({
   settings,
@@ -289,13 +252,6 @@ function GeneralSection({
   onTestNotification?: () => Promise<TestResult>;
   sound?: InboxSound;
 }) {
-  const { mode, choose } = useInboxTheme();
-  const textSize = useInboxTextSize();
-  // Null from an Inbox that predates the setting: no row.
-  const favicon = useInboxFavicon();
-  // Null from a settings model without it: no row. Never on a phone, which always shows one thread.
-  const splitView = splitViewSetting(settings);
-  const phone = usePhone();
   const notificationsOn = settings.notifications.enabled && permission === 'granted';
   const status = notifyStatusKind(settings.notifications.enabled, permission);
   const browser = browserName();
@@ -328,111 +284,6 @@ function GeneralSection({
           </div>
         </section>
       )}
-      <section className="ib-sgroup" data-settings-theme={mode} aria-labelledby="ib-g-appearance">
-        <h2 id="ib-g-appearance">Appearance</h2>
-        <div className="ib-card">
-          <div className="ib-prow">
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-theme-label">
-                Theme
-              </span>
-              <span className="ib-desc">
-                Also plan review, code review and annotate.
-              </span>
-            </span>
-            <span className="ib-ctl">
-              <span className="ib-seg" role="radiogroup" aria-labelledby="ib-theme-label">
-                {THEME_CHOICES.map((choice) => (
-                  <label key={choice.id} className="ib-seg-o" data-on={mode === choice.id ? '' : undefined}>
-                    <input type="radio" name="ib-theme" value={choice.id} checked={mode === choice.id} onChange={() => choose(choice.id)} />
-                    <Icon name={choice.icon} size={14} />
-                    {choice.label}
-                  </label>
-                ))}
-              </span>
-            </span>
-          </div>
-          <div className="ib-prow" data-settings-text-size={textSize}>
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-text-size-label">
-                Text size
-              </span>
-              <span className="ib-desc">{textSize === 14 ? 'The default. Applies to the whole Inbox.' : 'Applies to the whole Inbox; 14 is the default.'}</span>
-            </span>
-            <span className="ib-ctl">
-              <span className="ib-seg" role="radiogroup" aria-labelledby="ib-text-size-label">
-                {INBOX_TEXT_SIZES.map((size) => (
-                  <label key={size} className="ib-seg-o" data-on={textSize === size ? '' : undefined}>
-                    <input
-                      type="radio"
-                      name="ib-text-size"
-                      value={size}
-                      checked={textSize === size}
-                      aria-label={`${size} px`}
-                      onChange={() => void chooseTextSize(size)}
-                    />
-                    {size}
-                  </label>
-                ))}
-              </span>
-            </span>
-          </div>
-          {/* The sidebar's layout (approval "inbox-sidebar-customize"): the keyboard's way to the Customize panel, and the phone's. */}
-          <div className="ib-prow" data-settings-sidebar="">
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-sidebar-label">
-                Sidebar
-              </span>
-              <span className="ib-desc">What shows, and where. Also from a right-click on the sidebar.</span>
-            </span>
-            <span className="ib-ctl">
-              <button
-                type="button"
-                className="ib-btn"
-                aria-describedby="ib-sidebar-label"
-                aria-haspopup="dialog"
-                onClick={(event) => openSidebarCustomizer(event.currentTarget)}
-                data-settings-customize-sidebar=""
-              >
-                Customize…
-              </button>
-            </span>
-          </div>
-          {splitView && !phone && <SplitViewRow saved={splitView.on} />}
-          {/* Agent status (agents/agentStatus.ts, owner 2026-11-18): every agent's mark; the ⋮ menu has the same switch. */}
-          <AgentStatusRow />
-          {/* Annotation minimap (data/contentsDots.ts, owner 2026-11-21): the contents rail's comments as dots; the rail itself stays. A phone has no rail. */}
-          {!phone && <ContentsDotsRow />}
-          <PaletteRow />
-          {favicon && (
-            <div className="ib-prow" data-settings-favicon={favicon}>
-              <span className="ib-txt">
-                <span className="ib-l" id="ib-favicon-label">
-                  Favicon
-                </span>
-                <span className="ib-desc">The icon on this tab and on the installed app. Also plan review, code review and annotate.</span>
-              </span>
-              <span className="ib-ctl">
-                <span className="ib-seg" role="radiogroup" aria-labelledby="ib-favicon-label">
-                  {FAVICON_STYLE_CHOICES.map((choice) => (
-                    <label key={choice.id} className="ib-seg-o" data-on={favicon === choice.id ? '' : undefined}>
-                      <input
-                        type="radio"
-                        name="ib-favicon"
-                        value={choice.id}
-                        checked={favicon === choice.id}
-                        onChange={() => void chooseFavicon(choice.id)}
-                      />
-                      <img src={faviconDataUrl(choice.id)} alt="" width={16} height={16} className="ib-favicon-o" />
-                      {choice.label}
-                    </label>
-                  ))}
-                </span>
-              </span>
-            </div>
-          )}
-        </div>
-      </section>
       <KeyboardSettings />
       <section className="ib-sgroup" data-settings-notifications="" aria-labelledby="ib-g-attention">
         <h2 id="ib-g-attention">When an agent sends you something</h2>
@@ -548,7 +399,7 @@ export const SYSTEM_SETTINGS_ROW_VISIBLE: boolean = INBOX_SYSTEM_SWITCH_SHOWN;
  * Routines, Code review. Then the
  * Experimental group ("Experimental just needs to be within Capabilities,
  * under the main list"): Grid (off unless turned on, locked while
- * PLANNOTATOR_EXPERIMENTAL decides), Bro mode, Float reply drafts.
+ * PLANNOTATOR_EXPERIMENTAL decides), Swarm (the same), Bro mode, Float reply drafts.
  */
 function CapabilitiesSection({
   board,
@@ -603,7 +454,7 @@ function CapabilitiesSection({
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
   experimental: InboxExperimentalSettings | null;
-  onToggleExperimental?: (next: boolean, feature?: 'grid') => void;
+  onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** The Experimental group's heading, where `#settings/experimental` lands. */
   experimentalHeading: RefObject<HTMLHeadingElement | null>;
   /** Full Inbox and its switch (FullInboxRow.tsx): while it is off (code review only), no Code review, Board, Checklist or Routines row. */
@@ -655,7 +506,7 @@ function CapabilitiesSection({
                     Checklist
                   </span>
                   <span className="ib-desc">
-                    Your agents' plan for the work in a thread as a checklist, one step per line, under a button at the thread's foot. Off, agents are not offered a checklist and none shows; every checklist is kept. Agents pick this up in their next session.
+                    Your agents' plan for the work in a thread as a checklist, one step per line, under a button at the thread's foot. Off, no checklist shows; agents still keep theirs.
                   </span>
                 </span>
                 <span className="ib-ctl">
@@ -745,7 +596,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(gridRow || broRow || floatRow) && (
+      {(gridRow || ((experimental?.swarm || experimental?.thread_pane) && onToggleExperimental) || broRow || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -766,6 +617,8 @@ function CapabilitiesSection({
                 </span>
               </div>
             )}
+            <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {broRow && (
               <div className="ib-prow" data-settings-bro="">
                 <span className="ib-txt">
@@ -975,7 +828,8 @@ function StoreTable({
 }
 
 const LEDE: Record<SettingsSection, string> = {
-  general: 'How the Inbox looks, and how it gets your attention.',
+  general: 'How the Inbox gets your attention.',
+  appearance: 'How the Inbox looks.',
   // Rows draws its own lede, with Undo and Reset beside it (RowsSettings.tsx).
   rows: '',
   reviews: 'How a review reads, here and in code review. A change made in either holds in both.',
@@ -996,7 +850,7 @@ const LEDE: Record<SettingsSection, string> = {
 /**
  * Settings (design of record `.product/approved/inbox-settings-tabs/`,
  * Workspaces' SettingsFrame in the Inbox's scale): a focused page with
- * "← Inbox" on top, a section nav (General, Agents, Prompts, Devices,
+ * "← Inbox" on top, a section nav (General, Appearance, Agents, Prompts, Devices,
  * Capabilities, Archived, Storage, About) and one
  * section per page at `#settings/<section>`. On a phone, a list of the
  * sections, then one
@@ -1091,9 +945,7 @@ export function SettingsPage(props: SettingsPageProps) {
   if (props.landOnExperimental && !landAsked.current) landing.current = true;
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
-  const experimentalShown =
-    section === 'capabilities' &&
-    ((!!settings?.experimental?.grid && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -1153,7 +1005,9 @@ export function SettingsPage(props: SettingsPageProps) {
   const value = (id: SettingsSection): string => {
     if (!settings) return '';
     switch (id) {
-      case 'general': {
+      case 'general':
+        return '';
+      case 'appearance': {
         const modeLabel = mode === 'system' ? 'Match system' : mode === 'light' ? 'Light' : 'Dark';
         // The palette on screen, unless both halves are still the default one.
         const shownPalette = palettes.pair[palettes.shown];
@@ -1195,7 +1049,7 @@ export function SettingsPage(props: SettingsPageProps) {
         return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }
@@ -1220,8 +1074,11 @@ export function SettingsPage(props: SettingsPageProps) {
           />
         );
         break;
+      case 'appearance':
+        body = <AppearanceSection settings={settings} />;
+        break;
       case 'rows':
-        body = <RowsSection phone={phone} onGeneral={() => onSection?.('general')} {...props.rowsPreview} />;
+        body = <RowsSection phone={phone} onAppearance={() => onSection?.('appearance')} {...props.rowsPreview} />;
         break;
       case 'reviews':
         body = <ReviewsSection phone={phone} />;
@@ -1264,7 +1121,7 @@ export function SettingsPage(props: SettingsPageProps) {
         );
         break;
       case 'machines':
-        body = <MachinesSection machines={machines} onChanged={() => props.onMachinesChanged?.()} onMachineUpdate={props.onMachineUpdate} />;
+        body = <MachinesSection machines={machines} onChanged={() => props.onMachinesChanged?.()} onMachineUpdate={props.onMachineUpdate} cookieHost={settings?.cookie_host ?? null} />;
         break;
       case 'archived':
         body = archived ?? (

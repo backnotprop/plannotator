@@ -8,22 +8,18 @@ public enum TakeBackRule {
   /// `TAKE_BACK_LABEL`.
   public static let label = "Take back"
 
-  /// `carriesAnswers`: a reply that sent answers (to questions or action items) is never taken back.
-  static func carriesAnswers(_ message: InboxMessageWire, in messages: [InboxMessageWire]) -> Bool {
-    messages.contains { other in ((other.questions ?? []) + (other.actions ?? [])).contains { $0.sentReplyId == message.id.rawValue } }
-  }
-
   /// The Inbox writes `delivery` only once the agent has the message: any `delivery` is one, as the window reads it.
   static func delivered(_ delivery: InboxDelivery?) -> Bool { delivery != nil }
 
   /// `takeBackOffered`: the person's own message, which no agent has (not delivered, not read by one, no tagged agent
-  /// has it), and which is words and files only. A thread's first message only when it is the only one.
+  /// has it), and which sent no review comments (answers and action item marks go back onto their cards as unsent
+  /// picks). A thread's first message only when it is the only one.
   public static func offered(_ message: InboxMessageWire, in messages: [InboxMessageWire]) -> Bool {
     guard message.author.kind == .person, !delivered(message.delivery), message.takenBackAt == nil, message.readByAgent == nil, message.launch == nil, message.handoff == nil, message.reviewVerdict == nil else { return false }
     if let note = message.ackOf, !note.isEmpty { return false }
     if message.tidy != nil || !(message.setAside ?? []).isEmpty || !(message.reopened ?? []).isEmpty || !(message.reask ?? []).isEmpty { return false }
     if (message.tags ?? []).contains(where: { delivered($0.delivery) || $0.readAt != nil }) { return false }
-    if (message.sentAnnotations ?? 0) > 0 || carriesAnswers(message, in: messages) { return false }
+    if (message.sentAnnotations ?? 0) > 0 { return false }
     return message.id.rawValue != message.threadId.rawValue || messages.count == 1
   }
 

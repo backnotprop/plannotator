@@ -68,6 +68,9 @@ import {
   INBOX_T3_HOST,
   INBOX_T3_NAME,
   INBOX_T3_THREAD_ENV,
+  INBOX_VIBE_HOST,
+  INBOX_VIBE_NAME,
+  INBOX_VIBE_SESSION_ENV,
   INBOX_WAKING_HOSTS,
   codexThreadOfCall,
   inboxId,
@@ -125,6 +128,8 @@ export interface InboxHostSession {
  * `isT3ThreadId`); then
  * `PI_SESSION_ID`, which Pi sets on each bash tool call; then
  * `CODEX_THREAD_ID`, which Codex sets in the commands its shell runs; Qwen's;
+ * `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
  * `plannotator inbox call`). Anything
@@ -164,6 +169,8 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isQwenSessionId(qwen)) return { host: INBOX_QWEN_HOST, session: qwen, name: INBOX_QWEN_NAME };
   const muse = env[INBOX_MUSE_SESSION_ENV];
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
+  const vibe = env[INBOX_VIBE_SESSION_ENV];
+  if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
   // DeepSeek Harness sets DSH_SESSION_ID with DSH_SHELL=1 in every model shell. Only there: the person's own
   // terminal in DSH Web gets DSH_SESSION_ID without DSH_SHELL, and whatever runs in it is not that session.
   // Last, and only when no other agent's marker is there: every process started from a DSH shell inherits
@@ -453,6 +460,7 @@ export interface InboxMcpShimOptions {
    * starts or reaches the Inbox.
    */
   t3EntryIdle?: boolean;
+  startOff?: boolean;
   /**
    * Whether an agy print run (`agy -p`) is above this process (`agyPrintRunAbove`), asked once, at the first call
    * from an Antigravity CLI conversation (`markAgyPrintRun`). Absent: never.
@@ -561,6 +569,7 @@ export function markAgyPrintRun(message: JsonRpc, printRun: (() => boolean) | un
 /** What a request other than initialize, tools/list and ping gets from a shim with no tools. */
 export const INBOX_ASK_AI_CHILD_REFUSAL = "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.";
 export const INBOX_T3_ENTRY_REFUSAL = "This plannotator-inbox entry (plannotator inbox mcp --t3) lists its tools only inside a T3 Code thread.";
+const METHOD_NOT_FOUND = "Method not found";
 
 /**
  * An entry added with `--t3` that runs outside a T3 Code thread: no
@@ -640,6 +649,11 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       write(rpcError(null, "Parse error", -32700));
       return;
     }
+    if (options.startOff) {
+      const reply = toolessReply(message, METHOD_NOT_FOUND);
+      if (reply) write(reply);
+      return;
+    }
     // Until the person turns the Inbox on here (turned-on.ts): no tools, and a call gets the one line.
     const off = !options.askAiChild && !options.t3EntryIdle && !isInboxTurnedOn(options.dataDir);
     if (options.askAiChild || options.t3EntryIdle || off) {
@@ -681,8 +695,13 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       Accept: "application/json, text/event-stream",
     };
     const envelopeVersion = (outgoing.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
-    if (typeof envelopeVersion === "string") headers["MCP-Protocol-Version"] = envelopeVersion;
-    else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
+    if (typeof envelopeVersion === "string") {
+      headers["MCP-Protocol-Version"] = envelopeVersion;
+      if (isRequest) {
+        headers["Mcp-Method"] = outgoing.method!;
+        if (outgoing.method === "tools/call" && typeof outgoing.params?.name === "string") headers["Mcp-Name"] = outgoing.params.name;
+      }
+    } else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
 
     let response: Response;
     try {

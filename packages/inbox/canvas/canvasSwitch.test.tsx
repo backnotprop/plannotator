@@ -18,6 +18,7 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from '../api';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadCanvas } from './useThreadCanvas';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { useThreadCanvas } = (hasDom ? await import('./useThreadCanvas') : {}) as typeof import('./useThreadCanvas');
@@ -161,9 +162,9 @@ describe("a thread's canvas in the window", () => {
     document.body.innerHTML = ['msg_A1', 'msg_B2'].map((id) => `<section class="ib-pane" data-thread-id="${id}"><button data-reply-plus>+</button></section>`).join('');
     const gone = document.createElement('div');
     focusBack(gone, 'msg_B2');
-    expect(document.activeElement).toBe(document.querySelector('[data-thread-id="msg_B2"] [data-reply-plus]'));
+    expectFocusOn(document.querySelector('[data-thread-id="msg_B2"] [data-reply-plus]'), "msg_B2's +");
     focusBack(gone, 'msg_A1');
-    expect(document.activeElement).toBe(document.querySelector('[data-thread-id="msg_A1"] [data-reply-plus]'));
+    expectFocusOn(document.querySelector('[data-thread-id="msg_A1"] [data-reply-plus]'), "msg_A1's +");
   });
 
   test.skipIf(!hasDom)("a linked computer's thread: + → Canvas when that computer says `canvas`, none from an older one", async () => {

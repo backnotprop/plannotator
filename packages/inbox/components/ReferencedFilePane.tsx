@@ -9,7 +9,8 @@
  * commented, counted and sent like any attachment. A file the message already carries opens as that attachment.
  */
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
-import { diagramAsk } from '../ask/sideSource';
+import { diagramPartActions } from '../ask/diagramPartActions';
+import { useSideButton } from '../ask/sideButton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
@@ -192,8 +193,10 @@ function ReferencedFile({
   // A PR's version is shown: a comment attaches this computer's file, so it is taken only where that is the same text.
   const writes = !inspect && source.writes && !(found?.pull && !found.local_matches);
   // Drawn as an attachment of that kind is (inboxViewKind): a log or data file as code, with its lines and their
-  // numbers, so a comment made here anchors the same way once it is attached.
-  const kind = found ? inboxViewKind(found.kind, found.name) : null;
+  // numbers, so a comment made here anchors the same way once it is attached. A drawing opened at a line (an agent's
+  // `flow.excalidraw:52`) opens on that line in its code view.
+  const drawn = found ? inboxViewKind(found.kind, found.name, found.contents ?? '') : null;
+  const kind = drawn === 'excalidraw' && fileRef.line ? 'code' : drawn;
   const folder = folderOfPath(view?.path ?? fileRef.path);
   const openFromDoc = useCallback((href: string) => onOpen({ messageId: fileRef.messageId, path: joinPath(folder, href.replace(/[?#].*$/s, '')) }), [onOpen, fileRef.messageId, folder]);
 
@@ -290,7 +293,7 @@ function ReferencedFile({
               )}
             </div>
           )}
-          {found && found.contents !== undefined && (kind === 'markdown' || kind === 'text' || kind === 'plannotator-diagram') && (
+          {found && found.contents !== undefined && (kind === 'markdown' || kind === 'text' || kind === 'plannotator-diagram' || kind === 'excalidraw') && (
             <RefDocument key={key} text={found.contents} name={name} origin={found} kind={kind} scope={scope} folder={folder} onOpenLink={openFromDoc} onOpenDiagramFile={ref => onOpen({ messageId: fileRef.messageId, path: ref.path, from: 'root', line: ref.start, lineEnd: ref.end })} onComment={writes ? save : undefined} />
           )}
           {found && found.contents !== undefined && (kind === 'code' || kind === 'mermaid' || kind === 'graphviz') && (
@@ -361,7 +364,7 @@ function ReferencedFile({
               )}
             </InboxFileSourceProvider>
           )}
-          {found && (found.tooLarge || (kind !== null && !['markdown', 'text', 'code', 'mermaid', 'graphviz', 'plannotator-diagram', 'html', 'image', 'video'].includes(kind))) && (
+          {found && (found.tooLarge || (kind !== null && !['markdown', 'text', 'code', 'mermaid', 'graphviz', 'plannotator-diagram', 'excalidraw', 'html', 'image', 'video'].includes(kind))) && (
             <div className="ib-refmissing" role="status" data-ref-missing="kind">
               <span className="ib-refmissing-ic">
                 <Icon name="doc" size={22} />
@@ -390,7 +393,7 @@ function RefDocument({
 }: {
   text: string;
   name: string;
-  kind: 'markdown' | 'text' | 'plannotator-diagram';
+  kind: 'markdown' | 'text' | 'plannotator-diagram' | 'excalidraw';
   origin: Extract<ReferencedFileView, { found: true }>;
   scope: ReferencedFileScope;
   folder: string;
@@ -400,7 +403,8 @@ function RefDocument({
 }) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const viewer = useRef<ViewerHandle>(null);
-  const { side, reply } = useDiagramQuestionRoutes(scope.message);
+  const { side, quote } = useDiagramQuestionRoutes(scope.message);
+  const sideButton = useSideButton();
   const blocks = useMemo(() => attachmentBlocks(kind, text, name), [kind, text, name]);
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
@@ -426,11 +430,11 @@ function RefDocument({
             selectedAnnotationId={null}
             resolveLocalLink={resolveLocalLink}
             onOpenDiagramFile={onOpenDiagramFile}
-            onAskDiagramAI={diagramAsk(scope.message, () => [
+            diagramPartActions={diagramPartActions([
               `Diagram file: ${origin.path}`, `Message: ${scope.message}`,
               origin.pull ? `Version: ${origin.pull.label} (${origin.pull.url})` : 'Version: referenced checkout',
               origin.attachment_id && `Attachment: ${origin.attachment_id}`,
-            ].filter(Boolean).join('\n'), side, reply)}
+            ].filter(Boolean).join('\n'), { quote, side, sideButton })}
             questionDecisionLines={false}
             stickyActions={false}
             disableCodePathValidation
