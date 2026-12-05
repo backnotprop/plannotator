@@ -1115,6 +1115,14 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-lbody > .ib-group > .ib-rw { content-visibility: auto; contain-intrinsic-size: auto none auto 50px; overflow-clip-margin: 48px; }
 .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow) { contain-intrinsic-size: auto none auto 84px; }
 .ib-lbody > .ib-group > .ib-mrow { content-visibility: auto; contain-intrinsic-size: auto none auto 66px; overflow-clip-margin: 48px; }
+/* On iPhone and iPad (the only browsers that support -webkit-touch-callout) every row is drawn all the time:
+   there, rows scrolled past and then scrolled back into view could stay blank until something redrew them.
+   Same selectors as the two rules above, and later in the file, so this wins. With the rows drawn, the
+   contain-intrinsic-size estimates and the clip margin above do nothing. contentVisibilityIos.test.ts keeps
+   every row rule that turns the skip on covered here. */
+@supports (-webkit-touch-callout: none) {
+  .ib-lbody > .ib-group > .ib-rw, .ib-lbody > .ib-group > .ib-mrow { content-visibility: visible; }
+}
 .ib-band { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; background: var(--ib-band); font-size: var(--ib-fs-13, 13px); font-weight: 600; width: 100%; text-align: left; }
 .ib-group + .ib-group { margin-top: 12px; }
 .ib-band .ib-n { font-weight: 500; color: var(--muted-foreground); }
