@@ -1233,17 +1233,17 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(text).toContain(`event: reactions\ndata: ${JSON.stringify({ reactions: [{ emoji: "🚀" }], rev: 1 })}`);
       expect(text).toContain(`event: reactions\ndata: ${JSON.stringify({ reactions: [{ emoji: "🚀", label: "Ship it" }, { emoji: "🎉" }], rev: 4 })}`);
 
-      // Refused: not an emoji, 👍 (the tray's first), and a sixth emoji. Nothing changes.
+      // Refused: not an emoji, 👍 (the tray's first), and a ninth emoji. Nothing changes.
       for (const bad of [{ op: "add", emoji: "ok" }, { op: "add", emoji: "👍" }, { op: "rename", emoji: "🚀" }, { op: "change", emoji: "🚀" }]) {
         const refused = await change(bad);
         expect(refused.status).toBe(422);
         expect((await refused.json()).code).toBe("validation_error");
       }
-      for (const emoji of ["🧪", "👀", "❤️"]) expect((await change({ op: "add", emoji })).status).toBe(200);
+      for (const emoji of ["🧪", "👀", "❤️", "✨", "🎯", "🔥"]) expect((await change({ op: "add", emoji })).status).toBe(200);
       const full = await change({ op: "add", emoji: "🌮" });
       expect(full.status).toBe(422);
-      expect(await settings()).toMatchObject({ reactions_rev: 7 });
-      expect((await (await change({ op: "remove", emoji: "🚀" })).json()).reactions).toEqual([{ emoji: "🎉" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "❤️" }]);
+      expect(await settings()).toMatchObject({ reactions_rev: 10 });
+      expect((await (await change({ op: "remove", emoji: "🚀" })).json()).reactions).toEqual([{ emoji: "🎉" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "❤️" }, { emoji: "✨" }, { emoji: "🎯" }, { emoji: "🔥" }]);
 
       // A skill on a saved emoji (approval "inbox-reactions-every-message"): saved, read back, kept by a rename, '' takes it away.
       expect((await (await change({ op: "skill", emoji: "🧪", skill: "review-recheck" })).json()).reactions[1]).toEqual({ emoji: "🧪", skill: "review-recheck" });

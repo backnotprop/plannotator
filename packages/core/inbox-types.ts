@@ -3005,7 +3005,7 @@ export function isInboxReactionSkill(value: unknown): value is string {
 }
 
 /** How many emoji the tray saves: there is always one free + until this many are saved. */
-export const INBOX_SAVED_REACTIONS_MAX = 5;
+export const INBOX_SAVED_REACTIONS_MAX = 8;
 /** The longest name a saved emoji takes, in characters. */
 export const INBOX_REACTION_LABEL_MAX = 24;
 

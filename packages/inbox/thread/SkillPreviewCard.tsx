@@ -1,8 +1,8 @@
 /**
  * A skill emoji's card (approval "inbox-reactions-every-message", item 7): the pointer (or keyboard focus) on a skill
  * emoji in the face's strip, the tray or the menu shows what pressing it sends. One card for the whole thread pane.
- * It opens to the LEFT of the strip, tray or menu, its top in line with theirs, and goes to the right only when the
- * left has no room (Base UI's collision flip, measured only while the card is open). It takes no pointer and no focus.
+ * It opens ABOVE the strip, tray or menu (never covering neighboring emojis in the row), flipping below only when the
+ * top has no room (Base UI's collision flip, measured only while the card is open). It takes no pointer and no focus.
  */
 import { useEffect, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -27,7 +27,7 @@ export function SkillPreviewCard({ container }: { container: HTMLElement | null 
   return (
     <Popover.Root open={open} modal={false}>
       <Popover.Portal container={container ?? undefined}>
-        <Popover.Positioner className="ib-skcard-pos" anchor={at?.anchor} side="left" align="start" sideOffset={8} collisionPadding={8}>
+        <Popover.Positioner className="ib-skcard-pos" anchor={at?.anchor} side="top" align="center" sideOffset={8} collisionPadding={8}>
           <Popover.Popup className="ib-skcard" data-skill-preview={skill ?? ''} initialFocus={false} finalFocus={false} aria-hidden="true">
             {at && (
               <>

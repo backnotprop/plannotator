@@ -42,7 +42,7 @@ function cellWords(reaction: InboxReaction | null): { tip: string | undefined; s
   return { tip: reaction.label || undefined, said: reaction.label ? `${reaction.emoji} ${reaction.label}` : reaction.emoji };
 }
 
-/** The handlers that show a skill emoji's card beside `container` (its top in line with theirs), and hide it. */
+/** The handlers that show a skill emoji's card above `container`, and hide it. */
 export function previewHandlers(
   reaction: InboxReaction | null,
   agent: string,

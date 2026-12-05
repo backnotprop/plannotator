@@ -13303,15 +13303,15 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-emrow[data-skills-only] .ib-emrow-c { flex: 0 0 auto; min-width: 44px; }
 /* A skill emoji's card: to the left of the strip, tray or menu. */
 .ib-skcard-pos { z-index: 90; pointer-events: none; }
-.ib-skcard { width: 290px; padding: 14px 16px 12px; border-radius: 14px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); font-size: var(--ib-fs-13, 13px); outline: none; transition: opacity 120ms ease-out; }
+.ib-skcard { width: min(272px, calc(100vw - 16px)); padding: 10px 12px 9px; border-radius: 12px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); font-size: var(--ib-fs-13, 13px); outline: none; transition: opacity 120ms ease-out; }
 .ib-skcard[data-starting-style], .ib-skcard[data-ending-style] { opacity: 0; }
-.ib-skcard-head { display: flex; align-items: baseline; gap: 8px; }
-.ib-skcard-e { font-size: var(--ib-fs-20, 20px); line-height: 1; }
+.ib-skcard-head { display: flex; align-items: baseline; gap: 6px; }
+.ib-skcard-e { font-size: var(--ib-fs-18, 18px); line-height: 1; }
 .ib-skcard-name { font-weight: 650; }
 .ib-skcard-slash { font-family: var(--font-mono, ui-monospace, monospace); color: var(--primary); }
-.ib-skcard-desc { margin: 8px 0 0; font-weight: 550; }
-.ib-skcard-body { margin: 6px 0 0; color: var(--muted-foreground); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
-.ib-skcard-foot { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
+.ib-skcard-desc { margin: 6px 0 0; font-weight: 550; }
+.ib-skcard-body { margin: 4px 0 0; color: var(--muted-foreground); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ib-skcard-foot { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox .ib-rface, .ib-skcard, .ib-rstrip-c[data-tip]::after { transition: none; }
   .pn-inbox .ib-rstrip { animation: none; }

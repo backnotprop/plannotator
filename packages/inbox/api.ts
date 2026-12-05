@@ -364,7 +364,7 @@ export interface SettingsModel {
    * 'yellow' or 'totman' (shown as Face). Absent from an older Inbox.
    */
   favicon?: FaviconStyle;
-  /** The reaction tray's saved emoji (config.json `inboxReactions`): up to 5, in the order saved. Absent from an older Inbox. */
+  /** The reaction tray's saved emoji (config.json `inboxReactions`): up to 8, in the order saved. Absent from an older Inbox. */
   reactions?: InboxReaction[];
   /** How many times `reactions` was saved (config.json `inboxReactionsRev`): a window takes a list only when it is newer. */
   reactions_rev?: number;
