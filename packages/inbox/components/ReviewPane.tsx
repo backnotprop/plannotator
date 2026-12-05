@@ -259,6 +259,8 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
   const [reveal, setReveal] = useState<{ path: string; token: number } | null>(null);
   // A jump to a chapter unfolds it (GuideView), also a chapter with no file to reveal.
   const [chapterJump, setChapterJump] = useState<{ index: number; token: number } | null>(null);
+  // J past the last open file and K before the first unfold a folded chapter through it (ReviewKeys).
+  const openChapter = useCallback((index: number) => setChapterJump((was) => ({ index, token: (was?.token ?? 0) + 1 })), []);
   const [current, setCurrent] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -971,7 +973,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
             // The reader is a chunk loaded on first use: one that cannot arrive says so here (ReaderPart).
             <div ref={contentRef}>
             <ReaderPart diff={snapshot.review.rawPatch} images={images}>
-              <ReviewKeysHere diff={snapshot.review.rawPatch} viewed={!!viewedProp} />
+              <ReviewKeysHere diff={snapshot.review.rawPatch} viewed={!!viewedProp} onOpenChapter={openChapter} />
               <OpenInCodeSpans scope={{ thread: thread.thread_id, message: message.id }} on={codeReview}>
               <ContextNotesProvider api={noteRows.api}>
               <GuideReader
