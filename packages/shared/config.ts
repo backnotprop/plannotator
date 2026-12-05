@@ -426,7 +426,8 @@ export interface PlannotatorConfig {
    * The Plannotator Inbox's browser notifications, set from the Inbox page
    * (its one-time ask and its Settings), kept here rather than in the page's
    * localStorage so they survive the Inbox moving to another port (another
-   * origin). `enabled`: notify at all (unset: on). `dismissed`: the person answered the ask with "Not now". `allowedOrigin`:
+   * origin). `enabled` / `dismissed` are settings (config.json); `allowedOrigin`
+   * is machine state (state.json). `enabled`: notify at all (unset: on). `dismissed`: the person answered the ask with "Not now". `allowedOrigin`:
    * the page origin where the person last turned them on, so a page on a new
    * port asks again with "The Inbox moved to a new address".
    */
@@ -1240,11 +1241,14 @@ function getStatePath(): string {
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
   "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
-  "inboxNoteSectionsKept", "inboxSidebarConnectOff",
+  "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
-/** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`). */
-const MACHINE_STATE_FIELDS: Readonly<Record<string, readonly string[]>> = { inboxSound: ["dialogDueFor", "dialogShownFor"] };
+/** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`, `inboxNotifications.enabled` / `dismissed`). */
+const MACHINE_STATE_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  inboxSound: ["dialogDueFor", "dialogShownFor"],
+  inboxNotifications: ["allowedOrigin"],
+};
 
 function pickFields(value: Record<string, unknown>, fields: readonly string[], keep: boolean): Record<string, unknown> | undefined {
   return withoutUndefined(Object.fromEntries(Object.entries(value).filter(([field]) => fields.includes(field) === keep)));
@@ -1361,6 +1365,7 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | launch                                  | stamps per campaign: shown anywhere stays shown                         |
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
+ * | inboxCloudflareAccess                   | state.json wins (one machine's tunnel/app/zone)                         |
  */
 function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState: unknown): unknown {
   const a = plainRecord(fromConfig);
@@ -1375,6 +1380,9 @@ function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState
     const va = recordVersion(a, none);
     const vb = recordVersion(b, none);
     if (va !== undefined && vb !== undefined && va !== vb) return va > vb ? a : b;
+  }
+  if (key === "inboxCloudflareAccess") {
+    return Object.keys(b).length > 0 ? b : a;
   }
   const merged = mergeStamps(a, b) as Record<string, unknown>;
   if (key === "inboxTour") merged.notify_again = b.notify_again;
@@ -1412,17 +1420,35 @@ function soundDialog(fromConfig: Record<string, unknown>, fromState: Record<stri
   return order > 0 ? { dialogDueFor: due } : { dialogShownFor: shown };
 }
 
+/**
+ * One key's machine-state fields from both files.
+ * `inboxSound`: soundDialog compares version strings.
+ * Other keys (e.g. `inboxNotifications.allowedOrigin`): state.json's field wins, falling back to config.json's.
+ */
+function mergeMachineFields(key: string, fromConfig: Record<string, unknown>, fromState: Record<string, unknown>): Record<string, unknown> {
+  if (key === "inboxSound") return soundDialog(fromConfig, fromState);
+  return withoutUndefined({ ...fromConfig, ...fromState }) ?? {};
+}
+
 /** config.json's settings with state.json's machine state merged in (mergeMachineRecord). */
 function withMachineState(config: Record<string, unknown>, state: Record<string, unknown>): PlannotatorConfig {
   const merged: Record<string, unknown> = { ...config };
   for (const key of MACHINE_STATE_KEYS) {
+    // An explicit local removal must not revive another machine's legacy tunnel.
+    if (key === "inboxCloudflareAccess" && state[key] === null) {
+      delete merged[key];
+      continue;
+    }
     if (state[key] !== undefined) merged[key] = config[key] === undefined ? state[key] : mergeMachineRecord(key, config[key], state[key]);
   }
   for (const [key, fields] of Object.entries(MACHINE_STATE_FIELDS)) {
     const saved = plainRecord(state[key]);
     if (!saved) continue;
     const kept = plainRecord(config[key]) ?? {};
-    merged[key] = withoutUndefined({ ...pickFields(kept, fields, false), ...soundDialog(pickFields(kept, fields, true) ?? {}, saved) });
+    merged[key] = withoutUndefined({
+      ...pickFields(kept, fields, false),
+      ...mergeMachineFields(key, pickFields(kept, fields, true) ?? {}, saved),
+    });
   }
   return merged as PlannotatorConfig;
 }
@@ -1916,8 +1942,12 @@ function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: Plannot
     for (const key of MACHINE_STATE_KEYS) {
       if (!(key in partial)) continue;
       stateNamed = true;
-      state[key] = (partial as Record<string, unknown>)[key];
-      merged[key] = (current as Record<string, unknown>)[key];
+      const value = (partial as Record<string, unknown>)[key];
+      // Cloudflare Access removed: its tunnel, app and DNS records are gone from the account, so a copy in
+      // config.json names deleted resources and goes too (older versions reading config.json then see it off).
+      const cfRemoved = key === "inboxCloudflareAccess" && value === undefined;
+      state[key] = cfRemoved ? null : value;
+      merged[key] = cfRemoved ? undefined : (current as Record<string, unknown>)[key];
     }
     for (const [key, fields] of Object.entries(MACHINE_STATE_FIELDS)) {
       if (!(key in partial)) continue;
@@ -1925,6 +1955,8 @@ function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: Plannot
       const par = (partial as Record<string, unknown>)[key];
       const cur = plainRecord((current as Record<string, unknown>)[key]);
       const parFields = plainRecord(par);
+      // The saved record replaces state.json's fields, as it replaces config.json's settings: every writer saves from
+      // loadConfig's merged view, and a field it leaves out is dropped (the sound dialog's claim drops `dialogDueFor`).
       state[key] = parFields && pickFields(parFields, fields, true);
       if (parFields || par === undefined) {
         // The settings fields from the save, each in its place; config.json's own dialog fields kept.

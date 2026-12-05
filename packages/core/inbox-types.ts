@@ -3349,6 +3349,8 @@ export interface InboxConnectReport {
   skipped?: "env" | "sandbox";
   /** Connected by this run. */
   added: InboxAgentId[];
+  /** Whose entry Plannotator added earlier this run rewrote to its current command (the binary moved, another install). */
+  updated?: InboxAgentId[];
   /** Already reached the Inbox before this run (found, or connected earlier). */
   already: InboxAgentId[];
   /** Could not be connected; nothing was changed. Tried again at the next run. */

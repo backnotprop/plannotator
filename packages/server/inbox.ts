@@ -883,9 +883,11 @@ export interface InboxServer {
   /**
    * Connect the agents on this computer (inbox-agents.ts): what
    * `plannotator inbox` runs, here or over `/api/inbox/control/connect`. One
-   * run at a time; a call while one runs gets that run's report.
+   * run at a time; a call while one runs gets that run's report. `except`:
+   * agents left alone; when the call or the run going has some, the call
+   * waits for that run, then runs its own.
    */
-  connectAgents: () => Promise<InboxConnectReport>;
+  connectAgents: (except?: readonly InboxAgentId[]) => Promise<InboxConnectReport>;
   /** The search index (built on the first search): tests and the benchmark read its build stats. */
   search: InboxSearchIndex;
   /** The background capture of images messages show (inbox-message-images.ts): tests wait on its `idle`. */
@@ -2834,6 +2836,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { note_text: shared, note_texts: own };
   };
   let connecting: Promise<InboxConnectReport> | null = null;
+  /** The run going leaves some agents alone (`except`), so a call that wants every agent connected does not share it. */
+  let connectingExcept = false;
   // The Inbox's stop ends a run still going: its agent CLIs are killed, never left running.
   const connectStop = new AbortController();
   // The note in each connected agent's instructions, written by itself for the agents proven to load it
@@ -2863,8 +2867,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // At every start: the notes are made to match the mode (retried until they do), then the automatic add.
   void agentNotes.sync();
   void autoNotes();
-  const connectAgents = (): Promise<InboxConnectReport> => {
-    connecting ??= connectInboxAgents({ dataDir, selfCommand, environment: agentEnvironment, signal: connectStop.signal, version })
+  const connectAgents = async (except: readonly InboxAgentId[] = []): Promise<InboxConnectReport> => {
+    // A call shares a run going only when neither leaves agents alone: a run going may reach the agents this call
+    // leaves alone, and a run that leaves some alone would not connect them for a call that wants every one.
+    while (connecting && (except.length > 0 || connectingExcept)) await connecting.catch(() => null);
+    if (!connecting) connectingExcept = except.length > 0;
+    connecting ??= connectInboxAgents({ dataDir, selfCommand, environment: agentEnvironment, signal: connectStop.signal, version, ...(except.length > 0 ? { except } : {}) })
       .then(async (report) => {
         await autoNotes();
         return report;
@@ -3106,7 +3114,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     if (validateOnly) return notificationsState();
     saveConfig({ inboxNotifications: next });
-    if (JSON.stringify(loadConfig().inboxNotifications) !== JSON.stringify(next)) {
+    // Field by field: loadConfig puts state.json's allowedOrigin after config.json's settings, whatever order `next` has.
+    const kept: Record<string, unknown> = loadConfig().inboxNotifications ?? {};
+    if (Object.entries(next).some(([field, value]) => JSON.stringify(kept[field]) !== JSON.stringify(value))) {
       throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     }
     return notificationsState();
@@ -7084,9 +7094,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // `plannotator inbox` while this Inbox runs (an agent started it with
       // --background): connect the agents on this computer, as a start does.
+      // `{ except: [<agent id>, …] }`: those are left alone (an id this version does not know names nothing).
       if (path === "/api/inbox/control/connect") {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-        return json({ connect: await connectAgents() });
+        const body = (await req.json().catch(() => null)) as { except?: unknown } | null;
+        const except = body?.except ?? [];
+        if (!Array.isArray(except) || !except.every((id) => typeof id === "string")) return json({ error: "except: a list of agent ids." }, 400);
+        return json({ connect: await connectAgents(INBOX_AGENT_IDS.filter((id) => except.includes(id))) });
       }
       // `plannotator inbox --open <thread>`: the window on this computer the person used last shows the thread, as a row click would, when it is
       // an Inbox tab or the thread's own tab. `shown: false`: no window is open, or the one in front shows another thread alone, and the caller opens one at the thread.

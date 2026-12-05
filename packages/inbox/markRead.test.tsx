@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -419,8 +420,10 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
 
 test.skipIf(!hasDom)('the row hover action marks read without opening the thread, in place; after a tidy the Quiet row says Read', async () => {
   const el = await renderApp(`#project=${ids.project}`);
+  // The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`).
+  hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
   const action = el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) as HTMLButtonElement;
-  expect(action.textContent).toContain('Mark read');
+  expect(action.getAttribute('aria-label')).toStartWith('Mark read: ');
   const subject = action.getAttribute('aria-label')!.replace(/^Mark read: /, '');
   act(() => action.click());
   await until(() => document.querySelector('[data-inbox-toast]') !== null, 'the toast');
@@ -448,6 +451,8 @@ test.skipIf(!hasDom)('the row hover action marks read without opening the thread
 
 test.skipIf(!hasDom)('with another thread open, marking a row read names that row, never words that read as the open thread', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
+  await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`) !== null, 'the row');
+  hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
   await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) !== null, 'the row action');
   // The row action names its row: "Mark read: <subject>".
   const subject = el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)?.getAttribute('aria-label')?.replace(/^Mark read: /, '');
