@@ -13,7 +13,7 @@ import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 /** The switches of Settings → Capabilities → Experimental that a row turns (`POST /api/inbox/settings` `{ experimental: { <name> } }`). */
-export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane';
+export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 
@@ -35,7 +35,7 @@ export function experimentalOfFrame(value: unknown): InboxExperimentalSettings |
   const grid = one(v?.grid);
   const swarm = one(v?.swarm);
   const threadPane = one(v?.thread_pane);
-  // The `coordinator` switch: carried only while on, so a frame without it turns it off here.
+  // The `coordinator` switch: carried on or off; an older Inbox carried it only while on, so a frame without it is off here.
   const coordinator = one(v?.coordinator);
   return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}) };
 }

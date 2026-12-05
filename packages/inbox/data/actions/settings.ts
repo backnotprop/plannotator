@@ -108,7 +108,7 @@ export function useSettingsSaves(
   const toggleDecisionMode = (next: boolean) =>
     saveSetting((s) => ({ ...s, decision_mode: { ...s.decision_mode, on: next } }), () => inboxApi.saveDecisionMode(next), (s, saved) => ({ ...s, decision_mode: { ...s.decision_mode, ...saved.decision_mode } }));
 
-  /** One experimental switch: Grid (approval "inbox-agent-grid"), Swarm or Work and decisions; the others keep what they were. */
+  /** One experimental switch: Grid (approval "inbox-agent-grid"), Swarm, Work and decisions or Coordinator; the others keep what they were. */
   const toggleExperimental = (next: boolean, feature: ExperimentalSwitch = 'grid') =>
     saveSetting(
       (s) => ({ ...s, experimental: { ...s.experimental, [feature]: { on: next, env: s.experimental?.[feature]?.env ?? null } } }),

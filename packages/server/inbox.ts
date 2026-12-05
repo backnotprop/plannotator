@@ -417,6 +417,7 @@ import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@pl
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
+import { tellCoordinatorMade } from "./inbox-coordinator-made";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
@@ -4582,8 +4583,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     swarm: { on: swarmOn(), env: parseExperimentalEnv("swarm") ?? null },
     // Work and decisions (docs/agent-guides/inbox-window.md, "The thread pane"): its Settings row, and the pane's every way in.
     thread_pane: { on: threadPaneOn(), env: parseExperimentalEnv("thread-pane") ?? null },
-    // `coordinator` (inbox-coordinator.md): absent while off; no Settings row reads it.
-    ...(coordinatorOn() ? { coordinator: { on: true, env: parseExperimentalEnv("coordinator") ?? null } } : {}),
+    // Coordinator (inbox-coordinator.md): its Settings row, and every coordinator piece of the window. This computer's own.
+    coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
   });
 
   /**
@@ -4596,7 +4597,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const legacy = all.find(([key]) => key === "decision_mode");
     const named = all.filter(([key]) => key !== "decision_mode");
     if (all.length === 0 || (legacy && typeof legacy[1] !== "boolean") || named.some(([key, value]) => !Object.hasOwn(switches, key) || typeof value !== "boolean")) {
-      throw new InboxError("validation_error", "experimental: { grid?: boolean, swarm?: boolean, thread_pane?: boolean }.", { field: "experimental" });
+      throw new InboxError("validation_error", "experimental: { grid?: boolean, swarm?: boolean, thread_pane?: boolean, coordinator?: boolean }.", { field: "experimental" });
     }
     if (legacy) saveDecisionMode({ on: legacy[1] }, true);
     const change: { grid?: boolean; swarm?: boolean; threadPane?: boolean; coordinator?: boolean } = {};
@@ -6261,6 +6262,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     serverSession,
+    // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
+    onMade: (c) => tellCoordinatorMade({ threadOwner: (id) => store.threadOwner(id), tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input), chatLive: (made) => coordinatorChatLive(made, coordinatorReads.list()) }, c),
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
@@ -6272,6 +6275,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
+  };
+  // Whether a coordinator chat's agent is live now: a person-authored note to one that is not would start it again
+  // (the launch engine's respawn), so the watch and the made note write none then.
+  const coordinatorChatLive = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
+    const owner = store.threadOwner(c.thread_id);
+    const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
+    const run = launch.threadRun(c.thread_id)?.run?.state;
+    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
   };
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
@@ -6314,12 +6325,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     takenOver: (threadId) => launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => store.threadOwner(threadId),
     // A note to a session that ended would start it again: the watch holds its news until the person writes there.
-    chatLive: (c, list) => {
-      const owner = store.threadOwner(c.thread_id);
-      const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
-      const run = launch.threadRun(c.thread_id)?.run?.state;
-      return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
-    },
+    chatLive: coordinatorChatLive,
     // Its waits end only when its session ended for good: not a failed turn, a gap in its presence or a missing agent.
     chatEnded: (c, list) => {
       const owner = store.threadOwner(c.thread_id);

@@ -102,14 +102,29 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     expect([res.status, await res.json()]).toEqual([404, { error: "Not found", code: "not_found" }]);
   }
   expect(existsSync(file)).toBe(false);
-  // Nor is the switch named in the settings answer (the window's, a cloud agent's) or a save's answer.
+  // The settings answer says it is off, for its row in Settings → Capabilities → Experimental; a save of another
+  // switch answers the same.
   const settings = async () => ((await (await fetch(`${base}/api/inbox/settings`)).json()) as { experimental: Record<string, unknown> }).experimental;
-  expect("coordinator" in (await settings())).toBe(false);
+  expect((await settings()).coordinator).toEqual({ on: false, env: null });
   const saved = await fetch(`${base}/api/inbox/settings`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, experimental: { grid: true } }) });
   expect(saved.status).toBe(200);
-  expect("coordinator" in ((await saved.json()) as { experimental: Record<string, unknown> }).experimental).toBe(false);
+  expect(((await saved.json()) as { experimental: Record<string, unknown> }).experimental.coordinator).toEqual({ on: false, env: null });
+  // The row turns it on and off with no restart: its routes answer at once, and the plain 404 comes back.
+  const turn = (on: boolean) => fetch(`${base}/api/inbox/settings`, { method: "POST", headers: window, body: JSON.stringify({ serverSession: server.serverSession, experimental: { coordinator: on } }) });
+  const turnedOn = await turn(true);
+  expect(turnedOn.status).toBe(200);
+  expect(((await turnedOn.json()) as { experimental: Record<string, unknown> }).experimental.coordinator).toEqual({ on: true, env: null });
+  expect((await fetch(`${base}/api/inbox/coordinators`, { headers: window })).status).toBe(200);
+  const turnedOff = await turn(false);
+  expect(((await turnedOff.json()) as { experimental: Record<string, unknown> }).experimental.coordinator).toEqual({ on: false, env: null });
+  expect((await fetch(`${base}/api/inbox/coordinators`, { headers: window })).status).toBe(404);
+  expect(existsSync(file)).toBe(false);
 
   process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+  expect((await settings()).coordinator).toEqual({ on: true, env: true });
+  // The environment variable decides over the row: a save is refused.
+  const pinned = await turn(false);
+  expect([pinned.status, ((await pinned.json()) as { code: string }).code]).toEqual([409, "experimental_env_decides"]);
   expect((await settings()).coordinator).toEqual({ on: true, env: true });
   const stream = frameNames(await fetch(`${base}/api/inbox/events?window=w-coordinator-1`, { headers: { "Sec-Fetch-Site": "same-origin" } }));
   try {
