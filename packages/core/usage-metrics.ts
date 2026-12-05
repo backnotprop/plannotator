@@ -26,8 +26,20 @@
  * apps/telemetry/README.md).
  */
 
-/** Bumped when the fact list changes; the Worker accepts each version it knows. */
-export const USAGE_SCHEMA_VERSION = 1;
+/**
+ * The newest report version. Bumped when the fact list grows; a fact names the
+ * version that added it (`since`). A report says the oldest version that holds
+ * every fact of the groups it carries (`usageReportBody`), so a group the bump
+ * did not touch is still sent as before. The Worker accepts every version in
+ * USAGE_SCHEMA_VERSIONS, each complete against its own list, so releases from
+ * before a bump keep counting; it ships before a release that sends the new
+ * version (apps/telemetry/README.md, "Report versions").
+ *  - 1: the first list.
+ *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
+ */
+export const USAGE_SCHEMA_VERSION = 2;
+/** Every version the Worker accepts, oldest first. */
+export const USAGE_SCHEMA_VERSIONS = [1, 2] as const;
 
 /** The count buckets, smallest first. */
 export const USAGE_BUCKETS = ["0", "1", "2-5", "6-20", "21+"] as const;
@@ -65,6 +77,9 @@ export const USAGE_INBOX_CAPS = [
   "code_review",
   "review_only",
   "grid",
+  "swarm",
+  "coordinator",
+  "thread_pane",
   "canvas",
   "decision_mode",
   "bro",
@@ -80,6 +95,9 @@ export const USAGE_INBOX_CAPS = [
   "agent_status",
 ] as const;
 export type UsageInboxCap = (typeof USAGE_INBOX_CAPS)[number];
+
+/** The report version each Inbox switch arrived in (absent: 1). */
+const CAP_SINCE: Partial<Record<UsageInboxCap, number>> = { swarm: 2, coordinator: 2, thread_pane: 2 };
 
 /**
  * The agent kinds counted, a fixed list. A kind not listed here counts as
@@ -146,9 +164,11 @@ export interface UsageFactDef {
   readonly kind: UsageFactKind;
   /** Plain words: what this fact says, for "See what's sent" and the docs. */
   readonly label: string;
+  /** The report version that added it: a report of an older version does not carry it. */
+  readonly since: number;
 }
 
-const fact = (path: string, kind: UsageFactKind, label: string): UsageFactDef => ({ path, kind, label });
+const fact = (path: string, kind: UsageFactKind, label: string, since = 1): UsageFactDef => ({ path, kind, label, since });
 
 const CAP_LABELS: Record<UsageInboxCap, string> = {
   board: "Board is on",
@@ -157,6 +177,9 @@ const CAP_LABELS: Record<UsageInboxCap, string> = {
   code_review: "Code review in the Inbox is on",
   review_only: "The Inbox is set to code review only",
   grid: "Grid is on",
+  swarm: "Swarm is on",
+  coordinator: "Coordinator is on",
+  thread_pane: "Work and decisions (the thread pane) is on",
   canvas: "Canvas is on",
   decision_mode: "Decision mode is on",
   bro: "Bro is on",
@@ -212,7 +235,7 @@ const TOOL_NAMES: Record<UsageToolGroup, string> = { plan: "Plan review", annota
 
 /** Every fact, in the order a report lists them. */
 export const USAGE_FACTS: readonly UsageFactDef[] = [
-  ...USAGE_INBOX_CAPS.map((c) => fact(`inbox.caps.${c}`, "switch", CAP_LABELS[c])),
+  ...USAGE_INBOX_CAPS.map((c) => fact(`inbox.caps.${c}`, "switch", CAP_LABELS[c], CAP_SINCE[c])),
   ...USAGE_AGENT_KINDS.map((a) => fact(`inbox.agents.${a}`, "switch", `An agent of this kind wrote in the Inbox: ${a}`)),
   fact("inbox.sessions", "bucket", "Agent sessions that wrote in the Inbox"),
   fact("inbox.started.total", "bucket", "Agents started from the Inbox"),
@@ -261,8 +284,30 @@ export function usageFactValues(def: UsageFactDef): readonly string[] {
   return def.kind === "switch" ? ["0", "1"] : USAGE_BUCKETS;
 }
 
-/** The value meaning "nothing" ("0"): the Worker stores no row for it. */
+/** The value meaning "nothing" ("0"): the Worker stores no row for it, except for a fact added after version 1 (`usageZeroStored`). */
 export const USAGE_ZERO = "0";
+
+/**
+ * Whether the Worker stores a fact's "0" too. A fact added after version 1 is
+ * missing from older releases' reports of its group, so its zero cannot be
+ * read back as the group's reports minus its other values: its rows are
+ * stored whole, and their sum is how many reports carried it.
+ */
+export function usageZeroStored(path: string): boolean {
+  return (FACT_BY_PATH.get(path)?.since ?? 1) > 1;
+}
+
+/** The facts a report of version `v` carries, in USAGE_FACTS order. */
+export function usageFactsOfVersion(v: number): readonly UsageFactDef[] {
+  return USAGE_FACTS.filter((f) => f.since <= v);
+}
+
+/** The oldest version that holds every fact of `groups`: the version a report of those groups says. */
+export function usageVersionFor(groups: readonly UsageGroup[]): number {
+  let v = 1;
+  for (const f of USAGE_FACTS) if (f.since > v && groups.includes(usageFactGroup(f.path))) v = f.since;
+  return v;
+}
 
 // ── The report ──
 
@@ -273,7 +318,7 @@ export type UsageValue = UsageSwitch | UsageBucket;
 export type UsageFacts = Partial<Record<string, UsageValue>>;
 
 /**
- * The report as it is sent: `{"v":1,"day":"2026-11-30","inbox":{"caps":{"board":1,…},…},"plan":{"comment":"2-5",…}}`.
+ * The report as it is sent: `{"v":2,"day":"2026-11-30","inbox":{"caps":{"board":1,…},…},"plan":{"comment":"2-5",…}}`.
  * Nested by the path's parts; built only by `usageReportBody`.
  */
 export type UsageReport = { v: number; day: string } & Partial<Record<UsageGroup, Record<string, unknown>>>;
@@ -291,7 +336,7 @@ export function usageReportBody(day: string, groups: readonly UsageGroup[], fact
     if (!groups.includes(usageFactGroup(path))) throw new Error(`usage report: ${path} outside the groups sent`);
     if (!usageValueFits(def, facts[path])) throw new Error(`usage report: bad value for ${path}`);
   }
-  const report: UsageReport = { v: USAGE_SCHEMA_VERSION, day };
+  const report: UsageReport = { v: usageVersionFor(groups), day };
   for (const def of USAGE_FACTS) {
     const group = usageFactGroup(def.path);
     if (!groups.includes(group)) continue;
@@ -309,8 +354,9 @@ const DAY_MS = 86_400_000;
 /** How many days back a report's `day` may be (a computer that was off for a few days still reports them). */
 export const USAGE_MAX_DAYS_BACK = 7;
 
-/** A parsed report: its day, the groups it carried, and each fact as (path, value). */
+/** A parsed report: its version, its day, the groups it carried, and each fact as (path, value). */
 export interface ParsedUsageReport {
+  v: number;
   day: string;
   groups: UsageGroup[];
   /** Every fact of every carried group, in USAGE_FACTS order, as (path, value string), zeros included. */
@@ -318,10 +364,10 @@ export interface ParsedUsageReport {
 }
 
 /**
- * The report, or null. Strict: exactly `v` (a known version), `day` (a UTC day
+ * The report, or null. Strict: exactly `v` (one of USAGE_SCHEMA_VERSIONS), `day` (a UTC day
  * from USAGE_MAX_DAYS_BACK days before `today` up to the day before it), and
- * at least one group; every group complete (every one of its facts, no other
- * key, at every level); every value of its fact's kind and type (a switch the
+ * at least one group; every group complete against version `v`'s list (every
+ * one of its facts of that version, no other key, at every level); every value of its fact's kind and type (a switch the
  * number 0 or 1, a count one of the bucket strings).
  */
 export function parseUsageReport(text: string, today: string): ParsedUsageReport | null {
@@ -333,7 +379,7 @@ export function parseUsageReport(text: string, today: string): ParsedUsageReport
   }
   if (!isPlainObject(value)) return null;
   const { v, day, ...rest } = value as Record<string, unknown>;
-  if (v !== USAGE_SCHEMA_VERSION) return null;
+  if (typeof v !== "number" || !(USAGE_SCHEMA_VERSIONS as readonly number[]).includes(v)) return null;
   if (typeof day !== "string" || !DAY_RE.test(day) || !validDay(day)) return null;
   const todayAt = Date.parse(`${today}T00:00:00Z`);
   const dayAt = Date.parse(`${day}T00:00:00Z`);
@@ -343,7 +389,7 @@ export function parseUsageReport(text: string, today: string): ParsedUsageReport
   if (!groups.every((g) => (USAGE_GROUPS as readonly string[]).includes(g))) return null;
   const leaves: [string, unknown][] = [];
   for (const g of groups) if (!collectLeaves(rest[g], g, leaves)) return null;
-  const expected = USAGE_FACTS.filter((f) => groups.includes(usageFactGroup(f.path)));
+  const expected = usageFactsOfVersion(v).filter((f) => groups.includes(usageFactGroup(f.path)));
   if (leaves.length !== expected.length) return null;
   const seen = new Map(leaves);
   const facts: [string, string][] = [];
@@ -353,7 +399,7 @@ export function parseUsageReport(text: string, today: string): ParsedUsageReport
     if (!usageValueFits(def, leaf)) return null;
     facts.push([def.path, String(leaf)]);
   }
-  return { day, groups: USAGE_GROUPS.filter((g) => groups.includes(g)), facts };
+  return { v, day, groups: USAGE_GROUPS.filter((g) => groups.includes(g)), facts };
 }
 
 /** A switch is exactly the number 0 or 1; a count exactly one of the bucket strings. */
