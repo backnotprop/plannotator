@@ -25,6 +25,8 @@
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
 .ib-co-group + .ib-co-group { margin-top: 10px; }
+/* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
+.ib-co-empty { margin: 0; padding: 8px 8px 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
 .ib-co-group ul { list-style: none; margin: 0; padding: 0; }
 
@@ -220,6 +222,13 @@
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
+/* Its own session not running while something needs it: the warning icon before its count ("Not running" its Tip). */
+.ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
+/* Above `.ib-nav .ib-ic` and `.ib-nav.ib-on .ib-ic` (inbox.css): the warning colour in the plain and the selected row. */
+.ib-co-nav .ib-co-navdown > svg.ib-ic { color: var(--warning); }
+.ib-co-nav .ib-co-navdown + .ib-co-navn { margin-left: 0; }
+/* The same at the top of its chat, in the run line's look, above its presence. */
+.ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 .pn-inbox h3.ib-co-sec { margin-bottom: 0; line-height: inherit; letter-spacing: normal; }
 .pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
 

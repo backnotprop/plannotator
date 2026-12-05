@@ -9701,11 +9701,8 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lend { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; margin-left: auto; font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-lend:empty { display: none; }
 .ib-lend > * { flex: none; }
-/* Its unrendered estimates, measured, each the taller row's (a badge's 22px on line 2). Beside a thread the wrapper
-   (no padding) holds the whole row: 62px to 67px, roomy 72px to 77px. A phone's two-line row has no line 3, so the
-   phone rows' estimate (`--ib-me-*`, near the top) is its two lines: 64px, roomy 73px. */
-.ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2 > .ib-lend) { contain-intrinsic-size: auto none auto 66px; }
-.ib-lk-roomy .ib-lbody > .ib-group > .ib-rw:has(> .ib-nrow > .ib-l2 > .ib-lend) { contain-intrinsic-size: auto none auto 76px; }
+/* Their unrendered estimates: beside a thread in rowTwoLines.css. A phone's two-line row has no line 3, so the phone
+   rows' estimate (`--ib-me-*`, near the top) is its two lines: 64px, roomy 73px. */
 
 /* Voice dictation: the microphone in the composer (components/VoiceMic.tsx). The button takes the paperclip's size in
    each host. The status shares the toolbar's row, so starting to listen moves nothing. */

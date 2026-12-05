@@ -33,6 +33,19 @@ export function parseAnnotateView(value: unknown): AnnotateView | undefined {
 }
 
 /**
+ * The permission mode Claude Code is put in after a plan is approved (Settings → Permission Mode and its first-run
+ * setup; packages/ui/utils/permissionMode.ts). config.json `permissionMode` keeps the last one chosen on this computer
+ * (#1052), so a browser that keeps no cookies uses it instead of asking again.
+ */
+export const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default'] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+/** A known mode, or undefined (unset, a typo, a mode this version does not know). */
+export function parsePermissionMode(value: unknown): PermissionMode | undefined {
+  return (PERMISSION_MODES as readonly unknown[]).includes(value) ? (value as PermissionMode) : undefined;
+}
+
+/**
  * The one-time dialogs of plan review, annotate and code review that were seen (#1052): each dialog's own storage
  * key (`plannotator-announce-inbox-seen`) and the version seen (`"1"`). Kept by the server (state.json), beside each
  * dialog's cookie, so a browser that keeps no cookies (a temporary profile, another browser) never shows one again.
