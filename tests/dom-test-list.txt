@@ -198,6 +198,7 @@ packages/inbox/threadPickerField.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
 packages/inbox/soundIntro.test.tsx
 packages/inbox/soundSettings.test.tsx
+packages/inbox/pressLooks.test.ts
 packages/inbox/notifyHook.test.tsx
 packages/inbox/notificationStates.test.tsx
 packages/inbox/attachmentStepping.test.tsx
@@ -262,6 +263,7 @@ packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx
 packages/inbox/listRecentView.test.tsx
 packages/inbox/listSentView.test.tsx
+packages/inbox/listViewSwitch.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
@@ -1150,3 +1152,4 @@ packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
 packages/inbox/compose/draftsPageRows.test.tsx
+packages/inbox/listFlipRenders.test.tsx

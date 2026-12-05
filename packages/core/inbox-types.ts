@@ -1504,6 +1504,16 @@ export interface InboxLaunchRecord {
    */
   adopted_session?: string;
   error?: InboxLaunchError | null;
+  /**
+   * The person pressed Stop: when. Kept so that after an Inbox restart the line still reads "You stopped" and nothing
+   * but the person's own reply starts it again. Cleared once the session starts again. Absent on an older record: read
+   * as not stopped by the person.
+   */
+  stopped_by_person_at?: string;
+  /** A coordinator stopped it (and the person had not): when. Kept and cleared as `stopped_by_person_at` is. */
+  stopped_by_coordinator_at?: string;
+  /** With either Stop: the reply that waited when it was stopped, held for the person's next reply. */
+  held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
   deleted_at?: string;
   /** Started from a linked machine's window (remote launch): which one. Where the click came from, never a credential. Absent: this computer. */
@@ -2356,7 +2366,7 @@ export interface InboxListRow extends InboxThreadSummary {
   acted_at?: string;
   /**
    * The person's latest send in the thread (core inbox-last-sent.ts: their reply or New message, never the Inbox's
-   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's "Show last sent"
+   * notes, an action item's report, a run divider or a reaction): when, and its line. The list's Last sent
    * view sorts by it and shows it. Like `acted_at`, only on the list model the window and the phone read, never on
    * anything an agent reads; absent when the person never sent anything there (or from an older Inbox).
    */

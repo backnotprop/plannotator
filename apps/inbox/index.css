@@ -111,6 +111,8 @@
 @import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
 @import "../../packages/inbox/recentView.css";
+/* A press shows at once on a touch screen (packages/inbox/pressFeedback.css). */
+@import "../../packages/inbox/pressFeedback.css";
 /* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */
 @import "../../packages/inbox/helpMenu.css";
 @import "../../packages/inbox/cloud/cloud.css";

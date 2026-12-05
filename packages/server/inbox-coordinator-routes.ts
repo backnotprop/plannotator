@@ -18,7 +18,7 @@
  * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
  */
 import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
-import { chatRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
+import { chatRefusal, isLiveEntry, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -39,6 +39,8 @@ export interface InboxCoordinatorRoutesOptions {
   knownAgent: (host: string) => boolean;
   /** Whether a `looks_after` project id is one of this Inbox's projects. */
   projectExists: (id: string) => boolean;
+  /** Whether a thread's agent is stopped now (the launch engine's run line). Absent: none read as stopped. */
+  stopped?: (threadId: string) => boolean;
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -96,6 +98,11 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
   const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
   const view = (c: InboxCoordinator): InboxCoordinator => ({ ...c, name: c.name ?? options.root(c.thread_id)?.thread_name ?? null });
+  /** The list's answer: a live coordinator's held threads whose agent is stopped now, too. */
+  const listed = (c: InboxCoordinator): InboxCoordinator => {
+    const stopped = c.ended_at || !options.stopped ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id).filter((id) => options.stopped!(id));
+    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}) };
+  };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
     const one = ONE_RE.exec(path);
@@ -103,7 +110,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     if (!options.on() || options.fromDeviceDoor(req)) return notFound();
     if (path === INBOX_COORDINATORS_ROUTE && req.method === "GET") {
       if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
-      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: options.coordinators.list().map(view) };
+      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: options.coordinators.list().map(listed) };
       return json(wire);
     }
     if (req.method !== "POST") return json({ error: one ? "Use POST." : "Use GET or POST." }, 405);

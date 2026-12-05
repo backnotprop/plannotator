@@ -220,8 +220,9 @@ export function useRevealMoment(input: RevealMomentInput) {
     return () => clearTimeout(timer);
   }, [moment]);
 
-  // The settling wait, from the moment, again after each change of place or list.
-  const key = listKey(input.rows);
+  // The settling wait, from the moment, again after each change of place or list. The list's key is only read while
+  // the wait can run: built on every draw, it walked every row of the list for each of the reveals.
+  const key = moment && input.clear && watching ? listKey(input.rows) : '';
   useEffect(() => {
     setSettled(false);
     if (!moment || !input.clear || !watching) return;
