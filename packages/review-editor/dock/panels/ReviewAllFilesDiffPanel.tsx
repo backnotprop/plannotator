@@ -10,7 +10,7 @@ import { ImageViewMenu } from '../../components/image-diff/ImageViewMenu';
 import { differencesSupported } from '../../components/image-diff/differences';
 import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
 import { useSvgViews } from '../../components/image-diff/SvgViews';
-import { peekImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
+import { useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
 import { imagePreviewHeight } from '../../components/image-diff/previewHeight';
 import { imageDiffSettings } from '../../components/image-diff/imageDiffSettings';
 import { COMPACT_FILE_HEADER_HEIGHT, FILE_HEADER_HEIGHT } from '../../utils/diffChromeMetrics';
@@ -203,27 +203,32 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
     [imagesAvailable, state.files, state.lfsImagePreviewAvailable],
   );
   const imageSizesReady = useImageSizesReady(snapshotId, hasImages);
+  // Re-read when the sizes route answers after the diff: every card's height
+  // must be known before it is drawn.
+  const imageSizes = useImageSizes(snapshotId);
   const paneWidth = usePaneWidth(hasImages);
   const filesByPath = useMemo(() => new Map(state.files.map((file) => [file.path, file])), [state.files]);
   const headerHeightHint = useCallback(
-    (_itemId: string, path: string) => {
-      if (!hasImages || paneWidth <= 0) return undefined;
+    (_itemId: string, path: string, listWidth: number) => {
+      // The list's own width once it has one (the minimap takes a margin of the pane).
+      const cardWidth = listWidth > 0 ? listWidth : paneWidth;
+      if (!hasImages || cardWidth <= 0) return undefined;
       const file = filesByPath.get(path);
       if (!file) return undefined;
       const svg = isSvgPath(file.path) || isSvgPath(file.oldPath);
       if (svg ? svgViewOf(file.path) !== 'image' : !isImagePreviewCandidate(file.patch, file.path, file.oldPath, state.lfsImagePreviewAvailable)) return undefined;
       const settings = imageDiffSettings();
       const preview = imagePreviewHeight({
-        sizes: peekImageSizes(snapshotId)?.[path],
+        sizes: imageSizes?.[path],
         status: file.status,
-        width: paneWidth - IMAGE_PREVIEW_INSET,
+        width: cardWidth - IMAGE_PREVIEW_INSET,
         mode: settings.mode,
         zoom: settings.zoom,
         dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
       });
       return preview == null ? undefined : (compact ? COMPACT_FILE_HEADER_HEIGHT : FILE_HEADER_HEIGHT) + preview;
     },
-    [hasImages, paneWidth, filesByPath, snapshotId, compact, svgVersion, state.lfsImagePreviewAvailable],
+    [hasImages, paneWidth, filesByPath, imageSizes, compact, svgVersion, state.lfsImagePreviewAvailable],
   );
   if (!imageSizesReady) return null;
 

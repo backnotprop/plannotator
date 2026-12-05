@@ -27,6 +27,8 @@ const updatedItemIds: string[] = [];
 const heldItems = new Map<string, { id: string; fileDiff?: { hunks: unknown[] } }>();
 /** What the view asked CodeView to scroll to. */
 const scrollTargets: Array<Record<string, unknown>> = [];
+/** CodeView's records by id, each with the instance that lays its item out (made for every item, drawn or not). */
+const viewerItems = new Map<string, { instance: { setMetrics: ReturnType<typeof mock> } }>();
 
 const realPierreDiffs = { ...(await import('@pierre/diffs')) };
 const realPierreDiffsReact = { ...(await import('@pierre/diffs/react')) };
@@ -84,6 +86,7 @@ mock.module('@pierre/diffs/react', () => ({
       getSelectedLines: () => null,
       clearSelectedLines: () => {},
       getInstance: () => ({
+        idToItem: viewerItems,
         getRenderedItems: () => [],
         getScrollTop: () => 0,
         getScrollHeight: () => 0,
@@ -281,6 +284,7 @@ afterEach(async () => {
   updatedItemIds.length = 0;
   scrollTargets.length = 0;
   heldItems.clear();
+  viewerItems.clear();
   observers.clear();
   previewHeaderHeight = 0;
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalResizeObserver;
@@ -314,6 +318,30 @@ describe.if(hasDom)('all-files image previews keep their real height in the virt
     postRender(imageFile.path, instance);
     expect(setMetrics).toHaveBeenCalledTimes(1);
     expect(updatedItemIds).toEqual([]);
+  });
+
+  test('an image card takes its known height before it is ever drawn, laid out at the list\'s own width', async () => {
+    // Scrolling up, a card first draws as it enters at the top. Modeled as a bare
+    // header until then, it would grow there and drop everything below it.
+    installLayout();
+    const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    // The list is narrower than its pane (the minimap keeps a margin).
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1160 });
+    try {
+      const image = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+      const code = { setMetrics: mock((_metrics?: Record<string, unknown>) => {}) };
+      viewerItems.set(imageFile.path, { instance: image });
+      viewerItems.set(codeFile.path, { instance: code });
+      const hint = mock((_id: string, path: string, listWidth: number) => (path === imageFile.path && listWidth > 0 ? 32 + listWidth / 4 : undefined));
+      await render({ renderImagePreview, headerHeightHint: hint });
+      // No header mounted, no item drawn: the height is already the card's.
+      expect(image.setMetrics.mock.calls.at(-1)?.[0]?.diffHeaderHeight).toBe(32 + 1160 / 4);
+      expect(code.setMetrics).not.toHaveBeenCalled();
+      expect(updatedItemIds).toContain(imageFile.path);
+    } finally {
+      if (widthDescriptor) Object.defineProperty(HTMLElement.prototype, 'clientWidth', widthDescriptor);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    }
   });
 
   test('the card growing after its images load, and collapsing to a bare header, both re-size the item', async () => {
