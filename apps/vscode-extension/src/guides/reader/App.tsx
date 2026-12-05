@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DiffTokenEventBaseProps, SelectedLineRange } from "@pierre/diffs";
 import type { CodeGuideData } from "@plannotator/core/guide";
-import { GuideHostProvider, type GuideHostValue, type GuideRevealLines, type GuideRevealTarget } from "@plannotator/guide-viewer/host";
+import { GuideHostProvider, type GuideChapterRevealTarget, type GuideHostValue, type GuideRevealLines, type GuideRevealTarget } from "@plannotator/guide-viewer/host";
 import { GuideView } from "@plannotator/guide-viewer/GuideView";
 import { engineLabel } from "@plannotator/guide-viewer/GuideViewer";
 import { parseDiffToFiles } from "@plannotator/guide-viewer/diffParser";
@@ -113,8 +113,11 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
     setRevealFile({ path, token: revealToken.current, ...(lines ? { lines } : {}) });
   }, []);
 
+  // A jump to a chapter unfolds it (GuideView), a chapter folded by its Reviewed tick too.
+  const [revealChapter, setRevealChapter] = useState<GuideChapterRevealTarget | null>(null);
   const scrollToChapter = useCallback((index: number) => {
     cancelDiffLineJump();
+    setRevealChapter((was) => ({ index, token: (was?.token ?? 0) + 1 }));
     const el = document.querySelector(`[data-guide-section="${index}"]`);
     if (el) {
       const top = el.getBoundingClientRect().top + window.scrollY - stripHeight();
@@ -290,6 +293,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
       getDiffRendererProps,
       revealFile,
       onRevealFile: reveal,
+      revealChapter,
       renderFileActions: (file) => <FileActions file={file} />,
       renderOverviewDiagram: (diagram) =>
         diagram.kind === "mermaid" ? (
@@ -324,7 +328,7 @@ export function ReaderApp({ init }: { init: ReaderInit }) {
           <ChapterAsk chapter={index} agent={asks.agent} busy={asks.busy} answers={asks.chapters.find((c) => c.chapter === index)?.items ?? []} />
         ) : null,
     }),
-    [files, getDiffRendererProps, revealFile, reveal, snapshot.guide.sections.length, asks, scrollToChapter],
+    [files, getDiffRendererProps, revealFile, reveal, revealChapter, snapshot.guide.sections.length, asks, scrollToChapter],
   );
 
   const onToggleReviewed = useCallback((index: number) => {

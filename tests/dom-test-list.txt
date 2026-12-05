@@ -543,6 +543,7 @@ packages/review-editor/components/DiffViewer.compactTouchSelection.test.tsx
 packages/guide-viewer/GuideSectionCard.test.tsx
 packages/guide-viewer/GuideSectionCard.fileKinds.test.tsx
 packages/guide-viewer/GuideView.test.tsx
+packages/guide-viewer/GuideChapterJump.test.tsx
 packages/guide-viewer/GuideViewportManager.test.tsx
 packages/guide-viewer/GuideOverview.test.tsx
 packages/review-editor/components/guide/GuideExportButton.test.tsx
