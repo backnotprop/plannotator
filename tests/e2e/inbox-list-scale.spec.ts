@@ -58,6 +58,8 @@ const QUESTION = ':::question\nShip this step now?\n- Yes\n- Next week\n:::';
 const PROJECTS = ['harbor', 'fern-api', 'quill-docs', 'ledger'];
 /** The CPU slowdown for the timing baseline. */
 const THROTTLE = 4;
+/** How long a step under that slowdown may take: an open took about 28 to 30 s on a CI runner. */
+const SLOWED_MS = 90_000;
 
 const subjectOf = (place: number) => `Row ${String(place).padStart(4, '0')}: check the berth tables`;
 
@@ -257,6 +259,15 @@ test('J walks the list’s rows past the first screen to a row far down, and K w
   // A thread open: J opens the next thread in the list's order, K the one before; focus stays on the rows.
   await row(0).click();
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
+  await expect(row(0)).toBeFocused();
+  // End with the thread just opened, before anything else reads the rows' boxes: locally it stops at the last row
+  // laid out near the view (about row 42) instead of the last row. Likely a bug: recorded only; that focus lands on
+  // a row is certain.
+  await page.keyboard.press('End');
+  await expect(page.locator('.ib-lbody [data-thread-id]:focus')).toHaveCount(1);
+  const keys: Record<string, unknown> = { endWithThreadOpen: world.order.indexOf((await page.evaluate(() => document.activeElement?.getAttribute('data-thread-id'))) ?? ''), lastRow: ROWS - 1 };
+  await row(0).focus();
+  await expect(row(0)).toBeFocused();
   // 15 three-line rows reach past the first screen (each is about 84 px).
   await pressTimes('j', 15);
   await expect(pane()).toHaveAttribute('data-thread-id', world.order[15]!);
@@ -264,19 +275,11 @@ test('J walks the list’s rows past the first screen to a row far down, and K w
   await expect(row(15)).toHaveAttribute('aria-current', 'true');
   // Today the list does not scroll after it: focus moves with preventScroll (App.tsx threadStepKey), so row 15 is
   // focused below the view. Likely a bug a later change fixes: recorded, never asserted either way.
-  const keys: Record<string, unknown> = { jWithThreadOpenRowInView: await inView(row(15)) };
-  await pressTimes('k', 15);
-  await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
-  await expect(row(0)).toBeFocused();
-  // End with the thread open, before anything else reads the rows' boxes: today it stops at the last row laid out
-  // near the view (about row 42) instead of the last row. Recorded only; that focus lands on a row is certain.
-  await page.keyboard.press('End');
-  await expect(page.locator('.ib-lbody [data-thread-id]:focus')).toHaveCount(1);
-  keys.endWithThreadOpen = world.order.indexOf((await page.evaluate(() => document.activeElement?.getAttribute('data-thread-id'))) ?? '');
-  keys.lastRow = ROWS - 1;
+  keys.jWithThreadOpenRowInView = await inView(row(15));
   console.log(`list-scale keys ${JSON.stringify(keys)}`);
   test.info().annotations.push({ type: 'list-scale-keys', description: JSON.stringify(keys) });
-  await row(0).focus();
+  await pressTimes('k', 15);
+  await expect(pane()).toHaveAttribute('data-thread-id', world.order[0]!);
   await expect(row(0)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(pane()).toHaveCount(0);
@@ -344,7 +347,7 @@ test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Esc
   /** The longest task that started from `from` to `to`, in ms. */
   const longest = (rec: Recorded, from: number, to: number) => Math.round(rec.long.filter(([start]) => start >= from && start <= to).reduce((m, [, d]) => Math.max(m, d), 0));
   const markAfter = async (name: string, after: number) => {
-    await expect.poll(async () => (await recorded()).marks.some(([n, start]) => n === name && start >= after), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await recorded()).marks.some(([n, start]) => n === name && start >= after), { timeout: SLOWED_MS }).toBe(true);
     return (await recorded()).marks.find(([n, start]) => n === name && start >= after)!;
   };
   const lastInput = async (type: string) => (await recorded()).inputs.filter(([t]) => t === type).pop()![1];
@@ -355,11 +358,10 @@ test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Esc
   await page.waitForTimeout(500);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
   try {
-    // Open: a row not opened before, so its read is a real one. Enter on the focused row is the row's click
-    // (a pointer click on a CI runner slowed 4x opened nothing twice: the row can move under the pointer while
-    // the rows around it are first drawn).
+    // Open: a row not opened before, so its read is a real one. Enter on the focused row is the row's click. On a
+    // CI runner slowed 4x the open takes about 28 to 30 s, so the waits here are long (SLOWED_MS).
     await page.keyboard.press('Enter');
-    await expect(pane()).toHaveAttribute('data-thread-id', world.order[900]!, { timeout: 30_000 });
+    await expect(pane()).toHaveAttribute('data-thread-id', world.order[900]!, { timeout: SLOWED_MS });
     const openAt = await lastInput('keydown');
     const [, openStart, openEnd] = await markAfter('pn:thread-open', openAt - 1);
     await page.waitForTimeout(2_000);
@@ -368,7 +370,7 @@ test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Esc
 
     // Back: Escape, the list drawn again beside no thread.
     await page.keyboard.press('Escape');
-    await expect(pane()).toHaveCount(0);
+    await expect(pane()).toHaveCount(0, { timeout: SLOWED_MS });
     const escapeAt = await lastInput('keydown');
     const [, backStart, backEnd] = await markAfter('pn:list-back', escapeAt - 1);
     await page.waitForTimeout(2_000);
