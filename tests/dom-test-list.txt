@@ -912,6 +912,7 @@ packages/review-editor/components/guide/GuideGlobalCommentPopover.test.tsx
 packages/review-editor/utils/scrollWithPage.test.ts
 packages/review-editor/utils/wholeFileKeepsPlace.test.ts
 packages/review-editor/components/AllFilesCodeView.wholeFilePlace.test.tsx
+packages/review-editor/components/AllFilesCodeView.searchRevealOnce.test.tsx
 packages/ui/components/AnnotationToolstrip.hideActionModes.test.tsx
 packages/ui/components/CommentPopover.extraAction.test.tsx
 packages/inbox/reviewPaneAt.test.tsx

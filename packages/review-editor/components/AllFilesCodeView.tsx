@@ -3275,6 +3275,16 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     && hunklessItemIds.has(activeMatchItemId)
     && activeMatchItemId !== editSession.editingItemId;
 
+  // A match is brought into view once, when it becomes the active one (a new search, Enter / Shift+Enter), here or as
+  // soon as this view is shown. The effect below also re-runs when the view becomes active again (in a guide, the
+  // pointer entering the file's card) or re-renders, and must not then pull the reader back to the match. Brought only
+  // as far as its card (LFS lines hidden), it goes on to its line once that line is drawn.
+  const seenMatchRef = useRef<ReviewSearchMatch | null>(null);
+  const matchRevealedRef = useRef<'no' | 'card' | 'line'>('no');
+  if (activeSearchMatch !== seenMatchRef.current) {
+    seenMatchRef.current = activeSearchMatch;
+    matchRevealedRef.current = 'no';
+  }
   useEffect(() => {
     if (!isActive) return;
     if (activeSearchMatch == null) return;
@@ -3283,6 +3293,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     // A Git LFS image card's pointer lines are hidden under its preview: the hit
     // brings the card into view rather than scrolling to a line that is not drawn.
     const hiddenLfsLines = activeMatchPreviewed && !previewItemIdsRef.current.has(itemId);
+    const revealed = matchRevealedRef.current;
+    if (revealed === 'line' || (revealed === 'card' && hiddenLfsLines)) return;
     if (activeMatchPreviewed && !hiddenLfsLines) {
       markdownPreviewRef.current?.show(activeSearchMatch.filePath, 'source');
       return;
@@ -3308,6 +3320,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     const raf = requestAnimationFrame(() => {
       const viewer = viewerRef.current;
       if (viewer == null) return;
+      matchRevealedRef.current = hiddenLfsLines ? 'card' : 'line';
       if (hiddenLfsLines) viewer.scrollTo({ type: 'item', id: itemId, align: 'start' });
       else viewer.scrollTo({ type: 'line', id: itemId, lineNumber, side, align: 'center' });
     });
